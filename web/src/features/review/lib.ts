@@ -13,6 +13,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   studio: 'Design studio',
   net: 'Safety net',
   not_done: 'Not done?',
+  screenshots: 'Screenshots?',
   web_access: 'Web access',
 }
 
@@ -38,6 +39,16 @@ export const NOT_DONE_CHOICES = [
   { value: 'wontfix', label: "Close as won't fix", hint: 'Close the PR and the ticket. Your note, if any, is the reason.' },
   { value: 'backlog', label: 'Return to backlog', hint: 'Close the PR. The ticket stays open in the Backlog.' },
 ] as const
+
+/** The answers of a "screenshots" review (#1059): accept needs a note, which is logged with the person's name. */
+export const SCREENSHOTS_CHOICES = [
+  { value: 'retry', label: 'Retry', hint: 'Install what is missing first. Run tests runs again and takes the shots.' },
+  { value: 'accept', label: 'Accept without screenshots', hint: 'Deliver without them. Say why in the note; it is logged.' },
+] as const
+
+export function screenshotsLabel(value: string | undefined): string | null {
+  return SCREENSHOTS_CHOICES.find((c) => c.value === value)?.label ?? null
+}
 
 export function notDoneLabel(value: string | undefined): string | null {
   return NOT_DONE_CHOICES.find((c) => c.value === value)?.label ?? null
@@ -113,7 +124,7 @@ export function clearDraft(key: string): void {
 
 export function hasContent(kind: ReviewKind, draft: ReviewDraft): boolean {
   if (kind === 'environment' || kind === 'web_access') return true // an empty answer means "retry"; web access: the choices are the answer
-  if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done') return !!draft.answers[0]?.trim() // one of the three choices
+  if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done' || kind === 'screenshots') return !!draft.answers[0]?.trim() // one of the three choices
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
 }
 

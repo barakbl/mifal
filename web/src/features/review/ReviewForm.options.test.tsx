@@ -33,7 +33,7 @@ beforeEach(() => {
   installMemoryStorage()
 })
 
-function openKind(kind: 'not_done' | 'overlap', entry = '/r/test') {
+function openKind(kind: 'not_done' | 'overlap' | 'screenshots', entry = '/r/test') {
   const review = {
     kind, questions: [], question_items: [], source_step: null, instructions: null, comment_id: 1, comment_at: null, answers: [], note: '',
     answered_at: null, answered_by: null, answer_source: null, closed: false, comment_url: null, reasons: ['No test was added'], overlaps: [],
@@ -43,6 +43,31 @@ function openKind(kind: 'not_done' | 'overlap', entry = '/r/test') {
 }
 
 describe('choice-only reviews', () => {
+  it('screenshots: accept without screenshots needs a note, retry does not (#1059)', async () => {
+    m.answerReview.mockResolvedValue({})
+    openKind('screenshots')
+    expect(await screen.findByTestId('review-screenshots')).toBeInTheDocument()
+    expect(screen.getByTestId('review-send')).toBeDisabled() // no choice yet
+    await userEvent.click(screen.getByTestId('choice-accept'))
+    expect(screen.getByTestId('review-send')).toBeDisabled()
+    expect(screen.getByTestId('review-needs-why')).toBeInTheDocument()
+    await userEvent.type(screen.getByTestId('review-note'), 'No Chromium here')
+    expect(screen.getByTestId('review-send')).toBeEnabled()
+    await userEvent.click(screen.getByTestId('review-send'))
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalled())
+    expect(m.answerReview.mock.calls[0][2]).toMatchObject({ answers: ['accept'], note: 'No Chromium here' })
+  })
+
+  it('screenshots: retry sends without a note (#1059)', async () => {
+    m.answerReview.mockResolvedValue({})
+    openKind('screenshots')
+    await userEvent.click(await screen.findByTestId('choice-retry'))
+    expect(screen.getByTestId('review-send')).toBeEnabled()
+    await userEvent.click(screen.getByTestId('review-send'))
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalled())
+    expect(m.answerReview.mock.calls[0][2]).toMatchObject({ answers: ['retry'], note: '' })
+  })
+
   it('the headline is the section heading', async () => {
     openKind('not_done')
     const h = await screen.findByTestId('review-not-done-headline')

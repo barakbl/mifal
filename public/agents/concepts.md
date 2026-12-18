@@ -35,7 +35,7 @@ New tickets wait for triage: a person (or you, when asked) sends each to a board
 
 ## User reviews
 
-A run can stop at a User review step and wait for a person. The kinds are `questions` (numbered questions), `verify` and `approval` (look at a step's output), and `environment` (the run needs something set up). `mifal issue status <n>` prints the kind, the instructions and the questions.
+A run can stop at a User review step and wait for a person. The kinds are `questions` (numbered questions), `verify` and `approval` (look at a step's output), and `environment` (the run needs something set up). A design ticket whose screenshots cannot be taken (no Node, Playwright or Chromium) stops at `screenshots`: answer `retry` after installing them, or `accept` with `--note "why"` to deliver without screenshots (logged with who and why). `mifal issue status <n>` prints the kind, the instructions and the questions.
 
 - Answer: `mifal issue answer <n> --answer "first" --answer "" --note "optional"`. One `--answer` per question, in order; `""` skips one. For verify and approval, a note says what to change. For environment, an empty answer means "Retry".
 - Close it as "nothing to do": `mifal issue close <n> --note "..."`.

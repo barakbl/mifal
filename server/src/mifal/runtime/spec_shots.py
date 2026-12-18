@@ -20,6 +20,9 @@ _SPEC_IN_PLAN = re.compile(r"[\w./@-]*e2e/[\w./-]+\.spec\.[mc]?[jt]sx?")
 _SPEC_FILE = re.compile(r"(?:^|/)e2e/.+\.spec\.[mc]?[jt]sx?$")
 _MAX_SPECS = 30
 _MAX_READ = 400_000
+MAX_OUTPUT = 2000
+#: reasons the person can fix by installing something: the run waits and asks (#1059)
+ENVIRONMENT_REASONS = ("no_runner", "no_chromium")
 
 REASONS = {
     "no_runner": "Node or Playwright is not installed (run: cd web && npm ci)",
@@ -52,6 +55,15 @@ rm -f "$out"
 if [ "$code" -eq 0 ]; then emit pass "screenshot specs passed" null ""; else emit fail "screenshot specs failed" null ""; fi
 exit 0
 """
+
+
+SCREENSHOT_CHOICES = ("accept", "retry")
+
+
+def screenshots_choice(answer: str) -> str:
+    """Map a reply to the "Screenshots?" review to `accept` or `retry`. Only an exact token accepts; anything else retries."""
+    token = re.sub(r"[^a-z]", "", answer.strip().lower())
+    return token if token in SCREENSHOT_CHOICES else "retry"
 
 
 def is_design_ticket(body: str | None) -> bool:
@@ -105,12 +117,17 @@ def plan(worktree: Path, specs: list[str]) -> tuple[Path, list[str]]:
     return cwd, out
 
 
-def write_status(run_dir: Path, shots_dir_name: str, state: str, reason: str = "", specs: list[str] | None = None) -> None:
-    """`<run>/spec-shots/status.json`: `ran` (Playwright started, even when a spec failed) or `not_run`."""
+def write_status(
+    run_dir: Path, shots_dir_name: str, state: str, reason: str = "", specs: list[str] | None = None, output: str = "",
+) -> None:
+    """`<run>/spec-shots/status.json`: `ran` (Playwright started, even when a spec failed) or `not_run`. `output` is the
+    tail of what the spec run printed (#1059), so a finding can quote it."""
     root = run_dir / shots_dir_name
     root.mkdir(parents=True, exist_ok=True)
-    (root / STATUS_FILE).write_text(
-        json.dumps({"state": state, "reason": reason, "specs": specs or []}, indent=1), encoding="utf-8")
+    data: dict[str, Any] = {"state": state, "reason": reason, "specs": specs or []}
+    if output:
+        data["output"] = output[-MAX_OUTPUT:]
+    (root / STATUS_FILE).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
 
 def read_status(run_dir: Path, shots_dir_name: str) -> dict[str, Any] | None:

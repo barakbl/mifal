@@ -431,7 +431,7 @@ Answer the User review a run waits at.
 args:
   N  int, required  Issue number.
 options:
-  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one).
+  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note).
   --note        str              A note for the run.
   --dry-run                      Print what it would do and change nothing.
   -r, --repo    str              Repo id (default: the registered repo containing the current directory).

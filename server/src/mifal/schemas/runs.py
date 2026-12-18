@@ -19,6 +19,7 @@ from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.r
 from .verify_sandbox import SandboxStage
 from .web import WebRunState, WebReviewState
 from .settings import RuntimeLimits
+from .shots import ShotsWaiver
 from .stack import ReplacedPr, RunStack, StackHold
 from .studio import STUDIO_DEFAULT_BUDGET_USD, StudioJob
 from .workflow import CheckKind, Outcome, StepNodeType, WorkflowGraph, _map_factory_name
@@ -463,6 +464,7 @@ class RunRecord(WebRunState):
     overlaps: list[Overlap] = Field(default_factory=list)
     overlap_answered: list[int] = Field(default_factory=list)
     not_done: str = ""  # #710: "hold" while the not-done review waits (the PR says Refs), "waived" after Merge anyway
+    shots_waived: ShotsWaiver | None = None  # #1059: a person accepted the design ticket without screenshots
     #: the branch this run reset held an open PR; the old head is kept at `replaced.ref`
     #: (filled by the start of the run, completed by the delivery when the push replaced the PR head)
     replaced: ReplacedPr | None = None

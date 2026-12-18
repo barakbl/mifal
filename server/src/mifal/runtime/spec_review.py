@@ -17,7 +17,7 @@ from ..design_flows import ACCEPTANCE_HEADING
 from ..design_spec import REQ_CLOSE, REQ_OPEN
 from ..schemas import Finding, SpecRow, VerdictOutput
 from .design_wiring import _GAPS_RE, _tests_text
-from .spec_shots import reason_text
+from .spec_shots import ENVIRONMENT_REASONS, REASONS, reason_text
 
 SPEC_AGENT = "agent-spec.md"
 SPEC_WARNING = (
@@ -32,6 +32,8 @@ FALLBACK_SHOTS_DIR = "test-results/spec-shots"
 MAX_IMAGES = 40
 #: in the summary of a finding about screenshots nobody could take: the reviewer verdict does not count it (#953)
 NOT_RUN_MARK = "(screenshot tests not run)"
+#: in the summary of a blocking finding the Planner must fix: the plan names no screenshot spec (#1059)
+PLANNER_MARK = "(plan a screenshot spec)"
 
 _REQ_LINE = re.compile(r"^\s*[-*]\s*\[([^\]\s]+)\]\s*(.*?)\s*(?:\(verify:\s*(\w+)\))?\s*$")
 _BULLET = re.compile(r"^\s*[-*]\s+(?:\[[ xX]\]\s*)?(\S.*?)\s*$")
@@ -182,6 +184,12 @@ def stub_ref(plan_md: str, rid: str) -> str | None:
     return None
 
 
+def planner_findings(findings: list[Finding]) -> bool:
+    """#1059: every blocking finding is about a plan without a screenshot spec, so the Planner fixes it, not the Coder."""
+    blocking = [f for f in findings if f.severity == "blocking"]
+    return bool(blocking) and all(PLANNER_MARK in f.summary for f in blocking)
+
+
 def exempt_finding(f: Finding) -> bool:
     """A finding about screenshots the tests never took: the Coder cannot fix it, so it does not decide the verdict."""
     return NOT_RUN_MARK in f.summary
@@ -216,10 +224,14 @@ def _tied(f: Finding, row: SpecRow, key: str | None) -> bool:
 
 def enforce(
     v: VerdictOutput, body: str, shots: list[dict[str, Any]], plan_md: str, shots_state: dict[str, Any] | None = None,
+    waived: bool = False,
 ) -> VerdictOutput:
     """The reviewer's verdict with the runtime's rules applied (see the module doc). The verdict word is left to
     the caller's `_effective_verdict`: it is `request_changes` when a blocking or should-fix finding exists.
-    `shots_state` is `spec_shots.read_status` (None: no step ran the screenshot tests)."""
+    `shots_state` is `spec_shots.read_status` (None: no step ran the screenshot tests). `waived`: a person accepted the
+    ticket without screenshots (#1059). By the reason there is no shot: `no_specs` blocks and goes to the Planner,
+    `failed` / `error` block and go to the Coder, `no_runner` / `no_chromium` need the person (`cant_verify`, exempt)
+    until `waived`."""
     reqs = parse_requirements(body)
     known = [r.id for r in reqs]
     rows = list(v.spec)
@@ -236,6 +248,8 @@ def enforce(
     ran = bool(shots_state) and shots_state.get("state") == "ran"
     reason = reason_text(str((shots_state or {}).get("reason") or ""))
     not_run: set[str] = set()
+    to_planner: set[str] = set()
+    state_reason = str((shots_state or {}).get("reason") or "")
     stubs: set[str] = set()
     for r in reqs:
         i = by_key[r.id]
@@ -249,17 +263,34 @@ def enforce(
         if r.verify != "screenshot" or r.id.lower() in shot_ids:
             continue
         if ran:
+            out = str((shots_state or {}).get("output") or "").strip()  # a spec failed: the tail of its output
             rows[i] = rows[i].model_copy(update={
                 "verdict": "missing",
-                "why": f"No built screenshot for this requirement (verify: screenshot). {rows[i].why}".strip(),
+                "why": f"No built screenshot for this requirement (verify: screenshot). {rows[i].why}".strip()
+                + (f"\nSpec output:\n{out}" if out else ""),
+            })
+        elif shots_state and state_reason == "no_specs":  # #1059: the plan names no spec: back to the Planner
+            to_planner.add(r.id)
+            rows[i] = rows[i].model_copy(update={
+                "verdict": "missing",
+                "why": f"No screenshot spec is planned for this requirement (plan a screenshot spec for {r.id}). {PLANNER_MARK}",
+            })
+        elif shots_state and (state_reason == "failed" or state_reason.startswith(REASONS["error"]) or state_reason == "error"):
+            out = str(shots_state.get("output") or "").strip()
+            rows[i] = rows[i].model_copy(update={
+                "verdict": "missing",
+                "why": f"No built screenshot for this requirement ({reason}). Make the screenshot step work." + (
+                    f"\nSpec output:\n{out}" if out else ""),
             })
         else:
             not_run.add(r.id)
-            rows[i] = rows[i].model_copy(update={
-                "verdict": "cant_verify",
-                "why": f"The screenshot tests did not run ({reason}); evidence needed: run the Playwright spec for {r.id} "
-                       "or a built screenshot.",
-            })
+            why = (
+                f"The screenshot tests did not run ({reason}); a person accepted this ticket without screenshots."
+                if waived and state_reason in ENVIRONMENT_REASONS else
+                f"The screenshot tests did not run ({reason}); evidence needed: run the Playwright spec for {r.id} "
+                "or a built screenshot."
+            )
+            rows[i] = rows[i].model_copy(update={"verdict": "cant_verify", "why": why})
     findings = list(v.findings)
     for row in rows:
         if row.verdict == "met":
@@ -271,6 +302,12 @@ def enforce(
                 else f for f in findings
             ]
             continue
+        if key in to_planner:  # the reviewer's own finding about it becomes the Planner's
+            findings = [
+                f.model_copy(update={"severity": "blocking", "summary": f"{f.summary} {PLANNER_MARK}"})
+                if f.severity in ("blocking", "should_fix") and _tied(f, row, key) and PLANNER_MARK not in f.summary else f
+                for f in findings
+            ]
         if key in not_run:  # what the reviewer wrote about the missing shot is the same finding: the Coder cannot fix it
             findings = [
                 f.model_copy(update={"severity": "should_fix", "summary": f"{f.summary} {NOT_RUN_MARK}"})

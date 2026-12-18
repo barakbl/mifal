@@ -263,6 +263,7 @@ _REVIEW_PHRASE: dict[str, str] = {
     "studio": "review the design",
     "net": "review the safety net",
     "not_done": "the agent says it is not done; decide how to go on",
+    "screenshots": "the design screenshots could not be taken; install the tools or accept without them",
 }
 
 

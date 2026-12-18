@@ -312,7 +312,7 @@ def test_with_the_screenshot_tests_run_and_no_shot_the_requirement_is_missing_an
     run(main())
 
 
-def test_without_chromium_the_requirement_is_cant_verify_and_the_run_is_not_sent_back(tmp_path, monkeypatch) -> None:
+def test_without_chromium_the_requirement_is_cant_verify_and_the_run_waits_for_the_person(tmp_path, monkeypatch) -> None:
     with_spec(monkeypatch)
 
     async def main():
@@ -327,7 +327,8 @@ def test_without_chromium_the_requirement_is_cant_verify_and_the_run_is_not_sent
         blocking = [f for f in v["findings"] if f["severity"] != "nice_to_have"]
         assert [f["severity"] for f in blocking] == ["should_fix"] and "(screenshot tests not run)" in blocking[0]["summary"]
         assert v["verdict"] == "approve"
-        assert [j.outcome for j in rec.steps if j.node_type == "join"] == ["pass"] and rec.status == "succeeded", rec.error
+        assert [j.outcome for j in rec.steps if j.node_type == "join"] == ["pass"]
+        assert rec.status == "waiting" and [x.review.kind for x in rec.steps if x.review is not None] == ["screenshots"]  # #1059
         assert len(steps(rec, "Coder")) == 1
         await h.rt.stop()
 
@@ -343,8 +344,10 @@ def test_a_plan_with_no_spec_files_takes_no_shots_and_says_why(tmp_path) -> None
         rec = h.record(n)
         assert shot_calls(h) == []
         assert "Design screenshots not taken" in steps(rec, "Run tests")[0].summary
-        v = spec_verdicts(h, rec, n)[0]
-        assert v["spec"][0]["verdict"] == "cant_verify" and v["verdict"] == "approve"
+        v = spec_verdicts(h, rec, n)[0]  # #1059: the plan names no spec: blocking, and the Planner is asked again
+        assert v["spec"][0]["verdict"] == "missing" and v["verdict"] == "request_changes"
+        assert any(spec_review.PLANNER_MARK in f["summary"] for f in v["findings"])
+        assert len(steps(rec, "Planner")) >= 2
         await h.rt.stop()
 
     run(main())

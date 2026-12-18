@@ -316,6 +316,8 @@ def _question_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
         lines += ["", "Questions:", *[f"{i}. {_cut(q, CUT_LINE)}" for i, q in enumerate(rv.questions, 1)]]
     if rv.kind == "ticket_changed":
         lines += ["", "What changed in the ticket:", _untrusted(_cut(rv.change_md, CUT_BODY))]
+    if rv.kind == "screenshots":
+        lines += ["", "Why the design screenshots were not taken:", _untrusted(_cut("\n".join(rv.reasons), CUT_BODY))]
     if rv.kind == "not_done":
         lines += ["", "Why the run looks unfinished:", _untrusted(_cut("\n".join(rv.reasons), CUT_BODY))]
     if rv.kind == "overlap":

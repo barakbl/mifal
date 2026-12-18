@@ -144,7 +144,7 @@ from .slots import RunSlots
 from .usage_limit import UsageLimit
 from .stack import Stacker, open_blockers, stackable_blocker
 from .status_comment import StatusComment
-from . import integration, leftovers, net_intake, replace_facts, web_requests as web_req
+from . import integration, leftovers, spec_shots, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
 from . import inspector as inspector_mod
 from . import umbrella as umbrella_mod
@@ -2863,8 +2863,11 @@ class Runtime:
         record, step = self._waiting_run(number)
         answers = [a.strip() for a in req.answers]
         note = req.note.strip()
-        if not any(answers) and not note and step.review.kind not in ("environment", "web_access") and not req.web_choices:  # environment: empty = "Retry"
+        if not any(answers) and not note and step.review.kind not in ("environment", "web_access", "screenshots") and not req.web_choices:  # environment: empty = "Retry"
             raise ValueError("Write an answer or a note")
+        if (step.review.kind == "screenshots" and source != "github" and not note
+                and spec_shots.screenshots_choice(answers[0] if answers else "") == "accept"):
+            raise ValueError("Say why you accept it without screenshots")  # #1059: the waiver is logged with its why
         if self._external is not None:
             write_request(
                 self.paths, "answer", number=number, payload=req.model_dump(), source=source, author=author
@@ -2877,6 +2880,9 @@ class Runtime:
         async with self.issue_guard(number):
             record, step = self._waiting_run(number)  # re-read: another answer may have won while we waited
             review = step.review
+            if review.kind == "screenshots":
+                choice = spec_shots.screenshots_choice(answers[0] if answers else "")
+                answers = ["retry" if source == "github" else choice]  # accepting is never a GitHub reply
             if review.kind == "not_done":  # a GitHub reply is free text: map it to one of the choices
                 answers = [self._not_done_pick(answers, source)]
             elif review.kind == "ticket_changed":  # a GitHub reply is free text: map it to one of the three choices

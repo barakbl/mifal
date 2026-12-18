@@ -291,6 +291,11 @@ waits for CI (#854): the GitHub CI node pushes, opens the draft PR and waits, in
 the Coder inside the run. Only a green, approved PR joins the merge line. The merge turn merges at once when the PR is up to
 date (CI is green on this head) and otherwise rebases, pushes and waits for the CI on the new head. `tests_in: local` keeps the old flow. Details: docs/workflows.md, docs/merge-stage.md.
 
+**Design tickets (#1059).** A design ticket's Run tests still takes the planned screenshot specs with `tests_in: ci`: they
+run against the e2e harness's fake data and need Node, Playwright and Chromium, not the repo's test suite. A failing spec
+does not fail Run tests. A screenshot requirement that ends without a shot blocks the merge; see docs/workflows.md,
+"A screenshot requirement without a shot".
+
 ### Guard tests before the PR (#849)
 
 With `tests_in: ci` the Run tests step is not empty (it is the only local test gate; CI follows in the same run): it runs the repo-wide guard tests, the test files that walk a source
