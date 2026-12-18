@@ -41,6 +41,7 @@ SWITCHES = {
     "web_access": "notify_question",  # #713: an agent asks for a host: it waits for an answer like a question
     "umbrella_stuck": "notify_run_failed",  # a stuck umbrella final stage needs the owner like a failed run
     "stub": "notify_run_failed",  # an orphaned stub (#651) needs a decision like a failed run
+    "brain_recurring": "notify_run_failed",  # "fix the source" (#1041): a decision for the owner, like a manager item
     "manager": "notify_run_failed",  # the manager's suggestion replaces the plain item a failed run would push (#411)
 }
 BURST_MAX = 5  # more new items than this within BURST_WINDOW_S become one summary message
@@ -53,9 +54,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "stub": "🪧", "web_access": "🌐", "umbrella_stuck": "🧱"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "umbrella_stuck": "🧱"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "stub": "Orphaned stub", "web_access": "Web access", "umbrella_stuck": "Umbrella stuck"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "umbrella_stuck": "Umbrella stuck"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 
@@ -89,7 +90,7 @@ def _cause(item: AttentionItem) -> str:
     """The cause of an item: a manager item and the plain item it replaces share it (#782)."""
     from ..runtime.manager.detect import attention_cause_key  # runtime imports chat: import late
 
-    if item.kind == "manager" and item.problem_key:
+    if item.kind in ("manager", "brain_recurring") and item.problem_key:
         return item.problem_key
     return attention_cause_key(item)
 
@@ -165,7 +166,7 @@ def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None, asked:
 
     if item.kind == "usage_limit":
         return ()
-    if item.kind == "manager":  # one button per option (the recommended one starred), then Dismiss
+    if item.kind in ("manager", "brain_recurring"):  # one button per option (the recommended one starred), then Dismiss
         rows = tuple(
             (b(f"{'⭐ ' if o.recommended else ''}{_cut(o.label, 40)}", f"o{o.index}"),) for o in item.options
         )
@@ -218,7 +219,7 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
         failed = next((s for s in reversed(record.steps) if s.status == "failed"), None)
         reason = record.error.message if record.error is not None else ""
         body = (f"Failed at: {failed.node_name}\n" if failed is not None else "") + (reason or item.summary)
-    elif item.kind == "manager":
+    elif item.kind in ("manager", "brain_recurring"):
         body = "\n".join([
             item.summary, "",
             *(f"{o.index + 1}. {'⭐ ' if o.recommended else ''}{o.label}" + (f": {o.why}" if o.why else "")
@@ -516,7 +517,7 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
         set_setting(engine, _pending_key(msg), {"id": item.id, "text": None})
         return await _with_buttons(hub, item, "Send your answer as your next message. Send /menu to cancel.")
     ctx = hub.get(item.repo)
-    if item.kind == "manager":
+    if item.kind in ("manager", "brain_recurring"):
         return _titled(item, await _manager_act(ctx, item, act, f"telegram:{msg.user_id}"))
     if item.kind == "base_red":
         return Reply(await _base_red_act(ctx, act))

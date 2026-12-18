@@ -207,6 +207,43 @@ def list_all(engine: Engine) -> list[FlakyTest]:
         return list(s.exec(select(FlakyTest)).all())
 
 
+NOTE_CAP = 500  # characters of one agent note on a row
+MAX_NOTES = 5
+
+
+def agent_notes(row: FlakyTest) -> list[str]:
+    """What agents' retro learnings said about this test (`add_text`), oldest first."""
+    out: list[str] = []
+    for o in occurrences(row):
+        out += [str(n) for n in o.get("notes") or [] if isinstance(n, str)]
+    return list(dict.fromkeys(out))
+
+
+def add_text(engine: Engine, test_id: str, text: str) -> bool:
+    """Keep the text of a retro learning about a test the registry knows, on the row's newest occurrence (it moves no
+    count). False when the row or its occurrence is not there, or the text is already kept."""
+    from .runtime.redact import default_redactor  # local: the row text reaches a GitHub issue, so no secret may sit in it
+
+    text = " ".join(default_redactor().text(text).split())[:NOTE_CAP]
+    if not text:
+        return False
+    with Session(engine, expire_on_commit=False) as s:
+        row = s.get(FlakyTest, test_id)
+        if row is None:
+            return False
+        occ = occurrences(row)
+        if not occ:
+            return False
+        if text in agent_notes(row):
+            return False
+        notes = [n for n in occ[-1].get("notes") or [] if isinstance(n, str)]
+        occ[-1]["notes"] = [*notes, text][-MAX_NOTES:]
+        row.occurrences_json = json.dumps(occ)
+        s.add(row)
+        s.commit()
+        return True
+
+
 def has_text(row: FlakyTest) -> bool:
     """At least one occurrence kept a failure text: without any, a fix ticket gives the Coder nothing to work with."""
     return any(str(o.get("excerpt") or "").strip() for o in occurrences(row))
@@ -489,6 +526,12 @@ def fix_ticket_body(row: FlakyTest, excerpts: dict[str, str] | None = None) -> s
     ex = (excerpts or {}).get(row.test_id)
     if ex:
         lines += ["", "## Log excerpt", "", "```", ex.replace("```", "'''"), "```"]
+    notes = agent_notes(row)
+    if notes:
+        from .runtime.redact import default_redactor
+
+        red = default_redactor()
+        lines += ["", "## What agents noted", "", *(f"- {red.text(n)}" for n in notes)]
     lines += ["", marker_of(row.test_id)]
     return "\n".join(lines)
 

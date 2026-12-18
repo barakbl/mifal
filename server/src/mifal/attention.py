@@ -502,6 +502,21 @@ def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
+def _manager_kind(row: Any) -> str:
+    """`brain_recurring` for the "fix the source" offer (a fact the brain keeps re-learning), else `manager`."""
+    if row.kind == "track_record" and store_detail(row).get("track_record") == "brain_recurring":
+        return "brain_recurring"
+    return "manager"
+
+
+def store_detail(row: Any) -> dict[str, Any]:
+    try:
+        d = json.loads(row.detail_json or "{}")
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
 def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], set[str]]:
     """The board manager's suggestions (#411, docs/manager.md): one item per problem that waits for the owner's choice,
     and the cause keys of those problems (their plain items are not listed next to them)."""
@@ -541,7 +556,7 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
         keys.add(row.key)
         offer = _promotion(ctx, row, options)
         out.append(AttentionItem(
-            id=_id("manager", row.key, row.last_decision_id), kind="manager", repo=ctx.id, repo_name=name,
+            id=_id("manager", row.key, row.last_decision_id), kind=_manager_kind(row), repo=ctx.id, repo_name=name,
             workflow=issue.workflow_id if issue is not None else None, issue_number=row.ticket,
             title=issue.title if issue is not None else "", since=event.at if event is not None else row.first_seen,
             summary=str(data.get("analysis") or row.summary), action="manager_apply",

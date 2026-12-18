@@ -223,6 +223,29 @@ What happens to a learning on its way from the retro to a note, and where it use
   (`POST /runs/{ticket}/{seq}/retro/retry`, 409 when the retro did not fail). A transient error (timeout, rate limit,
   overloaded, connection) is retried once by itself after `RETRO_RETRY_DELAY_S`; `RetroRecord.error_kind` and
   `attempts` say what happened.
+- **Routing (issue #1041).** Some learnings belong elsewhere, and the gate sends them there with a reason the digest
+  shows (`runtime/learning_route.py`; the retro prompt says the same, so fewer are proposed):
+
+  | learning | goes |
+  |---|---|
+  | its claim is a duration ("takes about N s/min") | dropped, reason `duration`: it changes with the machine and the load |
+  | `flaky-test` naming a test the flaky registry knows (active, seen in the last 7 days) | dropped, reason `flaky_registry`; its text is kept on the registry row (`flaky.add_text`) and shows in the fix ticket |
+  | `flaky-test` naming a test the registry does not know | stays a candidate, with the test id in its body |
+  | a lint or type error whose code (`F821`, `[attr-defined]`) the failing output of the run already names | dropped, reason `tool_explains` |
+
+  The reasons count in `dropped_by_reason` like the evidence ones.
+- **Fix the source (issue #1041).** A fact that keeps coming back is a bug in its source (an instruction, a doc, the
+  environment), not missing knowledge. When a note or candidate was restated or confirmed 3 times within 30 days (the
+  `restated` and `confirmed` events of `raw/.learning-events.jsonl`; a restatement counts once per run, a confirmation
+  once per event; never for fewer), the manager sweep raises one Inbox item, attention kind `brain_recurring`:
+  "Agents keep re-learning <title>" (`runtime/brain_recurring.py`). It shows the fact, each sighting with its run, and
+  the likely source: the first line of `CLAUDE.md`, `AGENTS.md`, `docs/`, `scripts/` or `.mifal/agents/` that holds a
+  command or `NAME=value` of the evidence (else the environment variable alone). Options:
+  - **Open a ticket**, prefilled with the above; the item shows the whole ticket before anything is created.
+  - **Report to mifal**, only when the source is one of mifal's own files (a seed prompt or check, a shipped plugin, an
+    environment variable) and `manager.report_misses` is on, the same opt-in as the manager's harness review. In
+    mifal's own repo there is only the ticket.
+  - **Dismiss.** The item key holds a hash of the note's text, so it is not raised again until the text changes.
 - **Lint scope.** A repo's page shows its own and `topics/` problems, plus the vault-wide ones (index.md links);
   `brain_index.scope_problems` drops problems about another repo's notes. The librarian forgets a repo's memo entry in
   `raw/.lint-last.json` when its problems are gone.

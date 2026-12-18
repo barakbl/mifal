@@ -28,6 +28,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   base_red: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
   usage_limit: { icon: PauseIcon, cls: 'text-status-warn-text' },
   manager: { icon: CompassIcon, cls: 'text-brand' },
+  brain_recurring: { icon: BookOpenIcon, cls: 'text-status-warn-text' },
   stub: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
   web_access: { icon: GlobeIcon, cls: 'text-status-warn-text' },
   umbrella_stuck: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
@@ -219,7 +220,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
   const pending = state?.status === 'pending'
   const pendingOp = state?.status === 'pending' ? state.op : undefined
   const btn = 'w-full sm:w-auto'
-  const suggests = item.kind === 'manager'
+  const suggests = item.kind === 'manager' || item.kind === 'brain_recurring'
   const stub = item.kind === 'stub'
   const info = item.kind === 'usage_limit'
   const [localOpen, setLocalOpen] = useState(false)

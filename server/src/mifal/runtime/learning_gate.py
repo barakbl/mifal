@@ -34,7 +34,7 @@ from .. import brain, brain_index, features
 from ..brain import Vault
 from ..schemas import NO_SECOND_RUN_KINDS, KindStats, LearningStats, RunRecord
 from ..util import atomic_write
-from . import learning_match
+from . import learning_match, learning_route
 from .paths import TRACE_JSONL, RuntimePaths
 from .redact import Redactor, default_redactor
 
@@ -361,6 +361,7 @@ REASONS = {
     "unparseable": "not a path:line, a command or a run id",
     "no_support": "only run ids, nothing that supports the claim",
     "line_moved": "the line is gone but the file exists: kept as the file",
+    **learning_route.REASONS,  # duration, flaky_registry, tool_explains: where the learning goes instead of a note
 }
 
 
@@ -907,9 +908,10 @@ def requalify_open(vault: Vault, repo: str, now: datetime | None = None) -> list
 
 def gate(
     vault: Vault, repo: str, learnings: list[Any], run: RunEvidence, now: datetime | None = None,
-    redactor: Redactor | None = None,
+    redactor: Redactor | None = None, engine: Any = None,
 ) -> Gated:
-    """Check the evidence, apply the bar. Candidates and the event log are updated (under the vault lock)."""
+    """Check the evidence, apply the bar. Candidates and the event log are updated (under the vault lock). `engine` is
+    the repo's database: the flaky-test registry lives there (without it that routing is skipped)."""
     out = Gated()
     with vault.lock:
         n_runs = count_run(vault, repo, run.run_key)
@@ -939,6 +941,13 @@ def gate(
                 out.dropped_why[lr.title] = verdict.failures()
                 log_event(vault, "dropped", repo, lr.title, now, reasons=verdict.reasons)
                 continue
+            routed = learning_route.route(lr, run, engine, _now(now))  # a duration, a known flaky test, an error the tool explains
+            if routed is not None:
+                out.dropped.append(lr.title)
+                out.dropped_why[lr.title] = [EvidenceResult(lr.title, False, routed.reason)]
+                log_event(vault, "dropped", repo, lr.title, now, reasons=[routed.reason])
+                continue
+            lr = learning_route.link_flaky(lr)
             machine = learning_match.is_machine_fact(lr.kind, good)
             if lr.same_as in confirmed_ids or candidate_id("" if machine else repo, lr.title) in confirmed_ids:
                 continue  # restates a candidate this run already confirmed
