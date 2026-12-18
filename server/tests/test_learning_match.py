@@ -14,7 +14,9 @@ from mifal.schemas import IssueRef, RetroLearning, RunRecord
 
 NOW = datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)
 
-# What the Seen once list of 18 Dec 2026 held, as (title, body, evidence): each group is one fact.
+# The Seen once list of 18 Dec 2026, as (title, body, evidence): each group is one fact. The titles are the ones from the
+# ticket; the bodies and evidence are reconstructed, NOT copied from the vault (it is outside the Coder's reach). The
+# owner can paste the real entries here and retune TITLE_SHARE / TEXT_JACCARD if a pair fails.
 ARIA = [
     ("Playwright click on aria-disabled element needs force",
      "Playwright waits for an aria-disabled element to become enabled, so the click times out. Pass force: true.",
@@ -92,6 +94,13 @@ def test_unrelated_pairs_of_the_list_do_not_match() -> None:
     for a in TITLE_ATTR + SERIAL:
         for b in PYTHONPATH:
             assert not same(a, b) and not same(b, a)
+
+
+def test_a_shared_generic_command_alone_does_not_match_unrelated_learnings() -> None:
+    a = ("Quote globs in zsh", "An unmatched pattern stops the shell.", ["`cd server && uv run pytest -q` → ok"])
+    b = ("Playwright needs force on aria-disabled", "The click times out otherwise.", ["`uv run pytest -q` → ok"])
+    assert learning_match.command_match(a[2], b[2])
+    assert not same(a, b) and not same(b, a)
 
 
 def test_a_command_or_a_symbol_alone_matches_and_a_trivial_command_or_bare_path_does_not() -> None:

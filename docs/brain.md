@@ -187,7 +187,7 @@ What happens to a learning on its way from the retro to a note, and where it use
   notes and `topics/`, and the titles noted in the last 90 days. Two entries match on any of three signals: their
   titles share 60% of the smaller title's words (3 at least; plurals count as one word) or title and body share 30%
   of their words (stop words out, like `make_signature`); their evidence holds the same command after `norm_cmd` (a
-  bare `git` or `ls` does not count); or both cite the same `path: symbol` (a bare path is not enough). The new
+  bare `git` or `ls` does not count, and the texts must share two words); or both cite the same `path: symbol` (a bare path is not enough). The new
   learning then counts as a sighting: an open candidate becomes confirmed (`how: restated`, second run); a note gets
   `runs` + 1, `last_confirmed` and the run in `restated_runs` (once per run, written to the merged vault like a
   re-check since no word changes; a note with a change waiting for approval is only logged) and no candidate is

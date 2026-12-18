@@ -5,7 +5,7 @@ Pure and deterministic, no model call. Two entries match when any of three signa
 1. **Words.** Their titles share enough distinctive words (`TITLE_SHARE` of the smaller title), or their titles and
    bodies together do (`TEXT_JACCARD`). Words are normalised like `make_signature` does (`brain_index._tokens`).
 2. **Command.** Their evidence holds the same command after `norm_cmd` (a trivial command such as a bare `git` or `ls`
-   proves nothing).
+   proves nothing) and their texts share at least `MIN_COMMAND_WORDS` words: a command only corroborates.
 3. **File and symbol.** Both cite the same `path: symbol`. A bare path is not enough: many facts live in one file.
 
 `gate()` asks `find_match` against the open candidates, then the notes, then the titles noted in the last 90 days.
@@ -27,6 +27,9 @@ TEXT_JACCARD = 0.3
 #: a command this short, or one of these alone, is not evidence of the same fact
 _TRIVIAL_COMMANDS = frozenset({"git", "ls", "cd", "cat", "echo", "pwd", "uv", "npm", "make", "python", "pytest"})
 MIN_COMMAND_CHARS = 6
+#: a shared command only corroborates: the two texts must also share this many words (`uv run pytest -q` is cited by
+#: unrelated learnings)
+MIN_COMMAND_WORDS = 2
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,10 @@ def words_match(title: str, body: str, other_title: str, other_body: str) -> boo
         return False
     ta, tb = a | _tokens(body), b | _tokens(other_body)
     return len(ta & tb) >= MIN_TITLE_WORDS and len(ta & tb) / len(ta | tb) >= TEXT_JACCARD
+
+
+def _shared_words(title: str, body: str, other_title: str, other_body: str) -> int:
+    return len((_tokens(title) | _tokens(body)) & (_tokens(other_title) | _tokens(other_body)))
 
 
 def _commands(items: list[str] | tuple[str, ...]) -> set[str]:
@@ -105,7 +112,7 @@ def find_match(learning: Any, evidence: list[str], docs: list[Doc]) -> Match | N
     for d in docs:
         if words_match(title, body, d.title, d.body):
             return Match(d, "words")
-        if command_match(evidence, d.evidence):
+        if command_match(evidence, d.evidence) and _shared_words(title, body, d.title, d.body) >= MIN_COMMAND_WORDS:
             return Match(d, "command")
         if symbol_match(evidence, d.evidence):
             return Match(d, "symbol")
