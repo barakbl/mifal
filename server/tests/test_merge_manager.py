@@ -674,6 +674,8 @@ def test_the_stability_job_is_never_waited_for_and_never_blocks_the_merge(live, 
         set_state(live, pr, "unstable")
         assert outcome_of(live, number)["outcome"] == "merging"
         assert eventually(lambda: state_of(live, pr) == "merged", seen=lambda: (state_of(live, pr), stage_of(live, number)))
+        # the stage keeps the line's turn a moment after the PR merges: the next card would read "In line" (train)
+        assert eventually(lambda: ctx_of(live).runtime.line_holder("main") is None, seen=lambda: ctx_of(live).runtime.line_holder("main"))
     other = seed(live, 76, "low")
     fake(live).set_checks(sha_of(live, other), [GhCheck(name="test", state="failure"), GhCheck(name="stability", state="pending")])
     set_state(live, other, "unstable")
