@@ -111,6 +111,32 @@ describe('Knowledge page: seen once and why learnings were dropped', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Dropped “BSD sed on macOS”', expect.anything()))
   })
 
+  it('says how many more runs and which date a candidate expires after', async () => {
+    renderPage(view([], { learning_stats: STATS, candidates: [{ ...CAND, runs_left: 14 }, { ...CAND, id: 'c-2', title: 'Two', runs_left: 1 }, { ...CAND, id: 'c-3', title: 'Three', runs_left: 0 }] }))
+    const rows = await screen.findAllByTestId('candidate-expiry')
+    expect(rows[0]).toHaveTextContent(/expires after 14 more runs, not before/)
+    expect(rows[1]).toHaveTextContent(/expires after 1 more run, not before/)
+    expect(rows[2]).toHaveTextContent(/expires \d/)
+    expect(rows[2]).not.toHaveTextContent(/more run/)
+  })
+
+  it('shows the per-kind scores, the rate only from 5 candidates, and switches the window', async () => {
+    const k = (o: object) => ({ proposed: 6, candidates: 6, confirmed: 3, expired: 1, rate: 0.75, median_days_to_confirm: 4.5, ...o })
+    const by_kind = {
+      '30': { environment: k({}), decision: k({ candidates: 2, rate: null, median_days_to_confirm: null }) },
+      '90': { environment: k({ confirmed: 9 }) },
+    }
+    renderPage(view([], { learning_stats: { ...STATS, by_kind } }))
+    const t = await screen.findByTestId('kind-stats')
+    expect(within(t).getByTestId('kind-stat-environment')).toHaveTextContent('75% confirmed')
+    expect(within(t).getByTestId('kind-stat-environment')).toHaveTextContent('9 confirmed')
+    expect(within(t).queryByTestId('kind-stat-decision')).toBeNull() // the 90-day window is shown first
+    await userEvent.click(within(t).getByTestId('kind-window-30'))
+    const d = within(t).getByTestId('kind-stat-decision')
+    expect(within(d).getByTestId('kind-rate')).toHaveTextContent('n < 5')
+    expect(d).toHaveTextContent('2 seen once')
+  })
+
   it('expands a long candidate body with Show more', async () => {
     renderPage(view([], { learning_stats: STATS, candidates: [{ ...CAND, body_md: 'x'.repeat(200) }] }))
     const more = await screen.findByTestId('candidate-more')

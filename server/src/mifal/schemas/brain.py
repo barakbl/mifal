@@ -140,6 +140,18 @@ class BrainSearchHit(BaseModel):
     score: float = 0.0
 
 
+class KindStats(BaseModel):
+    """One kind of learning over a window (docs/brain.md §3): what became of the learnings of that kind."""
+
+    proposed: int = 0
+    candidates: int = 0  # seen once, waiting
+    confirmed: int = 0
+    expired: int = 0
+    #: confirmed / (confirmed + expired); None below 5 candidates (too few to say) or with nothing decided yet
+    rate: float | None = None
+    median_days_to_confirm: float | None = None
+
+
 class LearningStats(BaseModel):
     """The last 30 days of learnings (docs/brain.md §3): the counter on the Knowledge page."""
 
@@ -151,17 +163,21 @@ class LearningStats(BaseModel):
     #: dropped learnings by why their evidence failed (docs/brain.md §3): code -> count
     dropped_by_reason: dict[str, int] = Field(default_factory=dict)
     expiring_this_week: int = 0  # candidates that expire within 7 days
+    #: per window ("30", "90" days), then per kind of learning ("unknown" for events from before the kinds)
+    by_kind: dict[str, dict[str, KindStats]] = Field(default_factory=dict)
 
 
 class BrainCandidate(BaseModel):
-    """A learning seen once ("Seen once" on the Knowledge page): it waits for a second run until `expires_at`."""
+    """A learning seen once ("Seen once" on the Knowledge page): it waits for a second run until `expires_at`
+    (30 days after first seen) and `runs_left` more finished runs of the repo have passed."""
 
     id: str
     title: str
     body_md: str = ""
     kind: str = ""
     first_seen: str
-    expires_at: str
+    expires_at: str  # the day it can expire at the earliest ("not before")
+    runs_left: int = 0  # finished runs of the repo still needed before it can expire
 
 
 class BrainView(BaseModel):

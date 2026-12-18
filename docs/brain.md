@@ -99,13 +99,22 @@ the digest as before (the schema still asks for the fields).
   enough; the learning keeps only those. A `path:line` whose line is gone is accepted as `path`, and commands are
   compared after `norm_cmd`. A learning with none is dropped, and the digest lists it as
   "dropped: evidence not found: <item> (<reason>)" (see The funnel below).
-- **The bar.** `failure`, `repair` and `answer` learnings qualify at once. An `observation` becomes a **candidate** in
+- **The bar.** `failure`, `repair` and `answer` learnings qualify at once. The bar for an `observation` depends on its
+  `kind`. A `decision`, `convention` or `architecture` is made once, so a second sighting never comes: it qualifies when
+  its evidence checks out (`NO_SECOND_RUN_KINDS`), and the digest says "Qualified by the kind of learning". These kinds
+  never merge without approval (`Vault.auto_merge`), so a person's approval of the brain diff is their check. An
+  `environment`, `test-howto` or `flaky-test` observation becomes a **candidate** in
   `raw/.candidates.json` (id, repo, title, body, evidence, the runs that saw it, first and last seen). The retro's
   brief lists the open candidates, and it sets `same_as: <candidate id>` when a learning restates one. A candidate
   qualifies when a **second run** reports it (the same run twice does not count); it is also confirmed when its
   signature appears in a later run's trace, when a failure search would have matched it, or when the person keeps it
-  (see The funnel below). A candidate not confirmed within 30 days expires (the Knowledge page lists it under "Seen
-  once" before then); the digest and the librarian's brief list it and the librarian writes it to its repo's `log.md` as expired.
+  (see The funnel below). A candidate expires only when **both** 30 days (`EXPIRE_DAYS`) **and** the repo's next 20 finished
+  runs (`EXPIRE_RUNS`, counted by the gate in `raw/.run-counts.json`) have passed since it was first seen, and never
+  later than 180 days (`HARD_CAP_DAYS`): a busy repo behaves as before, a quiet repo keeps its candidates until it has run
+  enough to judge them (the Knowledge page lists them under "Seen once" before then). On upgrade a one-time pass
+  (`requalify_open`, once per repo, marker `raw/.bar-by-kind.json`) moves the open candidates of the kinds that no
+  longer wait to "Proposed learnings" ("Qualified by the new bar"); candidates without a `kind` stay, and candidates
+  from before the run counter start their run clock then. The digest and the librarian's brief list it and the librarian writes it to its repo's `log.md` as expired.
 - **Only qualifying learnings reach the librarian**, in the digest's "Proposed learnings", each with its trigger,
   evidence and number of runs. The digest also lists "Dropped learnings", "Candidates waiting" and "Candidates
   expired", which are not sources for notes. The librarian writes a note only for a listed learning and puts its
@@ -144,7 +153,11 @@ the digest as before (the schema still asks for the fields).
   learning. `BrainView.learning_stats` (null while the toggle is off) sums the last 30 days; the Knowledge page shows
   it, and each pending card shows the note's trigger, evidence (a `path:line` links to the file on GitHub) and "Seen
   in N runs". "Became notes" counts learnings handed to the librarian, not notes approved later. `dropped_by_reason` breaks the
-  dropped count down by reason code, and `expiring_this_week` counts the candidates that expire within 7 days.
+  dropped count down by reason code, and `expiring_this_week` counts the candidates that can expire within 7 days.
+  `by_kind` gives, per window (30 and 90 days) and per kind, proposed, candidates, confirmed and expired, the
+  confirmation rate (confirmed / (confirmed + expired); shown only from 5 candidates, below that only the counts) and the
+  median days to confirmation, so you can see which kinds are worth proposing; the retro's brief gets one line with them.
+  Events carry `learning_kind` from #1039 on; older ones count as "unknown".
 
 #### The funnel (issue #722)
 
@@ -177,8 +190,9 @@ What happens to a learning on its way from the retro to a note, and where it use
   of a failed check shares 3 words with the candidate's title and body (`how: failure_search`). It runs at every
   retro, also when the retro proposed nothing; the run that first saw a candidate never confirms it. A confirmed
   candidate goes to "Proposed learnings" ("Confirmed by: trace") and a `confirmed` event is logged.
-- **Seen once.** `BrainView.candidates` lists the open candidates with `expires_at` (first seen + 30 days). The
-  Knowledge page shows them under "Seen once" with **Keep** (`POST /brain/candidates/{id}/keep`: the candidate
+- **Seen once.** `BrainView.candidates` lists the open candidates with `expires_at` (first seen + 30 days: "not
+  before") and `runs_left` (finished runs of the repo still to wait for). The Knowledge page shows each as "Expires after
+  14 more runs, not before 3 Jan" under "Seen once", with **Keep** (`POST /brain/candidates/{id}/keep`: the candidate
   becomes a raw `feedback` entry that qualifies at once, trigger `answer`, so it is a pending note you approve) and
   **Drop** (`.../drop`). `learning_stats.expiring_this_week` and the daily's "Since last daily" block say how many
   expire within 7 days.

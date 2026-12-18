@@ -90,9 +90,17 @@ export interface LearningStats {
   dropped_by_reason?: Record<string, number>
   /** candidates that expire within 7 days */
   expiring_this_week?: number
+  /** per window ("30", "90" days), then per kind of learning */
+  by_kind?: Record<string, Record<string, KindStats>>
 }
-/** a learning seen once: waits for a second run until `expires_at` */
-export interface BrainCandidate { id: string; title: string; body_md: string; kind: string; first_seen: string; expires_at: string }
+/** What became of one kind of learning in a window; `rate` is null below 5 candidates (the counts still show) */
+export interface KindStats {
+  proposed: number; candidates: number; confirmed: number; expired: number
+  rate: number | null
+  median_days_to_confirm: number | null
+}
+/** a learning seen once: waits for a second run; expires after `runs_left` more runs of the repo, not before `expires_at` */
+export interface BrainCandidate { id: string; title: string; body_md: string; kind: string; first_seen: string; expires_at: string; runs_left?: number }
 
 /** The brain map (docs/brain.md, Map): one repo's notes as boxes — mirrors schemas/brain_map.py */
 /** What needs attention on a note (docs/brain.md, Map health). */

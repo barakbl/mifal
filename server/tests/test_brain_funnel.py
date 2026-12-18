@@ -155,6 +155,9 @@ def test_a_retro_restating_a_candidate_the_run_confirmed_is_not_a_new_candidate(
 def test_expiring_lists_candidates_within_the_week_and_take_removes_one(tmp_path: Path, vault: brain.Vault) -> None:
     cand = _candidate(tmp_path, vault)
     assert learning_gate.expiring(vault, REPO, now=T0 + timedelta(days=10)) == []
+    assert learning_gate.expiring(vault, REPO, now=T0 + timedelta(days=23)) == []  # the runs are not through yet
+    for i in range(learning_gate.EXPIRE_RUNS):
+        learning_gate.count_run(vault, REPO, f"filler/{i}")
     assert [c["id"] for c in learning_gate.expiring(vault, REPO, now=T0 + timedelta(days=23))] == [cand["id"]]
     assert learning_gate.stats(vault, REPO, now=T0 + timedelta(days=23)).expiring_this_week == 1
     assert learning_gate.take_candidate(vault, REPO, cand["id"], now=T0)["id"] == cand["id"]
@@ -179,6 +182,8 @@ def _seed_candidate(live: TestClient) -> tuple[brain.Vault, str, str]:  # noqa: 
     ev = evidence_of(Path(vault.path).parent, run_of(1))
     learning_gate.gate(vault, repo, [lr("Seen once fact", trigger="observation")], ev, now=seen)
     (cand,) = learning_gate.open_candidates(vault, repo)
+    for i in range(learning_gate.EXPIRE_RUNS):  # the repo has run enough: only the days are left
+        learning_gate.count_run(vault, repo, f"filler/{i}")
     return vault, repo, cand["id"]
 
 
@@ -187,6 +192,7 @@ def test_the_view_lists_candidates_and_keep_files_a_pending_entry(live: TestClie
     view = live.get(f"{R}/brain").json()
     (c,) = view["candidates"]
     assert c["id"] == cid and c["title"] == "Seen once fact" and c["expires_at"] > c["first_seen"]
+    assert c["runs_left"] == 0
     assert view["learning_stats"]["expiring_this_week"] == 1
     res = live.post(f"{R}/brain/candidates/{cid}/keep")
     assert res.status_code == 200 and res.json()["candidates"] == []

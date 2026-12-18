@@ -187,6 +187,8 @@ class RepairOutput(BaseModel):
 LearningTrigger = Literal["failure", "repair", "answer", "observation"]
 LearningKind = Literal["decision", "convention", "architecture", "environment", "flaky-test", "test-howto"]
 LEARNING_KINDS: tuple[str, ...] = ("decision", "convention", "architecture", "environment", "flaky-test", "test-howto")
+#: observations of these kinds are made once (a decision, a convention): they qualify without a second run
+NO_SECOND_RUN_KINDS: tuple[str, ...] = ("decision", "convention", "architecture")
 LEARNING_TRIGGERS: tuple[str, ...] = ("failure", "repair", "answer", "observation")
 
 
