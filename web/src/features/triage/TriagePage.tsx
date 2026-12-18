@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { CheckIcon, FilterXIcon, ListChecksIcon, PlusIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -14,7 +14,6 @@ import { cn } from '@/lib/utils'
 import { CloseDialog } from './CloseDialog'
 import { AUTONOMY_LEVELS, autonomyLabel } from '@/features/autonomy/lib'
 import { useApplyTriage, useCloseTickets, useRepoName, useTriage, useUndoBatches, type AppliedBatch, type ApplyOutcome } from './hooks'
-import { RecentList } from './RecentList'
 import { TriageRow } from './TriageRow'
 import { TriageShell } from './TriageShell'
 import { TriageSkeleton } from './TriageSkeleton'
@@ -216,20 +215,11 @@ export default function TriagePage() {
     body = <ListError message={(q.error as Error).message} fetching={q.isFetching} onRetry={() => void q.refetch()} stale={false} />
   } else if (items.length === 0 && (!isFiltered(filters) || q.data?.untriaged_count === 0)) {
     body = (
-      <>
-        <section data-testid="triage-empty" className="mb-8 flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
-          <div className="mb-4 grid size-11 place-items-center rounded-full bg-status-ok/15 text-status-ok"><CheckIcon className="size-5" aria-hidden /></div>
-          <h2 className="text-base font-semibold">All triaged</h2>
-          <p className="mt-1 max-w-sm text-sm text-muted-foreground">No untriaged issues in your connected repos. New issues show up here, and you get a notification when they arrive.</p>
-        </section>
-        <section data-testid="empty-recent">
-          <div className="mb-2 flex items-baseline justify-between gap-3">
-            <h2 className="text-base font-semibold">Recently triaged</h2>
-            <Link to={filters.repo ? `/triage/recent?repo=${encodeURIComponent(filters.repo)}` : '/triage/recent'} data-testid="see-all-recent" className="rounded-sm text-sm text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2 touch-target-inline">See all</Link>
-          </div>
-          <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} limit={4} />
-        </section>
-      </>
+      <section data-testid="triage-empty" className="mb-8 flex flex-col items-center rounded-2xl border border-dashed px-6 py-12 text-center">
+        <div className="mb-4 grid size-11 place-items-center rounded-full bg-status-ok/15 text-status-ok"><CheckIcon className="size-5" aria-hidden /></div>
+        <h2 className="text-base font-semibold">All triaged</h2>
+        <p className="mt-1 max-w-sm text-sm text-muted-foreground">No untriaged issues in your connected repos. New issues show up here, and you get a notification when they arrive.</p>
+      </section>
     )
   } else if (items.length === 0) {
     body = (
