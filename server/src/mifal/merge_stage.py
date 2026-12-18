@@ -43,6 +43,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import publish as publish_mod
+from . import publish_guard
 from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
@@ -56,6 +58,7 @@ from .runtime.trace import TraceWriter
 from .schemas import MergeOutcome, Risk, TokenUsage
 from . import model_override
 from .settings import load_settings
+from .workflows import WorkflowNotFound, WorkflowStore
 
 log = logging.getLogger("mifal.merge")
 
@@ -545,6 +548,10 @@ class MergeStage:
         rounds = 0
         all_conflicted: set[str] = set(conflicted)
         while conflicted:
+            if self._publish_record() is not None:  # no Coder to resolve it: the person republishes
+                await self._abort_rebase()
+                raise StageFailed("conflict", "The publish conflicts with " + ", ".join(conflicted[:10])
+                                  + " on the base branch, and a publish has no Coder to resolve it. Publish again.")
             rounds += 1
             if rounds > MAX_RESOLVE_ROUNDS:
                 await self._abort_rebase()
@@ -1312,6 +1319,8 @@ class MergeStage:
                     if not await self._rerebase(current):
                         await asyncio.sleep(mm._WAIT_INTERVAL_S)
                     continue
+                if current.state == "open":
+                    await self._publish_guard(current)  # a publish PR: the guard on the rebased head
                 outcome, merged = await asyncio.to_thread(
                     mm._decide, hub, self.engine, rules, req.number, req.pr, req.run_seq,
                     mm.current_level(self.project, self.engine, req.number, req.run_seq, Risk(level=req.level, note="")) if self.rescored else req.level,
@@ -1395,6 +1404,35 @@ class MergeStage:
                         "sha_mismatch": "sha_mismatch"}.get(kind, "blocked")
             self._step("Checks", "failed", outcome.detail)
             raise StageFailed(category, outcome.detail)
+
+    def _publish_record(self) -> "publish_mod.PublishRecord | None":
+        """The record of this issue when its board is a `publish` board (None for every other board)."""
+        try:
+            if WorkflowStore(self.project).meta(self.req.workflow_id).type != "publish":
+                return None
+        except WorkflowNotFound:
+            return None
+        rec = publish_mod.record_for_issue(self.project.root, self.req.number)
+        if rec is None:
+            raise StageFailed("error", f"No publish record for issue #{self.req.number}.")
+        return rec
+
+    async def _publish_guard(self, pr: GhPr) -> None:
+        """The path guard again, on the PR's branch as the stage last fetched or pushed it (the rebased head): a PR edited
+        by hand cannot slip through."""
+        rec = self._publish_record()
+        if rec is None:
+            return
+        self._step("Checks", "running", "Running the path guard on the head.")
+        try:
+            found = await asyncio.to_thread(publish_guard.check_diff, self.worktree, f"origin/{pr.base}", rec.dir,
+                                            rec.target, f"origin/{pr.head}")
+        except publish_guard.GuardError as exc:
+            raise StageFailed("error", f"The path guard could not read the diff: {exc}") from exc
+        if found:
+            self._step("Checks", "failed", found[0])
+            raise StageFailed("error", f"The path guard refuses this head: {found[0]}"
+                              + (f" (and {len(found) - 1} more)" if len(found) > 1 else ""))
 
     @staticmethod
     def _accepted_text(outcome: MergeOutcome) -> str:

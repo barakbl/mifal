@@ -544,6 +544,15 @@ class GhCliGitHub:
         data = self._get(f"repos/{self._repo}")
         return (data or {}).get("default_branch") or "main"
 
+    def pages_url(self) -> str | None:
+        """The GitHub Pages site of the repo (`GET /repos/{o}/{r}/pages` → `html_url`); None when it has none."""
+        try:
+            data = self._get(f"repos/{self._repo}/pages")
+        except GitHubError:  # 404: no Pages site
+            return None
+        url = (data or {}).get("html_url") if isinstance(data, dict) else None
+        return str(url) if url else None
+
     def get_ref_sha(self, ref: str) -> str:
         """The commit a branch, tag or sha points at (`GET commits/<ref>`); HTTP 404 when it does not exist."""
         data = self._get(self._repo_path(f"commits/{quote(ref, safe='/')}"))

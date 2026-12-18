@@ -57,12 +57,13 @@ binding; this file is the contract every builder works against.
 
 - `WorkflowType{id, name, icon, color, builtin}`, table `workflow_types` in the home DB. Built-ins always present
   and undeletable (their name/icon/color are editable): `dev` (icon `code`, color `blue`, "Development") and `input`
-  (icon `gauge`, color `amber`, "Input"), `research`, and `release` (icon `rocket`, color `green`, "Release").
+  (icon `gauge`, color `amber`, "Input"), `research`, `release` (icon `rocket`, color `green`, "Release"), `design`, `net`, and `publish` (icon `globe`, color `slate`,
+  "Publish", docs/publish.md).
 - `icon` ∈ `WORKFLOW_ICONS` (curated lucide names), `color` ∈ `WORKFLOW_COLORS` (palette token names); the web maps
   them to components/classes.
 - A type is a label: icon + color + grouping/filter + the starting template (`dev` → `templates/dev/`, `input` →
   `templates/input/` = Start → Agent → End, `research` → `templates/research/`, `release` →
-  `templates/release/changelog-release.yaml`; custom types have no template). Every type runs on GitHub issues.
+  `templates/release/changelog-release.yaml`, `publish` → `templates/publish/publish.yaml`; custom types have no template). Every type runs on GitHub issues.
 - Deleting a type in use by any registered repo's workflow → 409 `{reason: "type_in_use", used_by: [{repo,
   workflow}]}`.
 - API (global): `GET /api/workflow-types`, `POST` (`CreateWorkflowTypeRequest`, id slugged from name when absent),
@@ -83,6 +84,12 @@ itself, fails unless the top entry is for that same tag, and creates the GitHub 
 notes; an existing release for the tag passes. The tag lands on the default branch head, so it comes before the
 CHANGELOG pull request merges (known limitation). Release creation errors fail as environment, with the first
 line in the summary.
+
+### Publish workflow
+
+Type `publish`, template `publish`: Start → Stage files (check) → Path guard (check) → End, with no agent. It puts a
+set of static files into the repo's publish folder and merges them with no AI review, because the deterministic path
+guard proves the PR touches nothing outside its target. See `docs/publish.md`.
 
 ## 4. Claims: which issue belongs to which workflow
 

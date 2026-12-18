@@ -44,6 +44,7 @@ from .api.net_routes import router as net_router
 from .api.runtime_routes import router as runtime_router
 from .api.sse import install_server_exit_hook
 from .api.workflow_routes import _Invalid
+from .api.publish_routes import router as publish_router
 from .api.workflow_routes import router as workflow_router
 from .runtime.ports import GitHubError
 from .workflows import (
@@ -267,6 +268,7 @@ def create_app(
     app.include_router(global_router)
     app.include_router(repo_router)
     app.include_router(workflow_router)
+    app.include_router(publish_router)
     app.include_router(runtime_router)
     app.include_router(design_router)
     app.include_router(net_router)

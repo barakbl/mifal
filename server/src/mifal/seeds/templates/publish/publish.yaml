@@ -1,0 +1,19 @@
+# Template for workflow type `publish`: Start -> Stage files (check) -> Path guard (check) -> End. No agent.
+# `publish-stage.sh` copies the staged files into <publish dir>/<target>/ (or removes it) and commits; `publish-guard.sh`
+# proves the diff touches nothing else. The merge line then merges the PR with no review (docs/publish.md).
+# There is no agent to fix a failure: each `fail` edge loops back to its own check with max_retries 0, so the run stops there.
+name: Publish
+description: Put static files into the repo's publish folder, check the paths and merge with no AI reviews
+order: 10
+schema_version: 1
+nodes:
+  - {id: n_start, type: start, name: Start, position: {x: 0, y: 0}, trigger_label: "mifal:ready"}
+  - {id: n_stage, type: check, name: Stage files, position: {x: 448, y: 0}, check: publish-stage.sh}
+  - {id: n_guard, type: check, name: Path guard, position: {x: 896, y: 0}, check: publish-guard.sh}
+  - {id: n_end, type: end, name: Done, position: {x: 1344, y: 0}, final_label: "mifal:done"}
+edges:
+  - {id: e_start_stage, source: n_start, target: n_stage, outcome: done, label: null, max_retries: null}
+  - {id: e_stage_guard, source: n_stage, target: n_guard, outcome: pass, label: null, max_retries: null}
+  - {id: e_guard_end, source: n_guard, target: n_end, outcome: pass, label: null, max_retries: null}
+  - {id: e_stage_fail, source: n_stage, target: n_stage, outcome: fail, label: null, max_retries: 0}
+  - {id: e_guard_fail, source: n_guard, target: n_guard, outcome: fail, label: null, max_retries: 0}

@@ -15,6 +15,7 @@ import inspect
 import json
 import logging
 import shlex
+import sys
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
@@ -2228,6 +2229,7 @@ class RunExecutor:
             **self._allowed, **worker_env(self._allowed),
             "MIFAL_PROJECT": str(self.env.project.root), "MIFAL_TICKET": r.ticket, "MIFAL_RUN_DIR": str(self.run_dir),
             "MIFAL_STEP_DIR": str(step_dir), "MIFAL_WORKTREE": str(self.worktree),
+            "MIFAL_PYTHON": sys.executable,  # the publish checks run mifal's own code (`python -m mifal.publish_guard`)
         }
 
     async def _check_script_env(self, step_dir: Path, step: StepRecord | None = None) -> dict[str, str]:
@@ -3904,6 +3906,9 @@ class RunExecutor:
         if await self._stale_branch(step, result, check_path, script):
             return False  # the branch is behind main and its failures pass there: merged, or handed to the Coder
         category = classify_failure(result)
+        if result.category == "code" and check_path.rsplit("/", 1)[-1].startswith("publish-"):
+            step.failure_category = "code"  # the publish checks judge the change itself: the base commit has nothing to say
+            return False
         ref, base = await self._baseline(step, result, check_path, script)
         base_env = base is not None and base.status == "fail" and classify_base(base) == "environment"
         if category == "environment" or base_env:

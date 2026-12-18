@@ -1,6 +1,6 @@
 // Form models for the global defaults and the per-repo overrides (docs/multirepo.md §3).
 // Values are the strings the inputs hold; for overrides an empty string means "inherit" (null).
-import { EFFORTS, type Effort, type GlobalSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride, type WebAccessSettings } from '@/lib/api/types'
+import { EFFORTS, type Effort, type GlobalSettings, type PublishSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride, type WebAccessSettings } from '@/lib/api/types'
 import { managerFromGlobalForm, managerFromRepoForm, toManagerForm, validateManager } from './managerForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
@@ -228,6 +228,9 @@ export function toRepoForm(o: RepoSettings): FormValues {
     tests_in: o.tests_in ?? INHERIT,
     brain_approval: o.brain_approval ?? INHERIT,
     env_allow: envToForm(o.env_allow),
+    publish_mode: o.publish?.mode ?? 'site',
+    publish_dir: o.publish?.dir ?? 'public',
+    publish_base_url: o.publish?.base_url ?? '',
     web_domains: (o.web_access?.domains ?? []).join(', '),
     web_planner: (o.web_access?.roles ?? ['planner', 'coder']).includes('planner') ? 'on' : 'off',
     web_coder: (o.web_access?.roles ?? ['planner', 'coder']).includes('coder') ? 'on' : 'off',
@@ -253,6 +256,10 @@ export function validateRepo(v: FormValues): FormErrors {
   const names = envFromForm(v.env_allow)
   if (names.length > MAX_ENV_ALLOW) e.env_allow = `At most ${MAX_ENV_ALLOW} variables.`
   else if (names.some((n) => !ENV_NAME_RE.test(n))) e.env_allow = 'A variable name uses letters, digits and underscores.'
+  const dir = (v.publish_dir ?? 'public').trim()
+  if (!PUBLISH_DIR_RE.test(dir) || dir.split('/').some((x) => x === '.' || x === '..')) e.publish_dir = 'A folder in the repo, such as public or docs/site: letters, digits, “.”, “_”, “-” and “/”, no “..”.'
+  const url = (v.publish_base_url ?? '').trim()
+  if (url && !/^https?:\/\/\S+$/.test(url)) e.publish_base_url = 'Start with http:// or https://, for example https://acme.github.io/website/.'
   const hosts = webDomainsFromForm(v.web_domains)
   const bad = hosts.find((h) => !WEB_HOST_RE.test(h))
   if (bad) e.web_domains = `“${bad}” is not a host. Use names such as example.org or *.example.org.`
@@ -288,6 +295,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     idle_poll_interval_s: numValue(SPECS.idle_poll_interval_s, v.idle_poll_interval_s, base.idle_poll_interval_s),
     phone_audit_max_routes: numValue(SPECS.phone_audit_max_routes, v.phone_audit_max_routes, base.phone_audit_max_routes),
     phone_audit_timeout_s: numValue(SPECS.phone_audit_timeout_s, v.phone_audit_timeout_s, base.phone_audit_timeout_s),
+    ...publishFromForm(v),
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
     manager: {
@@ -296,6 +304,16 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     },
     ...(v.web_domains === undefined ? {} : { web_access: webAccessFromForm(v, base) }), // a form without the row leaves it alone
   }
+}
+
+const PUBLISH_DIR_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+
+/** The publish section, only when it differs from the defaults (the server fills them in). */
+function publishFromForm(v: FormValues): { publish?: PublishSettings } {
+  const mode = v.publish_mode === 'download' ? 'download' : 'site'
+  const dir = (v.publish_dir ?? 'public').trim() || 'public'
+  const base_url = (v.publish_base_url ?? '').trim() || null
+  return mode === 'site' && dir === 'public' && base_url === null ? {} : { publish: { mode, dir, base_url } }
 }
 
 function webAccessFromForm(v: FormValues, base: RepoSettings): WebAccessSettings {

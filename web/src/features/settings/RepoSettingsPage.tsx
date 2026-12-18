@@ -31,6 +31,7 @@ import { ManagerSection } from './ManagerSection'
 import { managerFromRepoForm } from './managerForm'
 import { MergeSection } from './MergeSection'
 import { ProductionSection } from './ProductionSection'
+import { PublishSection } from './PublishSection'
 import { SandboxesSection } from './SandboxesSection'
 import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, ReuseAgentTestsRow, StackUmbrellasRow, TestsInRow, TextRow, WebAccessRow, WebAskRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
@@ -46,6 +47,7 @@ const SECTIONS = [
   { id: 'follow-ups', label: 'Follow-ups' },
   { id: 'labels', label: 'Labels' },
   { id: 'web-access', label: 'Web access' },
+  { id: 'publish', label: 'Publish' },
   { id: 'tests', label: 'Tests' },
   { id: 'brain', label: 'Brain' },
   { id: 'manager', label: 'Board manager' },
@@ -338,6 +340,8 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
             <WebAccessRow values={values} set={set} errors={errors} />
             <WebAskRow values={values} set={set} errors={errors} added={view.overrides.web_access?.added ?? []} />
           </SectionCard>
+
+          <PublishSection repo={repo} values={values} set={set} errors={errors} />
 
           <SectionCard id="tests" title="Tests" description="What the Run tests step runs on this machine.">
             <LocalTestsRow values={values} set={set} />

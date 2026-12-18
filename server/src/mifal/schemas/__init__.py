@@ -161,6 +161,10 @@ from .sandbox_setup import (
     SandboxApplyRequest, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxProofRequest, SandboxReason,
     SandboxRepair, SandboxSetupChatRequest, SandboxSetupChatResponse,
 )
+from .publish import (
+    PublishCreated, PublishItem, PublishList, PublishFilesRequest, PublishMode, PublishSettings, PublishSettingsView, PublishState,
+    PublishZipRequest, RELATIVE_PATH_PATTERN, check_relative_path,
+)
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
     DEFAULT_MANAGER_CAP_USD, DEFAULT_MANAGER_ESCALATION_MODEL, DEFAULT_MANAGER_MAX_AUTO, DEFAULT_MANAGER_MODEL, DEFAULT_MANAGER_REVIEW_MODEL,
@@ -273,7 +277,7 @@ __all__ = [
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
     "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
-    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
+    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "PublishCreated", "PublishItem", "PublishList", "PublishFilesRequest", "PublishMode", "PublishSettings", "PublishSettingsView", "PublishState", "PublishZipRequest", "RELATIVE_PATH_PATTERN", "check_relative_path", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "WebAnswerRequest", "WebAnswerResult", "WebChoice", "WebChoiceKind", "WebHostRequest", "WebRequestStatus", "WebRunState", "WebReviewState",
