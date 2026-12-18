@@ -717,6 +717,13 @@ class SuggestionRow(SQLModel, table=True):
     applied_at: str | None = None
     applied_action: str | None = None
     wait_minutes: int | None = None
+    #: the recommended option's forecast (#1034): the window it asked for and the sign to look for; `on_time` is
+    #: true when the cause was gone within it, false when late, null without a forecast
+    expect_within_min: int | None = None
+    expect_sign: str | None = None
+    on_time: bool | None = None
+    #: the ugly lines of the applied option, kept when the row ends `failed` or `undone` (JSON list)
+    ugly_json: str = "[]"
 
 
 class DeploymentRow(SQLModel, table=True):

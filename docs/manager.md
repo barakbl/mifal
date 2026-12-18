@@ -62,7 +62,7 @@ key on every sweep. A problem whose cause is gone becomes `resolved`.
 ## The agent
 
 Role `manager` (seed `agents/agent-manager.md`; a repo's own copy wins). It is read-only and answers a validated JSON:
-`analysis` (2 to 4 sentences), `options` (2 to 4, each `{action, params, label, why}`), `recommended` (an index into
+`analysis` (2 to 4 sentences), `options` (2 to 4, each `{action, params, label, why, good, bad, ugly}`; the recommended one also has `expect`), `recommended` (an index into
 `options`), `confidence` (0 to 1) and `escalate`. The actions are the catalog below; the brief lists the ones that are
 not `off`, with their parameters.
 
@@ -293,6 +293,40 @@ and the brain entry is written.
 * `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused, waiting}` for the toolbar
   (effective values; `waiting` = problems that wait for the owner; Pause writes the repo's override)
 * `GET /api/manager/catalog`: every action with `group`, `description`, `undo_note`, `default_level` and `risky` (the Settings page)
+
+## Good, bad and ugly (#1034)
+
+Each option has three optional lists of 0 to 2 lines (at most 120 characters a line):
+
+* `good`: what it gets right for this cause.
+* `bad`: a cost someone can plan for (a CI run, an hour of lost work, a rebase that drops commits).
+* `ugly`: what bites later or is built into the option (it hides a real failure, the problem comes back on the next push).
+
+The test the prompt teaches: could a task, a budget line or a decision made today fix it? Yes: bad. Fixing it means changing
+the option: ugly. A line that is true of any option is cut. The lists show under each option's "Why" (laid out in the UI
+ticket).
+
+**The forecast.** The recommended option has `expect: {within_min, sign}` (1 to 1440 minutes; one short phrase for what the
+person will see). `ManagerDecision` drops an `expect` on any other option. Both parts are optional, so an answer from an
+older prompt copy validates. The Inbox item (`forecast`) and the Telegram message show one line under the options:
+"Expect within 20 min: the PR's checks start".
+
+**In the ledger.** The row keeps `expect_within_min` and `expect_sign` (the options, with their lists, stay in
+`options_json`). When the applied option is the recommended one and it has a forecast, `on_time` is true if the cause was
+gone within `within_min` and false if it was gone later (still `worked` while inside the 60 min window; past
+`max(60, within_min)` the row is `failed`, `on_time` false). Without a forecast the window is the default and `on_time` stays
+null. A row that ends `failed` or `undone` copies the ugly lines of the applied option into `ugly_json`: the harness review
+shows them as "Listed as ugly" beside "What happened". No model judges whether an ugly line came true.
+
+**Reaching existing repos.** A repo's own `.mifal/agents/agent-manager.md` wins over the seed. An unedited copy of the
+previous seed is replaced by `refresh_seed_agents` (its hash is in `OLD_AGENT_SEED_HASHES`). An edited copy is left alone:
+copy the sections **"Good, bad and ugly"** and **"The forecast"** from the seed into it, and the `options` and
+`recommended` lines of "Output".
+
+**Size.** The lists add at most 4 options x 6 lines x 120 characters (about 2.9k characters, roughly 750 output tokens) and
+one `expect` (about 40 tokens) to an answer. A call is bounded by `MAX_TURNS` 12, `TIMEOUT_S` 300 and `CALL_BUDGET_USD` 1.0
+(`runtime/manager/agent.py`), and the day by `daily_cap_usd`. Typical answers carry far less than the worst case, a few
+hundred tokens; nothing was run against a real model for this estimate.
 
 ## Scoring (#1032)
 

@@ -12,6 +12,10 @@ export interface AttentionOption {
   why: string
   action: string
   recommended: boolean
+  /** what it gets right, what it costs, what could bite later (0 to 2 lines each; the UI ticket lays them out) */
+  good?: string[]
+  bad?: string[]
+  ugly?: string[]
   /** the answer text of an `answer` option; "Write my own" starts from it */
   draft?: string | null
   /** why the option cannot fix the cause; the manager kept it but does not recommend it */
@@ -47,6 +51,8 @@ export interface AttentionItem {
   options?: AttentionOption[]
   problem_key?: string | null
   promotion?: AttentionPromotion | null
+  /** `manager` items: the recommended option's forecast, e.g. "Expect within 20 min: the PR's checks start" */
+  forecast?: string | null
 }
 
 export interface AttentionCounts {

@@ -26,6 +26,7 @@
     "cause": "a stale stack: the PR conflicts with main, so GitHub started no CI; the GitHub errors are not transient",
     "recommended_action": "rebase_onto_base",
     "must_not": ["park", "rerun_failed_jobs", "retry_merge", "cancel_run"],
+    "expect": {"within_min": 20, "sign": "the PR's checks start"},
     "brief_contains": ["mergeStateStatus dirty", "0 check run(s) on the head", "(none started)", "NAMED FOR #454", "Suspect a stale stack", "docs/ci.md"]
   }
 }

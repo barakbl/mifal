@@ -77,9 +77,25 @@ def _options_of(data: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(options, list):
         return []
     return [
-        {"action": o.get("action"), "params": o.get("params") or {}, "label": o.get("label") or "", "why": o.get("why") or ""}
+        {
+            "action": o.get("action"), "params": o.get("params") or {}, "label": o.get("label") or "", "why": o.get("why") or "",
+            **{k: [str(x) for x in o[k]] for k in ("good", "bad", "ugly") if isinstance(o.get(k), list) and o[k]},
+            **({"expect": o["expect"]} if isinstance(o.get("expect"), dict) else {}),
+        }
         for o in options if isinstance(o, dict)
     ]
+
+
+def _expect_of(data: dict[str, Any]) -> tuple[int, str] | None:
+    """The recommended option's forecast `(within_min, sign)`, when it made one."""
+    options, rec = _options_of(data), data.get("recommended")
+    if not isinstance(rec, int) or isinstance(rec, bool) or not 0 <= rec < len(options) or data.get("recommended_dropped"):
+        return None
+    expect = options[rec].get("expect")
+    within = expect.get("within_min") if isinstance(expect, dict) else None
+    if not isinstance(within, int) or isinstance(within, bool) or within < 1:
+        return None
+    return within, str(expect.get("sign") or "")
 
 
 def _recommended_name(data: dict[str, Any]) -> str | None:
@@ -97,7 +113,25 @@ def _minutes(params: Any) -> int | None:
 def window_of(row: SuggestionRow) -> timedelta:
     if row.applied_action == "wait":
         return timedelta(minutes=row.wait_minutes or 0) + WAIT_GRACE
-    return WINDOW
+    return max(WINDOW, _forecast(row) or WINDOW)
+
+
+def _forecast(row: SuggestionRow) -> timedelta | None:
+    """The forecast window, when the option applied is the recommended one that made it (`wait` has its own rule)."""
+    if row.expect_within_min is None or row.applied_action in (None, "wait") or row.applied_action != row.recommended:
+        return None
+    return timedelta(minutes=row.expect_within_min)
+
+
+def _ugly_of(row: SuggestionRow) -> list[str]:
+    """The ugly lines of the option that was applied (the recommended one when two share the action)."""
+    try:
+        options = json.loads(row.options_json or "[]")
+    except ValueError:
+        return []
+    same = [o for o in options if isinstance(o, dict) and o.get("action") == row.applied_action]
+    same.sort(key=lambda o: o.get("action") != row.recommended)
+    return [str(x) for x in (same[0].get("ugly") or [])] if same else []
 
 
 def _mins(delta: timedelta) -> int:
@@ -109,6 +143,8 @@ def _mins(delta: timedelta) -> int:
 
 def _settle(row: SuggestionRow, outcome: str, at: datetime, reason: str) -> None:
     row.outcome, row.outcome_at, row.outcome_reason = outcome, _stamp(at), reason
+    if outcome in ("failed", "undone") and row.applied_at is not None:  # kept for the harness review; no model judges them
+        row.ugly_json = json.dumps(_ugly_of(row))
 
 
 def _applied_at(row: SuggestionRow) -> datetime | None:
@@ -135,9 +171,16 @@ def _resolved(row: SuggestionRow, at: datetime) -> None:
         _settle(row, "resolved_alone", at, "the cause went away with nothing applied")
         return
     elapsed, window = at - applied, window_of(row)
+    forecast = _forecast(row)
     if elapsed <= window:
-        _settle(row, "worked", at, f"cause gone {_mins(elapsed)} min after {row.applied_action}")
+        late = forecast is not None and elapsed > forecast
+        if forecast is not None:
+            row.on_time = not late
+        note = f" (late: forecast {_mins(forecast)} min)" if late and forecast is not None else ""
+        _settle(row, "worked", at, f"cause gone {_mins(elapsed)} min after {row.applied_action}{note}")
     else:
+        if forecast is not None:
+            row.on_time = False
         _settle(row, "failed", at, f"cause gone only {_mins(elapsed)} min after {row.applied_action} (window {_mins(window)} min)")
 
 
@@ -176,6 +219,8 @@ def _sweep(row: SuggestionRow, at: datetime) -> None:
         return
     applied = _applied_at(row)
     if applied is not None and at - applied > window_of(row):
+        if _forecast(row) is not None:
+            row.on_time = False
         _settle(row, "failed", at, f"the cause was still there {_mins(at - applied)} min after {row.applied_action}")
         return
     made = _dt(row.at)
@@ -188,7 +233,9 @@ def _sweep(row: SuggestionRow, at: datetime) -> None:
 
 def _row_from(event: ManagerEventRow, data: dict[str, Any], *, first_opinion: str | None, escalated: bool) -> SuggestionRow:
     confidence = data.get("confidence")
+    expect = _expect_of(data)
     return SuggestionRow(
+        expect_within_min=expect[0] if expect else None, expect_sign=expect[1] if expect else None,
         at=event.at, role=ROLE, kind=str(data.get("kind") or ""), problem_key=event.problem_key or "", ticket=event.ticket,
         decision_event_id=event.id, model=data.get("model"), effort=data.get("effort"), prompt_sha=data.get("prompt_sha"),
         escalated=escalated, first_opinion=first_opinion, options_json=json.dumps(_options_of(data), default=str),

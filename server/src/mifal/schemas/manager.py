@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 ProblemKind = Literal[
     "question", "environment", "run_failed", "merge_failed", "needs_review",
@@ -50,12 +50,44 @@ ManagerAction = Literal[
 ACTION_NAMES: tuple[str, ...] = tuple(get_args(ManagerAction))
 
 
+_LINE_MAX = 120
+
+
+def _lines(value: list[str]) -> list[str]:
+    if len(value) > 2:
+        raise ValueError("at most 2 lines")
+    for line in value:
+        if len(line) > _LINE_MAX:
+            raise ValueError(f"a line is at most {_LINE_MAX} characters")
+    return value
+
+
+class ManagerExpect(BaseModel):
+    """The recommended option's forecast, which the ledger checks (docs/manager.md, "Good, bad and ugly")."""
+
+    #: by when the cause should be gone
+    within_min: int = Field(ge=1, le=1440)
+    #: what the person will see when it worked
+    sign: str = Field(min_length=1, max_length=160)
+
+
 class ManagerOption(BaseModel):
     action: ManagerAction
     #: `send_back` takes `{"note": "..."}`; the others take none
     params: dict[str, Any] = Field(default_factory=dict)
     label: str = Field(min_length=1, max_length=120)
     why: str = Field(default="", max_length=600)
+    #: what it gets right, what it costs (a task, a budget line or a decision today could fix it), what could bite later
+    good: list[str] = Field(default_factory=list)
+    bad: list[str] = Field(default_factory=list)
+    ugly: list[str] = Field(default_factory=list)
+    #: only the recommended option keeps it (`ManagerDecision` drops it from the others)
+    expect: ManagerExpect | None = None
+
+    @field_validator("good", "bad", "ugly")
+    @classmethod
+    def _short_lines(cls, value: list[str]) -> list[str]:
+        return _lines(value)
 
 
 class ManagerDecision(BaseModel):
@@ -72,6 +104,9 @@ class ManagerDecision(BaseModel):
     def _recommended_exists(self) -> "ManagerDecision":
         if self.recommended >= len(self.options):
             raise ValueError("recommended must be an index into options")
+        for i, option in enumerate(self.options):
+            if i != self.recommended:
+                option.expect = None
         return self
 
 

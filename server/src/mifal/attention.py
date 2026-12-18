@@ -433,6 +433,24 @@ def _promotion(ctx: RepoContext, row: Any, options: list[Any]) -> AttentionPromo
     return AttentionPromotion(action=offer.action, label=offer.label, kind=offer.kind, count=offer.count, text=offer.text)
 
 
+def _lines_of(option: dict[str, Any], key: str) -> list[str]:
+    value = option.get(key)
+    return [str(x) for x in value if isinstance(x, str)] if isinstance(value, list) else []
+
+
+def _forecast_of(options: list[Any], recommended: Any) -> str | None:
+    """"Expect within 20 min: <sign>" from the recommended option's `expect`, or None."""
+    if not isinstance(recommended, int) or isinstance(recommended, bool) or not 0 <= recommended < len(options):
+        return None
+    option = options[recommended]
+    expect = option.get("expect") if isinstance(option, dict) else None
+    within = expect.get("within_min") if isinstance(expect, dict) else None
+    if not isinstance(within, int) or isinstance(within, bool) or within < 1:
+        return None
+    sign = str(expect.get("sign") or "").strip()
+    return f"Expect within {within} min" + (f": {sign}" if sign else "")
+
+
 def _draft_of(option: dict[str, Any]) -> str | None:
     params = option.get("params")
     text = params.get("text") if isinstance(params, dict) else None
@@ -527,10 +545,12 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
             title=issue.title if issue is not None else "", since=event.at if event is not None else row.first_seen,
             summary=str(data.get("analysis") or row.summary), action="manager_apply",
             link=row.link or repo_link(ctx.id), problem_key=row.key, promotion=offer,
+            forecast=_forecast_of(options, recommended),
             options=[
                 AttentionOption(
                     index=i, label=str(o.get("label") or o.get("action")), why=str(o.get("why") or ""),
                     action=str(o.get("action")), recommended=i == recommended, draft=_draft_of(o),
+                    good=_lines_of(o, "good"), bad=_lines_of(o, "bad"), ugly=_lines_of(o, "ugly"),
                     unable=str(o["unable"]) if o.get("unable") else None,
                 )
                 for i, o in enumerate(options) if isinstance(o, dict)
