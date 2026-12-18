@@ -392,8 +392,8 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, roun
     if git is None or source.sha is None or source.ref is None:
         raise RuntimeError("no design source to check")
     wt = _out_dir(rt, umbrella.number, round_no).parent / f"worktree-{round_no}"
-    await asyncio.to_thread(git.ensure_detached_worktree, wt, source.sha)
     try:
+        await asyncio.to_thread(git.ensure_detached_worktree, wt, source.sha)
         await _check(rt, gh, umbrella, source, round_no, wt)
     finally:
         try:
@@ -796,7 +796,7 @@ async def _agent_reviewer(rt: Runtime, walk: Walk, design: Path, out: Path, max_
     lines += [f"- {s['screen']} / {s['state'] or 'default'} / {s['viewport']} {s['theme']}: `{a}` and `{d}`" for s, a, d in pairs]
     with tempfile.TemporaryDirectory(prefix="mifal-acceptance-") as tmp:
         req = AgentRequest(
-            step_dir=Path(tmp), cwd=rt.project.root, role="reviewer", agent_file=None, node_name="Design acceptance",
+            step_dir=Path(tmp), cwd=design.parents[2], role="reviewer", agent_file=None, node_name="Design acceptance",
             system_prompt=REVIEW_SYSTEM, prompt="\n".join(lines), model=REVIEW_MODEL, tools=["Read"], max_turns=REVIEW_TURNS,
             timeout_s=900, max_budget_usd=max_cost, output_schema=REVIEW_SCHEMA, read_dirs=[out, design], ticket="acceptance",
         )
