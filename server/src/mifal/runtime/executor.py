@@ -106,6 +106,7 @@ from . import (
     targeted_tests,
     testmap,
 )
+from .commit_msg import branch_commit_message
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -3587,10 +3588,20 @@ class RunExecutor:
         except GitError:
             return None
 
+    def _commit_message(self, step: StepRecord) -> str:
+        """The ticket's title as the subject; the step, and for a Coder the round, in the body."""
+        issue = self.record.issue
+        assert issue is not None
+        detail = f"{step.node_name}, step {step.index:02d}"
+        if step.role == "coder":
+            earlier = sum(1 for s in self.record.steps if s.role == "coder" and s.commit and s.index < step.index)
+            detail += f" (round {earlier + 1}{': review fixes' if earlier else ''})"
+        return branch_commit_message(issue.number, issue.title, detail)
+
     async def _commit_step(self, step: StepRecord, step_dir: Path, before: str | None = None) -> None:
         git = self.env.ports.git
         assert git is not None and self.record.issue is not None
-        msg = f"mifal(#{self.record.issue.number}): {step.node_name} (step {step.index:02d})"
+        msg = self._commit_message(step)
         sha = await self._git(git.commit_all, self.worktree, msg)
         self._diff_snap = None  # HEAD moved (or the agent committed on its own): read it again
         after, own = sha, False

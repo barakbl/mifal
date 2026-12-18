@@ -52,6 +52,8 @@ class FakeGitHub:
         self._closing: dict[int, int] = {}
         #: PR number -> the commit title `merge_pr` was given (None: none sent); tests assert it
         self.merge_titles: dict[int, str | None] = {}
+        #: PR number -> the commit message body `merge_pr` was given (None: none sent)
+        self.merge_messages: dict[int, str | None] = {}
         if state_path is not None:
             if state is not None or not state_path.exists():
                 self._write()
@@ -591,7 +593,8 @@ class FakeGitHub:
                     return
             raise GitHubError(f"GitHub returned HTTP 404 for pull request #{number}: Not Found")
 
-    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None, title: str | None = None) -> None:
+    def merge_pr(self, number: int, method: str = "squash", sha: str | None = None, title: str | None = None,
+                 message: str | None = None) -> None:
         with self._mutate(f"merge_pr {number} {method}") as s:
             pr = next((p for p in s.prs if p.number == number), None)
             if pr is None:
@@ -603,6 +606,7 @@ class FakeGitHub:
             if sha and pr.head_sha != sha:
                 raise GitHubError(f"GitHub returned HTTP 409 for PUT pulls/{number}/merge: Head branch was modified")
             self.merge_titles[number] = title if title and method in ("squash", "merge") else None
+            self.merge_messages[number] = message if message and method in ("squash", "merge") else None
             pr.state = "merged"
             pr.merged_at = _now()
             pr.merge_commit_sha = hashlib.sha1(f"merge:{number}:{pr.head_sha}".encode()).hexdigest()  # noqa: S324

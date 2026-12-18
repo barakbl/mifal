@@ -26,7 +26,12 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
   the targeted tests, when the rebase brought in new base commits (with the "Fix after rebase" Coder rounds); push;
   wait for CI (`required_checks`); merge. mifal sets the squash (and merge-commit) title itself to `<PR title> (#n)`,
   GitHub's own format, whatever the repo's default-message setting; a `rebase` merge keeps the commits and sends no
-  title. The `(#n)` suffix is what "which PR moved the base" reads. The turn ends at the merge. On a board with a Prod verify node it ends after
+  title or message. It sets the body too (`merge_manager.squash_message`): the summary of the run's first Coder step,
+  one "Round N: ..." line per later Coder round that changed code (at most 15 lines, cut at a word), a blank line and
+  `Closes #n`; a run record without a Coder summary sends `Closes #n` alone. No step numbers, no "carried commits" notes.
+  The branch's own commits are named `mifal(#n): <ticket title>` (at most 72 characters, the `mifal(#n):` prefix is what
+  stacking reads) with the step in the commit body ("Coder, step 04 (round 1)", "Final changes before delivery",
+  "Design <ref>"). The `(#n)` suffix is what "which PR moved the base" reads. The turn ends at the merge. On a board with a Prod verify node it ends after
   Verifying (`docs/prod.md`): the merged PR keeps the turn until its verify run is over (`Runtime.verify_turns`).
 - **Failing tests in the turn.** Failed targeted tests are rerun once (only the failed tests when their ids can be read
   from the output); a pass is recorded as a flake. A failing CI test job is rerun once per head (`CiRecovery`). If they

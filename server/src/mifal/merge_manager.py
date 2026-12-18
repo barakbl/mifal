@@ -41,6 +41,7 @@ from .db import RunRow
 from .home import load_global_settings
 from . import risk_diff
 from .runtime import integration
+from .runtime.commit_msg import cut_at_word
 from .runtime import labels as risk_labels
 from .github.undraft import undraft
 from .runtime.paths import RuntimePaths
@@ -716,7 +717,8 @@ def _decide(
         return _mismatch(gh, engine, out, number, pr, verified), False
     try:
         title = f"{pr.title.strip()} (#{pr_number})" if (pr.title or "").strip() else None  # GitHub's own squash format
-        gh.merge_pr(pr_number, rules.method, sha=expected_head or pr.head_sha, title=title)  # never a commit nobody checked
+        message = squash_message(project, engine, number, run_seq) if rules.method in ("squash", "merge") else None
+        gh.merge_pr(pr_number, rules.method, sha=expected_head or pr.head_sha, title=title, message=message)  # never a commit nobody checked
     except GitHubError as exc:
         if "HTTP 409" in str(exc):  # GitHub: the head moved between the check and the merge
             return _mismatch(gh, engine, out, number, pr, verified or "", moved=True), False
@@ -786,6 +788,38 @@ def _rerunning_after_ci(
         return outcome
     return MergeOutcome(number=number, pr=pr, outcome="pending",
                         detail=f"Waiting for CI: {_names(running)} {'is' if len(running) == 1 else 'are'} running again.")
+
+
+SQUASH_MAX_LINES = 15
+_SQUASH_LINE_MAX = 200
+
+
+def squash_message(project: Project | None, engine: Engine, number: int, run_seq: int) -> str:
+    """The body of the squash commit: what the Coder changed (its first summary, then a line per later round that
+    changed code), a blank line, `Closes #N`. Just `Closes #N` when the record has no Coder summary."""
+    closes = f"Closes #{number}"
+    if project is None:
+        return closes
+    try:
+        steps = RunIndex(project, engine).load(str(number), run_seq).steps
+    except (OSError, ValueError) as exc:
+        log.warning("merge: could not read the run record of #%s run %s for the commit message: %s", number, run_seq, exc)
+        return closes
+    lines: list[str] = []
+    rounds = 0
+    for step in sorted(steps, key=lambda s: s.index):
+        summary = " ".join((step.summary or "").split())
+        if step.role != "coder" or step.status != "succeeded" or not summary:
+            continue
+        if not lines:
+            lines.append(cut_at_word(summary, _SQUASH_LINE_MAX))
+            rounds = 1
+        elif step.commit:
+            rounds += 1
+            lines.append(cut_at_word(f"Round {rounds}: {summary}", _SQUASH_LINE_MAX))
+    if not lines:
+        return closes
+    return "\n".join(lines[:SQUASH_MAX_LINES]) + f"\n\n{closes}"
 
 
 def _verified_sha(project: Project, engine: Engine, number: int, run_seq: int) -> str | None:

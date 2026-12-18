@@ -37,6 +37,7 @@ from .design_spec import (
 )
 from .design_shots import read_index
 from .runtime import design_state as ds
+from .runtime.commit_msg import branch_commit_message
 from .runtime.paths import issue_branch
 from .runtime.ports import GitError, GitHubError
 from .runtime.roles import READ_ONLY_TOOLS
@@ -679,7 +680,7 @@ class DesignFinisher:
                     dest.write_bytes(src)
                 else:
                     shutil.copyfile(src, dest)
-            git.commit_all(wt, f"mifal(#{c.number}): design {c.ref}")
+            git.commit_all(wt, branch_commit_message(c.number, c.brief.title, f"Design {c.ref}"))
             git.push(wt, branch, True)
         except (GitError, OSError) as exc:
             raise GitFailed(f"could not push the docs branch: {exc}") from exc

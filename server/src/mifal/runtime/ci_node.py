@@ -23,6 +23,7 @@ from ..schemas import CheckNode, CheckRunResult, PrRef, RunRecord, StepRecord
 from . import ci_triggers
 from .deliver import DeliverEnv, RunFailure, _call, _retry, _transient, note_replaced, open_pr, push_branch
 from .ports import GhCheck, GitError, GitHubError, GitHubRateLimited, is_transient
+from .commit_msg import FINAL_DETAIL, branch_commit_message
 from .paths import RESULT_JSON, issue_branch
 from .stack import carried_anywhere, carried_upstream, move_onto_base, unstack_record
 
@@ -81,7 +82,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
     # ---- push, and open the PR as a draft --------------------------------------------------------
     moved = False
     async with env.git("pushing a run"):
-        sha = await _call(git.commit_all, worktree, f"mifal(#{r.issue.number}): final changes")
+        sha = await _call(git.commit_all, worktree, branch_commit_message(r.issue.number, r.issue.title, FINAL_DETAIL))
         if sha:
             ex._event("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
         if r.stack_on is not None and r.kind in ("issue", "feedback"):
