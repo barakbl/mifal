@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { ChevronRightIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { StepFrame } from '../browser/PanelFrame'
 
 /**
  * After a new empty project: "What are you building?" The text becomes the first message to the planner in the
@@ -12,15 +13,20 @@ export function Kickoff({ name, onLater, onPlan }: { name: string; onLater: () =
   const [text, setText] = useState('')
   const ready = text.trim().length > 0
   return (
-    <form
-      data-testid="kickoff"
-      className="grid grid-cols-1 gap-4"
+    <StepFrame
+      testId="kickoff"
       onSubmit={(e) => { e.preventDefault(); if (ready) onPlan(text.trim()) }}
+      eyebrow={`${name} is ready`}
+      title="What are you building?"
+      footer={
+        <>
+          <Button type="button" variant="outline" data-testid="kickoff-later" onClick={onLater} className="max-md:h-11">Later</Button>
+          <Button type="submit" data-testid="kickoff-plan" disabled={!ready} className="max-md:h-11">
+            Plan it<ChevronRightIcon aria-hidden />
+          </Button>
+        </>
+      }
     >
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold">What are you building?</h3>
-        <p className="truncate text-xs text-muted-foreground">{name} is ready</p>
-      </div>
       <p className="text-sm text-muted-foreground">Say it in a sentence or two. The planner turns it into the first ticket for {name}.</p>
       <div className="grid grid-cols-1 gap-1.5">
         <label htmlFor={`${uid}-text`} className="sr-only">What are you building?</label>
@@ -34,12 +40,6 @@ export function Kickoff({ name, onLater, onPlan }: { name: string; onLater: () =
           className="text-[15px] md:text-sm"
         />
       </div>
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" data-testid="kickoff-later" onClick={onLater} className="max-md:h-11">Later</Button>
-        <Button type="submit" data-testid="kickoff-plan" disabled={!ready} className="max-md:h-11">
-          Plan it<ChevronRightIcon aria-hidden />
-        </Button>
-      </div>
-    </form>
+    </StepFrame>
   )
 }

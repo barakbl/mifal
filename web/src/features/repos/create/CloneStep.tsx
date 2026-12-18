@@ -11,6 +11,7 @@ import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { shellPath } from '../browser/copy'
 import { CliCommand } from '../browser/FolderVerdict'
+import { StepFrame } from '../browser/PanelFrame'
 import { GithubMark } from '../GithubMark'
 import { ago, parseRepoRef } from './lib'
 
@@ -51,12 +52,22 @@ export function CloneStep({ display, empty, onBack, onClone, onNavigate, startin
   const blocked = !sel || !!added || starting
 
   return (
-    <div data-testid="clone-step" className="grid grid-cols-1 gap-4">
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold">Clone from GitHub</h3>
-        <p className="truncate font-mono text-xs text-muted-foreground">Into {display}</p>
-      </div>
-
+    <StepFrame
+      testId="clone-step"
+      eyebrow={`Into ${display}`}
+      title="Clone from GitHub"
+      mono
+      onBack={onBack}
+      footer={
+        <>
+          <Button type="button" variant="outline" data-testid="clone-back" className="max-md:h-11" onClick={onBack}>Cancel</Button>
+          <Button type="button" data-testid="clone-go" disabled={blocked} onClick={() => sel && onClone(sel.full_name, into === 'new')} className="max-md:h-11">
+            {starting ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <DownloadIcon aria-hidden />}
+            Clone and add
+          </Button>
+        </>
+      }
+    >
       <div className="relative">
         <label htmlFor="clone-q" className="sr-only">Search your repos, or paste a URL or owner/name</label>
         <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -105,7 +116,7 @@ export function CloneStep({ display, empty, onBack, onClone, onNavigate, startin
                   aria-pressed={sel?.full_name === r.full_name}
                   data-repo={r.full_name}
                   onClick={() => setPicked(r.full_name)}
-                  className={cn('flex w-full min-w-0 items-start gap-2 rounded-lg border p-3 text-left text-sm hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11', sel?.full_name === r.full_name && 'border-brand bg-brand/5')}
+                  className={cn('flex w-full min-w-0 items-start gap-2 rounded-lg border p-3 text-left text-sm hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11', sel?.full_name === r.full_name && 'border-l-4 border-l-brand bg-brand/5')}
                 >
                   <GithubMark className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   <span className="grid min-w-0 flex-1 gap-0.5">
@@ -134,11 +145,11 @@ export function CloneStep({ display, empty, onBack, onClone, onNavigate, startin
       {sel && !added && (
         <fieldset className="grid grid-cols-1 gap-2 border-0 p-0">
           <legend className="mb-1.5 text-sm font-medium">Clone into</legend>
-          <label className="flex min-h-11 cursor-pointer items-start gap-2 text-sm">
+          <label className={cn('flex min-h-11 cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm', into === 'new' && 'border-brand bg-brand/5')}>
             <input type="radio" name="clone-into" data-testid="into-new" checked={into === 'new'} onChange={() => setInto('new')} className="mt-1 size-4 accent-[var(--brand)]" />
             <span className="min-w-0">A new folder <span className="font-mono text-[13px] [overflow-wrap:anywhere]">{display}/{rname}</span><span className="block text-xs text-muted-foreground">Created for you</span></span>
           </label>
-          <label className={cn('flex min-h-11 items-start gap-2 text-sm', empty ? 'cursor-pointer' : 'opacity-60')}>
+          <label className={cn('flex min-h-11 items-start gap-2 rounded-lg border p-3 text-sm', empty ? 'cursor-pointer' : 'opacity-60', into === 'here' && 'border-brand bg-brand/5')}>
             <input type="radio" name="clone-into" data-testid="into-here" checked={into === 'here'} disabled={!empty} onChange={() => setInto('here')} className="mt-1 size-4 accent-[var(--brand)]" />
             <span className="min-w-0"><span className="font-mono text-[13px] [overflow-wrap:anywhere]">{display}</span> itself<span className="block text-xs text-muted-foreground">{empty ? 'The folder is empty' : 'Only for an empty folder'}</span></span>
           </label>
@@ -148,14 +159,6 @@ export function CloneStep({ display, empty, onBack, onClone, onNavigate, startin
       {!added && <CliCommand command={`mifal repo add --clone ${sel?.full_name ?? 'owner/name'} ${shellPath(sel ? dest : `${display}/name`)}`} />}
 
       {error && <p role="alert" data-testid="clone-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail-text">{error}</p>}
-
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" data-testid="clone-back" className="max-md:h-11" onClick={onBack}>Cancel</Button>
-        <Button type="button" data-testid="clone-go" disabled={blocked} onClick={() => sel && onClone(sel.full_name, into === 'new')} className="max-md:h-11">
-          {starting ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <DownloadIcon aria-hidden />}
-          Clone and add
-        </Button>
-      </div>
-    </div>
+    </StepFrame>
   )
 }

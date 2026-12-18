@@ -15,6 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       completePath: vi.fn(), inspectPath: vi.fn(), addRepo: vi.fn(), listRepos: vi.fn(),
       browseFolder: vi.fn(), folderVerdict: vi.fn(), makeFolder: vi.fn(),
+      getAddJobFor: vi.fn(), ghOwners: vi.fn(), addOptions: vi.fn(), ghNameFree: vi.fn(),
     },
   }
 })
@@ -215,6 +216,31 @@ describe('Add repo as a column workspace (desktop)', () => {
     expect(screen.getByTestId('panel-summary')).toHaveTextContent('6 folders here, 3 of them repos.')
     await userEvent.click(screen.getByTestId('panel-new-folder'))
     expect(await within(columns()[1]).findByTestId('new-folder-row')).toBeInTheDocument()
+  })
+
+  it('Create a new project opens the form in the right panel: the columns stay, a column click leaves it', async () => {
+    m.getAddJobFor.mockResolvedValue(null)
+    m.ghOwners.mockResolvedValue({ user: 'oren', owners: ['oren'] })
+    m.addOptions.mockResolvedValue({ owner: null, visibility: null })
+    m.ghNameFree.mockResolvedValue({ owner: 'oren', name: 'experiments', free: true })
+    await open('dev', 'experiments')
+    await userEvent.click(await screen.findByTestId('create-btn'))
+    expect(await screen.findByTestId('new-repo-form')).toBeInTheDocument()
+    expect(screen.getByTestId('panel-title')).toHaveTextContent('New GitHub repo')
+    expect(screen.getByTestId('panel-eyebrow')).toHaveTextContent('~/dev/experiments')
+    expect(screen.queryByTestId('folder-panel')).toBeNull()
+    expect(columns()).toHaveLength(3)
+    expect(entryIn(1, 'experiments')).toHaveAttribute('aria-current', 'true')
+    // the chevron goes back to the verdict
+    await userEvent.click(screen.getByTestId('panel-back'))
+    expect(await screen.findByTestId('folder-panel')).toBeInTheDocument()
+    expect(screen.queryByTestId('new-repo-form')).toBeNull()
+    // and so does moving in a column
+    await userEvent.click(await screen.findByTestId('create-btn'))
+    await screen.findByTestId('new-repo-form')
+    await userEvent.click(entryIn(1, 'trailmap'))
+    expect(await screen.findByTestId('folder-panel')).toBeInTheDocument()
+    expect(screen.queryByTestId('new-repo-form')).toBeNull()
   })
 
   it('the close button closes the dialog', async () => {

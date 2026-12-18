@@ -12,7 +12,7 @@ import { addRepoSurface, browseTo } from './add-repo-helpers'
 import type { AddJob, AddJobStep, AddJobStepId, GitHubOwners, GitHubRepoItem } from '../src/lib/api/types'
 
 const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
-const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 860 }] as const
+const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 800 }] as const
 const THEMES = ['light', 'dark'] as const
 
 /** The server only browses under the home folder, so the folders live in one directory there; removed after the run. */
@@ -124,6 +124,11 @@ async function shoot(page: Page, requirement: string, screen: string, state: str
       await page.getByTestId('overview-add-repo').click()
       await expect(addRepoSurface(page)).toBeVisible()
       await reach()
+      // desktop: the step is the workspace's right panel, the columns stay on the left
+      if (v.name === 'desktop') {
+        await expect(page.getByTestId('folder-columns')).toBeVisible()
+        await expect(page.getByTestId('step-panel')).toBeVisible()
+      }
       await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished'))
       const file = `${screen}--${state}/${v.name}-${theme}.png`
       fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })

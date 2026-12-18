@@ -416,4 +416,41 @@ test.describe('add repo: the column workspace', () => {
       await expect(page.getByTestId('clone-btn')).toBeVisible()
     }
   })
+
+  test('flow: an empty folder, Create a new project, the form in the right panel; a folder with files goes on to Review', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
+    await page.getByTestId('overview-add-repo').click()
+    const columns = page.getByTestId('folder-columns')
+    const selected = (name: string) => page.locator(`[data-testid="folder-entry"][data-entry="${name}"][aria-current]`)
+
+    // an empty folder: Create a new project opens the form in the panel; the columns stay, the folder stays highlighted
+    await browseTo(page, `${AT}/new-idea`)
+    await page.getByTestId('create-btn').click()
+    await expect(page.getByTestId('new-repo-form')).toBeVisible()
+    await expect(page.getByTestId('panel-title')).toHaveText('New GitHub repo')
+    await expect(page.getByTestId('panel-eyebrow')).toContainText(`${AT}/new-idea`)
+    await expect(page.getByTestId('folder-panel')).toHaveCount(0)
+    await expect(columns).toBeVisible()
+    await expect(selected('new-idea')).toBeVisible()
+    // Back (the chevron) returns to the folder verdict
+    await page.getByTestId('panel-back').click()
+    await expect(page.getByTestId('folder-verdict')).toBeVisible()
+    await expect(page.getByTestId('new-repo-form')).toHaveCount(0)
+
+    // a folder with files: form, then Review, both in the panel
+    await browseTo(page, `${AT}/recipes-site`)
+    await page.getByTestId('create-btn').click()
+    await expect(page.getByTestId('name-free')).toBeVisible()
+    await page.getByTestId('form-next').click()
+    await expect(page.getByTestId('review-step')).toBeVisible()
+    await expect(page.getByTestId('panel-title')).toHaveText('Review before the push')
+    await expect(page.getByTestId('file-list')).toContainText('to commit')
+    await expect(columns).toBeVisible()
+    await expect(selected('recipes-site')).toBeVisible()
+    // moving in the columns leaves the panel
+    await page.locator('[data-testid="folder-entry"][data-entry="trailmap"]').click()
+    await expect(page.getByTestId('review-step')).toHaveCount(0)
+    await expect(page.getByTestId('folder-verdict')).toBeVisible()
+  })
 })

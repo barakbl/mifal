@@ -16,6 +16,7 @@ import { Kickoff } from './create/Kickoff'
 import { cn } from '@/lib/utils'
 import { FolderBrowser } from './browser/FolderBrowser'
 import { FolderWorkspace } from './browser/FolderWorkspace'
+import { PanelMode } from './browser/PanelFrame'
 import { CloneStep } from './create/CloneStep'
 import { CreateFlow, startErrorText } from './create/CreateFlow'
 import { JobProgress } from './create/JobProgress'
@@ -107,9 +108,42 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
     void resumeOr(p, () => setView({ name: 'clone', path: p, display: f.display, empty: f.empty }))
   }
 
-  // desktop: the column workspace is both the path field and the browser
-  if (!mobile && (view.name === 'form' || view.name === 'browse')) {
-    return <FolderWorkspace initialPath={browseAt || path.trim()} onClose={onClose} onNavigate={onClose} onCreate={onCreate} onClone={onClone} />
+  const backToBrowser = () => setView({ name: 'browse' })
+  const step: React.ReactNode =
+    view.name === 'create' ? (
+      <CreateFlow kind={view.kind} path={view.path} display={view.display} onBack={backToBrowser} onStarted={() => setView({ name: 'progress', path: view.path, resumed: false })} />
+    ) : view.name === 'clone' ? (
+      <CloneStep
+        display={view.display}
+        empty={view.empty}
+        onBack={backToBrowser}
+        onNavigate={onClose}
+        starting={cloneStart.isPending}
+        error={cloneError}
+        onClone={(full, into) => { setCloneError(null); cloneStart.mutate({ folder: into ? `${view.path.replace(/\/$/, '')}/${full.split('/')[1] ?? ''}` : view.path, full }) }}
+      />
+    ) : view.name === 'progress' ? (
+      <JobProgress path={view.path} resumed={view.resumed} onNavigate={onClose} onKickoff={(repo, project) => setView({ name: 'kickoff', repo, project })} />
+    ) : view.name === 'kickoff' ? (
+      <Kickoff name={view.project} onLater={onClose} onPlan={(text) => setView({ name: 'ticket', repo: view.repo, project: view.project, text })} />
+    ) : null
+
+  // desktop: the column workspace is both the path field and the browser; the steps open in its right panel, the columns stay.
+  // Same element position for every view, so the columns (and the folder they hold) are not remounted between steps.
+  if (!mobile && view.name !== 'ticket') {
+    const inPanel = view.name !== 'form' && view.name !== 'browse'
+    return (
+      <FolderWorkspace
+        initialPath={browseAt || path.trim()}
+        onClose={onClose}
+        onNavigate={onClose}
+        onCreate={onCreate}
+        onClone={onClone}
+        panel={inPanel ? <PanelMode.Provider value>{step}</PanelMode.Provider> : undefined}
+        // the job and the kickoff belong to the folder: the columns do not leave them
+        onLeavePanel={view.name === 'progress' || view.name === 'kickoff' ? undefined : () => setView({ name: 'browse' })}
+      />
+    )
   }
   if (view.name === 'browse') {
     return (
@@ -123,29 +157,7 @@ function AddRepoForm({ onClose, view, setView }: { onClose: () => void; view: Ad
       />
     )
   }
-  const backToBrowser = () => setView({ name: 'browse' })
-  if (view.name === 'create') {
-    return <CreateFlow kind={view.kind} path={view.path} display={view.display} onBack={backToBrowser} onStarted={() => setView({ name: 'progress', path: view.path, resumed: false })} />
-  }
-  if (view.name === 'clone') {
-    return (
-      <CloneStep
-        display={view.display}
-        empty={view.empty}
-        onBack={backToBrowser}
-        onNavigate={onClose}
-        starting={cloneStart.isPending}
-        error={cloneError}
-        onClone={(full, into) => { setCloneError(null); cloneStart.mutate({ folder: into ? `${view.path.replace(/\/$/, '')}/${full.split('/')[1] ?? ''}` : view.path, full }) }}
-      />
-    )
-  }
-  if (view.name === 'progress') {
-    return <JobProgress path={view.path} resumed={view.resumed} onNavigate={onClose} onKickoff={(repo, project) => setView({ name: 'kickoff', repo, project })} />
-  }
-  if (view.name === 'kickoff') {
-    return <Kickoff name={view.project} onLater={onClose} onPlan={(text) => setView({ name: 'ticket', repo: view.repo, project: view.project, text })} />
-  }
+  if (step) return step
   if (view.name === 'ticket') return null
 
   const label = 'text-sm font-medium'
@@ -256,7 +268,7 @@ export function AddRepoDialog() {
   useEffect(() => { if (!isOpen) setView({ name: 'form' }) }, [isOpen])
   const text = VIEW_TEXT[view.name]
   const navigate = useNavigate()
-  const workspace = !mobile && (view.name === 'form' || view.name === 'browse')
+  const workspace = !mobile && view.name !== 'ticket'
   return (
     <>
     {mobile ? (

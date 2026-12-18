@@ -41,7 +41,7 @@ describe('ReviewStep', () => {
   it('clean: nothing flagged; Push waits for the confirmation (R22)', async () => {
     const { onPush } = setup([file('README.md'), file('src/a.ts')])
     expect(await screen.findByTestId('review-clean')).toBeInTheDocument()
-    expect(screen.getByText('2 files to commit')).toBeInTheDocument()
+    expect(screen.getByText(/^2 files to commit · /)).toBeInTheDocument()
     const push = screen.getByTestId('push-btn')
     expect(push).toBeDisabled()
     await userEvent.click(screen.getByTestId('review-confirm'))
@@ -59,7 +59,7 @@ describe('ReviewStep', () => {
     expect(m.addToGitignore).toHaveBeenCalledWith(PATH, ['.env'])
     expect(m.reviewFolder).toHaveBeenLastCalledWith(PATH, 'private')
     expect(await screen.findByTestId('review-ignored')).toHaveTextContent('1 file added to .gitignore')
-    expect(screen.getByText('1 file to commit')).toBeInTheDocument()
+    expect(screen.getByText(/^1 file to commit · /)).toBeInTheDocument()
   })
 
   it('adding to .gitignore clears a confirmation already ticked', async () => {

@@ -35,3 +35,50 @@ Cross-check, done in the run that wrote the final shots: for R1–R16 the built 
 ## Other widths
 
 - 768×800 (the narrowest desktop width): the second row keeps "New folder" inside the window; the shortcut chips scroll sideways in their own group and the breadcrumbs wrap. Checked by the e2e test "the controls row stays usable at 768 px"; there is no design shot at this width.
+
+# Built vs design: create, review, clone, progress and kickoff in the right panel (#1057)
+
+Built shots: `built/<viewport>-<theme>/<screen>--<state>.png`, made by `web/e2e/add-repo-create.spec.ts` and `web/e2e/add-repo-kickoff.spec.ts` (1280×800 and 360, light and dark). R17–R31 are compared with `screenshots/<viewport>-<theme>/` (same names); R32–R38 have no design shot, so they are compared with the demo (`demo/index.html`, option a v3) opened in Playwright at the same size: its shots are `built/demo/<viewport>-<screen>--<state>.png` (light).
+Cross-check, done in the run that wrote the shots: the desktop light shots of R17, R23, R28, R33 and R36 were opened next to the design shot or the demo shot of the same state; the other states, the dark shots and the 360 shots were not opened one by one (the 360 flow is the existing modal, with the new heading/footer markup, checked on R23 only).
+The differences that hold in every state of #1056 (data, colours, shortcut chips) hold here too. On desktop every shot shows the columns on the left with the folder highlighted, and the step in the right panel with the back chevron, small-caps context line, title and footer actions (the e2e tests assert `folder-columns` and `step-panel` are visible).
+
+## Other differences that hold in every panel state
+
+- **Colour of the primary action and the chosen row** follow the app's theme (dark button, violet highlight), not the design's blue.
+- **Back chevron** is on the form, Review and Clone; Progress and Kickoff have none (the job and the prompt belong to the folder; Later / Open repo leave).
+
+## New repo form (R17–R21)
+
+- R17 default: matches the design's order (Owner, name with `owner/` prefix and "is free", Private / Public, "Starts with your last choice", Description, Starter files, CLI block, Cancel + "Create and push ›" at the bottom right). Differs: the Owner avatar shows initials of the owner (HA) and the label is "organisation" because the shot's last-used owner is an org; Description is a one-line input where the design has a taller box; the Starter files row shows "README" only, because the default has no .gitignore or licence (the design shot shows them set).
+- R18 name taken: same layout; the "already exists on GitHub" line with "Use name-2" replaces the "is free" line, and Create and push is disabled. No design difference found at the layout level.
+- R19 org picker: the owner list opens under the select, inside the panel. Same structure as the design.
+- R20 starter files open: the row expands in place with README, .gitignore and licence; the summary line follows the choices.
+- R21 public with warning: the warning card sits between Visibility and Description.
+
+## Review and secret guard (R22–R26)
+
+- R22 clean: header "ORG/NAME · PRIVATE" + "Review before the push", note "Nothing flagged", the table headed "N files to commit · size", the confirmation row, Back + "Commit and push" at the bottom right (disabled until the box is ticked).
+- R23 flagged: secret banner "2 files look like a secret." with "Add them to .gitignore"; flagged rows tinted, each with its reason line and an "Add to .gitignore" link. Differs: the hint "Tick the box above to continue." is shown in the body, above the footer.
+- R24 big file: the banner names the file over 100 MB; Commit and push stays disabled with the hint.
+- R25 after .gitignore: the banner changes to "N files added to .gitignore", the flagged rows leave the table.
+- R26 public, stronger warning: the red "will be public" banner above the secret banner; the push button is destructive-coloured and says "Commit and push publicly".
+
+## Clone from GitHub (R27–R31)
+
+- R27 list loading: search field and skeleton rows in the panel.
+- R28 search results: search field, result rows with visibility badge, description and "Pushed N ago", the chosen row marked by a left bar; "Clone into" as two radio cards; CLI block; Cancel + "Clone and add". Differs: the design's rows share one bordered list and the CLI block is cut at the footer in the design (here it wraps); times read "2 d ago" where the design says "17 h ago".
+- R29 no results: dashed empty card with the search wording; Clone and add disabled.
+- R30 pasted URL: the "Recognised owner/name from the pasted URL" note over a single row.
+- R31 already added: the row carries the Added badge and the note "is already added" with "Open it"; Clone and add disabled.
+
+## Progress (R32–R35), against the demo
+
+- R32 running: panel header with the folder path and "Setting up <name>"; the step list with a spinner on the running step. Differs from the demo: no timing per step and no connector line between the steps; step details are mifal's own wording ("Make the folder", "Start git") where the demo shows the git commands.
+- R33 step failed: the warning note, the failed step with the git error in a red box, "Copy error" + "Retry from here" in the footer (the demo puts them under the error, in the body).
+- R34 resumed: the note "Picked up where it stopped." above the list.
+- R35 done: the "Added to mifal as …" card; the footer holds "What are you building?" and "Open <name>" (the demo has them in the card).
+
+## Kickoff (R36–R38), against the demo
+
+- R36 prompt: "<name> IS READY" / "What are you building?", the sentence, a text area, Later + "Plan it ›" in the footer. Same as the demo apart from the footer sitting at the bottom of the panel, where the demo puts the buttons under the text area.
+- R37 New ticket flow and R38 run / design / backlog choice: these steps are the New ticket dialog (planner chat, Grill me, board step) over the workspace, as before (#1023); they are not drawn in the right panel. The demo draws them inside the panel. **Difference:** the dialog, not the panel. The Feature-design-hidden state (`kickoff--design-hidden`) is an extra shot.

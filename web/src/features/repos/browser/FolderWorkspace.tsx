@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { FolderIcon, FolderPlusIcon, HomeIcon, XIcon } from 'lucide-react'
@@ -26,6 +27,10 @@ export interface FolderWorkspaceProps {
   onNavigate: () => void
   onCreate?: (kind: FolderVerdictKind, path: string) => void
   onClone?: (path: string) => void
+  /** a step (new repo form, review, clone, progress, kickoff) that takes the place of the folder verdict on the right */
+  panel?: ReactNode
+  /** a column or shortcut was used while a panel was open */
+  onLeavePanel?: () => void
 }
 
 const chip = 'inline-flex min-h-8 max-w-[12rem] shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm hover:bg-muted'
@@ -34,7 +39,7 @@ const chip = 'inline-flex min-h-8 max-w-[12rem] shrink-0 items-center gap-1.5 ro
  * Add repo on desktop: the path field and shortcuts on top, one column per folder level, and what mifal can do with the
  * selected folder on the right. Keys: ↑↓ move in a column, → or Enter open the next column, ← go back one.
  */
-export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreate, onClone }: FolderWorkspaceProps) {
+export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreate, onClone, panel, onLeavePanel }: FolderWorkspaceProps) {
   const b = useFolderBrowser(initialPath)
   const qc = useQueryClient()
   const [newFolder, setNewFolder] = useState(false)
@@ -59,7 +64,7 @@ export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreat
   const plan = planColumns({ path: b.path, listing: b.listing, stale: b.stale, error: b.error, lastGood })
   const { tail } = plan
   const ancestors = useAncestorListings(plan.ancestors, b.showHidden)
-  const go = (p: string) => { typing.current = false; b.go(p) }
+  const go = (p: string) => { typing.current = false; if (panel) onLeavePanel?.(); b.go(p) }
   const goBar = (e: React.FormEvent) => { e.preventDefault(); go(bar.trim()) }
   const levels = ancestors.length + 1
 
@@ -206,7 +211,7 @@ export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreat
             onRetry={b.retry}
           />
         </div>
-        <FolderPanel
+        {panel ?? <FolderPanel
           tail={tail}
           verdict={b.verdict}
           verdictLoading={b.loading || b.verdictLoading}
@@ -217,7 +222,7 @@ export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreat
           onCreate={onCreate}
           onClone={onClone}
           onNewFolder={() => setNewFolder(true)}
-        />
+        />}
       </div>
     </div>
   )
