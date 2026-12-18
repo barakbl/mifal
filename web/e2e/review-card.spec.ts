@@ -1,45 +1,62 @@
-// #1067: the review card in the Inbox. The attention list and the model preset are served by the test (a parked "not done"
-// run with a manager decision needs a paid model run to produce); the page, the toggle and the Send request are real.
+// #1067: the review card in the Inbox, on a real parked run of the fake backend (`MIFAL_FAKE`): a ticket whose fake Coder
+// says a criterion does not apply is held by the "not done" gate, so the run waits for the owner with a real review, a real
+// `GET /review/coder-model` preset, a real estimate and a real `POST /review/answer`. Only the manager's decision is added
+// to the attention list by the test: the manager is off for the shared e2e repo (turning it on would turn every other
+// spec's failed run into a manager item), and its agent answer needs a paid run outside fake mode.
 import { expect, test } from '@playwright/test'
-import { noHorizontalScroll } from './helpers'
+import { addFakeIssue, api, noHorizontalScroll } from './helpers'
 
-const EST = { from_usd: 0.72, to_usd: 3.14, basis: 'history', from_samples: 30, to_samples: 30, cheaper: false }
-const ITEM = {
-  id: 'mg-1', kind: 'manager', repo: 'alpha', repo_name: 'alpha', workflow: 'default', issue_number: 7, title: 'Paginate the table', run_seq: 1,
-  since: '2026-12-01T09:00:00Z', summary: 'The Coder fixed the paging but the empty list still crashes. Two rounds came back with the same finding.',
-  action: 'manager_apply', link: '/r/alpha/runs/7/1', problem_key: 'k1', cause: 'skill', usual_choice: 'You picked Merge anyway in 3 of the last 4', forecast: null,
-  options: [
-    { index: 0, label: 'Merge anyway', why: 'The crash is rare.', action: 'merge', recommended: false },
-    { index: 1, label: 'Send back to the Coder', why: 'A stronger model should get it.', action: 'send_back', recommended: true, note: 'Handle the empty list.', bad: ['About one more round'] },
-  ],
-}
+const ISSUE = 70 // belongs to this spec (see the ownership list in global-setup.ts)
 
-for (const size of [{ width: 360, height: 740 }, { width: 1280, height: 800 }]) {
-  test(`the review card at ${size.width} px: open, switch to Opus, send back`, async ({ page }) => {
-    await page.setViewportSize(size)
-    let sent: unknown = null
-    await page.route('**/api/attention*', (route) => route.fulfill({ json: { items: [ITEM], counts: { total: 1, by_kind: { manager: 1 }, by_repo: { alpha: 1 } } } }))
-    await page.route('**/api/repos/alpha/issues/7/review/coder-model', (route) => route.fulfill({ json: { preset: { model: 'sonnet', effort: 'medium' }, why: 'Try the same model once more.', current: { model: 'sonnet', effort: 'medium' }, estimate: EST } }))
-    await page.route('**/api/repos/alpha/issues/7/model/estimate*', (route) => route.fulfill({ json: { ...EST, to_usd: 3.14 } }))
-    await page.route('**/api/repos/alpha/issues/7/review/answer', (route) => {
-      sent = route.request().postDataJSON()
-      return route.fulfill({ json: {} })
-    })
-    await page.goto('/inbox')
-    const card = page.getByTestId('review-card')
-    await expect(card).toBeVisible()
-    await expect(card.getByTestId('review-card-cause')).toContainText('Needs a stronger Coder')
-    await expect(card.getByTestId('review-card-usual')).toContainText('3 of the last 4')
-    expect(await noHorizontalScroll(page)).toBe(true)
-    for (const b of await card.getByTestId('manager-option').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(size.width < 500 ? 44 : 30)
+interface Summary { seq: number; status: string }
 
-    await card.getByRole('button', { name: 'Send back to the Coder for #7' }).click()
-    await expect(card.getByTestId('review-card-note')).toHaveValue('Handle the empty list.')
-    await card.getByTestId('review-card-model-opus').check({ force: true })
-    await expect(card.getByTestId('review-card-estimate')).toContainText('with Opus')
-    expect(await noHorizontalScroll(page)).toBe(true)
-    await card.getByTestId('review-card-send-button').click()
-    await expect(page.getByTestId('inbox-result')).toContainText('back to the Coder')
-    expect(sent).toEqual({ answers: ['coder'], note: 'Handle the empty list.', model: 'opus', effort: 'medium' })
+test('the review card on a parked run: open at 360 px, switch to Opus on a desktop, send back', async ({ page, request }) => {
+  test.setTimeout(150_000)
+  addFakeIssue(ISSUE, 'Fix the export dates', ['bug'])
+  // the issue is synced from the fake GitHub on the next poll, and the repo may still be reopening at the start
+  await expect.poll(async () => (await request.post(`${api()}/issues/${ISSUE}/move`, { data: { to: 'ready', workflow: 'default' } })).status(), { timeout: 30_000 }).toBeLessThan(300)
+  // the run parks at "Not done?": the coder-model preset answers 409 until then
+  await expect.poll(async () => (await request.get(`${api()}/issues/${ISSUE}/review/coder-model`)).status(), { timeout: 90_000 }).toBe(200)
+  const runs = (await (await request.get(`${api()}/runs?ticket=${ISSUE}`)).json()) as Summary[]
+  const seq = runs.sort((a, b) => b.seq - a.seq)[0].seq
+
+  const item = {
+    id: `mg-${ISSUE}`, kind: 'manager', repo: 'alpha', repo_name: 'alpha', workflow: 'default', issue_number: ISSUE, title: 'Fix the export dates', run_seq: seq,
+    since: new Date(Date.now() - 600_000).toISOString(), summary: 'The Coder changed a doc but not the export code, so the dates still print three ways.',
+    action: 'manager_apply', link: `/r/alpha/runs/${ISSUE}/${seq}`, problem_key: `e2e-${ISSUE}`, cause: 'skill',
+    usual_choice: 'You picked Merge anyway in 3 of the last 4', forecast: null,
+    options: [
+      { index: 0, label: 'Merge anyway', why: 'The doc change is harmless.', action: 'merge', recommended: false },
+      { index: 1, label: 'Send back to the Coder', why: 'A stronger model should change the export code.', action: 'send_back', recommended: true, note: 'Change the export code, not only the docs.' },
+    ],
+  }
+  await page.route('**/api/attention*', async (route) => {
+    const res = await route.fetch()
+    const list = (await res.json()) as { items: unknown[]; counts: { total: number; by_kind: Record<string, number>; by_repo: Record<string, number> } }
+    await route.fulfill({ response: res, json: { ...list, items: [item, ...list.items], counts: { ...list.counts, total: list.counts.total + 1 } } })
   })
-}
+
+  // a phone: the five parts, no sideways scroll, 44 px buttons
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.goto('/inbox')
+  const card = page.getByTestId('review-card').first()
+  await expect(card).toBeVisible()
+  await expect(card.getByTestId('review-card-cause')).toContainText('Needs a stronger Coder')
+  await expect(card.getByTestId('review-card-usual')).toContainText('3 of the last 4')
+  expect(await noHorizontalScroll(page)).toBe(true)
+  for (const b of await card.getByTestId('manager-option').all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+
+  // a desktop: open the send-back panel (the preset is the server's), switch to Opus, send
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await card.getByRole('button', { name: `Send back to the Coder for #${ISSUE}` }).click()
+  await expect(card.getByTestId('review-card-note')).toHaveValue('Change the export code, not only the docs.')
+  await expect(card.getByTestId('review-card-estimate')).toBeVisible()
+  await card.getByTestId('review-card-model-opus').check({ force: true })
+  expect(await noHorizontalScroll(page)).toBe(true)
+  const sent = page.waitForRequest((r) => r.url().endsWith(`/issues/${ISSUE}/review/answer`) && r.method() === 'POST')
+  await card.getByTestId('review-card-send-button').click()
+  expect((await sent).postDataJSON()).toMatchObject({ answers: ['coder'], note: 'Change the export code, not only the docs.', model: 'opus' })
+
+  // the real run left the review: it goes back to the Coder
+  await expect.poll(async () => (await request.get(`${api()}/issues/${ISSUE}/review/coder-model`)).status(), { timeout: 30_000 }).toBe(409)
+})

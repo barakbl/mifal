@@ -62,6 +62,19 @@ export function UsualChoiceHint({ text }: { text: string | null | undefined }) {
   return <p data-testid="review-card-usual" className="text-xs text-muted-foreground">{text}</p>
 }
 
+/** An option's `why` as one line; a tap on it opens the rest (no native tooltip: it would hide text from touch). */
+function WhyLine({ why, recommended }: { why: string; recommended: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <button
+      type="button" data-testid="manager-why" aria-expanded={open} onClick={() => setOpen(!open)}
+      className={cn('min-w-0 rounded text-left text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50', open ? 'break-words' : 'truncate')}
+    >
+      {recommended && <span className="font-medium text-brand">Recommended. </span>}{why}
+    </button>
+  )
+}
+
 function Options({ item, pending, pendingOption, onOption, expander }: Pick<ReviewCardProps, 'item' | 'pending' | 'pendingOption' | 'onOption'> & { expander?: { index: number; open: boolean } }) {
   const label = (text: string) => (item.issue_number != null ? `${text} for #${item.issue_number}` : `${text}: ${item.title}`)
   return (
@@ -82,9 +95,7 @@ function Options({ item, pending, pendingOption, onOption, expander }: Pick<Revi
             <div className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
               {o.unable && <span data-testid="manager-unable" className="w-fit rounded border border-status-fail/40 px-1.5 py-0.5 font-medium text-status-fail-text">Unable</span>}
               {o.why && (
-                <span data-testid="manager-why" className="min-w-0 break-words">
-                  {o.recommended && <span className="font-medium text-brand">Recommended. </span>}{o.why}
-                </span>
+                <WhyLine why={o.why} recommended={!!o.recommended} />
               )}
               {cost && <span data-testid={o.recommended && item.forecast === cost ? 'manager-forecast' : 'manager-cost'} className="min-w-0 break-words">{cost}</span>}
             </div>
