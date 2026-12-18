@@ -11,13 +11,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 
 from .. import publish as pub
 from ..publish_guard import MAX_FILE_BYTES, MAX_TOTAL_BYTES
+from .. import report_html
 from ..hub import RepoContext
 from ..repo_base import base_branch_of
 from ..schemas import (
-    PublishCreated, PublishList, PublishFilesRequest, PublishSettings, PublishSettingsView, PublishUploadRequest,
+    PublishCreated, PublishList, PublishFilesRequest, PublishReportRequest, PublishSettings, PublishSettingsView, PublishUploadRequest,
     PublishZipRequest, check_relative_path,
 )
 from ..settings import load_repo_settings
@@ -41,6 +43,10 @@ async def _settings(ctx: RepoContext) -> PublishSettings:
             if isinstance(found, str) and found.startswith(("http://", "https://")):
                 settings = settings.model_copy(update={"base_url": found})
     return settings
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def _base(ctx: RepoContext) -> str:
@@ -135,6 +141,13 @@ async def _create(ctx: RepoContext, target: str, title: str | None, remove: bool
     if mode != "site":
         raise HTTPException(409, f"Publishing to a site is not available: {reason} Use /publish/zip to download the files.")
     source = None if remove else _source(ctx, files_from or "")
+    return await _start_publish(ctx, settings, base, target, source, title, remove)
+
+
+async def _start_publish(ctx: RepoContext, settings: PublishSettings, base: str, target: str, source: Path | None,
+                         title: str | None, remove: bool) -> PublishCreated:
+    """Reserve the record, open the issue on the publish board and start it."""
+    assert ctx.runtime is not None
     rec = pub.PublishRecord(
         id=pub.new_id(), target=target, dir=settings.dir, base=base,
         title=title or f"{'Unpublish' if remove else 'Publish'} {target}",
@@ -158,6 +171,28 @@ async def _create(ctx: RepoContext, target: str, title: str | None, remove: bool
     assert workflow is not None
     await _start_issue(ctx, issue.number, issue.url, workflow)
     return PublishCreated(id=rec.id, issue=issue.number, target=rec.target, url=pub.url_for(settings, rec.target))
+
+
+@router.post("/publish/report")
+async def publish_report(body: PublishReportRequest, request: Request) -> Response:
+    """A chat message as one `index.html`: returned as a download, or published as `reports/<date>-<slug>/`."""
+    ctx = ctx_of(request)
+    today = _today()
+    if not body.publish:
+        page = report_html.render_page(body.title, body.markdown, today)
+        return Response(page, status_code=200, media_type="text/html; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="{report_html.slugify(body.title)}.html"'})
+    if ctx.runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    settings = await _settings(ctx)
+    base = await asyncio.to_thread(_base, ctx)
+    mode, reason = await asyncio.to_thread(pub.effective_mode, ctx.project, settings, base)
+    if mode != "site":
+        raise HTTPException(409, f"Publishing to a site is not available: {reason} Use Download HTML instead.")
+    target = await asyncio.to_thread(pub.report_target, ctx, settings, base, body.title, today)
+    source = await asyncio.to_thread(pub.write_report, ctx.project, body.title, body.markdown, today)
+    created = await _start_publish(ctx, settings, base, target, source, f"Publish report: {body.title}"[:200], False)
+    return JSONResponse(created.model_dump(), status_code=201)
 
 
 @router.post("/publish/zip")

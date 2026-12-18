@@ -75,6 +75,23 @@ and the URL. `--zip FILE` writes a ZIP of the folder locally instead: no issue, 
 the publish fails with `error: <reason> next: mifal publish FOLDER --zip out.zip`. `mifal publish rm PATH` unpublishes;
 `mifal publish list` lists the publishes. `mifal publish FOLDER` is `mifal publish push FOLDER`.
 
+## Chat reports
+
+Every assistant message in mifal's chats (the run chat, the ticket chat with its Ground it and Premortem replies, the
+inbox manager chat, the follow-ups chat and the design studio chat) has a menu with **Publish as page**. It opens a
+dialog with a title (the message's first heading or first line), the first lines of what will be public, **Publish to the
+site** (disabled with the reason when the effective mode is `download`) and **Download HTML**.
+
+The page is built by code, with no agent (`server/src/mifal/report_html.py`): one `index.html` with a small embedded
+stylesheet (light and dark by `prefers-color-scheme`), the title, the date and a footer "Made with mifal". The Markdown is
+rendered to safe HTML: raw HTML is escaped, a link is kept only when it is `http(s)`, an image becomes its alt text (no
+remote images), there is no script, and a `Content-Security-Policy` meta forbids any network. Code blocks and tables are
+styled.
+
+It is published to `<publish.dir>/reports/<yyyy-mm-dd>-<slug of the title>/`. A second report with the same slug on the
+same day (one that is publishing or live, or whose folder is on the base branch) gets `-2`, then `-3`. It goes through
+the same path as every publish, so the guard (and its secret scan) runs on it.
+
 ## API
 
 All under `/api/repos/{repo}`.
@@ -103,6 +120,10 @@ All under `/api/repos/{repo}`.
 - `GET /publish/settings`: see Settings.
 - `POST /publish/zip` `{files_from, name}` returns the same files as a ZIP (relative paths, symlinks left out), with no
   issue and no PR. It works in either mode.
+- `POST /publish/report` `{title, markdown, publish?}`: a chat message as one page (see Chat reports). `publish: false`
+  (the default) returns the HTML as an attachment (`<slug>.html`), in either mode. `publish: true` stages it and starts
+  the publish workflow like `POST /publish` does (`201 {id, issue, target, url}`); `409` when the effective mode is
+  `download`.
 
 Files: `server/src/mifal/publish.py` (records, state, board, stage), `publish_guard.py`, `api/publish_routes.py`,
-`schemas/publish.py`, tests `tests/test_publish.py` and `tests/test_publish_guard.py`.
+`schemas/publish.py`, `report_html.py`, tests `tests/test_publish.py`, `tests/test_publish_guard.py` and `tests/test_report_html.py`.

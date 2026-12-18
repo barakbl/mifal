@@ -15,6 +15,7 @@ import { TldrChip } from '@/features/skills/TldrChip'
 import { SkillBar } from '@/features/skills/SkillBar'
 import { isSkillRefused, loadSkill, refusedNote, skillRef, startMessage, useActiveSkills, type LoadedSkill } from '@/features/skills/hooks'
 import { useRepoId } from '@/lib/repo'
+import { PublishPageButton } from '@/features/publish/PublishPageButton'
 import { cn } from '@/lib/utils'
 import { useRunChat } from './hooks'
 
@@ -157,6 +158,7 @@ function ChatPanel({ ticket, seq, onSelectSeq, research, onClose }: RunChatProps
             >
               {it.content}
             </div>
+            {it.role === 'assistant' && !it.error && <PublishPageButton repo={repo} markdown={it.content} />}
             {it.questions && it.questions.length > 0 && idx === lastAnswerIndex(items) && (
               <QuestionCards questions={it.questions} disabled={chat.isPending} onSend={(t) => send(t)} />
             )}

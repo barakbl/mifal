@@ -104,3 +104,11 @@ class PublishSettingsView(BaseModel):
 class PublishZipRequest(BaseModel):
     files_from: str = Field(min_length=1, max_length=1000)
     name: str = Field("publish", min_length=1, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
+
+
+class PublishReportRequest(BaseModel):
+    """`POST /publish/report`: a chat message as one HTML page; `publish` false returns the file."""
+
+    title: str = Field(min_length=1, max_length=200)
+    markdown: str = Field(min_length=1, max_length=200_000)
+    publish: bool = False

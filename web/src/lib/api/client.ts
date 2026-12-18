@@ -3,7 +3,7 @@ import type {
   DesignAcceptance,
   AddRepoRequest, AddRepoResult, InspectorView, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion, FolderListing, FolderVerdict, MkdirResult, AddJob, AddJobList, AddJobRequest, AddOptions, GitHubOwners, GitHubRepoList, IgnoreResult, NameFree, ReviewResult, RepoVisibility,
-  PathInspection, PhoneShots, RepoList, PublishSettingsView, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
+  PathInspection, PhoneShots, RepoList, PublishCreated, PublishSettingsView, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
   SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, IssueModel, IssueModelBody, ModelEstimate, ModelFamily, Effort, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -522,6 +522,25 @@ export const api = {
   saveRepoSettings: (repo: string, body: RepoSettings) => req<RepoSettingsView>('PUT', r(repo, '/settings'), body),
   /** the publish workflow's settings and effective mode (docs/publish.md) */
   getPublishSettings: (repo: string) => req<PublishSettingsView>('GET', r(repo, '/publish/settings')),
+  /** a chat message published as `reports/<date>-<slug>/` (the publish workflow starts) */
+  publishReport: (repo: string, title: string, markdown: string) =>
+    req<PublishCreated>('POST', r(repo, '/publish/report'), { title, markdown, publish: true }),
+  /** the same message as one HTML file */
+  downloadReport: async (repo: string, title: string, markdown: string): Promise<{ blob: Blob; filename: string }> => {
+    const res = await fetch(r(repo, '/publish/report'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, markdown, publish: false }),
+    })
+    if (!res.ok) {
+      let msg = res.statusText
+      try {
+        const j = (await res.json()) as { detail?: unknown }
+        msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)
+      } catch { /* ignore */ }
+      throw new HttpError(res.status, msg)
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'report.html'
+    return { blob: await res.blob(), filename: name }
+  },
   /** machine + repo checks */
   getDoctor: (repo: string) => req<DoctorReport>('GET', r(repo, '/doctor')),
   /** production verify (docs/prod.md): setup state, live release, release log */
