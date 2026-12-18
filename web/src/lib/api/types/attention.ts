@@ -18,6 +18,8 @@ export interface AttentionOption {
   ugly?: string[]
   /** the answer text of an `answer` option; "Write my own" starts from it */
   draft?: string | null
+  /** the note of a `send_back` option: the review card's note box starts from it */
+  note?: string | null
   /** why the option cannot fix the cause; the manager kept it but does not recommend it */
   unable?: string | null
 }

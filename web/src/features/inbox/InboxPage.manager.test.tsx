@@ -10,7 +10,7 @@ import { resetManagerChatHistory } from './ManagerChat'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getAttention: vi.fn(), applyManagerOption: vi.fn(), dismissManagerProblem: vi.fn(), promoteManagerAction: vi.fn(), managerChat: vi.fn(), managerAct: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getAttention: vi.fn(), applyManagerOption: vi.fn(), dismissManagerProblem: vi.fn(), promoteManagerAction: vi.fn(), managerChat: vi.fn(), managerAct: vi.fn(), listRepos: vi.fn(), getCoderModelPreset: vi.fn(), getModelEstimate: vi.fn(), answerReview: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -54,12 +54,41 @@ describe('InboxPage manager suggestions', () => {
     const row = within(await screen.findByTestId('inbox-row'))
     const line = row.getByTestId('manager-forecast')
     expect(line).toHaveTextContent("Expect within 20 min: the PR's checks start")
-    expect(line.previousElementSibling?.querySelector('[data-recommended="true"]')).not.toBeNull()
+    expect(line.closest('[data-testid="manager-options"] > div')?.querySelector('[data-recommended="true"]')).not.toBeNull() // the recommended option's own row
     unmount()
     m.getAttention.mockResolvedValue(makeAttention([suggestion()]))
     open()
     await screen.findByTestId('inbox-row')
     expect(screen.queryByTestId('manager-forecast')).toBeNull()
+  })
+
+  it('shows the review card parts from the API: cause chip, cost line and the usual-choice hint', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([{ ...suggestion(), cause: 'skill', usual_choice: 'You picked Merge anyway in 3 of the last 4' }]))
+    m.getCoderModelPreset.mockRejectedValue(new Error('no'))
+    open()
+    const row = within(await screen.findByTestId('inbox-row'))
+    expect(row.getByTestId('review-card-cause')).toHaveTextContent('Needs a stronger Coder')
+    expect(row.getByTestId('review-card-usual')).toHaveTextContent('You picked Merge anyway in 3 of the last 4')
+    expect(row.getAllByTestId('inbox-summary')).toHaveLength(1)
+  })
+
+  it('Send back to the Coder: opens in place, switches to Opus and answers coder', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([{ ...suggestion(), options: [
+      { index: 0, label: 'Resume the run', why: 'Continues.', action: 'resume', recommended: false },
+      { index: 1, label: 'Send back to the Coder', why: 'One more round.', action: 'send_back', recommended: true, note: 'Fix the empty list' },
+    ] }]))
+    const est = { from_usd: 0.7, to_usd: 3.1, basis: 'history', from_samples: 30, to_samples: 30, cheaper: false }
+    m.getCoderModelPreset.mockResolvedValue({ preset: { model: 'sonnet', effort: 'medium' }, why: 'Try again', current: { model: 'sonnet', effort: 'medium' }, estimate: est })
+    m.getModelEstimate.mockResolvedValue(est)
+    m.answerReview.mockResolvedValue({})
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Send back to the Coder for #7', expanded: false }))
+    expect(await screen.findByTestId('review-card-note')).toHaveValue('Fix the empty list')
+    await userEvent.click(screen.getByTestId('review-card-model-opus'))
+    await userEvent.click(screen.getByTestId('review-card-send-button'))
+    await waitFor(() => expect(m.answerReview).toHaveBeenCalledWith('widgets', 7, { answers: ['coder'], note: 'Fix the empty list', model: 'opus', effort: 'medium' }))
+    expect(m.applyManagerOption).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Sent #7 back to the Coder')
   })
 
   it('an option calls the server with its index and shows the result', async () => {

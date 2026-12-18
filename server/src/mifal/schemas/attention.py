@@ -35,6 +35,7 @@ class AttentionOption(BaseModel):
     bad: list[str] = Field(default_factory=list)
     ugly: list[str] = Field(default_factory=list)
     draft: str | None = None  # the answer text of an `answer` option: "Write my own" starts from it
+    note: str | None = None  # the note of a `send_back` option: the review card's note box starts from it
     unable: str | None = None  # why this option cannot fix the cause (the manager kept it, marked, and does not recommend it)
 
 

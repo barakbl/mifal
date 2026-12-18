@@ -11,6 +11,7 @@ import { api, qk } from '@/lib/api/client'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { ReviewCard, type SendBackBody } from '@/features/review/card/ReviewCard'
 import { ManagerChat } from './ManagerChat'
 import { KIND_LABEL, waitingLabel } from './lib'
 import { isOneClick, type ManagerOp, type RowState } from './useAttentionAction'
@@ -89,12 +90,42 @@ function limitUntil(summary: string): string | null {
 
 /** The manager's suggestions as buttons: the recommended one stands out, its `why` is under each button, and Dismiss
  * ignores the problem for this cause. */
-function ManagerOptions({ item, pending, op, open, btn, onRun, onDiscuss }: { item: AttentionItem; pending: boolean; op?: ManagerOp; open: boolean; btn: string; onRun: Props['onRun']; onDiscuss: () => void }) {
+function ManagerOptions({ item, pending, op, open, btn, onRun, onDiscuss, onSend }: { item: AttentionItem; pending: boolean; op?: ManagerOp; open: boolean; btn: string; onRun: Props['onRun']; onDiscuss: () => void; onSend: (body: SendBackBody) => Promise<void> }) {
   // an answer to a question: "Write my own" opens the review form with the recommended text in it
   const answers = (item.options ?? []).filter((o) => o.action === 'answer' && o.draft)
   const writeOwn = (answers.find((o) => o.recommended) ?? answers[0])?.draft ?? null
   // only the clicked option shows it is running; the others are just disabled
   const mine = (index: number) => pending && !!op && 'option' in op && op.option === index
+  // the board manager's items show the review card (#1067); the brain's "fix the source" offer keeps plain rows
+  const card = item.kind === 'manager' && (item.options ?? []).length > 0
+  const rest = (
+    <>
+      {writeOwn && (
+        <Button variant="outline" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={withDraft(item.link, writeOwn)} data-testid="manager-write-own" aria-label={nameFor(item, 'Write my own')} />}>
+          Write my own
+        </Button>
+      )}
+      <Button type="button" variant="ghost" data-testid="manager-dismiss" className={cn(btn, 'sm:self-start')} disabled={pending} aria-label={nameFor(item, 'Dismiss')} aria-busy={(pending && !!op && 'dismiss' in op) || undefined} onClick={() => onRun(item, { dismiss: true })}>
+        {pending && !!op && 'dismiss' in op && <LoaderCircleIcon aria-hidden className="animate-spin" />}
+        Dismiss
+      </Button>
+      {!(item.options ?? []).length && item.link && (
+        <Button variant="outline" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={item.link} data-testid="manager-open-log" aria-label={nameFor(item, 'Open log')} />}>
+          Open log
+        </Button>
+      )}
+      <Button type="button" variant="outline" data-testid="manager-discuss" className={cn(btn, 'sm:self-start')} onClick={onDiscuss} aria-label={nameFor(item, 'Discuss')} aria-expanded={open}>
+        <MessageSquareIcon aria-hidden /> Discuss
+      </Button>
+    </>
+  )
+  if (card) {
+    return (
+      <ReviewCard item={item} pending={pending} pendingOption={op && 'option' in op ? op.option : null} onOption={(index) => onRun(item, { option: index })} onSend={onSend} summaryTestId="inbox-summary">
+        {rest}
+      </ReviewCard>
+    )
+  }
   return (
     <div data-testid="manager-options" className="flex flex-col gap-2">
       {(item.options ?? []).map((o) => (
@@ -113,23 +144,7 @@ function ManagerOptions({ item, pending, op, open, btn, onRun, onDiscuss }: { it
         {o.recommended && item.forecast && <span data-testid="manager-forecast" className="text-xs text-muted-foreground">{item.forecast}</span>}
         </div>
       ))}
-      {writeOwn && (
-        <Button variant="outline" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={withDraft(item.link, writeOwn)} data-testid="manager-write-own" aria-label={nameFor(item, 'Write my own')} />}>
-          Write my own
-        </Button>
-      )}
-      <Button type="button" variant="ghost" data-testid="manager-dismiss" className={cn(btn, 'sm:self-start')} disabled={pending} aria-label={nameFor(item, 'Dismiss')} aria-busy={(pending && !!op && 'dismiss' in op) || undefined} onClick={() => onRun(item, { dismiss: true })}>
-        {pending && !!op && 'dismiss' in op && <LoaderCircleIcon aria-hidden className="animate-spin" />}
-        Dismiss
-      </Button>
-      {!(item.options ?? []).length && item.link && (
-        <Button variant="outline" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={item.link} data-testid="manager-open-log" aria-label={nameFor(item, 'Open log')} />}>
-          Open log
-        </Button>
-      )}
-      <Button type="button" variant="outline" data-testid="manager-discuss" className={cn(btn, 'sm:self-start')} onClick={onDiscuss} aria-label={nameFor(item, 'Discuss')} aria-expanded={open}>
-        <MessageSquareIcon aria-hidden /> Discuss
-      </Button>
+      {rest}
     </div>
   )
 }
@@ -235,6 +250,20 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
     const active = document.activeElement
     if (done && el && (!active || active === document.body || el.contains(active))) el.focus()
   }, [done])
+  // the manager's item shows its analysis inside the review card, as its first part
+  const cardSummary = item.kind === 'manager' && (item.options ?? []).length > 0
+  const qc = useQueryClient()
+  const sendBack = async (body: SendBackBody) => {
+    if (item.issue_number == null) throw new Error('This item has no ticket.')
+    try {
+      await api.answerReview(item.repo, item.issue_number, body)
+    } catch (e) {
+      toast.error(`#${item.issue_number}: could not send it back`, { description: e instanceof Error ? e.message : undefined })
+      throw e
+    }
+    void qc.invalidateQueries({ queryKey: qk.attention })
+    onApplied?.(item, `Sent #${item.issue_number} back to the Coder with ${body.model}, ${body.effort}.`)
+  }
   const until = info ? limitUntil(item.summary) : null
   return (
     <li ref={rowRef} tabIndex={-1} data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:p-4', !suggests && !stub && 'sm:flex-row sm:items-center')}>
@@ -245,7 +274,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
             {item.issue_number != null && <span data-testid="inbox-number" className="shrink-0 font-mono text-xs text-muted-foreground">#{item.issue_number}</span>}
             <span data-testid="inbox-title" className="min-w-0 break-words">{item.title}</span>
           </p>
-          <p data-testid="inbox-summary" className="mt-0.5 text-sm text-muted-foreground">{item.summary}</p>
+          {!cardSummary && <p data-testid="inbox-summary" className="mt-0.5 text-sm text-muted-foreground">{item.summary}</p>}
           <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span data-testid="inbox-repo" className="inline-flex h-[18px] max-w-full items-center rounded-full bg-muted px-1.5 text-xs font-medium text-foreground/80"><span title={item.repo_name} className="truncate">{item.repo_name}</span></span>
             <span data-testid="inbox-kind" className={cn('font-medium', look.cls)}>{KIND_LABEL[item.kind]}</span>
@@ -269,7 +298,7 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
         {done ? null : suggests ? (
           <>
             {item.promotion && <Promotion item={item} btn={btn} />}
-            <ManagerOptions item={item} pending={pending} op={pendingOp} open={discussing} btn={btn} onRun={onRun} onDiscuss={() => setDiscussing(!discussing)} />
+            <ManagerOptions item={item} pending={pending} op={pendingOp} open={discussing} btn={btn} onRun={onRun} onDiscuss={() => setDiscussing(!discussing)} onSend={sendBack} />
           </>
         ) : stub ? (
           <StubOptions item={item} pending={pending} btn={btn} onRun={onRun} errorId={state?.status === 'error' ? errorId : null} />

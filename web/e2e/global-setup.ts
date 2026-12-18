@@ -56,6 +56,7 @@ export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
  *   phase5.spec.ts           17-21 (desktop), mobile-review.spec.ts 22 (mobile): titles carry the fake agent's
  *                            markers ([fake:ask], [fake:research], [fake:noop], [fake:risk:high])
  *   design-studio.spec.ts    60    (added to the fake GitHub by the spec itself, not seeded here)
+ *   review-card.spec.ts      70    (added by the spec itself: a ticket whose Coder says a criterion does not apply: the "not done" gate parks it)
  * Issue 5's "Code review" step requests changes on attempt 1 (see the agent script below).
  */
 const TITLES: [string, string, string[]][] = [
@@ -276,6 +277,9 @@ responses:
   - match: {issue: 19, role: coder, attempt: 1}
     text: "Nothing to change: the config module is already tidy."
     edits: []
+  - match: {issue: 70, role: coder}
+    text: "Done.\\n\\nAcceptance criterion 2 doesn't apply to this ticket."
+    edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]
   - match: {role: coder}
     text: "Implemented the change."
     edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]

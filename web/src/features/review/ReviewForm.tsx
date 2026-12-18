@@ -8,8 +8,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { useStepDetail } from '@/features/runs/hooks'
-import type { StepReview } from '@/lib/api/types'
+import type { AnswerReviewRequest, StepReview } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { RunReviewCard } from './card/RunReviewCard'
 import { QuestionOptions, recommendedOption } from './QuestionOptions'
 import { defaultPicks, toChoices, WebHostChoices, type WebPick } from './WebHostChoices'
 import { useReviewActions, type ReviewResult } from './hooks'
@@ -376,6 +377,12 @@ function ReviewFormBody({
       ...(webHosts.length > 0 ? { web_choices: toChoices(webHosts, webPicks) } : {}),
     }))
   }
+  /** "Send" of the review card: the `coder` choice with the note, model and effort of the card */
+  const sendBack = async (body: AnswerReviewRequest) => {
+    const r = await answer.mutateAsync(body)
+    if (r === 'error') throw new Error('Could not send it back. Try again.')
+    settle(r)
+  }
   // "Accept all recommended": every question with a recommendation gets it; with none left open the answer goes at once
   const recommendedCount = review.question_items?.filter((q) => recommendedOption(q)).length ?? 0
   const acceptAll = async () => {
@@ -415,6 +422,9 @@ function ReviewFormBody({
             <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-status-warn-text" aria-hidden />
             <p><span className="font-medium">Already answered.</span> <span className="text-muted-foreground">Someone replied first (on GitHub or in another tab). The run is continuing.</span></p>
           </div>
+        )}
+        {(review.kind === 'not_done' || review.kind === 'questions') && !stale && (
+          <RunReviewCard repo={repo} number={number} ticket={ticket} seq={seq} onSend={sendBack} onApplied={settle} />
         )}
         {review.kind === 'environment' && <EnvironmentDiagnosis review={review} linkSettings />}
         {review.kind === 'questions' && recommendedCount > 0 && (
