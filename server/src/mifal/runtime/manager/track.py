@@ -208,8 +208,11 @@ def raise_demotions(rt: Runtime, now: datetime) -> int:
         )
         option = {
             "action": "demote", "params": {"action": action, "for_kind": kind},
-            "label": f"Suggest {action} instead of doing it by itself",
-            "why": f"Sets the level of {action} to suggest for this repo; Undo puts it back to auto.",
+            "label": f"Suggest {action} in this repo instead of doing it by itself",
+            "why": (
+                f"Sets the level of {action} to suggest for this repo, for every kind of problem; "
+                "Undo puts it back to auto."
+            ),
         }
         _raise_item(rt, problem, _decision(analysis, [option], track_record_kind="demote"), now, title)
         raised += 1

@@ -347,6 +347,33 @@ def test_report_sends_nothing_until_the_click_and_what_it_sends_is_redacted(tctx
     assert github.list_open_issues() == []  # nothing went to this repo
 
 
+def test_report_is_refused_when_the_setting_was_turned_off_after_the_item_was_raised(tctx, monkeypatch):
+    monkeypatch.setattr(track, "is_mifal_repo", lambda project: False)
+    item = raise_review(tctx)
+    index = option_names(tctx, item).index("report_mifal")
+    settings = load_repo_settings(tctx.project)
+    save_repo_settings(tctx.project, settings.model_copy(update={"manager": settings.manager.model_copy(update={"report_misses": False})}))
+    with pytest.raises(apply.ApplyError) as err:
+        go(apply.apply_option(tctx, item.key, index))
+    assert err.value.status == 409
+    assert tctx.runtime.ports.github._state.outside_issues == []  # noqa: SLF001
+
+
+def test_a_chat_cannot_run_a_track_only_action_on_another_problem(tctx):
+    key = waiting(tctx)
+    with pytest.raises(apply.ApplyError) as err:
+        go(apply.apply_action(tctx, key, "report_mifal", {"title": "t", "body": "b"}, "x"))
+    assert err.value.status == 409
+
+
+def test_a_settled_review_survives_the_prune_and_is_not_raised_again(tctx):
+    item = raise_review(tctx)
+    apply.dismiss(tctx, item.key)
+    store.prune(tctx.engine, now_of(tctx) + timedelta(days=100))
+    assert store.get_problem(tctx.engine, item.key) is not None
+    assert track.raise_offers(tctx.runtime, now_of(tctx) + timedelta(days=100)) == 0
+
+
 def test_the_option_set_is_not_offered_to_the_board_manager(tctx):
     from mifal.runtime.manager import actions
 

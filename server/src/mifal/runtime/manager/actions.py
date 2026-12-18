@@ -552,6 +552,10 @@ async def _teach_repo(ctx: RepoContext, row: ManagerProblemRow, p: TeachParams, 
 async def _report_mifal(ctx: RepoContext, row: ManagerProblemRow, p: TicketParams, label: str) -> Outcome:
     from ..redact import default_redactor
 
+    from ...settings import load_manager
+
+    if not load_manager(ctx.project).report_misses:
+        raise ApplyError(409, "Reporting to mifal is turned off (manager.report_misses)")
     create = getattr(_github(ctx), "create_issue_on", None)
     if create is None:
         raise ApplyError(409, "This GitHub connection cannot open an issue on another repository")

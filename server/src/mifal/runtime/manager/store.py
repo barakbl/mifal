@@ -112,6 +112,7 @@ def prune(engine: Engine, at: datetime, days: int = RETENTION_DAYS) -> tuple[int
         problems = s.exec(
             delete(ManagerProblemRow).where(
                 col(ManagerProblemRow.state).in_(("resolved", "ignored")), col(ManagerProblemRow.last_seen) < cutoff,
+                ManagerProblemRow.kind != "track_record",  # a settled offer is the memory that holds it from coming back
             )
         )
         s.commit()

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from ...db import ManagerProblemRow
 from ...settings import load_manager, load_repo_settings, save_repo_settings
 from . import ledger, learn, levels, store
-from .actions import ACTIONS, ApplyError, ManagerAction, Outcome, execute, run_state
+from .actions import ACTIONS, TRACK_ONLY, ApplyError, ManagerAction, Outcome, execute, run_state
 
 if TYPE_CHECKING:
     from ...hub import RepoContext
@@ -107,6 +107,8 @@ async def apply_action(
             raise ApplyError(404, "Unknown problem")
         if row.state not in ("open", "waiting_owner", "handling"):
             raise ApplyError(409, "This problem is settled")
+        if name in TRACK_ONLY and row.kind != "track_record":
+            raise ApplyError(409, f"{name} belongs to the track record's own items")
         return await _apply(ctx, row, name, params, label or name, {"option": None, "source": "chat"}, "chat", person)
 
 
