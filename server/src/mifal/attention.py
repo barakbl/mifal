@@ -517,10 +517,13 @@ def store_detail(row: Any) -> dict[str, Any]:
     return d if isinstance(d, dict) else {}
 
 
+REVIEW_KINDS = ("question", "needs_review")
+
+
 def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], set[str]]:
     """The board manager's suggestions (#411, docs/manager.md): one item per problem that waits for the owner's choice,
     and the cause keys of those problems (their plain items are not listed next to them)."""
-    from .runtime.manager import store
+    from .runtime.manager import ledger, store
     from .settings import manager_enabled
 
     from .settings import load_settings
@@ -562,6 +565,8 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
             summary=str(data.get("analysis") or row.summary), action="manager_apply",
             link=row.link or repo_link(ctx.id), problem_key=row.key, promotion=offer,
             forecast=_forecast_of(options, recommended),
+            cause=str(data["cause"]) if data.get("cause") else None,
+            usual_choice=ledger.usual_choice(ctx.engine, row.kind, row.key) if row.kind in REVIEW_KINDS else None,
             options=[
                 AttentionOption(
                     index=i, label=str(o.get("label") or o.get("action")), why=str(o.get("why") or ""),

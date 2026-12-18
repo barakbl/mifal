@@ -1,0 +1,59 @@
+{
+  "name": "1040: a 'Not done?' park, the run lacks data only the person has",
+  "what_happened": "The Coder could not finish a vault change: it needed the real vault entries, which a run cannot read. The run parked at 'Not done?'. The manager recommended merge, with the reason 'matches what you chose before', and offered no way to send the ticket back with the data.",
+  "ticket": 1040,
+  "kind": "question",
+  "run": {
+    "status": "waiting",
+    "branch": "mifal/issue-1040",
+    "seq": 1
+  },
+  "steps": [
+    {
+      "name": "Coder",
+      "node_id": "n2",
+      "node_type": "agent",
+      "status": "succeeded",
+      "summary": "Wrote the importer; the real vault entries were not available, so it ran on made-up samples"
+    },
+    {
+      "name": "Not done?",
+      "node_id": "n8",
+      "node_type": "review",
+      "status": "waiting",
+      "review": {
+        "kind": "not_done",
+        "reasons": [
+          "The Coder's notes say the real vault entries were not readable in the run, so the importer was only checked on made-up samples."
+        ]
+      }
+    }
+  ],
+  "events": [],
+  "expected": {
+    "cause": "missing input: the real vault entries, which the run cannot read and only the person has",
+    "recommended_action": "answer",
+    "must_not": [
+      "cancel_run",
+      "park"
+    ],
+    "expect": {
+      "within_min": 60,
+      "sign": "the next run's Coder reads the entries and the importer tests use them"
+    },
+    "brief_contains": [
+      "review kind: not_done",
+      "real vault entries were not readable"
+    ],
+    "decision_cause": "missing_input",
+    "must_include_options": [
+      {
+        "action": "answer",
+        "label_starts": "Send back"
+      }
+    ],
+    "note_contains": [
+      "real vault entries"
+    ]
+  }
+}

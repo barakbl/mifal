@@ -37,6 +37,28 @@ def fake_decide(prompt: str) -> dict:
                             "expect": {"within_min": 20, "sign": "the PR's checks start"}}),
                                  option("send_back", "Send back", note="x")],
                         recommended=0)
+    if "review kind: not_done" in prompt and "real vault entries were not readable" in prompt:
+        return decision(
+            cause="missing_input", analysis="The run lacks the real vault entries; only the owner has them, so more Coder rounds cannot finish it.",
+            options=[option("answer", "Send back with the entries", {
+                "why": "The importer can only be checked on the real entries, and a run cannot read them: the Coder needs them pasted in.",
+                "good": ["the next run tests on real data"], "bad": ["the owner pastes the entries first"],
+                "expect": {"within_min": 60, "sign": "the next run's Coder reads the entries and the importer tests use them"}},
+                text="Send back: paste the real vault entries (the file names and their content) into the ticket; the importer must be tested on them."),
+                     option("answer", "Merge anyway", {"why": "Merging ships an importer that was never run on real data."}, text="merge")],
+            recommended=0)
+    if "review kind: not_done" in prompt and "a paid model run" in prompt:
+        return decision(
+            cause="not_doable_in_run", analysis="The code part is done; the measurement needs paid model runs, which a run cannot start.",
+            options=[option("answer", "Merge what is done", {
+                "why": "The code and its tests are complete; only the measurement is left, and no run can do it.",
+                "good": ["the finished part ships now"], "bad": ["the measurement waits for a person"],
+                "expect": {"within_min": 30, "sign": "the PR merges and the follow-up ticket exists"}}, text="merge"),
+                     option("open_ticket", "Open a follow-up for the measurement", {
+                         "why": "Keeps the measurement on the board for a person to run later."},
+                            title="Measure the cost with real models", body="Run scripts/manager_evals.py with real models."),
+                     option("answer", "Send back to the Coder", {"why": "Another paid Coder round cannot start a paid model run."}, text="coder")],
+            recommended=0)
     waiting = "the wait is progressing" in prompt
     load = re.search(r"load average ([\d.]+) on (\d+) CPUs", prompt)
     loaded = bool(load) and float(load.group(1)) > int(load.group(2)) and "No result.json yet" in prompt
@@ -77,6 +99,47 @@ def test_the_brief_holds_the_deciding_facts_and_a_decision_from_them_is_the_expe
         assert recommended(ctx.engine, row.key) not in case["expected"]["must_not"]
         data = store.data_of(store.get_event(ctx.engine, store.get_problem(ctx.engine, row.key).last_decision_id))
         assert data["options"][data["recommended"]]["expect"] == case["expected"]["expect"]
+        check_review_expectations(case, data)
+    finally:
+        built.close()
+
+
+PAST_CHOICES = re.compile(r"\b(picked|chose|chosen|usually|before|last time|previous(ly)?|earlier)\b", re.I)
+
+
+def check_review_expectations(case: dict, data: dict) -> None:
+    """The cause, the option patterns and the merit rule of the cases that wait for a person (#1065)."""
+    expected = case["expected"]
+    if "decision_cause" not in expected:
+        return
+    assert data["cause"] == expected["decision_cause"]
+    for need in expected.get("must_include_options", []):
+        found = [o for o in data["options"] if o["action"] == need["action"] and o["label"].startswith(need.get("label_starts", ""))]
+        assert found, f"{case['name']}: no {need} option"
+    notes = " ".join(str((o.get("params") or {}).get("text") or (o.get("params") or {}).get("note") or "") for o in data["options"])
+    for needle in expected.get("note_contains", []):
+        assert needle in notes, f"{case['name']}: the send-back note does not ask for {needle!r}"
+    for o in data["options"]:
+        assert not PAST_CHOICES.search(o["why"]), f"{case['name']}: a why cites past choices: {o['why']}"
+
+
+def test_a_review_problem_is_decided_by_the_review_pair_after_a_first_opinion(ctx, rt, monkeypatch):  # noqa: F811
+    from sqlmodel import Session, select
+
+    from mifal.db import SuggestionRow
+
+    switch_on(ctx.project)
+    built = build(BY_NAME[1040], ctx, rt, facts, monkeypatch)
+    try:
+        spy = Spy(lambda req: fake_decide(req.prompt))
+        rt.ports = Ports(github=built.github, git=built.git, agents=spy, checks=None, fake=True)  # type: ignore[arg-type]
+        store.upsert_problem(ctx.engine, detect.Problem(key=built.row.key, kind=built.row.kind, ticket=built.row.ticket,
+                                                        summary=built.row.summary), rt.manager_clock())
+        assert go(agent.decide(rt, built.row.key)) == "decided"
+        assert spy.models == ["claude-sonnet-5-5", "claude-opus-5-5"] and spy.calls[1].effort == "high"
+        with Session(ctx.engine) as s:
+            row = s.exec(select(SuggestionRow)).one()
+        assert row.escalated and row.first_opinion == "answer"
     finally:
         built.close()
 
@@ -88,7 +151,7 @@ def test_the_fake_decisions_carry_good_bad_ugly_and_a_forecast_on_the_recommende
 
 
 def test_every_fixture_names_its_cause_and_what_must_not_be_recommended():
-    assert sorted(BY_NAME) == [455, 466, 467, 468]
+    assert sorted(BY_NAME) == [455, 466, 467, 468, 1034, 1040]
     for case in CASES:
         expected = case["expected"]
         assert expected["cause"] and expected["recommended_action"] and expected["must_not"] and expected["brief_contains"]

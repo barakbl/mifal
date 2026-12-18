@@ -53,6 +53,10 @@ export interface AttentionItem {
   promotion?: AttentionPromotion | null
   /** `manager` items: the recommended option's forecast, e.g. "Expect within 20 min: the PR's checks start" */
   forecast?: string | null
+  /** `manager` items: why the run is stuck (skill, missing_input, not_doable_in_run, environment, disagreement, other) */
+  cause?: string | null
+  /** `manager` items: "You picked X in N of the last M items of this kind" (computed from the ledger; 3 or more items) */
+  usual_choice?: string | null
 }
 
 export interface AttentionCounts {

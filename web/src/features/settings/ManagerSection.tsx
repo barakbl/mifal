@@ -87,7 +87,7 @@ function SwitchRow({ field, label, help, scope, values, set, inherited, testId }
 }
 
 function TextField({ field, label, help, scope, values, set, errors, inherited }: {
-  field: 'model' | 'escalation_model'; label: string; help: string; inherited?: string
+  field: 'model' | 'escalation_model' | 'review_model'; label: string; help: string; inherited?: string
 } & Omit<Props, 'inherited'>) {
   const f = useFieldIds()
   const key = `mgr_${field}`
@@ -133,7 +133,7 @@ function TextField({ field, label, help, scope, values, set, errors, inherited }
 }
 
 function EffortField({ field, label, help, scope, values, set, inherited }: {
-  field: 'effort' | 'escalation_effort'; label: string; help: string; inherited?: string
+  field: 'effort' | 'escalation_effort' | 'review_effort'; label: string; help: string; inherited?: string
 } & Omit<Props, 'inherited' | 'errors'>) {
   const f = useFieldIds()
   const key = `mgr_${field}`
@@ -237,6 +237,8 @@ export function ManagerSection({ scope, values, set, errors, inherited }: Props)
       <TextField field="escalation_model" label="Escalation model" help="Asked when the first answer is unsure, or the owner already said no to the first." inherited={inherited?.escalation_model} {...common} />
       <EffortField field="effort" label="Effort" help="How hard the model thinks. Low rarely opens files; medium reads the code before it names a cause." inherited={inherited?.effort} scope={scope} values={values} set={set} />
       <EffortField field="escalation_effort" label="Escalation effort" help="The same for the escalation model." inherited={inherited?.escalation_effort} scope={scope} values={values} set={set} />
+      <TextField field="review_model" label="Review model" help="Decides a problem whose run waits for a person (a “Not done?” park, Planner questions, any User review), after the first model has answered. Its answer is the card; the first answer is kept in the ledger." inherited={inherited?.review_model} {...common} />
+      <EffortField field="review_effort" label="Review effort" help="The same for the review model." inherited={inherited?.review_effort} scope={scope} values={values} set={set} />
       <NumField spec={MANAGER_NUMS.daily_cap_usd} inherited={inherited?.daily_cap_usd} {...common} />
       <div data-testid="mgr-actions">
         <div className="px-4 pb-1 pt-4 sm:px-5">

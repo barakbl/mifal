@@ -24,8 +24,9 @@ def test_the_defaults_are_off_with_the_built_in_values():
     assert (d.daily_cap_usd, d.sweep_interval_s, d.stuck_factor, d.max_auto_per_cause) == (5.0, 300, 3, 2)
     assert d.model == "claude-sonnet-5-5" and d.escalation_model == "claude-opus-5-5"
     assert (d.effort, d.escalation_effort) == ("medium", "medium")
+    assert (d.review_model, d.review_effort) == ("claude-opus-5-5", "high")
     assert ManagerSettings().model_dump(exclude={"levels"}) == dict.fromkeys(
-        ["enabled", "model", "escalation_model", "effort", "escalation_effort", "daily_cap_usd", "sweep_interval_s", "stuck_factor",
+        ["enabled", "model", "escalation_model", "effort", "escalation_effort", "review_model", "review_effort", "daily_cap_usd", "sweep_interval_s", "stuck_factor",
          "max_auto_per_cause", "paused", "digest", "report_misses"])
     assert d.digest is False
 
@@ -43,6 +44,9 @@ def test_a_repo_override_wins_field_by_field():
     assert e.daily_cap_usd == 0  # zero is a value, not "empty"
     assert e.escalation_model == "claude-fable-5-2"
     assert (e.enabled, e.stuck_factor, e.model) == (True, 4, "claude-haiku-5-5")  # the rest inherits
+    assert (e.review_model, e.review_effort) == ("claude-opus-5-5", "high")
+    over = effective_manager(g, RepoSettings(manager=ManagerSettings(review_model="claude-fable-5-2", review_effort="low")))
+    assert (over.review_model, over.review_effort) == ("claude-fable-5-2", "low")
 
 
 def test_a_repo_can_switch_off_what_the_global_settings_switch_on():
@@ -82,7 +86,7 @@ def test_an_explicit_off_is_kept_in_the_config_and_an_empty_override_is_not(clie
 
 @pytest.mark.parametrize("bad", [
     {"levels": {"resume": "always"}}, {"levels": {"drop_database": "auto"}}, {"daily_cap_usd": -1},
-    {"model": "bad model!"}, {"effort": "extreme"}, {"escalation_effort": "max"}, {"stuck_factor": 0}, {"sweep_interval_s": 1}, {"max_auto_per_cause": -1},
+    {"model": "bad model!"}, {"effort": "extreme"}, {"escalation_effort": "max"}, {"review_effort": "max"}, {"review_model": "bad model!"}, {"stuck_factor": 0}, {"sweep_interval_s": 1}, {"max_auto_per_cause": -1},
 ])
 def test_the_models_reject_bad_values(bad):
     with pytest.raises(ValidationError):
@@ -93,7 +97,7 @@ def test_the_models_reject_bad_values(bad):
 
 @pytest.mark.parametrize("bad", [
     {"levels": {"resume": "always"}}, {"levels": {"not_in_catalog": "auto"}}, {"daily_cap_usd": -0.5},
-    {"effort": "extreme"}, {"escalation_effort": "xhigh"}, {"report_misses": "maybe"},
+    {"effort": "extreme"}, {"escalation_effort": "xhigh"}, {"review_effort": "xhigh"}, {"review_model": "bad model!"}, {"report_misses": "maybe"},
 ])
 def test_the_api_answers_422_for_bad_values(client, bad):
     got = client.get("/api/settings").json()

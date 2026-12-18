@@ -11,6 +11,8 @@ ProblemKind = Literal[
     "red_ci", "stuck_step", "idle_card", "loop", "runaway_process", "track_record",
 ]
 ProblemState = Literal["open", "handling", "waiting_owner", "resolved", "ignored"]
+#: why a run waits for a person (docs/manager.md): the manager names one in its decision
+ManagerCause = Literal["skill", "missing_input", "not_doable_in_run", "environment", "disagreement", "other"]
 ManagerEventKind = Literal["detected", "decision", "action", "owner_choice", "undo", "resolved", "error", "draft", "digest"]
 
 
@@ -99,6 +101,8 @@ class ManagerDecision(BaseModel):
     recommended: int = Field(ge=0)
     confidence: float = Field(ge=0, le=1)
     escalate: bool = False
+    #: why the run is stuck; optional so stored decisions and other kinds still load
+    cause: ManagerCause | None = None
 
     @model_validator(mode="after")
     def _recommended_exists(self) -> "ManagerDecision":

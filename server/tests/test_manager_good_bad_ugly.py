@@ -4,6 +4,7 @@ on_time, kept ugly lines), the Inbox item, the Telegram message and the seed ref
 from __future__ import annotations
 
 import hashlib
+from importlib import resources
 
 import pytest
 from manager_helpers import decision
@@ -181,3 +182,9 @@ def test_a_copy_with_the_old_seed_hash_is_refreshed(project, monkeypatch):
 
 def test_the_hash_in_the_list_is_the_seed_before_this_change():
     assert "45b81786df6ea665cb723855901b93974c2ae670ef669a9998fbe83e629c21b4" in OLD_AGENT_SEED_HASHES["agent-manager.md"]
+
+
+def test_the_previous_seed_hash_is_registered_so_unedited_copies_are_refreshed():
+    assert "6b0ba560773107f40846469626c8d2d202ebb2a372ad9900c77e21c549d37d28" in OLD_AGENT_SEED_HASHES["agent-manager.md"]
+    now = hashlib.sha256(resources.files("mifal").joinpath("seeds/agents/agent-manager.md").read_bytes()).hexdigest()
+    assert now not in OLD_AGENT_SEED_HASHES["agent-manager.md"]

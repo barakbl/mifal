@@ -70,6 +70,10 @@ class AttentionItem(BaseModel):
     promotion: AttentionPromotion | None = None
     #: `manager` items: the recommended option's forecast, one line ("Expect within 20 min: the PR's checks start")
     forecast: str | None = None
+    #: `manager` items: why the run is stuck (the decision's `cause`), and what the owner usually picks for this kind
+    #: (computed from the ledger, only for runs that wait at a review, only with 3 or more earlier items)
+    cause: str | None = None
+    usual_choice: str | None = None
 
 
 class AttentionCounts(BaseModel):

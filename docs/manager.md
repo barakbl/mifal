@@ -7,7 +7,7 @@ on its own unless the owner lets it (levels, below).
 ## Setting
 
 Global defaults and per-repo overrides, like the other settings. Global: `manager` in the Settings page (Board manager
-section), `{enabled, levels, model, escalation_model, daily_cap_usd, sweep_interval_s, stuck_factor, max_auto_per_cause,
+section), `{enabled, levels, model, escalation_model, review_model, review_effort, daily_cap_usd, sweep_interval_s, stuck_factor, max_auto_per_cause,
 paused}`. Repo: the same fields under `runtime.manager` in the repo's config.yaml; a field that is missing (or null)
 inherits the global value, and `levels` lists only the actions the repo changes. The effective value is
 `settings.effective_manager(global, repo)` (`load_manager(project)` reads both fresh); every reader of the manager uses it.
@@ -17,6 +17,7 @@ inherits the global value, and `levels` lists only the actions the repo changes.
 | `enabled` | off |
 | `model` / `escalation_model` | `claude-sonnet-5-5` / `claude-opus-5-5` |
 | `effort` / `escalation_effort` | `medium` / `medium` (`low`, `medium` or `high`: how hard each model thinks; at `low` it rarely opens files) |
+| `review_model` / `review_effort` | `claude-opus-5-5` / `high` (decides a problem whose run waits at a User review, see "The agent") |
 | `daily_cap_usd` | 5 (the agent's budget per UTC day and repo; 0 = no agent calls) |
 | `sweep_interval_s` | 300 |
 | `stuck_factor` | 3 (a step is stuck at that many times its usual duration, and at least 20 minutes) |
@@ -103,8 +104,22 @@ into `.mifal/agents/agent-manager.md` or delete the copy to use the seed.
 recommended action, what must not be recommended, and the facts the brief must hold. `test_manager_evals.py` builds each
 brief from fake run files, a fake GitHub, a fake process list and load, and runs a fake agent in CI.
 `scripts/manager_evals.py` sends the same briefs to the real models and prints their decisions (it costs money; never run
-in CI).
+in CI). Two more cases (#1065), built the same way, are runs parked at "Not done?": #1040 (expected cause `missing_input`,
+a send-back whose note asks for the real entries) and #1034 (expected cause `not_doable_in_run`, with a merge option and
+`open_ticket`); the test also checks that no option's `why` cites past choices.
 
+* **A run that waits for a person (#1065).** A problem of kind `question` or `needs_review` (a "Not done?" park, Planner
+  questions, any other User review) is decided by `review_model` / `review_effort` (default Opus 5.5 at high effort).
+  `model` (Sonnet) still answers first; its answer is kept as the ledger's `first_opinion` (`escalated` is true), so a
+  person can measure whether Opus was worth it. Opus's answer is the card. Both calls count toward `daily_cap_usd`; when the
+  cap is reached after Sonnet's answer, Sonnet's answer is shown. Other kinds keep the rule below.
+* **Why it is stuck.** The decision has a `cause` (optional, validated): `skill` (the same blocking finding survived two Coder
+  rounds), `missing_input` (input only the person has), `not_doable_in_run` (a paid model run, the PR text, a path outside the
+  repo), `environment`, `disagreement` (reviewers and Coder) or `other`. With `missing_input` the send-back option's note asks
+  for exactly what is missing; with `not_doable_in_run` the options include a merge and `open_ticket` for the follow-up. On a run
+  that waits at "Not done?" the send-back and the merge are `answer` options (free text goes to the Coder, `merge` merges).
+* **On merit.** An option's `why` argues the case; past choices are never the reason. What the owner usually picks is a separate
+  field the code computes (`usual_choice` on the attention item, see "Learning").
 * **Sonnet** decides first. **Opus** gets the same brief when `confidence < 0.6`, when `escalate` is true, or when the
   owner already applied a choice for this cause and it is still there 10 minutes later (then Opus decides alone). Opus's
   answer is the one shown. Both calls are `decision` events with model, tokens and cost.
@@ -221,6 +236,10 @@ Every choice the owner makes on a manager item is written to the brain as a raw 
 Writing the entry never fails the click: no vault or no repo name means no entry. Once the librarian's note is merged
 (`docs/brain.md`), the manager's brief for the next problem of that kind carries it (cut to 1,500 characters, marked
 untrusted) under "What the owner usually does".
+
+**What you usually pick (#1065).** The attention item of a run that waits for a person carries `usual_choice`, computed from the
+ledger and never written by the model: "You picked <option> in N of the last M items of this kind" over the last 10 items of
+the kind where the owner picked an option (not automatic, not dismissed, not this problem). It is shown only when M is 3 or more.
 
 **Promotion offers.** When the owner picked the same action for the same kind of problem 3 times in the last 30 days, with
 no undo of it since (an undo resets the count; dismissals and other actions do not count), the next item of that kind

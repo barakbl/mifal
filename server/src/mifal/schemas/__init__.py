@@ -25,7 +25,7 @@ from .net_loop import (
 )
 from .inspector import CardSuggestion, InspectorActionOut, InspectorSuggestion, InspectorEvidence, InspectorNote, InspectorNoteOut, InspectorNotActed, InspectorOutput, InspectorSkipped, InspectorView
 from .manager import (
-    ManagerAction, ManagerActionResult, ManagerActRequest, ManagerCatalogEntry, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerExpect, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
+    ManagerAction, ManagerActionResult, ManagerActRequest, ManagerCatalogEntry, ManagerApplyRequest, ManagerCause, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerExpect, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
     ManagerDaySummary, ManagerProblem, PremortemBaseRate, PremortemScoreboard, PremortemSignRow, Scoreboard, ScoreboardRow, ScoreBucket, ScoreOpusVsSonnet, ScorePerson, ScoreRate, ScoreStreak, ProblemKind, ProblemState,
 )
 from .triage import (
@@ -163,7 +163,7 @@ from .sandbox_setup import (
 )
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
-    DEFAULT_MANAGER_CAP_USD, DEFAULT_MANAGER_ESCALATION_MODEL, DEFAULT_MANAGER_MAX_AUTO, DEFAULT_MANAGER_MODEL,
+    DEFAULT_MANAGER_CAP_USD, DEFAULT_MANAGER_ESCALATION_MODEL, DEFAULT_MANAGER_MAX_AUTO, DEFAULT_MANAGER_MODEL, DEFAULT_MANAGER_REVIEW_MODEL,
     DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, ManagerEffort, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, WebAccessSettings, WebAddedHost, Weekday,
     RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
 )
@@ -215,7 +215,7 @@ __all__ = [
     "ScrumSummaryOut", "ScrumTurnOut", "StartDailyRequest",
     "BulkApplyRequest", "BulkApplyResult", "CloseReason", "CloseRequest", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult", "TriageVia",
     "TriageRunnerUp", "TriageSkipped", "TriageSuggestion", "TriageTicket", "UndoBatchRequest", "UndoBatchResult",
-    "ManagerAction", "ManagerActionResult", "ManagerActRequest", "ManagerChatAction", "AttentionPromotion", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind", "ManagerExpect",
+    "ManagerAction", "ManagerActionResult", "ManagerActRequest", "ManagerChatAction", "AttentionPromotion", "ManagerApplyRequest", "ManagerCause", "ManagerDecision", "ManagerEvent", "ManagerEventKind", "ManagerExpect",
     "ManagerDaySummary", "PremortemBaseRate", "PremortemScoreboard", "PremortemSignRow", "Scoreboard", "ScoreboardRow", "ScoreBucket", "ScoreOpusVsSonnet", "ScorePerson", "ScoreRate", "ScoreStreak", "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
@@ -237,7 +237,7 @@ __all__ = [
     "CreateWorkflowEmpty", "CreateWorkflowImport", "CreateWorkflowRequest",
     "CreateWorkflowTemplate", "CreateWorkflowTypeRequest", "CreatedIssue", "SuggestBoardRequest", "SuggestBoardResponse", "CreatedIssues", "CreateBatchOptions",
     "PhaseStat", "Throughput", "ThroughputDay", "TicketTime", "TimePhaseInfo", "TimeReport",
-    "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_MANAGER_CAP_USD", "DEFAULT_MANAGER_ESCALATION_MODEL", "DEFAULT_MANAGER_MAX_AUTO", "DEFAULT_MANAGER_MODEL",
+    "DEFAULT_AUTO_TAKE_AUTHORS", "DEFAULT_REPO_MAX_CONCURRENT", "DEFAULT_MANAGER_CAP_USD", "DEFAULT_MANAGER_ESCALATION_MODEL", "DEFAULT_MANAGER_MAX_AUTO", "DEFAULT_MANAGER_MODEL", "DEFAULT_MANAGER_REVIEW_MODEL",
     "DEFAULT_MANAGER_STUCK_FACTOR", "DEFAULT_MANAGER_SWEEP_S", "ManagerLevel", "ManagerEffort", "DEFAULT_TEST_MAP_GLOBAL_FILES", "DashAttention", "DashBreakdownRow",
     "DashBreakdowns", "DashDay", "DashFailureReason", "DashKpiWindow", "DashKpis", "DashLane",
     "DashLive", "DashPr", "DashReviewer", "DashRun", "DashStep", "DashWorkflow", "DashboardResponse",

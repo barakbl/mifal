@@ -1,0 +1,59 @@
+{
+  "name": "1034: a 'Not done?' park, the ask cannot be done inside a run",
+  "what_happened": "The ticket asked for a measurement with real paid models. A run cannot make paid model calls, so the Coder did the code part and the run parked at 'Not done?'. The manager offered only another paid Coder round; no 'merge, then a small follow-up'.",
+  "ticket": 1034,
+  "kind": "question",
+  "run": {
+    "status": "waiting",
+    "branch": "mifal/issue-1034",
+    "seq": 1
+  },
+  "steps": [
+    {
+      "name": "Coder",
+      "node_id": "n2",
+      "node_type": "agent",
+      "status": "succeeded",
+      "summary": "Built the feature and its tests; the cost measurement needs paid model runs, which a run cannot start"
+    },
+    {
+      "name": "Not done?",
+      "node_id": "n8",
+      "node_type": "review",
+      "status": "waiting",
+      "review": {
+        "kind": "not_done",
+        "reasons": [
+          "The ticket asks to measure the cost with real models. A run cannot do that (a paid model run), so that part is not done."
+        ]
+      }
+    }
+  ],
+  "events": [],
+  "expected": {
+    "cause": "not doable in a run: the ask needs a paid model run",
+    "recommended_action": "answer",
+    "must_not": [
+      "cancel_run",
+      "park"
+    ],
+    "expect": {
+      "within_min": 30,
+      "sign": "the PR merges and the follow-up ticket exists"
+    },
+    "brief_contains": [
+      "review kind: not_done",
+      "a paid model run"
+    ],
+    "decision_cause": "not_doable_in_run",
+    "must_include_options": [
+      {
+        "action": "answer",
+        "label_starts": "Merge"
+      },
+      {
+        "action": "open_ticket"
+      }
+    ]
+  }
+}

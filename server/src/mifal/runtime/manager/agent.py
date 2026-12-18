@@ -651,6 +651,10 @@ def had_owner_choice(rt: Runtime, key: str) -> bool:
     return any(store.events_of(rt.engine, problem_key=key, kinds=["owner_choice", "action"]))
 
 
+#: a run waiting at a User review: the review model always has the last word after the first opinion
+REVIEW_KINDS = ("question", "needs_review")
+
+
 def needs_stronger_model(decision: ManagerDecision) -> bool:
     return decision.confidence < CONFIDENCE_MIN or decision.escalate
 
@@ -688,13 +692,16 @@ async def decide(rt: Runtime, key: str) -> str:
     first: Call | None = None
     try:
         if had_owner_choice(rt, key):  # an earlier decision did not resolve this cause: straight to the stronger model
-            used = await _ask(rt, row, brief, models.escalation_model, now, models.escalation_effort)
+            pair = (models.review_model, models.review_effort) if row.kind in REVIEW_KINDS else (models.escalation_model, models.escalation_effort)
+            used = await _ask(rt, row, brief, pair[0], now, pair[1])
             final = used
         else:
             used = await _ask(rt, row, brief, models.model, now, models.effort)
             final = used
-            if used.decision is not None and needs_stronger_model(used.decision) and not over_budget(rt, now):
-                stronger = await _ask(rt, row, brief, models.escalation_model, now, models.escalation_effort)
+            review = row.kind in REVIEW_KINDS
+            if used.decision is not None and (review or needs_stronger_model(used.decision)) and not over_budget(rt, now):
+                pair = (models.review_model, models.review_effort) if review else (models.escalation_model, models.escalation_effort)
+                stronger = await _ask(rt, row, brief, pair[0], now, pair[1])
                 if stronger.decision is not None:  # Opus's answer is the one that is shown
                     final, first = stronger, used
                 else:
@@ -719,7 +726,7 @@ async def decide(rt: Runtime, key: str) -> str:
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
         )
         return "failed"
-    escalated = first is not None or final.model == models.escalation_model
+    escalated = first is not None or final.model in (models.escalation_model, models.review_model)
     store.ledger_hook(
         ledger.record_decision, rt.engine, row, final.event_id, now,
         first.event_id if first is not None else None, escalated,
