@@ -370,6 +370,15 @@ in scope); one that names none is dropped and counted (`no_shot`). If the runner
 (`supports_images` false) the prompt keeps the paths and the job's trace is checked: a review that `Read` none of the
 in-scope shots is marked failed and retried once.
 
+**Every screen at both sizes** (#1060). The attached images start with one light desktop and one light 360 shot of every
+screen in scope (`coverage_first`; the cap is 24 images), then the rest. The prompt's `## Coverage` rule tells the
+reviewer to open at least one desktop and one 360 shot of every screen and to list them in `shots_opened`
+(`{screen, viewport}`): on a phone a screen is often one list, so only the desktop shots show its columns. What counts as
+seen is the images attached plus the shots `Read` in the trace (`coverage_gaps`). A review that saw no desktop shot of a
+screen (or none at all) is failed ("the reviewer saw no desktop shot of <screens>") and run once more with a
+`## Shots you must open` list, those shots attached; a second miss fails the review. The review record keeps
+`opened` (`{agent: ["<screen> · <viewport>"]}`).
+
 **Scope and bar.** *Round 1* (the first finished review of an option) covers every screen with all severities. *Later
 rounds* cover only the screens that are **not approved** and whose screenshots **changed** since the last review (the
 screenshot diff above, against the version that review saw), report only `blocking` and `should_fix` and only about what
@@ -473,7 +482,9 @@ unapproved}`. **Finish design** is enabled only when:
 - every screen is `approved` or `not needed` (`unapproved` names the others);
 - no item is `approved` and waiting to be applied;
 - no build, change, review or screenshot job is running;
-- the open questions are answered (#605, below);
+- the open questions are answered (#605, below), and none that asks for the surface (modal or full window) is left to
+  the coder (#1060, below);
+- every requirement marked `verify: screenshot` has a shot (#1060, below);
 - every approved screen's approved shots are still on disk.
 
 **A fresh review of the latest version is not required** (it was, before #612): the approvals plus the screenshot diff cover
@@ -491,6 +502,19 @@ handling), and per state **Override…** with a one-line reason (e.g. "not neede
 (`{option: {"<screen>::<state>": reason}}`), by name, so they survive a retake; `gate.overrides` lists them. The Finish button is never greyed out;
 it opens the Finish popup, which lists the gate's blockers with inline fixes and hands over to the split editor (next section)
 once none are left (see "Approve screens, the Finish popup and the tour (#950)"). The server checks the gate again.
+
+**No requirement without a shot** (#1060). The states above come from the version's brief; the requirements of the spec
+(`design_spec.shotless`) say more: a requirement marked `verify: screenshot` that names a screen (and a state) needs a
+reached shot of it, **approved screens included** (their approved shots count; the plain check above skips them). Before
+Finish the gate's blocker reads "N requirements are marked verify: screenshot but have no screenshot: [R32] Progress ·
+running, …" (states already named by the missing-shots blocker are not repeated). Finish itself refuses with
+`gate_blocked` and the same list ("Finish needs a screenshot for each requirement marked verify: screenshot. Missing: …").
+A state the owner overrode with a reason needs none.
+
+**The surface is a design decision** (#1060). An open question that asks for the surface of a screen (a modal, dialog,
+drawer, popover or full-window page; `design_brief.SURFACE_RE`) cannot be answered "Coder decides": `save_answers` refuses
+it (422 `BadAnswer`), and an old brief that already holds that answer blocks the gate ("The surface … is a design
+decision, not the coder's"). The chosen surface goes into the tickets (see "Layout" below).
 
 **Open questions block Finish** (#605). The gate has `open_questions` (the count) and a blocker "N open questions are
 unanswered": every item of the brief's `## Open questions` needs an entry under `## Answers` (see "Spec and requirement
@@ -516,6 +540,15 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   copy the demo code.", the path `docs/design/<issue>-<slug>/`, out of scope, the `Decided:` review points (settled: do not raise them) and, apart, a `## Carry into implementation`
   section with the findings left for implementation. These are also added to the acceptance criteria of every ticket as
   `Address: <finding>`. The dev reviewers' brief says the same: `Decided:` is settled, `Carry into implementation` is open work.
+- **Layout** (#1060): the layout used to live only in the pictures ("Match the demo's layout" told a coder nothing, and a
+  modal was kept where the design needed columns). Each ticket body has a `## Layout` section: one `### <screen>` block per
+  screen the ticket owns, with `- Surface (design decision): full-window page | modal …` and one line each for
+  `- Desktop:` and `- Phone (360):`: the regions and their order, rough sizes, what stays and what swaps between screens,
+  what scrolls. The split job writes it from the demo and the shots (the prompt lists their paths; the schema has `layout`
+  per ticket); the shots stay the reference. A screen the agent left out (and the one-ticket fallback) gets
+  `TODO: write this …` lines. `check_layout` runs in Finish before anything is created: 422 `bad_layout` unless every screen
+  of a ticket has a Desktop and a Phone entry (no `TODO`) and no surface says "Coder decides". The check reads the body, so
+  the person can edit the section in the split editor.
 - **Split editor**: the person edits titles, bodies, order and blocked-by links, and per ticket the workflow (default: the
   repo's first active `dev` workflow) and "Start now".
 - **Flow map** (`design_flows.py`): Finish splits a design by screen, so the clicks *between* screens belonged to no ticket
@@ -530,6 +563,9 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   and every entry is `ambiguous`; the same when a screen is not in the brief, or the walk did not reach what the code
   names: the editor shows a "confirm" badge and `note` says why. A design of one screen has an empty map and nothing in
   the flow below changes. The map is cached per demo version (not when the browser was missing).
+  **A label is what a person reads** (#1060): the element's visible text, else its `aria-label`, else a short description
+  of its id, class or action (`open-repo` → "Open repo"). Template code of the demo (`Open ${esc(en.repo_id)}${}`) is
+  stripped (`clean_label`), also from an older cached map; no label, flow title or acceptance line contains `${`.
   - **Ownership**: the editor's **Flows** panel gives each transition to exactly one ticket, by default the one that owns
     its `from` screen (the first when none does). Unassigned and doubly assigned transitions are listed in red and the
     Create button stays off; the server enforces the same: 422 `bad_flows` names each transition (`Triage list · row →

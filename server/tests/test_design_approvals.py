@@ -388,3 +388,62 @@ def test_finish_writes_the_approved_screenshots_of_each_screen(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+# -- #1060: a review sees every screen at both sizes ---------------------------------------------------------------
+
+def _shot(screen, viewport, theme="light", state="", reached=True):
+    return {"screen": screen, "state": state, "viewport": viewport, "theme": theme, "file": f"{screen}.png", "reached": reached}
+
+
+def test_coverage_gaps_name_the_screens_with_no_seen_shot_per_viewport(tmp_path):
+    shots_ = [_shot("A", "360"), _shot("A", "desktop"), _shot("B", "360"), _shot("B", "desktop"), _shot("C", "360", reached=False)]
+    root = tmp_path
+    seen = {str(dr.shot_path(root, s)) for s in shots_ if s["screen"] == "A"} | {str(dr.shot_path(root, shots_[2]))}
+    assert dr.coverage_gaps(shots_, root, seen) == [("B", "desktop")]  # C has no reached shot: nothing to see
+    assert dr.coverage_gaps(shots_, root, set()) == [("A", "desktop"), ("B", "desktop"), ("A", "360"), ("B", "360")]
+    assert dr.coverage_gaps(shots_, root, {str(dr.shot_path(root, s)) for s in shots_}) == []
+
+
+def test_the_attached_images_start_with_a_desktop_and_a_360_shot_of_every_screen():
+    shots_ = [_shot(s, vp, th) for s in ("A", "B") for th in ("dark", "light") for vp in ("desktop", "360")]
+    first = dr.coverage_first(shots_)[:4]
+    assert [(s["screen"], s["viewport"], s["theme"]) for s in first] == [
+        ("A", "desktop", "light"), ("A", "360", "light"), ("B", "desktop", "light"), ("B", "360", "light"),
+    ]
+    assert len(dr.coverage_first(shots_)) == len(shots_)
+
+
+def test_the_review_brief_asks_for_both_sizes_of_every_screen_and_the_schema_has_shots_opened(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        prompt = (design_of(h, n) / _review_jobs(h, n)[0].prompt_file).read_text()
+        assert "## Coverage" in prompt and "at least one desktop shot and one 360 shot of every screen" in prompt
+        assert "shots_opened" in dr.REVIEW_SCHEMA["properties"]
+        for screen in ("Main screen", "Detail"):  # every screen is in the prompt at both sizes
+            block = prompt.split(f"### {screen}")[1].split("###")[0]
+            assert "- 360 light:" in block and "- desktop light:" in block
+        review = rv.review_state(n, "a", "v1").review
+        assert review.opened["ui"] and any("desktop" in x for x in review.opened["ui"]) and any("360" in x for x in review.opened["ui"])
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_review_that_saw_no_desktop_shot_of_a_screen_is_run_again_with_the_missing_shots(tmp_path, monkeypatch):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        monkeypatch.setattr(dr, "MAX_REVIEW_IMAGES", 2)  # only the first two shots are attached: the other screen's desktop is not seen
+        rv = dr.DesignReview(b)
+        rv.start(n, "a", "v1")
+        await db.drain()
+        jobs = _review_jobs(h, n)
+        assert len(jobs) == 4 and [j.status for j in jobs].count("failed") == 2  # each reviewer: tried, run again
+        assert all("saw no desktop shot" in j.error for j in jobs if j.status == "failed")
+        again_prompt = (design_of(h, n) / jobs[-1].prompt_file).read_text()
+        assert "## Shots you must open" in again_prompt
+        review = rv.review_state(n, "a", "v1").review
+        assert review.status == "done" and sorted(review.opened) == ["ui", "ux"]
+        await h.rt.stop()
+
+    run(main())

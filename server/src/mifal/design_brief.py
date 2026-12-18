@@ -219,3 +219,20 @@ def keep_answers(old: str, new: str) -> str:
     for q, a in kept.items():
         new = set_answer(new, q, a)
     return new
+
+
+#: an open question about the surface a screen lives on: a modal or a full-window page. It is a design choice
+SURFACE_RE = re.compile(
+    r"modal|dialog|drawer|popover|bottom sheet|\bfull[- ]?(?:window|screen)\b|\bfull\s+(?:\S+\s+)?page\b|\bown page\b", re.I,
+)
+
+
+def surface_questions(markdown: str) -> list[str]:
+    """The open questions that ask for the surface of a screen (modal or full window)."""
+    return [q for q in section_items(markdown, "## Open questions") if SURFACE_RE.search(q)]
+
+
+def coder_decides_surface(markdown: str) -> list[str]:
+    """The surface questions answered `Coder decides`: the surface is the design's choice, not the coder's."""
+    given = answers(markdown)
+    return [q for q in surface_questions(markdown) if given.get(q, "").lower().startswith(CODER_DECIDES.lower())]

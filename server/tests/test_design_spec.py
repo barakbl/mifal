@@ -252,3 +252,82 @@ def test_a_hebrew_question_matches_the_ticket_that_owns_its_requirements():
     md = f"# T\n\n## Answers\n- {q} → כן\n"
     got = sp.decisions_by_ticket(md, [q], reqs, {"a": ["R2"], "b": ["R1"]}, "a")
     assert got == {"b": [(q, "כן")]}  # matched by words, not sent to the first ticket
+
+
+# -- #1060: no requirement marked verify: screenshot without a shot -------------------------------------------------
+
+def _spec_1014():
+    from pathlib import Path
+
+    from mifal.schemas import Requirement
+
+    path = next((Path(__file__).resolve().parents[2] / "docs" / "design").glob("1014-*/spec.json"))
+    return [Requirement.model_validate(r) for r in json.loads(path.read_text(encoding="utf-8"))["requirements"]]
+
+
+def _shots_but(reqs, skip: set[str]):
+    return [
+        {"screen": r.screen, "state": r.state or "", "viewport": "desktop", "theme": "light", "file": "x.png", "reached": True}
+        for r in reqs if r.screen and r.screen not in skip
+    ]
+
+
+def test_design_1014_has_no_shot_for_progress_and_kickoff_and_shotless_names_exactly_those_states():
+    reqs = _spec_1014()
+    lacking = sp.shotless(reqs, _shots_but(reqs, {"Progress", "Kickoff"}))
+    assert [r.id for r in lacking] == [f"R{i}" for i in range(32, 39)]
+    assert sp.shotless_message(lacking).startswith("[R32] Progress · running, [R33] Progress · step failed with Retry")
+    assert sp.shotless(reqs, _shots_but(reqs, set())) == []  # every state has a shot
+
+
+def test_an_override_a_missing_screen_and_a_non_screenshot_requirement_are_not_shotless():
+    reqs = _spec_1014()
+    shots = _shots_but(reqs, {"Progress", "Kickoff"})
+    over = {"Progress::running": "no UI yet"}
+    assert "R32" not in [r.id for r in sp.shotless(reqs, shots, over)]
+    assert all(r.verify == "screenshot" and r.screen for r in sp.shotless(reqs, shots))
+    unreached = [{**s, "reached": False} for s in _shots_but(reqs, set())]
+    assert sp.shotless(reqs, unreached)  # a shot that did not reach its state is no shot
+
+
+def test_the_gate_names_the_requirement_states_that_have_no_shot_and_finish_refuses_them(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        assert rv.finish_gate(n, "a").can_finish
+        real = df.DesignFinisher._use_approved_shots
+
+        def lose_detail(self, c):
+            real(self, c)
+            c.shots[:] = [s for s in c.shots if s["screen"] != "Detail"]
+
+        monkeypatch.setattr(df.DesignFinisher, "_use_approved_shots", lose_detail)
+        with pytest.raises(df.GateBlocked, match=r"\[R\d+\] Detail") as err:
+            await fin.finish(n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body="## Goal\n\nx\n")]), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        assert "verify: screenshot" in str(err.value)
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- #1060: the surface is a design decision ------------------------------------------------------------------------
+
+SURFACE_Q = "Modal or a full page for Detail?"
+SURFACE_BRIEF = BRIEF + f"\n## Open questions\n- {SURFACE_Q}\n"
+
+
+def test_coder_decides_is_refused_for_the_surface_and_an_old_answer_blocks_the_gate(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=SURFACE_BRIEF)
+        with pytest.raises(Exception, match="design decision") as err:
+            studio.save_answers(n, [AnswerItem(question=SURFACE_Q, coder_decides=True)])
+        assert err.value.status == 422
+        studio.save_answers(n, [AnswerItem(question=SURFACE_Q, answer="A full-window page")])
+        assert rv.finish_gate(n, "a").can_finish
+        rec = h.record(n)
+        file = studio.paths.design_dir(rec.ticket, rec.seq) / "brief.md"
+        file.write_text(file.read_text().replace("A full-window page", "Coder decides"))  # a brief answered before the rule
+        gate = rv.finish_gate(n, "a")
+        assert not gate.can_finish and "design decision" in " ".join(gate.blockers)
+        await h.rt.stop()
+
+    run(main())

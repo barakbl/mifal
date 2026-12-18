@@ -203,3 +203,32 @@ def test_an_answer_to_a_question_with_an_arrow_round_trips():
     assert unanswered(md) == []
     md = set_answer(md, question, "The list")  # replaced, not doubled
     assert answers(md) == {question: "The list"} and md.count(question) == 2  # once asked, once answered
+
+
+# -- #1060: the surface is a design decision ---------------------------------------------------------------------
+
+SURFACE_Q = "ResponsiveModal or a full /add page: the studio tries both and picks after seeing them"
+OTHER_Q = "For Open it in Feature design: seed a design workflow when chosen, or hide the choice?"
+SURFACE_BRIEF = (
+    "# Add repo\n<!-- has-ui: true -->\n\n## Open questions\n"
+    f"- {SURFACE_Q}\n- {OTHER_Q}\n\n## Answers\n- {SURFACE_Q} → Coder decides\n- {OTHER_Q} → Coder decides\n"
+)
+
+
+def test_a_surface_question_is_found_and_only_a_coder_decides_answer_to_it_counts():
+    from mifal.design_brief import coder_decides_surface, surface_questions
+
+    assert surface_questions(SURFACE_BRIEF) == [SURFACE_Q]  # the other question is about a seed, not a surface
+    assert coder_decides_surface(SURFACE_BRIEF) == [SURFACE_Q]
+    chosen = SURFACE_BRIEF.replace(f"{SURFACE_Q} → Coder decides", f"{SURFACE_Q} → A full /add page")
+    assert coder_decides_surface(chosen) == []
+    assert coder_decides_surface(SURFACE_BRIEF.replace(f"{SURFACE_Q} → Coder decides", f"{SURFACE_Q} → Coder decides: keep it small")) == [SURFACE_Q]
+
+
+def test_the_surface_of_design_1014_is_found_in_its_brief():
+    from pathlib import Path
+
+    from mifal.design_brief import coder_decides_surface
+
+    text = next((Path(__file__).resolve().parents[2] / "docs" / "design").glob("1014-*/brief.md")).read_text()
+    assert coder_decides_surface(text) and "ResponsiveModal" in coder_decides_surface(text)[0]

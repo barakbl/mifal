@@ -55,14 +55,41 @@ def short_name(screen: str) -> str:
 def flow_title(flow: Flow) -> str:
     """`Triage list · row → Ticket detail`; a queue says so: `... → Ticket detail (queue)`."""
     where = short_name(flow.from_.screen) or "Any screen"
-    return f"{where} · {flow.from_.element.label or flow.from_.element.selector} → {short_name(flow.to.screen) or 'Any screen'}" + (
+    return f"{where} · {_flow_label(flow)} → {short_name(flow.to.screen) or 'Any screen'}" + (
         " (queue)" if flow.kind == "queue" else ""
     )
 
 
+_TEMPLATE = re.compile(r"\$\{(?:[^{}]|\{[^{}]*\})*\}")
+
+
+def clean_label(text: str) -> str:
+    """A label without the demo's template code (`Open ${esc(en.repo_id)}${}` is `Open`): a label is what a person
+    reads, never source text."""
+    text = _TEMPLATE.sub(" ", text or "")
+    text = text.replace("${", " ").replace("`", " ")
+    return " ".join(text.split())
+
+
+def describe(*names: str) -> str:
+    """A short description for an element with no text and no aria-label: `open-repo` -> `Open repo`."""
+    for name in names:
+        words = " ".join(re.sub(r"[^A-Za-z]+", " ", clean_label(name)).split())
+        if words:
+            return words[:1].upper() + words[1:].lower()
+    return ""
+
+
+def _flow_label(flow: Flow) -> str:
+    """What a person reads for the clicked element: its cleaned text, else a short description of its selector."""
+    el = flow.from_.element
+    return _label(el.label) or describe(el.selector) or "an element"
+
+
 def _label(text: str) -> str:
-    """The visible text of an element, without counts (`Triage all 12 one by one` is the same click for every count)."""
-    text = re.sub(r"\b\d+\b", " ", text or "")
+    """The visible text of an element, without counts (`Triage all 12 one by one` is the same click for every count)
+    and without template code."""
+    text = re.sub(r"\b\d+\b", " ", clean_label(text))
     return " ".join(text.split()).strip(" (·-:")[:80]
 
 
@@ -188,7 +215,10 @@ def _elements(src: str, js: bool) -> list[dict[str, str]]:
         tag = m.group(1).lower()
         action_name = action.group(1) if action else "nav"
         selector = f"#{ident.group(1)}" if ident else f'{tag}[data-action="{action_name}"]'
-        label = _inner_label(inner, js) or (re.search(r'aria-label="([^"]+)"', head) or [None, ""])[1] or _bem_block(cls.group(1) if cls else "")
+        label = (
+            _inner_label(inner, js) or _label((re.search(r'aria-label="([^"]+)"', head) or [None, ""])[1])
+            or _label(_bem_block(cls.group(1) if cls else "")) or describe(ident.group(1) if ident else "", action_name)
+        )
         target = re.search(r'data-screen="([\w-]+)"', head)
         out.append({
             "action": action_name, "selector": selector, "label": _label(label), "id": ident.group(1) if ident else "",
@@ -319,7 +349,7 @@ async def _playwright_walker(design: Path, option: str, version: str, items: lis
                     repeated = trigger == "click" and groups.get(gkey, 0) > 1
                     label = (
                         "Esc" if trigger == "key" else _bem_block(e["cls"]) if repeated and _bem_block(e["cls"])
-                        else _label(e["text"]) or _bem_block(e["cls"]) or e["action"]
+                        else _label(e["text"]) or _label(_bem_block(e["cls"])) or describe(e["action"], e.get("id", ""))
                     )
                     selector = (
                         "" if trigger == "key" else f'{e["tag"]}[data-action="{e["action"]}"]' if repeated or not e["id"] else f'#{e["id"]}'
@@ -402,7 +432,7 @@ def merge(static: list[dict[str, Any]], walked: list[dict[str, Any]] | None, bri
         flows.append(Flow(
             id="f0", from_=FlowFrom(
                 screen=from_name, state=_state_name(next(iter(o["states"])), from_name, brief) if one_state else "",
-                element=FlowElement(selector=str(o["element"].get("selector", ""))[:300], label=str(o["element"].get("label", ""))[:200]),
+                element=FlowElement(selector=str(o["element"].get("selector", ""))[:300], label=_label(str(o["element"].get("label", "")))[:200]),
             ),
             to=FlowEnd(screen=to_name, state=_state_name(str(o["to"].get("state", "")), to_name, brief)),
             kind=kind if kind in ("navigate", "open", "back", "queue") else "navigate",  # type: ignore[arg-type]
@@ -437,7 +467,10 @@ def flows_of(data: dict[str, Any]) -> list[Flow]:
     out = []
     for raw in data.get("flows", []) if isinstance(data.get("flows"), list) else []:
         try:
-            out.append(Flow.model_validate(raw))
+            flow = Flow.model_validate(raw)
+            if "${" in flow.from_.element.label:  # a cache written before labels were cleaned
+                flow.from_.element.label = _flow_label(flow)
+            out.append(flow)
         except ValueError:
             log.warning("flows: dropped a bad entry of the cache: %r", raw)
     return out
@@ -495,7 +528,7 @@ async def _extract(design: Path, option: str, version: str, brief: DesignBrief) 
 
 def _acceptance(f: Flow) -> str:
     where = f"on {short_name(f.from_.screen)}" if f.from_.screen else "on any screen"
-    label = f.from_.element.label or f.from_.element.selector
+    label = _flow_label(f)
     to = short_name(f.to.screen) or "the screen it leads to"
     verb = (
         f"returns to {to}" if f.kind == "back" else f"starts the queue and opens {to}" if f.kind == "queue" else f"opens {to}"

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Project
-from .design_brief import BRIEF_MARKER, DECIDED_HEADING, add_to_section, keep_answers, parse_brief_markdown, remove_from_section, set_answer, with_has_ui
+from .design_brief import BRIEF_MARKER, DECIDED_HEADING, SURFACE_RE, add_to_section, keep_answers, parse_brief_markdown, remove_from_section, set_answer, with_has_ui
 from .runtime import design_state
 from .design_jobtrace import with_progress
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
@@ -291,6 +291,8 @@ class Studio:
                 raise BadAnswer(f"{it.question!r} is not an open question of the brief")
             if not it.coder_decides and not it.answer.strip():
                 raise BadAnswer(f"answer {it.question!r}, or set it to \"Coder decides\"")
+            if it.coder_decides and SURFACE_RE.search(it.question):
+                raise BadAnswer(f"{it.question!r} asks for the surface (a modal or a full window): that is a design decision, choose one")
 
         def write(text: str) -> str:
             for it in items:

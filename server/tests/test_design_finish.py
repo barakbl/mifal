@@ -744,3 +744,72 @@ def test_the_finish_guard_is_released_after_an_error(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+# -- #1060: each ticket states the layout of its screens in words ----------------------------------------------------
+
+def test_a_ticket_body_has_a_layout_for_each_screen_at_both_sizes():
+    screens = [SplitScreen(screen="Main screen", state="Empty"), SplitScreen(screen="Main screen", state="Error"), SplitScreen(screen="Detail")]
+    layout = [{"screen": "Main screen", "surface": "full-window page", "desktop": "two columns", "phone": "one list"}]
+    body = df.ticket_body(
+        goal="g", acceptance=[], screens=screens, out_of_scope=[], decided=[], design_path="docs/design/1-x/", shots=[],
+        has_ui=True, layout=layout,
+    )
+    found = df.layout_of(body)
+    assert list(found) == ["main screen", "detail"] and body.count("### Main screen") == 1
+    assert found["main screen"] == {"surface": "full-window page", "desktop": "two columns", "phone": "one list"}
+    assert found["detail"]["desktop"].startswith("TODO") and found["detail"]["phone"].startswith("TODO")  # stand-ins
+
+
+def test_check_layout_names_the_missing_screen_and_viewport_and_a_coder_decides_surface():
+    names = ["Main screen", "Detail"]
+    ok = (
+        "## Screens and states\n\n- Main screen: x\n- Detail · Error: y\n\n## Layout\n\n### Main screen\n- Surface (design decision): modal\n"
+        "- Desktop: a\n- Phone (360): b\n\n### Detail\n- Desktop: c\n- Phone (360): d\n"
+    )
+    df.check_layout([FinishTicket(key="t1", title="t", body=ok)], names)
+    with pytest.raises(df.BadLayout, match="'Detail' has no Phone \\(360\\) layout") as err:
+        df.check_layout([FinishTicket(key="t1", title="t", body=ok.replace("- Phone (360): d", f"- Phone (360): {df.LAYOUT_TODO}"))], names)
+    assert err.value.status == 422 and err.value.reason == "bad_layout"
+    with pytest.raises(df.BadLayout, match="no Layout for 'Detail'"):
+        df.check_layout([FinishTicket(key="t1", title="t", body=ok.split("### Detail")[0])], names)
+    with pytest.raises(df.BadLayout, match="design decision, not the coder's"):
+        df.check_layout([FinishTicket(key="t1", title="t", body=ok.replace("Surface (design decision): modal", "Surface: Coder decides"))], names)
+    df.check_layout([FinishTicket(key="t2", title="t", body="## Goal\n\nbackend only\n")], names)  # owns no screen: none needed
+
+
+def test_the_proposal_carries_the_agents_layout_and_finish_refuses_a_ticket_without_one(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        body = prop.tickets[0].body
+        assert "## Layout" in body and "- Desktop: Main screen: one column" in body and "- Phone (360): Detail: a single list" in body
+        assert "Surface (design decision): full-window page" in body
+        job = next(j for j in h.record(n).studio_jobs if j.kind == "split")
+        prompt = (design_of(h, n) / job.prompt_file).read_text()
+        assert "## Screenshots" in prompt and "`layout`" in prompt and "never `Coder decides`" in prompt
+        calls = Calls(h.gh)
+        with pytest.raises(df.BadLayout) as err:
+            bad = body.replace("- Desktop: Detail: one column, header on top, content scrolls", f"- Desktop: {df.LAYOUT_TODO}")
+            await fin.finish(n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body=bad)]), create_tickets=calls, end_run=h.rt.finish_design)
+        assert "'Detail' has no Desktop layout" in str(err.value) and calls.calls == [] and h.gh._state.prs == []
+        done = await fin.finish(n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body=body)]), create_tickets=calls, end_run=h.rt.finish_design)
+        assert done.closed
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_without_a_layout_from_the_agent_the_stand_ins_stop_finish(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF + "\nThe design is [fake:no-layout].\n")
+        prop = await fin.propose(n)
+        assert f"- Desktop: {df.LAYOUT_TODO}" in prop.tickets[0].body
+        with pytest.raises(df.BadLayout):
+            await fin.finish(
+                n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body=prop.tickets[0].body)]),
+                create_tickets=Calls(h.gh), end_run=h.rt.finish_design,
+            )
+        await h.rt.stop()
+
+    run(main())

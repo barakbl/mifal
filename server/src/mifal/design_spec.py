@@ -68,6 +68,31 @@ def build_requirements(brief: DesignBrief, flows: list[Flow], carry: list[str]) 
     return out
 
 
+def shotless(reqs: list[Requirement], shots: list[dict[str, Any]], overrides: dict[str, str] | None = None) -> list[Requirement]:
+    """The requirements marked `verify: screenshot` that name a screen (and a state) no reached shot shows. A state the
+    owner overrode (`"<screen>::<state>"` -> reason) needs none. A requirement without a screen has nothing to shoot."""
+    overrides = overrides or {}
+    have = {(str(s.get("screen", "")), str(s.get("state", ""))) for s in shots if s.get("reached", True)}
+    screens = {sc for sc, _ in have}
+    out = []
+    for r in reqs:
+        if r.verify != "screenshot" or not r.screen:
+            continue
+        if r.state:
+            ok = (r.screen, r.state) in have
+        else:
+            ok = r.screen in screens
+        if not ok and f"{r.screen}::{r.state or ''}" not in overrides:
+            out.append(r)
+    return out
+
+
+def shotless_message(missing: list[Requirement]) -> str:
+    """One sentence that names the states: `[R32] Progress · running`."""
+    names = [f"[{r.id}] {r.screen}" + (f" · {r.state}" if r.state else "") for r in missing]
+    return ", ".join(names)
+
+
 def default_req_owners(drafts: list[SplitDraft], reqs: list[Requirement]) -> None:
     """Give each requirement to one ticket: a screen or state to the ticket that covers it, a flow to the ticket that
     wires it, anything else to the ticket that owns the screen it names (the first ticket when none does).
