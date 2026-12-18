@@ -71,6 +71,7 @@ TOP5_ID = "top-5-follow-ups"
 TLDR_ID = "tldr"
 GBU_ID = "good-bad-ugly"
 PREMORTEM_ID = "premortem"
+GROUND_ID = "ground-it"
 #: built-in skills that mifal also publishes to skills-hub.ai (hub slug -> built-in id; docs/skills.md, "Built-ins on
 #: skills-hub.ai"). Importing one of these from the hub is refused: it would only duplicate the built-in.
 HUB_PUBLISHED_BUILTINS = {"good-bad-ugly": GBU_ID}
@@ -837,6 +838,7 @@ def seed_builtin_skills(engine: Engine) -> None:
         _seed_tldr(s)
         _seed_good_bad_ugly(s)
         _seed_premortem(s)
+        _seed_ground_it(s)
 
 
 def _seed_top5(s: Session) -> None:
@@ -916,6 +918,29 @@ def _seed_premortem(s: Session) -> None:
         s.add(row)
         if s.get(SkillRuleRow, (PREMORTEM_ID, "global", "", "ticket")) is None:
             s.add(SkillRuleRow(skill_id=PREMORTEM_ID, scope="global", chat_type="ticket", state="on"))
+        s.commit()
+
+
+def _seed_ground_it(s: Session) -> None:
+    """The built-in "Ground it" skill (#1048): rewrites a ticket draft grounded in the code and the brain, through the
+    ticket chat's usual proposal. Approved with `ReadRepo` and `ReadBrain`, $1 a turn, effort medium, and on globally for
+    the `ticket` chat type; a later removal of that rule sticks, because the seeding is keyed on `approved_at`."""
+    row = s.get(SkillRow, GROUND_ID)
+    if row is None:
+        row = SkillRow(
+            id=GROUND_ID, name="ground-it", source_kind="builtin", source="{}", label="Ground it", icon="search",
+            purpose="Rewrites a ticket draft so the Planner can't misread it: what the repo already does, the facts from the "
+                    "code, what was decided before, and acceptance criteria that can be checked.",
+            when_to_use="On a ticket draft, before it goes to the Planner.",
+            does=json.dumps(["reads the repo", "reads the brain's decision notes", "rewrites the draft"]), risks="[]",
+            builtin=True, current_version=0, budget_usd=1.0, effort="medium",
+        )
+    if row.approved_at is None:
+        row.approved_at, row.approved_version = utcnow(), row.current_version
+        row.allowed_tools = json.dumps(["ReadRepo", "ReadBrain"])
+        s.add(row)
+        if s.get(SkillRuleRow, (GROUND_ID, "global", "", "ticket")) is None:
+            s.add(SkillRuleRow(skill_id=GROUND_ID, scope="global", chat_type="ticket", state="on"))
         s.commit()
 
 
