@@ -685,6 +685,40 @@ class ManagerEventRow(SQLModel, table=True):
     data_json: str = "{}"
 
 
+class SuggestionRow(SQLModel, table=True):
+    """The manager's suggestion ledger (docs/manager.md, "Scoring"): one row per decision that was shown in the Inbox or
+    applied automatically, scored later on agreement (did the owner take it) and outcome (did it remove the cause)."""
+
+    __tablename__ = "suggestions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    at: str = ""
+    role: str = "manager"
+    kind: str = Field(default="", index=True)
+    problem_key: str = Field(default="", index=True)
+    ticket: int | None = Field(default=None, index=True)
+    decision_event_id: int | None = Field(default=None, index=True)
+    model: str | None = None
+    effort: str | None = None
+    prompt_sha: str | None = None
+    escalated: bool = False
+    first_opinion: str | None = None
+    options_json: str = "[]"
+    recommended: str | None = None
+    confidence: float | None = None
+    chosen: str | None = None
+    source: str | None = None  # inbox | telegram | chat | auto
+    person: str | None = None
+    agreed: bool | None = None
+    outcome: str = "pending"  # pending | worked | failed | undone | dismissed | resolved_alone | expired
+    outcome_at: str | None = None
+    outcome_reason: str = ""
+    #: when an option was applied, which one, and for `wait` how many minutes (the outcome window comes from these)
+    applied_at: str | None = None
+    applied_action: str | None = None
+    wait_minutes: int | None = None
+
+
 class DeploymentRow(SQLModel, table=True):
     """A commit that was deployed (Deploy manager, docs/prod.md). The newest row is "the last deployed commit"; the
     first row is the `baseline` one: the commit that was live when the table was created."""
@@ -703,7 +737,7 @@ class DeploymentRow(SQLModel, table=True):
 
 
 REPO_TABLES = [
-    DeploymentRow.__table__, ManagerProblemRow.__table__, ManagerEventRow.__table__,
+    SuggestionRow.__table__, DeploymentRow.__table__, ManagerProblemRow.__table__, ManagerEventRow.__table__,
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
     MergeNoticeRow.__table__, DailyRow.__table__, DailyEntryRow.__table__,
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,

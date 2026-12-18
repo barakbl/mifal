@@ -1,0 +1,81 @@
+openapi: 3.1.0
+info:
+  title: Manager scoreboard
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/manager/scoreboard:
+    get:
+      summary: Scores of the manager's suggestions
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 365, default: 30}}
+      responses:
+        '200':
+          description: Per kind and per kind and model
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scoreboard'
+              example:
+                days: 30
+                kinds:
+                  - kind: run_failed
+                    model: null
+                    shown: 8
+                    agreed: 6
+                    overruled: 1
+                    dismissed: 1
+                    outcomes: {pending: 1, worked: 4, failed: 1, undone: 0, dismissed: 1, resolved_alone: 1, expired: 0}
+                    worked_applied: {n: 5, k: 4, rate: 0.8, few: false}
+                    worked_recommended: {n: 4, k: 3, rate: 0.75, few: true}
+                    calibration: [{bucket: '<0.6', n: 1, k: 0, rate: 0.0, few: true}, {bucket: '0.6-0.8', n: 3, k: 2, rate: 0.67, few: true}, {bucket: '>0.8', n: 4, k: 4, rate: 1.0, few: true}]
+                    streak: {agreed: true, count: 3}
+                    opus_vs_sonnet: {changed: 2, sonnet_worked: {n: 1, k: 0, rate: 0.0, few: true}, opus_worked: {n: 2, k: 2, rate: 1.0, few: true}}
+                    people: []
+components:
+  schemas:
+    Rate:
+      type: object
+      required: [n, k, few]
+      properties:
+        n: {type: integer}
+        k: {type: integer}
+        rate: {type: [number, 'null']}
+        few: {type: boolean}
+    Scoreboard:
+      type: object
+      required: [days, kinds]
+      properties:
+        days: {type: integer}
+        kinds:
+          type: array
+          items:
+            type: object
+            required: [kind, shown, agreed, overruled, dismissed, outcomes]
+            properties:
+              kind: {type: string}
+              model: {type: [string, 'null']}
+              shown: {type: integer}
+              agreed: {type: integer}
+              overruled: {type: integer}
+              dismissed: {type: integer}
+              outcomes: {type: object, additionalProperties: {type: integer}}
+              worked_applied: {$ref: '#/components/schemas/Rate'}
+              worked_recommended: {$ref: '#/components/schemas/Rate'}
+              calibration:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    bucket: {type: string}
+                    n: {type: integer}
+                    k: {type: integer}
+                    rate: {type: [number, 'null']}
+                    few: {type: boolean}
+              streak:
+                type: object
+                properties:
+                  agreed: {type: [boolean, 'null']}
+                  count: {type: integer}
+              opus_vs_sonnet: {type: object}
+              people: {type: array, items: {type: object}}

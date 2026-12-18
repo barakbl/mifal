@@ -56,6 +56,7 @@ key on every sweep. A problem whose cause is gone becomes `resolved`.
   `ignored`), automatic actions taken, last decision id.
 * `manager_events`: the activity log (`detected`, `decision`, `action`, `owner_choice`, `undo`, `resolved`, `error`) with
   time, text and link. Later tickets write here with `runtime/manager/store.add_event`.
+* `suggestions`: the ledger of what the manager suggested and how it turned out (see "Scoring").
 
 ## The agent
 
@@ -244,6 +245,7 @@ and the brain entry is written.
   100; `auto=true` keeps what the manager did by itself, `needs_me=true` the events of problems that wait for the owner,
   `before_id` gives the next page). An `action` or `owner_choice` event also carries the `model` and `cost_usd` of its decision.
 * `GET /api/repos/<repo>/manager/summary?days=14`: per UTC day, newest first, `{day, handled_alone, waiting, cost_usd}`
+* `GET /api/repos/<repo>/manager/scoreboard?days=30` (1 to 365): per kind, and per kind and model, how the suggestions did (see "Scoring")
 * `POST /api/repos/<repo>/manager/problems/<key>/apply {option}`: runs the option (404 unknown problem, 409 when it does
   not wait for a choice, the option does not exist or the run state refuses the action, 502 for GitHub)
 * `POST /api/repos/<repo>/manager/problems/<key>/dismiss`
@@ -254,6 +256,47 @@ and the brain entry is written.
 * `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused, waiting}` for the toolbar
   (effective values; `waiting` = problems that wait for the owner; Pause writes the repo's override)
 * `GET /api/manager/catalog`: every action with `group`, `description`, `undo_note`, `default_level` and `risky` (the Settings page)
+
+## Scoring (#1032)
+
+Every decision that is shown in the Inbox, or applied by the manager itself, writes one row to the `suggestions` table
+(`runtime/manager/ledger.py`): the problem kind, ticket and cause key, the model, effort and `prompt_sha` (sha256 of the
+agent prompt the call used: the repo's copy or the seed), whether Opus decided (`escalated`) and what Sonnet recommended
+before that (`first_opinion`), the options, the recommended action and its confidence. When someone chooses, the row gets
+`chosen`, `source` (`inbox`, `telegram`, `chat` or `auto`), `person` and `agreed` (chosen equals recommended). `person` is
+the Tailscale login of a request that came in under the tailnet name, `owner` for a local request, `telegram:<user id>` for
+a Telegram button and null for `auto`. A decision that is made again settles the earlier row first.
+
+Two signals are kept apart: **agreement** (did the person who decides take the recommendation) and **outcome** (did the
+applied option remove the cause). The outcome is code only, no model call. The store hooks (`resolve_gone`,
+`upsert_problem`, `mark_undone`), Dismiss, apply and every sweep settle it:
+
+| outcome | when |
+|---|---|
+| `pending` | nothing settled yet |
+| `worked` | an option was applied, the cause was gone within 60 min (`wait`: its minutes plus 15), and no problem of the same kind came up on the same ticket within 24 h |
+| `failed` | an option was applied and the cause was still there after the window or when the manager decided again; or a problem of the same kind came up on the same ticket within 24 h (the cause key changes with the run, so this compares the kind and the ticket). A `worked` row turns `failed` when that happens later |
+| `undone` | the applied action was undone |
+| `dismissed` | the item was dismissed |
+| `resolved_alone` | the cause went away with nothing applied |
+| `expired` | still pending after 7 days |
+
+**Retention.** The ledger is not pruned with the 90-day activity log: rows are kept for 365 days.
+
+**Backfill.** Once per repo (the marker `.mifal/.migrations/suggestions`), the first sweep builds rows from the
+`manager_events` that are still kept, so the scoreboard is not empty on day one. Backfilled rows have `prompt_sha` and
+`person` null.
+
+**Scoreboard.** `GET /api/repos/<repo>/manager/scoreboard?days=30` returns, per kind and per kind and model: shown, agreed,
+overruled, dismissed and a count per outcome; the worked rate of applied options and of the recommended option when it was
+the one applied; calibration (the worked rate in the confidence buckets `<0.6`, `0.6-0.8`, `>0.8`); the current streak
+(consecutive agreed or overruled rows, newest first, broken by a new `prompt_sha`); how often Opus changed Sonnet's
+recommendation and which of the two worked; and a split per person when more than one person chose. A rate is
+`{n, k, rate, few}`; `few: true` means fewer than 5 rows, so a client shows the counts, not a percentage.
+
+**Brief.** `build_brief` adds "Your track record for <kind>" next to "What the owner usually does": the last 30 days,
+only with 3 or more rows, cut to 1,000 characters (how often the recommendation was taken, what was chosen instead, how
+many applied options worked, the last 3 overrules as recommended -> chosen -> outcome).
 
 ## Processes an agent leaves running (#487)
 

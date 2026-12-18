@@ -9,7 +9,12 @@ from typing import Any, Iterable
 from sqlalchemy import Engine
 from sqlmodel import Session, col, delete, select
 
+import logging
+
 from ...db import ManagerEventRow, ManagerProblemRow
+from . import ledger
+
+log = logging.getLogger("mifal.manager")
 
 #: states of a problem that still wait for something; `resolved` and `ignored` do not
 UNRESOLVED = ("open", "handling", "waiting_owner")
@@ -17,6 +22,14 @@ UNRESOLVED = ("open", "handling", "waiting_owner")
 DIGEST_KIND = "digest"
 DEFAULT_EVENTS = 100
 MAX_EVENTS = 500
+
+
+def ledger_hook(fn: Any, *args: Any) -> None:
+    """A ledger hook; a bug in the ledger never breaks the sweep, the click or the undo."""
+    try:
+        fn(*args)
+    except Exception:  # noqa: BLE001
+        log.exception("manager ledger: %s failed", getattr(fn, "__name__", fn))
 
 
 def stamp(at: datetime) -> str:
@@ -60,6 +73,7 @@ def upsert_problem(engine: Engine, p: Any, at: datetime) -> bool:
             engine, "detected", p.summary if fresh else f"Back again: {p.summary}", at=at, problem_key=p.key,
             ticket=p.ticket, link=p.link, data={"kind": p.kind},
         )
+        ledger_hook(ledger.on_back, engine, p.kind, p.ticket, at)
         return True
     return False
 
@@ -80,6 +94,8 @@ def resolve_gone(engine: Engine, seen: set[str], at: datetime, skip_kinds: Itera
         s.commit()
     for key, ticket, summary, link in gone:
         add_event(engine, "resolved", f"Cause gone: {summary}", at=at, problem_key=key, ticket=ticket, link=link)
+    if gone:
+        ledger_hook(ledger.on_resolved, engine, [g[0] for g in gone], at)
     return [g[0] for g in gone]
 
 
@@ -188,6 +204,17 @@ def mark_undone(engine: Engine, event_id: int, undo_id: int) -> None:
         row.data_json = json.dumps(data, default=str)
         s.add(row)
         s.commit()
+        undo = s.get(ManagerEventRow, undo_id)
+    when = _undo_time(undo)
+    if when is not None:
+        ledger_hook(ledger.on_undone, engine, event_id, when)
+
+
+def _undo_time(undo: ManagerEventRow | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(undo.at) if undo is not None and undo.at else None
+    except ValueError:
+        return None
 
 
 def events_of(engine: Engine, *, problem_key: str | None = None, ticket: int | None = None,

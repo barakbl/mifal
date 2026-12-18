@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ...db import ManagerProblemRow
 from ...settings import load_manager, load_repo_settings, save_repo_settings
-from . import learn, levels, store
+from . import ledger, learn, levels, store
 from .actions import ACTIONS, ApplyError, ManagerAction, Outcome, execute, run_state
 
 if TYPE_CHECKING:
@@ -77,7 +77,10 @@ def option_of(ctx: RepoContext, key: str, index: int) -> tuple[ManagerProblemRow
     return row, options[index]
 
 
-async def apply_option(ctx: RepoContext, key: str, index: int, params: dict[str, Any] | None = None) -> str:
+async def apply_option(
+    ctx: RepoContext, key: str, index: int, params: dict[str, Any] | None = None, *, source: str = "inbox",
+    person: str | None = "owner",
+) -> str:
     """Run the option through its action; on success log the owner's choice (with the data of its Undo) and mark the
     problem `handling` (the next sweeps resolve it when its cause is gone). Returns a message for the owner.
     `params` is the owner's edit of the option's parameters (an answer they rewrote): it replaces them, and the edit is
@@ -89,11 +92,13 @@ async def apply_option(ctx: RepoContext, key: str, index: int, params: dict[str,
         return await _apply(
             ctx, row, str(option.get("action")), params if params is not None else option.get("params"),
             str(option.get("label") or option.get("action")),
-            {"option": index, **({"edited_from": offered} if edited else {})},
+            {"option": index, **({"edited_from": offered} if edited else {})}, source, person,
         )
 
 
-async def apply_action(ctx: RepoContext, key: str, name: str, params: Any, label: str) -> str:
+async def apply_action(
+    ctx: RepoContext, key: str, name: str, params: Any, label: str, *, person: str | None = "owner",
+) -> str:
     """The owner confirms an action the chat proposed (Discuss): the same catalog, levels, Undo and log as a click on one
     of the options. 404 unknown problem; 409 when the problem is settled, the action is unknown or turned off."""
     with _claim("p", ctx, key):
@@ -102,7 +107,7 @@ async def apply_action(ctx: RepoContext, key: str, name: str, params: Any, label
             raise ApplyError(404, "Unknown problem")
         if row.state not in ("open", "waiting_owner", "handling"):
             raise ApplyError(409, "This problem is settled")
-        return await _apply(ctx, row, name, params, label or name, {"option": None, "source": "chat"})
+        return await _apply(ctx, row, name, params, label or name, {"option": None, "source": "chat"}, "chat", person)
 
 
 def _run_state(ctx: RepoContext, row: ManagerProblemRow) -> str | None:
@@ -131,7 +136,10 @@ def _refused(ctx: RepoContext, row: ManagerProblemRow, name: str, exc: ApplyErro
     return ApplyError(409, message)
 
 
-async def _apply(ctx: RepoContext, row: ManagerProblemRow, name: str, params: Any, label: str, extra: dict[str, Any]) -> str:
+async def _apply(
+    ctx: RepoContext, row: ManagerProblemRow, name: str, params: Any, label: str, extra: dict[str, Any], source: str,
+    person: str | None,
+) -> str:
     action = ACTIONS.get(name)
     if action is None:
         raise ApplyError(409, f"Unknown action {name!r}")
@@ -152,6 +160,7 @@ async def _apply(ctx: RepoContext, row: ManagerProblemRow, name: str, params: An
             "decision": row.last_decision_id, "params": params if isinstance(params, dict) else {}, "undo": undo,
         },
     )
+    store.ledger_hook(ledger.record_choice, ctx.engine, row.last_decision_id, name, params, source, person, now)
     store.set_state(ctx.engine, row.key, "handling")
     how = "edited" if "edited_from" in extra else "picked"
     await asyncio.to_thread(  # vault file I/O and the librarian: not on the event loop
@@ -240,7 +249,7 @@ async def _undo(ctx: RepoContext, action: ManagerAction, undo: dict[str, Any]) -
         raise ApplyError(502, f"GitHub: {exc}") from exc
 
 
-def dismiss(ctx: RepoContext, key: str) -> str:
+def dismiss(ctx: RepoContext, key: str, *, source: str = "inbox", person: str | None = "owner") -> str:
     """The owner does not want the manager's suggestion: the problem is `ignored` for this cause (a new cause has a
     new key). The plain item, if the cause has one, stays in the list."""
     row = store.get_problem(ctx.engine, key)
@@ -253,6 +262,7 @@ def dismiss(ctx: RepoContext, key: str) -> str:
         ctx.engine, "owner_choice", "Dismissed", at=now, problem_key=row.key, ticket=row.ticket, link=row.link,
         data={"dismissed": True, "kind": row.kind, "decision": row.last_decision_id},
     )
+    store.ledger_hook(ledger.on_dismissed, ctx.engine, row.last_decision_id, now, source, person)
     store.set_state(ctx.engine, row.key, "ignored")
     learn.record_choice(ctx, row, "dismissed", choice="dismissed the suggestion")
     ctx.bus.attention()
