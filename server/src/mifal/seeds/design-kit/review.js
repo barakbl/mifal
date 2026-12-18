@@ -75,7 +75,6 @@
 
   /* ---- storage ---- */
   var data = { rating: null, summary: "", comments: [] };
-  var memory = null; // when localStorage is unavailable (private mode, blocked)
 
   function validComment(c) {
     return c && typeof c === "object" && typeof c.id === "string" && typeof c.text === "string" && typeof c.screen === "string" && typeof c.state === "string";
@@ -92,7 +91,7 @@
     } catch (e) { fail("storage parse", e); }
   }
   function save() {
-    try { window.localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { memory = data; fail("storage write", e); }
+    try { window.localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { fail("storage write", e); } // comments stay in `data` for this visit
   }
 
   /* ---- the file ---- */
@@ -181,24 +180,49 @@
     if (mode) { closePanel(); say("Click an element to comment, or Esc to stop."); } else say("");
   }
 
+  var markerEls = {}; // comment id -> marker button, reused so keyboard focus survives a redraw
+  var shown = {};     // comment id -> true when a marker is drawn for it now
   function drawMarkers() {
-    layer.textContent = "";
     var w = where();
     var maxX = document.documentElement.clientWidth || window.innerWidth;
+    var keep = {};
+    shown = {};
     data.comments.forEach(function (c, i) {
       if (!c.selector || c.screen !== w.screen || c.state !== w.state) return;
       var target = resolve(c.selector);
       if (!target) return; // gone: no marker; the panel still lists the comment
       var r = target.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return; // not rendered (display:none)
       var x = r.left + window.pageXOffset + r.width * (c.rx || 0);
       var y = r.top + window.pageYOffset + r.height * (c.ry || 0);
       x = Math.min(Math.max(x, 14), maxX - 14);
-      var m = button("", String(i + 1), "Comment " + (i + 1) + ": " + clean(c.text, 60), function () { openBox({ comment: c }); });
-      m.className = PREFIX + "-marker";
+      var m = markerEls[c.id];
+      if (!m) {
+        m = button("", "", "", function () { openBox({ comment: c }); });
+        m.className = PREFIX + "-marker";
+        markerEls[c.id] = m;
+      }
+      m.textContent = String(i + 1);
+      m.setAttribute("aria-label", "Comment " + (i + 1) + ": " + clean(c.text, 60));
       m.style.left = (x - 14) + "px";
       m.style.top = (Math.max(y, 14) - 14) + "px";
-      layer.appendChild(m);
+      if (m.parentNode !== layer) layer.appendChild(m);
+      keep[c.id] = true;
+      shown[c.id] = true;
     });
+    Object.keys(markerEls).forEach(function (id) {
+      if (keep[id]) return;
+      var m = markerEls[id];
+      if (m.parentNode) m.parentNode.removeChild(m);
+      delete markerEls[id];
+    });
+  }
+  var drawQueued = false;
+  function scheduleDraw() {
+    if (drawQueued) return;
+    drawQueued = true;
+    var run = safe("scroll", function () { drawQueued = false; drawMarkers(); });
+    if (window.requestAnimationFrame) window.requestAnimationFrame(run); else run();
   }
 
   function closeBox() {
@@ -341,10 +365,13 @@
     var n = data.comments.length;
     panelCount.textContent = n + (n === 1 ? " comment" : " comments");
     listEl.textContent = "";
+    var w = where();
     data.comments.forEach(function (c, i) {
-      if (c.selector) return; // element comments are listed by their markers; the screen ones only here
+      // every comment is listed, so one whose element is gone or that sits on another screen can still be edited or deleted
+      var note = "";
+      if (c.selector && !shown[c.id]) note = (c.screen !== w.screen || c.state !== w.state) ? " (other screen)" : " (element not found)";
       var li = el("li", "");
-      var b = button(PREFIX + "-item", (i + 1) + ". " + (c.screen || "screen") + (c.state ? " / " + c.state : "") + ": " + clean(c.text, 60), "Edit comment " + (i + 1), function () { openBox({ comment: c }); });
+      var b = button(PREFIX + "-item", (i + 1) + ". " + (c.screen || "screen") + (c.state ? " / " + c.state : "") + note + ": " + clean(c.text, 60), "Edit comment " + (i + 1), function () { openBox({ comment: c }); });
       li.appendChild(b);
       listEl.appendChild(li);
     });
@@ -403,9 +430,9 @@
       document.addEventListener(t, safe(t, swallow), true);
     });
     document.addEventListener("keydown", safe("key", onKey), true);
-    window.addEventListener("hashchange", safe("hash", drawMarkers));
+    window.addEventListener("hashchange", safe("hash", function () { drawMarkers(); if (panelEl) fillPanel(); }));
     window.addEventListener("resize", safe("resize", drawMarkers));
-    window.addEventListener("scroll", safe("scroll", drawMarkers), true);
+    window.addEventListener("scroll", scheduleDraw, true); // only nested scroll containers move an element; coalesced
     refresh();
   }
 

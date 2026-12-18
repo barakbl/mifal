@@ -165,6 +165,14 @@ for (const mode of ['http', 'file'] as const) {
       await page.evaluate(() => window.dispatchEvent(new Event('resize')))
       await expect(markers).toHaveCount(0)
       expect((await stored(page)).comments).toHaveLength(1)
+      // the panel still lists it, says why it has no marker, and lets the tester delete it
+      await page.getByRole('button', { name: 'Finish review' }).click()
+      await expect(page.getByRole('button', { name: 'Edit comment 1' })).toContainText('element not found')
+      await page.evaluate(() => { location.hash = '#screen=home' })
+      await expect(page.getByRole('button', { name: 'Edit comment 1' })).toContainText('other screen')
+      await page.getByRole('button', { name: 'Edit comment 1' }).click()
+      await page.getByRole('button', { name: 'Delete comment' }).click()
+      expect((await stored(page)).comments).toHaveLength(0)
     })
 
     test('deleting a comment removes it from storage and from the file', async ({ page }) => {
