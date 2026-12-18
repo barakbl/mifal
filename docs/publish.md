@@ -125,5 +125,34 @@ All under `/api/repos/{repo}`.
   the publish workflow like `POST /publish` does (`201 {id, issue, target, url}`); `409` when the effective mode is
   `download`.
 
-Files: `server/src/mifal/publish.py` (records, state, board, stage), `publish_guard.py`, `api/publish_routes.py`,
-`schemas/publish.py`, `report_html.py`, tests `tests/test_publish.py`, `tests/test_publish_guard.py` and `tests/test_report_html.py`.
+Files: `server/src/mifal/publish.py` (records, state, board, stage), `publish_guard.py`, `shots_page.py`, `report_html.py`,
+`api/publish_routes.py`, `schemas/publish.py`, tests `tests/test_publish.py`, `tests/test_publish_guard.py`,
+`tests/test_report_html.py` and `tests/test_shots_page.py`.
+
+## Built-shot pages
+
+A ticket's built screenshots become a static page that anyone can open, so a reviewer or a tester sees what was built
+without running anything. Built by code (`shots_page.py`), no agent and no network.
+
+- **Source.** The ticket's committed `docs/design/<n>-<slug>/built/<viewport>-<theme>/<screen>--<state>.png` (viewport
+  `360` or `desktop`, theme `light` or `dark`) and `built/compare.md`, as the design tickets produce them. Other folders
+  of `built/` (such as `demo/`), symlinks, non-PNG files and odd names are left out. The design's own shots of the same
+  name in `screenshots/<viewport>-<theme>/` are shown beside them; a missing side reads "No design shot".
+- **The package.** `index.html`, `shots.css`, `shots.js` (the filter only) and the copied images under
+  `img/built/` and `img/design/`. The page has a header (ticket title, number, a link to the issue when it is `https://`),
+  a filter by viewport and theme, one row per screen and state with Design and Built (each opens full size on click) and
+  `compare.md` rendered as safe HTML: Markdown only, raw HTML escaped, no images, only `http(s)` links, no scripts. A
+  Content-Security-Policy meta allows nothing but the page's own files. A file over 5 MB or a package over 50 MB is `422`
+  before the guard would refuse it.
+- **Where.** The package is staged in `.mifal/runtime/publish/shots-<n>/` (rebuilt each time) and published to
+  `<publish.dir>/tickets/<n>/shots/`; a new publish replaces the folder.
+- **API**, under `/api/repos/{repo}`:
+  - `GET /issues/{n}/shots` returns `{available, count, folder, target}`; `available` is true when a design folder of the
+    ticket has a `built/` folder with at least one shot.
+  - `POST /issues/{n}/shots/publish` builds the package and starts a publish with target `tickets/<n>/shots` (`201`, like
+    `POST /publish`). `409` when the effective mode is `download` or a publish of that target is active; `404` when
+    there are no built shots.
+  - `POST /issues/{n}/shots/zip` returns the same files as a ZIP named `shots-<n>.zip`, in either mode.
+- **The button.** **Publish shots** on the run page of a ticket whose `GET .../shots` says `available` opens a dialog with
+  the two choices, "Publish to the site" and "Download ZIP", and the public warning (anything published is public and
+  stays in git history). When the effective mode is `download` the site choice is disabled and shows the reason.
