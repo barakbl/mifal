@@ -96,6 +96,10 @@ class FakeBoardClient:
             return {"items": [{"number": 7, "title": "Crash"}], "recent": []}
         if "/steps/" in path:
             return {"id": "02-code", "output": "done"}
+        if path == "/publish/settings":
+            return {"settings": {"mode": "site", "dir": "public"}, "effective_mode": "site", "reason": None}
+        if path == "/publish":
+            return {"publishes": [{"id": "p1", "target": "demos/a", "issue": 5, "state": "live", "url": None, "remove": False, "created_at": "t"}]}
         raise AssertionError(path)
 
     def get_global(self, path: str) -> Any:
@@ -103,6 +107,8 @@ class FakeBoardClient:
         return {"tickets": [{"number": 9, "title": "Done", "pr": 12}]}
 
     def post(self, path: str, body: Any = None) -> Any:
+        if path in ("/publish", "/publish/upload"):
+            return {"id": "p1", "issue": 5, "target": body["target"], "url": None}
         if path == "/triage/apply":
             return {"applied": body["numbers"][:1], "skipped": [{"number": n, "reason": "no suggestion"} for n in body["numbers"][1:]]}
         return {"ticket": "12", "seq": 2, "status": "running"}
@@ -167,6 +173,8 @@ def local(monkeypatch, tmp_path):
 
     monkeypatch.setattr(cli, "_run_headless", fake_run)
     root = make_git_repo(tmp_path / "proj")
+    (root / "site").mkdir()
+    (root / "site" / "index.html").write_text("<p>hi</p>\n")
     return root
 
 
@@ -213,6 +221,9 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
         (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),
         (["triage", "undo", "7", "--yes"], {"ok": True, "ticket": 7}),
+        (["publish", "push", str(root / "site"), "--to", "demos/a"], {"ok": True, "issue": 5, "target": "demos/a", "dir": "public", "files": 1}),
+        (["publish", "rm", "demos/a"], {"ok": True, "issue": 5, "target": "demos/a"}),
+        (["publish", "list"], {"publishes": [{"target": "demos/a", "state": "live"}]}),
         (["merged"], {"tickets": [{"number": 9}]}),
         (["help"], {"path": "mifal"}),
         (["help", "--all"], {}),
@@ -242,11 +253,11 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
-        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "board", "triage", "tailscale"} else argv[0])
+        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "board", "triage", "tailscale", "publish"} else argv[0])
     assert {"doctor", "report time", "version"} <= ran
     # every command is covered: a new command without a case here fails this list
     commands = set(all_commands()) - EXEMPT
-    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "board", "triage", "tailscale"} else 1]) for argv, _ in _cases(local, vault)}
+    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "board", "triage", "tailscale", "publish"} else 1]) for argv, _ in _cases(local, vault)}
     assert commands <= covered | {"issue watch", "smoke"}, sorted(commands - covered)
 
 

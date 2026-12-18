@@ -23,6 +23,7 @@ from .cli_help import (
     EXIT_REFUSED,
     EXIT_UNREACHABLE,
     EXIT_USAGE,
+    AgentGroup,
     AgentTyper,
     display_path,
     doc,
@@ -1625,6 +1626,143 @@ def help_cmd(
         cli_json.emit({"path": found[1], "help": cli_help.agent_help(*found)})
         return
     typer.echo(cli_help.agent_help(*found), nl=False, color=False)
+
+
+# -- mifal publish -------------------------------------------------------------------------------------
+
+
+class PublishGroup(AgentGroup):
+    """`mifal publish FOLDER --to PATH` is `mifal publish push FOLDER --to PATH`: a first word that is no command is the folder."""
+
+    def resolve_command(self, ctx, args):
+        if args and args[0] not in self.commands:
+            return "push", self.commands["push"], args
+        return super().resolve_command(ctx, args)
+
+
+publish_app = AgentTyper(
+    help="Publish a folder of static files to the repo's publish folder, or as a ZIP (talks to a running `mifal serve`). `mifal publish FOLDER --to PATH` is `publish push`.",
+    no_args_is_help=True, cls=PublishGroup, context_settings={"ignore_unknown_options": True},
+)
+app.add_typer(publish_app, name="publish")
+
+PublishTargetOpt = Annotated[Optional[str], typer.Option("--to", help="Where in the publish folder, a relative path such as demos/my-page (needed unless --zip).")]
+
+
+def _publish_target(raw: str | None, *, needed: bool) -> str | None:
+    from .schemas.publish import check_relative_path
+
+    if raw is None:
+        if needed:
+            fail("--to is missing", "mifal publish push FOLDER --to demos/my-page", EXIT_USAGE)
+        return None
+    try:
+        return check_relative_path(raw.strip("/"))
+    except ValueError as e:
+        fail(f"bad target {raw!r}: {e}", "mifal publish push FOLDER --to demos/my-page", EXIT_USAGE)
+
+
+@publish_app.command("push")
+@doc(changes="the running server: stages the files and starts a publish (an issue and a PR); with --zip only a local ZIP file", needs="mifal serve running, a registered repo (not for --zip); a folder of static files, each file up to 5 MB and 50 MB in all", output="one text line with the issue, the target and the URL; --json: {schema, ok, id, issue, target, dir, url, files, bytes}; with --zip: {schema, ok, zip, files, bytes}", example="mifal publish ./site --to demos/my-page --title \"My page\"", exit="0 ok, 2 bad usage or a folder over the caps, 3 mifal serve not reachable, 4 no such repo, 5 refused (a download-only repo: use --zip; or a publish of the target is running)")
+def publish_push(
+    folder: Annotated[Path, typer.Argument(help="Folder of static files; its relative paths are kept.")],
+    to: PublishTargetOpt = None,
+    title: Annotated[Optional[str], typer.Option("--title", help="Issue and PR title (default: Publish <path>).")] = None,
+    zip_file: Annotated[Optional[Path], typer.Option("--zip", help="Write a ZIP of the folder to this file instead: no issue, no PR, no server.")] = None,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Publish a folder of static files to <publish dir>/<path>/ through the publish workflow, or write a ZIP of it."""
+    from . import publish_upload as up
+
+    target = _publish_target(to, needed=zip_file is None)
+    if not folder.is_dir():
+        fail(f"{folder} is not a folder", "mifal publish push FOLDER --to demos/my-page", EXIT_USAGE)
+    found = up.scan(folder)
+    for w in found.warnings:
+        typer.echo(f"warning: {w}", err=True)
+    if not found.files:
+        fail(f"{folder} has no files to publish", "put the files in the folder", EXIT_USAGE)
+    size = f"{len(found.files)} files, {found.total / 1024:.0f} KB"
+    if zip_file is not None:
+        if dry_run:
+            dry_run_report([f"write {zip_file} with {size} of {folder}"])
+            return
+        try:
+            up.write_zip(found, zip_file)
+        except OSError as e:
+            fail(f"could not write {zip_file}: {e}", "pick a writable --zip path", EXIT_USAGE)
+        if cli_json.active():
+            cli_json.emit({"ok": True, "zip": str(zip_file), "files": len(found.files), "bytes": found.total})
+            return
+        typer.echo(f"Wrote {zip_file} ({size})")
+        return
+    if found.problems:
+        fail("; ".join(found.problems[:5]), f"mifal publish push {folder} --zip out.zip" if all("MB" in x for x in found.problems) else "rename the files", EXIT_USAGE)
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        dry_run_report([f"publish {size} of {folder} to <publish dir>/{target}/ (POST /api/repos/{client.repo}/publish/upload)"])
+        return
+    view = _issue_call(lambda: client.get("/publish/settings"))
+    if view.get("effective_mode") == "download":
+        fail(str(view.get("reason") or "this repo publishes as a download only").rstrip("."), f"mifal publish {folder} --zip out.zip", EXIT_REFUSED)
+    body = {"target": target, "files": up.upload_files(found)}
+    if title:
+        body["title"] = title
+    made = _issue_call(lambda: client.post("/publish/upload", body))
+    pub_dir = view["settings"]["dir"]
+    if cli_json.active():
+        cli_json.emit({"ok": True, "id": made["id"], "issue": made["issue"], "target": made["target"], "dir": pub_dir, "url": made.get("url"), "files": len(found.files), "bytes": found.total})
+        return
+    typer.echo(f"Publishing #{made['issue']} -> {pub_dir}/{made['target']}/ ({size})" + (f"\nURL {made['url']}" if made.get("url") else ""))
+
+
+@publish_app.command("rm")
+@doc(changes="the running server: starts an unpublish (an issue and a PR that removes the folder)", needs="mifal serve running, a registered repo, a repo that publishes to a site", output="one text line; --json: {schema, ok, id, issue, target}", example="mifal publish rm demos/my-page", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, 5 refused (download-only repo, or a publish of the target is running)")
+def publish_rm(
+    path: Annotated[str, typer.Argument(help="The published path, such as demos/my-page.")],
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Unpublish <publish dir>/<path>/ through the publish workflow."""
+    target = _publish_target(path, needed=True)
+    client = _issue_client(repo, url, home)
+    body = {"target": target, "remove": True}
+    if dry_run:
+        return _would_post(client, "/publish", f"unpublish {target}", body)
+    made = _issue_call(lambda: client.post("/publish", body))
+    if cli_json.active():
+        cli_json.emit({"ok": True, "id": made["id"], "issue": made["issue"], "target": made["target"]})
+        return
+    typer.echo(f"Unpublishing #{made['issue']} {made['target']}")
+
+
+@publish_app.command("list")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text rows: target, state, URL, issue; --json: {schema, publishes[{id, target, issue, state, url, remove, created_at}]}", example="mifal publish list --json", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
+def publish_list(
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """The publishes of the repo: target, state, URL and issue."""
+    client = _issue_client(repo, url, home)
+    listing = _issue_call(lambda: client.get("/publish"))
+    rows = listing.get("publishes", [])
+    if cli_json.active():
+        cli_json.emit({"publishes": rows})
+        return
+    if not rows:
+        typer.echo("No publishes yet.")
+        return
+    for r in rows:
+        typer.echo(f"{r['target']}  {r['state']}  {r.get('url') or '-'}  " + (f"#{r['issue']}" if r.get("issue") else "-"))
 
 
 # -- mifal tailscale ---------------------------------------------------------------------------------

@@ -67,6 +67,14 @@ The PR goes through the normal merge line and stage:
 The merge line runs when the merge manager is on (Settings → Merge) and about once a minute; with the manager off the PR
 waits for the Merge button.
 
+## CLI
+
+`mifal publish FOLDER --to PATH [--title T] [--zip FILE] [--dry-run] [--json]` uploads the folder through
+`POST /publish/upload` (symlinks, `.git` and `.DS_Store` are skipped with a warning) and prints the issue, the target
+and the URL. `--zip FILE` writes a ZIP of the folder locally instead: no issue, no PR, no server. In a download-only repo
+the publish fails with `error: <reason> next: mifal publish FOLDER --zip out.zip`. `mifal publish rm PATH` unpublishes;
+`mifal publish list` lists the publishes. `mifal publish FOLDER` is `mifal publish push FOLDER`.
+
 ## API
 
 All under `/api/repos/{repo}`.
@@ -84,6 +92,11 @@ All under `/api/repos/{repo}`.
     question parks it.
   - Returns `201 {id, issue, target, url}`; `url` is `base_url + target + "/"` when known. A second request for a target
     with a publish still active is `409`. With `remove: true` no files are copied and the folder is removed.
+- `POST /publish/upload` `{target, title?, files: [{path, data_b64}]}` is the same publish with the files in the body, for
+  a client with no folder on the server's disk (`mifal publish`). Paths follow the `target` rules, with no duplicates;
+  a file over 5 MB or 50 MB in all is `422` (the guard's caps). The files are saved under
+  `.mifal/runtime/publish-upload/<random>/` for the request only. `files_from` of `POST /publish` may be left out with
+  `remove: true`; it is required otherwise.
 - `GET /publish` lists the publishes, newest first: `{publishes: [{id, target, issue, state, url, remove, created_at}]}`
   with `state` one of `publishing`, `live`, `failed`, `removed`. `live` / `removed` once the PR merged; `failed` when the
   run or the merge stage failed or the issue was closed without a merge.

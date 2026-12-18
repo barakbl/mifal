@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import shutil
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from .. import publish as pub
+from ..publish_guard import MAX_FILE_BYTES, MAX_TOTAL_BYTES
 from ..hub import RepoContext
 from ..repo_base import base_branch_of
 from ..schemas import (
-    PublishCreated, PublishList, PublishFilesRequest, PublishSettings, PublishSettingsView, PublishZipRequest,
+    PublishCreated, PublishList, PublishFilesRequest, PublishSettings, PublishSettingsView, PublishUploadRequest,
+    PublishZipRequest, check_relative_path,
 )
 from ..settings import load_repo_settings
 from ..util import iso
@@ -68,7 +74,59 @@ async def list_publishes(request: Request) -> PublishList:
 @router.post("/publish", status_code=201)
 async def create_publish(body: PublishFilesRequest, request: Request) -> PublishCreated:
     """The request is the approval: the issue is made for the publish board and goes straight to Ready."""
+    return await _create(ctx_of(request), body.target, body.title, body.remove, body.files_from)
+
+
+def _decode(body: PublishUploadRequest) -> list[tuple[str, bytes]]:
+    """The uploaded files, checked like the guard checks the change: plain relative paths, no duplicates, the size caps."""
+    seen: set[str] = set()
+    out: list[tuple[str, bytes]] = []
+    total = 0
+    for f in body.files:
+        try:
+            check_relative_path(f.path)
+        except ValueError as exc:
+            raise HTTPException(422, f"{f.path}: {exc}") from exc
+        if f.path in seen:
+            raise HTTPException(422, f"{f.path}: listed twice")
+        seen.add(f.path)
+        try:
+            data = base64.b64decode(f.data_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise HTTPException(422, f"{f.path}: data_b64 is not base64") from exc
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(422, f"{f.path}: {len(data) / 1048576:.1f} MB is over the {MAX_FILE_BYTES // 1048576} MB file limit")
+        total += len(data)
+        if total > MAX_TOTAL_BYTES:
+            raise HTTPException(422, f"the files are over the {MAX_TOTAL_BYTES // 1048576} MB limit")
+        out.append((f.path, data))
+    return out
+
+
+def _write(folder: Path, files: list[tuple[str, bytes]]) -> None:
+    for rel, data in files:
+        dest = folder / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+
+
+@router.post("/publish/upload", status_code=201)
+async def upload_publish(body: PublishUploadRequest, request: Request) -> PublishCreated:
+    """`POST /publish` with the files in the body (the CLI has no folder on the server's disk). Staged in the runtime folder."""
     ctx = ctx_of(request)
+    files = _decode(body)
+    folder = ctx.project.mifal_dir / "runtime" / "publish-upload" / uuid.uuid4().hex
+    try:
+        try:
+            await asyncio.to_thread(_write, folder, files)
+        except OSError as exc:
+            raise HTTPException(500, f"Could not save the files: {exc}") from exc
+        return await _create(ctx, body.target, body.title, False, str(folder))
+    finally:  # `pub.reserve` copied the files into the record
+        await asyncio.to_thread(shutil.rmtree, folder, True)
+
+
+async def _create(ctx: RepoContext, target: str, title: str | None, remove: bool, files_from: str | None) -> PublishCreated:
     if ctx.runtime is None:
         raise HTTPException(503, "the runtime is disabled")
     settings = await _settings(ctx)
@@ -76,23 +134,23 @@ async def create_publish(body: PublishFilesRequest, request: Request) -> Publish
     mode, reason = await asyncio.to_thread(pub.effective_mode, ctx.project, settings, base)
     if mode != "site":
         raise HTTPException(409, f"Publishing to a site is not available: {reason} Use /publish/zip to download the files.")
-    source = _source(ctx, body.files_from)
+    source = None if remove else _source(ctx, files_from or "")
     rec = pub.PublishRecord(
-        id=pub.new_id(), target=body.target, dir=settings.dir, base=base,
-        title=body.title or f"{'Unpublish' if body.remove else 'Publish'} {body.target}",
-        remove=body.remove, created_at=iso(datetime.now(timezone.utc)))
+        id=pub.new_id(), target=target, dir=settings.dir, base=base,
+        title=title or f"{'Unpublish' if remove else 'Publish'} {target}",
+        remove=remove, created_at=iso(datetime.now(timezone.utc)))
     try:
-        await asyncio.to_thread(pub.reserve, ctx, rec, None if body.remove else source)
+        await asyncio.to_thread(pub.reserve, ctx, rec, None if remove else source)
     except pub.AlreadyActive as exc:
         raise HTTPException(409, str(exc)) from exc
     except OSError as exc:
         raise HTTPException(500, f"Could not stage the files: {exc}") from exc
     await pub.ensure_board(ctx)
     marker = pub.MARKER.format(id=rec.id)
-    what = "Remove" if body.remove else "Publish"
-    text = (f"{marker}\n\n{what} `{settings.dir}/{body.target}/` on `{base}`. mifal stages the files, checks that the change "
+    what = "Remove" if remove else "Publish"
+    text = (f"{marker}\n\n{what} `{settings.dir}/{target}/` on `{base}`. mifal stages the files, checks that the change "
             "touches nothing else and merges it with no AI review.")
-    issue, workflow = await _open_issue(ctx, f"{'Unpublish' if body.remove else 'Publish'} {body.target}", text,
+    issue, workflow = await _open_issue(ctx, f"{'Unpublish' if remove else 'Publish'} {target}", text,
                                         pub.BOARD_ID, True, "auto", 3)
     rec.issue = issue.number
     pub.save(ctx.project, rec)  # before it is started: the stage looks the record up by issue number

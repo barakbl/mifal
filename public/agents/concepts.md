@@ -33,6 +33,14 @@ New tickets wait for triage: a person (or you, when asked) sends each to a board
 - `mifal triage list` lists the waiting tickets and the stored suggestion.
 - `mifal triage set <n> -b BOARD [-p PRIORITY] [-l LABEL]` triages one. `mifal triage apply <n>...` applies the stored suggestions. `mifal triage undo <n>` undoes one.
 
+## Publish
+
+A folder of static files (a page, a demo) can be published to the repo's publish folder (`publish.dir`, default `public/`) through the publish workflow: mifal opens an issue, stages the files in a PR that touches only `<dir>/<path>/`, and merges it with no AI review. A repo that has no such folder on its base branch, or sets `publish.mode: download`, can only download a ZIP.
+
+- `mifal publish FOLDER --to PATH [--title T]` publishes and prints the issue and the URL. `--dry-run` first. In a download-only repo it fails with `next: mifal publish FOLDER --zip out.zip`.
+- `mifal publish FOLDER --zip out.zip` writes the ZIP (relative paths) with no PR and no server.
+- `mifal publish rm PATH` unpublishes. `mifal publish list` shows the target, state, URL and issue of each publish.
+
 ## User reviews
 
 A run can stop at a User review step and wait for a person. The kinds are `questions` (numbered questions), `verify` and `approval` (look at a step's output), and `environment` (the run needs something set up). A design ticket whose screenshots cannot be taken (no Node, Playwright or Chromium) stops at `screenshots`: answer `retry` after installing them, or `accept` with `--note "why"` to deliver without screenshots (logged with who and why). `mifal issue status <n>` prints the kind, the instructions and the questions.

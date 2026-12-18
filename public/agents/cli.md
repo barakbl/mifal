@@ -45,6 +45,9 @@ commands:
   service restart      Restart the server.
   service status       Running or not, pid, uptime, URL, version and whether self-update is available.
   service logs         Show the tail of <home>/logs/service.log.
+  publish push         Publish a folder of static files to <publish dir>/<path>/ through the publish workflow, or write a ZIP of it.
+  publish rm           Unpublish <publish dir>/<path>/ through the publish workflow.
+  publish list         The publishes of the repo: target, state, URL and issue.
   tailscale status     The tailnet URL, mifal's serve entry and who is allowed in.
   tailscale off        Remove mifal's serve entry and turn the setting off (other serve entries stay).
   tailscale allow      Let another Tailscale login in (besides the node owner).
@@ -782,6 +785,66 @@ exit: 0 ok, 1 failed, 130 interrupted
 changes: nothing (read-only)
 needs: macOS, the service installed
 example: mifal service logs -n 100
+```
+
+## mifal publish push
+
+```text
+mifal publish push PATH [--to TO] [--title TITLE] [--zip PATH] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Publish a folder of static files to <publish dir>/<path>/ through the publish workflow, or write a ZIP of it.
+args:
+  PATH  path, required  Folder of static files; its relative paths are kept.
+options:
+  --to        str   Where in the publish folder, a relative path such as demos/my-page (needed unless --zip).
+  --title     str   Issue and PR title (default: Publish <path>).
+  --zip       path  Write a ZIP of the folder to this file instead: no issue, no PR, no server.
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line with the issue, the target and the URL; --json: {schema, ok, id, issue, target, dir, url, files, bytes}; with --zip: {schema, ok, zip, files, bytes}
+exit: 0 ok, 2 bad usage or a folder over the caps, 3 mifal serve not reachable, 4 no such repo, 5 refused (a download-only repo: use --zip; or a publish of the target is running)
+changes: the running server: stages the files and starts a publish (an issue and a PR); with --zip only a local ZIP file
+needs: mifal serve running, a registered repo (not for --zip); a folder of static files, each file up to 5 MB and 50 MB in all
+example: mifal publish ./site --to demos/my-page --title "My page"
+```
+
+## mifal publish rm
+
+```text
+mifal publish rm PATH [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Unpublish <publish dir>/<path>/ through the publish workflow.
+args:
+  PATH  str, required  The published path, such as demos/my-page.
+options:
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line; --json: {schema, ok, id, issue, target}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, 5 refused (download-only repo, or a publish of the target is running)
+changes: the running server: starts an unpublish (an issue and a PR that removes the folder)
+needs: mifal serve running, a registered repo, a repo that publishes to a site
+example: mifal publish rm demos/my-page
+```
+
+## mifal publish list
+
+```text
+mifal publish list [--json] [-r REPO] [--url URL] [--home PATH]
+The publishes of the repo: target, state, URL and issue.
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text rows: target, state, URL, issue; --json: {schema, publishes[{id, target, issue, state, url, remove, created_at}]}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo
+example: mifal publish list --json
 ```
 
 ## mifal tailscale status

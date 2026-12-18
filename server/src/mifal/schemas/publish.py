@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 #: a relative path of plain segments: no `..`, no leading `/`, no backslash
 RELATIVE_PATH_PATTERN = r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
@@ -38,9 +38,33 @@ class PublishFilesRequest(BaseModel):
     """`POST /publish`."""
 
     target: str = Field(min_length=1, max_length=200)
-    files_from: str = Field(min_length=1, max_length=1000)
+    files_from: str | None = Field(None, min_length=1, max_length=1000)  # not needed to unpublish
     title: str | None = Field(None, max_length=200)
     remove: bool = False
+
+    @field_validator("target")
+    @classmethod
+    def _target(cls, v: str) -> str:
+        return check_relative_path(v)
+
+    @model_validator(mode="after")
+    def _files(self) -> "PublishFilesRequest":
+        if not self.remove and not self.files_from:
+            raise ValueError("files_from is required to publish")
+        return self
+
+
+class PublishUploadFile(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+    data_b64: str
+
+
+class PublishUploadRequest(BaseModel):
+    """`POST /publish/upload`: the files themselves (base64), for a client that has no server-side folder."""
+
+    target: str = Field(min_length=1, max_length=200)
+    title: str | None = Field(None, max_length=200)
+    files: list[PublishUploadFile] = Field(min_length=1, max_length=2000)
 
     @field_validator("target")
     @classmethod
