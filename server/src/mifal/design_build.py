@@ -1064,7 +1064,7 @@ class DesignBuilder:
         reopen = pin["status"] == "applied" and pin.get("unverified") and req.status == "approved"  # "Verify / Apply again"
         if pin["status"] in ("applied", "rejected") and not reopen:
             raise PinClosed(f"a change that is {pin['status']} cannot be changed")
-        if req.status is not None and pin.get("source", "you") not in ("you", "chat"):
+        if req.status is not None and pin.get("source", "you") not in ("you", "chat", "tester"):
             raise BadPin("a review finding is decided with approve, reject or carry")
         if req.status is not None:
             pin["status"] = req.status

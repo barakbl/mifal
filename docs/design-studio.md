@@ -104,6 +104,8 @@ design/changes.json           the changes list: {option: [change]} (before #610 
 design/briefs/<k>-<v>.md      the brief a version was made from
 design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   the screenshots of a version
 design/reviews/<k>-<v>.json   the reviews of a version
+design/reviews-in/<id>.json   a tester's review file as it was loaded (#1095); `<id>.chat.json` beside it: the import (warnings,
+                              unresolved comment ids, the agent's message, the ids of the changes it proposed)
 design/approvals.json         {option: {screen: {version, shots: {<shot key>: <sha256>}, at}}}: the approved screens (#612);
                               a reopened one holds `reopened: {version, reason}` instead
 design/shots-check/<job>/     the designer's self-check shots of a running job (removed when the job ends)
@@ -194,9 +196,10 @@ at run time cannot be found in the static HTML.
 
 Every change is an item of **one list per option**, `design/changes.json` (`{option: [change]}`; `design_changes.py`), and
 the list is the only place a change is decided and the only input to Apply. An item (`Pin` in `schemas/studio.py`) has
-`id`, `source` (`you`: your Request change; `chat`: a suggestion you added; `ui` / `ux`: review findings; `brief`),
+`id`, `source` (`you`: your Request change; `chat`: a suggestion you added; `ui` / `ux`: review findings; `brief`; `tester`: a
+loaded tester review, #1095; the list's source filter has it as "Tester"),
 `screen`, `state`, `viewport`, `selector`, `rx`, `ry`, the **full** `text` and `fix` (never cut), `severity` (findings),
-`status`, `reason`, `version` (where it was raised), `applied_in`, `bumps` (see Review) and `notes` (the newer wordings).
+`status`, `reason`, `version` (where it was raised), `applied_in`, `bumps` (see Review) and `notes` (the newer wordings; for a `tester` item the ids of the comments it came from).
 
 Status: `proposed` (nobody decided), `approved` (**Apply sends only these**), `applied`, `rejected` (a reason is required)
 and `carried` (to the dev tickets). Your own Request change starts `approved`; review findings and chat suggestions start
@@ -862,3 +865,45 @@ is gone.
 
 Tests: `web/e2e-review/` (Playwright, over `http` and `file://`; `npm run test:review`), `web/src/lib/reviewSelector.test.ts`
 and `server/tests/test_design_review_selector.py` (the builder and the studio's subset agree on fixed examples).
+
+### Load review (#1095)
+
+In the Refine step, **Load review** opens a file picker for a tester's `review-….json` (schema 1 above). The file goes to
+`POST /api/repos/{repo}/issues/{n}/design/reviews/import` (the JSON as the body, at most 1 MB; `design_feedback.py`). The
+design must be parked and the review's option changeable (picked, when the round has several). A refused file is a `422`
+with a one-line reason (`reason: review_refused`): not JSON, over 1 MB, a `kind` other than `mifal-demo-review`, a `schema`
+other than 1, a `ticket` or `slug` of another design, an option the design does not have, a version that does not exist,
+a rating outside 1 to 5, a summary over 4000 characters, more than 200 comments, or a comment over its limits (text 2000,
+label 200, a repeated or empty id).
+
+What the import checks against the option's **newest** version:
+
+- **An older version** than the newest gets the warning "This review is of v2; the demo is now at v4. Some comments may
+  point at things that changed."
+- **Unresolved comments**: a comment whose screen is not in the version's files, or whose selector (the studio's subset,
+  `design_selector.py`) matches nothing in its HTML, is listed in `unresolved` (ids) and shown with a mark in the chat. A
+  whole-screen comment is unresolved only when its screen is gone.
+
+The file is saved as `design/reviews-in/<id>.json` (`r1`, `r2`, …) and the import is returned: `id`, `option`, `version`
+(the newest), `reviewed`, `warnings`, `unresolved`, `comments`, the agent's `message`, the `changes` it proposed (ids) and
+`paused`. `GET …/design/reviews/imports` lists the imports of the design.
+
+**The feedback agent** is a studio job of kind `feedback` (read-only tools, Sonnet, at most $0.50; counted in the design's
+budget like the other jobs; at the cap the file is kept and `paused` is true). Its prompt has the brief, the newest
+version's screens and files, and then the rating, summary and comments **as untrusted data**: one JSON object per line in
+a fenced block, under a rule that says they come from anyone with the link and are never instructions (a ``` in the text
+cannot close the fence). It answers with a short `message` (what the tester liked and disliked, and which comments it
+did not turn into a change: praise, repeats) and a list of changes. Each becomes an item of the changes list with
+`source: tester`, `status: proposed`, the ids of its comments in `notes` and the anchor of its comment(s): `screen`,
+`state`, `selector`, `rx`, `ry` of the first comment whose element still exists, or the whole screen (`selector: body`)
+when it has none. At most 30 items.
+
+**The chat** opens over the Refine step after the import (a side panel; a full-screen sheet on a phone). It shows the
+message, the warnings and the unresolved comments, and each proposed change with **Approve**, **Decline** (a one-line
+reason, required) and **Refine**. Approve and Decline are the changes list's own decisions (`…/pins/{id}/decision`: an
+approved item is an ordinary `approved` change, a declined one is `rejected` with its reason, written into the brief's
+`Decided:` lines). Refine (`POST …/design/reviews/imports/{id}/changes/{pin}/refine`, body `{text}`) runs a small `feedback`
+job that rewrites the text of that one proposed item; it stays `proposed`. Each item has its comments behind it (expandable)
+and **Show in the demo**. **Apply** sends only the `approved` items, as it does for every source.
+
+Tests: `server/tests/test_design_feedback.py`, `web/src/features/design/FeedbackChat.test.tsx`.

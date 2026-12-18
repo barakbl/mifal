@@ -91,7 +91,7 @@ export interface SaveBriefRequest { markdown: string; has_ui: boolean }
  * `carried` goes into the dev tickets */
 export type PinStatus = 'proposed' | 'approved' | 'applied' | 'rejected' | 'carried'
 /** who raised a change: you (a pin), a chat suggestion, a review (`ui` / `ux`) or a brief edit */
-export type PinSource = 'you' | 'chat' | 'ui' | 'ux' | 'brief'
+export type PinSource = 'you' | 'chat' | 'ui' | 'ux' | 'brief' | 'tester'
 export type VersionKind = 'build' | 'apply' | 'restore'
 
 /** One version of a demo option (`options/<k>/v<n>/`). */

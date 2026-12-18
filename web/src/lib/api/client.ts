@@ -13,7 +13,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CoderModelPreset, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement, DesignSettings,
+  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CoderModelPreset, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement, DesignSettings, ReviewImport,
   DashboardParams, DashboardResponse, TimeReport,
   DailyItem, DailyItemRequest, DailyList, DailyView,
   BrainApproveRequest, BrainAskChat, BrainMap, BrainMapPosition, BrainNoteDetail, BrainRecheckQueued, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
@@ -422,6 +422,13 @@ export const api = {
     req<ChatState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/chat`), {
       text, ...(bring_from ? { bring_from } : {}), ...(element ? { element } : {}),
     }),
+  /** a tester's review file (schema 1): checked, saved, and turned into proposed changes by the feedback agent (422 names the broken rule) */
+  importDesignReview: (repo: string, n: number, file: unknown) =>
+    req<ReviewImport>('POST', r(repo, `/issues/${n}/design/reviews/import`), file),
+  listReviewImports: (repo: string, n: number) => req<ReviewImport[]>('GET', r(repo, `/issues/${n}/design/reviews/imports`)),
+  /** the person's reply: the agent rewrites that one proposed change */
+  refineReviewChange: (repo: string, n: number, importId: string, pin: string, text: string) =>
+    req<Pin>('POST', r(repo, `/issues/${n}/design/reviews/imports/${enc(importId)}/changes/${enc(pin)}/refine`), { text }),
   getDesignShots: (repo: string, n: number, option: string, version: string) =>
     req<ShotsState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/screenshots`)),
   takeDesignShots: (repo: string, n: number, option: string, version: string) =>

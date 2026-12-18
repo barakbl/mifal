@@ -7,7 +7,7 @@ import { Hint } from '@/components/hint'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CheckIcon, ClockIcon, CornerDownRightIcon, CrosshairIcon, EyeIcon, FileTextIcon, ListChecksIcon, Loader2Icon, MapPinIcon, MessageSquareIcon, PauseIcon, RepeatIcon,
-  Undo2Icon, XIcon,
+  Undo2Icon, UsersIcon, XIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -27,7 +27,7 @@ const CHIP: Record<Pin['status'], string> = {
   carried: 'bg-muted text-muted-foreground',
 }
 
-const SOURCE_ICON: Record<Pin['source'], typeof MapPinIcon> = { you: MapPinIcon, chat: MessageSquareIcon, ui: EyeIcon, ux: EyeIcon, brief: FileTextIcon }
+const SOURCE_ICON: Record<Pin['source'], typeof MapPinIcon> = { you: MapPinIcon, chat: MessageSquareIcon, ui: EyeIcon, ux: EyeIcon, brief: FileTextIcon, tester: UsersIcon }
 
 /** What the status chip says while an Apply runs (the design's words): the changes that were sent are applying, a change added
  *  after the job started waits for the next round; after it, a change that passed its self-check says so. */
@@ -176,7 +176,7 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
       {pin.fix && <p className="break-words text-xs text-muted-foreground"><span className="font-medium">Suggested fix:</span> {pin.fix}</p>}
       {(pin.notes?.length ?? 0) > 0 && (
         <details className="text-xs text-muted-foreground" data-testid={`pin-notes-${pin.id}`}>
-          <summary className="cursor-pointer max-md:py-2">Raised again in other words ({pin.notes?.length})</summary>
+          <summary className="cursor-pointer max-md:py-2">{pin.source === 'tester' ? 'From tester comments' : 'Raised again in other words'} ({pin.notes?.length})</summary>
           <ul className="mt-1 list-disc space-y-1 break-words pl-5">{pin.notes?.map((n, i) => <li key={i}>{n}</li>)}</ul>
         </details>
       )}

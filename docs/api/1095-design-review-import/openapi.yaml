@@ -1,0 +1,47 @@
+openapi: 3.1.0
+info: {title: Design feedback import, version: '1'}
+paths:
+  /api/repos/{repo}/issues/{n}/design/reviews/import:
+    post:
+      summary: Import a tester review JSON and let the feedback agent propose changes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, schema, ticket, slug, option, version, comments]
+              properties:
+                kind: {type: string, const: mifal-demo-review}
+                schema: {type: integer, const: 1}
+                ticket: {type: integer}
+                slug: {type: string}
+                option: {type: string}
+                version: {type: integer}
+                rating: {type: [integer, 'null'], minimum: 1, maximum: 5}
+                summary: {type: string, maxLength: 4000}
+                comments: {type: array, maxItems: 200, items: {type: object}}
+            example: {kind: mifal-demo-review, schema: 1, ticket: 1014, slug: s, option: a, version: 2, rating: 4, summary: Nice, comments: []}
+      responses:
+        '200':
+          description: The import
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  option: {type: string}
+                  version: {type: string}
+                  warnings: {type: array, items: {type: string}}
+                  unresolved: {type: array, items: {type: string}}
+                  message: {type: string}
+                  changes: {type: array, items: {type: string}}
+                  paused: {type: boolean}
+              example: {id: r1, option: a, version: v4, warnings: ['This review is of v2; the demo is now at v4. Some comments may point at things that changed.'], unresolved: [c2], message: Testers liked the layout., changes: [p7], paused: false}
+        '422':
+          description: The file is refused
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: 'this review is of another design (ticket 12)'}
