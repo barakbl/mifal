@@ -272,6 +272,24 @@ recommended, what was chosen and by whom, the outcome, the person's reason when 
    evals. The whole text is on the item before the click, and nothing leaves without it. The setting `manager.report_misses`
    (default on, global and per repo) hides the option. In mifal's own repo options 2 and 3 are one ticket.
 
+**Model check (#1070).** Once per repo and `review_model`, the sweep raises a `track_record` item with the key
+`track:model:<review_model>` when 20 ledger rows qualify, or 60 days have passed since the first and there are at least 5. A
+row qualifies when its kind is `question` or `needs_review`, the review model decided it after Sonnet's first opinion, and the
+person has answered. The item shows, computed by code from the ledger and the decision events (no model call): the window and
+number of items; the agreement (how often Sonnet's first opinion and the review model's recommendation were the same option);
+for each case where they differed, what Sonnet recommended, what the review model recommended, what the person chose and the
+outcome, with the totals of how often the person took each; and the average cost per item with Sonnet alone and with both calls
+(`cost_usd` of the decision events; an item with no recorded Sonnet call is left out of the average). Options:
+
+1. **Keep <model>**: resolves the item; the key stays, so it is not asked again for this `review_model`.
+2. **Back to Sonnet for question and needs_review items**: sets this repo's `review_model` / `review_effort` to the repo's
+   `model` / `effort` (the global setting and other repos are untouched), logs an `owner_choice` event and writes a brain
+   feedback entry. Undo puts the old values back (also "not set").
+3. **Ask again after 20 more items**: resolves the item; the count starts again from now, and the next check has the key
+   `track:model:<review_model>:<n>`.
+
+A Dismiss ends the item for that `review_model`, like option 1. `auto` never applies it.
+
 None of these runs by itself: `auto` never applies an item of the kind `track_record`.
 
 **Eval snapshots.** Every ledger row keeps the redacted brief it was decided on in

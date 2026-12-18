@@ -160,6 +160,7 @@ async def _apply(
         link=row.link, data={
             **extra, "action": name, "label": label, "result": outcome.message, "kind": row.kind,
             "decision": row.last_decision_id, "params": params if isinstance(params, dict) else {}, "undo": undo,
+            **(outcome.data or {}),
         },
     )
     store.ledger_hook(ledger.record_choice, ctx.engine, row.last_decision_id, name, params, source, person, now)

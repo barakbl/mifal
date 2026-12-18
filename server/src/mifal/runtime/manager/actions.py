@@ -66,6 +66,8 @@ class Outcome:
 
     message: str
     undo: dict[str, Any] | None = None
+    #: more data for the `owner_choice` event (not for Undo)
+    data: dict[str, Any] | None = None
 
 
 class _Params(BaseModel):
@@ -157,6 +159,10 @@ class TextParams(_Params):
 class DemoteParams(_Params):
     action: str = Field(min_length=1, max_length=60)
     for_kind: str = Field("", max_length=60)
+
+
+class ReviewModelParams(_Params):
+    review_model: str = Field(min_length=1, max_length=120)
 
 
 class TeachParams(_Params):
@@ -513,7 +519,7 @@ async def _undo_open_ticket(ctx: RepoContext, data: dict[str, Any]) -> str:
 # ---- the track record's offers (docs/manager.md, "Learning") --------------------------------------
 
 #: the actions only the track record's items offer: the board manager's agent is never offered them
-TRACK_ONLY = ("demote", "teach_repo", "report_mifal")
+TRACK_ONLY = ("demote", "teach_repo", "report_mifal", "keep_review_model", "review_back_to_sonnet", "ask_again_later")
 #: where "Report to mifal" goes
 MIFAL_REPO = "barakbl/mifal"
 
@@ -544,6 +550,44 @@ async def _undo_demote(ctx: RepoContext, data: dict[str, Any]) -> str:
     action = str(data["action"])
     await asyncio.to_thread(_set_level, ctx, action, str(data.get("previous") or "auto"))
     return f"{action} is automatic again."
+
+
+# ---- the model check (docs/manager.md, "Track record") ---------------------------------------------
+
+
+async def _keep_review_model(ctx: RepoContext, row: ManagerProblemRow, p: ReviewModelParams, label: str) -> Outcome:
+    return Outcome(f"{p.review_model} stays the model for questions and reviews. It is not asked again for this model.")
+
+
+async def _ask_again_later(ctx: RepoContext, row: ManagerProblemRow, p: ReviewModelParams, label: str) -> Outcome:
+    return Outcome(
+        "The check comes back after 20 more items.", data={"model_check_model": p.review_model, "model_check_ask_again": True},
+    )
+
+
+def _set_review(ctx: RepoContext, model: str | None, effort: str | None) -> None:
+    settings = load_repo_settings(ctx.project)
+    manager = settings.manager.model_copy(update={"review_model": model, "review_effort": effort})
+    save_repo_settings(ctx.project, settings.model_copy(update={"manager": manager}))
+
+
+async def _review_back_to_sonnet(ctx: RepoContext, row: ManagerProblemRow, p: ReviewModelParams, label: str) -> Outcome:
+    from ...settings import load_manager
+
+    current = load_manager(ctx.project)
+    if current.review_model != p.review_model:
+        raise ApplyError(409, f"The review model of this repo is {current.review_model} now, not {p.review_model}")
+    own = load_repo_settings(ctx.project).manager
+    undo = {"kind": "review_model", "model": own.review_model, "effort": own.review_effort}
+    await asyncio.to_thread(_set_review, ctx, current.model, current.effort)
+    return Outcome(
+        f"Questions and reviews are decided by {current.model} ({current.effort}) in this repo from now on.", undo,
+    )
+
+
+async def _undo_review_model(ctx: RepoContext, data: dict[str, Any]) -> str:
+    await asyncio.to_thread(_set_review, ctx, data.get("model"), data.get("effort"))
+    return "The review model of this repo is back as it was."
 
 
 async def _teach_repo(ctx: RepoContext, row: ManagerProblemRow, p: TeachParams, label: str) -> Outcome:
@@ -853,6 +897,12 @@ _CATALOG = [
        "(sub-PRs merge into it, one PR to main). Never offered to the board manager.", _run_as_one, _undo_run_as_one),
     _a("demote", DemoteParams, "the track record's own action: set an automatic action back to suggest. Never offered to the "
        "board manager.", _demote, _undo_demote),
+    _a("keep_review_model", ReviewModelParams, "the model check's own action: keep the review model. Never offered to the "
+       "board manager.", _keep_review_model, no_undo="nothing changed"),
+    _a("review_back_to_sonnet", ReviewModelParams, "the model check's own action: this repo's review model and effort become "
+       "its normal model and effort. Never offered to the board manager.", _review_back_to_sonnet, _undo_review_model),
+    _a("ask_again_later", ReviewModelParams, "the model check's own action: ask again after 20 more items. Never offered to "
+       "the board manager.", _ask_again_later, no_undo="nothing changed"),
     _a("teach_repo", TeachParams, "the harness review's own action: write the cases where the recommendations missed to the "
        "brain. Never offered to the board manager.", _teach_repo,
        no_undo="the librarian folds the brain entry into its note"),

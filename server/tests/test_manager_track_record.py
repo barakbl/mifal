@@ -377,7 +377,9 @@ def test_a_settled_review_survives_the_prune_and_is_not_raised_again(tctx):
 def test_the_option_set_is_not_offered_to_the_board_manager(tctx):
     from mifal.runtime.manager import actions
 
-    assert set(actions.TRACK_ONLY) == {"demote", "teach_repo", "report_mifal"}
+    assert set(actions.TRACK_ONLY) == {
+        "demote", "teach_repo", "report_mifal", "keep_review_model", "review_back_to_sonnet", "ask_again_later",
+    }
     assert all(name in actions.ACTIONS for name in actions.TRACK_ONLY)
 
 
