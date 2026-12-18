@@ -244,6 +244,12 @@ class FakeGitHub:
             del s.calls[:-_MAX_CALLS]
             return GhIssue(**issue.model_dump(exclude={"comments"}))
 
+    def create_issue_on(self, repo: str, title: str, body: str) -> GhIssue:
+        """Another repository's issue: only recorded (`calls`, `outside_issues`), nothing is stored on this repo."""
+        with self._mutate(f"create_issue_on {repo}") as s:
+            s.outside_issues.append({"repo": repo, "title": title, "body": body})
+            return GhIssue(number=len(s.outside_issues), title=title, body=body, url=f"https://github.com/{repo}/issues/{len(s.outside_issues)}")
+
     def add_labels(self, number: int, labels: list[str]) -> None:
         with self._mutate(f"add_labels {number} {' '.join(labels)}") as s:
             issue = self._issue(s, number)

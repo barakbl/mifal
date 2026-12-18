@@ -54,7 +54,7 @@ def mid_flight(rt: Runtime, ticket: int | None, action: str | None = None) -> st
 async def maybe_auto(rt: Runtime, key: str) -> bool:
     """Apply the recommended option of the problem's latest decision if every rule allows it. True when it was applied."""
     row = store.get_problem(rt.engine, key)
-    if row is None or row.state != "waiting_owner":
+    if row is None or row.state != "waiting_owner" or row.kind == "track_record":  # (its offers are a person's click)
         return False
     ctx = _ctx(rt)
     try:

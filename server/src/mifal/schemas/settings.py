@@ -196,6 +196,8 @@ class ManagerDefaults(BaseModel):
     paused: bool = False
     #: one inbox and Telegram message a day with what the manager handled, what waits and the cost
     digest: bool = False
+    #: the harness review may offer "Report to mifal" (a redacted issue on mifal's own repo, sent only on a click)
+    report_misses: bool = True
 
     @field_validator("levels")
     @classmethod
@@ -219,6 +221,7 @@ class ManagerSettings(BaseModel):
     max_auto_per_cause: int | None = Field(None, ge=0, le=10)
     paused: bool | None = None
     digest: bool | None = None
+    report_misses: bool | None = None
 
     @field_validator("levels")
     @classmethod

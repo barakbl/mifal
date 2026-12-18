@@ -281,6 +281,13 @@ class GhCliGitHub:
         data = self._run("POST", self._repo_path("issues"), {"title": title, "body": body, "labels": labels})
         return self._issue(data)
 
+    def create_issue_on(self, repo: str, title: str, body: str) -> GhIssue:
+        """Open an issue on another repository (the manager's "Report to mifal"); no labels."""
+        if repo.count("/") != 1 or any(c.isspace() for c in repo):
+            raise GitHubError(f"Invalid repository {repo!r}: expected owner/name")
+        data = self._run("POST", f"repos/{repo}/issues", {"title": title, "body": body})
+        return self._issue(data)
+
     def add_labels(self, number: int, labels: list[str]) -> None:
         if labels:
             self._run("POST", self._repo_path(f"issues/{number}/labels"), {"labels": labels})

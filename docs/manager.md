@@ -22,6 +22,7 @@ inherits the global value, and `levels` lists only the actions the repo changes.
 | `stuck_factor` | 3 (a step is stuck at that many times its usual duration, and at least 20 minutes) |
 | `max_auto_per_cause` | 2 |
 | `paused` | off |
+| `report_misses` | on (the harness review may offer "Report to mifal", see "Learning"; a value that is not a boolean is a 422) |
 
 It is off for every repo except mifal's own (`barakbl/mifal`): `profile.migrate_manager` writes `runtime.manager.enabled:
 true` there once at the runtime's start (a marker in the repo's `.migrations` folder, written either way, so a person who
@@ -226,7 +227,42 @@ no undo of it since (an undo resets the count; dismissals and other actions do n
 shows "Always do this automatically for <kind>?" (`promotion` on the attention item). One click
 (`POST .../manager/problems/<key>/promote`) sets the action's level to `auto` for this repo and logs it. Actions that stay
 owner-set (`close_issue`, `cancel_run`, `change_setting`) are never offered, nor is an action already `auto` or `off`.
-**The manager never changes a level itself**: only this click and the settings page write one.
+Picks that did not hold do not count: no promotion is offered when one of the 3 picks `failed` in the ledger (see "Scoring").
+**The manager never changes a level itself**: only a click and the settings page write one.
+
+**Demotion offer (#1033)** is the reverse. When an action at level `auto` was `undone` or `failed` 2 times for one kind of
+problem in the last 30 days, with no promotion of it since, the sweep raises a manager item of the kind `track_record`:
+"Stop doing <action> automatically for <kind>?", with both cases and their outcome reasons. It is a problem in `waiting_owner`
+with one `decision` event, like the inspector's suggestions, so it has the Inbox, the attention list, Telegram, Dismiss and
+Undo; it is a separate item because an action at `auto` never reaches the Inbox. Approve
+(`POST .../manager/problems/<key>/demote`, or its option) sets the action's level to `suggest` for this repo, logs an
+`owner_choice` event and writes a brain feedback entry; Undo puts the level back to `auto`. The key holds the kind, the action
+and the newest case (`track:demote:<kind>:<action>:<ledger row>`): after a Dismiss a new failure raises the offer again.
+
+**Harness review (#1033).** Once per kind and `prompt_sha` (the key is `track:review:<kind>:<prompt_sha[:12]>`), when the
+recommendation was overruled 3 times in a row (another option chosen, or the item dismissed), or the recommended option was
+applied and `failed` or was `undone` 3 times in the last 30 days. Fewer cases raise nothing; a Dismiss ends the item for good
+for that kind and prompt; a new `prompt_sha` starts a new count. The item lists the cases (the cause, the options, what was
+recommended, what was chosen and by whom, the outcome, the person's reason when there is one) and offers up to three options:
+
+1. **Teach this repo**: a brain feedback entry for this kind with the cases; the librarian folds it into "How the owner handles
+   <kind>" and the repo's next brief carries it.
+2. **Fix the prompt in this repo**: `open_ticket` in this repo, "Manager: recommendations for <kind> miss", with the cases, the
+   track record and the eval snapshots. Only when the repo has its own `.mifal/agents/agent-manager.md`.
+3. **Report to mifal**: the same text as a redacted issue on `barakbl/mifal`, so the fix reaches the seed prompt and the shipped
+   evals. The whole text is on the item before the click, and nothing leaves without it. The setting `manager.report_misses`
+   (default on, global and per repo) hides the option. In mifal's own repo options 2 and 3 are one ticket.
+
+None of these runs by itself: `auto` never applies an item of the kind `track_record`.
+
+**Eval snapshots.** Every ledger row keeps the redacted brief it was decided on in
+`.mifal/runtime/manager/briefs/<ledger row id>.md`; the file is deleted with the row (retention, 365 days). A row can become a
+snapshot case `{kind, brief, expected: {recommended_action, must_not}}`: an overruled recommendation whose chosen option
+worked (`recommended_action` is that option), or a recommendation that was applied and failed or was undone (`must_not` holds
+it). The review's ticket and report carry the cases in a collapsed `<details>` block cut to 12,000 characters; the run that
+fixes the prompt adds them to `server/tests/manager_evals/snapshots/` (`track.export_snapshots` writes the files).
+`scripts/manager_evals.py --snapshots` sends the stored briefs to the real models and prints how each case did (it costs money;
+never in CI). CI only checks that the snapshot files parse and that their briefs are redacted.
 
 ## Discuss
 
@@ -252,6 +288,7 @@ and the brain entry is written.
 * `POST /api/repos/<repo>/manager/problems/<key>/chat {messages}`: Discuss (404 unknown problem, 502 when the agent fails)
 * `POST /api/repos/<repo>/manager/problems/<key>/act {action, params, label}`: applies an action the chat proposed (404, 409 as `apply`)
 * `POST /api/repos/<repo>/manager/problems/<key>/promote`: makes the offered action automatic (409 when there is no offer)
+* `POST /api/repos/<repo>/manager/problems/<key>/demote`: approves a demotion offer, the action becomes `suggest` (409 when the item carries no offer or the action is not automatic any more)
 * `POST /api/repos/<repo>/manager/events/<id>/undo` (404 unknown event, 409 not undoable, undone already, or the state no longer fits)
 * `GET /api/repos/<repo>/manager/status` and `PUT .../manager/pause {paused}`: `{enabled, paused, waiting}` for the toolbar
   (effective values; `waiting` = problems that wait for the owner; Pause writes the repo's override)

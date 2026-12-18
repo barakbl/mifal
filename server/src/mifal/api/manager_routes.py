@@ -132,6 +132,17 @@ def promote(key: str, request: Request) -> ManagerActionResult:
     return ManagerActionResult(message=message)
 
 
+@router.post("/manager/problems/{key}/demote", response_model=ManagerActionResult)
+async def demote(key: str, request: Request) -> ManagerActionResult:
+    """The owner approves "Stop doing <action> automatically for <kind>?": the action's level becomes `suggest` for this
+    repo (logged, with Undo). 409 when the item carries no such offer."""
+    try:
+        message = await apply.demote(ctx_of(request), key)
+    except apply.ApplyError as exc:
+        raise ApiError(exc.status, exc.message, "manager_demote") from exc
+    return ManagerActionResult(message=message)
+
+
 @router.post("/manager/problems/{key}/chat", response_model=RunChatResponse)
 async def chat(key: str, body: RunChatRequest, request: Request) -> RunChatResponse:
     """Discuss: the run chat with the manager's analysis, options and the problem's events as context. 404 unknown

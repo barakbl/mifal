@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from ...settings import load_manager
 from .. import progress
-from . import detect, facts, ledger, store
+from . import detect, facts, ledger, store, track
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -58,9 +58,10 @@ def sweep_once(rt: Runtime) -> list[detect.Problem] | None:
         store.upsert_problem(rt.engine, p, now)
     store.resolve_gone(rt.engine, seen, now, skipped)
     try:
-        ledger.sweep(rt.engine, now)
+        ledger.sweep(rt.engine, now, rt.project)
     except Exception:  # noqa: BLE001
         log.exception("manager could not settle or prune its ledger")
+    track.raise_offers(rt, now)  # the demotion offers and harness reviews (never raises)
     try:
         store.prune(rt.engine, now)
     except Exception:  # noqa: BLE001 - a failed prune must not fail the sweep; the next pass tries again

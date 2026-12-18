@@ -32,6 +32,43 @@ def cases() -> list[dict[str, Any]]:
     return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(HERE.glob("*.json"))]
 
 
+SNAPSHOTS = HERE / "snapshots"
+
+
+def snapshot_files(folder: Path | None = None) -> list[Path]:
+    """The eval snapshots (`tests/manager_evals/snapshots/*.json`): real cases the manager missed, exported by the harness
+    review (runtime/manager/track.py). Each is `{kind, brief, expected: {recommended_action, must_not}}`."""
+    return sorted((folder or SNAPSHOTS).glob("*.json"))
+
+
+def snapshot_problems(case: Any) -> list[str]:
+    """What is wrong with a snapshot case (empty = fine): its shape, and a brief that is not redacted."""
+    from mifal.runtime.redact import default_redactor
+
+    if not isinstance(case, dict):
+        return ["not an object"]
+    out: list[str] = []
+    if not isinstance(case.get("kind"), str) or not case.get("kind"):
+        out.append("no kind")
+    brief = case.get("brief")
+    if not isinstance(brief, str) or not brief.strip():
+        out.append("no brief")
+    elif default_redactor().text(brief) != brief:
+        out.append("the brief is not redacted")
+    expected = case.get("expected")
+    if not isinstance(expected, dict) or set(expected) != {"recommended_action", "must_not"}:
+        out.append("expected must hold recommended_action and must_not")
+    else:
+        rec, must = expected["recommended_action"], expected["must_not"]
+        if rec is not None and not isinstance(rec, str):
+            out.append("recommended_action is not a string")
+        if not isinstance(must, list) or not all(isinstance(x, str) for x in must):
+            out.append("must_not is not a list of actions")
+        if rec is None and not must:
+            out.append("a case needs a recommended_action or a must_not")
+    return out
+
+
 class FakeGit:
     """The read-only part of the Git port the brief reads."""
 

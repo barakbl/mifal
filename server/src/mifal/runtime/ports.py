@@ -367,6 +367,8 @@ class FakeGitHubState(BaseModel):
     )
     issues: list[GhIssueDetail] = Field(default_factory=list)
     labels: dict[str, str] = Field(default_factory=dict)  # name -> color
+    #: issues opened on another repository (`create_issue_on`): {repo, title, body}
+    outside_issues: list[dict[str, str]] = Field(default_factory=list)
     prs: list[GhPr] = Field(default_factory=list)
     reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
     review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)

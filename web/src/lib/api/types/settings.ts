@@ -33,6 +33,8 @@ export interface ManagerDefaults {
   paused: boolean
   /** one inbox and Telegram message a day with what the manager handled (off by default) */
   digest?: boolean
+  /** the harness review may offer "Report to mifal" (on by default; set in config.yaml) */
+  report_misses?: boolean
 }
 
 /** A repo's overrides of `ManagerDefaults`: null (or an action not listed) inherits. */
@@ -49,6 +51,7 @@ export interface ManagerOverrides {
   max_auto_per_cause?: number | null
   paused?: boolean | null
   digest?: boolean | null
+  report_misses?: boolean | null
 }
 
 export interface GlobalSettings {

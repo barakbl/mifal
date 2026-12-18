@@ -149,6 +149,16 @@ class TextParams(_Params):
     text: str = Field(min_length=1, max_length=8000)
 
 
+class DemoteParams(_Params):
+    action: str = Field(min_length=1, max_length=60)
+    for_kind: str = Field("", max_length=60)
+
+
+class TeachParams(_Params):
+    for_kind: str = Field(min_length=1, max_length=60)
+    text: str = Field(min_length=1, max_length=20000)
+
+
 Run = Callable[["RepoContext", ManagerProblemRow, Any, str], Awaitable[Outcome]]
 Undo = Callable[["RepoContext", dict[str, Any]], Awaitable[str]]
 
@@ -495,6 +505,65 @@ async def _undo_open_ticket(ctx: RepoContext, data: dict[str, Any]) -> str:
     return f"Closed #{n}."
 
 
+# ---- the track record's offers (docs/manager.md, "Learning") --------------------------------------
+
+#: the actions only the track record's items offer: the board manager's agent is never offered them
+TRACK_ONLY = ("demote", "teach_repo", "report_mifal")
+#: where "Report to mifal" goes
+MIFAL_REPO = "barakbl/mifal"
+
+
+def _set_level(ctx: RepoContext, action: str, level: str) -> None:
+    settings = load_repo_settings(ctx.project)
+    manager = settings.manager.model_copy(update={"levels": {**settings.manager.levels, action: level}})
+    save_repo_settings(ctx.project, settings.model_copy(update={"manager": manager}))
+
+
+async def _demote(ctx: RepoContext, row: ManagerProblemRow, p: DemoteParams, label: str) -> Outcome:
+    from ...settings import load_manager
+    from . import levels
+
+    if p.action not in ACTIONS:
+        raise ApplyError(409, f"Unknown action {p.action!r}")
+    if levels.level_of(load_manager(ctx.project), p.action) != "auto":
+        raise ApplyError(409, f"{p.action} is not automatic any more")
+    await asyncio.to_thread(_set_level, ctx, p.action, "suggest")
+    what = f" for {p.for_kind} problems" if p.for_kind else ""
+    return Outcome(
+        f"{p.action} is a suggestion from now on{what}: the level is suggest in this repo, for every kind of problem.",
+        {"kind": "level", "action": p.action, "previous": "auto"},
+    )
+
+
+async def _undo_demote(ctx: RepoContext, data: dict[str, Any]) -> str:
+    action = str(data["action"])
+    await asyncio.to_thread(_set_level, ctx, action, str(data.get("previous") or "auto"))
+    return f"{action} is automatic again."
+
+
+async def _teach_repo(ctx: RepoContext, row: ManagerProblemRow, p: TeachParams, label: str) -> Outcome:
+    from . import learn
+
+    if not await asyncio.to_thread(learn.write_lesson, ctx, p.for_kind, p.text):
+        raise ApplyError(409, "The brain could not be written (no vault or no repo name)")
+    return Outcome(f"Written to the brain: the librarian folds it into \"How the owner handles {p.for_kind}\".")
+
+
+async def _report_mifal(ctx: RepoContext, row: ManagerProblemRow, p: TicketParams, label: str) -> Outcome:
+    from ..redact import default_redactor
+
+    from ...settings import load_manager
+
+    if not load_manager(ctx.project).report_misses:
+        raise ApplyError(409, "Reporting to mifal is turned off (manager.report_misses)")
+    create = getattr(_github(ctx), "create_issue_on", None)
+    if create is None:
+        raise ApplyError(409, "This GitHub connection cannot open an issue on another repository")
+    redactor = default_redactor()  # the text was redacted when it was built; the click sends it as shown, redacted again
+    issue = await asyncio.to_thread(create, MIFAL_REPO, redactor.text(p.title), redactor.text(p.body))
+    return Outcome(f"Reported to {MIFAL_REPO}: {issue.url or '#' + str(issue.number)}")
+
+
 def _setting_now(ctx: RepoContext, key: str) -> Any:
     if key == "max_concurrent_checks":
         return load_global_settings(ctx.project.home).max_concurrent_checks
@@ -774,6 +843,13 @@ _CATALOG = [
        "Never offered to the board manager.", _replan, _undo_replan),
     _a("run_as_one", RunAsOneParams, "the umbrella inspector's own action: run the umbrella on one integration branch "
        "(sub-PRs merge into it, one PR to main). Never offered to the board manager.", _run_as_one, _undo_run_as_one),
+    _a("demote", DemoteParams, "the track record's own action: set an automatic action back to suggest. Never offered to the "
+       "board manager.", _demote, _undo_demote),
+    _a("teach_repo", TeachParams, "the harness review's own action: write the cases where the recommendations missed to the "
+       "brain. Never offered to the board manager.", _teach_repo,
+       no_undo="the librarian folds the brain entry into its note"),
+    _a("report_mifal", TicketParams, "the harness review's own action: open a redacted issue on mifal's public repo. Never "
+       "offered to the board manager.", _report_mifal, no_undo="close the issue on GitHub"),
 ]
 
 #: name -> action; it holds exactly `ACTION_NAMES`

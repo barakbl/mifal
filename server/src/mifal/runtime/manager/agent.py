@@ -29,7 +29,7 @@ from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
 from ..runindex import append_event
-from . import actions, auto, detect, facts, learn, ledger, levels, store
+from . import actions, auto, detect, facts, learn, ledger, levels, store, track
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -379,7 +379,7 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
     if record:
         lines += ["", *record]
     settings = load_manager(rt.project)
-    offered = [n for n in actions.ACTIONS if n not in actions.INSPECTOR_ONLY and levels.level_of(settings, n) != "off"]
+    offered = [n for n in actions.ACTIONS if n not in actions.INSPECTOR_ONLY and n not in actions.TRACK_ONLY and levels.level_of(settings, n) != "off"]
     heading = ["", "## Actions you may offer", ""]
     if row.ticket is not None:
         state = _state_of(rt, row.ticket)
@@ -722,6 +722,7 @@ async def decide(rt: Runtime, key: str) -> str:
         ledger.record_decision, rt.engine, row, final.event_id, now,
         first.event_id if first is not None else None, escalated,
     )
+    track.write_brief(rt.engine, rt.project, final.event_id, brief)  # the eval snapshots read it
     store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
     if row.kind == "question":
         _note_draft(rt, row, final.event_id, now)
@@ -757,7 +758,7 @@ async def decide_pending(rt: Runtime) -> int:
     now = rt.manager_clock()
     decided = 0
     for row in store.list_problems(rt.engine):
-        if row.kind == "inspector" or row.state not in ("open", "handling") or _recent_failure(rt, row.key, now):
+        if row.kind in ("inspector", "track_record") or row.state not in ("open", "handling") or _recent_failure(rt, row.key, now):
             continue  # (an inspector suggestion is the umbrella inspector's: the board manager never decides on it)
         if row.state == "handling" and not _settled(rt, row.key, now):
             continue

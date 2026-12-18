@@ -6,9 +6,11 @@ runs it: CI runs the same fixtures with a fake agent (server/tests/test_manager_
 
     scripts/manager_evals.py            # all four cases
     scripts/manager_evals.py 455 468    # only these tickets
+    scripts/manager_evals.py --snapshots   # the stored briefs of real misses (server/tests/manager_evals/snapshots/)
 
 Each case prints the expected cause and action, then the model's decision; it exits non-zero when a model recommends an
-action the fixture forbids ("must_not")."""
+action the fixture forbids ("must_not". With --snapshots it sends the stored brief of each snapshot case to the real models and prints how each case
+did: the recommendation against `recommended_action` and `must_not`."""
 
 from __future__ import annotations
 
@@ -23,7 +25,10 @@ SERVER = Path(__file__).resolve().parent.parent / "server"
 def main(argv: list[str]) -> int:
     env = {k: v for k, v in os.environ.items() if k != "MIFAL_BIND_HOST"}
     env["MIFAL_EVAL_REAL"] = "1"
-    cmd = ["uv", "run", "pytest", "-s", "-q", "-p", "no:randomly", "tests/test_manager_evals.py::test_real_models_decide"]
+    snapshots = "--snapshots" in argv
+    argv = [a for a in argv if a != "--snapshots"]
+    test = "test_real_snapshots_decide" if snapshots else "test_real_models_decide"
+    cmd = ["uv", "run", "pytest", "-s", "-q", "-p", "no:randomly", f"tests/test_manager_evals.py::{test}"]
     if argv:
         cmd = [*cmd[:-1], "-k", " or ".join(argv), cmd[-1]]
     return subprocess.run(cmd, cwd=SERVER, env=env, check=False).returncode
