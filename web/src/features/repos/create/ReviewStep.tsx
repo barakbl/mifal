@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
 import type { ReviewFile } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { StepFrame } from '../browser/PanelFrame'
 import type { RepoDraft } from './NewRepoForm'
 import { fmtSize } from './lib'
 
@@ -114,12 +115,28 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
   )
 
   return (
-    <div data-testid="review-step" className="grid grid-cols-1 gap-4">
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold">Review before the push</h3>
-        <p className="truncate text-xs text-muted-foreground">{full} · {draft.visibility}</p>
-      </div>
-
+    <StepFrame
+      testId="review-step"
+      eyebrow={`${full} · ${draft.visibility}`}
+      title="Review before the push"
+      onBack={onBack}
+      footer={
+        <>
+          <Button type="button" variant="outline" data-testid="review-back" className="max-md:h-11" onClick={onBack}><ChevronLeftIcon aria-hidden />Back</Button>
+          <Button
+            type="button"
+            data-testid="push-btn"
+            variant={pub ? 'destructive' : 'default'}
+            disabled={!review.data || !confirmed || starting || big.length > 0}
+            onClick={onPush}
+            className="max-md:h-11"
+          >
+            {starting && <LoaderCircleIcon className="animate-spin" aria-hidden />}
+            Commit and push{pub ? ' publicly' : ''}
+          </Button>
+        </>
+      }
+    >
       {review.isPending && (
         <div role="status" data-testid="review-loading" className="grid grid-cols-1 gap-2">
           <span className="sr-only">Reading the folder’s files…</span>
@@ -132,8 +149,8 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
         <>
           {notes}
           <div className="overflow-hidden rounded-lg border" data-testid="file-list">
-            <div className="flex justify-between border-b bg-muted/40 px-3 py-2 text-xs font-medium">
-              <span>{count} {count === 1 ? 'file' : 'files'} to commit{review.data?.truncated ? ` (showing ${files.length})` : ''}</span><span>{review.data?.truncated ? '' : fmtSize(size)}</span>
+            <div className="border-b bg-muted/40 px-3 py-2 text-xs font-medium">
+              {count} {count === 1 ? 'file' : 'files'} to commit{review.data?.truncated ? ` (showing ${files.length})` : ` · ${fmtSize(size)}`}
             </div>
             <ul className="max-h-72 divide-y overflow-y-auto">{files.map(row)}</ul>
           </div>
@@ -149,23 +166,8 @@ export function ReviewStep({ path, draft, onBack, onPush, starting, error }: Rev
       )}
 
       {error && <p role="alert" data-testid="review-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail-text">{error}</p>}
-
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" data-testid="review-back" className="max-md:h-11" onClick={onBack}><ChevronLeftIcon aria-hidden />Back</Button>
-        <Button
-          type="button"
-          data-testid="push-btn"
-          variant={pub ? 'destructive' : 'default'}
-          disabled={!review.data || !confirmed || starting || big.length > 0}
-          onClick={onPush}
-          className="max-md:h-11"
-        >
-          {starting && <LoaderCircleIcon className="animate-spin" aria-hidden />}
-          Commit and push{pub ? ' publicly' : ''}
-        </Button>
-      </div>
-      {big.length > 0 ? <p className="-mt-2 text-xs text-muted-foreground">Add the file over 100 MB to .gitignore first: GitHub would refuse the push.</p>
-        : review.data && !confirmed && <p className="-mt-2 text-xs text-muted-foreground">Tick the box above to continue.</p>}
-    </div>
+      {big.length > 0 ? <p className="text-xs text-muted-foreground">Add the file over 100 MB to .gitignore first: GitHub would refuse the push.</p>
+        : review.data && !confirmed && <p className="text-xs text-muted-foreground">Tick the box above to continue.</p>}
+    </StepFrame>
   )
 }

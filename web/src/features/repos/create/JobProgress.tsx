@@ -8,7 +8,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api, qk } from '@/lib/api/client'
 import type { AddJob, AddJobStep } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
+import { tildify } from '../lib'
 import { cn } from '@/lib/utils'
+import { StepFrame } from '../browser/PanelFrame'
 import { folderName, jobName, scrubHome, STEP_DETAIL, STEP_LABEL } from './lib'
 import { useRepoJob } from './useRepoJob'
 
@@ -63,14 +65,20 @@ export function JobProgress({ path, resumed, onNavigate, onDone, onKickoff, poll
 
   if (q.isPending) {
     return (
-      <div role="status" data-testid="job-loading" className="grid grid-cols-1 gap-3">
-        <span className="sr-only">Reading the job…</span>
-        <Skeleton className="h-5 w-1/2" />{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
-      </div>
+      <StepFrame testId="job-loading-frame" eyebrow={tildify(path)} title="Your repo" mono>
+        <div role="status" data-testid="job-loading" className="grid grid-cols-1 gap-3">
+          <span className="sr-only">Reading the job…</span>
+          <Skeleton className="h-5 w-1/2" />{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
+        </div>
+      </StepFrame>
     )
   }
   if (q.isError || !job) {
-    return <p role="alert" data-testid="job-missing" className="text-sm text-muted-foreground">{q.isError ? 'Couldn’t read the job. Close this and open the folder again.' : 'There is no job for this folder.'}</p>
+    return (
+      <StepFrame testId="job-missing-frame" eyebrow={tildify(path)} title="Your repo" mono>
+        <p role="alert" data-testid="job-missing" className="text-sm text-muted-foreground">{q.isError ? 'Couldn’t read the job. Close this and open the folder again.' : 'There is no job for this folder.'}</p>
+      </StepFrame>
+    )
   }
 
   // a failed job names its step; an interrupted one (a restart mid-step) has none failed, so it resumes at the first not done
@@ -81,13 +89,40 @@ export function JobProgress({ path, resumed, onNavigate, onDone, onKickoff, poll
     try { await navigator.clipboard.writeText(text); toast.success('Copied') } catch { toast.error('Couldn’t copy. Select the text and copy it by hand.') }
   }
 
-  return (
-    <div data-testid="job-progress" data-state={job.status} className="grid grid-cols-1 gap-4">
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold">{title(job)}</h3>
-        <p className="truncate font-mono text-xs text-muted-foreground">{job.display}</p>
-      </div>
+  const footer = failed || interrupted
+    ? (
+      <>
+        {failed && <Button type="button" variant="outline" onClick={() => void copyError(scrubHome(failed.error ?? job.error ?? ''))} className="max-md:h-11"><CopyIcon aria-hidden />Copy error</Button>}
+        <Button type="button" data-testid="retry-btn" disabled={retry.isPending} onClick={() => retry.mutate(job.id)} className="max-md:h-11">
+          {retry.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <RefreshCwIcon aria-hidden />}
+          Retry from here
+        </Button>
+      </>
+    )
+    : job.status === 'done' && job.repo_id
+      ? (
+        <>
+          {job.kind === 'create' && onKickoff && (
+            <Button type="button" data-testid="kickoff-btn" onClick={() => onKickoff(job.repo_id!, jobName(job))} className="max-md:h-11">
+              What are you building?<ChevronRightIcon aria-hidden />
+            </Button>
+          )}
+          <Button variant={job.kind === 'create' && onKickoff ? 'outline' : 'default'} render={<Link to={repoPath(job.repo_id)} onClick={onNavigate} data-testid="open-repo" />} nativeButton={false} className="max-md:h-11">
+            Open {jobName(job)}<ChevronRightIcon aria-hidden />
+          </Button>
+        </>
+      )
+      : undefined
 
+  return (
+    <StepFrame
+      testId="job-progress"
+      dataState={job.status}
+      eyebrow={job.display}
+      title={title(job)}
+      mono
+      footer={footer}
+    >
       {failed && (
         <div role="alert" data-testid="job-failed" className="flex items-start gap-2 rounded-lg border border-status-warn/40 bg-status-warn/10 p-3 text-sm">
           <AlertTriangleIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-status-warn-text" />
@@ -126,34 +161,14 @@ export function JobProgress({ path, resumed, onNavigate, onDone, onKickoff, poll
           </li>
         ))}
       </ol>
-      {(failed || interrupted) && (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" data-testid="retry-btn" disabled={retry.isPending} onClick={() => retry.mutate(job.id)} className="max-md:h-11">
-            {retry.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : <RefreshCwIcon aria-hidden />}
-            Retry from here
-          </Button>
-          {failed && <Button type="button" variant="outline" size="sm" onClick={() => void copyError(scrubHome(failed.error ?? job.error ?? ''))} className="max-md:h-11"><CopyIcon aria-hidden />Copy error</Button>}
-        </div>
-      )}
-
       {job.status === 'done' && job.repo_id ? (
         <div data-testid="done-card" className="grid grid-cols-1 gap-2 rounded-lg border bg-card p-3">
           <h3 className="flex items-center gap-2 text-sm font-semibold"><CheckIcon aria-hidden className="size-4 text-status-ok-text" />Added to mifal as ‘{job.repo_id}’</h3>
           <p className="font-mono text-xs [overflow-wrap:anywhere]">{job.display}</p>
-          <div className="flex flex-wrap gap-2">
-            {job.kind === 'create' && onKickoff && (
-              <Button type="button" data-testid="kickoff-btn" onClick={() => onKickoff(job.repo_id!, jobName(job))} className="max-md:h-11">
-                What are you building?<ChevronRightIcon aria-hidden />
-              </Button>
-            )}
-            <Button variant={job.kind === 'create' && onKickoff ? 'outline' : 'default'} render={<Link to={repoPath(job.repo_id)} onClick={onNavigate} data-testid="open-repo" />} nativeButton={false} className="max-md:h-11">
-              Open {jobName(job)}<ChevronRightIcon aria-hidden />
-            </Button>
-          </div>
         </div>
       ) : (
         <p className="text-xs text-muted-foreground">You can close this. The job is kept per folder: open {folderName(job.display)} again to see it or carry on.</p>
       )}
-    </div>
+    </StepFrame>
   )
 }

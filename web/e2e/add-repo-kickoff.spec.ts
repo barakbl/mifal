@@ -10,7 +10,7 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import { addRepoSurface, browseTo } from './add-repo-helpers'
 
 const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
-const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 860 }] as const
+const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 800 }] as const
 const THEMES = ['light', 'dark'] as const
 const ROOT_NAME = 'mifal-e2e-add-repo-kickoff'
 const ROOT = path.join(os.homedir(), ROOT_NAME)
@@ -94,6 +94,11 @@ test.describe('add repo: kickoff after a new empty project', () => {
       await page.getByTestId('kickoff-btn').click()
       await expect(page.getByRole('heading', { name: 'What are you building?' })).toBeVisible()
       await expect(page.getByTestId('kickoff-plan')).toBeDisabled()
+      // desktop: the prompt is the workspace's right panel, the columns stay on the left
+      if ((page.viewportSize()?.width ?? 0) >= 768) {
+        await expect(page.getByTestId('folder-columns')).toBeVisible()
+        await expect(page.getByTestId('step-panel')).toBeVisible()
+      }
     })
   })
 

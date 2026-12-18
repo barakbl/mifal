@@ -9,6 +9,7 @@ import type { RepoVisibility } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { shellPath } from '../browser/copy'
 import { CliCommand } from '../browser/FolderVerdict'
+import { StepFrame } from '../browser/PanelFrame'
 import { useDebounced } from '../PathField'
 import { folderName, GITIGNORE_TEMPLATES, LICENSES, ownerOptions, validRepoName, type OwnerOption, type RepoJobKind } from './lib'
 
@@ -186,12 +187,23 @@ export function NewRepoForm({ kind, display, initial, onBack, onNext, starting, 
   const summary = [starter.readme && 'README', starter.gitignore !== 'None' && `.gitignore ${starter.gitignore}`, starter.license !== 'None' && starter.license].filter(Boolean).join(' · ') || 'none'
 
   return (
-    <form onSubmit={submit} noValidate className="grid grid-cols-1 gap-4" data-testid="new-repo-form">
-      <div className="min-w-0">
-        <h3 className="text-sm font-semibold">{TITLES[kind]}</h3>
-        <p className="truncate font-mono text-xs text-muted-foreground">{display}</p>
-      </div>
-
+    <StepFrame
+      testId="new-repo-form"
+      onSubmit={submit}
+      eyebrow={display}
+      title={TITLES[kind] ?? ''}
+      mono
+      onBack={onBack}
+      footer={
+        <>
+          <Button type="button" variant="outline" data-testid="form-cancel" className="max-md:h-11" onClick={onBack}>Cancel</Button>
+          <Button type="submit" data-testid="form-next" disabled={blocked || !ownerValue || starting} className="max-md:h-11">
+            {starting && <LoaderCircleIcon className="animate-spin" aria-hidden />}
+            {NEXT[kind]}<ChevronRightIcon aria-hidden />
+          </Button>
+        </>
+      }
+    >
       <div className={field}>
         <span className={label}>Owner</span>
         {owners.isPending ? <Skeleton className="h-10 w-full" />
@@ -284,14 +296,6 @@ export function NewRepoForm({ kind, display, initial, onBack, onNext, starting, 
       <CliCommand command={`mifal repo add --create ${shellPath(display)} --owner ${ownerValue} --${vis}`} />
 
       {error && <p role="alert" data-testid="form-error" className="rounded-lg border border-status-fail/30 bg-status-fail/8 p-3 text-sm text-status-fail-text">{error}</p>}
-
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" data-testid="form-cancel" className="max-md:h-11" onClick={onBack}>Cancel</Button>
-        <Button type="submit" data-testid="form-next" disabled={blocked || !ownerValue || starting} className="max-md:h-11">
-          {starting && <LoaderCircleIcon className="animate-spin" aria-hidden />}
-          {NEXT[kind]}<ChevronRightIcon aria-hidden />
-        </Button>
-      </div>
-    </form>
+    </StepFrame>
   )
 }
