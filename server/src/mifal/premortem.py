@@ -16,6 +16,7 @@ from sqlmodel import Session, col, select
 from .config import Project
 from .db import PremortemRiskRow, RunRow
 from .runtime.runindex import RunIndex
+from .runtime.states import SUCCEEDED_OR_FAILED
 from .schemas import PREMORTEM_SIGNS, PremortemRisk, PremortemSave, RunRecord, StepRecord
 
 log = logging.getLogger("mifal.premortem")
@@ -24,7 +25,6 @@ PREMORTEM_ID = "premortem"
 #: how many finished runs the rates are counted over, and the fewest that make a rate worth showing
 RATE_RUNS = 90
 MIN_RUNS_FOR_RATES = 10
-FINISHED = ("succeeded", "failed")
 SECTION_HEADING = "Risks (premortem)"
 
 #: what each sign means, for the prompt
@@ -93,7 +93,7 @@ def run_signs(record: RunRecord) -> set[str]:
 def sign_rates(project: Project, engine: Engine) -> SignRates | None:
     """How often each sign happened in the repo's last 90 finished runs; `None` when fewer than 10 runs finished."""
     q = (
-        select(RunRow).where(col(RunRow.status).in_(FINISHED), col(RunRow.kind).in_(("issue", "feedback")))
+        select(RunRow).where(col(RunRow.status).in_(SUCCEEDED_OR_FAILED), col(RunRow.kind).in_(("issue", "feedback")))
         .order_by(col(RunRow.created_at).desc(), col(RunRow.seq).desc()).limit(RATE_RUNS)
     )
     with Session(engine) as s:
