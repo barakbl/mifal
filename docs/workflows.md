@@ -504,6 +504,14 @@ bullets under `## Acceptance criteria`.
   the plan lists no test for it). When they did not run it is `cant_verify` (should-fix, naming the missing evidence).
   A requirement the plan declares a stub (a plan line `Stub: R7 (why)`) is never `missing` or `partial`, whatever the
   agent wrote (`runtime/spec_review.py`); Spec coverage shows it as "stub → #950".
+- **Layout check (#1061).** For a design ticket the Planner's brief lists the light desktop and light 360 shots of the
+  screens the ticket owns (its `## Screens and states` lines) and the Planner writes a `## Layout` section: per screen
+  and viewport, in words. A layout or surface that differs from the shots is a `product` decision with `high` risk
+  (the person is asked at autonomy 2 and 1; at 3 the merge waits, see `docs/autonomy.md`). The Spec review checks the
+  section against the same shots in every round, also when no built shots exist (`### Plan layout` in its brief). A
+  difference that no approved high-risk decision covers is a `blocking` finding that starts with `[Layout]`. A missing
+  section is a `blocking` finding the runtime adds (`(plan a layout)`, `runtime/layout_spec.py`), and the join goes back
+  to the Planner. A design ticket written earlier gets the same check; its Planner is told to write the section.
 - **Where the screenshot tests run (#953, #1059).** Run tests of a design ticket (body starts with `<!-- mifal:design <ref> -->`)
   also runs, after the repo's tests pass, only the Playwright specs the plan names (plus changed `e2e/*.spec.*` files
   that mention `MIFAL_SPEC_SHOTS_DIR`): `npx playwright test <those files>` in the folder of the nearest

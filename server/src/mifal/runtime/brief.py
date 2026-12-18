@@ -127,6 +127,8 @@ class BriefContext:
     inspector_notes: list[str] = field(default_factory=list)
     #: issue #621: the plan's decisions (`Decision`s): fixed for the Coder, checked by reviewers, kept by a re-plan
     decisions: list[Any] = field(default_factory=list)
+    #: #1061: the latest plan's Markdown, for the Spec review's layout check
+    plan_md: str = ""
     #: issue #624: the repo's current API and conventions (rendered inventory) for the planner; the plan's contract fragments
     #: (`ContractFragment`s) for the Coder and the reviewers
     api_inventory: str = ""
@@ -683,10 +685,11 @@ def _design_shots(ctx: BriefContext) -> str:
         note = "Its folder is not in this worktree (the docs may not be merged yet): there are no design screenshots to compare with. "
     built = spec_review.built_shots(ctx.run_dir)
     pairs = spec_review.pair_shots(design, built, _DESIGN_SHOTS_MAX)
+    layout = _plan_layout_block(ctx)
     if not pairs:
         return head + (note or "Its folder has no screenshots to compare with. ") + (
             "The tests saved no screenshots of the built app (`<run>/spec-shots/`). " + _shots_status_line(ctx.run_dir)
-        )
+        ) + ("\n\n" + layout if layout else "")
     lines = []
     for p in pairs:
         label = f"{p['screen']}" + (f" · {p['state']}" if p["state"] else "") + f" · {p['viewport']} · {p['theme']}"
@@ -698,7 +701,52 @@ def _design_shots(ctx: BriefContext) -> str:
         f"reference, not the implementation. The brief is `{root / 'brief.md'}`; lines that start with `Decided:` are "
         "settled (rejected: do not raise them). Items under `Carry into implementation` were not rejected: they are "
         "open work the result should address, and you may raise one that is still missing.", "", *lines,
-    ]), 8 * 1024)
+    ]), 8 * 1024) + ("\n\n" + layout if layout else "")
+
+
+def _plan_layout_block(ctx: BriefContext) -> str:
+    """#1061: the Spec review's `### Plan layout`: the plan's `## Layout` text next to the paths of the ticket's light
+    desktop and light 360 shots, in every round and whether or not built shots exist. "" when the ticket owns no shots."""
+    from . import layout_spec
+
+    issue = ctx.issue
+    screens = layout_spec.owned_screens(issue.body if issue is not None else "", ctx.worktree)
+    if not screens:
+        return ""
+    text = layout_spec.layout_section(ctx.plan_md)
+    return _cap("\n".join([
+        "### Plan layout", "",
+        "The plan's `## Layout` is checked against the design's shots in every round, with or without built screenshots. "
+        "Open the shots below with the Read tool and compare the plan's layout (surface, columns, panels, what is where) "
+        "with them. A difference that no `product` decision of risk `high` under `## Decisions` approves, or a plan with "
+        "no Layout section, is a `blocking` finding tied to no requirement ID that starts with `[Layout]`.", "",
+        *layout_spec.shot_lines(screens), "",
+        "The plan's Layout:" if text else "The plan has no `## Layout` section.",
+        *([text] if text else []),
+    ]), 6 * 1024)
+
+
+def _layout_rule_section(ctx: BriefContext) -> str:
+    """#1061: the Planner's rule for a design ticket: open the light desktop and light 360 shots of the screens the
+    ticket owns and write a `## Layout` section. "" for any other ticket or role."""
+    from . import layout_spec
+
+    issue = ctx.issue
+    if issue is None or ctx.role != "planner" or not layout_spec.is_design_ticket(issue.body):
+        return ""
+    screens = layout_spec.owned_screens(issue.body, ctx.worktree)
+    if not screens:
+        return ""
+    return _cap("\n".join([
+        "## Layout rule", "",
+        "This ticket was made from a design. Before you plan, open these shots with the Read tool (light, desktop and 360):", "",
+        *layout_spec.shot_lines(screens), "",
+        "Write a `## Layout` section in the plan: per screen and viewport, in words, the surface (page, modal, drawer), the "
+        "columns, the panels and what is where. A layout or surface that differs from the shots (a modal instead of a "
+        "full-window surface, say) is a decision with `kind: product` and `risk: high`: list it in `decisions`, so the "
+        "person is asked at autonomy 2 and 1 and the merge waits for approval at 3. The Spec review checks the section "
+        "against the same shots and blocks a missing or mismatching one.",
+    ]), 6 * 1024)
 
 
 def _phone_section(ctx: BriefContext) -> str:
@@ -1506,6 +1554,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("web", "Web access", "config.yaml web_access", ctx.web_section.strip()),
             ("flows_rule", "Flows rule", "runtime", _flows_rule_section(ctx)),
             ("spec_rule", "Spec rule", "runtime", _spec_rule_section(ctx)),
+            ("layout_rule", "Layout rule", "runtime", _layout_rule_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),
         ]
         shared_t = []

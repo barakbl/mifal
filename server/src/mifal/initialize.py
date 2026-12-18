@@ -57,13 +57,14 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "11bf01b6f326bc46f75aa30a2bec5209150f0ebfa43c4aaab02bff46fc65eb5b", "59033e63fda5b152d624776c448042991fbbec5b1da7c0a5a0c8bef4c64a292a",
         "6c590977a492597a3080d8207ea31540658f4a78a9e05b8fe98781cbe872c994", "cf371706de7cea1085eb910c164039ca4a97247539e474dc74552c512a9f95c1",
         "316f61e4e0e594032e1c51267646c3d4809ca040dcaa1f4bc46f4c4d7cf31c7b",  # #624: and writes an API contract
-        "756b3db2f9fd7a0fff81534a3b333ae75e1a6f84809c00af16d62490c67bbd3f",  # #827: the Coder tip
+        "756b3db2f9fd7a0fff81534a3b333ae75e1a6f84809c00af16d62490c67bbd3f",  # #827: the Coder tip (#1061: the Layout section follows)
     }),
     "agent-coder.md": frozenset({"f8ae92b50d58b3bd841331a3b065b23a591543307545bb5eed0f95ebfefb883d"}),  # #624: commits the fragment
     "agent-reviewer.md": frozenset({"d3b8ab0e1771cadbc6ddde71adfb61f7f051d31a09a56cf459d05c4822a0535b"}),  # #624: checks the fragment
     "agent-spec.md": frozenset({
         "ceffe9fdfc1fb6c10389d474953e2361f1315ac372a77504ffdff354d239ec72",  # #624: checks the fragment
         "b27da758136a449b59090fb7e8c7dfb288a56e47e2c6e43df9172009205de446",  # #953: shots not taken are cant_verify, stubs never block
+        "e4998bcc9f764ce61063de6ab2c72396ee2c869dc71491b3e0df99a3e8e47241",  # #1061: the Spec review checks the plan's layout
     }),
     "agent-ux.md": frozenset({
         "9c67d6a90f8fb378afa19b8787b1820959d40220b485279c8c16a71f13759efa", "5b4988c3aca51510319bea3c8a4bca30dcd26260e0eb61ff5ba6f93fa657e170",
@@ -80,9 +81,9 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
 
 _SEED_UPDATE_NOTES = {
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
-    "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort",
+    "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
     "agent-coder.md": "the Coder commits the API contract", "agent-reviewer.md": "the reviewer checks the API contract",
-    "agent-spec.md": "the Spec review checks the API contract",
+    "agent-spec.md": "the Spec review checks the API contract and the plan's layout",
 }
 
 

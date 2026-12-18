@@ -153,7 +153,7 @@ def test_an_unedited_old_planner_prompt_is_refreshed_and_an_edited_one_is_not(pr
     old = "an older planner seed\n"
     monkeypatch.setitem(OLD_AGENT_SEED_HASHES, "agent-planner.md", frozenset({hashlib.sha256(old.encode()).hexdigest()}))
     path.write_text(old)
-    assert refresh_seed_agents(project) == ["Updated agents/agent-planner.md (the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort)"]
+    assert refresh_seed_agents(project) == ["Updated agents/agent-planner.md (the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout)"]
     assert "## Decisions" in path.read_text()
     assert refresh_seed_agents(project) == []
     path.write_text("my own planner\n")
@@ -165,3 +165,27 @@ def test_the_shipped_planner_seed_is_not_in_its_own_old_hash_list() -> None:
 
     new = dict(_seed_files("agents"))["agent-planner.md"]
     assert hashlib.sha256(new.encode()).hexdigest() not in OLD_AGENT_SEED_HASHES["agent-planner.md"]
+
+
+def test_a_plan_that_changes_the_layout_records_a_high_risk_product_decision_and_a_layout_section(tmp_path):
+    from test_spec_review import design_1014_body
+
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=design_1014_body() + "\n[fake:layout-modal]\n", labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        pstep = next(s for s in rec.steps if s.role == "planner")
+        saved = json.loads((h.paths.step_dir(str(n), 1, pstep.id) / "decisions.json").read_text())
+        assert any(d["kind"] == "product" and d["risk"] == "high" and not d["reversible"] for d in saved)
+        plan = (h.paths.step_dir(str(n), 1, pstep.id) / "output.md").read_text()
+        assert "## Layout" in plan and "modal" in plan
+        # autonomy 3 (the default): the high-risk decision holds the merge until the person approves (docs/autonomy.md)
+        assert rec.status == "succeeded", rec.error
+        pr_body = h.gh.state.prs[0].body
+        line = next(ln for ln in pr_body.split("## Decisions")[1].splitlines() if "high risk" in ln)
+        assert "needs your approval before merge" in line
+        await h.rt.stop()
+
+    run(main())

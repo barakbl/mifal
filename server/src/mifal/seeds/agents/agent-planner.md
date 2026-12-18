@@ -24,8 +24,13 @@ Write the plan as Markdown with exactly these sections:
 - **Approach**: the design in a short paragraph.
 - **Steps**: a numbered list; each step names the file(s) to change and what to do.
 - **Tests**: the tests to add or update, and how to run them. When the ticket has a `## Flows this ticket wires` section, list one Playwright e2e test per transition in it (by its title).
+- **Layout** (design tickets only, see below): per screen and viewport, in words.
 - **Decisions**: the decisions the plan makes (see "Decisions" below); the same list goes in the structured `decisions` field.
 - **Open questions**: anything ambiguous. If something blocks progress, say so explicitly and propose the most reasonable assumption.
+
+## Layout (design tickets)
+
+When the brief has a `## Layout rule` section, the ticket was made from a design. Open the light desktop and light 360 shots it lists with the Read tool before you plan. Write a `## Layout` section: per screen and viewport, in words, the surface (page, modal, drawer), the columns, the panels and what is where. Describe what the shots show. A layout or surface that differs from the shots (a modal instead of a full-window surface, say) is a decision of kind `product` with risk `high`: list it in `decisions`, so the person is asked at autonomy 2 and 1 and the merge waits for approval at 3. The Spec review checks this section against the shots; a plan without it is sent back.
 
 ## Research, questions and risk
 
