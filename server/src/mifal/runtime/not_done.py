@@ -53,11 +53,31 @@ def _sentences(text: str) -> Iterable[str]:
         yield from re.split(r"(?<=[.!?;])\s+", line)
 
 
-def not_applicable_criteria(*texts: str) -> str | None:
-    """The first sentence that says an acceptance criterion does not apply or is not met, trimmed."""
+_CRITERION_NUMBER = re.compile(r"\b(?:criteri\w*|acceptance)\s+(?:no\.?\s*|number\s+|#\s*)?\d+", re.I)
+_CRITERION_THE = re.compile(r"\b(?:the|this)\s+criterion\b", re.I)
+_CRIT_ID = re.compile(r"\[([A-Za-z]{0,3}\d+)\]")
+
+
+def _names_specific_criterion(sentence: str, issue_body: str) -> bool:
+    """Does the sentence point at one criterion of this ticket: by number, by an item id the ticket has, by the exact
+    checklist line, or as "the/this criterion"? "a criterion", "any criterion" and "the criteria" do not."""
+    if _CRITERION_NUMBER.search(sentence) or _CRITERION_THE.search(sentence):
+        return True
+    ids = set(_CRIT_ID.findall(issue_body or ""))
+    if any(i in ids for i in _CRIT_ID.findall(sentence)):
+        return True
+    return any(line in sentence for line in ticket_items(issue_body)[1])
+
+
+def not_applicable_criteria(*texts: str, issue_body: str = "") -> str | None:
+    """The first sentence that says a specific criterion of the ticket does not apply or is not met, trimmed."""
     for text in texts:
         for s in _sentences(text):
-            if re.search(r"criteri|acceptance", s, re.I) and _NOT_APPLICABLE.search(s):
+            if (
+                re.search(r"criteri|acceptance", s, re.I)
+                and _NOT_APPLICABLE.search(s)
+                and _names_specific_criterion(s, issue_body)
+            ):
                 return s.strip(" -*>|#`")[:240]
     return None
 
@@ -111,7 +131,7 @@ def detect(
                 reasons.append(f"The Coder's handoff lists a deviation that affects criterion {crit[:120]}: {d.strip()[:240]}")
             elif d.strip() and names_ticket_item(d, issue_body):
                 reasons.append(f"The Coder's handoff lists a deviation that names an item of the ticket: {d.strip()[:240]}")
-    said = not_applicable_criteria(coder_output, strip_plan(pr_body))  # 2
+    said = not_applicable_criteria(coder_output, strip_plan(pr_body), issue_body=issue_body)  # 2
     if said:
         reasons.append(f"A criterion does not apply or is not met: \"{said}\"")
     tests_only = files is not None and all(is_test_or_doc(f) for f in files)

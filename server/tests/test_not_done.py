@@ -162,3 +162,18 @@ def test_not_done_choice_takes_only_an_exact_token():
     assert not_done_choice("Please don't merge this, close later") == "coder"
     assert not_done_choice("closing remarks: looks good, ship it") == "coder"
     assert not_done_choice("", "wontfix") == "coder"  # the note only explains
+
+
+def test_a_sentence_about_a_criterion_in_general_does_not_park():
+    for text in ("Its Coder says a criterion doesn't apply, which makes the not-done gate hold the run.",
+                 "Any criterion is n/a for the fake agent.", "The criteria are not met by the fixture."):
+        assert run(coder_output=f"Done.\n{text}\nBye") == [], text
+
+
+def test_a_sentence_naming_a_ticket_item_by_id_or_exact_line_parks():
+    body = "## Acceptance criteria\n\n- [R12] the card shows the cost\n- [3] ok\n- [ ] The card shows the cost of the round\n"
+    for text in ("A criterion [R12] does not apply.", "Any criterion [3] is not met.",
+                 "A criterion, The card shows the cost of the round, is not met."):
+        assert run(coder_output=text, issue_body=body) != [], text
+    for text in ("A criterion [R99] does not apply.", "Any criterion [4] is not met."):
+        assert run(coder_output=text, issue_body=body) == [], text
