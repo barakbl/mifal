@@ -4,7 +4,10 @@ say. Fake GitHub and fake agents only."""
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
+
+import pytest
 
 from engine_stubs import Harness, wait_for
 from test_issue_changes import Spy
@@ -240,5 +243,86 @@ def test_a_fix_ticket_with_a_tests_only_diff_parks_a_feature_ticket_does_not(tmp
         await h2.run_to_idle()
         assert h2.record(n2).status == "succeeded"
         await h2.rt.stop()
+
+    run(main())
+
+
+# ---- #1066: sending back with a model and effort -----------------------------------------------------------
+
+
+def coder_models(rec) -> list[tuple[str | None, str | None]]:
+    return [(s.model, s.effort) for s in rec.steps if s.role == "coder"]
+
+
+def test_a_coder_answer_with_a_model_sets_the_override_and_the_next_coder_step_runs_with_it(tmp_path):
+    from mifal import model_override as mo
+
+    async def main():
+        h, spy, n, rec = await parked(tmp_path)
+        assert mo.get_ticket(h.engine, n) == (None, None)
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["coder"], note="Probe it", model="opus", effort="high"))
+        assert mo.get_ticket(h.engine, n) == ("opus", "high")  # set before the run goes on
+        await wait_for(lambda: h.record(n).status == "succeeded")
+        rec = h.record(n)
+        models = coder_models(rec)
+        assert models[0][0] == "claude-sonnet-5-5" and models[-1] == ("claude-opus-5-5", "high") and len(models) == 2
+        [change] = rec.model_changes
+        assert change.by == "owner" and change.to.model == "opus" and change.to.effort == "high"
+        assert change.first_step == [s for s in rec.steps if s.role == "coder"][-1].id
+        assert "model_changes" in json.loads(h.paths.run_json(str(n), rec.seq).read_text())
+        assert mo.take_pending(h.engine, n) == []  # consumed by that step
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_coder_answer_without_a_model_changes_nothing(tmp_path):
+    from mifal import model_override as mo
+
+    async def main():
+        h, spy, n, rec = await parked(tmp_path)
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["coder"], note="Probe it"))
+        assert mo.get_ticket(h.engine, n) == (None, None) and mo.take_pending(h.engine, n) == []
+        await wait_for(lambda: h.record(n).status == "succeeded")
+        assert h.record(n).model_changes == []
+        assert len({m for m, _ in coder_models(h.record(n))}) == 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_model_on_another_choice_is_ignored(tmp_path):
+    from mifal import model_override as mo
+
+    async def main():
+        h, spy, n, rec = await parked(tmp_path)
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["merge"], model="opus", effort="max"))
+        assert mo.get_ticket(h.engine, n) == (None, None) and mo.take_pending(h.engine, n) == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_send_back_with_a_model_sets_it_and_a_refused_send_back_leaves_none(tmp_path):
+    from mifal import model_override as mo
+    from mifal.runtime.engine import MoveRefused
+
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        await h.rt.pause()
+        await h.rt.send_back(n, "change X <!-- mifal:fake -->", model="opus", effort="max")
+        assert mo.get_ticket(h.engine, n) == ("opus", "max")
+        [pending] = mo.take_pending(h.engine, n)
+        assert pending.by == "owner" and pending.to.model == "opus" and pending.to.effort == "max"
+        assert any(e["type"] == "model.changed" for e in h.events(n, 1))
+        # a second send-back is refused (the first run is still queued): no override, no pending change
+        with pytest.raises(MoveRefused):
+            await h.rt.send_back(n, "again <!-- mifal:fake -->", model="sonnet", effort="low")
+        assert mo.get_ticket(h.engine, n) == ("opus", "max") and mo.take_pending(h.engine, n) == []
+        await h.rt.stop()
 
     run(main())

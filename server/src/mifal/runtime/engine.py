@@ -77,6 +77,7 @@ from ..settings import (
     set_setting,
 )
 from ..util import atomic_write, iso
+from .. import model_override
 from ..workflows import (
     VersionNotFound,
     WorkflowInvalid,
@@ -2135,7 +2136,10 @@ class Runtime:
         elif req.action == "rerun_reviews" and req.number is not None:
             await self.rerun_reviews(req.number)
         elif req.action == "send_back" and req.number is not None and req.payload is not None:
-            await self.send_back(req.number, str(req.payload.get("note", "")))
+            await self.send_back(
+                req.number, str(req.payload.get("note", "")),
+                model=req.payload.get("model"), effort=req.payload.get("effort"),
+            )
         elif req.action == "explore":
             mode = (req.payload or {}).get("mode")
             await self.start_explore("verify" if mode == "verify" else "full")
@@ -2407,7 +2411,26 @@ class Runtime:
         text = "\n".join(lines)
         return text[:4096] if text else None
 
-    async def send_back(self, number: int, note: str) -> RunSummary:
+    def _apply_owner_model(self, number: int, model: str | None, effort: str | None) -> None:
+        """#1066: a person's model and effort for the next Coder round: the ticket's override and a pending `owner`
+        change (recorded in `run.json` at the next Coder step), logged on the latest run. Call it after every refusal."""
+        change = model_override.apply_owner_choice(self.engine, self.project, self.store, number, model, effort)
+        if change is None:
+            return
+        latest = self.index.latest_for_issue(number)
+        if latest is not None:
+            append_event(
+                self.paths, latest.ticket, latest.seq, "model.changed",
+                f"Coder {change.from_.model} · {change.from_.effort or 'default'} → {change.to.model} · "
+                f"{change.to.effort or 'default'} (applies at the next Coder step)",
+                by=change.by, **{"from": change.from_.model_dump(), "to": change.to.model_dump()},
+            )
+            self.bus.run(latest.ticket, latest.seq)
+        self.bus.board()
+
+    async def send_back(
+        self, number: int, note: str, model: str | None = None, effort: str | None = None,
+    ) -> RunSummary:
         """Send a finished run back to the Coder: a `feedback` run on the same branch and PR (nothing is reset or closed)
         that carries the owner's `note` (and the failed merge stage's text). Raises LookupError (no runs), MoveRefused
         (`no_finished_run`, `run_active`, `merge_running`, `pr_not_open`) or WorkflowInactive."""
@@ -2437,7 +2460,9 @@ class Runtime:
             raise MoveRefused("no_finished_run", f"The latest run of #{number} has no workflow")
         self.load_active(workflow_id)  # WorkflowNotFound / WorkflowInactive
         if self._external is not None:
-            write_request(self.paths, "send_back", number=number, payload={"note": note})
+            write_request(
+                self.paths, "send_back", number=number, payload={"note": note, "model": model, "effort": effort},
+            )
             queued = latest.model_copy(update={
                 "seq": self.paths.next_seq(str(number)), "kind": "feedback", "status": "queued", "error": None, "steps": [],
             })
@@ -2457,6 +2482,7 @@ class Runtime:
                 raise MoveRefused("run_active", f"#{number} has a run in progress; wait for it to finish")
             if self.merge_stage_active(number):
                 raise MoveRefused("merge_running", f"The merge stage of #{number} is running; wait for it to finish")
+            self._apply_owner_model(number, model, effort)  # after the refusals: a refused send-back leaves no override
             record = self.create_run("feedback", str(number), issue, workflow_id=workflow_id, feedback=feedback)
             with Session(self.engine) as s:
                 row = s.get(IssueRow, number)
@@ -2916,6 +2942,8 @@ class Runtime:
             elif review.kind == "overlap":  # drop / wait / go, the same way
                 choice, inferred = overlap_choice_read(answers[0] if answers else "", note)
                 answers, note = [choice], with_read_as(note, choice, inferred)
+            if review.kind == "not_done" and answers == ["coder"] and (req.model or req.effort):
+                self._apply_owner_model(number, req.model, req.effort)  # #1066: only the `coder` choice reads them
             review.answers, review.note = answers, note
             if req.web_choices:  # #713: validated here so a stale screen is a 422, applied when the run goes on
                 web_req.validate_choices(record, req.web_choices)

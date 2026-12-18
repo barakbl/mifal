@@ -22,7 +22,7 @@ from .runtime.coder_tip import family
 from .runtime.paths import RuntimePaths
 from .runtime.roles import resolve_effort, resolve_role
 from .schemas import AgentNode, ModelChange, ModelEffort, ModelEstimate, RuntimeSettings
-from .settings import get_setting, set_setting
+from .settings import get_setting, load_settings, set_setting
 from .util import iso
 
 log = logging.getLogger(__name__)
@@ -97,6 +97,42 @@ def default_for(project: Project, workflow_id: str | None, workflows: Any, setti
                 node, meta = n, m
                 break
     return resolve_coder(node.model if node else None, node.effort if node else None, meta, settings)
+
+
+def current_pair(engine: Engine, project: Project, workflows: Any, number: int) -> ModelEffort | None:
+    """What the next Coder step of the ticket runs with, as (family name or raw id, effort); None: unknown issue."""
+    with Session(engine) as s:
+        row = s.get(IssueRow, number)
+    if row is None:
+        return None
+    d_model, d_effort = default_for(project, row.workflow_id, workflows, load_settings(project))
+    fam, effort = get_ticket(engine, number)
+    return ModelEffort(model=fam or family(d_model) or d_model, effort=effort or d_effort)
+
+
+def apply_owner_choice(
+    engine: Engine, project: Project, workflows: Any, number: int, model: str | None, effort: str | None,
+) -> ModelChange | None:
+    """A person's "send back with this model": set the ticket's override and queue a pending `owner` change, so the
+    next Coder step and its fix rounds run with it. None (nothing changed) when no model or effort is given, or the
+    pair is the one the ticket already runs with. A missing model or effort keeps the ticket's current value."""
+    if model is None and effort is None:
+        return None
+    if model is not None and model not in FAMILY_IDS:
+        raise ValueError(f"unknown model {model!r}")
+    if effort is not None and effort not in EFFORTS:
+        raise ValueError(f"unknown effort {effort!r}")
+    before = current_pair(engine, project, workflows, number)
+    if before is None:
+        return None
+    own_model, own_effort = get_ticket(engine, number)
+    new_model, new_effort = model or own_model, effort or own_effort
+    set_ticket(engine, number, new_model, new_effort)
+    after = current_pair(engine, project, workflows, number)
+    assert after is not None
+    if (before.model, before.effort) == (after.model, after.effort):
+        return None
+    return add_pending(engine, number, before, after, by="owner")
 
 
 # ---- the pending changes (recorded in run.json at the next Coder step) --------------------------------------------
@@ -187,3 +223,10 @@ def estimate(paths: RuntimePaths, before: tuple[str, str | None], after: tuple[s
 
 def _cost_rank(fam: str, effort: str | None) -> float:
     return PRICE_RATIO.get(fam, 1.0) * 10 + (EFFORTS.index(effort) if effort in EFFORTS else 1)
+
+
+def estimate_pair(paths: RuntimePaths, before: ModelEffort, after: ModelEffort) -> ModelEstimate:
+    """`estimate` for two pairs given as (family name or raw id, effort): the numbers of `GET /issues/{n}/model/estimate`."""
+    return estimate(
+        paths, (model_id(before.model) or before.model or "", before.effort), (model_id(after.model) or after.model or "", after.effort),
+    )

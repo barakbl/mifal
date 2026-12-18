@@ -5,6 +5,8 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, field_validator
 
 from .agents import MAX_PLANNER_QUESTIONS
+from .common import Effort
+from .model_override import ModelFamily
 from .web import WebChoice
 
 
@@ -13,6 +15,8 @@ SEND_BACK_NOTE_MAX = 5000
 
 class SendBackRequest(BaseModel):
     note: str
+    model: ModelFamily | None = None  # #1066: the Coder's model for the next round (the ticket's override, by the owner)
+    effort: Effort | None = None
 
     @field_validator("note")
     @classmethod
@@ -27,6 +31,9 @@ class AnswerReviewRequest(BaseModel):
     answers: list[str] = Field(default_factory=list, max_length=MAX_PLANNER_QUESTIONS)
     note: str = Field("", max_length=8000)
     web_choices: list[WebChoice] = Field(default_factory=list, max_length=50)  # #713: hosts on the plan screen
+    #: #1066: only the `coder` choice of a "not done" review reads these (the ticket's override, by the owner)
+    model: ModelFamily | None = None
+    effort: Effort | None = None
 
 
 class CloseReviewRequest(BaseModel):

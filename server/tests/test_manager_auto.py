@@ -46,7 +46,7 @@ class AutoRuntime:
         self.calls.append(("retry", n, mode))
         return SimpleNamespace(seq=len(self.calls) + 1, status="queued")
 
-    async def send_back(self, n, note):
+    async def send_back(self, n, note, model=None, effort=None):
         self.calls.append(("send_back", n, note))
         return SimpleNamespace(seq=len(self.calls) + 1, status="queued")
 

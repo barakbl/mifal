@@ -22,7 +22,7 @@ from ... import merge_tests_default
 from ... import triage as triage_mod
 from ...db import IssueRow, ManagerProblemRow
 from ...home import load_global_settings, save_global_settings
-from ...schemas import ACTION_NAMES, AnswerReviewRequest, CloseFailedRequest, MoveIssueRequest, RepoSettings
+from ...schemas import ACTION_NAMES, AnswerReviewRequest, CloseFailedRequest, Effort, ModelFamily, MoveIssueRequest, RepoSettings
 from ...settings import load_repo_settings, save_repo_settings
 from ..engine import MoveRefused, NotWaiting, WorkflowInactive
 from ..states import ACTIVE as ACTIVE_STATUSES
@@ -78,6 +78,11 @@ class NoParams(_Params):
 
 class NoteParams(_Params):
     note: str = ""
+
+
+class SendBackParams(NoteParams):
+    model: ModelFamily | None = None  # #1066: only when the Coder lacked the skill; the person decides
+    effort: Effort | None = None
 
 
 class QuarantineParams(_Params):
@@ -238,10 +243,10 @@ async def _retry_scratch(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, 
     return Outcome(f"Started #{n} again from scratch: run {run.seq} is {run.status}.", _new_run(n, run))
 
 
-async def _send_back(ctx: RepoContext, row: ManagerProblemRow, p: NoteParams, label: str) -> Outcome:
+async def _send_back(ctx: RepoContext, row: ManagerProblemRow, p: SendBackParams, label: str) -> Outcome:
     n = _ticket(row)
     note = p.note.strip()[:MAX_NOTE] or label
-    run = await _runtime(ctx).send_back(n, note)
+    run = await _runtime(ctx).send_back(n, note, model=p.model, effort=p.effort)
     return Outcome(f"Sent #{n} back to the Coder: run {run.seq} is {run.status}.", _new_run(n, run))
 
 
@@ -787,8 +792,11 @@ _CATALOG = [
        "or a crashed step.", _resume, _undo_new_run, applies=FAILED_OR_CANCELLED),
     _a("retry_scratch", NoParams, "start the ticket again from scratch. Good when the run is a mess a resume would "
        "repeat.", _retry_scratch, _undo_new_run, applies=FAILED_OR_CANCELLED),
-    _a("send_back", NoteParams, 'send the finished run back to the Coder with a note (params: {"note": "..."}). Write a '
-       "note that says what to change and why. Good when the PR is wrong or CI shows a real failure.",
+    _a("send_back", SendBackParams, 'send the finished run back to the Coder with a note (params: {"note": "...", "model": '
+       '"sonnet"|"opus" (optional), "effort": "low"|"medium"|"high"|"xhigh"|"max" (optional)}). Write a note that says what '
+       "to change and why. Good when the PR is wrong or CI shows a real failure. Give a model and effort only when the "
+       "Coder lacked the skill (the same finding came back after two rounds): a stronger model costs more for missing "
+       "input or an ask that cannot be done in one run. Leave them out otherwise.",
        _send_back, _undo_new_run, applies=_SUCCEEDED),
     _a("answer_environment_retry", NoParams, 'answer an environment problem with "Retry" after the cause is gone. Only '
        "for an environment problem that waits at the Environment step.", _answer_environment_retry,

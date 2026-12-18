@@ -24,7 +24,9 @@ from .board import _merge_summary, _stale_merge
 from .db import IssueRow, RunRow
 from .runtime import integration
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
-from .schemas import AttentionCounts, AttentionItem, AttentionList, AttentionOption, AttentionPromotion, MergeRules
+from .schemas import (
+    AttentionCounts, AttentionItem, AttentionList, AttentionOption, AttentionPromotion, MergeRules, ModelEffort,
+)
 
 if TYPE_CHECKING:
     from .hub import Hub, RepoContext
@@ -520,6 +522,20 @@ def store_detail(row: Any) -> dict[str, Any]:
 REVIEW_KINDS = ("question", "needs_review")
 
 
+def _stronger_coder_model(ctx: RepoContext, number: int | None) -> ModelEffort | None:
+    """The preset of a send-back to the Coder when it is a stronger model than the ticket runs now (#1066)."""
+    if number is None or ctx.runtime is None:
+        return None
+    from .runtime import coder_preset
+
+    try:
+        found = coder_preset.for_issue(ctx, number)
+    except Exception:  # noqa: BLE001 - the item is shown without the extra button
+        log.exception("attention: could not read the Coder model preset of #%s", number)
+        return None
+    return found[0] if found is not None and coder_preset.stronger(found[0], found[2]) else None
+
+
 def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], set[str]]:
     """The board manager's suggestions (#411, docs/manager.md): one item per problem that waits for the owner's choice,
     and the cause keys of those problems (their plain items are not listed next to them)."""
@@ -567,6 +583,7 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
             forecast=_forecast_of(options, recommended),
             cause=str(data["cause"]) if data.get("cause") else None,
             usual_choice=ledger.usual_choice(ctx.engine, row.kind, row.key) if row.kind in REVIEW_KINDS else None,
+            coder_model=_stronger_coder_model(ctx, row.ticket),
             options=[
                 AttentionOption(
                     index=i, label=str(o.get("label") or o.get("action")), why=str(o.get("why") or ""),

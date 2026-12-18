@@ -452,6 +452,26 @@ sends the run back to the Coder with the text as the note. Only an exact `coder`
 - **Back to Triage** (`triage`): the PR is closed with a comment, the issue stays open and goes back to its
   workflow's Backlog. The run ends as cancelled.
 
+**Sending back to the Coder with a model (#1066).** The `coder` answer (`POST /issues/{n}/review/answer`) and the send-back
+(`POST /issues/{n}/send-back`, the manager's `send_back`) take an optional `model` (`sonnet` or `opus`) and `effort`
+(`low` to `max`). They set the ticket's model override (#832) and queue a change by `owner` before the send-back, so the
+next Coder step and its fix rounds run with it and `run.json` `model_changes` shows it. Other choices ignore them;
+without them nothing changes, and a refused send-back leaves no override. `GET /issues/{n}/review/coder-model` returns
+`{preset: {model, effort}, why, current: {model, effort}, estimate}`: the preset a form starts with, decided by code. A
+stronger model is the right fix only when the Coder lacked the skill, so the rules run in this order:
+
+1. the manager's latest decision names `cause: missing_input` or `not_doable_in_run`: the **current model** ("a stronger
+   model would not help"), whatever the rest says;
+2. `cause: skill`: **Opus, high**;
+3. the same blocking finding (same requirement id, or same file and line) was raised again after two Coder rounds:
+   **Opus, high**;
+4. the Planner's `coder_tip` said Opus: **Opus, high**;
+5. otherwise the current model.
+
+`estimate` is the same as `GET /issues/{n}/model/estimate` for the same pair. When the preset is stronger than the
+current model, the manager's Telegram item gets a "Send back with Opus" button next to its options: it gives the same
+`coder` answer. Only a person's answer changes the model.
+
 While the run is parked the PR body says `Refs #N`, not `Closes #N` (`run.json` `not_done: "hold"`), so nothing closes
 the issue by accident. Merge anyway and a send-back put `Closes #N` back. The manager never answers this review by
 itself (it is a product question).

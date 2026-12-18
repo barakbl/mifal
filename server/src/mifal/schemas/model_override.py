@@ -55,3 +55,12 @@ class ModelEstimate(BaseModel):
     from_samples: int = 0
     to_samples: int = 0
     cheaper: bool = False
+
+
+class CoderModelPreset(BaseModel):
+    """`GET /issues/{n}/review/coder-model`: the model and effort a "send back to the Coder" is preset with (#1066)."""
+
+    preset: ModelEffort
+    why: str
+    current: ModelEffort
+    estimate: ModelEstimate

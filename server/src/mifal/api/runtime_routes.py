@@ -22,6 +22,7 @@ from .. import doctor as doctor_mod
 from .. import graph
 from .. import merge_manager
 from .. import merge_tests_default
+from .. import model_override
 from .. import phone_audit as phone_audit_mod
 from .. import settings as settings_mod
 from .. import entries as entries_mod
@@ -30,7 +31,7 @@ from ..config import Project
 from ..db import FindingRow, IssueRow, RunRow
 from ..run_chat import RunChatError, run_run_chat
 from ..skill_runner import SkillRefused
-from ..runtime import finding_merge, progress
+from ..runtime import coder_preset, finding_merge, progress
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
@@ -65,6 +66,7 @@ from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    CoderModelPreset,
     PhoneShots,
     WebAnswerRequest,
     WebAnswerResult,
@@ -156,7 +158,9 @@ class RuntimeLike(Protocol):
 
     async def retry_issue(self, number: int, mode: str, from_seq: int | None = None) -> RunSummary: ...
     async def rerun_reviews(self, number: int) -> RunSummary: ...
-    async def send_back(self, number: int, note: str) -> RunSummary: ...
+    async def send_back(
+        self, number: int, note: str, model: str | None = None, effort: str | None = None,
+    ) -> RunSummary: ...
     async def stack_retry_blocker(self, number: int) -> RunSummary: ...
     async def stack_unstack(self, number: int) -> RunSummary: ...
     async def release_hold(self, number: int) -> RunSummary: ...
@@ -452,7 +456,7 @@ async def stack_cancel(number: IssueParam, request: Request) -> list[RunSummary]
 async def send_back(number: IssueParam, body: SendBackRequest, request: Request) -> RunSummary:
     """Send a finished run with an open PR back to the Coder: a `feedback` run on the same branch and PR."""
     try:
-        return await _runtime(request).send_back(number, body.note)
+        return await _runtime(request).send_back(number, body.note, model=body.model, effort=body.effort)
     except WorkflowInactive as exc:
         raise ApiError(409, str(exc), "workflow_inactive") from exc
     except MoveRefused as exc:
@@ -493,6 +497,22 @@ async def _review_call(number: int, call: Awaitable[RunSummary]) -> RunSummary:
 @router.post("/issues/{number}/review/answer")
 async def answer_review(number: IssueParam, body: AnswerReviewRequest, request: Request) -> RunSummary:
     return await _review_call(number, _runtime(request).answer_review(number, body))
+
+
+@router.get("/issues/{number}/review/coder-model")
+async def coder_model_preset(number: IssueParam, request: Request) -> CoderModelPreset:
+    """#1066: the model and effort a "send back to the Coder" is preset with, why, what it runs now, and the round's cost."""
+    ctx = ctx_of(request)
+    _runtime(request)
+    with Session(ctx.engine) as session:
+        if session.get(IssueRow, number) is None:
+            raise HTTPException(404, f"issue #{number} not found")
+    found = await asyncio.to_thread(coder_preset.for_issue, ctx, number)
+    if found is None:
+        raise ApiError(409, f"#{number} has no \"not done\" review waiting", "not_waiting")
+    preset, why, current = found
+    estimate = await asyncio.to_thread(model_override.estimate_pair, RuntimePaths(ctx.project), current, preset)
+    return CoderModelPreset(preset=preset, why=why, current=current, estimate=estimate)
 
 
 @router.post("/issues/{number}/web-access")

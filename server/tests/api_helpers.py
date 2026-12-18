@@ -169,8 +169,8 @@ class StubRuntime:
         self._maybe_raise("rerun_reviews")
         return self._summary(str(number))
 
-    async def send_back(self, number: int, note: str) -> RunSummary:
-        self.calls.append(("send_back", (number, note)))
+    async def send_back(self, number: int, note: str, model: str | None = None, effort: str | None = None) -> RunSummary:
+        self.calls.append(("send_back", (number, note) if model is None and effort is None else (number, note, model, effort)))
         self._maybe_raise("send_back")
         return self._summary(str(number))
 
