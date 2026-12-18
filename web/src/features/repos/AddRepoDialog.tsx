@@ -277,22 +277,21 @@ export function AddRepoDialog() {
           data-testid="add-repo-surface"
           className="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 ring-0 sm:max-w-none"
         >
-          {workspace ? (
-            <AddRepoForm onClose={close} view={view} setView={setView} />
-          ) : (
-            <>
-              <div className="flex items-start justify-between gap-4 border-b px-4 py-3">
-                <div className="min-w-0">
-                  <DialogTitle className="text-lg font-semibold">{text.title}</DialogTitle>
-                  <DialogDescription>{text.description}</DialogDescription>
-                </div>
-                <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={close} className="shrink-0"><XIcon aria-hidden /></Button>
+          {!workspace && (
+            <div className="flex items-start justify-between gap-4 border-b px-4 py-3">
+              <div className="min-w-0">
+                <DialogTitle className="text-lg font-semibold">{text.title}</DialogTitle>
+                <DialogDescription>{text.description}</DialogDescription>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto p-6">
-                <div className="mx-auto w-full max-w-2xl"><AddRepoForm onClose={close} view={view} setView={setView} /></div>
-              </div>
-            </>
+              <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={close} className="shrink-0"><XIcon aria-hidden /></Button>
+            </div>
           )}
+          {/* one stable position for the form: switching to Create or Clone must not remount it (it holds the folder to come back to) */}
+          <div className={workspace ? 'flex min-h-0 flex-1 flex-col' : 'min-h-0 flex-1 overflow-y-auto p-6'}>
+            <div className={workspace ? 'flex min-h-0 flex-1 flex-col' : 'mx-auto w-full max-w-2xl'}>
+              <AddRepoForm onClose={close} view={view} setView={setView} />
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
     )}

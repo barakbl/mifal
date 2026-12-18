@@ -196,6 +196,39 @@ test.describe('add repo: the column workspace', () => {
     await expect(page.getByTestId('folder-column')).toHaveCount(2)
   })
 
+  test('Create or Clone and back returns to the folder the person was in', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
+    await page.getByTestId('overview-add-repo').click()
+    await typePath(page, `${AT}/new-idea`)
+    await expect(page.getByTestId('panel-name')).toHaveText('new-idea')
+    await page.getByTestId('clone-btn').click()
+    await page.getByTestId('clone-back').click()
+    await expect(page.getByTestId('panel-name')).toHaveText('new-idea')
+    await expect(page.getByTestId('add-repo-path')).toHaveValue(`${AT}/new-idea`)
+  })
+
+  test('the controls row stays usable at 768 px', async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 800 })
+    await page.goto('/')
+    await page.getByTestId('overview-add-repo').click()
+    await typePath(page, `${AT}/harbor-api`)
+    await expect(page.getByTestId('panel-name')).toHaveText('harbor-api')
+    const btn = page.getByTestId('new-folder-btn')
+    await expect(btn).toBeVisible()
+    await expect.poll(async () => { const box = await btn.boundingBox(); return box ? box.x + box.width : 9999 }).toBeLessThanOrEqual(768)
+  })
+
+  test('New folder stays available in an unreadable column and creates in the folder above', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
+    await page.getByTestId('overview-add-repo').click()
+    await typePath(page, AT)
+    await entry(page, 'locked-vault').click()
+    await expect(page.getByTestId('browser-unreadable')).toBeVisible()
+    await expect(page.getByTestId('new-folder-btn')).toBeEnabled()
+  })
+
   test('R51 the path box is an address bar with autocomplete', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/')

@@ -150,6 +150,11 @@ test.describe('add repo: create, review, clone, progress', () => {
   test('R17 new repo form: default (last used owner and visibility)', async ({ page, request }) => {
     await setLastChoice(request, 'harbor-tools', 'private')
     await mock(page)
+    // specs run in parallel on one server: the kickoff spec's jobs write the "last used" owner as well, so answer it here
+    await page.route('**/api/add/options', async (route) => {
+      const res = await route.fetch()
+      await route.fulfill({ response: res, json: { ...(await res.json()), owner: 'harbor-tools', visibility: 'private' } })
+    })
     await shoot(page, 'R17', 'new-repo-form', 'default', async () => {
       seed('new-idea')
       await openFolder(page, 'new-idea')()

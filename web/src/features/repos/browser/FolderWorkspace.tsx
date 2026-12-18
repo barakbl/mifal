@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { FolderIcon, FolderPlusIcon, HomeIcon, XIcon } from 'lucide-react'
+import { Hint } from '@/components/hint'
 import { Button } from '@/components/ui/button'
 import { DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
@@ -110,6 +111,9 @@ export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreat
   const here = tail.kind === 'listing' ? tail.listing : null
   const folderName = tail.kind === 'listing' ? (tail.listing.breadcrumbs.length === 1 ? 'Home' : tail.listing.breadcrumbs.at(-1)!.name) : tail.name
   const parentOf = ancestors.at(-1)
+  // New folder goes into the open folder; when that one is refused or unreadable, into the folder above it
+  const parentListing = tail.kind === 'error' && parentOf?.listing ? parentOf.listing : null
+  const target = here ? { path: here.path, name: folderName } : parentListing ? { path: parentListing.path, name: parentOf!.crumb.name } : null
 
   return (
     <div data-testid="add-repo-workspace" className="flex min-h-0 flex-1 flex-col">
@@ -125,11 +129,11 @@ export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreat
       </div>
 
       <div className="flex items-center justify-between gap-4 border-b px-4 pb-2">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[12rem] flex-1">
           <Crumbs key={tail.kind === 'listing' ? tail.listing.path : tail.path} listing={{ breadcrumbs: crumbs }} onGo={go} homeIcon />
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <div data-testid="shortcuts" role="group" aria-label="Shortcuts" className="flex items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <div data-testid="shortcuts" role="group" aria-label="Shortcuts" className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
             {shortcuts.map((s) => (
               <button
                 key={`${s.kind}:${s.path}`}
@@ -147,9 +151,11 @@ export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreat
             <Switch data-testid="show-hidden" aria-label="Show hidden" checked={b.showHidden} onCheckedChange={(v) => b.setShowHidden(v)} />
             Show hidden
           </label>
-          <Button type="button" variant="outline" data-testid="new-folder-btn" disabled={!here} onClick={() => setNewFolder(true)} className="pointer-coarse:h-11">
-            <FolderPlusIcon aria-hidden />New folder
-          </Button>
+          <Hint text={target ? '' : tail.kind === 'loading' ? 'Wait for the folder to load' : 'Pick a folder under ~ first'}>
+            <Button type="button" variant="outline" data-testid="new-folder-btn" disabled={!target} onClick={() => setNewFolder(true)} className="shrink-0 pointer-coarse:h-11">
+              <FolderPlusIcon aria-hidden />New folder
+            </Button>
+          </Hint>
         </div>
       </div>
 
@@ -185,11 +191,11 @@ export function FolderWorkspace({ initialPath = '', onClose, onNavigate, onCreat
             showHidden={b.showHidden}
             noFolders={b.verdict && here && b.verdict.path === here.path && b.verdict.verdict !== 'empty' ? 'files' : 'empty'}
             busy={plan.busy && tail.kind === 'listing'}
-            top={newFolder && here
+            top={newFolder && target
               ? (
                 <NewFolderRow
-                  parent={here.path}
-                  parentName={folderName}
+                  parent={target.path}
+                  parentName={target.name}
                   onCancel={() => setNewFolder(false)}
                   onCreated={(r) => { setNewFolder(false); void qc.invalidateQueries({ queryKey: ['fs'] }); go(r.path) }}
                 />
