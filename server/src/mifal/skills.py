@@ -70,6 +70,7 @@ GRILL_ID = "grill-me"
 TOP5_ID = "top-5-follow-ups"
 TLDR_ID = "tldr"
 GBU_ID = "good-bad-ugly"
+PREMORTEM_ID = "premortem"
 #: built-in skills that mifal also publishes to skills-hub.ai (hub slug -> built-in id; docs/skills.md, "Built-ins on
 #: skills-hub.ai"). Importing one of these from the hub is refused: it would only duplicate the built-in.
 HUB_PUBLISHED_BUILTINS = {"good-bad-ugly": GBU_ID}
@@ -835,6 +836,7 @@ def seed_builtin_skills(engine: Engine) -> None:
         _seed_top5(s)
         _seed_tldr(s)
         _seed_good_bad_ugly(s)
+        _seed_premortem(s)
 
 
 def _seed_top5(s: Session) -> None:
@@ -892,6 +894,28 @@ def _seed_good_bad_ugly(s: Session) -> None:
         s.add(row)
         if s.get(SkillRuleRow, (GBU_ID, "global", "", "")) is None:
             s.add(SkillRuleRow(skill_id=GBU_ID, scope="global", state="on"))
+        s.commit()
+
+
+def _seed_premortem(s: Session) -> None:
+    """The built-in "Premortem" skill (#1050): 3 to 5 risks of a ticket, each with a sign the run can show. Approved with
+    read access to the repo and the brain, on for the `ticket` chat once; a later removal of that rule sticks."""
+    row = s.get(SkillRow, PREMORTEM_ID)
+    if row is None:
+        row = SkillRow(
+            id=PREMORTEM_ID, name="premortem", source_kind="builtin", source="{}", label="Premortem", icon="shield",
+            purpose="Assumes this ticket's run failed or was sent back and names 3 to 5 risks, each with a sign you would "
+                    "see in the run, so they can be checked later.",
+            when_to_use="Before a ticket is queued, when you want to know what is likely to go wrong in this repo.",
+            does=json.dumps(["reads the repo", "reads the brain notes"]), risks="[]", effort="medium", budget_usd=1.0,
+            builtin=True, current_version=0,
+        )
+    if row.approved_at is None:
+        row.approved_at, row.approved_version = utcnow(), row.current_version
+        row.allowed_tools = json.dumps(["ReadRepo", "ReadBrain"])
+        s.add(row)
+        if s.get(SkillRuleRow, (PREMORTEM_ID, "global", "", "ticket")) is None:
+            s.add(SkillRuleRow(skill_id=PREMORTEM_ID, scope="global", chat_type="ticket", state="on"))
         s.commit()
 
 

@@ -106,6 +106,43 @@ class SplitTask(DraftProposal):
     blocked_by: list[int] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
 
 
+#: the signs a premortem risk may name: what the risk would look like in the run, from what mifal can observe
+PREMORTEM_SIGNS: tuple[str, ...] = (
+    "planner_question", "check_failed:tests", "check_failed:lint", "check_failed:typecheck", "check_failed:e2e",
+    "check_failed:other", "review_blocking", "send_back", "merge_conflict", "environment", "timeout", "flaky_test",
+    "after_merge",
+)
+PremortemSign = Literal[
+    "planner_question", "check_failed:tests", "check_failed:lint", "check_failed:typecheck", "check_failed:e2e",
+    "check_failed:other", "review_blocking", "send_back", "merge_conflict", "environment", "timeout", "flaky_test",
+    "after_merge",
+]
+PREMORTEM_MIN_RISKS, PREMORTEM_MAX_RISKS = 3, 5
+
+
+class PremortemRisk(BaseModel):
+    """One risk of the Premortem skill: a forecast a later ticket checks against what happened in the run."""
+
+    risk: str = Field(max_length=300)
+    why_here: str = Field(max_length=600)
+    likelihood: Literal["low", "medium", "high"]
+    sign: PremortemSign
+    prevention: str = Field(max_length=300)
+
+
+class PremortemMeta(BaseModel):
+    """Which model and which skill text produced the risks (stored with them)."""
+
+    model: str = Field("", max_length=100)
+    prompt_sha: str = Field("", max_length=64)
+
+
+class PremortemSave(PremortemMeta):
+    """The applied risks, sent with the create or update request and stored in `premortem_risks`."""
+
+    risks: list[PremortemRisk] = Field(default_factory=list, max_length=PREMORTEM_MAX_RISKS)
+
+
 class DraftChatResponse(BaseModel):
     reply: str
     proposal: DraftProposal | None = None
@@ -113,6 +150,9 @@ class DraftChatResponse(BaseModel):
     split: list[SplitTask] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
     board_ops: list[BoardOp] = Field(default_factory=list, max_length=40)
     questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
+    #: only the Premortem skill fills these (3 to 5), with the model and skill text that made them
+    risks: list[PremortemRisk] = Field(default_factory=list, max_length=PREMORTEM_MAX_RISKS)
+    premortem: PremortemMeta | None = None
 
 
 class WorkflowChatRequest(BaseModel):

@@ -35,10 +35,11 @@ import { createdNotPlacedOf } from '@/lib/api/created-not-placed'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import { ConfirmSheet } from '@/components/confirm-sheet'
 import { useCoarsePointer } from '@/features/editor/lib/hooks'
-import type { ActiveSkill, Autonomy, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, SplitTask, ToggleMode } from '@/lib/api/types'
+import type { ActiveSkill, Autonomy, BoardOp, BoardPayload, ChatQuestion, DraftProposal, GrillContext, PremortemMeta, PremortemRisk, SplitTask, ToggleMode } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { PremortemCards } from './PremortemCards'
 import {
-  buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, MAX_TASKS, newTask, sameDraft, taskLabel, tasksFromSplit,
+  applyRisks, buildBody, draftFromIssue, draftFromProposal, EMPTY_DRAFT, isDirty, MAX_TASKS, newTask, sameDraft, taskLabel, tasksFromSplit,
   wouldCycle, type TicketDraft, type TicketTask,
 } from './ticket-template'
 
@@ -55,6 +56,10 @@ interface ChatItem {
   drew?: number
   /** a skill's questions, shown as selectable cards under the latest reply */
   questions?: ChatQuestion[]
+  /** the Premortem skill's risks, shown as cards, and which model and skill text made them */
+  risks?: PremortemRisk[]
+  riskMeta?: PremortemMeta | null
+  risksApplied?: boolean
 }
 
 const MAX_TITLE = 256
@@ -255,7 +260,7 @@ export function NewTicketDialog({
     // a lone retried task that still has links to tasks already created goes through the batch path, which can carry them
     if (tasks.length === 1 && !externalBlockers[tasks[0].id]?.length) {
       create.mutate(
-        { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle, ...(autonomy ? { autonomy } : {}) },
+        { title: draft.title.trim(), body: buildBody(draft), start, workflow, toggle, ...(autonomy ? { autonomy } : {}), ...(active.premortem ? { premortem: active.premortem } : {}) },
         {
           onSuccess: close,
           onError: (e) => setPlaced(createdNotPlacedOf(e)),
@@ -266,7 +271,7 @@ export function NewTicketDialog({
     }
     createMany.mutate(
       {
-        tasks: tasks.map((t) => ({ key: t.id, title: t.draft.title.trim(), body: buildBody(t.draft), blocked_by: t.blockedBy, blocked_by_issues: externalBlockers[t.id] ?? [] })),
+        tasks: tasks.map((t) => ({ key: t.id, title: t.draft.title.trim(), body: buildBody(t.draft), blocked_by: t.blockedBy, blocked_by_issues: externalBlockers[t.id] ?? [], ...(t.premortem ? { premortem: t.premortem } : {}) })),
         start, workflow, toggle, ...(autonomy ? { autonomy } : {}),
       },
       {
@@ -358,7 +363,7 @@ export function NewTicketDialog({
   }
   const saveChanges = () => {
     if (!issue || !titleOk || !changed || busy) return
-    update.mutate({ number: issue.number, title: draft.title.trim(), body: buildBody(draft) }, { onSuccess: close })
+    update.mutate({ number: issue.number, title: draft.title.trim(), body: buildBody(draft), ...(active.premortem ? { premortem: active.premortem } : {}) }, { onSuccess: close })
   }
 
   const send = async (text: string, loaded: LoadedSkill | null = skill) => {
@@ -404,7 +409,7 @@ export function NewTicketDialog({
           }
           if (loaded) setSkill((cur) => (cur?.id === loaded.id ? { ...cur, resume: true } : cur))
           const split = res.split && res.split.length >= 2 ? res.split : undefined
-          setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal, split, drew: ops.length, questions: res.questions }])
+          setItems((cur) => [...cur, { role: 'assistant', content: res.reply, proposal: res.proposal, split, drew: ops.length, questions: res.questions, risks: res.risks, riskMeta: res.premortem }])
         },
         onError: (e) => {
           const refused = loaded != null && isSkillRefused(e)
@@ -420,6 +425,17 @@ export function NewTicketDialog({
     if (!proposal) return
     setDraft(draftFromProposal(proposal))
     setItems((cur) => cur.map((it, i) => (i === index ? { ...it, applied: true } : it)))
+    setPane('form')
+  }
+
+  /** Premortem: the Risks section goes to the end of the context, the risks are kept to be stored with the issue. */
+  const applyPremortem = (index: number) => {
+    const it = items[index]
+    if (!it?.risks?.length) return
+    const risks = it.risks
+    const meta = it.riskMeta ?? { model: '', prompt_sha: '' }
+    setTasks((cur) => cur.map((t) => (t.id === active.id ? { ...t, draft: { ...t.draft, context: applyRisks(t.draft.context, risks) }, premortem: { ...meta, risks } } : t)))
+    setItems((cur) => cur.map((x, i) => (i === index ? { ...x, risksApplied: true } : x)))
     setPane('form')
   }
 
@@ -649,6 +665,7 @@ export function NewTicketDialog({
                 onSend={send}
                 onApply={apply}
                 onApplySplit={applySplit}
+                onApplyRisks={applyPremortem}
                 taskCount={tasks.length}
                 grill={grill}
                 skills={skills.data ?? []}
@@ -1069,9 +1086,10 @@ function ToggleModeControl({ value, onChange, disabled }: { value: ToggleMode; o
 }
 
 function ChatPanel({
-  items, pending, canReview, editing, onSend, onApply, onApplySplit, taskCount, onShowBoard, grill, skills, skillsError, onRetrySkills, repo, skill, onStartSkill, onEndSkill, grillNode, className,
+  items, pending, canReview, editing, onSend, onApply, onApplySplit, onApplyRisks, taskCount, onShowBoard, grill, skills, skillsError, onRetrySkills, repo, skill, onStartSkill, onEndSkill, grillNode, className,
 }: {
   onApplySplit: (index: number) => void
+  onApplyRisks: (index: number) => void
   taskCount: number
   items: ChatItem[]
   pending: boolean
@@ -1148,6 +1166,7 @@ function ChatPanel({
             {it.split && (
               <SplitCard split={it.split} applied={Boolean(it.splitApplied)} tooMany={taskCount - 1 + it.split.length > MAX_TASKS} onApply={() => onApplySplit(i)} />
             )}
+            {it.risks && it.risks.length > 0 && <PremortemCards risks={it.risks} applied={Boolean(it.risksApplied)} onApply={() => onApplyRisks(i)} />}
             {it.proposal && <ProposalCard proposal={it.proposal} applied={Boolean(it.applied)} onApply={() => onApply(i)} />}
           </div>
         ))}

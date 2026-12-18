@@ -21,6 +21,7 @@ from .. import home as home_mod
 from ..db import IssueRow, RunRow
 from .. import base_health, merge_manager, merge_tests_default, prod_verify, risk_preview
 from .. import settings as settings_mod
+from .. import premortem
 from ..draft_chat import DraftChatError, run_draft_chat
 from ..grill import GrillError, run_finish, run_questions, run_research
 from ..hub import RepoContext
@@ -866,6 +867,8 @@ async def create_ticket(ctx: RepoContext, body: CreateIssueRequest, *, machine: 
     )
     assert ctx.runtime is not None
     await ctx.runtime.sync_now()  # the card exists in the cache before it is claimed
+    if body.premortem is not None:
+        await asyncio.to_thread(premortem.save_risks, ctx.engine, issue.number, body.premortem)
     await _place(ctx, issue.number, issue.url, workflow, machine=machine)
     if body.start:
         assert workflow is not None
@@ -951,6 +954,7 @@ async def create_batch(
             continue
         if t.workflow is None:
             workflow = wf
+        await asyncio.to_thread(premortem.save_risks, ctx.engine, issue.number, t.premortem)
         starts[t.key] = (task_start, wf)
         titles[t.key] = " ".join(t.title.split())
         items[t.key] = BatchItem(key=t.key, number=issue.number, url=issue.url)
@@ -1054,7 +1058,8 @@ async def suggest_board(body: SuggestBoardRequest, request: Request) -> SuggestB
 @router.patch("/issues/{number}")
 async def update_issue(number: IssueParam, body: UpdateIssueRequest, request: Request) -> CreatedIssue:
     """Edits an existing issue's title and body (the planner chat on an existing ticket); creates nothing."""
-    runtime = ctx_of(request).runtime
+    ctx = ctx_of(request)
+    runtime = ctx.runtime
     if runtime is None:
         raise HTTPException(503, "the runtime is disabled")
     remote = runtime.ports.github
@@ -1069,6 +1074,7 @@ async def update_issue(number: IssueParam, body: UpdateIssueRequest, request: Re
         if "404" in str(exc):
             raise HTTPException(404, f"issue #{number} not found") from exc
         raise HTTPException(502, f"GitHub refused the edit: {exc}") from exc
+    await asyncio.to_thread(premortem.save_risks, ctx.engine, number, body.premortem)
     await runtime.sync_now()  # the board card shows the new title
     return CreatedIssue(number=number, url="")
 
@@ -1080,7 +1086,7 @@ async def draft_chat(body: DraftChatRequest, request: Request) -> DraftChatRespo
     settings = settings_mod.load_settings(ctx.project)
     try:
         return await run_draft_chat(
-            ctx.project, settings, runtime.ports.agents, body, home=get_hub(request).home, repo_id=ctx.id,
+            ctx.project, settings, runtime.ports.agents, body, home=get_hub(request).home, repo_id=ctx.id, engine=ctx.engine,
         )
     except SkillRefused as exc:
         raise ApiError(exc.status, str(exc), exc.reason) from exc

@@ -58,7 +58,8 @@ from .chat import (
     BriefScreen, DesignBrief, FeatureGrillInput, GrillAnswer, GrillContext, GrillFinishRequest, GrillFinishResponse, GrillLevel, GrillOption, GrillPick, GrillRound,
     GrillQuestion, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest,
     GrillResearchResponse, ManagerChatAction, OpenTicketAction, RetryAction, RunChatAction, RunChatMessage,
-    RunChatRequest, RunChatResponse, SplitTask, WorkflowChatRequest, WorkflowChatResponse,
+    RunChatRequest, RunChatResponse, SplitTask, PREMORTEM_MAX_RISKS, PREMORTEM_MIN_RISKS, PREMORTEM_SIGNS,
+    PremortemMeta, PremortemRisk, PremortemSave, PremortemSign, WorkflowChatRequest, WorkflowChatResponse,
 )
 from .checks import (
     CheckDetail, CheckResult, CheckRunResult, CheckSource, CheckSummary, CommandStatus,
@@ -293,7 +294,7 @@ __all__ = [
     "SkillRuleState", "SkillScope", "SkillSource", "SkillSourceKind", "SkillUpdatePreview",
     "SkillUpdateStatus", "SkillUsageBucket", "SkillUsageItem", "SkillUsageReport",
     "SkillVersionView", "SkillView", "SmokeCardView", "SmokeLastRun", "SmokeRunView",
-    "SmokeRunning", "SplitTask", "FinalPr", "FinalPrState", "RunHold", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
+    "SmokeRunning", "SplitTask", "PREMORTEM_MAX_RISKS", "PREMORTEM_MIN_RISKS", "PREMORTEM_SIGNS", "PremortemMeta", "PremortemRisk", "PremortemSave", "PremortemSign", "FinalPr", "FinalPrState", "RunHold", "StackHold", "StackRef", "StackState", "StartNode", "StepDetail", "StorySentence",
     "ReusedTest", "StepFailureCategory", "StepFiles", "StepNodeType", "StepRecord", "StepReview", "StepStatus", "STUDIO_DEFAULT_BUDGET_USD", "StudioJob", "StudioJobPhase", "StudioJobStatus", "JobStep", "JobStepKind", "JobTraceCounts", "JobTracePage", "StudioState", "RaiseBudgetRequest", "StartStudioJobRequest", "ApproveBriefRequest", "BriefState", "SaveBriefRequest", "BulkDecisionRequest", "BulkDecisionResult", "DecisionRequest", "FinishGate", "AnswerItem", "SaveAnswersRequest", "Requirement", "RequirementKind", "Verify", "MissingShot", "ShotOverrideRequest", "ScreenRequest", "ScreenStateShots", "ScreenStatus", "ScreenStatusName", "ScreensState", "FinishRequest", "FinishResult", "FinishTicket", "Flow", "FlowElement", "FlowEnd", "FlowFrom", "FlowKind", "SplitDraft", "SplitProposal", "SplitScreen", "FinishResultItem", "FinishPr", "PinSource", "ReviewInfo", "ReviewState", "ReviewStatus", "ReviewerRef", "Shot", "ShotsState", "ShotsStatus", "AddPinRequest", "ApplyRequest", "ChatElement", "ChatMessage", "ChatState", "ChatSuggestion", "SuggestionRef", "DesignOptionState", "DesignVersion", "PatchPinRequest", "Pin", "PinStatus", "RestoreRequest", "SendChatRequest", "VersionKind", "DesignProfileState", "ProfileScreenshot", "BringFrom", "DirectionDraft", "DirectionsProposal", "DirectionsRequest", "OptionsPlan", "OptionsRound", "PlannedOption", "StartOptionsRequest",
     "SurfaceDetail", "SurfaceMap", "ChildKind", "ChildStatus", "ChildTicket", "DeadCode", "DeadCodeStatus", "Gauges", "LoopStatus", "Mutant", "NetLoopState", "PauseReason", "Round",
     "StopStatus", "SuspectedBug",
