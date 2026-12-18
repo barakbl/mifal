@@ -1,8 +1,8 @@
 """The built-in Premortem skill's server side (docs/skills.md, "Premortem"): the per-sign rates of the repo's last
-finished runs that go into the prompt, saving the applied risks with the issue, and the "Risks (premortem)" text.
+finished runs that go into the prompt (and, in `premortem_score`, their scoring), saving the applied risks with the issue, and the "Risks (premortem)" text.
 
 A risk names a *sign*: what it would look like in a run, from a fixed list mifal can observe. The scoring ticket
-(#1051) reads `premortem_risks` and checks each forecast against what happened; nothing is scored here."""
+(#1051, `premortem_score.py`) reads `premortem_risks` and checks each forecast against what happened."""
 
 from __future__ import annotations
 
@@ -90,8 +90,8 @@ def run_signs(record: RunRecord) -> set[str]:
     return signs
 
 
-def sign_rates(project: Project, engine: Engine) -> SignRates | None:
-    """How often each sign happened in the repo's last 90 finished runs; `None` when fewer than 10 runs finished."""
+def sign_counts(project: Project, engine: Engine) -> tuple[int, dict[str, int]] | None:
+    """(runs, runs that showed each sign) over the repo's last 90 finished runs; `None` when fewer than 10 finished."""
     q = (
         select(RunRow).where(col(RunRow.status).in_(SUCCEEDED_OR_FAILED), col(RunRow.kind).in_(("issue", "feedback")))
         .order_by(col(RunRow.created_at).desc(), col(RunRow.seq).desc()).limit(RATE_RUNS)
@@ -107,7 +107,16 @@ def sign_rates(project: Project, engine: Engine) -> SignRates | None:
     for rec in records:
         for sign in run_signs(rec):
             counts[sign] += 1
-    return SignRates(runs=len(records), by_sign={k: v / len(records) for k, v in counts.items()})
+    return len(records), counts
+
+
+def sign_rates(project: Project, engine: Engine) -> SignRates | None:
+    """How often each sign happened in the repo's last 90 finished runs; `None` when fewer than 10 runs finished."""
+    counted = sign_counts(project, engine)
+    if counted is None:
+        return None
+    runs, counts = counted
+    return SignRates(runs=runs, by_sign={k: v / runs for k, v in counts.items()})
 
 
 def prompt_section(rates: SignRates | None) -> str:

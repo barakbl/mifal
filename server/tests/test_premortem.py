@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
 
 from mifal import premortem
-from mifal.db import PremortemRiskRow, SkillRow, SkillRuleRow, create_tables, make_engine
+from mifal.db import PremortemRiskRow, SkillRow, SuggestionRow, SkillRuleRow, create_tables, make_engine
 from mifal.home import home_engine
 from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.runindex import RunIndex, save_record
@@ -180,6 +180,30 @@ def test_the_repos_rates_reach_the_prompt(live):
     spy = _spy(live)
     assert _chat(live).status_code == 200
     assert "last 12 finished runs" in spy.requests[0].prompt and "`check_failed:lint`: 25%" in spy.requests[0].prompt
+
+
+def test_the_track_record_reaches_the_prompt_after_ten_scored_tickets(live):
+    ctx = ctx_of(live)
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(ctx.engine) as s:
+        for i in range(10):
+            s.add(SuggestionRow(at=now, role="premortem", kind="merge_conflict", problem_key=f"premortem:{i}", ticket=i,
+                                outcome="hit"))
+        s.commit()
+    spy = _spy(live)
+    assert _chat(live).status_code == 200
+    assert "Your track record in this repo (10 scored tickets)" in spy.requests[0].prompt
+
+
+def test_the_premortem_scoreboard_is_one_more_role_of_the_scoreboard_route(live):
+    ctx = ctx_of(live)
+    with Session(ctx.engine) as s:
+        s.add(SuggestionRow(at=datetime.now(timezone.utc).isoformat(), role="premortem", kind="timeout", ticket=1, outcome="hit"))
+        s.commit()
+    body = live.get("/api/repos/test/manager/scoreboard", params={"role": "premortem"}).json()
+    assert [r["sign"] for r in body["signs"]] == ["timeout"] and body["signs"][0]["hits"] == 1
+    assert live.get("/api/repos/test/manager/scoreboard").json()["kinds"] == []
+    assert live.get("/api/repos/test/manager/scoreboard", params={"role": "x"}).status_code == 422
 
 
 def test_an_unknown_sign_is_asked_again_once(live):

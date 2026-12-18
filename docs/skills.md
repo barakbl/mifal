@@ -259,8 +259,42 @@ reviewers read it.
 **Storage.** When the issue is created from the draft (`POST /issues`, `POST /issues/batch`) or edited (`PATCH /issues/{n}`),
 the request's `premortem` field (`risks`, `model`, `prompt_sha`) is stored in the repo DB table `premortem_risks` (`issue`,
 `created_at`, `model`, `prompt_sha`, `risk`, `why_here`, `likelihood`, `sign`, `prevention`). A second save of the same
-`prompt_sha` for an issue replaces the first. A failed write is logged and never fails the ticket. Nothing is scored here:
-the scoring ticket (#1051) reads the table. Ground it's Triage path (#1048) can send the same field.
+`prompt_sha` for an issue replaces the first. A failed write is logged and never fails the ticket. Ground's Triage path (#1048) can send the same field.
+
+**Scoring (#1051).** When a run of a ticket with stored risks ends (succeeded, failed or cancelled; not while a feedback
+or send-back run of the ticket is still queued or running, so a send-back counts with its first run), the runtime scores
+the latest `prompt_sha` of its risks (`premortem_score.score_ticket`, in the background; a failure is logged). The signs
+the ticket showed come from the run files (`ticket_signs`: `run_signs` of every run of the ticket, plus a merge stage that
+failed on a conflict, `merge/stages/<n>.json`); the flaky-registry sign is the step's `flaky_known`. `after_merge` is any of these within 7 days of the
+merge: a `verify` run of the ticket's merged PR that failed, rolled back or opened a revert PR; a `Revert` commit on the base
+branch whose subject names the PR or ticket (`Revert "... (#12)"`, what `git revert` and GitHub write); or a base commit that
+names the PR or ticket and that mifal judged red (`base_red`, base health). The commits are read with `git log` of the base
+branch (`origin/<base>`, else `<base>`); with no such branch only the verify run counts. A ticket that is never merged keeps
+an `after_merge` risk `pending` (counted in `predicted`, not in the hit rate). Each risk gets a row in the ledger (`suggestions`, role `premortem`, kind =
+its sign, `options_json` = the risk, likelihood and prevention) and each sign that happened with no risk gets a row with no
+risk:
+
+| | the sign happened | it did not |
+|---|---|---|
+| a risk named it | `hit` | `false_alarm` |
+| no risk named it | `blind_spot` | |
+
+When the ticket carried the risk's prevention (the **Risks (premortem)** section with its text is in the issue body) and
+the sign did not happen, the row is `prevented?`: counted neither as a hit nor as a false alarm, because the
+counterfactual is unknown. An `after_merge` risk stays `pending` until the 7 days after the merge are over (the engine
+settles it after a run end, the manager sweep too). Scoring twice changes nothing (`problem_key` is
+`premortem:<ticket>:<risk id>`). The manager's sweep leaves rows of this role alone.
+
+**Scoreboard.** `GET /api/repos/<repo>/manager/scoreboard?role=premortem&days=30` returns, per sign: `predicted`, `hits`,
+`false_alarms`, `prevented`, `blind_spots`, the `hit_rate` (`{n, k, rate, few}`; `few` under 5 scored risks: show the
+counts), the `base_rate` (how many of the repo's last 90 finished runs showed the sign) and the `lift` (hit rate minus
+base rate; null while `few`). A Premortem only helps where its hit rate beats the base rate ("predicted
+`merge_conflict`: 4 of 6 hits, against 12% of all runs").
+
+**Track record.** With 10 or more scored tickets (a ticket with a hit, false alarm or blind spot row, last 365 days), the
+prompt ends with "Your track record in this repo": the signs it calls well (more hits than false alarms and a hit rate
+above the base rate), the signs it over-calls (more false alarms than hits) and its 3 most common blind spots, cut to
+1,000 characters. It is not part of `skill_sha`.
 
 Under `scripts/dev.sh --fake` the fake agent returns three valid risks (`[fake:bad-sign]` in the chat makes the first answer
 invalid, to see the retry).

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, col, select
 
 from .states import (
@@ -34,7 +35,7 @@ from .states import (
 )
 from .. import disk
 from ..config import Project
-from ..db import IssueRow, RunRow, utcnow
+from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
 from .. import prod_verify
 from .. import sandbox as sandbox_mod
@@ -2001,10 +2002,34 @@ class Runtime:
         umbrella_mod.inspector.watch(self)  # a sub-ticket's run ended or moved on: the inspector may have news
         if integration.integrated_umbrellas(self.engine):  # run as one: the next phase may be due
             self._spawn_side_job(integration.advance_all(self))
+        self._score_premortem(key[0])
         self._wake.set()
         self._run_finished.set()
         self.bus.runtime()
         self.stack.kick()  # the run pushed (restack what is stacked on it), or ended (pause what it blocks)
+
+    def _score_premortem(self, ticket: str) -> None:
+        """A run of `ticket` ended: score its Premortem (#1051) in the background. Nothing is started for a ticket with
+        no stored risks, and a failure is logged: scoring never fails or delays a run."""
+        try:
+            number = int(ticket)
+            with Session(self.engine) as s:
+                has_risks = s.exec(select(PremortemRiskRow.id).where(PremortemRiskRow.issue == number)).first() is not None
+        except (ValueError, SQLAlchemyError) as exc:
+            log.debug("no premortem scoring for %s: %s", ticket, exc)
+            return
+        if has_risks:
+            self._spawn_side_job(self._score_premortem_job(number))
+
+    async def _score_premortem_job(self, number: int) -> None:
+        from .. import premortem_score
+
+        now = datetime.now(timezone.utc)
+        try:
+            await asyncio.to_thread(premortem_score.score_ticket, self.project, self.engine, number, now)
+            await asyncio.to_thread(premortem_score.settle_pending, self.project, self.engine, now)
+        except Exception:  # noqa: BLE001 - the run is over; losing a score must not fail anything
+            log.exception("could not score the premortem of #%s", number)
 
     def _end_unstarted(self, record: RunRecord, reason: str, message: str, status: str = "failed") -> None:
         """End a run that has no executor (still queued, or recovered but never launched); files and index only."""

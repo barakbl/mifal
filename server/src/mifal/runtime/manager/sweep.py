@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from ... import premortem_score
 from ...settings import load_manager
 from .. import progress
 from . import detect, facts, ledger, store, track
@@ -62,6 +63,10 @@ def sweep_once(rt: Runtime) -> list[detect.Problem] | None:
     except Exception:  # noqa: BLE001
         log.exception("manager could not settle or prune its ledger")
     track.raise_offers(rt, now)  # the demotion offers and harness reviews (never raises)
+    try:
+        premortem_score.settle_pending(rt.project, rt.engine, now)  # Premortem risks that waited for a merge's 7 days (#1051)
+    except Exception:  # noqa: BLE001
+        log.exception("could not settle the premortem scores")
     try:
         store.prune(rt.engine, now)
     except Exception:  # noqa: BLE001 - a failed prune must not fail the sweep; the next pass tries again
