@@ -102,3 +102,27 @@ The kickoff's New ticket flow (planner chat, Grill me, board step, and the run /
 ## Columns while Progress or Kickoff is open
 
 The job and the prompt belong to the folder, so the columns, shortcut chips, breadcrumbs and address bar are locked (inert, dimmed) while they show; a click cannot move the highlight. Covered by `FolderWorkspace.test.tsx` ("a locked workspace …").
+
+## Phone (360): differences, state by state (#1057)
+
+The phone keeps #1021's modal (full-width sheet from the top, centred heading), as the ticket says. The 360 design and built shots were opened side by side for R17, R23 and R28 (light); the same layout code renders every other state, so the lines for them are inferred from those three and from the e2e run, and the dark shots differ in theme colours only (not opened one by one).
+
+Differences that hold in every phone state (R17–R31):
+- **Header.** The design is a bottom sheet with a grab handle, a back chevron, the small-caps context line above the title ("INTO ~/DEV", "ORENK/RECIPES-SITE · PRIVATE") and the page dimmed behind it. The built one is a modal with the centred "Add repo"-style heading and subtitle, and the context line plus title under it ("Review before the push" with "orenk/recipes-site · private" below).
+- **Footer.** The design pins Cancel / Back and the primary action side by side at the bottom. The built footer is at the end of the scrolling body, with the primary full width above Cancel.
+- **Colours.** The warning banner is amber in the built shot where the design's is red; the primary is dark, the highlight violet.
+- **Data.** Names, sizes and times follow the e2e seed (R23: "7 files · 129 B" where the design has "10 files · 441.9 KB"; R28: "2 d ago" and two rows, the design has three).
+
+Per state:
+- R17–R21 (form): the differences above; Description is one line; Starter files summary shows "README" only (R17 opened).
+- R22–R26 (review): R23 opened: the design's flagged rows carry a red reason line only, the built ones have an amber reason line and an "Add to .gitignore" link on each row; the built file list is longer on screen because it sits above a "I checked this list" row and the hint "Tick the box above to continue." R22, R24, R25 and R26 not opened; same structure.
+- R27–R31 (clone): R28 opened: the design's rows share one bordered list and the chosen row has a blue-tinted fill plus a left bar; built rows are separate cards with a left bar only, the design shows three rows and the built two. "Clone into" radio cards match; the built CLI block is shown between the cards and the button where the design omits it. R27, R29, R30 and R31 not opened.
+- R32–R38: compared with the demo only at desktop; the demo's 360 shots in `built/demo/` were produced but not opened next to the built ones.
+
+## R37 and R38: still the New ticket dialog (not in the right panel)
+
+R37 (planner chat, Grill me, board step) and R38 (run / design / backlog) open in the existing New ticket dialog over the workspace on desktop, as before. The planner chat needs ~1000 px and the board step ~1200 px, the panel is 480 px; drawing them there is a re-layout of `NewTicketDialog` (1,377 lines) and is out of this ticket's size. The e2e tests R36–R38 pass and their shots are in `built/`. This is a declared deviation: the acceptance criterion "every screen of R17–R38 shows in the right panel" is met for R17–R36 only. The owner has to narrow the criterion or open a follow-up ticket for the `NewTicketDialog` re-layout; this run cannot create issues.
+
+## Run on the final code
+
+`npx playwright test e2e/add-repo-create.spec.ts e2e/add-repo-kickoff.spec.ts --project=desktop-chromium` → 27 passed.
