@@ -554,11 +554,12 @@ const DROP_REASON: Record<string, string> = {
 }
 
 /** "2026-12-20 (in 6 days)": a local date, the days left and the full timestamp as a tooltip. */
-function ExpiryDate({ iso }: { iso: string }) {
+function ExpiryDate({ iso, plain = false }: { iso: string; plain?: boolean }) {
   const [now] = useState(Date.now)
   const t = Date.parse(iso)
   if (Number.isNaN(t)) return <time dateTime={iso}>{iso.slice(0, 10)}</time>
   const days = Math.ceil((t - now) / 86_400_000)
+  if (plain) return <Hint text={new Date(t).toLocaleString()}><time dateTime={iso}>{new Date(t).toLocaleDateString()}</time></Hint>
   const left = days <= 0 ? 'today' : days === 1 ? 'in 1 day' : `in ${days} days`
   return <Hint text={new Date(t).toLocaleString()}><time dateTime={iso}>{new Date(t).toLocaleDateString()} ({left})</time></Hint>
 }
@@ -567,7 +568,10 @@ function ExpiryDate({ iso }: { iso: string }) {
 function ExpiryRule({ c }: { c: BrainCandidate }) {
   const runs = c.runs_left ?? 0
   if (runs <= 0) return <>expires <ExpiryDate iso={c.expires_at} /></>
-  return <>expires after {runs} more {runs === 1 ? 'run' : 'runs'}, not before <ExpiryDate iso={c.expires_at} /></>
+  const t = Date.parse(c.expires_at)
+  const daysPassed = !Number.isNaN(t) && t <= Date.now()
+  if (daysPassed) return <>expires after {runs} more {runs === 1 ? 'run' : 'runs'}</>
+  return <>expires after {runs} more {runs === 1 ? 'run' : 'runs'}, not before <ExpiryDate iso={c.expires_at} plain /></>
 }
 
 /** Learnings seen once: they wait for a second run and expire; Keep makes one a pending note, Drop forgets it. */
