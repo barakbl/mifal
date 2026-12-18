@@ -609,6 +609,7 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   states, copy, missing elements) as findings tied to the requirement ID. The Planner lists one Playwright e2e test per
   owned `verify: screenshot` requirement, the Coder writes them, and Run tests collects their screenshots. A
   `verify: screenshot` requirement with no built screenshot is `missing` (blocking) unless the plan declares it a stub.
+  The Planner also writes a `## Layout` section from the owned screens' light desktop and 360 shots, and the Spec review checks it against them (#1061, `docs/workflows.md`).
   `agent-ui` and `agent-ux` no longer compare with the design: they review quality, and may read the built screenshots.
 - **No UI**: when the brief says no UI the studio hides the build and review (and there is no gate): after **Approve brief**,
   **Split into tickets** opens the same editor. The docs PR (the brief only) is an offer that defaults off; without it the

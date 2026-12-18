@@ -457,3 +457,146 @@ def test_effective_verdict_approves_when_only_screenshot_not_run_findings_are_op
     assert _effective_verdict(v) == "approve"
     real = Finding(severity="should_fix", summary="[R2] real", detail="x")
     assert _effective_verdict(v.model_copy(update={"findings": [tagged, real]})) == "request_changes"
+
+
+# ---- #1061: the plan's layout is checked against the design's shots -----------------------------------------------------
+
+REF_1014 = "1014-add-repo-browse-folders-create-folders-s"
+#: line 15 of #1021's plan (`.mifal/runtime/1021/runs/1/steps/02-planner/output.md`), which the shots do not show
+PLAN_1021_LAYOUT = "Layout: desktop = list + side verdict panel inside a wider modal (`sm:max-w-3xl`)"
+
+
+def design_1014_body() -> str:
+    import json as _json
+
+    from mifal.design_finish import ticket_body
+    from mifal.schemas.studio import SplitScreen
+
+    root = Path(__file__).resolve().parents[2]
+    index = _json.loads((root / "docs" / "design" / REF_1014 / "screenshots" / "index.json").read_text(encoding="utf-8"))
+    light = [s for s in index["shots"] if s["theme"] == "light"]
+    first = light[0]["screen"]
+    shots = [s for s in light if s["screen"] == first]
+    screens = [SplitScreen(screen=a, state=b) for a, b in sorted({(s["screen"], s["state"]) for s in shots})]
+    return f"<!-- mifal:design {REF_1014} -->\n" + ticket_body(
+        goal="Browse folders", acceptance=["It works"], screens=screens, out_of_scope=[], decided=[],
+        design_path=f"docs/design/{REF_1014}/", shots=shots, has_ui=True,
+    )
+
+
+def test_the_spec_reviews_brief_has_the_1021_layout_and_the_shot_paths_with_no_built_shots(project, tmp_path) -> None:
+    from test_runner_brief import make_ctx, spec_node
+
+    from mifal.runtime.brief import build_brief
+    from mifal.runtime.ports import GhIssueDetail
+
+    root = Path(__file__).resolve().parents[2]
+    body = design_1014_body()
+    plan = f"## Goal\n\nx\n\n## Layout\n\n{PLAN_1021_LAYOUT}\n\n## Tests\n\ny\n"
+    ctx = make_ctx(
+        project, tmp_path, role="reviewer", issue=GhIssueDetail(number=7, title="Build", body=body, comments=[]),
+        worktree=root, plan_md=plan, node=spec_node(),
+    )
+    assert not (ctx.run_dir / "spec-shots").exists()
+    prompt = build_brief(ctx).prompt
+    assert "### Plan layout" in prompt and PLAN_1021_LAYOUT in prompt
+    assert f"{root}/docs/design/{REF_1014}/screenshots/desktop-light/" in prompt
+    assert f"{root}/docs/design/{REF_1014}/screenshots/360-light/" in prompt
+    assert "starts with `[Layout]`" in prompt
+    missing = build_brief(ctx.__class__(**{**ctx.__dict__, "plan_md": "## Goal\n\nx\n"})).prompt
+    assert "The plan has no `## Layout` section." in missing
+
+
+def test_the_planner_brief_lists_the_shots_per_screen_for_a_design_ticket_only(project, tmp_path) -> None:
+    from test_runner_brief import make_ctx
+
+    from mifal.runtime.brief import build_brief
+    from mifal.runtime.ports import GhIssueDetail
+
+    root = Path(__file__).resolve().parents[2]
+    design = GhIssueDetail(number=7, title="Build", body=design_1014_body(), comments=[])
+    prompt = build_brief(make_ctx(project, tmp_path / "d", role="planner", issue=design, worktree=root)).prompt
+    assert "## Layout rule" in prompt and "`## Layout` section" in prompt and "`kind: product` and `risk: high`" in prompt
+    assert f"{root}/docs/design/{REF_1014}/screenshots/desktop-light/" in prompt and "360-light/" in prompt
+    plain = GhIssueDetail(number=7, title="Build", body="## Goal\n\nx", comments=[])
+    assert "## Layout rule" not in build_brief(make_ctx(project, tmp_path / "p", role="planner", issue=plain, worktree=root)).prompt
+
+
+def test_enforce_blocks_a_plan_without_a_layout_even_with_no_shots_and_no_requirements() -> None:
+    out = spec_review.enforce(verdict(), "## Goal\n\nx\n", [], "", layout_gap=True)
+    layout = [f for f in out.findings if f.summary.startswith("[Layout]")]
+    assert len(layout) == 1 and layout[0].severity == "blocking" and spec_review.LAYOUT_MARK in layout[0].summary
+    again = spec_review.enforce(out, "## Goal\n\nx\n", [], "", layout_gap=True)
+    assert len([f for f in again.findings if f.summary.startswith("[Layout]")]) == 1
+    assert spec_review.enforce(verdict(), "## Goal\n\nx\n", [], "").findings == []
+    assert spec_review.planner_findings(layout) is True
+    assert spec_review.planner_findings([*layout, Finding(severity="blocking", summary="[R1] Not met")]) is False
+
+
+def layout_body(marker: str = "") -> str:
+    return design_1014_body() + f"\n{marker}\n"
+
+
+def test_a_design_plan_with_a_layout_section_is_approved(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=layout_body(), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert [j.outcome for j in rec.steps if j.node_type == "join"] == ["pass"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_design_plan_without_a_layout_section_goes_back_to_the_planner_not_the_coder(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=layout_body("[fake:layout-none]"), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        joins = [s for s in rec.steps if s.node_type == "join"]
+        assert joins and joins[0].outcome == "fail"
+        v = spec_verdicts(h, rec, n)[0]
+        assert any(f["severity"] == "blocking" and f["summary"].startswith("[Layout]") for f in v["findings"])
+        planners = steps(rec, "Planner")
+        assert len(planners) >= 2 and all(c.via_edge != "e_join_code" for c in steps(rec, "Coder"))
+        prompt = (h.paths.step_dir(str(n), 1, planners[1].id) / "prompt.md").read_text()
+        assert "[Layout]" in prompt and "## Layout" in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_layout_the_reviewer_finds_different_from_the_shots_blocks(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=layout_body("[fake:layout-mismatch]"), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        v = spec_verdicts(h, rec, n)[0]
+        assert v["verdict"] == "request_changes"
+        assert any(f["severity"] == "blocking" and f["summary"].startswith("[Layout]") for f in v["findings"])
+        assert [j.outcome for j in rec.steps if j.node_type == "join"][0] == "fail"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_unedited_pre_1061_spec_prompt_is_refreshed_and_an_edited_one_is_not(project) -> None:
+    path = project.agents_dir / "agent-spec.md"
+    old = frozenset(OLD_AGENT_SEED_HASHES["agent-spec.md"])
+    assert "e4998bcc9f764ce61063de6ab2c72396ee2c869dc71491b3e0df99a3e8e47241" in old
+    path.write_text("my own spec prompt\n")
+    assert refresh_seed_agents(project) == [] and path.read_text() == "my own spec prompt\n"
+    assert "### Plan layout" in (Path(spec_review.__file__).parents[1] / "seeds" / "agents" / "agent-spec.md").read_text()
+
+
+def test_a_reviewers_layout_mismatch_goes_back_to_the_planner() -> None:
+    mismatch = Finding(severity="blocking", summary="[Layout] The plan's desktop layout differs from the shots.")
+    assert spec_review.planner_findings([mismatch]) is True
+    assert spec_review.planner_findings([mismatch, Finding(severity="blocking", summary="[R1] Not met")]) is False

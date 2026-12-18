@@ -35,6 +35,10 @@ Issue #828: the default planner sets `files` on `[fake:files=a.py,b.py]`; the `i
 answers a note per `[fake:inspector-note=<sibling>]` or `[fake:inspector-note=<sibling>:<path>]` marker in its prompt; the
 same markers `inspector-pause=` and `inspector-replan=` (#829) make it suggest a pause or a re-plan.
 
+Issue #1061: for a design ticket (`<!-- mifal:design`) the default planner writes a `## Layout` section;
+`[fake:layout-modal]` makes it a modal with a high-risk `product` decision, `[fake:layout-none]` leaves the section out;
+`[fake:layout-mismatch]` makes the Spec review's verdict a blocking `[Layout]` finding.
+
 Issue #120: the default planner also sets `toggle` on `[fake:toggle]` and `migration` on `[fake:migration]`.
 
 Issue #503: the `triager` role picks the board of a `[fake:board=<id>]` marker (else the first one listed).
@@ -773,6 +777,11 @@ def _spec_verdict(prompt: str, base: VerdictOutput) -> VerdictOutput:
             "verdict": "request_changes", "summary": "A requirement is missing.", "spec": rows,
             "findings": [Finding(severity="blocking", summary=f"[{rows[0].requirement}] Not met. Nothing in the change does this.")],
         })
+    if "[fake:layout-mismatch]" in prompt:  # #1061: the plan's layout differs from the design's shots
+        return base.model_copy(update={
+            "verdict": "request_changes", "summary": "The plan's layout differs from the shots.", "spec": rows,
+            "findings": [Finding(severity="blocking", summary="[Layout] The plan puts the screen in a modal; the shots show a full-window surface.")],
+        })
     return base.model_copy(update={"spec": rows, "summary": f"{len(rows)} of {len(rows)} requirements are met."})
 
 
@@ -1357,6 +1366,18 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
     if files:
         out["files"] = [f.strip() for f in files.group(1).split(",") if f.strip()]
     plan = out.pop("plan", plan)
+    if "<!-- mifal:design" in req.prompt and "[fake:layout-none]" not in req.prompt:  # #1061
+        if "[fake:layout-modal]" in req.prompt:
+            layout = "Desktop: a list plus a side verdict panel inside a wider modal. 360: the same list in a modal."
+            out["decisions"] = [*out["decisions"], {
+                "id": "d3", "title": "Layout differs from the shots", "choice": "A modal instead of a full-window surface",
+                "alternatives": ["Build the full-window surface the shots show"],
+                "reason": "The layout differs from the design's shots; a person should approve it.",
+                "risk": "high", "reversible": False, "kind": "product",
+            }]
+        else:
+            layout = "Desktop: one column per folder level on a full-window surface. 360: a single column."
+        plan = plan.replace("## Tests", f"## Layout\n\n{layout}\n\n## Tests", 1)
     if old_style:
         out["plan_md"] = plan
     else:  # the plan goes to plan.md in the step folder; only the small fields are structured

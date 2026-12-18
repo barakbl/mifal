@@ -128,7 +128,7 @@ from .baseline import BASELINE_TICKET
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
-from . import spec_review, spec_shots
+from . import layout_spec, spec_review, spec_shots
 from . import web_access as web_access_mod
 from . import web_requests as web_req
 from . import stubs as stubs_mod
@@ -1789,8 +1789,9 @@ class RunExecutor:
                             if s.role == "planner" and s.node_type == "agent"), None)
             if planner is not None:  # #1059: no spec is planned for a screenshot requirement: the Planner fixes the plan
                 self._node_change[planner.node_id] = (
-                    "The Spec review found screenshot requirements the plan names no Playwright spec for. "
-                    "Plan a screenshot spec for each:\n" + "\n".join(
+                    "The Spec review found gaps in the plan: a screenshot requirement it names no Playwright spec for, "
+                    "a design ticket's plan with no `## Layout` section, or a `## Layout` that differs from the design's shots. Fix each (plan a screenshot spec; write the "
+                    "layout from the shots):\n" + "\n".join(
                         f"- {f.summary}" for f in self._join_findings(step) if f.severity == "blocking"))
                 r.frontier.append(Activation(node_id=planner.node_id, parents=[step.id]))
                 self._save()
@@ -3058,7 +3059,7 @@ class RunExecutor:
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             issue_change=self._step_change.pop(step.id, ""), findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
-            autonomy=self._autonomy() if planner else 3,
+            autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
             failure_notes=failure_notes, branch_stat=branch_stat,
             test_after_coder=role == "coder" and self._test_check_after(node.id),
@@ -3103,6 +3104,7 @@ class RunExecutor:
                     verdict, self._issue.body if self._issue is not None else "",
                     spec_review.built_shots(self.run_dir), self._latest_plan_md(),
                     spec_shots.read_status(self.run_dir, spec_review.SHOTS_DIR), waived=r.shots_waived is not None,
+                    layout_gap=layout_spec.has_layout_gap(self._latest_plan_md(), self._issue.body if self._issue is not None else ""),
                 )
             verdict = verdict.model_copy(update={"verdict": _effective_verdict(verdict)})
             step.verdict = verdict.verdict

@@ -34,6 +34,8 @@ MAX_IMAGES = 40
 NOT_RUN_MARK = "(screenshot tests not run)"
 #: in the summary of a blocking finding the Planner must fix: the plan names no screenshot spec (#1059)
 PLANNER_MARK = "(plan a screenshot spec)"
+#: #1061: a design ticket's plan without a `## Layout` section; also a finding for the Planner
+LAYOUT_MARK = "(plan a layout)"
 
 _REQ_LINE = re.compile(r"^\s*[-*]\s*\[([^\]\s]+)\]\s*(.*?)\s*(?:\(verify:\s*(\w+)\))?\s*$")
 _BULLET = re.compile(r"^\s*[-*]\s+(?:\[[ xX]\]\s*)?(\S.*?)\s*$")
@@ -185,9 +187,10 @@ def stub_ref(plan_md: str, rid: str) -> str | None:
 
 
 def planner_findings(findings: list[Finding]) -> bool:
-    """#1059: every blocking finding is about a plan without a screenshot spec, so the Planner fixes it, not the Coder."""
+    """#1059: every blocking finding is about a plan without a screenshot spec, or a plan layout (`[Layout]`), so the Planner fixes it, not the Coder."""
     blocking = [f for f in findings if f.severity == "blocking"]
-    return bool(blocking) and all(PLANNER_MARK in f.summary for f in blocking)
+    return bool(blocking) and all(PLANNER_MARK in f.summary or LAYOUT_MARK in f.summary or f.summary.lstrip().startswith("[Layout]")
+                                  for f in blocking)
 
 
 def exempt_finding(f: Finding) -> bool:
@@ -224,14 +227,14 @@ def _tied(f: Finding, row: SpecRow, key: str | None) -> bool:
 
 def enforce(
     v: VerdictOutput, body: str, shots: list[dict[str, Any]], plan_md: str, shots_state: dict[str, Any] | None = None,
-    waived: bool = False,
+    waived: bool = False, layout_gap: bool = False,
 ) -> VerdictOutput:
     """The reviewer's verdict with the runtime's rules applied (see the module doc). The verdict word is left to
     the caller's `_effective_verdict`: it is `request_changes` when a blocking or should-fix finding exists.
     `shots_state` is `spec_shots.read_status` (None: no step ran the screenshot tests). `waived`: a person accepted the
     ticket without screenshots (#1059). By the reason there is no shot: `no_specs` blocks and goes to the Planner,
     `failed` / `error` block and go to the Coder, `no_runner` / `no_chromium` need the person (`cant_verify`, exempt)
-    until `waived`."""
+    until `waived`. `layout_gap` (#1061): a design ticket's plan has no `## Layout` section: one blocking finding for the Planner."""
     reqs = parse_requirements(body)
     known = [r.id for r in reqs]
     rows = list(v.spec)
@@ -326,6 +329,10 @@ def enforce(
             mark = f" {NOT_RUN_MARK}" if key in not_run else ""
             summary = f"{label}Cannot verify{mark}. {row.why or 'Name the evidence that would show it is met.'}".strip()
             findings.append(Finding(severity="should_fix", summary=summary, evidence=list(row.evidence)))
+    if layout_gap and not any(LAYOUT_MARK in f.summary for f in findings):
+        findings.append(Finding(
+            severity="blocking", summary=f"[Layout] The plan has no ## Layout section for this design ticket. {LAYOUT_MARK}",
+        ))
     return v.model_copy(update={"spec": rows, "findings": findings})
 
 
