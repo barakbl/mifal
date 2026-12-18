@@ -362,8 +362,8 @@ and the first console or page error (about 300 characters, `why_text`). The warn
 `option_busy` while a build / change runs, 402 at the budget cap) runs the seed reviewers `agent-ui.md` and `agent-ux.md`
 (the repo's copy, else the packaged seed) as two parallel studio jobs of kind `review` (Sonnet, 20 turns, 10 min, $1.50
 each). Reviewers have no browser: the prompt lists the absolute paths of the in-scope screenshots (grouped by screen and state)
-and **attaches them as images** (`AgentRequest.images`, a streaming user message with base64 `image` blocks; the first 12,
-light and 360 px first; the rest the reviewer opens with the Read tool, `read_dirs` lets it read that folder), with the demo
+and **attaches them as images** (`AgentRequest.images`, a streaming user message with base64 `image` blocks; the first 24,
+one light desktop and one light 360 px shot of every screen first; the rest the reviewer opens with the Read tool, `read_dirs` lets it read that folder), with the demo
 code as their working folder and the brief. They answer `{summary, findings: [{severity, summary, fix, screen, state,
 viewport, theme, selector}]}`. **Every finding must name the shot it is about** (screen, state, viewport and theme of a shot
 in scope); one that names none is dropped and counted (`no_shot`). If the runner cannot attach images

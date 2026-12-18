@@ -813,3 +813,39 @@ def test_without_a_layout_from_the_agent_the_stand_ins_stop_finish(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def _brief_1014():
+    from pathlib import Path
+
+    from mifal.design_brief import parse_brief_markdown
+
+    path = next((Path(__file__).resolve().parents[2] / "docs" / "design").glob("1014-*/brief.md"))
+    return parse_brief_markdown(path.read_text(encoding="utf-8"))
+
+
+def test_design_1014s_screens_each_get_a_desktop_and_a_phone_layout_and_check_layout_names_a_gap():
+    brief = _brief_1014()
+    names = [s.name for s in brief.screens]
+    assert len(names) >= 3
+    screens = [SplitScreen(screen=s.name, state=st) for s in brief.screens for st in (s.states or [""])]
+    layout = [
+        {"screen": n, "surface": "full-window page", "desktop": f"{n}: columns side by side", "phone": f"{n}: one list"}
+        for n in names
+    ]
+    body = df.ticket_body(
+        goal="g", acceptance=[], screens=screens, out_of_scope=[], decided=[], design_path="docs/design/1014-x/",
+        shots=[{"screen": s.screen, "state": s.state, "viewport": "desktop", "theme": "light", "file": "a.png"} for s in screens],
+        has_ui=True, layout=layout,
+    )
+    found = df.layout_of(body)
+    assert set(found) == {" ".join(n.split()).lower() for n in names}
+    df.check_layout([FinishTicket(key="t1", title="t", body=body)], names)  # every screen, both sizes
+    gap = names[-1]
+    bad = body.replace(f"- Phone (360): {gap}: one list", "- Phone (360): ")
+    assert bad != body
+    with pytest.raises(df.BadLayout, match=f"'{gap}' has no Phone"):
+        df.check_layout([FinishTicket(key="t1", title="t", body=bad)], names)
+    cut = body.split(f"### {gap}")[0]
+    with pytest.raises(df.BadLayout, match=f"no Layout for '{gap}'"):
+        df.check_layout([FinishTicket(key="t1", title="t", body=cut)], names)
