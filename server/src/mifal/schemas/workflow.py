@@ -344,6 +344,7 @@ BUILTIN_TYPES: tuple[WorkflowType, ...] = (
     WorkflowType(id="release", name="Release", icon="rocket", color="green", builtin=True, has_template=True),
     WorkflowType(id="design", name="Feature design", icon="palette", color="pink", builtin=True, has_template=True),
     WorkflowType(id="net", name="Safety net", icon="shield", color="teal", builtin=True, has_template=True),
+    WorkflowType(id="publish", name="Publish", icon="globe", color="slate", builtin=True, has_template=True),
 )
 
 

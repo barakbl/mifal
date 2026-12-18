@@ -86,7 +86,7 @@ def test_checks_seeded(client):
     r = client.get(f"{R}/checks")
     assert r.status_code == 200
     items = r.json()
-    assert {c["path"] for c in items} == {"lint.sh", "release.sh", "run-tests.sh"}
+    assert {c["path"] for c in items} == {"lint.sh", "publish-guard.sh", "publish-stage.sh", "release.sh", "run-tests.sh"}
     c = next(c for c in items if c["path"] == "run-tests.sh")
     assert c["name"] == "run-tests" and c["missing"] is False and c["created_at"]
     assert isinstance(c["id"], int)

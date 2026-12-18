@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from .manager import ACTION_NAMES
+from .publish import PublishSettings
 from .common import BRANCH_PATTERN, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
 
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -417,6 +418,8 @@ class RepoSettings(BaseModel):
     manager: ManagerSettings = Field(default_factory=ManagerSettings)
     #: #709: stored as the top-level `web_access:` key (not under `runtime:`); empty = no web access
     web_access: WebAccessSettings = Field(default_factory=WebAccessSettings)
+    #: the publish workflow (docs/publish.md): where static files go, and whether the repo serves them
+    publish: PublishSettings = Field(default_factory=PublishSettings)
 
 
 class RepoSettingsView(BaseModel):

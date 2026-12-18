@@ -3,7 +3,7 @@ import type {
   DesignAcceptance,
   AddRepoRequest, AddRepoResult, InspectorView, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion, FolderListing, FolderVerdict, MkdirResult, AddJob, AddJobList, AddJobRequest, AddOptions, GitHubOwners, GitHubRepoList, IgnoreResult, NameFree, ReviewResult, RepoVisibility,
-  PathInspection, PhoneShots, RepoList, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
+  PathInspection, PhoneShots, RepoList, PublishSettingsView, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
   SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, IssueModel, IssueModelBody, ModelEstimate, ModelFamily, Effort, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -513,6 +513,8 @@ export const api = {
   resumeRuntime: (repo: string) => req<RuntimeStatus>('POST', r(repo, '/runtime/resume')),
   getRepoSettings: (repo: string) => req<RepoSettingsView>('GET', r(repo, '/settings')),
   saveRepoSettings: (repo: string, body: RepoSettings) => req<RepoSettingsView>('PUT', r(repo, '/settings'), body),
+  /** the publish workflow's settings and effective mode (docs/publish.md) */
+  getPublishSettings: (repo: string) => req<PublishSettingsView>('GET', r(repo, '/publish/settings')),
   /** machine + repo checks */
   getDoctor: (repo: string) => req<DoctorReport>('GET', r(repo, '/doctor')),
   /** production verify (docs/prod.md): setup state, live release, release log */
@@ -751,6 +753,7 @@ export const qk = {
   runtime: (repo: string) => ['repo', repo, 'runtime'] as const,
   settings: (repo: string) => ['repo', repo, 'settings'] as const,
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
+  publishSettings: (repo: string) => ['repo', repo, 'publish-settings'] as const,
   prod: (repo: string) => ['repo', repo, 'prod'] as const,
   sandboxes: (repo: string) => ['repo', repo, 'sandboxes'] as const,
   sandboxProof: (repo: string, id: string) => ['repo', repo, 'sandboxes', 'proof', id] as const,

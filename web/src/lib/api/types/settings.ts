@@ -219,6 +219,21 @@ export interface RepoSettings {
   test_map_global_files?: string[]
   /** issue #709: hosts the planner and coder may read (GET only); stored as `web_access:` in config.yaml; absent = untouched */
   web_access?: WebAccessSettings
+  /** the publish workflow (docs/publish.md); absent = the defaults (site, `public`, no URL) */
+  publish?: PublishSettings
+}
+
+export interface PublishSettings {
+  mode: 'site' | 'download'
+  dir: string
+  base_url: string | null
+}
+
+/** `GET /publish/settings`: what the settings come to, and why it is a download */
+export interface PublishSettingsView {
+  settings: PublishSettings
+  effective_mode: 'site' | 'download'
+  reason: string | null
 }
 
 export interface WebAccessSettings {
