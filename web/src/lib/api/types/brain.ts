@@ -92,6 +92,7 @@ export interface LearningStats {
   expiring_this_week?: number
   /** per window ("30", "90" days), then per kind of learning */
   by_kind?: Record<string, Record<string, KindStats>>
+  restated?: number
 }
 /** What became of one kind of learning in a window; `rate` is null below 5 candidates (the counts still show) */
 export interface KindStats {

@@ -167,9 +167,15 @@ def test_the_gate_lists_the_moved_candidates_in_the_digest(tmp_path: Path, vault
 
 
 def test_scores_per_kind_hide_the_rate_below_five_candidates(tmp_path: Path, vault: brain.Vault) -> None:
-    for i in range(5):
-        learning_gate.gate(vault, REPO, [_obs(f"Env {i}", kind="environment")], evidence_of(tmp_path, run_of(i + 1)), now=T0)
-    learning_gate.gate(vault, REPO, [_obs("Flaky one", kind="flaky-test")], evidence_of(tmp_path, run_of(9)), now=T0)
+    # six unrelated candidates, written as the gate stores them (the gate itself would match words and the shared command)
+    learning_gate.gate(vault, REPO, [_obs("Env 0", kind="environment")], evidence_of(tmp_path, run_of(1)), now=T0)
+    (base,) = learning_gate.open_candidates(vault)
+    more = [{**base, "id": f"c-0000000{i}", "title": f"Env {i}", "kind": "environment"} for i in range(1, 5)]
+    more.append({**base, "id": "c-0000000f", "title": "Flaky one", "kind": "flaky-test"})
+    learning_gate._save_candidates(vault, [base, *more])  # noqa: SLF001
+    for c in more:
+        learning_gate.log_event(vault, "proposed", REPO, c["title"], T0, learning_kind=c["kind"])
+        learning_gate.log_event(vault, "candidate", REPO, c["title"], T0, learning_kind=c["kind"])
     # two environment candidates are confirmed 2 and 4 days later by a second run
     for days, i in ((2, 0), (4, 1)):
         (c,) = [c for c in learning_gate.open_candidates(vault) if c["title"] == f"Env {i}"]

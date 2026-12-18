@@ -30,10 +30,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .. import brain_index, features
+from .. import brain, brain_index, features
 from ..brain import Vault
 from ..schemas import NO_SECOND_RUN_KINDS, KindStats, LearningStats, RunRecord
 from ..util import atomic_write
+from . import learning_match
 from .paths import TRACE_JSONL, RuntimePaths
 from .redact import Redactor, default_redactor
 
@@ -471,7 +472,12 @@ def _save_candidates(vault: Vault, items: list[dict[str, Any]], redactor: Redact
 
 
 def open_candidates(vault: Vault, repo: str | None = None) -> list[dict[str, Any]]:
-    return [c for c in load_candidates(vault) if repo is None or c.get("repo") == repo]
+    return [c for c in load_candidates(vault) if repo is None or _is_mine(c, repo)]
+
+
+def _is_mine(cand: dict[str, Any], repo: str) -> bool:
+    """A candidate of `repo`, or a machine fact (no repo): a fact about the machine belongs to every repo."""
+    return cand.get("repo") in (repo, "", None)
 
 
 def log_event(vault: Vault, kind: str, repo: str | None, title: str, now: datetime | None = None, **extra: Any) -> None:
@@ -543,7 +549,7 @@ def rates_line(vault: Vault, repo: str | None = None, now: datetime | None = Non
 def stats(vault: Vault, repo: str | None = None, days: int = STATS_DAYS, now: datetime | None = None) -> LearningStats:
     """The last `days` days: proposed, dropped (no evidence), candidates waiting now, expired, qualified."""
     since = _now(now) - timedelta(days=days)
-    counts = {"proposed": 0, "dropped": 0, "expired": 0, "noted": 0}
+    counts = {"proposed": 0, "dropped": 0, "expired": 0, "noted": 0, "restated": 0}
     by_reason: dict[str, int] = {}
     for e in _jsonl(_raw(vault, EVENTS)):
         if repo is not None and e.get("repo") not in (repo, None):
@@ -557,7 +563,7 @@ def stats(vault: Vault, repo: str | None = None, days: int = STATS_DAYS, now: da
                     by_reason[str(code)] = by_reason.get(str(code), 0) + 1
     return LearningStats(
         proposed=counts["proposed"], dropped=counts["dropped"], candidates=len(open_candidates(vault, repo)),
-        expired=counts["expired"], notes=counts["noted"], dropped_by_reason=dict(sorted(by_reason.items())),
+        expired=counts["expired"], notes=counts["noted"], restated=counts["restated"], dropped_by_reason=dict(sorted(by_reason.items())),
         expiring_this_week=len(expiring(vault, repo, now=now)), by_kind=kind_stats(vault, repo, now),
     )
 
@@ -594,12 +600,18 @@ def count_run(vault: Vault, repo: str, run_key: str) -> int:
         return n
 
 
+def _clock_repo(cand: dict[str, Any]) -> str:
+    """The repo whose runs a candidate waits for: its own, or for a machine fact the first repo that saw it."""
+    repos = [r for r in cand.get("repos") or [] if isinstance(r, str)]
+    return str(cand.get("repo") or (repos[0] if repos else ""))
+
+
 def runs_left(cand: dict[str, Any], vault: Vault) -> int:
     """Finished runs of the repo a candidate still has to wait for (`EXPIRE_RUNS` while its run clock has not started)."""
     base = cand.get("runs_at_first_seen")
     if not isinstance(base, int):
         return EXPIRE_RUNS
-    return max(0, EXPIRE_RUNS - (run_count(vault, str(cand.get("repo") or "")) - base))
+    return max(0, EXPIRE_RUNS - (run_count(vault, _clock_repo(cand)) - base))
 
 
 def expires_at(cand: dict[str, Any]) -> datetime | None:
@@ -623,7 +635,7 @@ def _start_run_clocks(vault: Vault, items: list[dict[str, Any]]) -> bool:
     changed = False
     for c in items:
         if not isinstance(c.get("runs_at_first_seen"), int):
-            c["runs_at_first_seen"] = run_count(vault, str(c.get("repo") or ""))
+            c["runs_at_first_seen"] = run_count(vault, _clock_repo(c))
             changed = True
     return changed
 
@@ -647,7 +659,7 @@ def take_candidate(
     """Remove the open candidate `cid` of `repo` and log why; None when there is none (a second call finds nothing)."""
     with vault.lock:
         items = load_candidates(vault)
-        cand = next((c for c in items if c["id"] == cid and c.get("repo") == repo), None)
+        cand = next((c for c in items if c["id"] == cid and _is_mine(c, repo)), None)
         if cand is None:
             return None
         _save_candidates(vault, [c for c in items if c is not cand])
@@ -656,7 +668,7 @@ def take_candidate(
 
 
 def _expired_in(vault: Vault, items: list[dict[str, Any]], repo: str | None, now: datetime | None) -> list[dict[str, Any]]:
-    return [c for c in items if (repo is None or c.get("repo") == repo) and _is_expired(c, vault, now)]
+    return [c for c in items if (repo is None or _is_mine(c, repo)) and _is_expired(c, vault, now)]
 
 
 def expired_candidates(vault: Vault, repo: str | None = None, now: datetime | None = None) -> list[dict[str, Any]]:
@@ -677,7 +689,7 @@ def expire(vault: Vault, now: datetime | None = None, repo: str | None = None) -
         keep = [c for c in items if c not in gone]
         _save_candidates(vault, keep)
         for c in gone:
-            log_event(vault, "expired", c.get("repo"), str(c.get("title") or ""), now, learning_kind=c.get("kind"))
+            log_event(vault, "expired", _clock_repo(c) or None, str(c.get("title") or ""), now, learning_kind=c.get("kind"))
         return gone
 
 
@@ -691,7 +703,9 @@ class Qualified:
     runs: int
     trigger: str
     kind: str = ""
-    how: str = ""  # "" | same_as | trace | failure_search (a second run) | kind_bar | new_bar (no second run needed)
+    how: str = ""  # "" | same_as | restated | trace | failure_search (a second run) | kind_bar | new_bar (no second run needed)
+    scope: str = ""  # "" (the repo) | "machine": a fact about the machine, seen in `repos`
+    repos: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -701,6 +715,7 @@ class Gated:
     waiting: list[str] = field(default_factory=list)  # titles of candidates
     expired: list[dict[str, Any]] = field(default_factory=list)
     dropped_why: dict[str, list[EvidenceResult]] = field(default_factory=dict)  # title -> the items that failed
+    matched: list[tuple[str, str]] = field(default_factory=list)  # (new learning's title, what it restated)
 
 
 SIGNATURE_TOKENS = 8
@@ -748,7 +763,7 @@ def confirm_by_trace(items: list[dict[str, Any]], repo: str, run: RunEvidence) -
     checks = run.failed_checks()
     out: list[tuple[dict[str, Any], str]] = []
     for c in items:
-        if c.get("repo") != repo or run.run_key in (c.get("runs") or []):
+        if not _is_mine(c, repo) or run.run_key in (c.get("runs") or []):
             continue
         sig = c.get("signature") or make_signature(str(c.get("title") or ""), list(c.get("evidence") or []))
         if failing and matches_trace(list(sig), failing):
@@ -761,6 +776,85 @@ def confirm_by_trace(items: list[dict[str, Any]], repo: str, run: RunEvidence) -
 def _age_s(cand: dict[str, Any], now: datetime | None) -> float:
     seen = _when(str(cand.get("first_seen") or ""))
     return max(0.0, (_now(now) - seen).total_seconds()) if seen else 0.0
+
+
+def _machine_scope(cand: dict[str, Any], repo: str) -> tuple[str, list[str]]:
+    """("machine", every repo that saw it) for a candidate that is a fact about the machine, else ("", [])."""
+    if cand.get("scope") != "machine":
+        return "", []
+    return "machine", list(dict.fromkeys([*(str(r) for r in cand.get("repos") or []), repo]))
+
+
+RECENT_DAYS = 90
+
+
+def _note_docs(vault: Vault, repo: str) -> list[learning_match.Doc]:
+    """The merged notes of `repo` and of `topics/`, with their evidence, ready to compare."""
+    docs: list[learning_match.Doc] = []
+    try:
+        notes = brain_index.list_notes(vault)
+    except Exception:  # noqa: BLE001 - matching is a help: a broken index must not stop the gate
+        log.exception("learning gate: cannot list the notes")
+        return docs
+    for n in notes:
+        if not (n.path.startswith(f"repos/{repo}/") or n.path.startswith("topics/")):
+            continue
+        meta, body = brain.split_frontmatter(vault.read_note(n.path))
+        docs.append(learning_match.Doc("note", n.id, n.title, body, tuple(brain_index.evidence_of(meta, body))))
+    return docs
+
+
+def _recent_titles(vault: Vault, repo: str, now: datetime | None) -> list[learning_match.Doc]:
+    """The titles noted in the last `RECENT_DAYS` days (a note still pending approval, or retired since)."""
+    since = _now(now) - timedelta(days=RECENT_DAYS)
+    out: dict[str, learning_match.Doc] = {}
+    for e in _jsonl(_raw(vault, EVENTS)):
+        at = _when(str(e.get("ts") or ""))
+        if e.get("kind") == "noted" and at is not None and at >= since and e.get("repo") in (repo, None, ""):
+            title = str(e.get("title") or "")
+            out.setdefault(title, learning_match.Doc("recent", title, title))
+    return list(out.values())
+
+
+def _match_docs(
+    vault: Vault, repo: str, items: list[dict[str, Any]], now: datetime | None,
+) -> list[learning_match.Doc]:
+    """What a learning is compared with, in order: the open candidates of the repo and the machine facts (one this very
+    run opened matches too, and the gate does not count it as a second run), the notes, the recent titles."""
+    cands = [
+        learning_match.Doc("candidate", c["id"], str(c.get("title") or ""), str(c.get("body_md") or ""), tuple(c.get("evidence") or []))
+        for c in items if _is_mine(c, repo)
+    ]
+    return cands + _note_docs(vault, repo) + _recent_titles(vault, repo, now)
+
+
+def record_restated(
+    vault: Vault, doc: learning_match.Doc, run_key: str, repo: str, machine: bool, now: datetime | None = None,
+) -> None:
+    """A learning restated a note (or a title noted lately): the note gets the sighting (`runs` + 1 and
+    `last_confirmed`; a machine fact in `topics/` also lists the repo) and the event `restated` is logged. Once per run.
+    A note with a change waiting for approval is not touched (the sighting is only logged): writing the merged branch
+    would conflict with it."""
+    if doc.kind == "note":
+        rel = f"{doc.ref}.md"
+        text = vault.read_note(rel)
+        meta, body = brain.split_frontmatter(text)
+        seen = [r for r in meta.get("restated_runs") or [] if isinstance(r, str)]
+        if run_key in seen:
+            return
+        pending = vault.git("diff", "--name-only", f"{brain.MAIN}...{brain.PENDING}", "--", rel, check=False).strip()
+        if text and not pending:
+            try:
+                runs = int(meta.get("runs") or 1)
+            except (TypeError, ValueError):
+                runs = 1
+            meta.update({"runs": runs + 1, "last_confirmed": _iso(_now(now))[:10], "restated_runs": [*seen, run_key][-20:]})
+            if machine and rel.startswith("topics/"):
+                meta["repos"] = list(dict.fromkeys([*(meta.get("repos") or []), repo]))
+            vault.write_main(rel, brain.make_note(meta, body), f"Restated {rel}: seen again in {run_key}")
+        log_event(vault, "restated", repo, doc.title, now, note=doc.ref, run=run_key)
+        return
+    log_event(vault, "restated", repo, doc.title, now, run=run_key)
 
 
 def _candidate_learning(c: dict[str, Any]) -> Any | None:
@@ -790,7 +884,7 @@ def requalify_open(vault: Vault, repo: str, now: datetime | None = None) -> list
         if repo in done:
             return []
         items = load_candidates(vault)
-        moved = [c for c in items if c.get("repo") == repo and c.get("kind") in NO_SECOND_RUN_KINDS]
+        moved = [c for c in items if _is_mine(c, repo) and c.get("kind") in NO_SECOND_RUN_KINDS]
         out: list[Qualified] = []
         keep = list(items)
         for c in moved:
@@ -831,7 +925,9 @@ def gate(
             runs = [r for r in cand.get("runs") or [] if isinstance(r, str)] + [run.run_key]
             items.remove(cand)
             confirmed_ids.add(cand["id"])
-            out.qualified.append(Qualified(lr, list(cand.get("evidence") or []), len(runs), "observation", lr.kind, how))
+            out.qualified.append(Qualified(
+                lr, list(cand.get("evidence") or []), len(runs), "observation", lr.kind, how,
+                *_machine_scope(cand, repo)))
             log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
             log_event(vault, "confirmed", repo, lr.title, now, how=how, learning_kind=lr.kind, age_s=_age_s(cand, now))
         for lr in learnings:
@@ -843,7 +939,8 @@ def gate(
                 out.dropped_why[lr.title] = verdict.failures()
                 log_event(vault, "dropped", repo, lr.title, now, reasons=verdict.reasons)
                 continue
-            if lr.same_as in confirmed_ids or candidate_id(repo, lr.title) in confirmed_ids:
+            machine = learning_match.is_machine_fact(lr.kind, good)
+            if lr.same_as in confirmed_ids or candidate_id("" if machine else repo, lr.title) in confirmed_ids:
                 continue  # restates a candidate this run already confirmed
             if lr.trigger in ("failure", "repair") and not any(run.points_at_failure(e) for e in good):
                 # no failed check or Repair step behind it (an error in the Coder's own work): an observation
@@ -852,11 +949,25 @@ def gate(
                 out.qualified.append(Qualified(lr, good, 1, lr.trigger, lr.kind))
                 log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
                 continue
-            cand = next((c for c in items if c["id"] == lr.same_as and c.get("repo") == repo), None) if lr.same_as else None
+            cand = next((c for c in items if c["id"] == lr.same_as and _is_mine(c, repo)), None) if lr.same_as else None
+            how = "same_as"
             if cand is None:
                 # a restated candidate of this repo by title is the same fact even when the retro forgot `same_as`
-                cid = candidate_id(repo, lr.title)
+                cid = candidate_id("" if machine else repo, lr.title)
                 cand = next((c for c in items if c["id"] == cid), None)
+            if cand is None:
+                # the same fact in other words: an open candidate (second run), a note or a recent title (a sighting)
+                hit = learning_match.find_match(lr, good, _match_docs(vault, repo, items, now))
+                if hit is not None and hit.doc.kind == "candidate":
+                    cand = next((c for c in items if c["id"] == hit.doc.ref), None)
+                    how = "restated"
+                elif hit is not None:
+                    try:
+                        record_restated(vault, hit.doc, run.run_key, repo, machine, now)
+                    except Exception:  # the sighting is best-effort: it must not cost the run its digest
+                        log.exception("could not record a sighting of %s", hit.doc.ref)
+                    out.matched.append((lr.title, hit.doc.ref if hit.doc.kind == "note" else hit.doc.title))
+                    continue
             if cand is None and lr.kind in NO_SECOND_RUN_KINDS:
                 # made once, never seen twice: the checked evidence is the bar, a person's approval of the diff the check
                 out.qualified.append(Qualified(lr, good, 1, "observation", lr.kind, "kind_bar"))
@@ -865,10 +976,12 @@ def gate(
                 continue
             if cand is None:
                 items.append({
-                    "id": candidate_id(repo, lr.title), "repo": repo, "title": lr.title, "body_md": lr.body_md,
+                    "id": candidate_id("" if machine else repo, lr.title), "repo": "" if machine else repo,
+                    "title": lr.title, "body_md": lr.body_md,
                     "destination": lr.destination, "evidence": good, "runs": [run.run_key], "first_seen": stamp,
                     "last_seen": stamp, "trigger": lr.trigger, "kind": lr.kind, "runs_at_first_seen": n_runs,
                     "signature": make_signature(lr.title, lr.evidence),
+                    **({"scope": "machine", "repos": [repo]} if machine else {}),
                 })
                 out.waiting.append(lr.title)
                 log_event(vault, "candidate", repo, lr.title, now, learning_kind=lr.kind)
@@ -881,8 +994,11 @@ def gate(
             runs.append(run.run_key)
             merged = list(dict.fromkeys([*(cand.get("evidence") or []), *good]))[:3]
             items.remove(cand)
-            out.qualified.append(Qualified(lr, merged, len(runs), lr.trigger, lr.kind, "same_as"))
+            if how == "restated":
+                out.matched.append((lr.title, str(cand.get("title") or "")))
+            scope, repos = _machine_scope(cand, repo)
+            out.qualified.append(Qualified(lr, merged, len(runs), lr.trigger, lr.kind, how, scope, repos))
             log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
-            log_event(vault, "confirmed", repo, lr.title, now, how="same_as", learning_kind=lr.kind, age_s=_age_s(cand, now))
+            log_event(vault, "confirmed", repo, lr.title, now, how=how, learning_kind=lr.kind, age_s=_age_s(cand, now))
         _save_candidates(vault, items, redactor)
     return out

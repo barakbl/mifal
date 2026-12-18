@@ -69,6 +69,8 @@ SYSTEM_PROMPT = (
     "- Every new or changed note must have `why` (why it was added) and `solves` (what problem it solves for the "
     "reader) in its frontmatter. Write each as one or two plain sentences for a non-technical reviewer, with no "
     "internal jargon.\n"
+    "- A learning with `Scope: machine` is a fact about the machine, not the repo: file it in topics/ and list every repo "
+    "it names in `repos:` of the frontmatter.\n"
     "- Raw entries are sources, not notes: read them from the brief, never edit them.\n"
     "- One fact per note under repos/<owner>/<name>/{gotchas,conventions,decisions}/ or topics/. Merge with an existing "
     "note instead of duplicating it. Put the raw entry ids in `sources`.\n"

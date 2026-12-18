@@ -182,8 +182,26 @@ What happens to a learning on its way from the retro to a note, and where it use
   asked once more with the same brief plus "Your evidence failed" (each item and its reason) and may correct it.
   The two calls share one `RETRO_BUDGET_USD`: the retry gets what is left and is skipped when nothing is. No retry
   when nothing was proposed or one learning passes; a failed retry keeps the first answer.
+- **One fact, one entry (issue #1040).** A learning is compared with what already holds the fact before it becomes a
+  candidate (`runtime/learning_match.py`, deterministic, no model call): the open candidates of its repo, the repo's
+  notes and `topics/`, and the titles noted in the last 90 days. Two entries match on any of three signals: their
+  titles share 60% of the smaller title's words (3 at least; plurals count as one word) or title and body share 30%
+  of their words (stop words out, like `make_signature`); their evidence holds the same command after `norm_cmd` (a
+  bare `git` or `ls` does not count, and the texts must share two words); or both cite the same `path: symbol` (a bare path is not enough). The new
+  learning then counts as a sighting: an open candidate becomes confirmed (`how: restated`, second run); a note gets
+  `runs` + 1, `last_confirmed` and the run in `restated_runs` (once per run, written to the merged vault like a
+  re-check since no word changes; a note with a change waiting for approval is only logged) and no candidate is
+  made; a recent title is only logged. Each sighting of a note or a title logs a `restated` event (note id, run),
+  and `learning_stats.restated` counts them. The digest lists every match under "Matched" (`- <title> - matched
+  <note or candidate> (restated)`) so a wrong match is visible.
+- **Facts about the machine.** An `environment` learning whose evidence names no file of the repo, only commands and
+  tools (`sed`, `zsh`, `npm`, `uv`), is a fact about the machine. Its candidate has no repo (`scope: machine`,
+  `repos` lists who saw it); a sighting in any repo of the same mifal home confirms it. The digest says `Scope:
+  machine (repos: ...)`, and the librarian files the note under `topics/` with `repos:` listing every repo, so every
+  repo's agents get it. Facts never cross installations: the vault is per `MIFAL_HOME`.
 - **Candidates are confirmed by what happens.** Any of these makes a later run the candidate's second run, without
-  the retro restating it: the retro sets `same_as` (`how: same_as`); the candidate's `signature` (the longest words
+  the retro restating it: the retro sets `same_as` (`how: same_as`); a restatement the retro did not mark matches
+  (`how: restated`, see above); the candidate's `signature` (the longest words
   of its title and of the error text of its command evidence, at most 8) shows up, 2 words and 60% of them, in the
   failing text of the later run (failed checks' output, errored tool results; `how: trace`); or the failure search
   (`brain_index.failure_notes`' query: the command's words and the most frequent words of the last output lines)

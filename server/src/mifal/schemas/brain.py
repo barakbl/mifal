@@ -165,6 +165,7 @@ class LearningStats(BaseModel):
     expiring_this_week: int = 0  # candidates that expire within 7 days
     #: per window ("30", "90" days), then per kind of learning ("unknown" for events from before the kinds)
     by_kind: dict[str, dict[str, KindStats]] = Field(default_factory=dict)
+    restated: int = 0  # learnings that restated a note or a title noted lately (a sighting, no new candidate)
 
 
 class BrainCandidate(BaseModel):
