@@ -98,6 +98,7 @@ const effortOf = (t: string | undefined): ManagerEffort | null => ((EFFORTS as r
 
 export function managerFromGlobalForm(v: Values, base: ManagerDefaults): ManagerDefaults {
   return {
+    ...base, // keeps what the form has no field for (report_misses)
     enabled: v.mgr_enabled === 'on',
     paused: v.mgr_paused === 'on',
     digest: v.mgr_digest === 'on',

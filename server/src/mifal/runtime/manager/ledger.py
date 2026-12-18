@@ -290,14 +290,20 @@ def on_undone(engine: Engine, action_event_id: int, at: datetime) -> None:
             s.commit()
 
 
-def sweep(engine: Engine, at: datetime) -> None:
-    """Every pass: windows that ended, rows that are old, rows past retention."""
+def sweep(engine: Engine, at: datetime, project: Project | None = None) -> None:
+    """Every pass: windows that ended, rows that are old, rows past retention (their stored briefs go with them)."""
+    old = col(SuggestionRow.at) < _stamp(at - timedelta(days=RETENTION_DAYS_LEDGER))
     with Session(engine) as s:
         for row in s.exec(select(SuggestionRow).where(SuggestionRow.outcome == "pending")).all():
             _sweep(row, at)
             s.add(row)
-        s.exec(delete(SuggestionRow).where(col(SuggestionRow.at) < _stamp(at - timedelta(days=RETENTION_DAYS_LEDGER))))
+        gone = [i for i in s.exec(select(SuggestionRow.id).where(old)).all() if i is not None]
+        s.exec(delete(SuggestionRow).where(old))
         s.commit()
+    if project is not None and gone:
+        from . import track
+
+        track.delete_briefs(project, gone)
 
 
 # ---- backfill ------------------------------------------------------------------------------------

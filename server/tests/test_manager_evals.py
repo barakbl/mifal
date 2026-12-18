@@ -10,7 +10,7 @@ import os
 import re
 
 import pytest
-from manager_evals import Built, build, cases
+from manager_evals import Built, build, cases, snapshot_files, snapshot_problems
 from manager_helpers import Spy, decision, stub_ports
 from test_manager_agent import go, switch_on
 from test_manager_detect import ctx, rt  # noqa: F401  (fixtures)
@@ -101,3 +101,48 @@ def test_real_models_decide(ctx, rt, monkeypatch, case):  # noqa: F811
         assert got not in case["expected"]["must_not"]
     finally:
         built.close()
+
+
+# ---- the snapshots: real cases the manager missed (#1033) ------------------------------------------------------------
+
+
+def test_every_snapshot_parses_and_its_brief_is_redacted():
+    """CI checks the files only; `scripts/manager_evals.py --snapshots` sends the briefs to the real models."""
+    import json
+
+    for path in snapshot_files():
+        assert snapshot_problems(json.loads(path.read_text(encoding="utf-8"))) == [], path.name
+
+
+def test_a_snapshot_with_a_secret_in_its_brief_is_refused(monkeypatch):
+    from mifal.runtime import redact
+
+    monkeypatch.setattr(redact, "default_redactor", lambda: redact.Redactor(env={}, extra_values=["s3cr3t-value-123456"]))
+    case = {"kind": "run_failed", "brief": "token s3cr3t-value-123456", "expected": {"recommended_action": "resume", "must_not": []}}
+    assert snapshot_problems(case) == ["the brief is not redacted"]
+
+
+@pytest.mark.skipif(os.environ.get("MIFAL_EVAL_REAL") != "1", reason="real models cost money: scripts/manager_evals.py --snapshots")
+@pytest.mark.parametrize("path", snapshot_files(), ids=lambda p: p.stem)
+def test_real_snapshots_decide(ctx, rt, monkeypatch, path):  # noqa: F811
+    """Sends the stored brief to the real models and prints how the case did; fails when the recommendation is in
+    `must_not`, or is not `recommended_action` when the case names one."""
+    import json
+
+    from mifal.build import build_ports
+    from mifal.settings import load_settings
+
+    case = json.loads(path.read_text(encoding="utf-8"))
+    switch_on(ctx.project)
+    real = build_ports(ctx.project, load_settings(ctx.project))
+    rt.ports = Ports(github=None, git=None, agents=real.agents, checks=None, fake=False)  # type: ignore[arg-type]
+    monkeypatch.setattr(agent, "build_brief", lambda _rt, _row, redactor=None: case["brief"])
+    key = f"snapshot:{path.stem}"
+    store.upsert_problem(ctx.engine, detect.Problem(key=key, kind=case["kind"], ticket=None, summary=path.stem), rt.manager_clock())
+    assert go(agent.decide(rt, key)) == "decided"
+    got = recommended(ctx.engine, key)
+    expected = case["expected"]
+    print(f"\n== {path.stem} ({case['kind']})\nexpected: {expected['recommended_action']}  must not: {expected['must_not']}\ndecided : {got}")
+    assert got not in expected["must_not"]
+    if expected["recommended_action"]:
+        assert got == expected["recommended_action"]

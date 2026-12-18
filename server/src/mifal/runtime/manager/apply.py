@@ -161,7 +161,8 @@ async def _apply(
         },
     )
     store.ledger_hook(ledger.record_choice, ctx.engine, row.last_decision_id, name, params, source, person, now)
-    store.set_state(ctx.engine, row.key, "handling")
+    # (a track record item has no cause to wait for: the click settles it)
+    store.set_state(ctx.engine, row.key, "resolved" if row.kind == "track_record" else "handling")
     how = "edited" if "edited_from" in extra else "picked"
     await asyncio.to_thread(  # vault file I/O and the librarian: not on the event loop
         learn.record_choice,
@@ -170,6 +171,21 @@ async def _apply(
     )
     ctx.bus.attention()
     return outcome.message
+
+
+async def demote(ctx: RepoContext, key: str, *, person: str | None = "owner") -> str:
+    """The owner approves "Stop doing <action> automatically for <kind>?": the action's level becomes `suggest` for this
+    repo, logged and with Undo like any option. Only the item that carries the offer can do it (409 otherwise)."""
+    row = store.get_problem(ctx.engine, key)
+    if row is None:
+        raise ApplyError(404, "Unknown problem")
+    if row.kind != "track_record" or row.state != "waiting_owner":
+        raise ApplyError(409, "There is no such offer")
+    options = _decision(ctx, row).get("options") or []
+    index = next((i for i, o in enumerate(options) if isinstance(o, dict) and o.get("action") == "demote"), None)
+    if index is None:
+        raise ApplyError(409, "There is no such offer")
+    return await apply_option(ctx, key, index, person=person)
 
 
 def promote(ctx: RepoContext, key: str) -> str:
@@ -224,7 +240,9 @@ async def undo_event(ctx: RepoContext, event_id: int) -> str:
         store.mark_undone(ctx.engine, event_id, undo_id)
         if event.problem_key:
             row = store.get_problem(ctx.engine, event.problem_key)
-            if row is not None and row.state != "resolved":
+            if row is not None and row.kind == "track_record":
+                store.set_state(ctx.engine, row.key, "ignored")  # the offer is not raised again for these cases
+            elif row is not None and row.state != "resolved":
                 store.bump_auto(ctx.engine, row.key, to=max(row.auto_actions, load_manager(ctx.project).max_auto_per_cause))
                 store.set_state(ctx.engine, row.key, "open")
                 learn.record_choice(ctx, row, "undone", choice=f"undid {data.get('action')}: {data.get('label') or ''}")

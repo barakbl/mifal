@@ -290,7 +290,10 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     phone_audit_timeout_s: numValue(SPECS.phone_audit_timeout_s, v.phone_audit_timeout_s, base.phone_audit_timeout_s),
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
-    manager: managerFromRepoForm(v),
+    manager: {
+      ...managerFromRepoForm(v),
+      ...(base.manager?.report_misses == null ? {} : { report_misses: base.manager.report_misses }), // set in config.yaml; the form keeps it
+    },
     ...(v.web_domains === undefined ? {} : { web_access: webAccessFromForm(v, base) }), // a form without the row leaves it alone
   }
 }

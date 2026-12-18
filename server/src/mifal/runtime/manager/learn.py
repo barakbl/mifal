@@ -113,6 +113,40 @@ def note_text(rt: Any, kind: str) -> str:
     return body if len(body) <= NOTE_CHARS else body[:NOTE_CHARS] + "…"
 
 
+def _any_failed(ctx: RepoContext, decision_ids: list[int]) -> bool:
+    """One of the picks (by the decision event they were made on) is `failed` in the suggestion ledger."""
+    if not decision_ids:
+        return False
+    from sqlmodel import Session, col, select
+
+    from ...db import SuggestionRow
+
+    with Session(ctx.engine) as s:
+        return s.exec(select(SuggestionRow.id).where(
+            col(SuggestionRow.decision_event_id).in_(decision_ids), SuggestionRow.outcome == "failed",
+        )).first() is not None
+
+
+def write_lesson(ctx: RepoContext, kind: str, text: str, redactor: Redactor | None = None) -> bool:
+    """The harness review's "Teach this repo": the cases where the recommendations for `kind` missed, as a raw brain
+    entry the librarian folds into "How the owner handles <kind>". False when nothing was written."""
+    env = _env(ctx)
+    if env is None:
+        return False
+    repo = librarian.repo_name(env)
+    if not repo:
+        return False
+    body = "\n".join([
+        f"# The recommendations for {kind} problems missed", "",
+        f"Fold this into `{note_path(repo, kind)}`, titled \"{note_title(kind)}\": what the manager recommended and "
+        "what worked instead, so the next recommendation for this kind of problem fits. Keep the earlier lines of that note.",
+        "", text,
+    ])
+    librarian.vault_of(env).write_raw("feedback", f"manager misses {kind}", body, repo=repo, redactor=redactor or default_redactor())
+    librarian.schedule(env, repo)
+    return True
+
+
 @dataclass(frozen=True)
 class Promotion:
     action: str
@@ -144,6 +178,7 @@ def promotion_for(ctx: RepoContext, row: ManagerProblemRow, options: list[dict[s
         if target is not None and store.data_of(target).get("kind") == row.kind:
             last_undo[str(data.get("action"))] = max(last_undo.get(str(data.get("action")), 0), e.id or 0)
     counts: dict[str, int] = {}
+    picks: dict[str, list[int]] = {}  # action -> decision events of the counted picks
     for e in events:
         data = store.data_of(e)
         if e.kind != "owner_choice" or data.get("kind") != row.kind or data.get("dismissed") or data.get("promoted"):
@@ -152,10 +187,16 @@ def promotion_for(ctx: RepoContext, row: ManagerProblemRow, options: list[dict[s
         if not isinstance(name, str) or data.get("undone") or e.at < cutoff or (e.id or 0) < last_undo.get(name, 0):
             continue
         counts[name] = counts.get(name, 0) + 1
+        if isinstance(data.get("decision"), int):
+            picks.setdefault(name, []).append(data["decision"])
+    if row.kind == "track_record":
+        return None  # (the offers of the track record are not made automatic)
     for option in offered:
         name = str(option.get("action"))
         if counts.get(name, 0) < PROMOTE_AFTER or name in levels.NEVER_AUTO_UNLESS_EXPLICIT:
             continue
+        if _any_failed(ctx, picks.get(name, [])):
+            continue  # one of the picks did not hold: making it automatic would repeat it
         if row.kind != "environment" and name in ("answer", "draft_answer", "answer_environment_retry"):  # as auto.py
             continue  # auto.maybe_auto never runs these by itself for this kind: the offer would change nothing
         if levels.level_of(settings, name) != "suggest":
