@@ -484,16 +484,30 @@ bullets under `## Acceptance criteria`.
   the plan lists no test for it). When they did not run it is `cant_verify` (should-fix, naming the missing evidence).
   A requirement the plan declares a stub (a plan line `Stub: R7 (why)`) is never `missing` or `partial`, whatever the
   agent wrote (`runtime/spec_review.py`); Spec coverage shows it as "stub → #950".
-- **Where the screenshot tests run (#953).** Run tests of a design ticket (body starts with `<!-- mifal:design <ref> -->`)
+- **Where the screenshot tests run (#953, #1059).** Run tests of a design ticket (body starts with `<!-- mifal:design <ref> -->`)
   also runs, after the repo's tests pass, only the Playwright specs the plan names (plus changed `e2e/*.spec.*` files
   that mention `MIFAL_SPEC_SHOTS_DIR`): `npx playwright test <those files>` in the folder of the nearest
   `playwright.config.*` (`web/`), which boots its own fake backend, with `MIFAL_SPEC_SHOTS_DIR=<run>/spec-shots`. The
-  result is `<run>/spec-shots/status.json` (`ran` or `not_run` and why), and the step summary says
-  `Design screenshots: 14 shots from 2 specs` or why none were taken. When Chromium is missing the summary says so
-  (`npx playwright install chromium`); no Node or Playwright, no listed spec, a skipped or failed Run tests and
-  `tests_in: ci` also count as not run. A spec that fails does not fail Run tests (CI runs it). Findings about shots
-  that were never taken carry `(screenshot tests not run)`: the join does not send the run back to the Coder for
-  them, since it cannot fix them.
+  result is `<run>/spec-shots/status.json` (`ran` or `not_run` and why, plus the tail of the spec output when one
+  failed), and the step summary says `Design screenshots: 14 shots from 2 specs` or why none were taken. A design ticket
+  always takes its shots, whatever `tests_in` says (also `ci`, or no test command, or no test near the change): they need
+  Node, Playwright and Chromium, not the repo's test suite. A spec that fails does not fail Run tests (CI runs it).
+- **A screenshot requirement without a shot (#1059).** A `verify: screenshot` requirement that ends without a built shot
+  blocks the merge, by the reason it has none:
+
+  | reason | what happens |
+  |---|---|
+  | `no_specs` (the plan names no spec) | blocking finding `(plan a screenshot spec)`: the join goes back to the Planner ("plan a screenshot spec for R…") |
+  | `failed` (Run tests failed or the step could not start), or the specs ran and saved no shot | blocking finding to the Coder, with the spec output |
+  | `no_runner`, `no_chromium` | `cant_verify` (not counted by the join), and the End waits at a **Screenshots?** User review |
+
+  At **Screenshots?** the person installs what is missing and chooses **retry** (Run tests runs again and takes the shots)
+  or **accept without screenshots**. Accepting needs a note (why), works from the run page, the manager (Telegram) and
+  `mifal issue answer <n> -a accept --note "why"`, never from a GitHub reply, and is logged with who and why
+  (`run.json` `shots_waived`, an event `Accepted without screenshots by …`, and the Spec review row says so). The merge
+  then goes on. Nothing else turns a `cant_verify` on a screenshot requirement into a merge. Findings about shots that
+  were never taken carry `(screenshot tests not run)`: the join does not send the run back to the Coder for them, since
+  it cannot fix them.
 - **UI and UX reviews** no longer compare with the design's screenshots; they keep reviewing quality and may read the
   built screenshots when present.
 - **Repos that are already set up.** `seed_repo` writes `agent-spec.md` when it is absent, and replaces `agent-ui.md` and

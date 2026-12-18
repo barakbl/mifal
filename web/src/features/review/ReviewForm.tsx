@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { QuestionOptions, recommendedOption } from './QuestionOptions'
 import { defaultPicks, toChoices, WebHostChoices, type WebPick } from './WebHostChoices'
 import { useReviewActions, type ReviewResult } from './hooks'
-import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, NOT_DONE_CHOICES, notDoneLabel, OVERLAP_CHOICES, overlapLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
+import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, NOT_DONE_CHOICES, notDoneLabel, SCREENSHOTS_CHOICES, screenshotsLabel, OVERLAP_CHOICES, overlapLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
 import { repoPath, useRepoId } from '@/lib/repo'
 
 export interface ReviewFormProps {
@@ -161,6 +161,43 @@ function NotDone({ review, choice, onChoose, disabled }: { review: StepReview; c
   )
 }
 
+/** "Screenshots?" (#1059): why the design screenshots were not taken, then retry or accept without them. */
+function Screenshots({ review, choice, onChoose, disabled }: { review: StepReview; choice: string; onChoose: (v: string) => void; disabled?: boolean }) {
+  return (
+    <div className="space-y-4" data-testid="review-screenshots">
+      <section aria-labelledby="review-screenshots-headline" className="space-y-1.5">
+        <h3 id="review-screenshots-headline" className="text-sm font-medium">The design screenshots could not be taken</h3>
+        <ul className="list-disc space-y-1 rounded-lg border bg-card py-2.5 pr-3 pl-7 text-sm" data-testid="review-reasons">
+          {(review.reasons ?? []).map((r, i) => <li key={i}>{r}</li>)}
+        </ul>
+      </section>
+      <fieldset className="space-y-2" disabled={disabled}>
+        <legend className="mb-1.5 text-sm font-medium">What should happen?</legend>
+        {SCREENSHOTS_CHOICES.map((c) => (
+          <label
+            key={c.value}
+            className={cn(
+              'flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg border bg-background px-3 py-2.5 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-60',
+              choice === c.value && 'border-brand/50 bg-brand/6',
+            )}
+          >
+            <input
+              type="radio"
+              name="screenshots-choice"
+              value={c.value}
+              checked={choice === c.value}
+              onChange={() => onChoose(c.value)}
+              className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand,currentColor)]"
+              data-testid={`choice-${c.value}`}
+            />
+            <span className="min-w-0"><span className="block font-medium">{c.label}</span><span className="block text-xs text-muted-foreground">{c.hint}</span></span>
+          </label>
+        ))}
+      </fieldset>
+    </div>
+  )
+}
+
 /** "The ticket changed while it ran": what changed, then one of three choices (radio group, 44px targets on mobile). */
 function TicketChanged({ review, choice, onChoose, disabled }: { review: StepReview; choice: string; onChoose: (v: string) => void; disabled?: boolean }) {
   return (
@@ -217,6 +254,12 @@ export function ReviewAnswers({ review, output }: { review: StepReview; output?:
           <p className="text-sm">Choice: <span className="font-medium">{notDoneLabel(review.answers[0]) ?? 'none'}</span></p>
         </div>
       )}
+      {review.kind === 'screenshots' && (
+        <div className="space-y-2" data-testid="review-screenshots-answer">
+          <ul className="list-disc space-y-1 pl-5 text-sm">{(review.reasons ?? []).map((r, i) => <li key={i}>{r}</li>)}</ul>
+          <p className="text-sm">Choice: <span className="font-medium">{screenshotsLabel(review.answers[0]) ?? 'none'}</span></p>
+        </div>
+      )}
       {review.kind === 'overlap' && (
         <div className="space-y-2" data-testid="review-overlap-answer">
           {(review.overlaps ?? []).length > 0 && <OverlapList review={review} testId="review-overlaps-answered" />}
@@ -237,7 +280,7 @@ export function ReviewAnswers({ review, output }: { review: StepReview; output?:
             </li>
           ))}
         </ol>
-      ) : review.kind === 'environment' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? null : (
+      ) : review.kind === 'environment' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' || review.kind === 'screenshots' ? null : (
         output?.trim() && <div className="max-h-80 overflow-y-auto rounded-lg border bg-card px-3 py-2.5"><MarkdownPreview source={output} /></div>
       )}
       {review.note.trim() && (
@@ -289,7 +332,7 @@ function ReviewFormBody({
   const [params] = useSearchParams()
   const suggested = params.get('draft') // "Write my own" in the inbox: the manager's draft is the starting text
   const [draft, setDraft] = useState<ReviewDraft>(() => {
-    const d = loadDraft(key, review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? 1 : questions.length) // ticket_changed: answers[0] is the choice
+    const d = loadDraft(key, review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' || review.kind === 'screenshots' ? 1 : questions.length) // ticket_changed: answers[0] is the choice
     if (!suggested || d.note.trim() !== '' || d.answers.some((x) => x.trim() !== '')) return d // a saved draft wins
     if (review.kind === 'questions' && d.answers.length > 0) return { ...d, answers: d.answers.map((x, i) => (i === 0 ? suggested : x)) }
     return { ...d, note: suggested }
@@ -308,9 +351,10 @@ function ReviewFormBody({
 
   const finished = !!review.answered_at || review.closed
   const githubUrl = commentUrl ?? review.comment_url ?? null
-  const canSend = hasContent(review.kind, draft) && !busy && !stale
+  const needsWhy = review.kind === 'screenshots' && draft.answers[0] === 'accept' && draft.note.trim() === '' // the waiver is logged with its why
+  const canSend = hasContent(review.kind, draft) && !needsWhy && !busy && !stale
   // "Write my own" seeds the note of a choice-only review: say why Send is still off
-  const needsChoice = (review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done') && !draft.answers[0]?.trim() && draft.note.trim() !== ''
+  const needsChoice = (review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' || review.kind === 'screenshots') && !draft.answers[0]?.trim() && draft.note.trim() !== ''
   const update = (next: ReviewDraft) => { setDraft(next); saveDraft(key, next) }
 
   // return focus to the button that opened the confirm step
@@ -327,7 +371,7 @@ function ReviewFormBody({
   const send = async () => {
     if (!canSend) return
     settle(await answer.mutateAsync({
-      answers: review.kind === 'questions' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? draft.answers.map((a) => a.trim()) : [],
+      answers: review.kind === 'questions' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' || review.kind === 'screenshots' ? draft.answers.map((a) => a.trim()) : [],
       note: draft.note.trim(),
       ...(webHosts.length > 0 ? { web_choices: toChoices(webHosts, webPicks) } : {}),
     }))
@@ -413,6 +457,8 @@ function ReviewFormBody({
           <Overlap review={review} choice={draft.answers[0] ?? ''} onChoose={(v) => update({ ...draft, answers: [v] })} disabled={stale} />
         ) : review.kind === 'not_done' ? (
           <NotDone review={review} choice={draft.answers[0] ?? ''} onChoose={(v) => update({ ...draft, answers: [v] })} disabled={stale} />
+        ) : review.kind === 'screenshots' ? (
+          <Screenshots review={review} choice={draft.answers[0] ?? ''} onChoose={(v) => update({ ...draft, answers: [v] })} disabled={stale} />
         ) : review.kind === 'environment' ? null : (
           <div className="space-y-4">
             {output?.trim() ? (
@@ -433,14 +479,14 @@ function ReviewFormBody({
             <WebHostChoices hosts={webHosts} picks={webPicks} onChange={setWebPicks} disabled={stale} />
           </section>
         )}
-        {review.kind === 'web_access' ? null : review.kind === 'environment' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? (
+        {review.kind === 'web_access' ? null : review.kind === 'environment' || review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' || review.kind === 'screenshots' ? (
           <div className="space-y-1.5">
-            <label htmlFor={`${formId}-note`} className="text-sm font-medium">Note <span className="font-normal text-muted-foreground">(optional)</span></label>
+            <label htmlFor={`${formId}-note`} className="text-sm font-medium">Note <span className="font-normal text-muted-foreground">{review.kind === 'screenshots' ? '(required to accept)' : '(optional)'}</span></label>
             <Textarea
               id={`${formId}-note`}
               value={draft.note}
               onChange={(e) => update({ ...draft, note: e.target.value })}
-              placeholder={review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? 'Anything the next step should know. It is kept with the run' : 'What did you change? It is kept with the run'}
+              placeholder={review.kind === 'screenshots' ? 'Why you accept it without screenshots. It is logged with your name' : review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' ? 'Anything the next step should know. It is kept with the run' : 'What did you change? It is kept with the run'}
               disabled={stale}
               data-testid="review-note"
               className="max-h-48 min-h-16 bg-background md:text-sm"
@@ -513,6 +559,7 @@ function ReviewFormBody({
     </div>
   ) : (
     <div className="space-y-3">
+      {needsWhy && <p className="text-xs text-muted-foreground" data-testid="review-needs-why">Say why you accept it without screenshots.</p>}
       {needsChoice && <p id={`${formId}-pick`} className="text-xs text-muted-foreground" data-testid="review-pick-choice">Pick a choice to send.</p>}
       <Button className="w-full max-md:h-11 sm:w-auto" onClick={() => void send()} disabled={!canSend} aria-describedby={needsChoice ? `${formId}-pick` : undefined} data-testid="review-send" aria-keyshortcuts="Control+Enter Meta+Enter">
         {answer.isPending ? <RotateCwIcon className="animate-spin" /> : review.kind === 'environment' ? <RotateCwIcon /> : <SendIcon />}

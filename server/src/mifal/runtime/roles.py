@@ -597,6 +597,13 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "to the Planner with a note), **wontfix** (close the PR and the issue, the note is the reason) or "
             "**backlog** (close the PR, the issue stays open). Reply with one of these words."
         )
+    elif review.kind == "screenshots":
+        parts.append("The design screenshots could not be taken, so the screenshot requirements have no evidence:")
+        parts.append("\n".join(f"- {x}" for x in review.reasons) or "- _No reason recorded._")
+        parts.append(
+            "Install what is missing, then choose **retry** (the tests run again and take the shots), or **accept** "
+            "the ticket without screenshots (say why in the note; it is logged). Reply with one of these words."
+        )
     elif review.kind == "web_access":
         parts.append("The agent stopped because it needs to read these hosts:")
     elif review.kind == "questions":

@@ -196,6 +196,7 @@ _REVIEW_HEADINGS = {
     "ticket_changed": "the ticket changed while it ran",
     "overlap": "another ticket already does part of this one",
     "not_done": "it looks like nothing was fixed",
+    "screenshots": "the design screenshots could not be taken",
     "studio": "mifal is designing this feature in the studio",
     "net": "mifal is building the safety net",
     "web_access": "an agent asks to read a web host",

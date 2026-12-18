@@ -37,6 +37,7 @@ from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, FollowUp, IssueRow
 from ..schemas import (
+    ShotsWaiver,
     SETUP_TARGET,
     Activation,
     AgentNode,
@@ -988,6 +989,9 @@ class RunExecutor:
             if review.kind == "overlap":  # the held Coder goes on, the planner narrows the plan, or the run waits
                 self._answer_overlap(step, review)
                 continue
+            if review.kind == "screenshots":  # accept without screenshots, or run the tests again
+                self._answer_screenshots(step, review)
+                continue
             if review.kind == "not_done":  # merge anyway, or back to the Coder / the Planner with the note
                 await self._answer_not_done(step, review)
                 continue
@@ -1174,6 +1178,7 @@ class RunExecutor:
         acts, r.frontier = list(r.frontier), []
         held = await self._held_for_criteria(acts, change)
         held += await self._held_for_overlap([a for a in acts if not any(a is h for h in held)])
+        held += await self._held_for_screenshots([a for a in acts if not any(a is h for h in held)])
         held += await self._held_for_not_done([a for a in acts if not any(a is h for h in held)])
         if held:
             acts = [a for a in acts if not any(a is h for h in held)]
@@ -1294,6 +1299,61 @@ class RunExecutor:
             await self._wait_for_answer(step, review, render_review_md(review, None))
             held += group
         return held
+
+    # ---- a design ticket whose screenshots cannot be taken (#1059) ---------------------------
+
+    async def _held_for_screenshots(self, acts: list[Activation]) -> list[Activation]:
+        """The run reaches an End that delivers, the ticket is a design ticket with `verify: screenshot` requirements
+        that have no shot, and the tools to take them are missing (`no_runner`, `no_chromium`): hold the End and ask the
+        person to install them (retry) or to accept without screenshots (logged)."""
+        r = self.record
+        if r.kind != "issue" or r.shots_waived is not None or self.graph is None or not self._design_ticket():
+            return []
+        held = [a for a in acts if isinstance(end := self.graph.nodes.get(a.node_id), EndNode) and end.deliver]
+        if not held or self._issue is None:
+            return []
+        status = spec_shots.read_status(self.run_dir, spec_review.SHOTS_DIR)
+        reason = str((status or {}).get("reason") or "")
+        if not status or status.get("state") != "not_run" or reason not in spec_shots.ENVIRONMENT_REASONS:
+            return []
+        have = {i.lower() for s in spec_review.built_shots(self.run_dir) for i in s["requirements"]}
+        missing = [
+            q.id for q in spec_review.parse_requirements(self._issue.body)
+            if q.verify == "screenshot" and q.id.lower() not in have
+            and spec_review.stub_ref(self._latest_plan_md(), q.id) is None
+        ]
+        if not missing:
+            return []
+        step = self._new_step(
+            Activation(node_id=held[0].node_id, parents=list(held[0].parents)), ("review", "Screenshots?", None, None)
+        )
+        review = StepReview(
+            kind="screenshots", held=[a.model_copy() for a in held],
+            reasons=[f"{spec_shots.reason_text(reason)}; no screenshot for: {', '.join(missing)}"],
+        )
+        self._event("info", f"Design screenshots missing for {', '.join(missing)}: {spec_shots.reason_text(reason)}", step=step.id)
+        await self._wait_for_answer(step, review, render_review_md(review, None))
+        return held
+
+    def _answer_screenshots(self, step: StepRecord, review: StepReview) -> None:
+        """accept: log who and why, the held End goes on; retry: the Run tests step runs again (the gate looks again)."""
+        r = self.record
+        answer = spec_shots.screenshots_choice(review.answers[0] if review.answers else "")
+        if answer == "accept":
+            who = f"@{review.answered_by}" if review.answered_by else "manager" if review.answer_source == "manager" else "ui"
+            why = review.note.strip()
+            r.shots_waived = ShotsWaiver(by=who, why=why, at=now_iso())
+            self._event("info", f"Accepted without screenshots by {who}: {why}", step=step.id)
+            r.frontier.extend(review.held)
+        else:
+            tests = next(
+                (s for s in sorted(r.steps, key=lambda s: s.index, reverse=True)
+                 if s.node_type == "check" and s.check_kind == "test"), None)
+            if tests is None:  # no Run tests step to run again: the End asks again at once
+                r.frontier.extend(review.held)
+            else:
+                r.frontier.append(Activation(node_id=tests.node_id, parents=[step.id]))
+        self._save()
 
     # ---- a run that fixed nothing (issue #710) -----------------------------------------------
 
@@ -1724,6 +1784,17 @@ class RunExecutor:
                     "retries_exhausted",
                     f"{step.node_name} {what} {taken} times; limit is {e.max_retries} retries", step.id,
                 )
+        if outcome == "fail" and step.node_type == "join" and self._plan_findings_only(step):
+            planner = next((s for s in sorted(r.steps, key=lambda s: s.index, reverse=True)
+                            if s.role == "planner" and s.node_type == "agent"), None)
+            if planner is not None:  # #1059: no spec is planned for a screenshot requirement: the Planner fixes the plan
+                self._node_change[planner.node_id] = (
+                    "The Spec review found screenshot requirements the plan names no Playwright spec for. "
+                    "Plan a screenshot spec for each:\n" + "\n".join(
+                        f"- {f.summary}" for f in self._join_findings(step) if f.severity == "blocking"))
+                r.frontier.append(Activation(node_id=planner.node_id, parents=[step.id]))
+                self._save()
+                return
         group = f"{step.id}:{outcome}" if len(edges) > 1 else None
         for e in edges:
             r.frontier.append(Activation(node_id=e.target, via_edge=e.id, parents=[step.id], group=group))
@@ -1731,6 +1802,10 @@ class RunExecutor:
         for e in edges:
             if e.label:
                 await self._apply_labels(lambda held, label=e.label: on_edge(held, label))  # type: ignore[misc]
+
+    def _plan_findings_only(self, join: StepRecord) -> bool:
+        """The join's blocking findings all say the plan names no screenshot spec (`spec_review.PLANNER_MARK`)."""
+        return spec_review.planner_findings(self._join_findings(join))
 
     def _soft_fix_applies(self, step: StepRecord, outcome: Outcome) -> bool:
         """A failed join whose findings are should-fix only, on a join that keeps the review loop lean."""
@@ -3027,7 +3102,7 @@ class RunExecutor:
                 verdict = spec_review.enforce(
                     verdict, self._issue.body if self._issue is not None else "",
                     spec_review.built_shots(self.run_dir), self._latest_plan_md(),
-                    spec_shots.read_status(self.run_dir, spec_review.SHOTS_DIR),
+                    spec_shots.read_status(self.run_dir, spec_review.SHOTS_DIR), waived=r.shots_waived is not None,
                 )
             verdict = verdict.model_copy(update={"verdict": _effective_verdict(verdict)})
             step.verdict = verdict.verdict
@@ -3567,8 +3642,7 @@ class RunExecutor:
         try:
             if outcome != "pass":
                 return await self._shots_not_run(step, "failed", specs)
-            if step.id in self._skipped or env.settings.tests_in == "ci":
-                return await self._shots_not_run(step, "skipped", specs)
+            # #1059: a design ticket always takes its shots, also when the tests were skipped (`tests_in: ci`, no test command)
             git, base = env.ports.git, r.base_sha
             changed: list[str] = []
             if git is not None and base:
@@ -3595,7 +3669,14 @@ class RunExecutor:
             reason = str(result.details.get("reason") or "") if isinstance(result.details, dict) else ""
             if reason or (result.error and result.exit_code is None):
                 return await self._shots_not_run(step, reason or result.error or "error", specs)
-            await asyncio.to_thread(spec_shots.write_status, self.run_dir, shots, "ran", "", specs)
+            tail = ""
+            if result.status == "fail":  # a failed spec: its output tail goes to the finding that blocks the merge
+                try:
+                    tail = (step_dir / STDOUT_LOG).read_text(encoding="utf-8", errors="replace")[-spec_shots.MAX_OUTPUT:]
+                    tail = self.redactor.text(tail)
+                except OSError:
+                    tail = ""
+            await asyncio.to_thread(spec_shots.write_status, self.run_dir, shots, "ran", "", specs, tail)
             n = len(spec_review.built_shots(self.run_dir))
             note = f"Design screenshots: {n} shot{'s' if n != 1 else ''} from {len(specs)} spec{'s' if len(specs) != 1 else ''}"
             if result.status == "fail":

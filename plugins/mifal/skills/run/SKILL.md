@@ -63,6 +63,7 @@ Read the review kind from the wait lines, then act:
   One `--answer` per question, in order; `""` skips a question.
 - **verify** and **approval**: first summarize what is being reviewed. The wait lines give a `source step`; read its output with `mifal issue status <n> --step <source step>`. Then, after confirming with the user, either answer with a note (`mifal issue answer <n> --note "…"`, for example what to change) or close it (`mifal issue close <n> --note "…"`).
 - **environment**: explain the problem (the diagnosis and the env names it needs) and what the user can do about it. An empty answer (`mifal issue answer <n>`) means "Retry".
+- **screenshots**: the design screenshots could not be taken (no Node, Playwright or Chromium). Tell the user what is missing. After they install it, `mifal issue answer <n> --answer retry`. To deliver without screenshots, only the user decides: `mifal issue answer <n> --answer accept --note "why"` (the note is required and logged).
 
 If `answer` or `close` exits with code 2 the run is not waiting (somebody answered elsewhere); run `mifal issue status <n>` and carry on from there.
 
