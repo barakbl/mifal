@@ -962,7 +962,10 @@ def gate(
                     cand = next((c for c in items if c["id"] == hit.doc.ref), None)
                     how = "restated"
                 elif hit is not None:
-                    record_restated(vault, hit.doc, run.run_key, repo, machine, now)
+                    try:
+                        record_restated(vault, hit.doc, run.run_key, repo, machine, now)
+                    except Exception:  # the sighting is best-effort: it must not cost the run its digest
+                        log.exception("could not record a sighting of %s", hit.doc.ref)
                     out.matched.append((lr.title, hit.doc.ref if hit.doc.kind == "note" else hit.doc.title))
                     continue
             if cand is None:

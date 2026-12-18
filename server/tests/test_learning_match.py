@@ -234,3 +234,41 @@ def test_a_title_noted_in_the_last_90_days_is_matched_and_an_older_one_is_not(tm
     g = learning_gate.gate(vault, "o/r", [obs(TITLE_ATTR[1]), obs(SERIAL[1])], run_with(tmp_path, "a", 1, CMDS), now=NOW)
     assert g.matched == [(TITLE_ATTR[1][0], TITLE_ATTR[0][0])]
     assert g.waiting == [SERIAL[1][0]]
+
+
+def test_a_failing_sighting_write_does_not_cost_the_run_its_digest(
+    tmp_path: Path, vault: brain.Vault, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    t, body, ev = PYTHONPATH[0]
+    add_note(vault, t, body, ev)
+
+    def boom(*a: object, **k: object) -> None:
+        raise brain.BrainError("index locked")
+
+    monkeypatch.setattr(vault, "write_main", boom)
+    t2, body2, _ = PYTHONPATH[1]
+    lr = RetroLearning.model_validate({
+        "title": t2, "body_md": body2, "destination": "memory", "trigger": "observation", "kind": "convention",
+        "evidence": [f"`{CMDS.split(' ; ')[2]}` → added 400 packages"],
+    })
+    g = learning_gate.gate(vault, "o/r", [lr], run_with(tmp_path, "a", 1, CMDS), now=NOW)
+    assert g.matched == [(t2, "repos/o/r/gotchas/pythonpath-is-preset")]
+
+
+def test_a_restated_topic_note_lists_the_new_repo(tmp_path: Path, vault: brain.Vault) -> None:
+    rel = "topics/bsd-sed.md"
+    meta = {"title": SED[0], "type": "gotcha", "kind": "environment", "runs": 2, "evidence": ["`sed -i x`"],
+            "repos": ["o/eifo"], "last_confirmed": "2026-11-01"}
+    vault.write_main(rel, brain.make_note(meta, SED[1]), "add topic")
+    brain_index.rebuild(vault)
+    g = learning_gate.gate(vault, "o/mifal", [machine(SED2)], run_with(tmp_path, "b", 2, CMDS), now=NOW)
+    assert g.matched and not g.qualified
+    got, _ = brain.split_frontmatter((vault.path / rel).read_text())
+    assert got["repos"] == ["o/eifo", "o/mifal"] and got["runs"] == 3
+
+
+def test_the_librarian_brief_files_a_machine_fact_under_topics() -> None:
+    from mifal.runtime import librarian
+
+    assert "`Scope: machine`" in librarian.SYSTEM_PROMPT and "topics/" in librarian.SYSTEM_PROMPT
+    assert "repos:" in librarian.SYSTEM_PROMPT
