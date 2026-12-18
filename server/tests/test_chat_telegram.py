@@ -54,7 +54,7 @@ def test_updates_are_dispatched_replied_and_offset_advances():
 
 
 async def _updates_are_dispatched_replied_and_offset_advances():
-    # the third batch blocks forever so the loop idles once the first two are consumed
+    # after the two batches the Fake returns [] (an idle poll) so the loop keeps polling
     t = Fake([[_update(10, "/help"), {"update_id": 11, "message": {"photo": []}}], [_update(12, "/repos")]])
     seen: list[IncomingMessage] = []
 
@@ -64,7 +64,12 @@ async def _updates_are_dispatched_replied_and_offset_advances():
 
     svc = TelegramService("tok", transport=t, backoff_start=0.01)
     await svc.start(handler)
-    await _until(lambda: len(seen) == 2 and sum(c[0] == "sendMessage" for c in t.calls) == 2)
+    # also wait for the poll after the last batch (offset 13): stopping earlier can cancel the loop before it is issued
+    await _until(
+        lambda: len(seen) == 2
+        and sum(c[0] == "sendMessage" for c in t.calls) == 2
+        and any(m == "getUpdates" and p["offset"] == 13 for m, p in t.calls)
+    )
     await svc.stop()
     await svc.stop()  # twice is fine
     assert seen[0] == IncomingMessage("telegram", "7", "7", "/help")
