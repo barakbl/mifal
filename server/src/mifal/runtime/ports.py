@@ -566,6 +566,10 @@ class Git(Protocol):
         [] when nothing matches. Raises GitError when `ref` is unknown."""
         ...
 
+    def list_files(self, ref: str, prefix: str) -> list[str]:
+        """The blobs under `prefix/` at `ref` (sorted); raises GitError when `ref` is unknown."""
+        ...
+
     def discard_changes(self, worktree: Path) -> bool:
         """`git reset --hard HEAD` + `git clean -fd` (ignored files such as .venv stay). True if anything changed."""
         ...

@@ -13,6 +13,10 @@ umbrella is closed, `runtime/umbrella.py::_maybe_close` calls `decide` instead o
     fail      one fix ticket (broken flows, blocking findings, both screenshots) is claimed for the umbrella's board and
               added as a sub-issue; the umbrella stays open, and when that ticket closes the check runs again
 
+The design and the app are read from `origin/<base>` on GitHub, never from the working copy (issue #1058): the base branch
+is fetched, the design folder is found on that commit with `git ls-tree`, and the walk, the shots and the review run in a
+throwaway worktree at it, removed afterwards.
+
 The state lives in the setting `design_acceptance:<umbrella>`. The owner can accept the umbrella as it is, with a reason."""
 
 from __future__ import annotations
@@ -135,29 +139,82 @@ def design_number_of(body: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def design_ref_of(rt: Runtime, body: str) -> str | None:
-    """`12-saved-filters` for an umbrella whose body says `Design: #12` and whose repo has a `docs/design/12-*` folder with
-    `flows.json` or `screenshots/index.json` (a one-screen design has no flows, but its states are still compared);
-    None for any other umbrella (it closes as before)."""
+@dataclass
+class DesignSource:
+    """What a check reads: `origin/<base>` at `sha` (None when it could not be read, `error` says why) and the design
+    folder found on it (None when there is none)."""
+
+    base: str
+    sha: str | None = None
+    ref: str | None = None
+    error: str = ""
+
+    @property
+    def where(self) -> str:
+        return f"origin/{self.base}" + (f" at {self.sha[:8]}" if self.sha else "")
+
+
+def design_ref_on(git: Any, sha: str, number: int) -> str | None:
+    """`12-saved-filters` for the first `docs/design/12-*` folder at `sha` with `flows.json` or `screenshots/index.json`
+    (a one-screen design has no flows, but its states are still compared); None when there is none."""
+    wanted = {FLOWS_JSON, SCREENSHOTS_INDEX.as_posix()}
+    found: set[str] = set()
+    prefix = f"docs/design/{number}-"
+    for path in git.list_files(sha, "docs/design"):
+        if not path.startswith(prefix):
+            continue
+        folder, _, rest = path[len("docs/design/"):].partition("/")
+        if rest in wanted:
+            found.add(folder)
+    return sorted(found)[0] if found else None
+
+
+async def resolve_source(rt: Runtime, body: str) -> DesignSource | None:
+    """Fetch the base branch and find the design of a `Design: #N` umbrella on `origin/<base>`; None for any other umbrella
+    (it closes as before). The working copy is not read. A failed fetch is logged and the local `origin/<base>` is used."""
+    from .settings import load_settings
+
     number = design_number_of(body)
     if number is None:
         return None
-    base = rt.project.root / "docs" / "design"
-    for folder in sorted(base.glob(f"{number}-*")):
-        if (folder / FLOWS_JSON).is_file() or (folder / SCREENSHOTS_INDEX).is_file():
-            return folder.name
-    return None
+    git = rt.ports.git
+    base = load_settings(rt.project).base_branch
+    if base is None:
+        gh = rt.ports.github
+        try:
+            base = (await asyncio.to_thread(gh.repo)).default_branch if gh is not None else "main"
+        except Exception:  # noqa: BLE001 - the default name is the fallback
+            log.warning("could not read the default branch; using main", exc_info=True)
+            base = "main"
+    source = DesignSource(base)
+    if git is None:
+        source.error = "no git"
+        return source
+    try:
+        async with rt.git("design acceptance"):
+            try:
+                await asyncio.to_thread(git.fetch, base)
+            except Exception:  # noqa: BLE001 - not fatal: origin/<base> may be there from an earlier fetch
+                log.warning("could not fetch %s for the design acceptance of #%s", base, number, exc_info=True)
+            source.sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+            source.ref = await asyncio.to_thread(design_ref_on, git, source.sha, number)
+    except Exception as exc:  # noqa: BLE001 - unreadable: the umbrella is not checked, and the comment says why
+        source.error = f"{type(exc).__name__}: {exc}"[:300]
+        log.warning("could not read origin/%s for the design acceptance of #%s", base, number, exc_info=True)
+    return source
 
 
-def unchecked_reason(rt: Runtime, body: str, enabled: bool) -> str | None:
+def unchecked_reason(source: DesignSource | None, body: str, enabled: bool) -> str | None:
     """Why a `Design: #N` umbrella is not checked, or None when it is checked (or is no design umbrella)."""
     number = design_number_of(body)
     if number is None:
         return None
     if not enabled:
         return "design acceptance is off in the settings"
-    if design_ref_of(rt, body) is None:
-        return f"there is no `docs/design/{number}-*` folder with screenshots or flows on main"
+    if source is not None and source.ref is None:
+        if source.sha is None:
+            return f"could not read `origin/{source.base}` ({source.error or 'unknown error'})"
+        return f"there is no `docs/design/{number}-*` folder with screenshots or flows on {source.where}"
     return None
 
 
@@ -246,11 +303,14 @@ async def decide(rt: Runtime, gh: GitHub, umbrella: Any, subs: list[GhSubIssue])
     ticket is a sub-issue, so this is reached again only once that ticket is closed, and then the check runs again)."""
     from .settings import load_settings
 
-    ref = design_ref_of(rt, umbrella.body)
     settings = load_settings(rt.project)
     number = umbrella.number
+    source = await resolve_source(rt, umbrella.body) if settings.design_acceptance else None
+    if source is None and design_number_of(umbrella.body) is None:
+        return True
+    ref = source.ref if source is not None else None
     if ref is None or not settings.design_acceptance:
-        reason = unchecked_reason(rt, umbrella.body, settings.design_acceptance)
+        reason = unchecked_reason(source, umbrella.body, settings.design_acceptance)
         if reason is not None:
             await _say_not_checked(rt, gh, number, reason)
         return True
@@ -290,16 +350,16 @@ async def decide(rt: Runtime, gh: GitHub, umbrella: Any, subs: list[GhSubIssue])
             )
             return False
     round_no = int(st.get("round", 0)) + (1 if status == FAILED else 0) or 1
-    _save(rt, number, {**st, "status": RUNNING, "round": round_no, "ref": ref, "sig": sig})
+    _save(rt, number, {**st, "status": RUNNING, "round": round_no, "ref": ref, "base": source.base, "sha": source.sha, "sig": sig})
     _ACTIVE.add((str(rt.project.root), number))
-    rt._spawn_side_job(_run_guarded(rt, gh, umbrella, ref, round_no))
+    rt._spawn_side_job(_run_guarded(rt, gh, umbrella, source, round_no))
     return False
 
 
-async def _run_guarded(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -> None:
+async def _run_guarded(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, round_no: int) -> None:
     key = (str(rt.project.root), umbrella.number)
     try:
-        await run(rt, gh, umbrella, ref, round_no)
+        await run(rt, gh, umbrella, source, round_no)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 - a failed check must never lose the umbrella: it stays open, tried again
@@ -326,13 +386,30 @@ def _accepted(rt: Runtime, number: int) -> bool:
     return (state(rt, number) or {}).get("status") == ACCEPTED
 
 
-async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -> None:
-    """One check: walk, review, then pass (a comment; the next sync closes the umbrella) or fail (the fix ticket)."""
+async def run(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, round_no: int) -> None:
+    """One check, in a throwaway worktree at `origin/<base>` (removed afterwards, whatever happens)."""
+    git = rt.ports.git
+    if git is None or source.sha is None or source.ref is None:
+        raise RuntimeError("no design source to check")
+    wt = _out_dir(rt, umbrella.number, round_no).parent / f"worktree-{round_no}"
+    try:
+        await asyncio.to_thread(git.ensure_detached_worktree, wt, source.sha)
+        await _check(rt, gh, umbrella, source, round_no, wt)
+    finally:
+        try:
+            await asyncio.to_thread(git.remove_worktree, wt)
+        except Exception:  # noqa: BLE001 - a leftover is cleared by the next round; it must not hide the result
+            log.warning("could not remove the design acceptance worktree %s", wt, exc_info=True)
+
+
+async def _check(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, round_no: int, root: Path) -> None:
+    """Walk, review, then pass (a comment; the next sync closes the umbrella) or fail (the fix ticket). `root` is the
+    worktree at `origin/<base>`: the working copy is not read."""
     from .settings import load_settings
 
+    ref = source.ref or ""
     settings = load_settings(rt.project)
     number = umbrella.number
-    root = rt.project.root
     design = root / "docs" / "design" / ref
     flows = load_map(root, ref)
     brief_file = design / "brief.md"
@@ -352,7 +429,7 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -
     except ChromiumMissing as exc:  # the umbrella is not let go unchecked: the owner installs it or accepts as is
         if _accepted(rt, number):
             return
-        _save(rt, number, {"status": BLOCKED, "round": round_no, "ref": ref, "note": str(exc)})
+        _save(rt, number, {"status": BLOCKED, "round": round_no, "ref": ref, "base": source.base, "sha": source.sha, "note": str(exc)})
         await asyncio.to_thread(
             gh.create_comment, number,
             f"{ACCEPTANCE_MARKER}\nThe design acceptance needs Chromium and cannot run ({exc}). The umbrella stays open: "
@@ -363,7 +440,7 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -
         return
     if walk.status == "unavailable":
         _save(rt, number, {
-            "status": UNAVAILABLE, "round": round_no, "ref": ref, "note": walk.note, "sig": (state(rt, number) or {}).get("sig"),
+            "status": UNAVAILABLE, "round": round_no, "ref": ref, "base": source.base, "sha": source.sha, "note": walk.note, "sig": (state(rt, number) or {}).get("sig"),
         })
         await asyncio.to_thread(
             gh.create_comment, number,
@@ -382,16 +459,16 @@ async def run(rt: Runtime, gh: GitHub, umbrella: Any, ref: str, round_no: int) -
     broken = [f for f in walk.flows if not f.reached]
     blocking = [f for f in findings if f.severity == "blocking"]
     data: dict[str, Any] = {
-        "round": round_no, "ref": ref, "screenshots": str(out),
+        "round": round_no, "ref": ref, "base": source.base, "sha": source.sha, "screenshots": str(out),
         "flows": [asdict(f) for f in walk.flows], "findings": [asdict(f) for f in findings],
     }
     sig = (state(rt, number) or {}).get("sig")
     if not broken and not blocking:
         _save(rt, number, {**data, "status": PASSED, "sig": sig})
-        await asyncio.to_thread(gh.create_comment, number, passed_comment(rt, number, walk, findings, out))
+        await asyncio.to_thread(gh.create_comment, number, passed_comment(rt, number, walk, findings, out, source))
         await _close_now(rt, gh, umbrella)
         return
-    fix, linked = await _open_fix_ticket(rt, gh, umbrella, ref, broken, blocking, out, design, data)
+    fix, linked = await _open_fix_ticket(rt, gh, umbrella, ref, broken, blocking, out, design, data, source)
     if not fix:  # accepted as is meanwhile: nothing is saved
         return
     _save(rt, number, {**data, "status": FAILED, "fix_ticket": fix, "linked": linked})
@@ -408,14 +485,22 @@ async def _close_now(rt: Runtime, gh: GitHub, umbrella: Any) -> None:
 # -- the verdict -------------------------------------------------------------------------------------------------
 
 def _link(rt: Runtime, path: Path) -> str:
-    """A screenshot as the comment names it: its path in the repo and, for mifal, the repo's page."""
+    """A screenshot as the comment names it: its path in the repo (the design's own shots: on origin, see `_design_link`)."""
     try:
         return f"`{path.relative_to(rt.project.root)}`"
     except ValueError:
         return f"`{path}`"
 
 
-def passed_comment(rt: Runtime, number: int, walk: Walk, findings: list[Finding], out: Path) -> str:
+def _design_link(source: DesignSource | None, ref: str, name: str) -> str:
+    """A design shot on `origin/<base>` (the worktree it was read in is gone by the time anyone reads the comment)."""
+    where = f" on {source.where}" if source is not None else ""
+    return f"`docs/design/{ref}/{name}`{where}"
+
+
+def passed_comment(
+    rt: Runtime, number: int, walk: Walk, findings: list[Finding], out: Path, source: DesignSource | None = None,
+) -> str:
     lines = [
         ACCEPTANCE_MARKER, f"### Design acceptance of #{number}: passed", "",
         (
@@ -426,6 +511,8 @@ def passed_comment(rt: Runtime, number: int, walk: Walk, findings: list[Finding]
         ),
         "", f"Screenshots (files on the machine that runs mifal): {_link(rt, out)}", "",
     ]
+    if source is not None:
+        lines[-1:] = [f"The design and the app were read on {source.where}.", ""]
     lines += [f"- ✓ {f.title}" for f in walk.flows]
     rest = [f for f in findings if f.severity != "blocking"]
     if rest:
@@ -436,6 +523,7 @@ def passed_comment(rt: Runtime, number: int, walk: Walk, findings: list[Finding]
 
 def fix_body(
     rt: Runtime, umbrella: int, ref: str, broken: list[FlowResult], blocking: list[Finding], out: Path, design: Path,
+    source: DesignSource | None = None,
 ) -> str:
     lines = [
         f"<!-- mifal:design {ref} -->", f"The design acceptance of umbrella #{umbrella} found what the tickets, one by one, missed. "
@@ -454,14 +542,14 @@ def fix_body(
             if f.shot_app:
                 lines.append(f"  - app: {_link(rt, out / f.shot_app)}")
             if f.shot_design:
-                lines.append(f"  - design: {_link(rt, design / f.shot_design)}")
+                lines.append(f"  - design: {_design_link(source, ref, f.shot_design)}")
         lines.append("")
     return "\n".join(lines)
 
 
 async def _open_fix_ticket(
     rt: Runtime, gh: GitHub, umbrella: Any, ref: str, broken: list[FlowResult], blocking: list[Finding],
-    out: Path, design: Path, data: dict[str, Any],
+    out: Path, design: Path, data: dict[str, Any], source: DesignSource | None = None,
 ) -> tuple[int, bool]:
     """Make the fix ticket; (its number, whether it is linked as a sub-issue), or `(0, False)` when the design was
     accepted as it is meanwhile (no ticket, no save). Once it exists nothing here raises: a retry
@@ -473,7 +561,7 @@ async def _open_fix_ticket(
         row = s.get(IssueRow, number)
         workflow = row.workflow_id if row is not None else None
     labels = [claim_label(workflow)] if workflow else []
-    body = fix_body(rt, number, ref, broken, blocking, out, design)
+    body = fix_body(rt, number, ref, broken, blocking, out, design, source)
     issue = await asyncio.to_thread(gh.create_issue, FIX_TITLE.format(n=number), body, labels)
     if _accepted(rt, number):  # accepted while the ticket was made: do not leave it open on a closed umbrella
         try:
@@ -513,7 +601,7 @@ async def accept_as_is(rt: Runtime, gh: GitHub, number: int, reason: str) -> Non
     if not reason:
         raise ValueError("a reason is required to accept the design as it is")
     detail = await asyncio.to_thread(gh.get_issue, number)
-    if design_ref_of(rt, detail.body) is None:
+    if design_number_of(detail.body) is None:
         raise ValueError(f"#{number} is not a design umbrella")
     st = state(rt, number) or {}
     _save(rt, number, {**st, "status": ACCEPTED, "reason": reason})
@@ -708,7 +796,7 @@ async def _agent_reviewer(rt: Runtime, walk: Walk, design: Path, out: Path, max_
     lines += [f"- {s['screen']} / {s['state'] or 'default'} / {s['viewport']} {s['theme']}: `{a}` and `{d}`" for s, a, d in pairs]
     with tempfile.TemporaryDirectory(prefix="mifal-acceptance-") as tmp:
         req = AgentRequest(
-            step_dir=Path(tmp), cwd=rt.project.root, role="reviewer", agent_file=None, node_name="Design acceptance",
+            step_dir=Path(tmp), cwd=design.parents[2], role="reviewer", agent_file=None, node_name="Design acceptance",
             system_prompt=REVIEW_SYSTEM, prompt="\n".join(lines), model=REVIEW_MODEL, tools=["Read"], max_turns=REVIEW_TURNS,
             timeout_s=900, max_budget_usd=max_cost, output_schema=REVIEW_SCHEMA, read_dirs=[out, design], ticket="acceptance",
         )
