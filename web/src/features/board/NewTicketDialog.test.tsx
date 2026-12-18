@@ -485,6 +485,47 @@ describe('NewTicketDialog editing an existing ticket', () => {
     expect(m.draftChat.mock.calls[2][1].skill).toBeUndefined()
   })
 
+  it('Premortem risks show as cards; Add to ticket writes the Risks section, keeps the criteria, and Save sends them', async () => {
+    const risks = [
+      { risk: 'The Planner asks about scope', why_here: 'the draft has no scope', likelihood: 'high', sign: 'planner_question', prevention: 'State the scope' },
+      { risk: 'A check fails on lint', why_here: 'server/x.py:3', likelihood: 'low', sign: 'check_failed:lint', prevention: 'Run lint' },
+      { risk: 'A reviewer blocks', why_here: 'run #9', likelihood: 'medium', sign: 'review_blocking', prevention: 'Handle errors' },
+    ]
+    m.activeSkills.mockResolvedValue([activeSkill('premortem', 'Premortem')])
+    m.draftChat.mockResolvedValue({ reply: 'Three risks.', proposal: null, risks, premortem: { model: 'm1', prompt_sha: 'abc123' } })
+    m.createIssue.mockResolvedValue({ number: 21, url: '', started: false, workflow: null })
+    const user = userEvent.setup()
+    const { onOpenChange } = setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Add a thing')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+    await user.click(screen.getByTestId('ticket-chat-toggle'))
+    await user.click(await screen.findByRole('button', { name: 'Premortem' }))
+    expect(await screen.findAllByTestId('premortem-risk')).toHaveLength(3)
+    await user.click(screen.getByTestId('premortem-apply'))
+    expect(screen.getByTestId('premortem-apply')).toHaveTextContent('Added to ticket')
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-untriaged'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    const body = m.createIssue.mock.calls[0][1]
+    expect(body.body).toContain('## Acceptance criteria\n\n- [ ] Works')
+    expect(body.body).toContain('## Context\n\n## Risks (premortem)\n\n- [high] The Planner asks about scope Prevention: State the scope')
+    expect(body.body.split('## Acceptance criteria')[1].split('## Context')[0]).not.toContain('Risks')
+    expect(body.premortem).toEqual({ model: 'm1', prompt_sha: 'abc123', risks })
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('a ticket created without applying risks sends no premortem field', async () => {
+    m.createIssue.mockResolvedValue({ number: 22, url: '', started: false, workflow: null })
+    const user = userEvent.setup()
+    setup()
+    await user.type(screen.getByTestId('ticket-title'), 'Plain')
+    await user.type(screen.getByLabelText('Acceptance criterion 1'), 'Works')
+    await chooseBoard(user)
+    await user.click(screen.getByTestId('ticket-save-untriaged'))
+    await waitFor(() => expect(m.createIssue).toHaveBeenCalled())
+    expect(m.createIssue.mock.calls[0][1]).not.toHaveProperty('premortem')
+  })
+
   it('the chat opens with the current fields; Apply then Save changes updates and never creates', async () => {
     m.draftChat.mockResolvedValue({
       reply: 'Tightened.',

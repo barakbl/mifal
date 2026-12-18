@@ -913,6 +913,27 @@ def _next_options(req: AgentRequest) -> list[str]:
 _DRAFT_TITLE_RE = re.compile(r"^Title: (.*)$", re.MULTILINE)
 
 
+def _premortem_default(req: AgentRequest, title: str) -> dict[str, Any]:
+    """The Premortem skill's turn: three risks with distinct signs. Markers: `[fake:bad-sign]` (an unknown sign until the
+    prompt carries the retry note), `[fake:two-risks]` (too few risks until the retry note)."""
+    retried = "Your last answer was invalid" in req.prompt
+    risks = [
+        {"risk": f"{title}: the change breaks an existing test", "why_here": "Fake evidence: tests/test_example.py",
+         "likelihood": "medium", "sign": "check_failed:tests", "prevention": "Run the touched tests first."},
+        {"risk": "The Planner needs a decision the ticket does not give", "why_here": "Fake evidence: the draft has no scope",
+         "likelihood": "high", "sign": "planner_question", "prevention": "State the scope in the ticket."},
+        {"risk": "A reviewer blocks on missing error handling", "why_here": "Fake evidence: an earlier run of this repo",
+         "likelihood": "low", "sign": "review_blocking", "prevention": "Handle the error paths up front."},
+    ]
+    if "[fake:bad-sign]" in req.prompt and not retried:
+        risks[0]["sign"] = "vibes"
+    if "[fake:two-risks]" in req.prompt and not retried:
+        risks = risks[:2]
+    if "[fake:six-risks]" in req.prompt:
+        risks = [dict(risks[i % 3], risk=f"Risk {i}") for i in range(6)]
+    return {"reply": "Three risks. The Planner question is the likeliest.", "proposal": None, "board_ops": [], "risks": risks}
+
+
 def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
     m = _DRAFT_TITLE_RE.search(req.prompt)
     title = (m.group(1).strip() if m else "") or "Untitled ticket"
@@ -925,6 +946,8 @@ def _draft_chat_default(req: AgentRequest) -> dict[str, Any]:
             {"kind": "ellipse", "id": "fake_b", "text": "Result"},
             {"kind": "arrow", "from": "fake_a", "to": "fake_b"},
         ]
+    if "`premortem` skill" in req.prompt:
+        return _premortem_default(req, title)
     if "[fake:good]" in req.prompt:
         return {"reply": "This ticket looks complete. Nothing to change.", "proposal": None, "board_ops": ops}
     last_user = req.prompt.rsplit("Person:", 1)[-1] if "Person:" in req.prompt else ""

@@ -346,6 +346,23 @@ class FindingRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class PremortemRiskRow(SQLModel, table=True):
+    """A risk of the Premortem skill saved with the issue it was written for (docs/skills.md). The scoring ticket reads it."""
+
+    __tablename__ = "premortem_risks"
+
+    id: int | None = Field(default=None, primary_key=True)
+    issue: int = Field(index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    model: str = ""
+    prompt_sha: str = ""
+    risk: str
+    why_here: str = ""
+    likelihood: str  # low | medium | high
+    sign: str  # one of schemas.PREMORTEM_SIGNS
+    prevention: str = ""
+
+
 class FlakyTest(SQLModel, table=True):
     """A test seen to fail and then pass on the same commit (docs/flaky-tests.md)."""
 
@@ -749,7 +766,7 @@ REPO_TABLES = [
     MergeNoticeRow.__table__, DailyRow.__table__, DailyEntryRow.__table__,
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,
     HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
-    EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
+    PremortemRiskRow.__table__, EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

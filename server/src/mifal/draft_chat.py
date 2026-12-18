@@ -6,8 +6,10 @@ confined to the run dir by the pre-tool hook, when a board picture is attached."
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
+import dataclasses
 import json
 import logging
 import re
@@ -16,7 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from . import envvars, skill_runner
+from . import envvars, premortem, skill_runner
 from .config import Project
 from .home import Home
 from .runtime.paths import OUTPUT_MD, PROMPT_MD
@@ -25,7 +27,8 @@ from .runtime.redact import Redactor, allowed_values
 from .runtime.roles import _schema_of
 from .runtime.trace import TraceWriter
 from .schemas import (
-    MAX_BATCH_TASKS, BoardOp, BoardPayload, ChatQuestion, DraftChatRequest, DraftChatResponse, DraftProposal, RuntimeSettings, SplitTask,
+    MAX_BATCH_TASKS, PREMORTEM_MAX_RISKS, PREMORTEM_MIN_RISKS, PREMORTEM_SIGNS, BoardOp, BoardPayload, ChatQuestion, DraftChatRequest,
+    DraftChatResponse, DraftProposal, PremortemMeta, PremortemRisk, RuntimeSettings, SplitTask,
 )
 
 log = logging.getLogger("mifal.draft_chat")
@@ -36,6 +39,9 @@ BOARD_PNG = "board.png"
 DRAFT_TIMEOUT_S = 120
 DRAFT_BUDGET_USD = 0.25
 _KEEP_RUNS = 20
+#: a Premortem turn reads the repo and the brain: more turns and time than a plain chat turn
+PREMORTEM_MAX_TURNS = 15
+PREMORTEM_TIMEOUT_S = 300
 
 SYSTEM_PROMPT = (
     "You are the planner of a software team, helping a person write a good ticket (a GitHub issue) before it is "
@@ -75,6 +81,8 @@ class _Output(BaseModel):
     #: only a skill turn asks these (rendered as selectable cards)
     questions: list[ChatQuestion] = Field(default_factory=list, max_length=6)
     split: list[SplitTask] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+    #: only the Premortem skill fills these (3 to 5, each with a sign from the fixed list)
+    risks: list[PremortemRisk] = Field(default_factory=list, max_length=PREMORTEM_MAX_RISKS)
 
 
 OUTPUT_SCHEMA: dict[str, Any] = _schema_of(_Output)
@@ -82,6 +90,29 @@ OUTPUT_SCHEMA: dict[str, Any] = _schema_of(_Output)
 
 class DraftChatError(RuntimeError):
     """The agent run failed or returned something unusable."""
+
+
+def _premortem_problem(structured: Any) -> str | None:
+    """Why a Premortem answer is unusable (an unknown sign, a missing field, not 3 to 5 risks), or None when it is fine."""
+    try:
+        out = _Output.model_validate(structured or {})
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        where = ".".join(str(p) for p in first.get("loc", ()))
+        return f"it did not validate ({where}: {first.get('msg', 'invalid')})"
+    if not PREMORTEM_MIN_RISKS <= len(out.risks) <= PREMORTEM_MAX_RISKS:
+        return f"it had {len(out.risks)} risks; return {PREMORTEM_MIN_RISKS} to {PREMORTEM_MAX_RISKS}"
+    return None
+
+
+def _premortem_inputs(project: Project, engine: Any) -> tuple[str, str]:
+    """(the rates section for the prompt, the hash of the skill text). Reads files and the run index: run in a thread."""
+    section = premortem.prompt_section(premortem.sign_rates(project, engine) if engine is not None else None)
+    try:
+        text = (skill_runner.SEED_DIR / premortem.PREMORTEM_ID / "SKILL.md").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    return section, premortem.skill_sha(text)
 
 
 def _board_lines(board: BoardPayload, has_image: bool) -> str:
@@ -202,7 +233,7 @@ def _reaches(edges: list[set[int]], start: int, goal: int) -> bool:
 
 async def run_draft_chat(
     project: Project, settings: RuntimeSettings, agents: AgentRunner, req: DraftChatRequest,
-    *, home: Home | None = None, repo_id: str = "",
+    *, home: Home | None = None, repo_id: str = "", engine: Any = None,
 ) -> DraftChatResponse:
     """One agent call. Raises `DraftChatError` when the agent fails or its output does not validate, and
     `SkillRefused` when `req.skill` is not active for this repo and chat or not approved (checked on every turn)."""
@@ -217,23 +248,40 @@ async def run_draft_chat(
     if png is not None:
         (run_dir / BOARD_PNG).write_bytes(png)
     prompt = build_prompt(req, has_image=png is not None) + skill_runner.tldr_addendum(home, repo_id, "ticket")
+    is_pm = skill is not None and skill.view.id == premortem.PREMORTEM_ID
+    pm_sha = ""
+    if is_pm:
+        section, pm_sha = await asyncio.to_thread(_premortem_inputs, project, engine)
+        prompt += "\n\n" + section
     red.write_text(run_dir / PROMPT_MD, SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
     writer = TraceWriter(run_dir, red)
+    results: list[AgentResult] = []
     try:
         areq = AgentRequest(
             step_dir=run_dir, cwd=run_dir, role="planner", agent_file=None, node_name="Draft chat",
             system_prompt=SYSTEM_PROMPT, prompt=prompt, model=settings.default_model, tools=["Read"] if png else [],
-            max_turns=DRAFT_MAX_TURNS_IMAGE if png else DRAFT_MAX_TURNS, timeout_s=DRAFT_TIMEOUT_S, max_budget_usd=DRAFT_BUDGET_USD,
+            max_turns=PREMORTEM_MAX_TURNS if is_pm else DRAFT_MAX_TURNS_IMAGE if png else DRAFT_MAX_TURNS,
+            timeout_s=PREMORTEM_TIMEOUT_S if is_pm else DRAFT_TIMEOUT_S, max_budget_usd=DRAFT_BUDGET_USD,
             output_schema=OUTPUT_SCHEMA, effort="low", ticket="draft-chat",
         )
         if skill is not None:
             areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(home), settings=settings)
             skill_runner.prepare(home, skill, areq.cwd)
-        result: AgentResult = await agents.run(areq, writer.sink)
+        for attempt in range(2 if is_pm else 1):
+            results.append(await agents.run(areq, writer.sink))
+            problem = _premortem_problem(results[-1].structured) if is_pm and results[-1].status == "ok" else None
+            if problem is None or attempt == 1:
+                break
+            # an unusable Premortem answer is asked again once, with what was wrong
+            areq = dataclasses.replace(areq, prompt=(
+                f"{areq.prompt}\n\n# Your last answer was invalid\nYour last answer was not accepted: {problem}. Answer "
+                f"again with {PREMORTEM_MIN_RISKS} to {PREMORTEM_MAX_RISKS} risks, each `sign` one of: {', '.join(PREMORTEM_SIGNS)}."
+            ))
+        result: AgentResult = results[-1]
     finally:
         writer.close()
         if skill is not None:  # a turn that raised still leaves a (failed) usage row
-            skill_runner.record_usage(home, skill, repo_id, "ticket", [result] if "result" in locals() else [])
+            skill_runner.record_usage(home, skill, repo_id, "ticket", results)
     try:
         _prune(root)
     except OSError as exc:  # housekeeping only
@@ -247,6 +295,8 @@ async def run_draft_chat(
         out = _Output.model_validate(result.structured or {})
     except ValidationError as exc:
         raise DraftChatError("The planner returned an answer that could not be read") from exc
+    if is_pm and (problem := _premortem_problem(result.structured)) is not None:
+        raise DraftChatError(f"The premortem answer was not usable: {problem}")
     red.write_text(run_dir / OUTPUT_MD, out.reply)
     reply = red.text(out.reply).strip()
     proposal = _clean(out.proposal) if out.proposal is not None else None
@@ -257,6 +307,10 @@ async def run_draft_chat(
     known = {e.id for e in req.board.elements} if req.board else set()
     ops = _clean_ops(out.board_ops, red, known)
     questions = skill_runner.clean_questions(out.questions, red) if skill is not None else []
+    risks = [
+        r.model_copy(update={k: red.text(getattr(r, k)).strip() for k in ("risk", "why_here", "prevention")}) for r in out.risks
+    ] if is_pm else []
     return DraftChatResponse(
         reply=reply or "Here is a suggestion.", proposal=proposal, board_ops=ops, questions=questions, split=_clean_split(out.split, red),
+        risks=risks, premortem=PremortemMeta(model=result.model or settings.default_model, prompt_sha=pm_sha) if is_pm else None,
     )

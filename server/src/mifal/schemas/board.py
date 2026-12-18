@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from .agents import Risk
 from .autonomy import Autonomy
+from .chat import PremortemSave
 from .common import BoardColumn, MAX_BATCH_TASKS, MAX_NEW_ISSUE_BODY, MAX_NEW_ISSUE_TITLE, ProdVerifyMode, ReviewKind, RunKind, RunStatus, StepStatus, ValidationIssue, Verdict, WorkflowId
 from .merge import BaseHealth, MergeOutcomeKind
 from .progress import StepProgressData
@@ -330,6 +331,8 @@ class CreateIssueRequest(BaseModel):
     #: issue #622: the autonomy level of the ticket (3 decide for me, 2 ask when it matters, 1 ask me everything);
     #: None = the board default
     autonomy: Autonomy | None = None
+    #: the Premortem risks the person added to the draft (stored in `premortem_risks`, docs/skills.md)
+    premortem: PremortemSave | None = None
 
 
 class NewTask(BaseModel):
@@ -347,6 +350,7 @@ class NewTask(BaseModel):
     #: `<issue>-<slug>` of the design it is made from: the server puts the marker the dev reviewers look for in the body
     design: str | None = Field(default=None, max_length=80, pattern=r"^\d+-[a-z0-9-]+$")
     autonomy: Autonomy | None = None  # overrides the request's `autonomy`
+    premortem: PremortemSave | None = None
 
 
 class CreateBatchOptions(BaseModel):
@@ -396,6 +400,7 @@ class UpdateIssueRequest(BaseModel):
 
     title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
     body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
+    premortem: PremortemSave | None = None
 
 
 class CreatedIssue(BaseModel):

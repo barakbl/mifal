@@ -1,4 +1,4 @@
-import type { DraftProposal, SplitTask } from '@/lib/api/types'
+import type { DraftProposal, PremortemRisk, PremortemSave, SplitTask } from '@/lib/api/types'
 
 /** The form behind the "New ticket" dialog. */
 export interface TicketDraft {
@@ -56,6 +56,27 @@ export function draftFromProposal(p: DraftProposal): TicketDraft {
   return { title: p.title, summary: p.summary, acceptance: p.acceptance.length ? p.acceptance : [''], context: p.context }
 }
 
+export const RISKS_HEADING = 'Risks (premortem)'
+
+/**
+ * The context with a "Risks (premortem)" section at its end: one line per risk, with its likelihood and prevention.
+ * An earlier section of the same name is replaced (so applying twice does not stack). Never touches the acceptance criteria.
+ */
+export function applyRisks(context: string, risks: PremortemRisk[]): string {
+  const heading = `## ${RISKS_HEADING}`
+  const lines = context.replace(/\r\n/g, '\n').split('\n')
+  const at = lines.findIndex((l) => l.trim().toLowerCase() === heading.toLowerCase())
+  let rest = lines
+  if (at >= 0) {
+    let end = lines.findIndex((l, i) => i > at && /^##\s/.test(l))
+    if (end < 0) end = lines.length
+    rest = [...lines.slice(0, at), ...lines.slice(end)]
+  }
+  const before = rest.join('\n').trim()
+  const section = [heading, '', ...risks.map((r) => `- [${r.likelihood}] ${r.risk} Prevention: ${r.prevention}`)].join('\n')
+  return before ? `${before}\n\n${section}` : section
+}
+
 /** True when the form holds anything worth a "discard changes?" question. */
 export function isDirty(d: TicketDraft): boolean {
   return Boolean(d.title.trim() || d.summary.trim() || d.context.trim() || d.acceptance.some((a) => a.trim()))
@@ -69,6 +90,8 @@ export interface TicketTask {
   id: string
   draft: TicketDraft
   blockedBy: string[]
+  /** the Premortem risks added to this draft: stored with the issue when it is created or updated */
+  premortem?: PremortemSave
 }
 
 let taskSeq = 0

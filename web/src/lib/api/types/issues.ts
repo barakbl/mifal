@@ -1,4 +1,5 @@
 import type { BlockerRef, BoardColumn, CheckRunResult, RunSummary } from './board'
+import type { PremortemSave } from './chat'
 import type { MergeStageRecord } from './merge'
 import type { FindingsCheckReport, PlannerOutput, ResearchItem, StepReview, VerdictOutput } from './review'
 import type { RunRecord, RunStack, StepProgressData, StepRecord, SubTicket, TraceEntry } from './runs'
@@ -109,11 +110,13 @@ export interface CreateIssueRequest {
   toggle?: ToggleMode
   /** #622: the ticket's autonomy level (null/absent = the board default) */
   autonomy?: 1 | 2 | 3 | null
+  /** the Premortem risks the person added to the draft (stored with the issue) */
+  premortem?: PremortemSave
 }
 /** `POST /issues/suggest-board`: Haiku's board for the text of a ticket that is not created yet (null: unsure) */
 export interface SuggestBoardRequest { title: string; body: string }
 export interface SuggestBoardResponse { suggestion: TriageSuggestion | null }
-export interface UpdateIssueRequest { title: string; body: string }
+export interface UpdateIssueRequest { title: string; body: string; premortem?: PremortemSave }
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null; workflow?: string | null; expect?: ExpectedCard | null; confirm_replace?: boolean }
 /** The body of a create that made the issue but could not place or start it (a 4xx/5xx with this `reason`). */

@@ -65,7 +65,7 @@ risk flags, the file list, and the extra tools the skill asks for. You tick the 
 `POST /skills/{id}/approve` with `{allowed_tools, version}` saves the ticked tools on the skill (`allowed_tools`) with
 `approved_at` and `approved_version`. The version must be the skill's current one (409 `skill_version_mismatch`
 otherwise). A **new version** needs approval again (see "Updates, versions, usage and cost"): until then chats keep running the approved version, and a place that is not already On cannot be turned On. Tools
-outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`; TL;DR is seeded as approved with no extra tools and Off; Good, bad & ugly is seeded as approved with `ReadRepo` and On globally.
+outside the fixed list are refused (422). The built-in Grill me is seeded as approved with no extra tools; Top 5 worth doing is seeded as approved with `ReadRepo`; TL;DR is seeded as approved with no extra tools and Off; Good, bad & ugly is seeded as approved with `ReadRepo` and On globally; Premortem is seeded as approved with `ReadRepo` and `ReadBrain` and On for the `ticket` chat.
 
 ## Snapshots and pins
 
@@ -221,6 +221,50 @@ bottom line. The SKILL.md holds the rule that tells bad from ugly, with examples
 with `ReadRepo` (it checks claims against the code) and a global On rule once (a removed rule stays removed). It is a
 plain, generic skill with no mifal-only parts, because the same file is published to skills-hub.ai (below).
 
+### Premortem
+
+The built-in skill **Premortem** (`premortem`, `seeds/skills/premortem/SKILL.md`, `source_kind=builtin`, icon `shield`) asks:
+"Assume this ticket's run failed or was sent back. Why?" It is seeded approved with `ReadRepo` and `ReadBrain`, budget $1
+a turn, effort `medium`, and a global On rule for the `ticket` chat type once (a removed rule stays removed). It is not
+published to skills-hub.ai: it names mifal's own signs.
+
+**The answer.** 3 to 5 `risks` (a structured field of the ticket chat's response), each with:
+
+| field | meaning |
+|---|---|
+| `risk` | what goes wrong, one line |
+| `why_here` | why it is likely in this repo, with evidence: a file, a brain note, a past run or ticket |
+| `likelihood` | `low`, `medium` or `high` |
+| `sign` | one value from the list below |
+| `prevention` | one line for the Planner |
+
+**The signs** are what mifal can observe in a run, so a risk is a forecast a later ticket can check:
+`planner_question` (the Planner stops to ask), `check_failed:tests`, `check_failed:lint`, `check_failed:typecheck`,
+`check_failed:e2e`, `check_failed:other` (a check fails), `review_blocking` (a reviewer blocks), `send_back` (a person
+sends it back), `merge_conflict`, `environment` (the run fails on its environment), `timeout` (a step hits its time or turn
+limit), `flaky_test` and `after_merge` (a revert, red main or a Prod verify failure follows the merge). An unknown sign or a
+count outside 3 to 5 makes the turn invalid: the server asks again once, with what was wrong, and answers 502 if the second
+answer is invalid too. A risk that would be true of any ticket ("tests might fail") is cut by the prompt (the Good, bad &
+ugly rule).
+
+**Rates.** The prompt gives how often each sign showed in the repo's last 90 finished runs (`issue` and `feedback` runs that
+succeeded or failed; a run counts once per sign), so the skill says what is specific to this ticket. A repo with fewer than
+10 such runs gets no rates, and the prompt says so (`premortem.sign_rates`, `premortem.prompt_section`).
+
+**Apply.** "Add to ticket" in the chat writes a section **Risks (premortem)** at the end of the draft's `context`: one line
+per risk, `- [likelihood] risk Prevention: ...`. Applying again replaces the section. The acceptance criteria are never
+touched; a person can move a risk into a criterion by hand. The section is in the issue body, so the Planner and the
+reviewers read it.
+
+**Storage.** When the issue is created from the draft (`POST /issues`, `POST /issues/batch`) or edited (`PATCH /issues/{n}`),
+the request's `premortem` field (`risks`, `model`, `prompt_sha`) is stored in the repo DB table `premortem_risks` (`issue`,
+`created_at`, `model`, `prompt_sha`, `risk`, `why_here`, `likelihood`, `sign`, `prevention`). A second save of the same
+`prompt_sha` for an issue replaces the first. A failed write is logged and never fails the ticket. Nothing is scored here:
+the scoring ticket (#1051) reads the table. Ground it's Triage path (#1048) can send the same field.
+
+Under `scripts/dev.sh --fake` the fake agent returns three valid risks (`[fake:bad-sign]` in the chat makes the first answer
+invalid, to see the retry).
+
 ## Built-ins on skills-hub.ai
 
 Some built-ins are also published to skills-hub.ai, so people outside mifal can install them. The repo's `SKILL.md` is
@@ -344,6 +388,8 @@ The last five answer 409 `feature_off` while the `mifal-141-skill-updates` toggl
 `skill.active` in the library is true when the skill is On in at least one place. GitHub failures map to 404 (repo or ref not found) or 502; a bad source or a limit to 422.
 
 ## Rollback
+
+Premortem (#1050) adds the repo table `premortem_risks` (created on start; no existing table changes). To roll it back, drop it: you lose the stored forecasts, nothing else (`DROP TABLE premortem_risks;`). Drop it only after the code that writes it is rolled back.
 
 Ticket 3 adds the `skill_usage` table only (created on start, no data change). To roll it back, drop it; you lose the usage
 history, nothing else:

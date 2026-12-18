@@ -5,7 +5,17 @@ export interface DraftChatMessage { role: 'user' | 'assistant'; content: string 
 export interface DraftProposal { title: string; summary: string; acceptance: string[]; context: string }
 /** One task of a suggested split; `blocked_by` holds 0-based indexes into the split list. */
 export interface SplitTask extends DraftProposal { blocked_by: number[] }
-export interface NewTask { key: string; title: string; body: string; blocked_by: string[]; /** issues made by an earlier save that this task waits on */ blocked_by_issues?: number[] }
+/** The signs a Premortem risk may name: what the risk would look like in the run */
+export type PremortemSign =
+  | 'planner_question' | 'check_failed:tests' | 'check_failed:lint' | 'check_failed:typecheck' | 'check_failed:e2e'
+  | 'check_failed:other' | 'review_blocking' | 'send_back' | 'merge_conflict' | 'environment' | 'timeout' | 'flaky_test' | 'after_merge'
+/** One risk of the Premortem skill: a forecast a later ticket checks against what happened in the run */
+export interface PremortemRisk { risk: string; why_here: string; likelihood: 'low' | 'medium' | 'high'; sign: PremortemSign; prevention: string }
+/** Which model and skill text made the risks */
+export interface PremortemMeta { model: string; prompt_sha: string }
+/** The applied risks, sent with the create or update request and stored with the issue */
+export interface PremortemSave extends PremortemMeta { risks: PremortemRisk[] }
+export interface NewTask { key: string; title: string; body: string; blocked_by: string[]; /** issues made by an earlier save that this task waits on */ blocked_by_issues?: number[]; premortem?: PremortemSave }
 export interface CreateIssuesRequest {
   tasks: NewTask[]
   start: boolean
@@ -37,7 +47,7 @@ export interface BoardOp {
   id?: string | null; x?: number | null; y?: number | null; w?: number | null; h?: number | null
   text?: string; color?: string | null; from?: string | null; to?: string | null
 }
-export interface DraftChatResponse { reply: string; proposal: DraftProposal | null; board_ops?: BoardOp[]; questions?: ChatQuestion[]; split?: SplitTask[] }
+export interface DraftChatResponse { reply: string; proposal: DraftProposal | null; board_ops?: BoardOp[]; questions?: ChatQuestion[]; split?: SplitTask[]; risks?: PremortemRisk[]; premortem?: PremortemMeta | null }
 /** the workflow editor's chat: the client sends the graph it is editing; `proposal` is a complete edited graph to apply */
 export interface WorkflowChatRequest { graph: WorkflowGraph; messages: DraftChatMessage[]; skill?: ChatSkillRef }
 export interface WorkflowChatResponse { reply: string; proposal: WorkflowGraph | null; questions?: ChatQuestion[] }
