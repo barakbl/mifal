@@ -1,0 +1,89 @@
+openapi: 3.1.0
+info:
+  title: Design Studio demo publish
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/issues/{n}/design/publish:
+    post:
+      summary: Publish a demo version to the site, or download it as a ZIP
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: n, in: path, required: true, schema: {type: integer, minimum: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [option, version, mode]
+              properties:
+                option: {type: string}
+                version: {type: string}
+                mode: {type: string, enum: [site, zip]}
+            example: {option: a, version: '3', mode: site}
+      responses:
+        '201':
+          description: site mode, publish started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  issue: {type: integer}
+                  target: {type: string}
+                  url: {type: [string, 'null']}
+              example: {id: p1, issue: 12, target: demos/1014-add-repo/a/3, url: 'https://x.github.io/r/demos/1014-add-repo/a/3/'}
+        '200':
+          description: zip mode, the ZIP (<slug>-<option>-v<version>.zip)
+          content:
+            application/zip:
+              schema: {type: string, format: binary}
+        '404': {description: version not built}
+        '409': {description: effective mode is download, or a publish of this target is active}
+  /api/repos/{repo}/issues/{n}/design/published:
+    get:
+      summary: Published demo versions
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: n, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  folder_url: {type: [string, 'null']}
+                  published:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        option: {type: string}
+                        version: {type: string}
+                        url: {type: [string, 'null']}
+                        state: {type: string, enum: [publishing, live, failed, removed]}
+                        publish_id: {type: string}
+                        error: {type: [string, 'null']}
+                        removing: {type: boolean}
+              example: {published: [{option: a, version: '3', url: 'https://x/demos/1014-x/a/3/', state: live, publish_id: p1, error: null, removing: false}]}
+  /api/repos/{repo}/issues/{n}/design/published/{option}/{version}:
+    delete:
+      summary: Unpublish a version and regenerate the option and design index pages
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: n, in: path, required: true, schema: {type: integer}}
+        - {name: option, in: path, required: true, schema: {type: string}}
+        - {name: version, in: path, required: true, schema: {type: string}}
+      responses:
+        '202':
+          description: unpublish started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ids: {type: array, items: {type: string}}
+              example: {ids: [p2, p3]}
+        '404': {description: not published}

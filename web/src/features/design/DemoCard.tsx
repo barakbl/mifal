@@ -2,7 +2,7 @@
 // did not load" with what to do about it. Clicking in the demo while Inspect is on is handled by the page (useDemoBridge).
 import type { Ref } from 'react'
 import { Link } from 'react-router'
-import { CircleAlertIcon, ExpandIcon, MousePointerClickIcon, RefreshCwIcon, RotateCcwIcon, SparklesIcon } from 'lucide-react'
+import { CircleAlertIcon, ExpandIcon, MousePointerClickIcon, RefreshCwIcon, RotateCcwIcon, SparklesIcon, UploadIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { DesignVersion } from '@/lib/api/types'
 import { DemoFrame } from './DemoFrame'
@@ -11,7 +11,7 @@ import type { ScreenState } from './pins'
 
 export function DemoCard({
   number, option, version, versions, metas, hash, screens, sel, onSel, inspect, canInspect, onInspect, loads, fullHref,
-  previous, restoring, asking, onReload, onRestore, onAskFix, onVersion, frameRef, onLoad,
+  previous, restoring, asking, onPublish, onReload, onRestore, onAskFix, onVersion, frameRef, onLoad,
 }: {
   number: number; option: string; version: string; versions: string[]; metas: DesignVersion[]; hash: string
   screens: ScreenState[]; sel: ScreenState | null; onSel: (s: ScreenState) => void
@@ -21,6 +21,8 @@ export function DemoCard({
   fullHref: string
   /** the version before this one: "Restore v2" */
   previous: string | null; restoring: boolean; asking: boolean
+  /** open the Publish dialog (the version shown is its default) */
+  onPublish: () => void
   onReload: () => void; onRestore: (v: string) => void; onAskFix: () => void; onVersion: (v: string) => void
   frameRef: Ref<HTMLIFrameElement>; onLoad: () => void
 }) {
@@ -57,6 +59,9 @@ export function DemoCard({
           disabled={!canInspect || failed} onClick={() => onInspect(!inspect)}
         >
           <MousePointerClickIcon /> Inspect
+        </Button>
+        <Button size="sm" variant="outline" className="max-md:h-11" data-testid="publish-open" disabled={failed} onClick={onPublish}>
+          <UploadIcon /> Publish
         </Button>
         <Button
           variant="outline" size="icon" className="size-8 max-md:size-11" aria-label="Open the focus view"

@@ -4,6 +4,7 @@ One module per feature; import every name from `mifal.schemas`, not the submodul
 """
 
 from .design_settings import DesignSettings, DesignSettingsPatch
+from .design_publish import DesignPublishRequest, PublishedDemo, PublishedList, UnpublishResult
 from .dashboard_tips import DashTipGroup, DashTipRun
 from .agents import (
     AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, CoderTip, EnvVarNote, ExplorerOutput, Finding,
@@ -278,7 +279,7 @@ __all__ = [
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
     "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
-    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "PublishCreated", "PublishItem", "PublishList", "PublishFilesRequest", "PublishMode", "PublishSettings", "PublishSettingsView", "PublishReportRequest", "PublishState", "PublishUploadFile", "PublishUploadRequest", "PublishZipRequest", "RELATIVE_PATH_PATTERN", "ShotsInfo", "check_relative_path", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
+    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "DesignPublishRequest", "PublishedDemo", "PublishedList", "UnpublishResult", "PublishCreated", "PublishItem", "PublishList", "PublishFilesRequest", "PublishMode", "PublishSettings", "PublishSettingsView", "PublishReportRequest", "PublishState", "PublishUploadFile", "PublishUploadRequest", "PublishZipRequest", "RELATIVE_PATH_PATTERN", "ShotsInfo", "check_relative_path", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "WebAnswerRequest", "WebAnswerResult", "WebChoice", "WebChoiceKind", "WebHostRequest", "WebRequestStatus", "WebRunState", "WebReviewState",

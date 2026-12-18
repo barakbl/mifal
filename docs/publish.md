@@ -5,7 +5,8 @@ GitHub Pages) and merges them by itself. There are no AI reviews. It is safe bec
 guard**, proves that the PR touches nothing outside its target folder.
 
 Callers (the design studio's demo publish, `mifal publish`, built-shot pages, chat reports) use the API below; they are
-other tickets of the same umbrella.
+other tickets of the same umbrella. The design studio's callers (`design_published.py`) use `merge` records for the index pages of
+`demos/<issue>-<slug>/`: a `merge` publish adds its files into the target folder and does not empty it first.
 
 ## Settings
 

@@ -185,6 +185,14 @@ def test_unpublish_of_a_missing_folder_says_nothing_changes(repo, tmp_path):
     assert result["status"] == "fail" and "Nothing changes" in result["summary"]
 
 
+def test_a_retried_merge_publish_with_nothing_new_passes(repo, tmp_path):
+    commit(repo, {"public/demos/a/3/index.html": "<p>new</p>", "public/demos/a/3/s/a.css": "a{}"})
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    make_record(repo, tmp_path, merge=True)
+    result = run_check("publish-stage.sh", tmp_path / "project", repo)
+    assert result["status"] == "pass" and "up to date" in result["summary"], result
+
+
 def test_the_guard_check_fails_on_a_bad_path(repo, tmp_path):
     make_record(repo, tmp_path)
     commit(repo, {"public/evil.html": "<p>x</p>"})

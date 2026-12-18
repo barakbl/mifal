@@ -56,6 +56,7 @@ export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
  *   phase5.spec.ts           17-21 (desktop), mobile-review.spec.ts 22 (mobile): titles carry the fake agent's
  *                            markers ([fake:ask], [fake:research], [fake:noop], [fake:risk:high])
  *   design-studio.spec.ts    60    (added to the fake GitHub by the spec itself, not seeded here)
+ *   design-publish.spec.ts   62    (added by the spec itself: a design built on the fake agent, then published)
  *   review-card.spec.ts      70    (added by the spec itself: a ticket whose Coder says a criterion does not apply: the "not done" gate parks it)
  * Issue 5's "Code review" step requests changes on attempt 1 (see the agent script below).
  */
@@ -274,6 +275,7 @@ v.commit_pending('seed')`,
 responses:
   - match: {issue: 60}
   - match: {issue: 61}
+  - match: {issue: 62}
   - match: {issue: 19, role: coder, attempt: 1}
     text: "Nothing to change: the config module is already tidy."
     edits: []

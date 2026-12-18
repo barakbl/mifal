@@ -1,18 +1,21 @@
 // The versions of the option (#948): the newest first, each with its note; compare one with the current one, or restore it as a
 // new version (no agent, no cost). Compare needs a wide screen: two frames are too small on a phone.
-import { GitCompareIcon, RotateCcwIcon } from 'lucide-react'
+import { GitCompareIcon, GlobeIcon, RotateCcwIcon, Undo2Icon } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import type { DesignVersion } from '@/lib/api/types'
+import type { DesignVersion, PublishedDemo } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { CompareView } from './CompareView'
 import { sortVersions, versionLabel } from './versions'
 
-export function VersionsCard({ number, option, versions, metas, editable, restoring, onRestore }: {
+export function VersionsCard({ number, option, versions, metas, editable, restoring, onRestore, published = [], unpublishing = false, onUnpublish }: {
   number: number; option: string; versions: string[]; metas: DesignVersion[]
   /** the design is open and no job runs: restoring is possible */
   editable: boolean; restoring: boolean; onRestore: (v: string) => void
+  /** the published versions of the design: marked here, each with Unpublish */
+  published?: PublishedDemo[]; unpublishing?: boolean; onUnpublish?: (v: string) => void
 }) {
+  const [confirm, setConfirm] = useState<string | null>(null)
   const [pair, setPair] = useState<[string, string] | null>(null)
   const ordered = sortVersions(versions).reverse()
   const latest = ordered[0]
@@ -22,12 +25,38 @@ export function VersionsCard({ number, option, versions, metas, editable, restor
       <ul className="space-y-1.5">
         {ordered.map((id) => {
           const m = metas.find((x) => x.id === id)
+          const pub = published.find((p) => p.option === option && `v${p.version}` === id)
           return (
             <li key={id} data-testid={`version-${id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
               <span className="rounded-full border px-2 py-0.5 text-xs font-medium tabular-nums">{id}</span>
               <span className="min-w-0 flex-1 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {m ? m.summary || versionLabel(m) : ''}{m && m.kind !== 'restore' && m.cost_usd > 0 ? ` · ${formatCost(m.cost_usd)}` : ''}
               </span>
+              {pub && (
+                <span
+                  data-testid={`published-${id}`} data-state={pub.removing ? 'removing' : pub.state}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+                    pub.removing || pub.state === 'publishing' ? 'bg-muted text-muted-foreground'
+                      : pub.state === 'failed' ? 'bg-status-fail/10 text-status-fail-text' : 'bg-brand/10 text-brand'
+                  }`}
+                >
+                  <GlobeIcon className="size-3" aria-hidden />
+                  {pub.removing ? 'Removing' : pub.state === 'live' ? 'Published' : pub.state === 'publishing' ? 'Publishing' : 'Publish failed'}
+                </span>
+              )}
+              {pub && onUnpublish && !pub.removing && pub.state !== 'failed' && (
+                confirm === id ? (
+                  <span className="flex flex-wrap items-center gap-1.5" data-testid={`unpublish-confirm-${id}`}>
+                    <span className="text-xs">Remove {id} from the site?</span>
+                    <Button size="sm" variant="destructive" className="max-md:h-11" data-testid={`unpublish-yes-${id}`} disabled={unpublishing} onClick={() => { onUnpublish(id); setConfirm(null) }}>Unpublish</Button>
+                    <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => setConfirm(null)}>Keep</Button>
+                  </span>
+                ) : (
+                  <Button variant="ghost" size="sm" className="max-md:h-11" data-testid={`unpublish-${id}`} aria-label={`Unpublish ${id}`} disabled={unpublishing || pub.state === 'publishing'} onClick={() => setConfirm(id)}>
+                    <Undo2Icon /> Unpublish
+                  </Button>
+                )
+              )}
               {id === latest ? <span className="text-xs text-muted-foreground">current</span> : (
                 <>
                   <Button

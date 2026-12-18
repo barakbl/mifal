@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import {
-  ArrowLeftIcon, CrosshairIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SmartphoneIcon, SunIcon, ChevronUpIcon, ChevronDownIcon, Loader2Icon,
+  ArrowLeftIcon, CrosshairIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SmartphoneIcon, SunIcon, ChevronUpIcon, ChevronDownIcon, Loader2Icon, UploadIcon,
 } from 'lucide-react'
 import NotFound from '@/app/NotFound'
 import { Button } from '@/components/ui/button'
@@ -30,6 +30,7 @@ import {
 } from './hooks'
 import { InspectorBox } from './InspectorBox'
 import { OverflowMenu } from './OverflowMenu'
+import { PublishDialog } from './PublishDialog'
 import { activeOptions, bringChoices } from './options'
 import {
   applyPreview, briefScreenStates, demoHash, focusSearch, isUnreached, parseFocusSearch, viewportOf, type FocusParams, type PinClick,
@@ -138,6 +139,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
   const [focusId, setFocusId] = useState<string | null>(null)
   const [tab, setTab] = useState<PanelTab>('chat')
   const [sheet, setSheet] = useState(false)
+  const [publishing, setPublishing] = useState(false)
   const [openChat, setOpenChat] = useState(0) // bumped to open a collapsed dock
   const [areaRef, area] = useSize<HTMLDivElement>()
 
@@ -311,6 +313,9 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
               <CrosshairIcon /> Inspect
             </Toggle>
           </DisabledReason>
+          <Button variant="outline" size="sm" className="max-md:size-11 max-md:p-0" data-testid="focus-publish" aria-label="Publish" onClick={() => setPublishing(true)}>
+            <UploadIcon /> <span className="max-md:hidden">Publish</span>
+          </Button>
           <OverflowMenu
             testId="focus-more-actions" label="View actions"
             items={[
@@ -321,6 +326,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
           />
         </div>
       </header>
+      <PublishDialog open={publishing} onOpenChange={setPublishing} number={number} option={option} version={version} />
 
       <div className="flex min-h-0 flex-1">
         <div
