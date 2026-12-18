@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fixture demo</title>
+<link rel="stylesheet" href="review.css">
+<style>
+  body { margin: 0; padding: 64px 12px 12px; font-family: sans-serif; }
+  [data-screen] { display: none; }
+  [data-screen].on { display: block; }
+  ul.list li { padding: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <section id="home" data-screen="home"><h1>Home</h1><button id="go">Go browse</button><p id="clicks">0</p></section>
+  <section id="browse" data-screen="browse"><h1>Browse</h1>
+    <ul class="list"><li>First folder</li><li>Second folder</li></ul>
+    <div data-state="empty">Nothing here</div></section>
+</main>
+<script>
+  var shown = 0;
+  function route() {
+    var h = new URLSearchParams(location.hash.slice(1));
+    var screen = h.get('screen') || 'home';
+    document.querySelectorAll('[data-screen]').forEach(function (s) { s.classList.toggle('on', s.id === screen); });
+  }
+  window.addEventListener('hashchange', route); route();
+  document.getElementById('go').addEventListener('click', function () { shown++; document.getElementById('clicks').textContent = String(shown); });
+</script>
+<script src="mifal-demo.js"></script>
+<script src="review.js"></script>
+</body>
+</html>
