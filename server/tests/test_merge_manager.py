@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
@@ -481,15 +482,22 @@ def test_a_mark_withdrawn_during_the_run_blocks_the_merge(live, monkeypatch):
     engine = ctx_of(live).engine
     real = merge_manager.review_marks
     reads: list[int] = []
+    withdrawn: list[bool] = []
 
     def withdrawn_after_first_read(e):
-        reads.append(1)
-        if len(reads) == 2:
-            merge_manager._write_mark(engine, 45, None)
+        # Count only the reads `_decide` makes (the route's, then the merge stage's); other readers (the board,
+        # attention, poll threads) must not move the count.
+        if sys._getframe(1).f_code.co_name == "_decide":
+            reads.append(1)
+            if len(reads) == 2:
+                merge_manager._write_mark(engine, 45, None)
+                withdrawn.append(True)
         return real(e)
 
     monkeypatch.setattr(merge_manager, "review_marks", withdrawn_after_first_read)
-    assert merge(live, 45) == {45: "needs_review"} and state_of(live, pr) == "open"
+    # the route's read holds, so the stage starts; its own read finds the mark gone and the merge does not happen
+    assert merge(live, 45) == {45: "merge_failed"} and state_of(live, pr) == "open"
+    assert withdrawn, "the stage never read the mark a second time"
 
 
 def test_reviewed_needs_a_task_on_a_board(live):
