@@ -516,7 +516,7 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
         return await _with_buttons(hub, item, "Send your answer as your next message. Send /menu to cancel.")
     ctx = hub.get(item.repo)
     if item.kind == "manager":
-        return _titled(item, await _manager_act(ctx, item, act))
+        return _titled(item, await _manager_act(ctx, item, act, f"telegram:{msg.user_id}"))
     if item.kind == "base_red":
         return Reply(await _base_red_act(ctx, act))
     number = item.issue_number
@@ -595,15 +595,15 @@ async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int
     return await _answer(ctx, number, AnswerReviewRequest(answers=[o.label for o in picks]))
 
 
-async def _manager_act(ctx: Any, item: AttentionItem, act: str) -> str:
+async def _manager_act(ctx: Any, item: AttentionItem, act: str, person: str | None = None) -> str:
     """The buttons of a manager item: `o<n>` applies option n, `d` dismisses. The same calls as the app's buttons."""
     from ..runtime.manager import apply
 
     try:
         if act.startswith("o") and act[1:].isdigit() and item.problem_key:
-            return await apply.apply_option(ctx, item.problem_key, int(act[1:]))
+            return await apply.apply_option(ctx, item.problem_key, int(act[1:]), source="telegram", person=person)
         if act == "d" and item.problem_key:
-            return apply.dismiss(ctx, item.problem_key)
+            return apply.dismiss(ctx, item.problem_key, source="telegram", person=person)
     except apply.ApplyError as exc:
         return f"Not done: {exc.message}"
     return HANDLED

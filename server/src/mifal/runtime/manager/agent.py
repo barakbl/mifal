@@ -7,6 +7,7 @@ when that action is `auto` and the safety rules allow it (`auto.py`)."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import tempfile
@@ -28,7 +29,7 @@ from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
 from ..runindex import append_event
-from . import actions, auto, detect, facts, learn, levels, store
+from . import actions, auto, detect, facts, learn, ledger, levels, store
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -374,6 +375,9 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
     if row.kind in ("question", "environment"):
         lines += [""] + _question_section(rt, row)
     lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
+    record = ledger.track_record_section(rt.engine, row.kind, rt.manager_clock())
+    if record:
+        lines += ["", *record]
     settings = load_manager(rt.project)
     offered = [n for n in actions.ACTIONS if n not in actions.INSPECTOR_ONLY and levels.level_of(settings, n) != "off"]
     heading = ["", "## Actions you may offer", ""]
@@ -583,6 +587,7 @@ async def decide_runaway(rt: Runtime, key: str) -> str:
     event_id = store.add_event(
         rt.engine, "decision", str(data["analysis"]), at=now, problem_key=key, ticket=row.ticket, link=row.link, data=data,
     )
+    store.ledger_hook(ledger.record_decision, rt.engine, row, event_id, now)
     store.set_state(rt.engine, key, "waiting_owner", last_decision_id=event_id)
     rt.bus.attention()
     return "decided"
@@ -616,6 +621,7 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
             error = str(exc)
     data: dict[str, Any] = {
         "model": result.model or model, "tokens": _tokens(result), "cost_usd": result.cost_usd, "valid": decision is not None,
+        "effort": effort, "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
     }
     if decision is not None:
         data.update(with_cancel_notes(rt, row, with_unable_notes(rt, row, without_inapplicable(rt, row, without_off_actions(rt, decision.model_dump(mode="json"))))))
@@ -677,6 +683,7 @@ async def decide(rt: Runtime, key: str) -> str:
         return "capped"
     brief = build_brief(rt, row)
     models = load_manager(rt.project)
+    first: Call | None = None
     try:
         if had_owner_choice(rt, key):  # an earlier decision did not resolve this cause: straight to the stronger model
             used = await _ask(rt, row, brief, models.escalation_model, now, models.escalation_effort)
@@ -687,7 +694,7 @@ async def decide(rt: Runtime, key: str) -> str:
             if used.decision is not None and needs_stronger_model(used.decision) and not over_budget(rt, now):
                 stronger = await _ask(rt, row, brief, models.escalation_model, now, models.escalation_effort)
                 if stronger.decision is not None:  # Opus's answer is the one that is shown
-                    final = stronger
+                    final, first = stronger, used
                 else:
                     log.warning("manager: The stronger model failed on %s; the first answer stays", key)
     except UsageLimited:
@@ -710,6 +717,11 @@ async def decide(rt: Runtime, key: str) -> str:
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
         )
         return "failed"
+    escalated = first is not None or final.model == models.escalation_model
+    store.ledger_hook(
+        ledger.record_decision, rt.engine, row, final.event_id, now,
+        first.event_id if first is not None else None, escalated,
+    )
     store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
     if row.kind == "question":
         _note_draft(rt, row, final.event_id, now)

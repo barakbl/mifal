@@ -11,10 +11,11 @@ from .. import manager_chat
 from ..db import ManagerEventRow
 from ..run_chat import RunChatError
 from ..runtime import inspector, integration
-from ..runtime.manager import apply, catalog as manager_catalog, digest, inspector_apply, store
-from ..schemas import ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorSuggestion, InspectorView, RunChatRequest, RunChatResponse
+from ..runtime.manager import apply, catalog as manager_catalog, digest, inspector_apply, ledger, store
+from ..schemas import Scoreboard, ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorSuggestion, InspectorView, RunChatRequest, RunChatResponse
 from ..home import load_global_settings
 from ..settings import load_manager, load_repo_settings, save_repo_settings
+from ..tailscale import LOGIN_HEADER
 from .deps import ApiError, ctx_of, resolve_ctx
 
 if TYPE_CHECKING:
@@ -80,12 +81,30 @@ def _event(engine: Engine, row: ManagerEventRow) -> ManagerEvent:
     )
 
 
+def person_of(request: Request) -> str:
+    """Who clicked: the Tailscale login when the request came through the tailnet (`tailscale serve` sets the header and
+    strips a client's copy; the middleware refuses a login that is not allowed), `owner` for a local request."""
+    return request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner"
+
+
+@router.get("/manager/scoreboard", response_model=Scoreboard)
+def scoreboard(request: Request, days: Annotated[int, Query(ge=1, le=365)] = 30) -> Scoreboard:
+    """How well the manager's suggestions did over the last `days` days: agreement and outcome, per kind and per kind and
+    model (docs/manager.md, "Scoring"). A rate with `few: true` rests on fewer than 5 rows: show the counts."""
+    ctx = ctx_of(request)
+    try:
+        now = apply._runtime(ctx).manager_clock()  # noqa: SLF001
+    except apply.ApplyError as exc:
+        raise ApiError(exc.status, exc.message, "manager_scoreboard") from exc
+    return Scoreboard.model_validate(ledger.scoreboard(ctx.engine, days, now))
+
+
 @router.post("/manager/problems/{key}/apply", response_model=ManagerActionResult)
 async def apply_option(key: str, body: ManagerApplyRequest, request: Request) -> ManagerActionResult:
     """Run the manager's option `body.option` of a problem that waits for the owner. 404 unknown problem; 409 when it
     no longer waits, the option does not exist or the run state does not allow the action."""
     try:
-        message = await apply.apply_option(ctx_of(request), key, body.option, body.params)
+        message = await apply.apply_option(ctx_of(request), key, body.option, body.params, person=person_of(request))
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "manager_apply") from exc
     return ManagerActionResult(message=message)
@@ -96,7 +115,7 @@ async def act(key: str, body: ManagerActRequest, request: Request) -> ManagerAct
     """Apply an action the Discuss chat proposed: the same catalog, levels, Undo and log as an option. 404 unknown
     problem; 409 when it is settled, the action is turned off or its parameters or the run state do not fit."""
     try:
-        message = await apply.apply_action(ctx_of(request), key, body.action, body.params, body.label)
+        message = await apply.apply_action(ctx_of(request), key, body.action, body.params, body.label, person=person_of(request))
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "manager_act") from exc
     return ManagerActionResult(message=message)
@@ -129,7 +148,7 @@ async def chat(key: str, body: RunChatRequest, request: Request) -> RunChatRespo
 def dismiss(key: str, request: Request) -> ManagerActionResult:
     """Ignore the problem for this cause: the manager stops suggesting. A new cause has a new key."""
     try:
-        message = apply.dismiss(ctx_of(request), key)
+        message = apply.dismiss(ctx_of(request), key, person=person_of(request))
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "manager_dismiss") from exc
     return ManagerActionResult(message=message)

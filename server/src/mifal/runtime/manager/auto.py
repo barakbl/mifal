@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from ...settings import load_manager
-from . import apply, levels, store
+from . import apply, ledger, levels, store
 from .actions import ACTIONS, AUTOMATIC, ApplyError, execute
 
 if TYPE_CHECKING:
@@ -43,7 +43,7 @@ def mid_flight(rt: Runtime, ticket: int | None, action: str | None = None) -> st
     if rt.usage_limit.active():
         return "the Claude usage limit is in effect"
     if ticket is not None:
-        run = rt._active_run(ticket)  # noqa: SLF001
+        run = rt._active_run(ticket)
         if run is not None and action not in OUTSIDE_THE_RUN and not (action in ANSWERS_A_WAITING_RUN and run.status == "waiting"):
             return f"#{ticket} has an active run"
         if rt.merge_stage_active(ticket):
@@ -58,7 +58,7 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
         return False
     ctx = _ctx(rt)
     try:
-        decision = apply._decision(ctx, row)  # noqa: SLF001
+        decision = apply._decision(ctx, row)
     except Exception:  # noqa: BLE001
         log.exception("manager: could not read the decision of %s", key)
         return False
@@ -108,6 +108,7 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
             "why": why,
         },
     )
+    store.ledger_hook(ledger.record_choice, rt.engine, row.last_decision_id, name, option.get("params"), "auto", None, now)
     store.bump_auto(rt.engine, key)
     store.set_state(rt.engine, key, "handling")
     rt.bus.attention()

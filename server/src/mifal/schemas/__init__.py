@@ -26,7 +26,7 @@ from .net_loop import (
 from .inspector import CardSuggestion, InspectorActionOut, InspectorSuggestion, InspectorEvidence, InspectorNote, InspectorNoteOut, InspectorNotActed, InspectorOutput, InspectorSkipped, InspectorView
 from .manager import (
     ManagerAction, ManagerActionResult, ManagerActRequest, ManagerCatalogEntry, ManagerApplyRequest, ManagerDecision, ManagerEvent, ManagerEventKind, ManagerOption, ManagerPauseRequest, ManagerStatus, ACTION_NAMES,
-    ManagerDaySummary, ManagerProblem, ProblemKind, ProblemState,
+    ManagerDaySummary, ManagerProblem, Scoreboard, ScoreboardRow, ScoreBucket, ScoreOpusVsSonnet, ScorePerson, ScoreRate, ScoreStreak, ProblemKind, ProblemState,
 )
 from .triage import (
     BulkApplyRequest, BulkApplyResult, CloseReason, CloseRequest, RecentTriage, TriageList, TriagePriority, TriageRequest, TriageResult, TriageVia,
@@ -214,7 +214,7 @@ __all__ = [
     "BulkApplyRequest", "BulkApplyResult", "CloseReason", "CloseRequest", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult", "TriageVia",
     "TriageRunnerUp", "TriageSkipped", "TriageSuggestion", "TriageTicket", "UndoBatchRequest", "UndoBatchResult",
     "ManagerAction", "ManagerActionResult", "ManagerActRequest", "ManagerChatAction", "AttentionPromotion", "ManagerApplyRequest", "ManagerDecision", "ManagerEvent", "ManagerEventKind",
-    "ManagerDaySummary", "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",
+    "ManagerDaySummary", "Scoreboard", "ScoreboardRow", "ScoreBucket", "ScoreOpusVsSonnet", "ScorePerson", "ScoreRate", "ScoreStreak", "ManagerOption", "ManagerPauseRequest", "ManagerStatus", "ACTION_NAMES", "ManagerProblem", "ProblemKind", "ProblemState",
     "DiffFile", "DiffReason", "DiffRisk", "EffectiveRisk", "MAX_GLOB_LENGTH", "MAX_RISK_RULES", "RiskMode", "RiskPathRule",
     "RiskPreview", "RiskPreviewItem", "RiskPreviewRequest", "RiskRules", "default_risk_paths",
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",

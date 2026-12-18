@@ -126,3 +126,59 @@ class ManagerDaySummary(BaseModel):
     cost_usd: float = 0.0
 
 
+
+
+class ScoreRate(BaseModel):
+    """k of n. `few` when n is under 5: a client shows the counts, not the percentage."""
+
+    n: int
+    k: int
+    rate: float | None = None
+    few: bool
+
+
+class ScoreBucket(ScoreRate):
+    bucket: str
+
+
+class ScoreStreak(BaseModel):
+    agreed: bool | None = None
+    count: int = 0
+
+
+class ScoreOpusVsSonnet(BaseModel):
+    changed: int = 0
+    sonnet_worked: ScoreRate
+    opus_worked: ScoreRate
+
+
+class ScorePerson(BaseModel):
+    person: str
+    shown: int
+    agreed: int
+    overruled: int
+    dismissed: int
+    worked_applied: ScoreRate
+
+
+class ScoreboardRow(BaseModel):
+    """One kind (`model` null) or one kind and model."""
+
+    kind: str
+    model: str | None = None
+    shown: int
+    agreed: int
+    overruled: int
+    dismissed: int
+    outcomes: dict[str, int]
+    worked_applied: ScoreRate
+    worked_recommended: ScoreRate
+    calibration: list[ScoreBucket]
+    streak: ScoreStreak
+    opus_vs_sonnet: ScoreOpusVsSonnet
+    people: list[ScorePerson]
+
+
+class Scoreboard(BaseModel):
+    days: int
+    kinds: list[ScoreboardRow]

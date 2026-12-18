@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from ...settings import load_manager
 from .. import progress
-from . import detect, facts, store
+from . import detect, facts, ledger, store
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -24,6 +24,10 @@ def sweep_once(rt: Runtime) -> list[detect.Problem] | None:
     if not manager.enabled:
         return None
     now = rt.manager_clock()
+    try:
+        ledger.backfill(rt.engine, rt.project, now)  # once per repo (a marker)
+    except Exception:  # noqa: BLE001 - the next pass tries again
+        log.exception("manager could not backfill the suggestion ledger")
     ctx = detect.DetectCtx(
         repo_id=rt.repo_key, engine=rt.engine, index=rt.index, now=now, free_slots=rt.slots.free(),
         attention=rt.manager_attention, stuck_factor=manager.stuck_factor,
@@ -53,6 +57,10 @@ def sweep_once(rt: Runtime) -> list[detect.Problem] | None:
         seen.add(p.key)
         store.upsert_problem(rt.engine, p, now)
     store.resolve_gone(rt.engine, seen, now, skipped)
+    try:
+        ledger.sweep(rt.engine, now)
+    except Exception:  # noqa: BLE001
+        log.exception("manager could not settle or prune its ledger")
     try:
         store.prune(rt.engine, now)
     except Exception:  # noqa: BLE001 - a failed prune must not fail the sweep; the next pass tries again
