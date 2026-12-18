@@ -173,7 +173,7 @@ def test_a_machine_fact_does_not_cross_into_another_home(tmp_path: Path, vault: 
 def test_a_restatement_of_an_open_candidate_is_its_second_run(tmp_path: Path, vault: brain.Vault) -> None:
     def obs(t: tuple) -> RetroLearning:
         return RetroLearning.model_validate({
-            "title": t[0], "body_md": t[1], "destination": "memory", "trigger": "observation", "kind": "convention",
+            "title": t[0], "body_md": t[1], "destination": "memory", "trigger": "observation", "kind": "test-howto",
             "evidence": [f"`{CMDS.split(' ; ')[1]}` → zsh: no matches found"],
         })
 
@@ -227,7 +227,7 @@ def test_a_title_noted_in_the_last_90_days_is_matched_and_an_older_one_is_not(tm
 
     def obs(t: tuple) -> RetroLearning:
         return RetroLearning.model_validate({
-            "title": t[0], "body_md": t[1], "destination": "memory", "trigger": "observation", "kind": "convention",
+            "title": t[0], "body_md": t[1], "destination": "memory", "trigger": "observation", "kind": "test-howto",
             "evidence": [f"`{CMDS.split(' ; ')[2]}` → added 400 packages"],
         })
 

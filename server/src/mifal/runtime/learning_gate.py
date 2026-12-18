@@ -600,12 +600,18 @@ def count_run(vault: Vault, repo: str, run_key: str) -> int:
         return n
 
 
+def _clock_repo(cand: dict[str, Any]) -> str:
+    """The repo whose runs a candidate waits for: its own, or for a machine fact the first repo that saw it."""
+    repos = [r for r in cand.get("repos") or [] if isinstance(r, str)]
+    return str(cand.get("repo") or (repos[0] if repos else ""))
+
+
 def runs_left(cand: dict[str, Any], vault: Vault) -> int:
     """Finished runs of the repo a candidate still has to wait for (`EXPIRE_RUNS` while its run clock has not started)."""
     base = cand.get("runs_at_first_seen")
     if not isinstance(base, int):
         return EXPIRE_RUNS
-    return max(0, EXPIRE_RUNS - (run_count(vault, str(cand.get("repo") or "")) - base))
+    return max(0, EXPIRE_RUNS - (run_count(vault, _clock_repo(cand)) - base))
 
 
 def expires_at(cand: dict[str, Any]) -> datetime | None:
@@ -629,7 +635,7 @@ def _start_run_clocks(vault: Vault, items: list[dict[str, Any]]) -> bool:
     changed = False
     for c in items:
         if not isinstance(c.get("runs_at_first_seen"), int):
-            c["runs_at_first_seen"] = run_count(vault, str(c.get("repo") or ""))
+            c["runs_at_first_seen"] = run_count(vault, _clock_repo(c))
             changed = True
     return changed
 
@@ -683,7 +689,7 @@ def expire(vault: Vault, now: datetime | None = None, repo: str | None = None) -
         keep = [c for c in items if c not in gone]
         _save_candidates(vault, keep)
         for c in gone:
-            log_event(vault, "expired", c.get("repo"), str(c.get("title") or ""), now, learning_kind=c.get("kind"))
+            log_event(vault, "expired", _clock_repo(c) or None, str(c.get("title") or ""), now, learning_kind=c.get("kind"))
         return gone
 
 
@@ -878,7 +884,7 @@ def requalify_open(vault: Vault, repo: str, now: datetime | None = None) -> list
         if repo in done:
             return []
         items = load_candidates(vault)
-        moved = [c for c in items if c.get("repo") == repo and c.get("kind") in NO_SECOND_RUN_KINDS]
+        moved = [c for c in items if _is_mine(c, repo) and c.get("kind") in NO_SECOND_RUN_KINDS]
         out: list[Qualified] = []
         keep = list(items)
         for c in moved:
@@ -949,12 +955,6 @@ def gate(
                 # a restated candidate of this repo by title is the same fact even when the retro forgot `same_as`
                 cid = candidate_id("" if machine else repo, lr.title)
                 cand = next((c for c in items if c["id"] == cid), None)
-            if cand is None and lr.kind in NO_SECOND_RUN_KINDS:
-                # made once, never seen twice: the checked evidence is the bar, a person's approval of the diff the check
-                out.qualified.append(Qualified(lr, good, 1, "observation", lr.kind, "kind_bar"))
-                log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
-                log_event(vault, "confirmed", repo, lr.title, now, how="kind_bar", learning_kind=lr.kind, age_s=0.0)
-                continue
             if cand is None:
                 # the same fact in other words: an open candidate (second run), a note or a recent title (a sighting)
                 hit = learning_match.find_match(lr, good, _match_docs(vault, repo, items, now))
@@ -968,6 +968,12 @@ def gate(
                         log.exception("could not record a sighting of %s", hit.doc.ref)
                     out.matched.append((lr.title, hit.doc.ref if hit.doc.kind == "note" else hit.doc.title))
                     continue
+            if cand is None and lr.kind in NO_SECOND_RUN_KINDS:
+                # made once, never seen twice: the checked evidence is the bar, a person's approval of the diff the check
+                out.qualified.append(Qualified(lr, good, 1, "observation", lr.kind, "kind_bar"))
+                log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
+                log_event(vault, "confirmed", repo, lr.title, now, how="kind_bar", learning_kind=lr.kind, age_s=0.0)
+                continue
             if cand is None:
                 items.append({
                     "id": candidate_id("" if machine else repo, lr.title), "repo": "" if machine else repo,
