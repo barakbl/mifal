@@ -3673,6 +3673,7 @@ class RunExecutor:
             if result.status == "fail":  # a failed spec: its output tail goes to the finding that blocks the merge
                 try:
                     tail = (step_dir / STDOUT_LOG).read_text(encoding="utf-8", errors="replace")[-spec_shots.MAX_OUTPUT:]
+                    tail = self.redactor.text(tail)
                 except OSError:
                     tail = ""
             await asyncio.to_thread(spec_shots.write_status, self.run_dir, shots, "ran", "", specs, tail)
