@@ -19,7 +19,7 @@ from .. import brain, brain_index, claude_md
 from ..schemas import RetroLearning, RetroOutput, RetroRecord, RunRecord
 from ..settings import load_settings
 from ..util import utc_now_iso
-from . import brain_usage, learning_gate, librarian, roles
+from . import brain_usage, learning_gate, learning_route, librarian, roles
 from .brief import Brief
 from .paths import OUTPUT_MD, PROMPT_MD, TRACE_JSONL, RuntimePaths
 from .ports import AgentRequest, AgentResult
@@ -63,6 +63,9 @@ SYSTEM_PROMPT = (
     "Only when it will matter again.\n"
     "  - `flaky-test`: a test that fails at random and how (\"test_parallel_reviewers_overlap fails under load\").\n"
     "  - `test-howto`: how to set up one test, fixture or fake. Only when it is not obvious from the neighbouring tests.\n"
+    "- Do not propose: how long a test or command takes (it changes with the machine), a flaky test the registry "
+    "already tracks, or an error that ruff, mypy or the compiler already explains "
+    "in its own output.\n"
     "- At most 5 learnings; zero is a fine answer. Skip anything in the list of already known titles.\n"
     "- Each learning has a short title, a body in Markdown (a few lines), and a destination: `memory` for anything "
     "private (hosts, deploy steps, personal config, the existence of secrets), `claude_md` otherwise.\n"
@@ -302,6 +305,8 @@ def _dropped_line(gated: learning_gate.Gated, title: str) -> str:
     why = gated.dropped_why.get(title)
     if not why:
         return "dropped: no evidence given"
+    if why[0].reason in learning_route.REASONS:  # it went elsewhere: the reason says where
+        return f"dropped: {learning_route.REASONS[why[0].reason]}"
     return "dropped: evidence not found: " + "; ".join(r.describe() for r in why)
 
 
@@ -309,6 +314,8 @@ def _dropped_listing(gated: learning_gate.Gated, title: str) -> str:
     why = gated.dropped_why.get(title)
     if not why:
         return f"\n- dropped: no evidence given: {title}"
+    if why[0].reason in learning_route.REASONS:
+        return f"\n- dropped: {learning_route.REASONS[why[0].reason]}: {title}"
     return f"\n- dropped: evidence not found: {title} ({'; '.join(r.describe() for r in why)})"
 
 
@@ -458,6 +465,7 @@ def _gate(
         gated = learning_gate.gate(
             vault, repo, learnings, learning_gate.run_evidence(executor.paths, r),
             redactor=getattr(executor, "redactor", None) or default_redactor(),
+            engine=getattr(executor.env, "engine", None),
         )
         for title in split_learnings(structured)[1]:
             learning_gate.log_event(vault, "proposed", repo, title)

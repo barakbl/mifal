@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 AttentionKind = Literal[
     "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit",
-    "manager", "stub", "web_access", "umbrella_stuck",
+    "manager", "stub", "web_access", "umbrella_stuck", "brain_recurring",
 ]
 AttentionAction = Literal[
     "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",

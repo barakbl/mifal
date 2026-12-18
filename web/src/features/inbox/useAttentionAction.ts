@@ -25,7 +25,7 @@ async function perform(item: AttentionItem, op?: ManagerOp): Promise<string> {
     const res = await api.resolveStub(item.repo, id, { action: op.stub, ticket: op.ticket, note: op.note })
     return res.message || 'Done'
   }
-  if (item.kind === 'manager') {
+  if (item.kind === 'manager' || item.kind === 'brain_recurring') {
     if (!item.problem_key || !op || 'stub' in op) throw new Error('This suggestion has nothing to apply.')
     if ('dismiss' in op) {
       const res = await api.dismissManagerProblem(item.repo, item.problem_key)

@@ -407,9 +407,12 @@ def raise_reviews(rt: Runtime, now: datetime) -> int:
 
 
 def raise_offers(rt: Runtime, now: datetime) -> int:
-    """Called from the sweep: the demotion offers, then the harness reviews. Idempotent; a failure is logged only."""
+    """Called from the sweep: the demotion offers, the harness reviews, then "fix the source" for a fact the brain keeps
+    re-learning (`brain_recurring`). Idempotent; a failure is logged only."""
+    from .. import brain_recurring
+
     raised = 0
-    for fn in (raise_demotions, raise_reviews):
+    for fn in (raise_demotions, raise_reviews, brain_recurring.raise_items):
         try:
             raised += fn(rt, now)
         except Exception:  # noqa: BLE001 - an offer that cannot be built must not stop the sweep
