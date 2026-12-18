@@ -45,6 +45,8 @@ export function toManagerForm(m: ManagerDefaults | ManagerOverrides | undefined,
     out.mgr_escalation_model = g?.escalation_model ?? ''
     out.mgr_effort = g?.effort ?? 'medium'
     out.mgr_escalation_effort = g?.escalation_effort ?? 'medium'
+    out.mgr_review_model = g?.review_model ?? ''
+    out.mgr_review_effort = g?.review_effort ?? 'high'
   } else {
     out.mgr_enabled = triFrom(m?.enabled)
     out.mgr_paused = triFrom(m?.paused)
@@ -53,6 +55,8 @@ export function toManagerForm(m: ManagerDefaults | ManagerOverrides | undefined,
     out.mgr_escalation_model = m?.escalation_model ?? ''
     out.mgr_effort = m?.effort ?? ''
     out.mgr_escalation_effort = m?.escalation_effort ?? ''
+    out.mgr_review_model = m?.review_model ?? ''
+    out.mgr_review_effort = m?.review_effort ?? ''
   }
   for (const k of NUM_KEYS) out[`mgr_${k}`] = num(k)
   for (const [name, level] of Object.entries(m?.levels ?? {})) out[levelKey(name)] = level
@@ -71,7 +75,7 @@ export function validateManager(v: Values, scope: ManagerScope): Record<string, 
     else if (spec.int && !Number.isInteger(n)) e[`mgr_${k}`] = 'Enter a whole number.'
     else if (n < spec.min || n > spec.max) e[`mgr_${k}`] = `Between ${spec.min} and ${spec.max} ${spec.unit}.`
   }
-  for (const k of ['mgr_model', 'mgr_escalation_model']) {
+  for (const k of ['mgr_model', 'mgr_escalation_model', 'mgr_review_model']) {
     const t = (v[k] ?? '').trim()
     if (t === '') { if (!blankOk) e[k] = 'Enter a model id.' }
     else if (!MODEL_RE.test(t)) e[k] = 'Use letters, digits and . _ : - / [ ] (for example claude-sonnet-5-5).'
@@ -106,6 +110,8 @@ export function managerFromGlobalForm(v: Values, base: ManagerDefaults): Manager
     escalation_model: (v.mgr_escalation_model ?? '').trim() || base.escalation_model,
     effort: effortOf(v.mgr_effort) ?? base.effort,
     escalation_effort: effortOf(v.mgr_escalation_effort) ?? base.escalation_effort,
+    review_model: (v.mgr_review_model ?? '').trim() || base.review_model,
+    review_effort: effortOf(v.mgr_review_effort) ?? base.review_effort,
     daily_cap_usd: numOf(v, 'daily_cap_usd') ?? base.daily_cap_usd,
     sweep_interval_s: numOf(v, 'sweep_interval_s') ?? base.sweep_interval_s,
     stuck_factor: numOf(v, 'stuck_factor') ?? base.stuck_factor,
@@ -123,6 +129,8 @@ export function managerFromRepoForm(v: Values): ManagerOverrides {
     escalation_model: (v.mgr_escalation_model ?? '').trim() || null,
     effort: effortOf(v.mgr_effort),
     escalation_effort: effortOf(v.mgr_escalation_effort),
+    review_model: (v.mgr_review_model ?? '').trim() || null,
+    review_effort: effortOf(v.mgr_review_effort),
     daily_cap_usd: numOf(v, 'daily_cap_usd'),
     sweep_interval_s: numOf(v, 'sweep_interval_s'),
     stuck_factor: numOf(v, 'stuck_factor'),

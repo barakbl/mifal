@@ -71,12 +71,15 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "02e586d9c203fb7dfcf1e2cc9b1f809d6e44453bdb33f5bba7f3c58058dfe522", "6d8f215c05d85f2cfc088e65264834a8c1280ddd9cb7efab562d552d363cef13",
         "54b5987f4a613f0e0e2f8ca0fa28f65af853baf50b8fde2bf1f3948e6bbde06e",
     }),
-    "agent-manager.md": frozenset({"45b81786df6ea665cb723855901b93974c2ae670ef669a9998fbe83e629c21b4"}),  # #1034: good/bad/ugly and a forecast
+    "agent-manager.md": frozenset({
+        "45b81786df6ea665cb723855901b93974c2ae670ef669a9998fbe83e629c21b4",
+        "6b0ba560773107f40846469626c8d2d202ebb2a372ad9900c77e21c549d37d28",  # #1034: good/bad/ugly and a forecast
+    }),
 }
 
 
 _SEED_UPDATE_NOTES = {
-    "agent-manager.md": "the Board Manager lists good, bad and ugly for each option and forecasts the recommended one",
+    "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort",
     "agent-coder.md": "the Coder commits the API contract", "agent-reviewer.md": "the reviewer checks the API contract",
     "agent-spec.md": "the Spec review checks the API contract",

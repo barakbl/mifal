@@ -121,6 +121,15 @@ describe('ManagerSection', () => {
     expect(body.manager).toEqual({ ...MANAGER_DEFAULTS, levels: { resume: 'off' }, daily_cap_usd: 12.5, escalation_model: 'claude-fable-5-2' })
   })
 
+  it('lists the review model and effort, and puts them in the global payload', async () => {
+    renderApp(<Harness scope="global" initial={globalForm()} />)
+    expect(await screen.findByTestId('settings-mgr-review_model-select')).toBeInTheDocument()
+    expect(latest.mgr_review_model).toBe('claude-opus-5-5')
+    await pick('settings-mgr-review_effort', 'Low')
+    const body = fromGlobalForm(latest, { ...(GLOBAL_BASE as object), manager: MANAGER_DEFAULTS } as never)
+    expect(body.manager).toEqual({ ...MANAGER_DEFAULTS, review_effort: 'low' })
+  })
+
   it('puts only what a repo overrides in its payload', async () => {
     renderApp(<Harness scope="repo" initial={repoForm()} inherited={MANAGER_DEFAULTS} />)
     await screen.findByTestId('mgr-action-resume')

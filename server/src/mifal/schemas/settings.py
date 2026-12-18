@@ -158,6 +158,7 @@ DEFAULT_AUTO_TAKE_AUTHORS: list[str] = []
 DEFAULT_MANAGER_CAP_USD = 5.0
 DEFAULT_MANAGER_MODEL = "claude-sonnet-5-5"
 DEFAULT_MANAGER_ESCALATION_MODEL = "claude-opus-5-5"
+DEFAULT_MANAGER_REVIEW_MODEL = "claude-opus-5-5"
 DEFAULT_MANAGER_SWEEP_S = 300
 DEFAULT_MANAGER_STUCK_FACTOR = 3
 DEFAULT_MANAGER_MAX_AUTO = 2
@@ -185,6 +186,9 @@ class ManagerDefaults(BaseModel):
     #: how hard each model thinks (and how readily it uses its read-only tools): low, medium or high
     effort: ManagerEffort = "medium"
     escalation_effort: ManagerEffort = "medium"
+    #: the model and effort that decide a problem whose run waits at a User review (kinds `question`, `needs_review`)
+    review_model: str = Field(DEFAULT_MANAGER_REVIEW_MODEL, pattern=MODEL_PATTERN)
+    review_effort: ManagerEffort = "high"
     #: the agent's budget per UTC day and repo, in USD; above it the manager asks no more
     daily_cap_usd: float = Field(DEFAULT_MANAGER_CAP_USD, ge=0, le=100000)
     sweep_interval_s: int = Field(DEFAULT_MANAGER_SWEEP_S, ge=30, le=3600)
@@ -215,6 +219,8 @@ class ManagerSettings(BaseModel):
     escalation_model: str | None = Field(None, pattern=MODEL_PATTERN)
     effort: ManagerEffort | None = None
     escalation_effort: ManagerEffort | None = None
+    review_model: str | None = Field(None, pattern=MODEL_PATTERN)
+    review_effort: ManagerEffort | None = None
     daily_cap_usd: float | None = Field(None, ge=0, le=100000)
     sweep_interval_s: int | None = Field(None, ge=30, le=3600)
     stuck_factor: int | None = Field(None, ge=1, le=20)

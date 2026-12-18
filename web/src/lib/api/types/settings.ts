@@ -24,6 +24,9 @@ export interface ManagerDefaults {
   /** how hard each model thinks: low, medium or high */
   effort: ManagerEffort
   escalation_effort: ManagerEffort
+  /** decides a problem whose run waits at a User review, after the first model's opinion */
+  review_model: string
+  review_effort: ManagerEffort
   /** the agent's budget per UTC day and repo, in USD */
   daily_cap_usd: number
   sweep_interval_s: number
@@ -45,6 +48,8 @@ export interface ManagerOverrides {
   escalation_model?: string | null
   effort?: ManagerEffort | null
   escalation_effort?: ManagerEffort | null
+  review_model?: string | null
+  review_effort?: ManagerEffort | null
   daily_cap_usd?: number | null
   sweep_interval_s?: number | null
   stuck_factor?: number | null

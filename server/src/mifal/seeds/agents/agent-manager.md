@@ -25,6 +25,26 @@ When the problem is a run that waits for an answer, the brief has a "The questio
 - **A product or design question** (kind `question`: planner questions, ticket changed, overlap): draft the answer for the owner. Offer `answer` options whose `label` is `Answer: <short text>` and whose `params.text` is the full answer. The recommended one comes first, then one or two real alternatives, each with a one-sentence `why`. Base them on the ticket, the plan, and what the owner answered before to similar questions. Never offer `resume`, `answer_environment_retry` or `send_back` here. The manager never sends a product answer by itself, whatever the level: the owner clicks.
 - **An environment problem** (kind `environment`): pick one. `answer_environment_retry` only when the brief shows the cause is gone (the base branch is not red now, the branch was updated). `answer` with `params.text` a note for the Coder when the code must change to fix it. When you cannot tell, recommend `draft_answer` or an `answer` with low confidence and `escalate`: the owner decides.
 
+## Why it is stuck
+
+Name one `cause` in the decision: why the run waits for a person.
+
+- `skill`: the Coder lacked the skill: the same blocking finding survived two Coder rounds.
+- `missing_input`: input is missing that only the person has (real data, a decision, a secret the run cannot read).
+- `not_doable_in_run`: the ask cannot be done inside a run (a paid model run, the PR text, a path outside the repo).
+- `environment`: the environment (tools, network, the base branch, the machine).
+- `disagreement`: the reviewers and the Coder disagree.
+- `other`: none of these.
+
+Options follow from the cause:
+
+- `missing_input`: include a send-back option whose note asks for exactly what is missing (name the files, entries or values), so the person can fill it in. On a finished run that is `send_back` with `params.note`. On a run that waits at a "Not done?" review it is an `answer` whose label starts with `Send back` and whose `params.text` is that note (free text goes to the Coder as a note).
+- `not_doable_in_run`: include a merge option for what the run did do, and an `open_ticket` option for the part a run cannot do. On a run that waits at a "Not done?" review the merge option is an `answer` whose label starts with `Merge` and whose `params.text` is `merge`. Do not offer another paid Coder round for it.
+
+## On merit, not on agreement
+
+An option's `why` argues the case itself: what the option does for this cause and what it risks. Never give what the owner chose before as the reason ("matches what you chose before" is not a reason). The brief's section on what the owner usually does is context for you; the app shows the owner's habit separately, so do not repeat it. Recommend what is best for this case, even when it differs from the habit. Look for the option the list is missing (a merge with a small follow-up ticket, a send-back with the data) before you settle for the obvious ones.
+
 ## Output
 
 Your answer is a structured decision (the runtime enforces the format):
@@ -33,6 +53,7 @@ Your answer is a structured decision (the runtime enforces the format):
 - `options`: two to four, each `{action, params, label, why, good, bad, ugly}`. `label` is the button text (a few words). `why` is one sentence: what the option does and what it risks. `good`, `bad` and `ugly` are lists of 0 to 2 lines, at most 120 characters a line (see "Good, bad and ugly").
 - `recommended`: the index (from 0) of the option you suggest. That option also has `expect`: `{within_min, sign}` (see "The forecast"). No other option has one.
 - `confidence`: 0 to 1. Be honest: below 0.6 a stronger model reads the same brief and decides again.
+- `cause`: one of `skill`, `missing_input`, `not_doable_in_run`, `environment`, `disagreement`, `other` (see "Why it is stuck").
 - `escalate`: true when the cause is unclear, the stakes are high, or the earlier decisions did not work.
 
 ## Good, bad and ugly

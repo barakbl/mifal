@@ -133,6 +133,10 @@ def build(case: dict[str, Any], ctx: Any, rt: Any, facts_module: Any, monkeypatc
         kw: dict[str, Any] = {"status": sp["status"], "summary": sp.get("summary", "")}
         if sp.get("check_kind"):
             kw["check_kind"] = sp["check_kind"]
+        if sp.get("review"):  # a User review step: the run waits for a person
+            from mifal.schemas import StepReview
+
+            kw["review"] = StepReview(**sp["review"])
         if sp["status"] == "running":
             kw["started_at"] = _ago(sp.get("started_minutes_ago", 5))
         steps.append(step(i, sp["node_id"], sp["name"], sp["node_type"], **kw))

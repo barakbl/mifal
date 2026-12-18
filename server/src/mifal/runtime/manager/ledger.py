@@ -268,6 +268,26 @@ def record_decision(
         s.commit()
 
 
+USUAL_WINDOW = 10
+USUAL_MIN = 3
+
+
+def usual_choice(engine: Engine, kind: str, exclude_key: str | None = None) -> str | None:
+    """"You picked <option> in N of the last M items of this kind", computed from the ledger (never by the model).
+    Counts the last `USUAL_WINDOW` items of the kind where the owner picked an option (not auto, not dismissed);
+    None below `USUAL_MIN` items. Shown as a separate hint: it is never a reason for an option."""
+    with Session(engine) as s:
+        rows = s.exec(
+            select(SuggestionRow).where(SuggestionRow.kind == kind, col(SuggestionRow.chosen).is_not(None))
+            .order_by(col(SuggestionRow.id).desc())
+        ).all()
+    mine = [r for r in rows if r.source != "auto" and r.outcome != "dismissed" and r.problem_key != exclude_key][:USUAL_WINDOW]
+    if len(mine) < USUAL_MIN:
+        return None
+    action, n = Counter(str(r.applied_action or r.chosen) for r in mine).most_common(1)[0]
+    return f"You picked {action} in {n} of the last {len(mine)} items of this kind"
+
+
 def _by_decision(s: Session, decision_id: int | None) -> SuggestionRow | None:
     if decision_id is None:
         return None
