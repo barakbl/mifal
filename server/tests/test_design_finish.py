@@ -744,3 +744,108 @@ def test_the_finish_guard_is_released_after_an_error(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+# -- #1060: each ticket states the layout of its screens in words ----------------------------------------------------
+
+def test_a_ticket_body_has_a_layout_for_each_screen_at_both_sizes():
+    screens = [SplitScreen(screen="Main screen", state="Empty"), SplitScreen(screen="Main screen", state="Error"), SplitScreen(screen="Detail")]
+    layout = [{"screen": "Main screen", "surface": "full-window page", "desktop": "two columns", "phone": "one list"}]
+    body = df.ticket_body(
+        goal="g", acceptance=[], screens=screens, out_of_scope=[], decided=[], design_path="docs/design/1-x/", shots=[],
+        has_ui=True, layout=layout,
+    )
+    found = df.layout_of(body)
+    assert list(found) == ["main screen", "detail"] and body.count("### Main screen") == 1
+    assert found["main screen"] == {"surface": "full-window page", "desktop": "two columns", "phone": "one list"}
+    assert found["detail"]["desktop"].startswith("TODO") and found["detail"]["phone"].startswith("TODO")  # stand-ins
+
+
+def test_check_layout_names_the_missing_screen_and_viewport_and_a_coder_decides_surface():
+    names = ["Main screen", "Detail"]
+    ok = (
+        "## Screens and states\n\n- Main screen: x\n- Detail · Error: y\n\n## Layout\n\n### Main screen\n- Surface (design decision): modal\n"
+        "- Desktop: a\n- Phone (360): b\n\n### Detail\n- Desktop: c\n- Phone (360): d\n"
+    )
+    df.check_layout([FinishTicket(key="t1", title="t", body=ok)], names)
+    with pytest.raises(df.BadLayout, match="'Detail' has no Phone \\(360\\) layout") as err:
+        df.check_layout([FinishTicket(key="t1", title="t", body=ok.replace("- Phone (360): d", f"- Phone (360): {df.LAYOUT_TODO}"))], names)
+    assert err.value.status == 422 and err.value.reason == "bad_layout"
+    with pytest.raises(df.BadLayout, match="no Layout for 'Detail'"):
+        df.check_layout([FinishTicket(key="t1", title="t", body=ok.split("### Detail")[0])], names)
+    with pytest.raises(df.BadLayout, match="design decision, not the coder's"):
+        df.check_layout([FinishTicket(key="t1", title="t", body=ok.replace("Surface (design decision): modal", "Surface: Coder decides"))], names)
+    df.check_layout([FinishTicket(key="t2", title="t", body="## Goal\n\nbackend only\n")], names)  # owns no screen: none needed
+
+
+def test_the_proposal_carries_the_agents_layout_and_finish_refuses_a_ticket_without_one(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        body = prop.tickets[0].body
+        assert "## Layout" in body and "- Desktop: Main screen: one column" in body and "- Phone (360): Detail: a single list" in body
+        assert "Surface (design decision): full-window page" in body
+        job = next(j for j in h.record(n).studio_jobs if j.kind == "split")
+        prompt = (design_of(h, n) / job.prompt_file).read_text()
+        assert "## Screenshots" in prompt and "`layout`" in prompt and "never `Coder decides`" in prompt
+        calls = Calls(h.gh)
+        with pytest.raises(df.BadLayout) as err:
+            bad = body.replace("- Desktop: Detail: one column, header on top, content scrolls", f"- Desktop: {df.LAYOUT_TODO}")
+            await fin.finish(n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body=bad)]), create_tickets=calls, end_run=h.rt.finish_design)
+        assert "'Detail' has no Desktop layout" in str(err.value) and calls.calls == [] and h.gh._state.prs == []
+        done = await fin.finish(n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body=body)]), create_tickets=calls, end_run=h.rt.finish_design)
+        assert done.closed
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_without_a_layout_from_the_agent_the_stand_ins_stop_finish(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF + "\nThe design is [fake:no-layout].\n")
+        prop = await fin.propose(n)
+        assert f"- Desktop: {df.LAYOUT_TODO}" in prop.tickets[0].body
+        with pytest.raises(df.BadLayout):
+            await fin.finish(
+                n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body=prop.tickets[0].body)]),
+                create_tickets=Calls(h.gh), end_run=h.rt.finish_design,
+            )
+        await h.rt.stop()
+
+    run(main())
+
+
+def _brief_1014():
+    from pathlib import Path
+
+    from mifal.design_brief import parse_brief_markdown
+
+    path = next((Path(__file__).resolve().parents[2] / "docs" / "design").glob("1014-*/brief.md"))
+    return parse_brief_markdown(path.read_text(encoding="utf-8"))
+
+
+def test_design_1014s_screens_each_get_a_desktop_and_a_phone_layout_and_check_layout_names_a_gap():
+    brief = _brief_1014()
+    names = [s.name for s in brief.screens]
+    assert len(names) >= 3
+    screens = [SplitScreen(screen=s.name, state=st) for s in brief.screens for st in (s.states or [""])]
+    layout = [
+        {"screen": n, "surface": "full-window page", "desktop": f"{n}: columns side by side", "phone": f"{n}: one list"}
+        for n in names
+    ]
+    body = df.ticket_body(
+        goal="g", acceptance=[], screens=screens, out_of_scope=[], decided=[], design_path="docs/design/1014-x/",
+        shots=[{"screen": s.screen, "state": s.state, "viewport": "desktop", "theme": "light", "file": "a.png"} for s in screens],
+        has_ui=True, layout=layout,
+    )
+    found = df.layout_of(body)
+    assert set(found) == {" ".join(n.split()).lower() for n in names}
+    df.check_layout([FinishTicket(key="t1", title="t", body=body)], names)  # every screen, both sizes
+    gap = names[-1]
+    bad = body.replace(f"- Phone (360): {gap}: one list", "- Phone (360): ")
+    assert bad != body
+    with pytest.raises(df.BadLayout, match=f"'{gap}' has no Phone"):
+        df.check_layout([FinishTicket(key="t1", title="t", body=bad)], names)
+    cut = body.split(f"### {gap}")[0]
+    with pytest.raises(df.BadLayout, match=f"no Layout for '{gap}'"):
+        df.check_layout([FinishTicket(key="t1", title="t", body=cut)], names)

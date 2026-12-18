@@ -137,3 +137,35 @@ def test_a_body_without_acceptance_criteria_gets_the_section():
     row, _ = two_flows()
     out = flows.apply_flows("## Goal\n\nBuild.\n", [row])
     assert "## Acceptance criteria\n\n- Clicking row on Triage list opens Ticket detail" in out
+
+
+# -- #1060: a label is what a person reads, never the demo's template code ------------------------------------
+
+DESIGN_1014 = next((Path(__file__).resolve().parents[2] / "docs" / "design").glob("1014-*"))
+
+
+def test_the_labels_of_design_1014_have_no_template_code():
+    import json
+
+    data = json.loads((DESIGN_1014 / "flows.json").read_text(encoding="utf-8"))
+    cached = flows.flows_of({"flows": data})
+    assert cached and all("${" not in f.from_.element.label and "${" not in flows.flow_title(f) for f in cached)
+    assert any(flows.flow_title(f).startswith("Any screen · Open →") for f in cached)  # `Open ${esc(en.repo_id)}${}`
+    assert all("${" not in line for f in cached for line in (flows._acceptance(f),))
+
+
+def test_clean_label_drops_template_expressions_and_describe_names_an_element_without_text():
+    assert flows.clean_label("Open ${esc(en.repo_id)}${}") == "Open"
+    assert flows.clean_label("Go ${a ? `x` : {y}} now") == "Go now"
+    assert flows.clean_label("broken ${ text") == "broken text"
+    assert flows.describe("open-repo") == "Open repo" and flows.describe("", "nav") == "Nav"
+    assert flows.describe("${}") == ""
+
+
+def test_an_element_with_only_template_text_is_labelled_by_aria_label_then_by_a_description():
+    html = '<button data-action="pick" aria-label="Pick a folder">${esc(f.name)}</button>'
+    assert [e["label"] for e in flows._elements(html, False)] == ["Pick a folder"]
+    bare = '<button id="open-repo" data-action="open">${esc(f.name)}</button>'
+    assert [e["label"] for e in flows._elements(bare, False)] == ["Open repo"]
+    js = "'<button id=\"open-repo\" data-action=\"open\">Open ${esc(en.repo_id)}${}</button>'"
+    assert all("${" not in e["label"] for e in flows._elements(js, True))

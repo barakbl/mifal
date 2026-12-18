@@ -388,6 +388,8 @@ class ReviewInfo(BaseModel):
     error: str = ""
     #: what each reviewer said about the demo as a whole ({"ui": "..."})
     summaries: dict[str, str] = Field(default_factory=dict)
+    #: the shots each reviewer opened, as `<screen> · <viewport>` (a review that opened no desktop shot is run again)
+    opened: dict[str, list[str]] = Field(default_factory=dict)
     #: the round's counts: new changes it added, repeats that bumped an existing one, duplicates of a rejected change that
     #: were dropped, applied changes it reopened; and the review before it
     findings: int = 0

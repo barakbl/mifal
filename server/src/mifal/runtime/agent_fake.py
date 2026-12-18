@@ -452,9 +452,18 @@ def _design_default(req: AgentRequest) -> _Base | None:
             return _Base(text="no tickets", structured={"tickets": []})
         brief = parse_brief_markdown(prompt.split("## Brief (approved)", 1)[-1].split("## Rules", 1)[0])
         screens = [{"screen": s.name, "state": st} for s in brief.screens for st in (s.states or [""])]
+        # `[fake:no-layout]`: the agent states no layout (Finish then refuses the stand-in lines)
+        layout = [] if "[fake:no-layout]" in prompt else [
+            {
+                "screen": s.name, "surface": "full-window page",
+                "desktop": f"{s.name}: one column, header on top, content scrolls",
+                "phone": f"{s.name}: a single list, header fixed, content scrolls",
+            }
+            for s in brief.screens
+        ]
         tickets: list[dict[str, Any]] = [{
             "key": "t1", "title": f"Build {brief.title}", "goal": "Build the screens", "acceptance": ["It works"],
-            "screens": screens, "out_of_scope": brief.out_of_scope, "blocked_by": [],
+            "screens": screens, "layout": layout, "out_of_scope": brief.out_of_scope, "blocked_by": [],
         }]
         if "[fake:two-tickets]" in prompt:
             tickets.append({

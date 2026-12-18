@@ -31,11 +31,12 @@ from . import design_auto_review as aur
 from . import design_changes as dc
 from . import design_selfcheck as sc
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
-from .design_brief import CARRY_HEADING, DECIDED_HEADING, clip, parse_brief_markdown, unanswered
+from .design_brief import CARRY_HEADING, DECIDED_HEADING, clip, coder_decides_surface, parse_brief_markdown, unanswered
 from .design_build import (
     _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, ScreenFrozen, _spawn,
 )
 from .design_selector import parse_selector
+from .design_spec import build_requirements, shotless, shotless_message
 from .design_shots import duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
@@ -98,6 +99,11 @@ REVIEW_SCHEMA: dict[str, Any] = {
             },
             "required": ["severity", "summary", "screen", "viewport", "theme"],
         }},
+        "shots_opened": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"screen": {"type": "string"}, "viewport": {"type": "string", "enum": list(ds.SHOT_VIEWPORTS)}},
+            "required": ["screen", "viewport"],
+        }},
     },
     "required": ["summary", "findings"],
 }
@@ -105,7 +111,7 @@ REVIEW_SCHEMA: dict[str, Any] = {
 #: (ticket, seq, option, version) whose screenshots are being taken by this process (shared with design_approvals)
 _SHOTS_ACTIVE = da.SHOTS_ACTIVE
 #: shots attached to a reviewer's prompt as images (the rest of the scope is listed by path)
-MAX_REVIEW_IMAGES = 12
+MAX_REVIEW_IMAGES = 24
 #: (ticket, seq, option, version, review id) of the reviews this process runs; a `running` one outside it was interrupted
 _REVIEWS_ACTIVE: set[tuple[str, int, str, str, str]] = set()
 
@@ -121,12 +127,53 @@ class ShotsRunning(DesignError):
 NO_SHOT_OPENED = "the reviewer opened none of the screenshots it was asked to review"
 
 
+NO_DESKTOP_OPENED = "the reviewer saw no desktop shot of {screens}"
+
+
+def opened_shots(jdir: Path, wanted: set[str]) -> set[str]:
+    """The wanted shot files the job's trace shows a `Read` of."""
+    entries, _ = read_trace(jdir / TRACE_JSONL, 0, 100_000)
+    return {
+        str((e.input or {}).get("file_path", "")) for e in entries
+        if e.kind == "tool_use" and e.tool == "Read" and str((e.input or {}).get("file_path", "")) in wanted
+    }
+
+
 def opened_shot(jdir: Path, wanted: set[str]) -> bool:
     """Whether the job's trace shows a `Read` of one of the wanted shot files."""
-    entries, _ = read_trace(jdir / TRACE_JSONL, 0, 100_000)
-    return any(
-        e.kind == "tool_use" and e.tool == "Read" and str((e.input or {}).get("file_path", "")) in wanted for e in entries
-    )
+    return bool(opened_shots(jdir, wanted))
+
+
+def shot_path(root: Path, shot: dict[str, Any]) -> Path:
+    return root / ds.shot_key(shot["viewport"], shot["theme"], shot["file"])
+
+
+def coverage_gaps(shots: list[dict[str, Any]], root: Path, seen: set[str]) -> list[tuple[str, str]]:
+    """`(screen, viewport)` of every screen in `shots` with a reached shot at that viewport (`desktop`, `360`) of which
+    the reviewer saw none. `seen`: the paths attached as images or read from the trace."""
+    have: dict[tuple[str, str], bool] = {}
+    for s in shots:
+        if s.get("reached", True):
+            key = (str(s["screen"]), str(s["viewport"]))
+            have[key] = have.get(key, False) or str(shot_path(root, s)) in seen
+    order = {vp: i for i, vp in enumerate(("desktop", "360"))}
+    return sorted((k for k, ok in have.items() if not ok), key=lambda k: (order.get(k[1], 9), k[0]))
+
+
+def coverage_first(shots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The reached shots in the order they are attached: one light 360 and one light desktop shot of every screen
+    first, then the rest (light before dark, 360 before desktop)."""
+    reached = [s for s in shots if s.get("reached", True)]
+    firsts: list[dict[str, Any]] = []
+    for screen in dict.fromkeys(str(s["screen"]) for s in reached):
+        for vp in ("desktop", "360"):
+            pick = next((s for s in reached if s["screen"] == screen and s["viewport"] == vp and s["theme"] == "light"), None) or next(
+                (s for s in reached if s["screen"] == screen and s["viewport"] == vp), None
+            )
+            if pick is not None:
+                firsts.append(pick)
+    rest = sorted((s for s in reached if not any(s is f for f in firsts)), key=lambda s: (s["theme"] != "light", s["viewport"] != "360"))
+    return [*firsts, *rest]
 
 
 LEFT_OUT_REASON = "approved as is"  # the reason of a change left out when its screen is approved anyway
@@ -299,6 +346,18 @@ class DesignReview:
         found = unreached(read_index(design, option, version), plan_shots(self._brief_for(design, option, version)))
         return [MissingShot(screen=i.screen, state=i.state, why=why) for i, why in found or []]
 
+    def _reached_shots(self, design: Path, option: str, version: str) -> list[dict[str, Any]]:
+        """The shots Finish would carry: the version's reached shots, with each approved screen's own approved ones."""
+        shots = [s for s in read_index(design, option, version).get("shots", []) if isinstance(s, dict) and s.get("reached", True)]
+        for screen, entry in da.approved(design, option).items():
+            mine = [
+                s for s in read_index(design, option, str(entry.get("version"))).get("shots", [])
+                if isinstance(s, dict) and s.get("screen") == screen and s.get("reached", True)
+            ]
+            if mine:
+                shots = [s for s in shots if s.get("screen") != screen] + mine
+        return shots
+
     def _override_target(self, number: int, option: str, screen: str, state: str) -> tuple[RunRecord, Path]:
         record = self.b._record(number)
         _parked_step(record)
@@ -456,6 +515,19 @@ class DesignReview:
                 + ", ".join(_state_name(m.screen, m.state) for m in missing)
                 + ". Retake the screenshots, rebuild the links, or override each with a reason."
             )
+        index = read_index(design, option, latest)
+        if index.get("status") == "ok":
+            named = {(m.screen, m.state) for m in missing}
+            lacking = [
+                r for r in shotless(build_requirements(self._brief_for(design, option, latest), [], []), self._reached_shots(design, option, latest), overrides)
+                if (r.screen, r.state or "") not in named
+            ]
+            if lacking:
+                blockers.append(
+                    f"{len(lacking)} requirement{' is' if len(lacking) == 1 else 's are'} marked verify: screenshot but "
+                    f"{'has' if len(lacking) == 1 else 'have'} no screenshot: " + shotless_message(lacking)
+                    + ". Retake the screenshots, or override each state with a reason."
+                )
         gone = da.missing_files(design, option)
         if gone:
             blockers.append("The approved screenshots of " + ", ".join(gone) + " are gone: reopen and approve the screen again.")
@@ -463,6 +535,12 @@ class DesignReview:
             blockers.append("Screenshots are being taken.")
         if self.b._running(record, option) is not None:
             blockers.append("A build or change is running.")
+        surface = coder_decides_surface(self.b._brief_text(design))
+        if surface:
+            blockers.append(
+                "The surface (a modal or a full window) is a design decision, not the coder's: choose one for "
+                + "; ".join(f"“{q}”" for q in surface) + "."
+            )
         open_questions = len(unanswered(self.b._brief_text(design)))
         if open_questions:
             blockers.append(
@@ -751,6 +829,11 @@ class DesignReview:
                 )
             lines.append("")
         lines += [
+            "## Coverage", "",
+            "Open at least one desktop shot and one 360 shot of every screen listed above (the first shot of each "
+            "viewport is enough), and list what you opened in `shots_opened` (`screen` and `viewport`). On a phone a screen is "
+            "often a single list: the desktop layout (columns, side panels) is only visible in the desktop shots. A review "
+            "that saw no desktop shot is run again.", "",
             "## Earlier reviews", "",
             "Findings of earlier reviews of this option, newest first, and what happened to each. A person decided these: "
             "do not raise one again in other words unless it got worse (then say so).", "",
@@ -815,8 +898,7 @@ class DesignReview:
         # the shots of the changed screens go into the prompt as images (light theme and the narrow viewport first)
         images: list[Path] = []
         if getattr(self.studio.agents, "supports_images", False):
-            order = sorted((s for s in in_scope if s.get("reached", True)), key=lambda s: (s["theme"] != "light", s["viewport"] != "360"))
-            images = [root / ds.shot_key(s["viewport"], s["theme"], s["file"]) for s in order][:MAX_REVIEW_IMAGES]
+            images = [shot_path(root, s) for s in coverage_first(in_scope)][:MAX_REVIEW_IMAGES]
         brief_md = self.b._brief_text(design)
         turns, timeout, cap = REVIEW_LIMITS
         vdir = self.b._version_dir(design, option, version)
@@ -847,34 +929,60 @@ class DesignReview:
 
         wanted = {str(root / ds.shot_key(s["viewport"], s["theme"], s["file"])) for s in in_scope}
 
-        async def execute(fl: str | None, body: str, prompt: str, job: Any, jdir: Path) -> Any:
+        async def execute(fl: str | None, body: str, prompt: str, job: Any, jdir: Path, attach: list[Path]) -> Any:
             try:
                 return await self.studio.execute_job(
                     number, record.seq, job, jdir, role="reviewer", agent_file=fl, cwd=vdir, tools=list(READ_ONLY_TOOLS),
                     system_prompt=body, prompt=prompt, max_turns=turns, timeout_s=timeout, effort=None,
-                    output_schema=REVIEW_SCHEMA, read_dirs=[root], images=images,
+                    output_schema=REVIEW_SCHEMA, read_dirs=[root], images=attach,
                 )
             finally:
                 _ACTIVE.discard((record.ticket, record.seq, job.id))
 
-        async def one(fl: str | None, body: str, prompt: str, job: Any, jdir: Path) -> Any:
-            out = await execute(fl, body, prompt, job, jdir)
-            if images or out[0].status != "succeeded" or opened_shot(jdir, wanted):
+        def seen_of(jdir: Path, attach: list[Path]) -> set[str]:
+            return {str(p) for p in attach} | opened_shots(jdir, wanted)
+
+        opened: dict[str, set[str]] = {}
+
+        async def one(fl: str | None, body: str, prompt: str, job: Any, jdir: Path, agent: str) -> Any:
+            out = await execute(fl, body, prompt, job, jdir, images)
+            if out[0].status != "succeeded":
                 return out
-            # No images could be attached: the reviewer had to open the shots itself. One that opened none is failed and retried once.
-            self.studio.fail_job(number, record.seq, job.id, NO_SHOT_OPENED)
+            seen = seen_of(jdir, images)
+            gaps = coverage_gaps(in_scope, root, seen)
+            if (images or any(p in wanted for p in seen)) and not any(vp == "desktop" for _, vp in gaps):
+                opened[agent] = seen
+                return out
+            # The reviewer saw no desktop shot of some screen (or opened none at all): the job is failed and run once
+            # again with the missing shots attached and named.
+            missing = [(sc, vp) for sc, vp in gaps if vp == "desktop"] or gaps
+            screens = ", ".join(dict.fromkeys(sc for sc, _ in missing)) or "any screen"
+            self.studio.fail_job(number, record.seq, job.id, NO_DESKTOP_OPENED.format(screens=screens) if any(p in wanted for p in seen) else NO_SHOT_OPENED)
+            ordered = coverage_first(in_scope)
+            names = [
+                str(shot_path(root, next(s for s in ordered if (str(s["screen"]), str(s["viewport"])) == m))) for m in missing
+            ]
+            prompt2 = prompt + "\n## Shots you must open\n\nYour first review did not open these shots: open each one before you answer.\n\n" + "\n".join(
+                f"- {n}" for n in names
+            ) + "\n"
+            attach2 = list(dict.fromkeys([*(Path(n) for n in names), *images]))[: max(MAX_REVIEW_IMAGES, len(names))] if images else []
             job2, jdir2 = self.studio.begin_job(
-                number, kind="review", prompt=prompt, system_prompt=body, model=job.model, max_budget_usd=cap,
+                number, kind="review", prompt=prompt2, system_prompt=body, model=job.model, max_budget_usd=cap,
                 option=option, version=version,
             )
             _ACTIVE.add((record.ticket, record.seq, job2.id))
-            out = await execute(fl, body, prompt, job2, jdir2)
-            if out[0].status == "succeeded" and not opened_shot(jdir2, wanted):
-                return self.studio.fail_job(number, record.seq, job2.id, NO_SHOT_OPENED), None
+            out = await execute(fl, body, prompt2, job2, jdir2, attach2)
+            if out[0].status == "succeeded":
+                seen2 = seen_of(jdir2, attach2)
+                gaps2 = [g for g in coverage_gaps(in_scope, root, seen2) if g[1] == "desktop"]
+                if gaps2 or not any(p in wanted for p in seen2):
+                    why = NO_DESKTOP_OPENED.format(screens=", ".join(dict.fromkeys(sc for sc, _ in gaps2))) if any(p in wanted for p in seen2) else NO_SHOT_OPENED
+                    return self.studio.fail_job(number, record.seq, job2.id, why), None
+                opened[agent] = seen2
             return out
 
         outcomes = await asyncio.gather(
-            *[one(fl, body, prompt, job, jdir) for _, fl, body, prompt, job, jdir in begun], return_exceptions=True,
+            *[one(fl, body, prompt, job, jdir, agent) for agent, fl, body, prompt, job, jdir in begun], return_exceptions=True,
         )
         refs: list[dict[str, Any]] = []
         found: list[tuple[str, dict[str, Any]]] = []
@@ -900,7 +1008,11 @@ class DesignReview:
             stats = await self._add_findings(
                 number, record, design, option, version, rid, found, index["shots"], in_scope=in_scope, first=first,
             )
-            self._update(design, option, version, rid, status="done", reviewers=refs, summaries=summaries, error="", **stats)
+            names = {
+                a: sorted(dict.fromkeys(f"{s['screen']} · {s['viewport']}" for s in in_scope if str(shot_path(root, s)) in seen))
+                for a, seen in opened.items()
+            }
+            self._update(design, option, version, rid, status="done", reviewers=refs, summaries=summaries, opened=names, error="", **stats)
         else:
             failed = [f"{r['agent']}: {r['error']}" for r in refs if r["status"] != "succeeded"]
             self._update(design, option, version, rid, status="failed", reviewers=refs, error="; ".join(failed)[:500])

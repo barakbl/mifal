@@ -33,7 +33,7 @@ from .design_build import BriefNotApproved, DesignError, NotLatest
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
 from .design_review import DesignReview
 from .design_spec import (
-    SPEC_JSON, apply_requirements, build_requirements, decisions_by_ticket, default_req_owners, dump_spec,
+    SPEC_JSON, apply_requirements, build_requirements, decisions_by_ticket, default_req_owners, dump_spec, shotless, shotless_message,
 )
 from .design_shots import read_index
 from .runtime import design_state as ds
@@ -60,6 +60,12 @@ MATCH_SENTENCE = (
     "do not copy the demo code."
 )
 
+LAYOUT_HEADING = "## Layout"
+LAYOUT_REFERENCE = "The Layout section states the structure of each screen in words; the screenshots show it."
+#: what a stand-in layout line says: Finish refuses a ticket that still has one
+LAYOUT_TODO = "TODO: write this from the demo and the screenshots"
+VIEWPORT_LABELS = (("desktop", "Desktop"), ("phone", "Phone (360)"))
+
 SPLIT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -74,6 +80,14 @@ SPLIT_SCHEMA: dict[str, Any] = {
                     "type": "object",
                     "properties": {"screen": {"type": "string"}, "state": {"type": "string"}},
                     "required": ["screen"],
+                }},
+                "layout": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {
+                        "screen": {"type": "string"}, "surface": {"type": "string"},
+                        "desktop": {"type": "string"}, "phone": {"type": "string"},
+                    },
+                    "required": ["screen", "desktop", "phone"],
                 }},
                 "out_of_scope": {"type": "array", "items": {"type": "string"}},
                 "blocked_by": {"type": "array", "items": {"type": "string"}},
@@ -138,6 +152,11 @@ class BadFlows(FinishError):
     reason = "bad_flows"
 
 
+class BadLayout(FinishError):
+    status = 422
+    reason = "bad_layout"
+
+
 class BadRequirements(FinishError):
     status = 422
     reason = "bad_requirements"
@@ -184,7 +203,7 @@ def decided_lines(brief_md: str) -> list[str]:
 def ticket_body(
     *, goal: str, acceptance: list[str], screens: list[SplitScreen], out_of_scope: list[str], decided: list[str],
     design_path: str, shots: list[dict[str, Any]], has_ui: bool, carry: list[str] | None = None,
-    overrides: dict[str, str] | None = None,
+    overrides: dict[str, str] | None = None, layout: list[dict[str, Any]] | None = None,
 ) -> str:
     """The body of one ticket (the marker line is added when it is created). `carry`: review findings that were not
     rejected but left for implementation: they are acceptance criteria and listed apart from what was decided.
@@ -215,7 +234,8 @@ def ticket_body(
                 out.append(f"{name}: no screenshot: {reason}")
         if not any(ln.startswith("- ") for ln in out[out.index("## Screens and states"):]) and (shots or not screens):
             out.append("- See the screenshots in the design folder.")
-        out += ["", MATCH_SENTENCE, ""]
+        out += ["", MATCH_SENTENCE, LAYOUT_REFERENCE, ""]
+        out += layout_section(screens, layout or [])
     out += [f"The design lives in `{design_path}` (brief, demo and screenshots).", ""]
     if out_of_scope:
         out += ["## Out of scope", "", *[f"- {o.strip()}" for o in out_of_scope if o.strip()], ""]
@@ -228,6 +248,91 @@ def ticket_body(
             *[f"- {c}" for c in carry], "",
         ]
     return "\n".join(out).rstrip() + "\n"
+
+
+def layout_section(screens: list[SplitScreen], layout: list[dict[str, Any]]) -> list[str]:
+    """`## Layout`: one `###` block per screen the ticket owns, with its surface (a design decision) and one line each
+    for desktop and phone. A screen the layout does not cover gets stand-in lines that Finish refuses (`check_layout`)."""
+    names = list(dict.fromkeys(sc.screen for sc in screens if sc.screen.strip()))
+    if not names:
+        return []
+    have = {" ".join(str(e.get("screen", "")).split()).lower(): e for e in layout if isinstance(e, dict)}
+    out = [LAYOUT_HEADING, "", "Per screen and size: the regions in order, rough sizes, what stays and what swaps between "
+           "screens, and what scrolls.", ""]
+    for name in names:
+        e = have.get(" ".join(name.split()).lower(), {})
+        out += [f"### {name}"]
+        if str(e.get("surface", "")).strip():
+            out += [f"- Surface (design decision): {' '.join(str(e['surface']).split())}"]
+        for key, label in VIEWPORT_LABELS:
+            out += [f"- {label}: {' '.join(str(e.get(key, '')).split()) or LAYOUT_TODO}"]
+        out += [""]
+    return out
+
+
+def layout_of(body: str) -> dict[str, dict[str, str]]:
+    """The `## Layout` section of a ticket body: lower-cased screen name -> {`surface`, `desktop`, `phone`} (as written)."""
+    m = re.search(rf"^{re.escape(LAYOUT_HEADING)}[ \t]*$", body, re.M)
+    if m is None:
+        return {}
+    nxt = re.search(r"^## ", body[m.end():], re.M)
+    text = body[m.end(): m.end() + nxt.start() if nxt else len(body)]
+    out: dict[str, dict[str, str]] = {}
+    cur: dict[str, str] | None = None
+    for line in text.splitlines():
+        h = re.match(r"^###\s+(.+?)\s*$", line)
+        if h:
+            cur = out.setdefault(" ".join(h.group(1).split()).lower(), {})
+            continue
+        item = re.match(r"^\s*[-*]\s+(Surface(?: \(design decision\))?|Desktop|Phone(?: \(360\))?)\s*:\s*(.*)$", line, re.I)
+        if item and cur is not None:
+            key = item.group(1).lower()
+            cur["surface" if key.startswith("surface") else "desktop" if key == "desktop" else "phone"] = item.group(2).strip()
+    return out
+
+
+def _decides(text: str) -> bool:
+    return bool(re.search(r"coder\s+decides|up to the coder|coder'?s (?:choice|call)", text, re.I))
+
+
+def owned_screens(body: str, names: list[str]) -> list[str]:
+    """The screens of the brief a ticket body lists under `## Screens and states` (`- <screen>[ · <state>]: ...`)."""
+    m = re.search(r"^## Screens and states[ \t]*$", body, re.M)
+    if m is None:
+        return []
+    nxt = re.search(r"^## ", body[m.end():], re.M)
+    lines = body[m.end(): m.end() + nxt.start() if nxt else len(body)].splitlines()
+    return [
+        n for n in names
+        if any(ln.startswith(f"- {n}") and (ln[len(f"- {n}"):][:1] in ("", ":", " ")) and ln[len(f"- {n}"):].lstrip()[:1] in ("", ":", "·") for ln in lines)
+    ]
+
+
+def check_layout(tickets: list[Any], screen_names: list[str]) -> None:
+    """422 unless every screen a ticket owns has a Layout entry for desktop and for phone, and no surface is left to the
+    coder; the message names each offender."""
+    problems: list[str] = []
+    for t in tickets:
+        names = owned_screens(t.body, screen_names)
+        if not names:
+            continue
+        found = layout_of(t.body)
+        for name in names:
+            entry = found.get(" ".join(name.split()).lower())
+            if entry is None:
+                problems.append(f"ticket {t.key!r} has no Layout for {name!r}")
+                continue
+            for key, label in VIEWPORT_LABELS:
+                text = entry.get(key, "").strip()
+                if not text or text.upper().startswith("TODO"):
+                    problems.append(f"ticket {t.key!r}: {name!r} has no {label} layout")
+            if _decides(entry.get("surface", "")):
+                problems.append(f"ticket {t.key!r}: the surface of {name!r} is a design decision, not the coder's")
+    if problems:
+        raise BadLayout(
+            "Every screen of a ticket needs a Layout for desktop and phone (the section `## Layout` of its body): "
+            + "; ".join(problems) + "."
+        )
 
 
 def _acyclic(drafts: list[SplitDraft]) -> list[SplitDraft]:
@@ -619,6 +724,16 @@ class DesignFinisher:
             workflow=self.default_workflow,
         )]
 
+    def _shot_lines(self, c: _Ctx) -> list[str]:
+        """One desktop and one 360 shot (light) per screen: the files the split job can open."""
+        by: dict[str, dict[str, str]] = {}
+        for sh in c.shots:
+            if sh.get("theme") == "light":
+                by.setdefault(str(sh.get("screen", "")), {}).setdefault(
+                    str(sh.get("viewport")), f"screenshots/{sh.get('viewport')}-light/{sh.get('file')}"
+                )
+        return [f"- {name}: " + ", ".join(f"{vp} {path}" for vp, path in files.items()) for name, files in by.items()]
+
     def _split_prompt(self, c: _Ctx) -> str:
         known = [f"- {s.name}" + (f" ({', '.join(s.states)})" if s.states else "") for s in c.brief.screens]
         return "\n".join([
@@ -627,11 +742,17 @@ class DesignFinisher:
             f"several (at most {MAX_TICKETS}) when it has parts that can be built and merged separately. A ticket that needs "
             "another one first lists its key in `blocked_by`.", "",
             "## Screens", "", *(known or ["(none: no UI)"]), "",
+            "## Screenshots (relative to the design folder)", "", *(self._shot_lines(c) or ["(none)"]), "",
             "## Brief (approved)", "", c.brief_md.strip(), "",
             "## Requirements (every item of the brief has an id; mifal assigns them to tickets itself)", "",
             *[f"- [{r.id}] {r.text}" for r in c.requirements], "", "## Rules", "",
             "- Each ticket: a short `title`, a `goal`, acceptance criteria taken from the brief, the `screens` (name and state "
             "as in the brief) it covers, and `out_of_scope`.",
+            "- Each ticket also has a `layout`: one entry per screen it owns, in words, with `desktop` and `phone` (360 wide). "
+            "Say the regions and their order, rough sizes, what stays and what swaps between screens, and what scrolls. "
+            "Write it from the demo and the screenshots listed below (open them: the shots stay the reference). "
+            "`surface`: say whether the screen is a full-window page or a modal; that is a design decision, never "
+            "`Coder decides`. Use the answers under `## Answers` when the brief has one.",
             "- Lines of the brief that start with `Decided:` are decisions: do not reopen them.",
             "- Refer to the requirement ids (`[R3]`) in the acceptance criteria instead of repeating the requirement.",
             "- Items under `Carry into implementation` are open review findings: the tickets address them (mifal adds them "
@@ -659,12 +780,13 @@ class DesignFinisher:
                 v = raw.get(name)
                 return [str(x) for x in v if str(x).strip()] if isinstance(v, list) else []
 
+            layout = [e for e in raw.get("layout", []) if isinstance(e, dict)] if isinstance(raw.get("layout"), list) else []
             drafts.append(SplitDraft(
                 key=key, title=" ".join(str(raw["title"]).split())[:200], screens=screens,
                 body=ticket_body(
                     goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
                     out_of_scope=strs("out_of_scope"), decided=decided, design_path=c.path, shots=c.shots, has_ui=c.has_ui,
-                    carry=c.carry, overrides=c.overrides,
+                    carry=c.carry, overrides=c.overrides, layout=layout,
                 ),
                 blocked_by=strs("blocked_by"), workflow=self.default_workflow,
             ))
@@ -782,6 +904,14 @@ class DesignFinisher:
         await self._load_flows(c)
         check_assignment(c.flows, req.tickets)  # before anything is created
         check_requirements(c.requirements, req.tickets)
+        if c.has_ui:
+            check_layout(req.tickets, [s.name for s in c.brief.screens])
+            lacking = shotless(c.requirements, c.shots, c.overrides)
+            if lacking:
+                raise GateBlocked(
+                    "Finish needs a screenshot for each requirement marked verify: screenshot. Missing: "
+                    + shotless_message(lacking) + ". Retake the screenshots, or override the state with a reason."
+                )
         c.req_owner = {rid: t.key for t in req.tickets for rid in t.requirements}
         saved = self._saved(c)
         result = FinishResult()
