@@ -320,15 +320,13 @@ describe('Triage list', () => {
     expect(await screen.findAllByTestId('triage-row')).toHaveLength(3)
   })
 
-  it('empty: says everything is triaged and lists the recent tickets with undo', async () => {
+  it('empty: says everything is triaged and does not list recent tickets', async () => {
     m.getTriage.mockResolvedValue(makeTriage([], [makeRecent({ number: 21 }), makeRecent({ number: 22, title: 'Second one' })]))
-    m.undoTriage.mockResolvedValue({})
     open()
     expect(await screen.findByTestId('triage-empty')).toHaveTextContent('All triaged')
-    const rows = within(screen.getByTestId('empty-recent')).getAllByTestId('recent-row')
-    expect(rows).toHaveLength(2)
-    await userEvent.click(within(rows[0]).getByTestId('undo-button'))
-    await waitFor(() => expect(m.undoTriage).toHaveBeenCalledWith('widgets', 21))
+    expect(screen.queryByTestId('empty-recent')).toBeNull()
+    expect(screen.queryByTestId('recent-row')).toBeNull()
+    expect(screen.queryByTestId('see-all-recent')).toBeNull()
   })
 
   it('a filter with no match offers to clear it', async () => {
