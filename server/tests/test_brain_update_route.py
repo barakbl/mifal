@@ -31,7 +31,7 @@ def test_the_brain_view_has_learning_stats_only_with_the_toggle_on(live: TestCli
     on = live.get(f"{R}/brain")
     assert on.status_code == 200
     stats = on.json()["learning_stats"]
-    assert set(stats) == {"proposed", "dropped", "candidates", "expired", "notes", "dropped_by_reason", "expiring_this_week", "by_kind"}
+    assert set(stats) == {"proposed", "dropped", "candidates", "expired", "notes", "dropped_by_reason", "expiring_this_week", "by_kind", "restated"}
 
 
 def test_the_note_list_carries_the_usage_counters(live: TestClient) -> None:  # noqa: F811

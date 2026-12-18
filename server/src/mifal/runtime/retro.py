@@ -333,7 +333,10 @@ def _gated_parts(gated: learning_gate.Gated) -> list[str]:
             f"### {q.learning.title} ({q.learning.destination})\n"
             f"Kind: {q.kind or q.learning.kind}. Trigger: {q.trigger}. Seen in {q.runs} run{'s' if q.runs != 1 else ''}."
             f"{_how_line(q.how)}\n"
+            f"{'Scope: machine (repos: ' + ', '.join(q.repos) + '). File it under topics/ with `repos:`.' + chr(10) if q.scope == 'machine' else ''}"
             f"Evidence: {'; '.join(q.evidence)}\n\n{q.learning.body_md}" for q in gated.qualified))
+    if gated.matched:
+        parts.append("## Matched\n" + "\n".join(f"- {t} - matched {m} (restated)" for t, m in gated.matched))
     if gated.dropped:
         parts.append("## Dropped learnings\n" + "\n".join(f"- {t} - {_dropped_line(gated, t)}" for t in gated.dropped))
     if gated.waiting:
