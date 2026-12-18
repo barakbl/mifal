@@ -396,4 +396,3 @@ export interface FinishResult {
   closed: boolean
   errors: string[]
 }
-

@@ -19,6 +19,7 @@ import type {
   BrainApproveRequest, BrainAskChat, BrainMap, BrainMapPosition, BrainNoteDetail, BrainRecheckQueued, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
+  DesignPublishResult, PublishedList,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
 } from './types'
 
@@ -399,6 +400,26 @@ export const api = {
   /** raise the run budget (it only goes up; 409 otherwise) */
   raiseDesignBudget: (repo: string, n: number, budget_usd: number) =>
     req<StudioState>('POST', r(repo, `/issues/${n}/design/budget`), { budget_usd }),
+  /** the published demo versions of the design (docs/design-studio.md, "Published demos") */
+  getPublished: (repo: string, n: number) => req<PublishedList>('GET', r(repo, `/issues/${n}/design/published`)),
+  /** publish a version to the site (201, started); `zip` is `downloadDemoZip` */
+  publishDemo: (repo: string, n: number, option: string, version: string) =>
+    req<DesignPublishResult>('POST', r(repo, `/issues/${n}/design/publish`), { option, version, mode: 'site' }),
+  unpublishDemo: (repo: string, n: number, option: string, version: string) =>
+    req<{ ids: string[] }>('DELETE', r(repo, `/issues/${n}/design/published/${enc(option)}/${enc(version)}`)),
+  /** the ZIP of a version: the file and the name the server gave it */
+  downloadDemoZip: async (repo: string, n: number, option: string, version: string): Promise<{ blob: Blob; name: string }> => {
+    const res = await fetch(r(repo, `/issues/${n}/design/publish`), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ option, version, mode: 'zip' }),
+    })
+    if (!res.ok) {
+      let msg = res.statusText
+      try { const j = (await res.json()) as { detail?: unknown }; msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail) } catch { /* ignore */ }
+      throw new HttpError(res.status, msg)
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `demo-${option}-v${version}.zip`
+    return { blob: await res.blob(), name }
+  },
   /** a demo option: its versions, the running build / apply job, brief edits waiting to be applied */
   getDesignOption: (repo: string, n: number, option: string) =>
     req<DesignOptionState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}`)),
@@ -795,6 +816,7 @@ export const qk = {
   runtime: (repo: string) => ['repo', repo, 'runtime'] as const,
   settings: (repo: string) => ['repo', repo, 'settings'] as const,
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
+  designPublished: (repo: string, n: number) => ['repo', repo, 'design', n, 'published'] as const,
   publishSettings: (repo: string) => ['repo', repo, 'publish-settings'] as const,
   ticketShots: (repo: string, n: number) => ['repo', repo, 'ticket-shots', n] as const,
   prod: (repo: string) => ['repo', repo, 'prod'] as const,

@@ -13,14 +13,16 @@ import { ChangesPanel } from './ChangesPanel'
 import { DemoCard } from './DemoCard'
 import { FeedbackChat } from './FeedbackChat'
 import {
-  useAddPin, useApplyChanges, useBrief, useDecideFinding, useDecideFindings, useDemoLoads, useDesignOption, useImportReview, usePatchPin, usePins, useRefineReviewChange, useReviewImports, useRestoreVersion,
-  useReview, useScreens, useSendChat, useSetAutoReview, useShotOverride, useStartReview, useTakeShots,
+  publishedOf, useAddPin, useApplyChanges, useBrief, useDecideFinding, useDecideFindings, useDemoLoads, useDesignOption, useImportReview, usePatchPin, usePins, usePublished, useRefineReviewChange, useReviewImports, useRestoreVersion,
+  useReview, useScreens, useSendChat, useSetAutoReview, useShotOverride, useStartReview, useTakeShots, useUnpublish,
 } from './hooks'
 import { Failed, JobsList } from './JobParts'
 import { InspectorBox } from './InspectorBox'
 import { applyPreview, askDesignerText, briefScreenStates, demoHash, focusSearch, type PinClick, type ScreenState } from './pins'
 import { optionLabel } from './options'
 import { refineNext } from './refineNext'
+import { PublishDialog } from './PublishDialog'
+import { PublishStatus } from './PublishStatus'
 import { ReviewCard } from './ReviewCard'
 import type { StepId } from './studioSteps'
 import { UnreachedBox } from './UnreachedBox'
@@ -55,6 +57,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const [reload, setReload] = useState(0)
   const [raising, setRaising] = useState(false)
   const [askedReview, setAskedReview] = useState<string | null>(null)
+  const [publishing, setPublishing] = useState(false)
   const [justLoaded, setLoaded] = useState<ReviewImport | null>(null)
   const [chatOpen, setChatOpen] = useState(false)
   const [refiningId, setRefiningId] = useState<string | null>(null)
@@ -86,6 +89,10 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const decide = useDecideFinding(number, option, version)
   const decideMany = useDecideFindings(number, option, version)
   const demo = useDemoLoads(number, option, version, parked)
+  const publishedQ = usePublished(number)
+  const unpublish = useUnpublish(number)
+  const published = publishedQ.data?.published ?? []
+  const shownPublish = publishedOf(published, option, version)
   const importReview = useImportReview(number, option, (imp) => { setLoaded(imp); setChatOpen(true) })
   const imports = useReviewImports(number, parked)
   // the one just loaded, else the newest earlier import of this option (so the chat reopens after a reload)
@@ -178,11 +185,12 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
       <DemoCard
         number={number} option={option} version={version} versions={versions} metas={metas} hash={`${hash}`} screens={screens} sel={sel}
         onSel={setSel} inspect={inspect && editable} canInspect={editable} onInspect={(on) => { setInspect(on); if (!on) setClick(null) }}
-        loads={demo.data} fullHref={full} previous={previous} restoring={restore.isPending} asking={send.isPending}
+        loads={demo.data} fullHref={full} previous={previous} restoring={restore.isPending} asking={send.isPending} onPublish={() => setPublishing(true)}
         onReload={() => { setReload((n) => n + 1); void demo.refetch() }} onRestore={(v) => restore.mutate(v)}
         onAskFix={() => send.mutate({ text: DEMO_FIX_TEXT(version) }, { onSuccess: () => toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' }) })}
         onVersion={setPicked} frameRef={bridge.frameRef} onLoad={bridge.onLoad} key={reload}
       />
+      {shownPublish && <div data-testid="refine-publish-status"><PublishStatus entry={shownPublish} label={version} /></div>}
       <UnreachedBox
         meta={meta} editable={editable} busy={shotOverride.isPending} asking={send.isPending}
         onOverride={(screen, st, reason) => shotOverride.mutate({ body: { screen, state: st, reason } })} onAskDesigner={unreachedFix}
@@ -256,6 +264,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
         <VersionsCard
           number={number} option={option} versions={versions} metas={metas} editable={parked && !building} restoring={restore.isPending}
           onRestore={(v) => restore.mutate(v)}
+          published={published} unpublishing={unpublish.isPending} onUnpublish={(v) => unpublish.mutate({ option, version: v })}
         />
       </div>
       <JobsList jobs={state.jobs} />
@@ -271,6 +280,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
           onClose={() => setClick(null)}
         />
       )}
+      <PublishDialog open={publishing} onOpenChange={setPublishing} number={number} option={option} version={version} />
       {loaded && chatOpen && (
         <FeedbackChat
           imp={loaded} pins={pins} editable={editable} busy={decide.isPending || refine.isPending} refiningId={refiningId}

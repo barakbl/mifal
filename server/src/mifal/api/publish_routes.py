@@ -147,13 +147,19 @@ async def _create(ctx: RepoContext, target: str, title: str | None, remove: bool
 async def _start_publish(ctx: RepoContext, settings: PublishSettings, base: str, target: str, source: Path | None,
                          title: str | None, remove: bool) -> PublishCreated:
     """Reserve the record, open the issue on the publish board and start it."""
+    return await launch(ctx, settings, base, target, source, remove=remove, title=title)
+
+
+async def launch(ctx: RepoContext, settings: PublishSettings, base: str, target: str, source: Path | None, *,
+                 remove: bool = False, title: str | None = None, merge: bool = False) -> PublishCreated:
+    """Reserve the record, make the publish issue and start it (the mode is checked by the caller)."""
     assert ctx.runtime is not None
     rec = pub.PublishRecord(
         id=pub.new_id(), target=target, dir=settings.dir, base=base,
         title=title or f"{'Unpublish' if remove else 'Publish'} {target}",
-        remove=remove, created_at=iso(datetime.now(timezone.utc)))
+        remove=remove, merge=merge, created_at=iso(datetime.now(timezone.utc)))
     try:
-        await asyncio.to_thread(pub.reserve, ctx, rec, None if remove else source)
+        await asyncio.to_thread(pub.reserve, ctx, rec, source)
     except pub.AlreadyActive as exc:
         raise HTTPException(409, str(exc)) from exc
     except OSError as exc:

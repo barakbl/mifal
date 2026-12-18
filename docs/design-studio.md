@@ -819,12 +819,55 @@ person who comes back to Options sees the directions and their state. The cards 
 
 ## Published demos
 
+A demo version can be **published** so testers can play with it before the design's docs PR is finished, or
+**downloaded as a ZIP** of the same files. The **Publish** button is in the Refine step's demo bar and in the focus view's
+toolbar. It opens a dialog (a bottom sheet at 360 px, with 44 px controls) with the option and version (the shown ones to
+start with), **Publish to the site** and **Download ZIP**.
+
+**Public.** A published demo is on the repo's site (`<publish.dir>/demos/…`): *anyone with the link can open it*. The dialog says so
+next to the button. "Publish to the site" is off, with the reason, when the repo's effective publish mode is `download`
+(docs/publish.md); the ZIP is always offered. Published versions stay until **Unpublish** (the Versions card, with a
+confirmation). The publish goes through the publish workflow, so it is a PR that merges with no AI review.
+
+**Where.** `<publish.dir>/demos/<issue>-<slug>/<option>/<version>/` (`<slug>` is the one of the design's `docs/design/`
+folder; `<version>` is the number: `public/demos/1014-add-repo-browse/a/3/` is studio version v3). Every published version
+is kept. `…/<option>/index.html` opens the newest published version of the option (a relative link plus a meta refresh) and
+`…/<issue>-<slug>/index.html` lists the options and versions. The two index pages are one more publish, of the design's
+folder in `merge` mode (`PublishRecord.merge`: the files are added, the folder is not emptied first), started with every
+publish and every unpublish.
+
+**The package** (`design_package.py`, built by code, no agent; the ZIP and the site get the same folder):
+
+- the version's files (regular files of the types a publish may hold);
+- `mifal-kit/kit.js` and `icons.js`, with every `/api/design-kit/<file>` reference rewritten to the copy (a relative
+  path, at any depth), because a tester has no access to mifal's API. The folder is not `_mifal/`: GitHub Pages skips
+  folders that start with an underscore. `pin.js` (studio only) is never included;
+- `mifal-kit/mifal-demo.js` sets `window.mifalDemo` (`repo`, `issue`, `ticket` (the issue number again, which the review bar reads), `slug`, `option`, `version`, `title`, `published_at`), and
+  `review.js` / `review.css` (the review bar) are always copied from `seeds/design-kit/`. All of them are added to
+  every `.html`;
+- a CSP meta tag first in the `<head>` of every `.html`:
+  `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'`.
+  Chromium runs a ZIP opened from disk (`file://`) with it (`web/e2e/design-publish.spec.ts`), so the ZIP keeps the tag.
+
+**API** (contract: `docs/api/1094-design-publish/openapi.yaml`)
+
+- `POST /api/repos/{repo}/issues/{n}/design/publish` `{option, version, mode: "site" | "zip"}`. `zip` returns the ZIP
+  (`<issue>-<slug>-<option>-v<version>.zip`). `site` starts the publish of the target and answers 201 with its id and URL
+  (409 when the effective mode is `download` or a publish of the target is running; 404 for a version that is not built).
+- `GET …/design/published` lists `{option, version, url, state, publish_id, error, removing}` (`state`: `publishing`, `live`,
+  `failed` with the reason in `error`) and `folder_url`, the public address of the design's folder.
+- `DELETE …/design/published/<option>/<version>` starts the unpublish (the folder is removed) and the publish of the two
+  index pages without it; answers 202 with both ids (404 when it is not published). `removing` is true until it merges.
+
+The Refine step and the dialog show the state of the shown version: publishing, then live with the link and **Copy link**,
+or failed with the reason. The Versions card marks the published versions and has **Unpublish**.
+
 A published demo (on the site, or opened from its ZIP) carries a **review bar** (`seeds/design-kit/review.js` and
 `review.css`, classic scripts like `kit.js`; publish copies them into the demo and adds the tags to each `.html`). It
 works at an `https://` URL and from disk (`file://`), and sends nothing anywhere: no `fetch`, no network.
 
 The demo's identity comes from `mifal-demo.js`, which publish writes next to them. It is a classic script (the page's CSP
-blocks `fetch`): `window.mifalDemo = {ticket, slug, option, version, published_at}`.
+blocks `fetch`): `window.mifalDemo = {repo, issue, ticket, slug, option, version, title, published_at}` (the review bar reads `ticket`, `slug`, `option`, `version` and `published_at`).
 
 The bar is fixed at the top and collapses to a small tab. **Comment** turns comment mode on: a click on an element opens a
 box anchored to it and saving adds a numbered marker; **Screen** adds a comment on the whole screen; Esc leaves the mode.

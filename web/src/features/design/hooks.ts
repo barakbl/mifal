@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { api, designUrl, HttpError, qk } from '@/lib/api/client'
 import type {
   AddPinRequest, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult,
-  PatchPinRequest, Pin, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan, ReviewImport,
+  PatchPinRequest, Pin, PublishedDemo, PublishedList, PublishSettingsView, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan, ReviewImport,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
@@ -580,5 +580,69 @@ export function useFinishDesign(number: number) {
   return useMutation<FinishResult, Error, FinishRequest>({
     mutationFn: (body) => api.finishDesign(repo, number, body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['repo', repo] }),
+  })
+}
+
+// ---- published demos (docs/design-studio.md, "Published demos") ----------------------------------------------
+
+/** The published versions of the design. Polled while one is publishing or being removed (the merge line moves it on by itself). */
+export function usePublished(number: number, enabled = true) {
+  const repo = useRepoId()
+  return useQuery<PublishedList>({
+    queryKey: qk.designPublished(repo, number),
+    queryFn: () => api.getPublished(repo, number),
+    enabled: enabled && Number.isInteger(number) && number > 0,
+    refetchInterval: (q) => (q.state.data?.published.some((p) => p.state === 'publishing' || p.removing) ? 4_000 : false),
+    retry: (count, err) => !(err instanceof HttpError && err.status < 500) && count < 1,
+  })
+}
+
+/** What the repo's publish settings come to: `download` disables "Publish to the site". */
+export function usePublishSettings(enabled = true) {
+  const repo = useRepoId()
+  return useQuery<PublishSettingsView>({ queryKey: qk.publishSettings(repo), queryFn: () => api.getPublishSettings(repo), enabled })
+}
+
+/** The published demo of `option` / `version` (`v3`), if there is one. */
+export function publishedOf(list: PublishedDemo[] | undefined, option: string, version: string): PublishedDemo | undefined {
+  return list?.find((p) => p.option === option && `v${p.version}` === version)
+}
+
+export function usePublishSite(number: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ option, version }: { option: string; version: string }) => api.publishDemo(repo, number, option, version),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: qk.designPublished(repo, number) }) },
+  })
+}
+
+/** Download the ZIP of a version: the browser saves it under the name the server gave it. */
+export function useDownloadZip(number: number) {
+  const repo = useRepoId()
+  return useMutation({
+    mutationFn: async ({ option, version }: { option: string; version: string }) => {
+      const { blob, name } = await api.downloadDemoZip(repo, number, option, version)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      return name
+    },
+  })
+}
+
+export function useUnpublish(number: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ option, version }: { option: string; version: string }) => api.unpublishDemo(repo, number, option, version.replace(/^v/, '')),
+    onSuccess: () => toast.success('Unpublishing: the version leaves the site when the change merges'),
+    onError: (e) => toast.error('Could not unpublish', { description: e instanceof Error ? e.message : undefined }),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: qk.designPublished(repo, number) }) },
   })
 }

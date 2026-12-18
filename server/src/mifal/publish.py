@@ -45,6 +45,9 @@ class PublishRecord(BaseModel):
     base: str
     title: str
     remove: bool = False
+    #: the staged files are added into the target folder, which is not emptied first (index pages of a folder other
+    #: publishes own: design_published.py)
+    merge: bool = False
     issue: int | None = None
     created_at: str
     #: the end state once it is known (a merged PR does not change back): "live" | "removed"
@@ -328,16 +331,18 @@ def stage(project_root: Path, ticket: str, worktree: Path) -> str:
         raise RuntimeError(f"Nothing changes in {rel}/: it does not exist.")
     if dest.is_symlink():
         dest.unlink()
-    elif dest.exists():
+    elif dest.exists() and not (rec.merge and not rec.remove):
         shutil.rmtree(dest)
     if not rec.remove:
         src = folder_of(project_root) / rec.id / FILES_DIR
         if not src.is_dir():
             raise RuntimeError("The staged files are gone")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src, dest, symlinks=True)
+        shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=rec.merge)
     _wt_git(worktree, "add", "-A", "--", rec.dir)  # the folder, not the target: a removed target is no pathspec
     if not _wt_git(worktree, "diff", "--cached", "--name-only", "--", rel).strip():
+        if rec.merge and not rec.remove:  # a retried index publish: the pages are already there
+            return f"Nothing to change in {rel}/: it is already up to date."
         raise RuntimeError(f"Nothing changes in {rel}/: " + ("it does not exist." if rec.remove else "it is already published."))
     ident = [] if _wt_git(worktree, "config", "user.email").strip() else ["-c", "user.name=mifal", "-c", "user.email=mifal@users.noreply.github.com"]
     _wt_git(worktree, *ident, "commit", "-q", "-m", rec.title)

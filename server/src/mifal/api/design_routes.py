@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import tempfile
+from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 from typing import Annotated
@@ -17,10 +19,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import Response
 
+from .. import design_published as dpub
+from .. import publish as pub
 from ..design_build import DesignBuilder
+from ..design_package import Identity, build_package
+from ..design_brief import parse_brief_markdown
 from ..design_feedback import MAX_BODY_BYTES, DesignFeedback, ReviewRefused
 from ..design_jobtrace import page as job_trace_page
-from ..design_finish import DesignFinisher, GithubFailed
+from ..design_finish import DesignFinisher, GithubFailed, slugify
 from ..design_profile import MAX_SHOT_BYTES, DesignProfileStore, ProfileError
 from ..design_review import DesignReview
 from ..design_theme import THEMES, themed_css
@@ -30,6 +36,7 @@ from ..schemas import (
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
+    DesignPublishRequest, PublishedList, UnpublishResult,
     FeedbackRefineRequest, ReviewImport,
     DirectionsProposal, DirectionsRequest, JobTracePage, OptionsPlan, StartOptionsRequest, DesignSettings, DesignSettingsPatch,
 )
@@ -77,6 +84,9 @@ MEDIA = {
 
 #: the vendored demo kit (`seeds/design-kit/`): a fixed set, served to demos from one path
 KIT_FILES = ("kit.js", "icons.js", "pin.js")
+
+#: the ZIP keeps the package's CSP tag: Chromium runs it from `file://` with it (web/e2e/design-publish.spec.ts)
+ZIP_CSP = True
 
 #: added to every served demo page: the studio drops comment pins through it (postMessage; docs/design-studio.md)
 PIN_SCRIPT = b'<script src="/api/design-kit/pin.js"></script>'
@@ -738,3 +748,132 @@ async def finish_design(number: IssueParam, body: FinishRequest, request: Reques
         )
     except StudioError as exc:
         raise _api_error(exc) from exc
+
+
+# -- published demos: a version to the site or as a ZIP (design_package.py, design_published.py) ---------------
+
+
+def _design_ref(builder: DesignBuilder, number: int) -> tuple[Path, str, str]:
+    """(the design folder, `<issue>-<slug>`, the brief's title): the same ref as the design's `docs/design/` folder."""
+    design = builder._design(builder._record(number))  # noqa: SLF001
+    title = parse_brief_markdown(builder._brief_text(design)).title  # noqa: SLF001
+    return design, f"{number}-{slugify(title)}", title
+
+
+def _version_source(design: Path, option: str, raw: str) -> tuple[Path, int]:
+    n = dpub.parse_version(raw)
+    src = design_state.version_dir(design, option, f"v{n}") if n is not None else None
+    if n is None or src is None or not src.is_dir() or src.is_symlink():
+        raise HTTPException(404, f"no version {option}/{raw}")
+    return src, n
+
+
+def _build_into(src: Path, out: Path, ident: Identity, csp: bool) -> None:
+    build_package(src, out, ident, csp=csp)
+
+
+@router.post("/issues/{number}/design/publish", status_code=201, responses={200: {"content": {"application/zip": {}}}})
+async def publish_demo(number: IssueParam, body: DesignPublishRequest, request: Request) -> Response:
+    """The package of one version, as a ZIP, or published to `<publish.dir>/demos/<issue>-<slug>/<option>/<version>/`."""
+    from .publish_routes import _base, _settings, launch
+
+    ctx = ctx_of(request)
+    try:
+        design, ref, title = _design_ref(_builder(request), number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+    src, n = _version_source(design, body.option, body.version)
+    ident = Identity(repo=ctx.name, issue=number, slug=ref, option=body.option, version=n, title=title,
+                    published_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if body.mode == "zip":
+        def make() -> bytes:
+            with tempfile.TemporaryDirectory(prefix="mifal-demo-") as tmp:
+                _build_into(src, Path(tmp), ident, csp=ZIP_CSP)
+                return pub.make_zip(Path(tmp))
+
+        try:
+            data = await asyncio.to_thread(make)
+        except OSError as exc:
+            raise HTTPException(500, f"Could not build the package: {exc}") from exc
+        name = f"{ref}-{body.option}-v{n}.zip"
+        return Response(data, status_code=200, media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    if ctx.runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    settings = await _settings(ctx)
+    base = await asyncio.to_thread(_base, ctx)
+    mode, reason = await asyncio.to_thread(pub.effective_mode, ctx.project, settings, base)
+    if mode != "site":
+        raise HTTPException(409, f"Publishing to a site is not available: {reason} Download the ZIP instead.")
+    target = dpub.version_target(ref, body.option, n)
+    if await asyncio.to_thread(pub.has_active, ctx, dpub.design_target(ref)):
+        raise HTTPException(409, f"The index pages of {ref} are being published: try again when they are live")
+    try:
+        with tempfile.TemporaryDirectory(prefix="mifal-demo-") as tmp:
+            await asyncio.to_thread(_build_into, src, Path(tmp), ident, True)
+            created = await launch(ctx, settings, base, target, Path(tmp), title=f"Publish demo {ref} {body.option} v{n}")
+    except OSError as exc:
+        raise HTTPException(500, f"Could not build the package: {exc}") from exc
+    try:  # the version is already publishing: a failed index must not hide that from the client
+        await _publish_indexes(ctx, settings, base, ref)
+    except (HTTPException, OSError, RuntimeError, ValueError) as exc:
+        log.warning("index pages of %s not published: %s", ref, exc)
+    return Response(created.model_dump_json(), status_code=201, media_type="application/json")
+
+
+async def _publish_indexes(ctx, settings, base: str, ref: str) -> str:  # type: ignore[no-untyped-def]
+    """The option and design index pages, as one `merge` publish of the design's folder; returns its id."""
+    from .publish_routes import launch
+
+    with tempfile.TemporaryDirectory(prefix="mifal-index-") as tmp:
+        await asyncio.to_thread(dpub.build_indexes, ctx, settings, ref, Path(tmp))
+        made = await launch(ctx, settings, base, dpub.design_target(ref), Path(tmp), merge=True,
+                            title=f"Update the demo index pages of {ref}")
+    return made.id
+
+
+@router.get("/issues/{number}/design/published")
+async def list_published(number: IssueParam, request: Request) -> PublishedList:
+    from .publish_routes import _settings
+
+    ctx = ctx_of(request)
+    try:
+        _design, ref, _title = _design_ref(_builder(request), number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+    settings = await _settings(ctx)
+    listed = await asyncio.to_thread(dpub.list_published, ctx, settings, ref)
+    return PublishedList(published=listed, folder_url=pub.url_for(settings, dpub.design_target(ref)))
+
+
+@router.delete("/issues/{number}/design/published/{option}/{version}", status_code=202)
+async def unpublish_demo(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> UnpublishResult:
+    """Remove the version's folder from the site and regenerate the option's and the design's index pages."""
+    from .publish_routes import _base, _settings, launch
+
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise HTTPException(503, "the runtime is disabled")
+    try:
+        _design, ref, _title = _design_ref(_builder(request), number)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+    n = dpub.parse_version(version)
+    settings = await _settings(ctx)
+    listed = await asyncio.to_thread(dpub.list_published, ctx, settings, ref)
+    if n is None or not any(p.option == option and p.version == str(n) and not p.removing and p.state != "failed" for p in listed):
+        raise HTTPException(404, f"{option}/{version} is not published")
+    base = await asyncio.to_thread(_base, ctx)
+    mode, reason = await asyncio.to_thread(pub.effective_mode, ctx.project, settings, base)
+    if mode != "site":
+        raise HTTPException(409, f"Unpublishing is not available: {reason}")
+    if await asyncio.to_thread(pub.has_active, ctx, dpub.design_target(ref)):
+        raise HTTPException(409, f"The index pages of {ref} are being published: try again when they are live")
+    removed = await launch(ctx, settings, base, dpub.version_target(ref, option, n), None, remove=True,
+                           title=f"Unpublish demo {ref} {option} v{n}")
+    ids = [removed.id]
+    try:  # the removal is already running: a failed index must not hide that from the client
+        ids.append(await _publish_indexes(ctx, settings, base, ref))
+    except (HTTPException, OSError, RuntimeError, ValueError) as exc:
+        log.warning("index pages of %s not published: %s", ref, exc)
+    return UnpublishResult(ids=ids)
