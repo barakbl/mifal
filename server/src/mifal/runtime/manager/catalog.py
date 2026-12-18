@@ -52,6 +52,13 @@ _META: dict[str, tuple[str, str, str]] = {
     "demote": (
         "Board", "The track record's offer: stop doing an automatic action by itself for one kind of problem (the level becomes suggest).",
         "Undo puts the level back to auto."),
+    "keep_review_model": (
+        "Board", "The model check's offer: keep the review model for questions and reviews.", "Nothing changed, so nothing to undo."),
+    "review_back_to_sonnet": (
+        "Board", "The model check's offer: decide questions and reviews with this repo's normal model and effort again.",
+        "Undo puts the old review model and effort back."),
+    "ask_again_later": (
+        "Board", "The model check's offer: ask again after 20 more items.", "Nothing changed, so nothing to undo."),
     "teach_repo": (
         "Board", "The harness review's offer: write the cases where the recommendations missed to the brain for this repo.",
         "Cannot be undone: the librarian folds the entry into its note."),

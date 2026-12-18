@@ -7,6 +7,9 @@ sends nothing itself: a person's click does.
 
 - **Demotion offer**: an action at level `auto` was `undone` or `failed` twice for one kind in 30 days, with no promotion
   of it since: "Stop doing <action> automatically for <kind>?". Approve sets the level to `suggest`.
+- **Model check** (#1070): once per `review_model` (key `track:model:<model>`), after 20 items that the review model decided
+  after Sonnet's first opinion (or 60 days and 5): agreement, the cases that differed, the cost. Keep it, go back to
+  Sonnet in this repo, or ask again after 20 more items. Computed from the ledger and the events, no model call.
 - **Harness review**: once per kind and `prompt_sha`, after 3 overrules in a row, or 3 applied recommendations that failed
   or were undone in 30 days. Options: teach this repo, fix the prompt in this repo, report to mifal.
 
@@ -406,13 +409,186 @@ def raise_reviews(rt: Runtime, now: datetime) -> int:
     return raised
 
 
+# ---- the model check -------------------------------------------------------------------------------
+
+MODEL_CHECK_ROWS = 20
+MODEL_CHECK_DAYS = 60
+MODEL_CHECK_MIN = 5
+_REVIEW_KINDS = ("question", "needs_review")
+
+
+def _ask_again_marks(engine: Any, model: str) -> list[datetime]:
+    """When the owner chose "Ask again after 20 more items" for this model, oldest first."""
+    marks = []
+    for e in store.events_of(engine, kinds=["owner_choice"]):
+        data = store.data_of(e)
+        if data.get("model_check_ask_again") and data.get("model_check_model") == model:
+            when = ledger._dt(e.at)  # noqa: SLF001
+            if when is not None:
+                marks.append(when)
+    return sorted(marks)
+
+
+def model_check_rows(engine: Any, model: str, since: datetime | None = None) -> list[SuggestionRow]:
+    """The items the review model decided after Sonnet's first opinion and the person answered, oldest first."""
+    out = []
+    for r in _rows(engine):
+        if r.kind not in _REVIEW_KINDS or r.model != model or r.first_opinion is None or r.chosen is None:
+            continue
+        when = ledger._dt(r.at)  # noqa: SLF001
+        if when is None or (since is not None and when <= since):
+            continue
+        out.append(r)
+    return out
+
+
+def _cost(event: Any) -> float:
+    try:
+        return float(store.data_of(event).get("cost_usd") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _first_event(engine: Any, row: SuggestionRow) -> Any | None:
+    """Sonnet's own decision on this problem: the last `decision` event before the review model's, by another model."""
+    if row.decision_event_id is None:
+        return None
+    found = None
+    for e in store.events_of(engine, problem_key=row.problem_key, kinds=["decision"]):
+        if e.id is not None and e.id < row.decision_event_id and store.data_of(e).get("model") != row.model:
+            found = e
+    return found
+
+
+def _label_of(event: Any) -> str:
+    """The label of the option a decision event recommended ("" when it has none)."""
+    if event is None:
+        return ""
+    data = store.data_of(event)
+    options, rec = ledger._options_of(data), data.get("recommended")  # noqa: SLF001
+    if isinstance(rec, int) and not isinstance(rec, bool) and 0 <= rec < len(options):
+        return str(options[rec].get("label") or "")
+    return ""
+
+
+def _case(engine: Any, row: SuggestionRow) -> dict[str, Any]:
+    """One item with both models' recommendation: the action and the option label, and whether they are the same option."""
+    first, review = _first_label(engine, row)
+    same = row.first_opinion == row.recommended and (not first or not review or first == review)
+    return {"ticket": row.ticket, "first_opinion": row.first_opinion, "first_label": first,
+            "recommended": row.recommended, "recommended_label": review, "same": same}
+
+
+def _first_label(engine: Any, row: SuggestionRow) -> tuple[str, str]:
+    first = _label_of(_first_event(engine, row))
+    review = _label_of(store.get_event(engine, row.decision_event_id)) if row.decision_event_id is not None else ""
+    return first, review
+
+
+def model_check_stats(engine: Any, rows: list[SuggestionRow]) -> dict[str, Any]:
+    cases = [(r, _case(engine, r)) for r in rows]
+    differing = [(r, c) for r, c in cases if not c["same"]]
+    first_costs: list[float] = []
+    both_costs: list[float] = []
+    for r in rows:
+        first = _first_event(engine, r)
+        if first is None:
+            continue
+        first_costs.append(_cost(first))
+        both_costs.append(_cost(first) + _cost(store.get_event(engine, r.decision_event_id)))
+    n = len(first_costs)
+    return {
+        "items": len(rows), "agreed": len(rows) - len(differing),
+        "differing": [
+            {"ticket": c["ticket"], "first_opinion": c["first_opinion"], "first_label": c["first_label"],
+             "recommended": c["recommended"], "recommended_label": c["recommended_label"],
+             "chosen": r.chosen, "outcome": r.outcome}
+            for r, c in differing
+        ],
+        "took_review": sum(1 for r, _ in differing if r.chosen == r.recommended),
+        "took_first": sum(1 for r, _ in differing if r.chosen == r.first_opinion),
+        "cost_items": n,
+        "cost_first": sum(first_costs) / n if n else None,
+        "cost_both": sum(both_costs) / n if n else None,
+        "from": rows[0].at[:10] if rows else "", "to": rows[-1].at[:10] if rows else "",
+    }
+
+
+def _named(action: Any, label: str) -> str:
+    return f"{action} \"{label}\"" if label else str(action)
+
+
+def model_check_text(model: str, stats: dict[str, Any]) -> str:
+    lines = [
+        f"{stats['items']} items that wait for you, {stats['from']} to {stats['to']}, were decided by {model} after Sonnet's "
+        "first opinion.", "",
+        f"- Agreement: Sonnet and {model} recommended the same option in {stats['agreed']} of {stats['items']} items.",
+    ]
+    diff = stats["differing"]
+    if diff:
+        lines += ["", f"They differed in {len(diff)} items (Sonnet / {model} / you chose / outcome):"]
+        lines += [
+            f"- #{d['ticket'] if d['ticket'] is not None else '-'}: Sonnet {_named(d['first_opinion'], d['first_label'])}"
+            f" / {model} {_named(d['recommended'], d['recommended_label'])} / you chose {d['chosen']}"
+            f" / {d['outcome'] or '-'}" for d in diff
+        ]
+        lines += [
+            f"- You took {model}'s option {stats['took_review']} times and Sonnet's {stats['took_first']} times.",
+        ]
+    if stats["cost_items"]:
+        lines += [
+            "", f"- Cost per item (over {stats['cost_items']} items with both calls recorded): Sonnet alone "
+            f"${stats['cost_first']:.4f}, with {model} ${stats['cost_both']:.4f}, "
+            f"${stats['cost_both'] - stats['cost_first']:.4f} extra.",
+        ]
+    else:
+        lines += ["", "- Cost per item: not recorded."]
+    return "\n".join(lines)
+
+
+def raise_model_check(rt: Runtime, now: datetime) -> int:
+    model = load_manager(rt.project).review_model
+    marks = _ask_again_marks(rt.engine, model)
+    since = marks[-1] if marks else None
+    rows = model_check_rows(rt.engine, model, since)
+    first = ledger._dt(rows[0].at) if rows else None  # noqa: SLF001
+    due = len(rows) >= MODEL_CHECK_ROWS or (
+        first is not None and now - first >= timedelta(days=MODEL_CHECK_DAYS) and len(rows) >= MODEL_CHECK_MIN
+    )
+    if not due:
+        return 0
+    key = f"track:model:{model}" + (f":{len(marks)}" if marks else "")
+    if store.get_problem(rt.engine, key) is not None:
+        return 0  # once per review model (a Keep, a Dismiss and an Undo settle it)
+    stats = model_check_stats(rt.engine, rows)
+    title = f"Was {model} worth it for the runs that wait for you?"
+    problem = detect.Problem(
+        key=key, kind=KIND, ticket=None, summary=title,
+        detail={"track_record": "model", "review_model": model, "cases": [r.id for r in rows]},
+    )
+    params = {"review_model": model}
+    options = [
+        {"action": "keep_review_model", "params": params, "label": f"Keep {model}",
+         "why": "Nothing changes. This is not asked again for this model."},
+        {"action": "review_back_to_sonnet", "params": params, "label": "Back to Sonnet for question and needs_review items",
+         "why": "Sets this repo's review model and effort to its normal model and effort. Undo puts the old values back."},
+        {"action": "ask_again_later", "params": params, "label": f"Ask again after {MODEL_CHECK_ROWS} more items",
+         "why": "The count starts again from now."},
+    ]
+    _raise_item(
+        rt, problem, _decision(model_check_text(model, stats), options, track_record_kind="model", model_check=stats), now, title,
+    )
+    rt.bus.attention()
+    return 1
+
+
 def raise_offers(rt: Runtime, now: datetime) -> int:
-    """Called from the sweep: the demotion offers, the harness reviews, then "fix the source" for a fact the brain keeps
-    re-learning (`brain_recurring`). Idempotent; a failure is logged only."""
+    """Called from the sweep: the demotion offers, the harness reviews, the model check, then "fix the source" for a fact
+    the brain keeps re-learning (`brain_recurring`). Idempotent; a failure is logged only."""
     from .. import brain_recurring
 
     raised = 0
-    for fn in (raise_demotions, raise_reviews, brain_recurring.raise_items):
+    for fn in (raise_demotions, raise_reviews, raise_model_check, brain_recurring.raise_items):
         try:
             raised += fn(rt, now)
         except Exception:  # noqa: BLE001 - an offer that cannot be built must not stop the sweep
