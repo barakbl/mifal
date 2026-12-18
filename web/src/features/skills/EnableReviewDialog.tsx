@@ -10,6 +10,7 @@ const TOOL_TEXT: Record<SkillExtraTool, { name: string; help: string }> = {
   WebSearch: { name: 'Web search', help: 'Search the web.' },
   WebFetch: { name: 'Fetch web pages', help: 'Download the content of a URL.' },
   ReadRepo: { name: 'Read the repo', help: 'Read files in the repo, read-only.' },
+  ReadBrain: { name: 'Read the brain', help: 'Read this repo\'s brain notes and search them.' },
 }
 
 /** The first time a skill is turned on (and after a new version): what it is, what it can do, which extra tools to allow. */

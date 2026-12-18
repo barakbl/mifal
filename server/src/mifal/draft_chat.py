@@ -227,7 +227,7 @@ async def run_draft_chat(
             output_schema=OUTPUT_SCHEMA, effort="low", ticket="draft-chat",
         )
         if skill is not None:
-            areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(home))
+            areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(home), settings=settings)
             skill_runner.prepare(home, skill, areq.cwd)
         result: AgentResult = await agents.run(areq, writer.sink)
     finally:

@@ -350,7 +350,7 @@ async def run_run_chat(
                     effort="low", ticket=record.ticket,
                 )
                 if skill is not None and scratch is not None:
-                    areq = skill_runner.apply(areq, skill, scratch)
+                    areq = skill_runner.apply(areq, skill, scratch, settings=settings)
                     skill_runner.prepare(home, skill, areq.cwd)
                 result: AgentResult = await agents.run(areq, writer.sink)
                 skill_results.append(result)

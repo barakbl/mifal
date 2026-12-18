@@ -266,7 +266,7 @@ async def _call(
             effort="low", ticket=ticket,
         )
         if skill is not None:
-            areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(hub.home))
+            areq = skill_runner.apply(areq, skill, skill_runner.scratch_dir(hub.home), settings=settings)
             skill_runner.prepare(hub.home, skill, areq.cwd)
         result = await runtime.ports.agents.run(areq, writer.sink)
         results.append(result)

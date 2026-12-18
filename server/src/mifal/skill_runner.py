@@ -21,15 +21,15 @@ from . import skills as skills_mod
 from .db import SkillRow, SkillUsageRow
 from .home import Home, home_engine, load_global_settings
 from .runtime.ports import AgentRequest, AgentResult
-from .runtime.roles import DENIED_TOOLS
-from .schemas import ChatQuestion, ChatSkillRef, SkillView
+from .runtime.roles import DENIED_TOOLS, brain_search_tool
+from .schemas import ChatQuestion, ChatSkillRef, RuntimeSettings, SkillView
 
 log = logging.getLogger("mifal.skill_runner")
 
 SEED_DIR = Path(__file__).resolve().parent / "seeds" / "skills"
 #: the extra tools a skill can be approved for → the SDK tools they add (read-only: ReadRepo never adds a write tool)
 EXTRA_TOOLS: dict[str, list[str]] = {
-    "WebSearch": ["WebSearch"], "WebFetch": ["WebFetch"], "ReadRepo": ["Read", "Grep", "Glob"],
+    "WebSearch": ["WebSearch"], "WebFetch": ["WebFetch"], "ReadRepo": ["Read", "Grep", "Glob"], "ReadBrain": ["Read"],
 }
 SCRATCH = "skill-scratch"
 _KEEP_SCRATCH = 20
@@ -190,7 +190,9 @@ def skill_prompt(skill: ResolvedSkill, first_turn: bool) -> str:
     )
 
 
-def apply(areq: AgentRequest, skill: ResolvedSkill, scratch: Path) -> AgentRequest:
+def apply(
+    areq: AgentRequest, skill: ResolvedSkill, scratch: Path, *, settings: RuntimeSettings | None = None,
+) -> AgentRequest:
     """The request for a skill turn: `Skill` and the approved extras on top of the chat's tools, the skill's model,
     effort and budget when set, the copied skill dir as the working dir. Never adds a write tool or Bash."""
     tools = list(areq.tools)
@@ -203,10 +205,24 @@ def apply(areq: AgentRequest, skill: ResolvedSkill, scratch: Path) -> AgentReque
     lifted = {t for n in skill.allowed_tools if n in ("WebSearch", "WebFetch") for t in EXTRA_TOOLS[n]}
     denied = [t for t in denied if t not in lifted]
     read_dirs = [*areq.read_dirs, areq.cwd, areq.step_dir]
+    prompt = areq.prompt
+    if "ReadBrain" in skill.allowed_tools and settings is not None:
+        # lazy: run_chat imports this module. Never raises; ("", []) when there is no repo, vault or note
+        from .run_chat import _brain_for_chat
+
+        section, dirs = _brain_for_chat(settings, areq.prompt)
+        if section:
+            search = brain_search_tool()
+            had_brain = search in tools
+            if search not in tools:
+                tools.append(search)
+            read_dirs += dirs
+            if not had_brain:
+                prompt = section + "\n\n" + prompt
     return dataclasses.replace(
         areq, tools=tools, disallowed_tools=denied, cwd=scratch, read_dirs=list(dict.fromkeys(read_dirs)),
         model=skill.view.model or areq.model, effort=skill.view.effort or areq.effort,
-        max_budget_usd=(min(skill.view.budget_usd, MAX_SKILL_BUDGET_USD) if skill.view.budget_usd else areq.max_budget_usd), prompt=skill_prompt(skill, skill.first_turn) + "\n\n" + areq.prompt,
+        max_budget_usd=(min(skill.view.budget_usd, MAX_SKILL_BUDGET_USD) if skill.view.budget_usd else areq.max_budget_usd), prompt=skill_prompt(skill, skill.first_turn) + "\n\n" + prompt,
     )
 
 
