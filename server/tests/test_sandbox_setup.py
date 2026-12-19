@@ -98,10 +98,11 @@ def test_proof_passes_on_a_fake_app_and_leaves_the_sandbox_folder_alone(repo):
     assert job.json()["state"] == "running" and job.json()["id"]
     done = finished(repo, job.json()["id"])
     assert done["state"] == "passed" and done["phase"] == "done" and done["summary"].startswith("ready in "), done
+    # the thread saves the final state first and pops `_running` last: wait for that before the other checks
+    wait_for_sync(lambda: sandbox_setup._running == {})
     assert not (project.mifal_dir / "sandbox").exists()  # nothing written by a proof
     last = sb.last_test_of(project, "local")  # the list status reads the proof under the draft's name
     assert last is not None and last.ok and last.summary == done["summary"]
-    assert sandbox_setup._running == {}
 
 
 def test_proof_of_a_broken_app_fails_with_the_log_tail_and_still_runs_down(repo):
