@@ -26,7 +26,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import design_approvals as da
 from . import design_changes as dc
 from . import design_docs as dd
 from .design_brief import CARRY_HEADING, clip, parse_brief_markdown, section_items, unanswered
