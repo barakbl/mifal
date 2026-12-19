@@ -43,7 +43,7 @@ mifal repo add ~/dev/other --no-explore --id other --name "Other"
 mifal repo list                      # id, name, state, github, path
 mifal repo rename other other-app
 mifal repo remove other-app          # unregisters only; files stay
-mifal serve --open                   # every repo in one UI (host/port from global settings, default 127.0.0.1:8765)
+mifal serve --open                   # every repo in one UI (host/port from global settings, default 127.0.0.1:4995)
 mifal service install                # keep it running in the background (macOS launchd); see docs/service.md
 mifal service status | logs | restart | stop | uninstall
 mifal run                            # headless engine for all repos; --repo ID (repeatable) selects some
@@ -72,7 +72,7 @@ git top level; GitHub is detected from `origin` (connect it later in the repo's 
 scripts/dev.sh
 ```
 
-Runs the API on `127.0.0.1:8765` (auto-reload) and the Vite dev server on <http://localhost:5173> (with `/api`
+Runs the API on `127.0.0.1:8765` (auto-reload; the service is on 4995, so both can run side by side) and the Vite dev server on <http://localhost:5173> (with `/api`
 proxied) against a throwaway home, `.sandbox-home/`, with the repo `.sandbox/` registered (`MIFAL_PROJECT=<dir>`
 registers another folder instead). Ctrl+C stops both. Dev never touches `~/.mifal`: `dev.sh` refuses it
 (use `mifal service`, see [docs/service.md](docs/service.md)) unless you pass `--allow-real-home`.

@@ -479,3 +479,109 @@ def test_install_says_it_is_waiting_before_it_polls(env) -> None:
         tailscale.Tailscale.status = original  # type: ignore[method-assign]
     assert seen[0] == "waiting for the server (up to 30s)..."
     assert seen[-1] == "waiting for the tailnet (up to 30s)..."
+
+
+# -- default port 4995 and the plist-to-settings migration (#1111) ------------------------------------------------
+
+
+def _write_plist(path, port):
+    import plistlib
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(plistlib.dumps({"ProgramArguments": ["python", "-m", "mifal", "serve", "--host", "127.0.0.1", "--port", str(port)]}))
+
+
+def test_default_port_is_4995():
+    from mifal.config import DEFAULT_PORT
+    from mifal.schemas import GlobalSettings
+
+    assert DEFAULT_PORT == 4995
+    assert GlobalSettings().port == DEFAULT_PORT
+
+
+def test_plist_port_is_saved_once_when_settings_were_never_saved(tmp_path):
+    from mifal import issue_client as ic
+    from mifal.home import global_settings_saved, load_global_settings, open_home
+
+    h = open_home(tmp_path / "home")
+    agents = tmp_path / "agents"
+    _write_plist(service.plist_path(h.root, agents), 8765)
+    assert service.migrate_port_from_plist(h, agents) is True
+    assert global_settings_saved(h)
+    assert load_global_settings(h).port == 8765
+    assert ic.server_url(load_global_settings(h).port, None) == "http://127.0.0.1:8765"
+    _write_plist(service.plist_path(h.root, agents), 9999)
+    assert service.migrate_port_from_plist(h, agents) is False
+    assert load_global_settings(h).port == 8765
+
+
+def test_no_plist_saves_nothing_and_keeps_the_default(tmp_path):
+    from mifal.home import global_settings_saved, load_global_settings, open_home
+
+    h = open_home(tmp_path / "home")
+    assert service.migrate_port_from_plist(h, tmp_path / "agents") is False
+    assert not global_settings_saved(h)
+    assert load_global_settings(h).port == 4995
+
+
+def test_saved_settings_are_not_overwritten_by_the_plist(tmp_path):
+    from mifal.home import GlobalSettings, load_global_settings, open_home, save_global_settings
+
+    h = open_home(tmp_path / "home")
+    save_global_settings(h, GlobalSettings(port=8765))
+    agents = tmp_path / "agents"
+    _write_plist(service.plist_path(h.root, agents), 7000)
+    assert service.migrate_port_from_plist(h, agents) is False
+    assert load_global_settings(h).port == 8765
+
+
+def test_a_broken_plist_saves_nothing(tmp_path):
+    from mifal.home import global_settings_saved, open_home
+
+    h = open_home(tmp_path / "home")
+    agents = tmp_path / "agents"
+    p = service.plist_path(h.root, agents)
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"\x00garbage")
+    assert service.migrate_port_from_plist(h, agents) is False
+    assert not global_settings_saved(h)
+
+
+def test_help_names_the_default_port():
+    from typer.testing import CliRunner
+
+    from mifal.cli import app
+
+    for args in (["serve", "--help"], ["service", "install", "--help"]):
+        assert "4995" in CliRunner().invoke(app, args).output
+
+
+def test_service_install_keeps_the_plist_port_when_settings_were_never_saved(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from mifal.cli import app
+    from mifal.home import global_settings_saved, load_global_settings, open_home
+
+    home = tmp_path / "home"
+    agents = tmp_path / "agents"
+    monkeypatch.setattr(service, "launch_agents_dir", lambda: agents)
+    _write_plist(service.plist_path(open_home(home).root, agents), 8765)
+    res = CliRunner().invoke(app, ["service", "install", "--dry-run", "--home", str(home)])
+    assert res.exit_code == 0, res.output
+    assert ":8765" in res.output
+    assert ":4995" not in res.output
+    assert load_global_settings(open_home(home)).port == 8765
+
+
+def test_service_install_without_a_plist_uses_the_default_and_saves_nothing(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from mifal.cli import app
+    from mifal.home import global_settings_saved, open_home
+
+    home = tmp_path / "home"
+    monkeypatch.setattr(service, "launch_agents_dir", lambda: tmp_path / "agents")
+    res = CliRunner().invoke(app, ["service", "install", "--dry-run", "--home", str(home)])
+    assert res.exit_code == 0, res.output
+    assert ":4995" in res.output
+    assert not global_settings_saved(open_home(home))

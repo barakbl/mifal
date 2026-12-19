@@ -20,6 +20,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .config import DEFAULT_PORT
+
 DEFAULT_LABEL = "com.mifal.ui"
 TOOLS = ("uv", "git", "gh", "node", "npm", "claude")
 SYSTEM_PATH = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
@@ -87,6 +89,30 @@ def label_for(home: Path) -> str:
 
 def plist_path(home: Path, agents_dir: Path | None = None) -> Path:
     return (agents_dir or launch_agents_dir()) / f"{label_for(home)}.plist"
+
+
+def plist_port(home: Path, agents_dir: Path | None = None) -> int | None:
+    """The `--port` this home's service plist passes, or None when there is no (readable) plist or no port."""
+    try:
+        args = plistlib.loads(plist_path(home, agents_dir).read_bytes())["ProgramArguments"]
+        return int(args[args.index("--port") + 1])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, plistlib.InvalidFileException):
+        return None
+
+
+def migrate_port_from_plist(home, agents_dir: Path | None = None) -> bool:
+    """Installs from before the default moved to 4995: when global settings were never saved and the service plist
+    names a port, save that port once, so the CLI and the server keep agreeing. Never runs once settings are saved."""
+    from .home import GlobalSettings, global_settings_saved, save_global_settings
+
+    root = getattr(home, "root", home)
+    if global_settings_saved(home):
+        return False
+    port = plist_port(root, agents_dir)
+    if port is None or not 1 <= port <= 65535:
+        return False
+    save_global_settings(home, GlobalSettings(port=port))
+    return True
 
 
 def log_path(home: Path) -> Path:
@@ -608,7 +634,7 @@ class Service:
             args = plistlib.loads(self.plist.read_bytes())["ProgramArguments"]
             return args[args.index("--host") + 1], int(args[args.index("--port") + 1])
         except (OSError, ValueError, KeyError, IndexError, plistlib.InvalidFileException):
-            return "127.0.0.1", 8765
+            return "127.0.0.1", DEFAULT_PORT
 
 
 def _display_host(host: str) -> str:

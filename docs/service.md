@@ -4,6 +4,8 @@
 `python -m mifal serve --no-open --home H --host X --port P` **without `--reload`**, so a `git pull` or an editor save
 never restarts the server in the middle of a run, and [self-update](self-update.md) works.
 
+The default port is **4995**: מפעל typed on an old Hebrew phone keypad (4 for מ, 9 for פ, 9 for ע, 5 for ל). The dev server (`scripts/dev.sh`) stays on 8765, so both can run side by side.
+
 Other platforms print "not supported yet" and the plain command (`mifal serve --no-open`).
 
 `mifal ui` is a hidden, deprecated alias of `mifal serve` (it prints `mifal ui is now mifal serve` to stderr and behaves the same). Plists written before the rename still run it, and self-update re-execs the same argv, so it stays; `mifal service install` rewrites a plist with `serve`.
@@ -42,6 +44,16 @@ A home other than `~/.mifal` gets its own agent (`com.mifal.ui.<hash of the path
 
 Interrupted runs resume as they do after any restart. `scripts/dev.sh` now refuses `~/.mifal` and points here; pass
 `--allow-real-home` to use it anyway.
+
+## Moving an existing install to 4995
+
+Nothing moves by itself. Saved global settings keep their port (8765 for older installs), and the plist keeps passing it.
+An install with a service plist but settings that were never saved gets the plist's port saved into the global settings
+once, on the first CLI call or server start, so the CLI and `mifal doctor` keep finding the server. A fresh home with no
+plist gets 4995.
+
+To move: change the port in Settings, then run `mifal service install`. It rewrites the plist from `settings.port` and
+restarts the service; the server points `tailscale serve` at its own port.
 
 ## Commands
 

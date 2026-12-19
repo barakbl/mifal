@@ -48,8 +48,8 @@ Only after they agree, run `mifal repo add <path>` (the top level of the git rep
 ## 5. Start the server
 
 1. Start `mifal serve` in the background, with its output in a log file. For example `nohup mifal serve > ~/mifal-serve.log 2>&1 &`.
-2. Poll `http://127.0.0.1:8765/api/health` with a plain GET until it answers (give it about a minute). If it never does, read the log and see [troubleshooting](troubleshooting.md#server-unreachable).
-3. Give the person the URL: http://127.0.0.1:8765 (or the one `mifal serve` printed, if the port is different).
+2. Poll `http://127.0.0.1:4995/api/health` with a plain GET until it answers (give it about a minute). If it never does, read the log and see [troubleshooting](troubleshooting.md#server-unreachable).
+3. Give the person the URL: http://127.0.0.1:4995 (or the one `mifal serve` printed, if the port is different).
 
 ## 6. Offer, do not do
 

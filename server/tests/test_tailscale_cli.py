@@ -55,7 +55,7 @@ def test_ui_tailscale_serves_and_saves_the_setting(monkeypatch):
     res = runner.invoke(cli.app, ["serve", "--tailscale"])
     assert res.exit_code == 0, res.output
     assert "https://mac.t.ts.net:8443" in res.output
-    assert ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:8765"] in fake.calls
+    assert ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:4995"] in fake.calls
     assert started and started[0]["host"] == "127.0.0.1"
     assert load_global_settings(open_home()).tailscale_serve is True
     import os

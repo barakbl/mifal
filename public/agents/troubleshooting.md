@@ -11,7 +11,7 @@ Run `mifal doctor --json`. Each check is `{id, ok, detail, fix, fix_needs_person
 - `docs` is the link to the section below for that `id`.
 - The command exits 1 when a check failed, and 0 otherwise. `mifal doctor --repo <id>` adds the checks of one registered repo.
 - The machine checks (`uv`, `node`, `npm`, `claude`, `path`, `mifal_home`, `server`, `port`) exist in the CLI `mifal doctor` only. `GET /api/doctor` does not run them, because the server must not probe itself.
-- `server` and `port` probe the host and port saved in the global settings (default `127.0.0.1:8765`), not a fixed port.
+- `server` and `port` probe the host and port saved in the global settings (default `127.0.0.1:4995`), not a fixed port.
 - Fixes that name a folder (`mifal_home`) quote it for the shell, so you can run them as printed.
 
 ## git
@@ -144,12 +144,12 @@ Fix: set Repo settings, Merge, Tests after a rebase, to "In GitHub CI only", or 
 
 Symptom: a command such as `mifal issue status` says the server is unreachable.
 Cause: `mifal serve` is not running, or it listens on another port.
-Fix: start `mifal serve` in the background with a log file, then poll `http://127.0.0.1:8765/api/health` with a plain GET. Pass `--url` to the command if the port is different. Read the log if it does not start.
+Fix: start `mifal serve` in the background with a log file, then poll `http://127.0.0.1:4995/api/health` with a plain GET. Pass `--url` to the command if the port is different. Read the log if it does not start.
 
 ## port-in-use
 
 Symptom: `mifal serve` exits with an error about the port, or about another server owning this home.
-Cause: another `mifal serve` (or another program) uses port 8765, or the same home.
+Cause: another `mifal serve` (or another program) uses port 4995, or the same home.
 Fix: if mifal already runs, use it (`mifal service status` on macOS). Otherwise pick another port: `mifal serve --port 8766`.
 
 ## host-or-origin-rejected

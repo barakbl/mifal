@@ -78,7 +78,7 @@ def allowed_hosts() -> set[str] | None:
 
 
 def _hostname(netloc: str) -> str:
-    """"127.0.0.1:8765" -> "127.0.0.1", "[::1]:8765" -> "::1"."""
+    """"127.0.0.1:4995" -> "127.0.0.1", "[::1]:4995" -> "::1"."""
     netloc = netloc.strip().lower()
     if netloc.startswith("["):
         return netloc[1:].split("]", 1)[0]

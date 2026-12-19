@@ -10,7 +10,7 @@ from typing import Any
 from mifal import yamlio
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8765
+DEFAULT_PORT = 4995
 DEFAULT_DB_PATH = ".mifal/mifal.db"
 
 

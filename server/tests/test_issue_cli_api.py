@@ -38,7 +38,7 @@ def served(tmp_path: Path, monkeypatch, web_dist):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    assert port not in (8765, 5173)
+    assert port not in (4995, 8765, 5173)
     server = uvicorn.Server(uvicorn.Config(server_app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field, field_validator
 
+from ..config import DEFAULT_PORT
 from .manager import ACTION_NAMES
 from .publish import PublishSettings
 from .common import BRANCH_PATTERN, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
@@ -259,7 +260,7 @@ class GlobalSettings(BaseModel):
     brain_dir: str = Field("", max_length=1000)  # phase 7: "" = <mifal home>/brain
     #: read by `mifal serve` at start (changing them needs a restart)
     host: str = Field("127.0.0.1", min_length=1, max_length=255)
-    port: int = Field(8765, ge=1, le=65535)
+    port: int = Field(DEFAULT_PORT, ge=1, le=65535)
     #: publish mifal on the tailnet with `tailscale serve` (docs/service.md); the server still binds loopback
     tailscale_serve: bool = False
     #: Tailscale logins allowed besides the node's owner (who is always allowed)

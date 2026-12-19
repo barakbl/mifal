@@ -86,7 +86,7 @@ mifal serve [--host HOST] [--port INT] [--open/--no-open] [--reload] [--tailscal
 Serve the API and the built UI for every registered repo.
 options:
   --host            str   Bind host (default: global settings, 127.0.0.1).
-  --port            int   Bind port (default: global settings, 8765).
+  --port            int   Bind port (default: global settings, 4995).
   --open/--no-open        Open the browser.
   --reload                Auto-reload on code changes (dev).
   --tailscale             Also reach mifal over your tailnet (tailscale serve, port 8443; saved as a setting).
@@ -678,7 +678,7 @@ mifal service install [--host HOST] [--port INT] [--tailscale] [--dry-run] [--ho
 Write the launchd agent and load it (safe to run again).
 options:
   --host       str   Bind host (default: global settings, 127.0.0.1).
-  --port       int   Bind port (default: global settings, 8765).
+  --port       int   Bind port (default: global settings, 4995).
   --tailscale        Also reach mifal over your tailnet (tailscale serve; saved as a setting).
   --dry-run          Print what it would do and change nothing.
   --home       path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
