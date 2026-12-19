@@ -9,6 +9,7 @@ const PAGES: [string, string][] = [
   ['a run page', rp('/runs/7/1')],
   ['Knowledge', rp('/knowledge')],
   ['Follow-ups', rp('/follow-ups')],
+  ['Ideas', rp('/ideas')],
   ['Logs', rp('/logs')],
   ['Workflows', rp('/workflows')],
   ['Settings', rp('/settings')],
@@ -93,7 +94,7 @@ test.describe('desktop header', () => {
     expect(shown).toBeGreaterThanOrEqual(1)
     await page.getByTestId('nav-more').click()
     // whatever is not shown as a link is in the menu
-    for (const id of ['inbox', 'board', 'dashboard', 'knowledge', 'followups']) {
+    for (const id of ['inbox', 'board', 'dashboard', 'knowledge', 'followups', 'ideas']) {
       const inBar = await page.locator(`header nav > a[data-testid="nav-${id}"]`).count()
       const inMenu = await page.locator(`[data-testid="more-menu"] [data-testid="nav-${id}"]`).count()
       expect(inBar + inMenu, id).toBe(1)
@@ -136,7 +137,7 @@ test.describe('phone tab bar', () => {
     await page.goto(rp('/knowledge'))
     await page.getByTestId('tab-more').click()
     await expect(page.getByTestId('more-sheet')).toBeVisible()
-    for (const id of ['knowledge', 'followups', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']) {
+    for (const id of ['knowledge', 'followups', 'ideas', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']) {
       const item = page.getByTestId(`sheet-${id}`)
       await expect(item).toBeVisible()
       expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44)

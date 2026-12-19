@@ -60,3 +60,20 @@ describe('SiteHeader crumb', () => {
     expect(screen.queryByTestId('crumb-repo')).toBeNull()
   })
 })
+
+describe('SiteHeader logo and quick add', () => {
+  it('opens the repo Ideas page from the logo and offers the quick add inside a repo', async () => {
+    const { container } = setup('/r/test/workflows')
+    await screen.findByTestId('crumb-repo')
+    const logo = container.querySelector('a[data-action="nav"]')
+    expect(logo).toHaveAttribute('href', '/r/test/ideas')
+    expect(screen.getByTestId('quick-add-idea')).toBeInTheDocument()
+  })
+
+  it('outside a repo the logo opens the Ideas page of the last repo, and there is no quick add', async () => {
+    const { container } = setup('/')
+    await screen.findByTestId('repo-switcher')
+    await vi.waitFor(() => expect(container.querySelector('a[data-action="nav"]')).toHaveAttribute('href', '/r/test/ideas'))
+    expect(screen.queryByTestId('quick-add-idea')).toBeNull()
+  })
+})

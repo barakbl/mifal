@@ -760,6 +760,51 @@ class DeploymentRow(SQLModel, table=True):
     at: str = ""
 
 
+class IdeaRow(SQLModel, table=True):
+    """An idea of the owner (docs/design/976-*): one line that grows into a brief. Stored per repo, never on GitHub."""
+
+    __tablename__ = "ideas"
+
+    id: int | None = Field(default=None, primary_key=True)
+    title: str
+    maturity: str = "spark"  # spark | shaping | ready | in_work | closed
+    status: str = "active"  # active | needs_you | parked
+    tags_json: str = "[]"  # free text, lower case
+    source_kind: str = "page"  # page | header | cli | telegram | run | claude | surprise
+    source_detail: str = ""
+    brief: str = ""  # markdown; empty until a grill writes one
+    ticket_number: int | None = None  # the ticket of an In work idea
+    closed_reason: str | None = None
+    ready_suggested: bool = False
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class IdeaNoteRow(SQLModel, table=True):
+    """A note on an idea, kept as written. Append-only: a note is never edited."""
+
+    __tablename__ = "idea_notes"
+
+    id: int | None = Field(default=None, primary_key=True)
+    idea_id: int = Field(index=True)
+    text: str
+    via: str = "page"
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class IdeaBriefVersionRow(SQLModel, table=True):
+    """An older or current version of an idea's brief."""
+
+    __tablename__ = "idea_brief_versions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    idea_id: int = Field(index=True)
+    version: int
+    text: str
+    by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 REPO_TABLES = [
     SuggestionRow.__table__, DeploymentRow.__table__, ManagerProblemRow.__table__, ManagerEventRow.__table__,
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
@@ -767,6 +812,7 @@ REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,
     HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
     PremortemRiskRow.__table__, EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
+    IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

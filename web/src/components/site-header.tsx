@@ -1,12 +1,14 @@
 import { MessagesSquareIcon, SearchIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 import { useCommandStore } from '@/app/commands'
+import { useLastRepo } from '@/components/app-nav'
 import { AppNav } from '@/components/header-nav'
 import { Logo, LogoMark } from '@/components/logo'
 import { RepoSwitcher } from '@/components/repo-switcher'
 import { RuntimePill } from '@/components/runtime-pill'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
+import { QuickAddButton } from '@/features/ideas/QuickAddDialog'
 import { Kbd } from '@/components/ui/kbd'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import { repoPath, useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
@@ -24,12 +26,20 @@ export function SiteHeader() {
   const repoOk = current?.state === 'ok'
   const slug = current?.github ?? current?.name ?? repo
   const { pathname } = useLocation()
+  // the logo opens the Ideas page: of this repo, or of the last one while outside a repo (none yet: all repos)
+  const lastRepo = useLastRepo()
+  const ideasRepo = repo ?? lastRepo
   const dailyPath = repo ? repoPath(repo, '/daily') : null
   const onDaily = dailyPath != null && (pathname === dailyPath || pathname.startsWith(`${dailyPath}/`))
   return (
     <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-14 max-w-[100rem] flex-nowrap items-center gap-2 px-4 sm:px-6">
-        <Link to="/" aria-label="mifal: all repos" className="-ml-1 shrink-0 rounded-md px-1 py-2 outline-offset-2">
+        <Link
+          to={ideasRepo ? repoPath(ideasRepo, '/ideas') : '/'}
+          data-action="nav"
+          aria-label={ideasRepo ? 'mifal: Ideas' : 'mifal: all repos'}
+          className="-ml-1 shrink-0 rounded-md px-1 py-2 outline-offset-2"
+        >
           <Logo className="max-md:hidden" />
           <LogoMark className="md:hidden" />
         </Link>
@@ -74,6 +84,7 @@ export function SiteHeader() {
         >
           <SearchIcon className="size-4" />
         </Button>
+        {repo && repoOk && <QuickAddButton />}
         <ThemeToggle />
       </div>
     </header>

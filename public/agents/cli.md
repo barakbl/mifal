@@ -32,6 +32,9 @@ commands:
   issue retry          Retry the issue's last run.
   issue send-back      Send the issue back to the Coder for one more round: a new run on the same branch and PR, with a full retry budget.
   issue accept-design  Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason.
+  idea add             Capture an idea.
+  idea list            List the ideas of the repo, newest first (closed ones only with --closed).
+  idea note            Add a note to an idea.
   report time          Where the time goes: per merged ticket, the time in each phase, with totals, medians and throughput.
   board list           List the workflows of the repo, each with its active version and card counts.
   board show           Show a workflow's board: its columns with the cards in each.
@@ -556,6 +559,69 @@ exit: 0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachabl
 changes: the running server and GitHub: closes the design umbrella with the reason
 needs: mifal serve running, a design umbrella; a person (refused inside a mifal agent)
 example: mifal issue accept-design 42 --reason "fine as it is" --yes
+```
+
+## mifal idea add
+
+```text
+mifal idea add TEXT [-t TAG] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Capture an idea.
+args:
+  TEXT  str, required  The idea, as you would write it in a note. The first line becomes the title.
+options:
+  -t, --tag   str, repeatable  A tag (free text, repeat for more). Without any, tags are suggested.
+  --dry-run                    Print what it would do and change nothing.
+  --json                       Print the raw JSON instead of formatted text.
+  -r, --repo  str              Repo id (default: the registered repo containing the current directory).
+  --url       str              Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line; --json: {schema, ok, idea{id,title,maturity,status,tags[],notes[]}, suggested_tags[]}
+exit: 0 ok, 2 bad usage (empty text), 3 mifal serve not reachable, 4 no such repo
+changes: the running server: stores a new idea in the repo's database (never on GitHub)
+needs: mifal serve running, a registered repo
+example: mifal idea add "let the board show a dark mode" --tag ui
+```
+
+## mifal idea list
+
+```text
+mifal idea list [--q Q] [--maturity MATURITY] [-t TAG] [--closed] [--json] [-r REPO] [--url URL] [--home PATH]
+List the ideas of the repo, newest first (closed ones only with --closed).
+options:
+  --q         str              Free-text search over titles, notes, briefs and tags (every word must match).
+  --maturity  str              spark, shaping, ready, in_work or closed.
+  -t, --tag   str, repeatable  Only ideas with this tag (repeat for more).
+  --closed                     Include closed ideas.
+  --json                       Print the raw JSON instead of formatted text.
+  -r, --repo  str              Repo id (default: the registered repo containing the current directory).
+  --url       str              Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: {schema, ideas[{id,title,maturity,status,tags[],source_kind,notes[],...}], starter_tags[]}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo
+example: mifal idea list --q dark --tag ui
+```
+
+## mifal idea note
+
+```text
+mifal idea note ID TEXT [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Add a note to an idea.
+args:
+  ID    int, required  Idea number (see `mifal idea list`).
+  TEXT  str, required  The note.
+options:
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line; --json: {schema, ok, idea{id,title,notes[]}}
+exit: 0 ok, 2 bad usage (empty text), 3 mifal serve not reachable, 4 no such repo or idea
+changes: the running server: adds a note to an idea (notes are kept as written, never edited)
+needs: mifal serve running, an existing idea
+example: mifal idea note 7 "also works on the phone"
 ```
 
 ## mifal report time
