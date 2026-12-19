@@ -597,6 +597,12 @@ export function useProposeSplit(number: number, option: string) {
   })
 }
 
+/** #1150: the saved proposal of this option, read once when the dialog opens (a 404 is an error: there is none, ask the agent). */
+export function useSavedSplit(number: number, option: string) {
+  const repo = useRepoId()
+  return useMutation<SplitProposal, Error>({ mutationFn: () => api.getDesignSplit(repo, number, option) })
+}
+
 /** #940: add the Spec review step to a workflow (a new version, active when the old one was). */
 export function useAddSpecReview() {
   const repo = useRepoId()

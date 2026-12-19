@@ -701,6 +701,18 @@ async def propose_split(number: IssueParam, request: Request, option: str = "a",
         raise _api_error(exc) from exc
 
 
+@router.get("/issues/{number}/design/split")
+async def saved_split(number: IssueParam, request: Request, option: str = "a", version: str | None = None) -> SplitProposal:
+    """The proposal `propose` saved for this option and version, without running the agent (404 when there is none)."""
+    try:
+        found = _finisher(request).saved_split(number, option, version)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+    if found is None:
+        raise ApiError(404, "no saved split for this version", "split_not_found")
+    return found
+
+
 @router.post("/issues/{number}/design/finish")
 async def finish_design(number: IssueParam, body: FinishRequest, request: Request) -> FinishResult:
     """Docs PR, tickets (blocked by the design issue; two or more under an umbrella), brain notes, then the run ends.

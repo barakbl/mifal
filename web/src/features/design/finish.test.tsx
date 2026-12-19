@@ -16,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
-      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), finishDesign: vi.fn(), addSpecReview: vi.fn(),
+      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), getDesignSplit: vi.fn(), finishDesign: vi.fn(), addSpecReview: vi.fn(),
     },
   }
 })
@@ -78,6 +78,7 @@ beforeEach(() => {
   m.getFinishGate.mockResolvedValue(gate())
   m.getOptionsPlan.mockResolvedValue(plan('a'))
   m.proposeDesignSplit.mockResolvedValue(proposal())
+  m.getDesignSplit.mockRejectedValue(new Error('no saved split for this version'))
   m.finishDesign.mockResolvedValue(result())
 })
 
@@ -123,6 +124,29 @@ describe('the finish dialog', () => {
     expect(screen.getByTestId('finish-result')).toHaveTextContent('Ticket #32')
     await user.click(screen.getByTestId('finish-done'))
     expect(await screen.findByText('board')).toBeInTheDocument()
+  })
+
+  it('opens the saved proposal without running the agent, shows its warnings, and "Propose again" runs it (#1150)', async () => {
+    const user = userEvent.setup()
+    m.getDesignSplit.mockResolvedValue(proposal({ tickets: [draft('s1', { title: 'Saved ticket' })], warnings: ['3 joined states split'] }))
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('split-title-s1')).toHaveValue('Saved ticket')
+    expect(m.getDesignSplit).toHaveBeenCalledWith('test', 9, 'a')
+    expect(m.proposeDesignSplit).not.toHaveBeenCalled()
+    expect(screen.getByTestId('split-warnings')).toHaveTextContent('3 joined states split')
+    await user.click(screen.getByTestId('split-again'))
+    expect(await screen.findByTestId('split-title-t1')).toBeInTheDocument()
+    expect(m.proposeDesignSplit).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the agent when nothing is saved for this version (#1150)', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('split-title-t1')).toBeInTheDocument()
+    expect(m.proposeDesignSplit).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('split-warnings')).not.toBeInTheDocument()
   })
 
   it('says the dark screenshots are not in the docs PR when the design was too big (#1135)', async () => {

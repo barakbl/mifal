@@ -490,6 +490,9 @@ export const api = {
   /** the tickets mifal proposes from the brief and the demo (an agent job; a failed one is the one-ticket fallback) */
   proposeDesignSplit: (repo: string, n: number, option: string) =>
     req<SplitProposal>('POST', r(repo, `/issues/${n}/design/split/propose?option=${enc(option)}`)),
+  /** #1150: the proposal `propose` saved for this option (the latest version), without running the agent; 404 when there is none */
+  getDesignSplit: (repo: string, n: number, option: string) =>
+    req<SplitProposal>('GET', r(repo, `/issues/${n}/design/split?option=${enc(option)}`)),
   /** #940: add the Spec review step to a workflow as a new (active) version; `changed` is false when it is there */
   addSpecReview: (repo: string, workflow: string) =>
     req<{ version: number; changed: boolean }>('POST', r(repo, `/design/workflows/${enc(workflow)}/spec-review`)),

@@ -4,7 +4,7 @@
 // The two long waits (drafting ~25 s, creating ~40 s) show a spinner, what is happening, how long it usually takes and the
 // elapsed seconds, in a live region. While creating, the dialog can NOT be closed (Escape, outside click, the X and Cancel are
 // all off) and says why: closing mid-way could leave it half done. The server reports no steps yet; a step list is a follow-up.
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowDownIcon, ArrowUpIcon, CircleAlertIcon, ExternalLinkIcon, Loader2Icon, Trash2Icon } from 'lucide-react'
 import { useNow } from '@/lib/format-run'
 import { Button } from '@/components/ui/button'
@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import type { FinishRequest, FinishResult, Flow, Requirement, SplitDraft, SplitProposal } from '@/lib/api/types'
-import { useAddSpecReview, useFinishDesign, useProposeSplit } from './hooks'
+import { useAddSpecReview, useFinishDesign, useProposeSplit, useSavedSplit } from './hooks'
 
 /** the docs PR limit (`MAX_DOCS_BYTES` on the server) and a size in whole MB, rounded up */
 export const DOCS_LIMIT_MB = 25
@@ -418,6 +418,8 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   docsBytes?: number | null
 }) {
   const propose = useProposeSplit(number, option)
+  const savedSplit = useSavedSplit(number, option)
+  const [saved, setSaved] = useState<'idle' | 'loading' | 'done'>('idle')
   const finish = useFinishDesign(number)
   const [proposal, setProposal] = useState<SplitProposal | null>(null)
   const [tickets, setTickets] = useState<SplitDraft[]>([])
@@ -430,17 +432,29 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const draftSecs = useElapsed(open && !result && drafting)
   const finishSecs = useElapsed(finish.isPending)
 
+  const adopt = useCallback((p: SplitProposal) => {
+    setProposal(p)
+    setTickets(p.tickets)
+    setDocsPr(p.has_ui)
+    setUmbrella(p.umbrella_title)
+  }, [])
+  const askAgain = () => ask(undefined, { onSuccess: adopt })
+
+  // The saved proposal (the one the person saw) first; only "Propose again", or no saved one, runs the agent.
+  const { mutate: loadSaved } = savedSplit
   useEffect(() => {
-    if (!open || proposal || asking || askFailed) return
-    ask(undefined, {
-      onSuccess: (p) => {
-        setProposal(p)
-        setTickets(p.tickets)
-        setDocsPr(p.has_ui)
-        setUmbrella(p.umbrella_title)
-      },
+    if (!open || saved !== 'idle') return
+    setSaved('loading')
+    loadSaved(undefined, {
+      onSuccess: (p) => { if (p) adopt(p); setSaved('done') },
+      onError: () => setSaved('done'),
     })
-  }, [open, proposal, asking, askFailed, ask])
+  }, [open, saved, loadSaved, adopt])
+
+  useEffect(() => {
+    if (!open || saved !== 'done' || proposal || asking || askFailed) return
+    ask(undefined, { onSuccess: adopt })
+  }, [open, saved, proposal, asking, askFailed, ask, adopt])
 
   const flowList = proposal?.flows ?? []
   const noSpec = [...new Set(tickets.map((t) => t.workflow ?? proposal?.default_workflow ?? ''))]
@@ -508,6 +522,15 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
                 {proposal.paused ? 'The run budget is used up, so this is one ticket made from the brief. Edit it, or raise the budget and try again.' : 'The draft failed, so this is one ticket made from the brief. Edit it as you like.'}
               </p>
             )}
+            {(proposal.warnings ?? []).length > 0 && (
+              <div role="status" data-testid="split-warnings" className="rounded-lg bg-status-warn/10 p-2.5 text-sm text-status-warn-text">
+                <p className="font-medium">The split was repaired against the brief:</p>
+                <ul className="list-disc space-y-0.5 pl-5">{(proposal.warnings ?? []).map((w) => <li key={w}>{w}</li>)}</ul>
+              </div>
+            )}
+            <div className="flex justify-end">
+              <Button variant="outline" size="sm" className="max-md:h-11" data-testid="split-again" onClick={askAgain}>Propose again</Button>
+            </div>
             <SpecReviewNote workflows={noSpec} onAdded={(w) => setSpecAdded((a) => [...a, w])} />
             {tickets.map((t, i) => (
               <TicketCard
