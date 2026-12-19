@@ -1,0 +1,924 @@
+{
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Ideas page: empty (first idea)",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "empty (first idea)",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R2",
+      "text": "Ideas page: a few ideas",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "a few ideas",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R3",
+      "text": "Ideas page: 200 ideas",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "200 ideas",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R4",
+      "text": "Ideas page: filtered or grouped by maturity, status and tag",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "filtered or grouped by maturity, status and tag",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R5",
+      "text": "Ideas page: search results",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "search results",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R6",
+      "text": "Ideas page: no matches",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "no matches",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R7",
+      "text": "Ideas page: Ask answering",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "Ask answering",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R8",
+      "text": "Ideas page: Ask with links",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "Ask with links",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R9",
+      "text": "Ideas page: phone",
+      "kind": "state",
+      "screen": "Ideas page",
+      "state": "phone",
+      "source": "brief: Screens (Ideas page)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R10",
+      "text": "Quick capture: page box",
+      "kind": "state",
+      "screen": "Quick capture",
+      "state": "page box",
+      "source": "brief: Screens (Quick capture)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R11",
+      "text": "Quick capture: header quick add from another page",
+      "kind": "state",
+      "screen": "Quick capture",
+      "state": "header quick add from another page",
+      "source": "brief: Screens (Quick capture)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R12",
+      "text": "Quick capture: saved with suggested tags",
+      "kind": "state",
+      "screen": "Quick capture",
+      "state": "saved with suggested tags",
+      "source": "brief: Screens (Quick capture)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R13",
+      "text": "Quick capture: error",
+      "kind": "state",
+      "screen": "Quick capture",
+      "state": "error",
+      "source": "brief: Screens (Quick capture)",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R14",
+      "text": "Idea detail: Spark (one line)",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "Spark (one line)",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R15",
+      "text": "Idea detail: Shaping (notes, brief, files, sketch, links)",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "Shaping (notes, brief, files, sketch, links)",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R16",
+      "text": "Idea detail: Ready suggested",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "Ready suggested",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R17",
+      "text": "Idea detail: In work → #123",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "In work → #123",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R18",
+      "text": "Idea detail: split into several tickets",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "split into several tickets",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R19",
+      "text": "Idea detail: Closed",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "Closed",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R20",
+      "text": "Idea detail: deleted with undo",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "deleted with undo",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R21",
+      "text": "Idea detail: captured elsewhere (Telegram, a run, Claude or Surprise me) showing its source",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "captured elsewhere (Telegram, a run, Claude or Surprise me) showing its source",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R22",
+      "text": "Idea detail: phone",
+      "kind": "state",
+      "screen": "Idea detail",
+      "state": "phone",
+      "source": "brief: Screens (Idea detail)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R23",
+      "text": "The brief: first version",
+      "kind": "state",
+      "screen": "The brief",
+      "state": "first version",
+      "source": "brief: Screens (The brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R24",
+      "text": "The brief: updated after a grill",
+      "kind": "state",
+      "screen": "The brief",
+      "state": "updated after a grill",
+      "source": "brief: Screens (The brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R25",
+      "text": "The brief: version history and compare",
+      "kind": "state",
+      "screen": "The brief",
+      "state": "version history and compare",
+      "source": "brief: Screens (The brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R26",
+      "text": "The brief: edited by you",
+      "kind": "state",
+      "screen": "The brief",
+      "state": "edited by you",
+      "source": "brief: Screens (The brief)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R27",
+      "text": "Grill me: picking depth (quick, normal, deep)",
+      "kind": "state",
+      "screen": "Grill me",
+      "state": "picking depth (quick, normal, deep)",
+      "source": "brief: Screens (Grill me)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R28",
+      "text": "Grill me: a question",
+      "kind": "state",
+      "screen": "Grill me",
+      "state": "a question",
+      "source": "brief: Screens (Grill me)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R29",
+      "text": "Grill me: done, brief updated",
+      "kind": "state",
+      "screen": "Grill me",
+      "state": "done, brief updated",
+      "source": "brief: Screens (Grill me)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R30",
+      "text": "Grill me: failed",
+      "kind": "state",
+      "screen": "Grill me",
+      "state": "failed",
+      "source": "brief: Screens (Grill me)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R31",
+      "text": "Review: running",
+      "kind": "state",
+      "screen": "Review",
+      "state": "running",
+      "source": "brief: Screens (Review)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R32",
+      "text": "Review: findings (overlap with ticket #… or idea …)",
+      "kind": "state",
+      "screen": "Review",
+      "state": "findings (overlap with ticket #… or idea …)",
+      "source": "brief: Screens (Review)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R33",
+      "text": "Review: findings applied to the brief",
+      "kind": "state",
+      "screen": "Review",
+      "state": "findings applied to the brief",
+      "source": "brief: Screens (Review)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R34",
+      "text": "Review: failed",
+      "kind": "state",
+      "screen": "Review",
+      "state": "failed",
+      "source": "brief: Screens (Review)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R35",
+      "text": "Chat: empty with example prompts",
+      "kind": "state",
+      "screen": "Chat",
+      "state": "empty with example prompts",
+      "source": "brief: Screens (Chat)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R36",
+      "text": "Chat: answering",
+      "kind": "state",
+      "screen": "Chat",
+      "state": "answering",
+      "source": "brief: Screens (Chat)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R37",
+      "text": "Chat: proposed brief edit to accept or reject",
+      "kind": "state",
+      "screen": "Chat",
+      "state": "proposed brief edit to accept or reject",
+      "source": "brief: Screens (Chat)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R38",
+      "text": "Chat: failed",
+      "kind": "state",
+      "screen": "Chat",
+      "state": "failed",
+      "source": "brief: Screens (Chat)",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R39",
+      "text": "Files and sketch: upload",
+      "kind": "state",
+      "screen": "Files and sketch",
+      "state": "upload",
+      "source": "brief: Screens (Files and sketch)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R40",
+      "text": "Files and sketch: image preview",
+      "kind": "state",
+      "screen": "Files and sketch",
+      "state": "image preview",
+      "source": "brief: Screens (Files and sketch)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R41",
+      "text": "Files and sketch: whiteboard open",
+      "kind": "state",
+      "screen": "Files and sketch",
+      "state": "whiteboard open",
+      "source": "brief: Screens (Files and sketch)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R42",
+      "text": "Files and sketch: AI drawing on the whiteboard",
+      "kind": "state",
+      "screen": "Files and sketch",
+      "state": "AI drawing on the whiteboard",
+      "source": "brief: Screens (Files and sketch)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R43",
+      "text": "Files and sketch: upload too large",
+      "kind": "state",
+      "screen": "Files and sketch",
+      "state": "upload too large",
+      "source": "brief: Screens (Files and sketch)",
+      "ticket": "T2",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R44",
+      "text": "Surprise me: the button, with an optional focus box (\"something for onboarding\") and the expected cost",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "the button, with an optional focus box (\"something for onboarding\") and the expected cost",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R45",
+      "text": "Surprise me: thinking (proposing, then the critic)",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "thinking (proposing, then the critic)",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R46",
+      "text": "Surprise me: three cards: small, medium, bold",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "three cards: small, medium, bold",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R47",
+      "text": "Surprise me: a card's evidence opened (the notes, tickets, runs and files it rests on)",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "a card's evidence opened (the notes, tickets, runs and files it rests on)",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R48",
+      "text": "Surprise me: Idea: the card kept as a Spark idea",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "Idea: the card kept as a Spark idea",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R49",
+      "text": "Surprise me: Idea + run: the idea saved, its ticket on the suggested board and the run started (In work → #123, running)",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "Idea + run: the idea saved, its ticket on the suggested board and the run started (In work → #123, running)",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R50",
+      "text": "Surprise me: Idea + run queued (the board is at its run limit)",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "Idea + run queued (the board is at its run limit)",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R51",
+      "text": "Surprise me: Not this: the card saved as a Closed idea, with an optional reason",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "Not this: the card saved as a Closed idea, with an optional reason",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R52",
+      "text": "Surprise me: 3 more",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "3 more",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R53",
+      "text": "Surprise me: nothing new to suggest",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "nothing new to suggest",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R54",
+      "text": "Surprise me: failed",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "failed",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R55",
+      "text": "Surprise me: phone",
+      "kind": "state",
+      "screen": "Surprise me",
+      "state": "phone",
+      "source": "brief: Screens (Surprise me)",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R56",
+      "text": "Move to Triage: issue preview",
+      "kind": "state",
+      "screen": "Move to Triage",
+      "state": "issue preview",
+      "source": "brief: Screens (Move to Triage)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R57",
+      "text": "Move to Triage: open questions: Answer, Ask me when it runs, or Coder decides",
+      "kind": "state",
+      "screen": "Move to Triage",
+      "state": "open questions: Answer, Ask me when it runs, or Coder decides",
+      "source": "brief: Screens (Move to Triage)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R58",
+      "text": "Move to Triage: one ticket",
+      "kind": "state",
+      "screen": "Move to Triage",
+      "state": "one ticket",
+      "source": "brief: Screens (Move to Triage)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R59",
+      "text": "Move to Triage: several tickets",
+      "kind": "state",
+      "screen": "Move to Triage",
+      "state": "several tickets",
+      "source": "brief: Screens (Move to Triage)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R60",
+      "text": "Move to Triage: created",
+      "kind": "state",
+      "screen": "Move to Triage",
+      "state": "created",
+      "source": "brief: Screens (Move to Triage)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R61",
+      "text": "Move to Triage: GitHub failed",
+      "kind": "state",
+      "screen": "Move to Triage",
+      "state": "GitHub failed",
+      "source": "brief: Screens (Move to Triage)",
+      "ticket": "T4",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R62",
+      "text": "Idea title or first line, notes, brief and brief versions",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #1",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R63",
+      "text": "Maturity, status and tags",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #2",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R64",
+      "text": "Source of capture",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #3",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R65",
+      "text": "Files, images, sketch and links (URLs, tickets, brain notes, other ideas)",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #4",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R66",
+      "text": "Linked ticket number and state for In work ideas",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #5",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R67",
+      "text": "Cost per grill, review, chat answer and Ask, and a total per idea",
+      "kind": "data",
+      "screen": "Review",
+      "state": null,
+      "source": "brief: Data shown #6",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R68",
+      "text": "Review findings and overlaps",
+      "kind": "data",
+      "screen": "Review",
+      "state": null,
+      "source": "brief: Data shown #7",
+      "ticket": "T3",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R69",
+      "text": "Ask answers with links to ideas",
+      "kind": "data",
+      "screen": null,
+      "state": null,
+      "source": "brief: Data shown #8",
+      "ticket": "T1",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R70",
+      "text": "Surprise me cards: title, size (small, medium, bold), the problem and who has it, evidence links, the shape of a solution in 2 or 3 lines, risk (low, medium, high, the Planner's scale) with a reason, the good, the bad and the ugly (2 or 3 lines each), the board it would go to, and the cost of the round",
+      "kind": "data",
+      "screen": "Surprise me",
+      "state": null,
+      "source": "brief: Data shown #9",
+      "ticket": "T5",
+      "verify": "screenshot"
+    },
+    {
+      "id": "R71",
+      "text": "Storage is in mifal only: the per-repo database, and files in a folder on this machine. Nothing goes to GitHub until Move to Triage.",
+      "kind": "constraint",
+      "screen": "Move to Triage",
+      "state": null,
+      "source": "brief: Constraints #1",
+      "ticket": "T4",
+      "verify": "unit"
+    },
+    {
+      "id": "R72",
+      "text": "Ideas are per repo",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #2",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R73",
+      "text": "Notes are kept as written and the user can add more at any time",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #3",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R74",
+      "text": "The AI suggests Ready and the user confirms it",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #4",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R75",
+      "text": "Grill, Review, Chat and Ask are always started by the user. None runs on its own.",
+      "kind": "constraint",
+      "screen": "Review",
+      "state": null,
+      "source": "brief: Constraints #5",
+      "ticket": "T3",
+      "verify": "e2e"
+    },
+    {
+      "id": "R76",
+      "text": "Delete is permanent, with a short undo. Closed ideas are kept, searchable and can be reopened.",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #6",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R77",
+      "text": "Chat can only propose brief edits. The user accepts or rejects them.",
+      "kind": "constraint",
+      "screen": "Chat",
+      "state": null,
+      "source": "brief: Constraints #7",
+      "ticket": "T3",
+      "verify": "e2e"
+    },
+    {
+      "id": "R78",
+      "text": "The tag set is free text, with a starter set (ui, feature, architecture, app, infra, bug, research) and AI-suggested tags on save",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #8",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R79",
+      "text": "Search is instant free-text over notes, briefs and tags. Semantic search is not used.",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #9",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R80",
+      "text": "Capture channels: page box, header quick add, Telegram (text, voice, photo), Save as idea on a follow-up, reviewer finding or chat answer, and a Claude skill. The skill needs an API and the CLI `mifal idea add`.",
+      "kind": "constraint",
+      "screen": "Review",
+      "state": null,
+      "source": "brief: Constraints #10",
+      "ticket": "T3",
+      "verify": "unit"
+    },
+    {
+      "id": "R81",
+      "text": "Every AI action shows its cost. There is no cap.",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #11",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R82",
+      "text": "Surprise me runs only when the user clicks it. One call proposes the three features; a separate critic call writes each card's risk and the good, the bad and the ugly, so no card grades its own idea.",
+      "kind": "constraint",
+      "screen": "Surprise me",
+      "state": null,
+      "source": "brief: Constraints #12",
+      "ticket": "T5",
+      "verify": "e2e"
+    },
+    {
+      "id": "R83",
+      "text": "Surprise me grounds every card in the repo (code, docs, brain notes, open tickets, follow-ups, ideas, failed runs, recent merges) and shows that evidence on the card. It skips what is already open and what the user turned down before: Not this saves the card as a Closed idea with its reason, so it stays searchable and is not proposed again.",
+      "kind": "constraint",
+      "screen": "Surprise me",
+      "state": null,
+      "source": "brief: Constraints #13",
+      "ticket": "T5",
+      "verify": "e2e"
+    },
+    {
+      "id": "R84",
+      "text": "A Surprise me card the user keeps becomes an idea: the card is its first brief, and its source is Surprise me. **Idea** keeps it as a Spark. **Idea + run** saves it, makes its GitHub ticket (drafted from the card, with acceptance criteria a run can meet), puts the ticket on the card's board and starts the run at once: it skips Triage, because the card already names the board and rates the risk. The idea shows In work → #123.",
+      "kind": "constraint",
+      "screen": "Surprise me",
+      "state": null,
+      "source": "brief: Constraints #14",
+      "ticket": "T5",
+      "verify": "e2e"
+    },
+    {
+      "id": "R85",
+      "text": "The Idea + run button shows the board and its expected cost before the click (\"Idea + run · Development · ~$4\", the board's median run cost from its recent runs). The merge still follows the board's autonomy, so a PR the board holds for review still waits for the user. An idea that should become a ticket without running goes through its own Move to Triage.",
+      "kind": "constraint",
+      "screen": "Move to Triage",
+      "state": null,
+      "source": "brief: Constraints #15",
+      "ticket": "T4",
+      "verify": "e2e"
+    },
+    {
+      "id": "R86",
+      "text": "Move to Triage carries the idea's open questions into the issue. The dialog gives each one three choices: **Answer** (written under `## Answers`, and the Coder treats it as decided), **Ask me when it runs** (the default: it stays under `## Open questions`) or **Coder decides** (with an optional constraint, the Design Studio's wording). The issue's text never settles an open question: no acceptance criterion picks a side. The run asks the open ones whatever the board's autonomy, and saves how each was answered (#1128). Idea + run follows the same rule.",
+      "kind": "constraint",
+      "screen": "Move to Triage",
+      "state": null,
+      "source": "brief: Constraints #16",
+      "ticket": "T4",
+      "verify": "e2e"
+    },
+    {
+      "id": "R87",
+      "text": "Surprise me has a CLI for agents: `mifal idea suggest --json`, then `mifal idea take <card>` (Idea) or `mifal idea take <card> --run` (Idea + run).",
+      "kind": "constraint",
+      "screen": "Surprise me",
+      "state": null,
+      "source": "brief: Constraints #17",
+      "ticket": "T5",
+      "verify": "e2e"
+    },
+    {
+      "id": "R88",
+      "text": "Current mifal look. Capture and reading must work well on a phone. Refining is desktop-first.",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #18",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R89",
+      "text": "Reuse the feature grill, the Excalidraw whiteboard, Triage, the Follow-ups page patterns, brain search, the Telegram bot and the mifal-brain plugin",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #19",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R90",
+      "text": "Build ticket order at Finish: data model, API, CLI, page, capture and search; idea detail; Grill, Review and Chat; whiteboard; Move to Triage; Surprise me; Telegram and Save as idea; Claude skill",
+      "kind": "constraint",
+      "screen": "Move to Triage",
+      "state": null,
+      "source": "brief: Constraints #20",
+      "ticket": "T4",
+      "verify": "unit"
+    },
+    {
+      "id": "R91",
+      "text": "Nothing here is final design or final tech",
+      "kind": "constraint",
+      "screen": null,
+      "state": null,
+      "source": "brief: Constraints #21",
+      "ticket": "T1",
+      "verify": "e2e"
+    },
+    {
+      "id": "R92",
+      "text": "Any screen · m mifal → Ideas page",
+      "kind": "flow",
+      "screen": null,
+      "state": null,
+      "source": "flow f1",
+      "ticket": "T1",
+      "verify": "e2e"
+    }
+  ]
+}
