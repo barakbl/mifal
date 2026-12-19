@@ -125,6 +125,15 @@ describe('the finish dialog', () => {
     expect(await screen.findByText('board')).toBeInTheDocument()
   })
 
+  it('says the dark screenshots are not in the docs PR when the design was too big (#1135)', async () => {
+    const user = userEvent.setup()
+    const note = 'Dark screenshots are not in the PR: the design was too big (31 MB)'
+    m.getFinishGate.mockResolvedValue(gate({ docs_notice: note, dark_left_out: true, docs_bytes: 20 * 1024 * 1024 }))
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('docs-notice')).toHaveTextContent(note)
+  })
+
   it('warns when the chosen workflow has no Spec review and adds the step on a click (#940)', async () => {
     m.proposeDesignSplit.mockResolvedValue(proposal({ no_spec_review: ['default'] }))
     m.addSpecReview.mockResolvedValue({ version: 7, changed: true })

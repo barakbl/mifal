@@ -106,7 +106,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   ]
 
   if (stage === 'split') {
-    return <FinishDialog open={open} onOpenChange={onOpenChange} number={number} option={option} onDone={onDone} />
+    return <FinishDialog open={open} onOpenChange={onOpenChange} number={number} option={option} onDone={onDone} docsNotice={gate?.docs_notice} />
   }
   const approveAndFinish = async () => {
     if (!(await many.run(toApprove.map((c) => c.screen)))) return

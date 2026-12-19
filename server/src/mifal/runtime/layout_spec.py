@@ -43,11 +43,11 @@ def owned_screens(body: str | None, worktree: Path | None = None) -> list[dict[s
             if "-light/" not in path:
                 continue
             if worktree is not None:
-                # the body is editable by others: only a .png inside docs/design may reach the agents' briefs
+                # the body is editable by others: only a .png or .webp inside docs/design may reach the agents' briefs
                 if Path(path).is_absolute() or ".." in Path(path).parts:
                     continue
                 full = (worktree / path).resolve()
-                if not full.is_relative_to((worktree / "docs" / "design").resolve()) or full.suffix.lower() != ".png" or not full.is_file():
+                if not full.is_relative_to((worktree / "docs" / "design").resolve()) or full.suffix.lower() not in (".png", ".webp") or not full.is_file():
                     continue
                 path = str(full)
             shots[vp] = path

@@ -28,6 +28,7 @@ from typing import Any
 
 from . import design_approvals as da
 from . import design_changes as dc
+from . import design_docs as dd
 from .design_brief import CARRY_HEADING, clip, parse_brief_markdown, section_items, unanswered
 from .design_build import BriefNotApproved, DesignError, NotLatest
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
@@ -193,6 +194,14 @@ class _Ctx:
     req_owner: dict[str, str] = field(default_factory=dict)
     #: #612: `<viewport>-<theme>/<file>` → the approved shot file of an approved screen (the tickets show these)
     approved_shots: dict[str, Path] = field(default_factory=dict)
+    #: #1135: the dark screenshots are not in the docs PR (the design was too big), and how big it was (MB)
+    dark_left_out: bool = False
+    dark_mb: int = 0
+
+    @property
+    def docs_shots(self) -> list[dict[str, Any]]:
+        """`shots` as the docs PR names them: the files are WebP."""
+        return [{**s, "file": dd.webp_name(str(s.get("file", "")))} for s in self.shots]
 
 
 def decided_lines(brief_md: str) -> list[str]:
@@ -569,12 +578,7 @@ class DesignFinisher:
     def _use_approved_shots(self, c: _Ctx) -> None:
         """The tickets show each approved screen as it was approved (its approved version's shots), not as the latest
         version happens to look (#612)."""
-        for screen, entry in da.approved(c.design, c.option).items():
-            version = str(entry.get("version"))
-            base = ds.shots_dir(c.design, c.option, version)
-            mine = [s for s in read_index(c.design, c.option, version).get("shots", []) if isinstance(s, dict) and s.get("screen") == screen and s.get("reached", True)]
-            if base is None or not mine:
-                continue
+        for screen, base, mine in dd.approved_parts(c.design, c.option):
             c.shots = [s for s in c.shots if s.get("screen") != screen] + mine
             for s in mine:
                 key = ds.shot_key(str(s["viewport"]), str(s["theme"]), str(s["file"]))
@@ -608,7 +612,9 @@ class DesignFinisher:
             done = [r for r in reviews if r.get("status") == "done"]
             for who, text in (done[-1].get("summaries", {}) if done else {}).items():
                 out.append(f"- {who.upper()} review: {_one_line(str(text), 400)}")
-            out += ["- Screenshots: `screenshots/` (`index.json` lists them)."]
+            out += ["- Screenshots: `screenshots/` (WebP; `index.json` lists them)."]
+            if c.dark_left_out:
+                out += [f"- Dark screenshots are not in the PR: the design was too big ({c.dark_mb} MB)."]
             if c.flows:
                 out += [f"- Flow map: `flows.json` ({len(c.flows)} transitions between the screens, each wired by one ticket)."]
         if c.requirements:
@@ -621,41 +627,61 @@ class DesignFinisher:
         ]
         return "\n".join(out)
 
-    def collect(self, c: _Ctx) -> list[tuple[str, Path | bytes]]:
+    def collect(self, c: _Ctx, encode: bool = True) -> list[tuple[str, Path | bytes]]:
         """(path relative to the design folder, source) of everything the docs PR adds. Only plain files inside the
-        version folders: symlinks and anything outside are left out."""
-        files: list[tuple[str, Path | bytes]] = [
-            ("README.md", self._readme(c).encode()), ("brief.md", c.brief_md.encode()),
-        ]
+        version folders: symlinks and anything outside are left out. The screenshots are WebP (#1135); when the PR is
+        over the limit the dark ones are left out. `encode=False` returns the names with empty bytes (no encoding)."""
+        limit = MAX_DOCS_BYTES
+        files: list[tuple[str, Path | bytes]] = [("brief.md", c.brief_md.encode())]
+        shots: dict[str, Path] = {}
         if c.has_ui and c.version:
             vdir = self.b._version_dir(c.design, c.option, c.version)
-            sdir = ds.shots_dir(c.design, c.option, c.version)
-            for root, prefix in ((vdir, "demo"), (sdir, "screenshots")):
-                if root is None or not root.is_dir():
-                    continue
-                base = root.resolve()
-                for p in sorted(root.rglob("*")):
-                    if p.is_symlink() or not p.is_file() or any(part.startswith(".") for part in p.relative_to(root).parts):
-                        continue
-                    if prefix == "screenshots" and c.approved_shots and (
-                        p.relative_to(root).as_posix() in c.approved_shots or p.name == "index.json"
-                    ):
-                        continue  # an approved screen's files come from its approved version (below)
-                    try:
-                        p.resolve().relative_to(base)
-                    except (ValueError, OSError):
-                        continue
-                    files.append((f"{prefix}/{p.relative_to(root).as_posix()}", p))
-            if c.approved_shots:
-                files += [(f"screenshots/{key}", path) for key, path in sorted(c.approved_shots.items())]
-                files.append(("screenshots/index.json", json.dumps({"status": "ok", "shots": c.shots}, indent=1).encode()))
+            files += [(f"demo/{rel}", p) for rel, p in dd._plain_files(vdir).items()]
+            shots = dd.shot_sources(c.design, c.option, c.version)
+            index = read_index(c.design, c.option, c.version)
+            if index.get("status") != "ok":  # nothing known about the shots: the version's own index.json goes as it is
+                sdir = ds.shots_dir(c.design, c.option, c.version)
+                raw = None if sdir is None else dd._plain_files(sdir).get("index.json")
+                if raw is not None:
+                    files.append(("screenshots/index.json", raw))
             if c.flows:
                 files.append((FLOWS_JSON, dump_flows(c.flows)))
         if c.requirements:
             files.append((SPEC_JSON, dump_spec(c.requirements, c.req_owner)))
+        c.dark_left_out = False
+        other = sum(len(s) if isinstance(s, bytes) else s.stat().st_size for _, s in files)
+        if shots and encode:
+            plan = dd.docs_plan(shots, other + dd.OTHER_ALLOWANCE, limit)
+            if plan.dark_dropped:
+                if not plan.fits:
+                    raise TooLarge(
+                        f"the design files are {dd.mb(plan.light_total)} MB: over the {limit // (1024 * 1024)} MB limit "
+                        "even without the dark screenshots: split the design"
+                    )
+                c.dark_left_out, c.dark_mb = True, dd.mb(plan.total)
+        if shots:
+            kept = {k: p for k, p in shots.items() if not (c.dark_left_out and dd.is_dark(k))}
+            for key, path in sorted(kept.items()):
+                name = f"screenshots/{dd.webp_name(key)}"
+                if not encode:
+                    files.append((name, b""))
+                elif path.suffix.lower() in dd.IMAGE_SUFFIXES:
+                    try:
+                        files.append((name, dd.encode_webp(path)))
+                    except (OSError, ValueError) as exc:
+                        raise DesignError(f"could not convert the screenshot {key} to WebP: {exc}") from exc
+                else:
+                    files.append((f"screenshots/{key}", path))
+            if read_index(c.design, c.option, c.version).get("status") == "ok":
+                idx = {k: v for k, v in read_index(c.design, c.option, c.version).items() if k != "shots"}
+                listed = [
+                    s for s in c.docs_shots if not (c.dark_left_out and s.get("theme") == "dark")
+                ]
+                files.append(("screenshots/index.json", json.dumps({**idx, "status": "ok", "shots": listed}, indent=1).encode()))
+        files.insert(0, ("README.md", self._readme(c).encode()))
         total = sum(len(s) if isinstance(s, bytes) else s.stat().st_size for _, s in files)
-        if total > MAX_DOCS_BYTES:
-            raise TooLarge(f"the design files are {total // (1024 * 1024)} MB: over the {MAX_DOCS_BYTES // (1024 * 1024)} MB limit")
+        if encode and total > limit:
+            raise TooLarge(f"the design files are {total // (1024 * 1024)} MB: over the {limit // (1024 * 1024)} MB limit")
         return files
 
     def _docs_blocking(self, c: _Ctx, files: list[tuple[str, Path | bytes]], base: str, branch: str) -> None:
@@ -690,7 +716,7 @@ class DesignFinisher:
         gh = self.studio.github
         if gh is None:
             raise GithubFailed("GitHub is not configured for this repo")
-        files = self.collect(c)
+        files = await asyncio.to_thread(self.collect, c)
         branch = c.record.branch or issue_branch(c.number)
         try:
             base = gh.repo().default_branch
@@ -717,7 +743,7 @@ class DesignFinisher:
         body = ticket_body(
             goal="; ".join(c.brief.goals) or c.brief.title, acceptance=[*c.brief.goals, *c.brief.constraints],
             screens=screens, out_of_scope=c.brief.out_of_scope, decided=decided_lines(c.brief_md),
-            design_path=c.path, shots=c.shots, has_ui=c.has_ui, carry=c.carry,
+            design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui, carry=c.carry,
             overrides=c.overrides,
         )
         return [SplitDraft(
@@ -728,7 +754,7 @@ class DesignFinisher:
     def _shot_lines(self, c: _Ctx) -> list[str]:
         """One desktop and one 360 shot (light) per screen: the files the split job can open."""
         by: dict[str, dict[str, str]] = {}
-        for sh in c.shots:
+        for sh in c.docs_shots:
             if sh.get("theme") == "light":
                 by.setdefault(str(sh.get("screen", "")), {}).setdefault(
                     str(sh.get("viewport")), f"screenshots/{sh.get('viewport')}-light/{sh.get('file')}"
@@ -786,7 +812,7 @@ class DesignFinisher:
                 key=key, title=" ".join(str(raw["title"]).split())[:200], screens=screens,
                 body=ticket_body(
                     goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
-                    out_of_scope=strs("out_of_scope"), decided=decided, design_path=c.path, shots=c.shots, has_ui=c.has_ui,
+                    out_of_scope=strs("out_of_scope"), decided=decided, design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui,
                     carry=c.carry, overrides=c.overrides, layout=layout,
                 ),
                 blocked_by=strs("blocked_by"), workflow=self.default_workflow,
@@ -812,7 +838,7 @@ class DesignFinisher:
             requirements=c.requirements,
         )
         self._own(c, proposal.tickets)
-        proposal.files = [rel for rel, _ in self.collect(c)] if c.has_ui else ["README.md", "brief.md", *([SPEC_JSON] if c.requirements else [])]
+        proposal.files = [rel for rel, _ in await asyncio.to_thread(self.collect, c, False)] if c.has_ui else ["README.md", "brief.md", *([SPEC_JSON] if c.requirements else [])]
         turns, timeout, cap = SPLIT_LIMITS
         prompt = self._split_prompt(c)
         try:
@@ -900,7 +926,7 @@ class DesignFinisher:
         self, number: int, req: FinishRequest, *, create_tickets: CreateTickets, end_run: EndRun,
         write_notes: WriteNotes | None = None, relink: LinkBlockers | None = None,
     ) -> FinishResult:
-        c = self._ctx(number, req.option, req.version, gate=True)  # the gate is re-checked on the server
+        c = await asyncio.to_thread(self._ctx, number, req.option, req.version, gate=True)  # the gate is re-checked on the server
         check_split(req.tickets)
         await self._load_flows(c)
         check_assignment(c.flows, req.tickets)  # before anything is created

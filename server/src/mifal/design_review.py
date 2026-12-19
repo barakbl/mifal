@@ -22,6 +22,7 @@ import asyncio
 import difflib
 import logging
 import re
+import threading
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from typing import Any
 from . import design_approvals as da
 from . import design_auto_review as aur
 from . import design_changes as dc
+from . import design_docs as dd
 from . import design_selfcheck as sc
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from .design_brief import CARRY_HEADING, DECIDED_HEADING, clip, coder_decides_surface, parse_brief_markdown, unanswered
@@ -266,6 +268,12 @@ def _state_name(screen: str, state: str) -> str:
     return screen + (f" · {state}" if state else "")
 
 
+def _df_limit() -> int:
+    from . import design_finish as df  # a lazy import: design_finish imports this module
+
+    return df.MAX_DOCS_BYTES
+
+
 def _override_key(screen: str, state: str) -> str:
     return f"{screen}::{state}"
 
@@ -294,6 +302,9 @@ class DesignReview:
         self.b = builder
         self.studio = builder.studio
         self.project = builder.project
+        #: #1135: (ticket, seq, option, version) → (fingerprint of the shots, the docs PR's size plan)
+        self._docs_cache: dict[tuple[Any, ...], tuple[tuple[Any, ...], dd.DocsPlan]] = {}
+        self._docs_lock = threading.Lock()
 
     # -- context ---------------------------------------------------------------------------------
 
@@ -465,7 +476,7 @@ class DesignReview:
         ]
         return ReviewState(
             review=ReviewInfo(**latest) if latest is not None else None, findings=findings,
-            gate=self._gate(record, design, option), shots=self._shots_of(record, design, option, version),
+            gate=self._gate(record, design, option, cached_only=True), shots=self._shots_of(record, design, option, version),
             auto=aur.read_settings(design).auto_review,
         )
 
@@ -477,7 +488,36 @@ class DesignReview:
         self.b._check_option(option)
         return self._gate(record, design, option)
 
-    def _gate(self, record: RunRecord, design: Path, option: str) -> FinishGate:
+    def _docs_plan(self, record: RunRecord, design: Path, option: str, version: str, cached_only: bool) -> dd.DocsPlan | None:
+        """The docs PR's size as it would be written (WebP), cached per version (#1135). The encoding is slow: callers on
+        the event loop pass `cached_only` and get None on a miss (the Finish gate request, in a thread, fills the cache).
+        None too when the size cannot be worked out: `collect` stays the hard stop."""
+        try:
+            sources = dd.shot_sources(design, option, version)
+            if not sources:
+                return None
+            stats = tuple(sorted((k, p.stat().st_mtime_ns, p.stat().st_size) for k, p in sources.items()))
+            other = dd.demo_bytes(design, option, version) + len(self.b._brief_text(design).encode()) + dd.OTHER_ALLOWANCE
+            from . import design_finish as df  # MAX_DOCS_BYTES lives there (a lazy import: no cycle)
+
+            limit = df.MAX_DOCS_BYTES
+            key = (record.ticket, record.seq, option, version)
+            fp = (stats, other, limit)
+            with self._docs_lock:
+                hit = self._docs_cache.get(key)
+            if hit is not None and hit[0] == fp:
+                return hit[1]
+            if cached_only:
+                return None
+            plan = dd.docs_plan(sources, other, limit)
+            with self._docs_lock:
+                self._docs_cache[key] = (fp, plan)
+            return plan
+        except OSError as exc:
+            log.warning("design gate: could not work out the docs size: %s", exc)
+            return None
+
+    def _gate(self, record: RunRecord, design: Path, option: str, cached_only: bool = False) -> FinishGate:
         """True when every screen is approved (or not needed), no approved change waits to be applied, no job or screenshots
         run, the open questions are answered and every approved shot is still on disk. A fresh review of the latest version
         is not required: the approvals and the screenshot diff cover later versions (#612). Findings nobody decided are
@@ -516,6 +556,15 @@ class DesignReview:
                 + ", ".join(_state_name(m.screen, m.state) for m in missing)
                 + ". Retake the screenshots, rebuild the links, or override each with a reason."
             )
+        plan = self._docs_plan(record, design, option, latest, cached_only)
+        docs_notice = ""
+        if plan is not None and not plan.fits:
+            blockers.append(
+                f"The docs PR would be {dd.mb(plan.light_total)} MB: over the {_df_limit() // (1024 * 1024)} MB limit even "
+                "without the dark screenshots. Split the design."
+            )
+        elif plan is not None and plan.dark_dropped:
+            docs_notice = f"Dark screenshots are not in the PR: the design was too big ({dd.mb(plan.total)} MB)"
         index = read_index(design, option, latest)
         brief = self._brief_for(design, option, latest)
         every = all_shot_items(brief) if brief.screens else []
@@ -564,6 +613,8 @@ class DesignReview:
             can_finish=not blockers, open_questions=open_questions, review_version=latest if done else None,
             blockers=blockers, carried=carried, missing_shots=missing, unapproved=unapproved,
             overrides={_state_name(*k.split("::", 1)): v for k, v in overrides.items() if "::" in k},
+            docs_bytes=None if plan is None else (plan.light_total if plan.dark_dropped else plan.total),
+            dark_left_out=bool(docs_notice), docs_notice=docs_notice,
         )
 
     # -- approving a screen (#612) -------------------------------------------------------------------

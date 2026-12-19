@@ -585,3 +585,19 @@ def test_the_walk_runs_in_a_worktree_at_origin_main_that_is_removed_afterwards(t
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_an_app_shot_pairs_with_a_design_shot_in_either_format(tmp_path):
+    from mifal import design_acceptance as acc
+
+    design, out = tmp_path / "design", tmp_path / "out"
+    (design / "screenshots").mkdir(parents=True)
+    out.mkdir()
+    for name in ("a.png", "b.png"):
+        (out / name).write_bytes(b"x")
+    (design / "screenshots" / "a.webp").write_bytes(b"x")
+    (design / "screenshots" / "b.png").write_bytes(b"x")
+    walk = type("W", (), {"shots": [{"file": "a.png", "reached": True}, {"file": "b.png", "reached": True}]})()
+    pairs = acc._pairs(walk, design, out)
+    assert [(s["file"], d.name) for s, _a, d in pairs] == [("a.png", "a.webp"), ("b.png", "b.png")]
+    assert acc.design_shot(design, "zzz.png") is None

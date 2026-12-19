@@ -407,8 +407,10 @@ function Result({ result }: { result: FinishResult }) {
   )
 }
 
-export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
+export function FinishDialog({ open, onOpenChange, number, option, onDone, docsNotice }: {
   open: boolean; onOpenChange: (o: boolean) => void; number: number; option: string; onDone: () => void
+  /** #1135: set when the docs PR leaves the dark screenshots out because the design is too big */
+  docsNotice?: string
 }) {
   const propose = useProposeSplit(number, option)
   const finish = useFinishDesign(number)
@@ -528,6 +530,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
                   </span>
                 </span>
               </label>
+              {docsPr && docsNotice && <p data-testid="docs-notice" className="mt-2 text-xs text-status-warn-text">{docsNotice}</p>}
               {docsPr && proposal.files.length > 0 && (
                 <details className="mt-2 text-xs text-muted-foreground">
                   <summary className="cursor-pointer">{proposal.files.length} files</summary>
