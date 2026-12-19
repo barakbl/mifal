@@ -30,6 +30,7 @@ commands:
   issue close          Close the review a run waits at ("nothing to do") and the issue.
   issue cancel         Cancel the issue's active run.
   issue retry          Retry the issue's last run.
+  issue send-back      Send the issue back to the Coder for one more round: a new run on the same branch and PR, with a full retry budget.
   issue accept-design  Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason.
   report time          Where the time goes: per merged ticket, the time in each phase, with totals, medians and throughput.
   board list           List the workflows of the repo, each with its active version and card counts.
@@ -510,6 +511,29 @@ exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5
 changes: the running server: starts a new run of the issue
 needs: mifal serve running; a person (refused inside a mifal agent)
 example: mifal issue retry 42 --mode scratch
+```
+
+## mifal issue send-back
+
+```text
+mifal issue send-back N --note NOTE [--model MODEL] [--effort EFFORT] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Send the issue back to the Coder for one more round: a new run on the same branch and PR, with a full retry budget.
+args:
+  N  int, required  Issue number.
+options:
+  --note      str, required  What the Coder should change (required). After a run that used up its review rounds the findings left come first.
+  --model     str            The Coder's model for this round: sonnet or opus.
+  --effort    str            The Coder's effort for this round: low, medium, high, xhigh or max.
+  --dry-run                  Print what it would do and change nothing.
+  -r, --repo  str            Repo id (default: the registered repo containing the current directory).
+  --url       str            Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path           mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                     Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket, seq, status}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409: a run is in progress, the PR is merged or closed, or no run has a PR)
+changes: the running server and GitHub: starts a feedback run on the same branch and PR, and comments the note on the PR
+needs: mifal serve running; the latest run succeeded, failed or was cancelled, and the issue has an open PR; a person (refused inside a mifal agent)
+example: mifal issue send-back 42 --note "fix the join: it drops the last verdict"
 ```
 
 ## mifal issue accept-design

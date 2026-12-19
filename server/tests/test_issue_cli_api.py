@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 import threading
 import time
@@ -19,7 +20,7 @@ from mifal.cli import app
 from mifal.config import load_project
 from mifal.db import make_engine
 from mifal.home import dispose_home_engines
-from mifal.runtime.engine import NotWaiting
+from mifal.runtime.engine import MoveRefused, NotWaiting
 from mifal.schemas import StepReview
 
 
@@ -88,6 +89,22 @@ def test_status_answer_and_not_waiting_against_real_app(served):
     assert res.exit_code == 0 and ("cancel", 12) in rt.calls
     res = runner.invoke(app, ["issue", "retry", "12", "--mode", "scratch", "--url", url])
     assert res.exit_code == 0 and ("retry", (12, "scratch")) in rt.calls
+
+    refusal = "error: resuming replays the used-up review rounds and fails the same way. next: send it back for one more round (mifal issue send-back 12), or retry from scratch"
+    rt.errors["retry"] = MoveRefused("retries_exhausted", refusal)
+    res = runner.invoke(app, ["issue", "retry", "12", "--url", url])
+    assert res.exit_code == 5 and res.output.strip() == refusal, res.output
+    del rt.errors["retry"]
+
+    res = runner.invoke(app, ["issue", "send-back", "12", "--note", "fix the join", "--dry-run", "--url", url])
+    assert res.exit_code == 0 and "send-back" in res.output and not any(c[0] == "send_back" for c in rt.calls)
+    res = runner.invoke(app, ["issue", "send-back", "12", "--note", "  ", "--url", url])
+    assert res.exit_code == 2 and "next:" in res.output
+    res = runner.invoke(app, ["issue", "send-back", "12", "--note", "fix the join", "--model", "opus", "--url", url])
+    assert res.exit_code == 0 and "Sent back." in res.output
+    assert ("send_back", (12, "fix the join", "opus", None)) in rt.calls
+    res = runner.invoke(app, ["issue", "send-back", "12", "--note", "x", "--json", "--url", url])
+    assert res.exit_code == 0 and json.loads(res.output)["ok"] is True
 
 
 def test_watch_ends_on_final_run_against_real_app(served):

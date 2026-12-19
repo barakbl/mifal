@@ -49,6 +49,7 @@ from ..schemas import (
     CloseReviewRequest,
     FinishDesignRequest,
     FeedbackRef,
+    FindingsCheckReport,
     IssueRef,
     MoveIssueRequest,
     PlannerOutput,
@@ -113,7 +114,7 @@ from .labels import (
 )
 from .nodes import claim_issue as claim_node_issue
 from .nodes import release_issue
-from .paths import EXPLORE_TICKET, REVIEW_JSON, RuntimePaths, issue_branch
+from .paths import EXPLORE_TICKET, FINDINGS_CHECK_JSON, REVIEW_JSON, RuntimePaths, issue_branch
 from .ports import GhIssueDetail, GitHubRateLimited, Ports
 from .umbrella_run import UmbrellaExecutor
 from .verify import VerifyExecutor
@@ -2287,6 +2288,12 @@ class Runtime:
                 raise LookupError(f"Issue #{number} has no run {from_seq}") from exc
             if not is_failed_or_cancelled(source.status):
                 raise ValueError(f"Run {from_seq} of #{number} is {source.status}; only failed or cancelled runs can be resumed")
+        if mode == "resume" and source.error is not None and source.error.reason == "retries_exhausted":
+            raise MoveRefused(
+                "retries_exhausted",
+                "error: resuming replays the used-up review rounds and fails the same way. "
+                f"next: send it back for one more round (mifal issue send-back {number}), or retry from scratch",
+            )
         if mode == "scratch" and ask_replace:  # (False: an automatic caller; the run start then keeps an open PR's branch)
             await self._replace_guard(number, confirm_replace)
         if self._external is not None:
@@ -2428,6 +2435,75 @@ class Runtime:
             self.bus.run(latest.ticket, latest.seq)
         self.bus.board()
 
+    def _run_with_pr(self, number: int) -> RunRecord | None:
+        """The issue's newest run that holds a pull request (a failed run after it has none of its own)."""
+        for summary in sorted(self.index.list(str(number)), key=lambda r: r.seq, reverse=True):
+            if summary.pr is None or summary.kind in ("explore", "verify"):
+                continue
+            try:
+                return self.index.load(str(number), summary.seq)
+            except (OSError, ValueError):
+                continue
+        return None
+
+    def _remaining_findings(self, run: RunRecord) -> str | None:
+        """The confirmed and unclear findings of the run's last Check findings step (a resumed run that has none
+        of its own: the run it resumed), as text for the Coder; None when there are none."""
+        current: RunRecord | None = run
+        for _ in range(4):
+            if current is None:
+                return None
+            steps = [s for s in current.steps if s.node_type == "findings_check" and s.error is None]
+            if steps:
+                step = max(steps, key=lambda s: s.index)
+                path = self.paths.step_dir(current.ticket, current.seq, step.id) / FINDINGS_CHECK_JSON
+                try:
+                    report = FindingsCheckReport.model_validate_json(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    return None
+                lines = []
+                for g in report.findings:
+                    if g.check.status not in ("confirmed", "unclear"):
+                        continue
+                    where = f" ({g.file}:{g.line})" if g.file and g.line else f" ({g.file})" if g.file else ""
+                    line = f"- [{g.severity}] {g.summary}{where}"
+                    if g.reviewers:
+                        line += f" - reviewers: {', '.join(g.reviewers)}"
+                    if g.check.reason:
+                        line += f"; checker ({g.check.status}): {g.check.reason}"
+                    lines.append(line)
+                return "\n".join(lines) or None
+            ref = current.resume_of
+            if ref is None:
+                return None
+            try:
+                current = self.index.load(ref.ticket, ref.seq)
+            except (OSError, ValueError):
+                return None
+        return None
+
+    async def one_more_round(self, number: int) -> dict[str, Any]:
+        """Whether a failed `retries_exhausted` run can go one more round (an open PR), and the findings left."""
+        latest = self.index.latest_for_issue(number)
+        if latest is None:
+            raise LookupError(f"Issue #{number} has no runs")
+        none: dict[str, Any] = {"available": False, "pr": None, "note": ""}
+        if latest.status != "failed" or latest.error is None or latest.error.reason != "retries_exhausted":
+            return none
+        pr_run = latest if latest.pr is not None else self._run_with_pr(number)
+        hub = self.ports.github
+        if pr_run is None or hub is None or self.index.active_review(number) is not None:
+            return none
+        branch = pr_run.branch or latest.branch or issue_branch(number)
+        try:
+            pr = await asyncio.to_thread(hub.find_pr, branch)
+        except Exception as exc:  # noqa: BLE001
+            log.info("one more round for #%s: could not check the pull request: %s", number, exc)
+            return none
+        if pr is None or pr.state != "open":
+            return none
+        return {"available": True, "pr": pr.number, "note": self._remaining_findings(latest) or ""}
+
     async def send_back(
         self, number: int, note: str, model: str | None = None, effort: str | None = None,
     ) -> RunSummary:
@@ -2441,21 +2517,26 @@ class Runtime:
             raise MoveRefused("run_active", f"#{number} has a run in progress; wait for it to finish")
         if self.merge_stage_active(number):
             raise MoveRefused("merge_running", f"The merge stage of #{number} is running; wait for it to finish")
-        if latest.status != "succeeded" or latest.kind in ("explore", "verify") or latest.pr is None:
+        if latest.kind in ("explore", "verify") or not (latest.status == "succeeded" or is_failed_or_cancelled(latest.status)):
+            raise MoveRefused(
+                "no_finished_run", f"#{number} has no finished run with a pull request to send back",
+            )
+        pr_run = latest if latest.pr is not None else self._run_with_pr(number)
+        if pr_run is None:
             raise MoveRefused(
                 "no_finished_run", f"#{number} has no finished run with a pull request to send back",
             )
         hub = self.ports.github
         if hub is None:
             raise MoveRefused("no_finished_run", "There is no GitHub repo to send the pull request back on")
-        branch = latest.branch or integration.final_branch(self.engine, number) or issue_branch(number)
+        branch = pr_run.branch or latest.branch or integration.final_branch(self.engine, number) or issue_branch(number)
         try:
             pr = await asyncio.to_thread(hub.find_pr, branch)
         except Exception as exc:  # noqa: BLE001
             raise MoveRefused("pr_not_open", f"Could not check the pull request of #{number}: {exc}") from exc
         if pr is None or pr.state != "open":
             raise MoveRefused("pr_not_open", f"The pull request of #{number} is not open (merged or closed)")
-        workflow_id = latest.workflow_id
+        workflow_id = latest.workflow_id or pr_run.workflow_id
         if not workflow_id:
             raise MoveRefused("no_finished_run", f"The latest run of #{number} has no workflow")
         self.load_active(workflow_id)  # WorkflowNotFound / WorkflowInactive
@@ -2468,10 +2549,12 @@ class Runtime:
             })
             return summarize(queued)
         failure_text = self._merge_failure_text(number)
+        left = self._remaining_findings(latest) if latest.error and latest.error.reason == "retries_exhausted" else None
         viewer = await asyncio.to_thread(hub.repo)
         feedback = FeedbackRef(
             kind="sendback", pr_number=pr.number, review_id=0, reviewer=viewer.viewer_login or "owner",
             submitted_at=now_iso(), note=note, failure_text=failure_text,
+            findings_text=left if left and left not in note else None,
         )
         async with self.issue_guard(number):
             issue = await self._fresh_issue(number)

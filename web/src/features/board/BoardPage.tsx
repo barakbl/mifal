@@ -17,7 +17,7 @@ import { useWorkflowActivation } from '@/features/workflows/activation'
 import { isActive, useTypeMap, useWorkflows } from '@/features/workflows/hooks'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { HttpError } from '@/lib/api/client'
+import { HttpError, api } from '@/lib/api/client'
 import type { BoardCard, WorkflowSummary } from '@/lib/api/types'
 import { repoPath, setLastWorkflow, useRepoId, workflowEditorPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -219,6 +219,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
   const [holdAsk, setHoldAsk] = useState<{ number: number; open: number } | null>(null)
   const [closing, setClosing] = useState<number | null>(null)
   const [sendingBack, setSendingBack] = useState<number | null>(null)
+  const [sendNote, setSendNote] = useState<string | null>(null) // One more round: the findings left, as the note to start with
   const [modelFor, setModelFor] = useState<number | null>(null)
   const [reviewNumber, setReviewNumber] = useState<number | null>(null)
   const [activeNumber, setActiveNumber] = useState<number | null>(null)
@@ -284,7 +285,12 @@ function BoardScreen({ workflow }: { workflow: string }) {
           else if ('refusal' in move) toast.info(`#${n} can’t go there`, { description: move.refusal })
           break
         }
-        case 'send_back': if (!sendBackBlock(card)) setSendingBack(n); break
+        case 'send_back': if (!sendBackBlock(card)) { setSendNote(null); setSendingBack(n) } break
+        case 'one_more_round':
+          void api.oneMoreRound(repo, n)
+            .then((info) => { if (info.available) { setSendNote(info.note); setSendingBack(n) } else toast.error('There is no open PR to send this back on') })
+            .catch((e) => toast.error(e instanceof Error ? e.message : 'Could not start one more round'))
+          break
         case 'mark_ready': void actions.markReady(n); break
         case 'mark_reviewed': void actions.setReviewed(n, true); break
         case 'unmark_reviewed': void actions.setReviewed(n, false); break
@@ -298,7 +304,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
         case 'open_github': window.open(card.url, '_blank', 'noopener,noreferrer'); break
       }
     },
-    [actions, openRun, retryMerge],
+    [actions, openRun, retryMerge, repo],
   )
 
   const { data: nets } = useNets()
@@ -583,7 +589,8 @@ function BoardScreen({ workflow }: { workflow: string }) {
               number={sendingBack}
               pr={sendingBack != null ? (cardsByNumber.get(sendingBack)?.run?.pr?.number ?? null) : null}
               failure={sendingBack != null && canRetryMerge(cardsByNumber.get(sendingBack) ?? {}) ? cardsByNumber.get(sendingBack)?.merge_detail : null}
-              onClose={() => setSendingBack(null)}
+              initialNote={sendNote}
+              onClose={() => { setSendingBack(null); setSendNote(null) }}
               onOpenRun={(run) => navigate(repoPath(repo, `/runs/${sendingBack ?? ''}/${run.seq}`))}
             />
 

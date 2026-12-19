@@ -3,7 +3,7 @@ import type {
   DesignAcceptance,
   AddRepoRequest, AddRepoResult, InspectorView, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerEventFilter, ManagerProblem, ManagerStatus, AgentDetail, AttentionList, AgentSummary, Board, CheckDetail, CheckSummary,
   ChatStatus, DeployAgentResult, DeployAgentTask, DeployChatMessage, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DoctorReport, GlobalSettings, ProdActionResult, ProdSetupApplyRequest, ProdSetupApplyResult, ProdSetupChatRequest, ProdSetupChatResponse, ProdStatus, SandboxApplyResult, SandboxDraft, SandboxProofJob, SandboxSetupChatRequest, SandboxSetupChatResponse, SandboxTestResult, SshAccessResult, SshConfigBlock, SshPrereqResult, SshSpec, SandboxView, SmokeCardView, SmokeRunView, TogglesSetupReveal, TogglesSetupView, UpdateState, IssueDetail, MoveIssueRequest, PathCompletion, FolderListing, FolderVerdict, MkdirResult, AddJob, AddJobList, AddJobRequest, AddOptions, GitHubOwners, GitHubRepoList, IgnoreResult, NameFree, ReviewResult, RepoVisibility,
-  PathInspection, PhoneShots, RepoList, PublishCreated, PublishSettingsView, ShotsInfo, RepoSettings, RepoSettingsView, RepoSummary, RetryRequest, RunDetail, RunEvent, RunSummary,
+  PathInspection, PhoneShots, RepoList, PublishCreated, PublishSettingsView, ShotsInfo, RepoSettings, RepoSettingsView, RepoSummary, OneMoreRound, RetryRequest, RunDetail, RunEvent, RunSummary,
   MergeRules, MergeRunResult, RiskPreview, RiskRules, ProdVerifyMode, ProdVerifySettings, RuntimeStatus, StepDetail, ContextReport, RunContext, RepoContextStats, TracePage, UpdateRepoRequest,
   SandboxDecisionAction, BulkApplyResult, TriageFilters, UndoBatchResult, Autonomy, AutonomySettings, IssueAutonomy, IssueModel, IssueModelBody, ModelEstimate, ModelFamily, Effort, DecisionHold,
   ClaimIssueRequest, CreateWorkflowRequest, CreateWorkflowTypeRequest, PublishRequest, SetActiveVersionRequest,
@@ -336,6 +336,8 @@ export const api = {
   acceptDesign: (repo: string, n: number, reason: string) => req<void>('POST', r(repo, `/issues/${n}/design-acceptance/accept`), { reason }),
   /** "Send back to Coder": a feedback run on the same branch and PR, carrying the owner's note (409 with a reason) */
   sendBack: (repo: string, n: number, note: string) => req<RunSummary>('POST', r(repo, `/issues/${n}/send-back`), { note }),
+  /** whether a failed `retries_exhausted` run can go one more round (an open PR), and the findings left as the note */
+  oneMoreRound: (repo: string, n: number) => req<OneMoreRound>('GET', r(repo, `/issues/${n}/one-more-round`)),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
   retryIssue: (repo: string, n: number, body: RetryRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),
@@ -824,6 +826,7 @@ export const qk = {
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
   designPublished: (repo: string, n: number) => ['repo', repo, 'design', n, 'published'] as const,
   publishSettings: (repo: string) => ['repo', repo, 'publish-settings'] as const,
+  oneMoreRound: (repo: string, n: number) => ['repo', repo, 'one-more-round', n] as const,
   ticketShots: (repo: string, n: number) => ['repo', repo, 'ticket-shots', n] as const,
   prod: (repo: string) => ['repo', repo, 'prod'] as const,
   sandboxes: (repo: string) => ['repo', repo, 'sandboxes'] as const,

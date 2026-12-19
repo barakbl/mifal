@@ -6,6 +6,18 @@ import type { ChatSkillRef, PhoneShots, RunChatMessage, RunDetail, StepDetail, T
 import { useRepoId } from '@/lib/repo'
 import { mergeEntries } from './lib/trace'
 
+/** A failed run that used up its review rounds: whether it can go one more round (an open PR) and the findings left. */
+export function useOneMoreRound(number: number | null | undefined, enabled: boolean) {
+  const repo = useRepoId()
+  return useQuery({
+    queryKey: qk.oneMoreRound(repo, number ?? 0),
+    queryFn: () => api.oneMoreRound(repo, number!),
+    enabled: enabled && number != null,
+    staleTime: 30_000,
+    retry: false,
+  })
+}
+
 export function useRun(ticket: string, seq: number, enabled = true) {
   const repo = useRepoId()
   return useQuery<RunDetail>({

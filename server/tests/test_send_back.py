@@ -129,6 +129,7 @@ def test_send_back_needs_a_finished_run(tmp_path):
         n = await first_run(h)
         rec = h.record(n)
         rec.status = "failed"
+        rec.pr = None  # a failed run with no PR, and no run before it has one
         from mifal.runtime.runindex import save_record
 
         save_record(h.paths, rec)

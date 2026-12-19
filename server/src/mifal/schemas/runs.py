@@ -86,6 +86,8 @@ class FeedbackRef(BaseModel):
     ci_text: str | None = None
     note: str | None = None
     failure_text: str | None = None
+    #: `sendback` of a run that failed with `retries_exhausted`: the confirmed and unclear findings left, shown before `note`
+    findings_text: str | None = None
 
 
 class SetupRecord(BaseModel):

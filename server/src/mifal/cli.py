@@ -29,7 +29,7 @@ from .cli_help import (
     display_path,
     doc,
 )
-from .cli_safe import DryRunOpt, YesOpt, confirm, dry_run_report, fail
+from .cli_safe import DryRunOpt, YesOpt, confirm, dry_run_report, fail, parse_error_line
 from .home import HOME_ENV, Home, load_global_settings, open_home, save_global_settings
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
 from .schemas import AddJobRequest, AddRepoRequest, UpdateRepoRequest
@@ -1202,6 +1202,9 @@ def _issue_call(fn):
         if e.status == 404:
             fail(f"not found: {e.detail}", "mifal board list", EXIT_NOT_FOUND)
         if e.status == 409:
+            parsed = parse_error_line(str(e.detail))
+            if parsed is not None:  # the server's refusal is already in the one-line form: print it as it is
+                fail(parsed[0], parsed[1], EXIT_REFUSED, code=e.reason or None)
             fail(f"the server refused: {e.detail}", status_next, EXIT_REFUSED)
         fail(f"server error {e.status}: {e.detail}", "mifal doctor")
 
@@ -1354,6 +1357,37 @@ def issue_retry(
         cli_json.emit(_summary_doc(summary))
         return
     typer.echo(f"Retry started. {_status_line(summary)}")
+
+
+@issue_app.command("send-back")
+@doc(changes="the running server and GitHub: starts a feedback run on the same branch and PR, and comments the note on the PR", needs="mifal serve running; the latest run succeeded, failed or was cancelled, and the issue has an open PR; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue send-back 42 --note \"fix the join: it drops the last verdict\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409: a run is in progress, the PR is merged or closed, or no run has a PR)")
+def issue_send_back(
+    number: IssueArg,
+    note: Annotated[str, typer.Option("--note", help="What the Coder should change (required). After a run that used up its review rounds the findings left come first.")],
+    model: Annotated[Optional[str], typer.Option("--model", help="The Coder's model for this round: sonnet or opus.")] = None,
+    effort: Annotated[Optional[str], typer.Option("--effort", help="The Coder's effort for this round: low, medium, high, xhigh or max.")] = None,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Send the issue back to the Coder for one more round: a new run on the same branch and PR, with a full retry budget."""
+    _refuse_for_agents("send-back")
+    if not note.strip():
+        fail("--note must say what to change", "pass --note \"...\"", EXIT_USAGE)
+    body: dict[str, Any] = {"note": note.strip()}
+    if model:
+        body["model"] = model
+    if effort:
+        body["effort"] = effort
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/send-back", f"send #{number} back to the Coder", body)
+    summary = _issue_call(lambda: client.post(f"/issues/{number}/send-back", body))
+    if cli_json.active():
+        cli_json.emit(_summary_doc(summary))
+        return
+    typer.echo(f"Sent back. {_status_line(summary)}")
 
 
 @issue_app.command("accept-design")

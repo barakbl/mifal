@@ -158,7 +158,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'back_to_triage' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
-  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'mark_ready' | 'close_failed' | 'retry_merge' | 'send_back'
+  | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'mark_ready' | 'close_failed' | 'retry_merge' | 'send_back' | 'one_more_round'
   | 'move_up' | 'move_down' | 'move_top' | 'model'
 
 /** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
@@ -213,7 +213,10 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   }
   if (kind === 'failed') {
     out.push('retry_scratch')
-    if (card.run?.status === 'failed' && card.run.error?.step) out.push('resume')
+    // a run that used up its review rounds replays them on resume (the server refuses): one more round instead
+    const exhausted = card.run?.status === 'failed' && card.run.error?.reason === 'retries_exhausted'
+    if (exhausted) out.push('one_more_round')
+    else if (card.run?.status === 'failed' && card.run.error?.step) out.push('resume')
     out.push('back_to_triage')
     out.push('close_failed')
   }

@@ -43,6 +43,11 @@ describe('SendBackDialog', () => {
     expect(screen.getByTestId('send-back-count')).toHaveTextContent('8 / 5000')
   })
 
+  it('starts with the findings left when it is given them (One more round)', () => {
+    renderDialog({ initialNote: '- [blocking] left' })
+    expect(screen.getByTestId('send-back-note')).toHaveValue('- [blocking] left\n\n')
+  })
+
   it('sends the trimmed note and reports the run', async () => {
     m.sendBack.mockResolvedValue({ seq: 2 })
     const { onClose, onSent } = renderDialog()

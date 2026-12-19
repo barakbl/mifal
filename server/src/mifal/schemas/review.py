@@ -13,6 +13,15 @@ from .web import WebChoice
 SEND_BACK_NOTE_MAX = 5000
 
 
+class OneMoreRound(BaseModel):
+    """`GET /issues/{n}/one-more-round`: a failed `retries_exhausted` run with an open PR can be sent back once more;
+    `note` is the findings it left (what the Send back dialog starts with)."""
+
+    available: bool
+    pr: int | None = None
+    note: str = ""
+
+
 class SendBackRequest(BaseModel):
     note: str
     model: ModelFamily | None = None  # #1066: the Coder's model for the next round (the ticket's override, by the owner)

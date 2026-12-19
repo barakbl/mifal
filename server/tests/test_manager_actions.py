@@ -18,7 +18,7 @@ from mifal.db import IssueRow
 from mifal.home import load_global_settings, save_global_settings
 from mifal.runtime.manager import actions, apply, store
 from mifal.runtime.runindex import save_record
-from mifal.schemas import ACTION_NAMES, MoveIssueRequest, RepoSettings
+from mifal.schemas import ACTION_NAMES, MoveIssueRequest, RepoSettings, RunError
 from mifal.schemas.settings import ManagerSettings
 from mifal.settings import load_repo_settings, save_repo_settings
 
@@ -459,3 +459,22 @@ def test_the_api_pauses_the_manager_and_undoes_an_action(client, ctx):
     assert event["data"]["undo"]["undoable"] is False
     got = client.post(f"{url}/events/{event['id']}/undo")
     assert got.status_code == 409 and "cannot be undone" in got.text
+
+
+@pytest.mark.parametrize("name", ["resume"])
+def test_resume_of_a_retries_exhausted_run_is_reported_not_retried(tmp_path, name):
+    async def main():
+        h, c, spy, _ = failing_harness(tmp_path)
+        n = await failed_ticket(h)
+        await h.rt.stop()
+        rec = h.record(n)
+        rec.error = RunError(reason="retries_exhausted", message="All reviews failed 4 times; limit is 3 retries")
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        key = waiting(c, key="k-exhausted", ticket=n, options=option(name))
+        with pytest.raises(apply.ApplyError) as exc:
+            await apply.apply_option(c, key, 0)
+        assert exc.value.status == 409 and "send it back for one more round" in exc.value.message
+        assert h.rt.index.latest_for_issue(n).seq == rec.seq  # no new run
+
+    go(main())

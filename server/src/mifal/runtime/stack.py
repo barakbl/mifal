@@ -947,8 +947,18 @@ class Stacker:
         rec = self._paused(number)
         assert rec.stack_hold is not None
         blocker = rec.stack_hold.blocker
+        from .engine import MoveRefused
+
         try:
             return await self.rt.retry_issue(blocker, "resume")
+        except MoveRefused as exc:
+            if exc.code != "retries_exhausted":
+                raise
+            # Resume would replay the used-up review rounds: one more round, else from scratch. One try each.
+            try:
+                return await self.rt.send_back(blocker, "One more review round: fix the findings left from the last round.")
+            except MoveRefused:
+                return await self.rt.retry_issue(blocker, "scratch", ask_replace=False)
         except ValueError as exc:
             if "nothing to resume" not in str(exc):
                 raise
