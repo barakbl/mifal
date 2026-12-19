@@ -422,6 +422,8 @@ def test_collect_writes_webp_with_the_same_pixels_and_leaves_the_pngs_alone(tmp_
 def test_the_gate_shows_the_size_blocks_when_over_and_caches_it(tmp_path, monkeypatch):
     async def main():
         h, studio, rv, fin, n = await ready(tmp_path)
+        dd._sizes.clear()
+        rv._docs_cache.clear()  # `ready` may have worked the size out already
         real = dd.encode_webp
         calls = []
         monkeypatch.setattr(dd, "encode_webp", lambda path: calls.append(path) or real(path))
@@ -464,6 +466,8 @@ def _fixed_size(monkeypatch, size=1000):
 def test_dark_screenshots_are_left_out_when_that_makes_it_fit(tmp_path, monkeypatch):
     async def main():
         h, studio, rv, fin, n = await ready(tmp_path)
+        dd._sizes.clear()
+        rv._docs_cache.clear()  # `ready` may have worked the size out already
         _fixed_size(monkeypatch)
         monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)
         total = rv.finish_gate(n, "a").docs_bytes
@@ -485,6 +489,8 @@ def test_dark_screenshots_are_left_out_when_that_makes_it_fit(tmp_path, monkeypa
 def test_light_alone_over_the_limit_blocks_the_gate_and_collect(tmp_path, monkeypatch):
     async def main():
         h, studio, rv, fin, n = await ready(tmp_path)
+        dd._sizes.clear()
+        rv._docs_cache.clear()  # `ready` may have worked the size out already
         _fixed_size(monkeypatch)
         monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)
         total = rv.finish_gate(n, "a").docs_bytes
@@ -502,6 +508,8 @@ def test_light_alone_over_the_limit_blocks_the_gate_and_collect(tmp_path, monkey
 def test_collect_stays_the_exact_stop_when_the_estimate_let_the_gate_pass(tmp_path, monkeypatch):
     async def main():
         h, studio, rv, fin, n = await ready(tmp_path)
+        dd._sizes.clear()
+        rv._docs_cache.clear()  # `ready` may have worked the size out already
         monkeypatch.setattr(dd, "encode_webp", lambda path: b"x" * (1 if "-dark" in str(path) else 1000))
         monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)  # the estimate leaves out README, index.json and the rest
         total = rv.finish_gate(n, "a").docs_bytes
