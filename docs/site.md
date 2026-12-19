@@ -3,8 +3,7 @@
 A static product page for mifal: what it is, how it works, the features, screenshots and how to install it. Plain
 HTML and CSS, a few lines of JS, no build step and no external fonts or scripts, so it works offline, from
 `file://`, and from any static host at a sub-path (every asset path is relative). Published on GitHub Pages at
-https://barakbl.github.io/mifal/ (see Hosting). The one exception is the films: they stream from a second Pages repo
-(see The CLI + UI video), and the page shows their posters when it cannot reach them.
+https://barakbl.github.io/mifal/ (see Hosting).
 
 ## What is in `public/`
 
@@ -13,7 +12,7 @@ https://barakbl.github.io/mifal/ (see Hosting). The one exception is the films: 
 | `index.html` | the page: hero with a carousel of videos (one so far, the CLI + UI film) and numbers from mifal's own runs, how it works (inline SVG), triage, Design Studio, how mifal redesigned its own studio, board manager and daily, the brain, safety net and feature toggles, features, under the hood with terminal examples, a screenshot carousel, install, footer. The numbers are counted by hand from `.mifal/runtime/*/runs/*/run.json` and dated on the page: recount them when you refresh it |
 | `style.css` | tokens copied from `web/src/index.css` (oklch palette, the indigo accent, radius), light and dark through `prefers-color-scheme`, logical properties so it is RTL-safe |
 | `site.js` | the copy buttons, the two carousels (previous and next, an "n / N" counter, the arrow keys, named chips for the screenshots), the video (plays muted once in view, a pause button) and the lightbox (a native `<dialog>`); without JS the code is selectable, each carousel is a row that scrolls and snaps, each screenshot links to its image and the play button opens the film |
-| `video/cli-ui-<theme>-poster.jpg` | the first frame of the CLI + UI film, light and dark: the video's first paint. The films themselves are not here (see The CLI + UI video) |
+| `video/cli-ui-<theme>-poster.jpg` | the first frame of the CLI + UI film, light and dark: the video's first paint. The films themselves are not here: they stream from a second Pages repo, the page's one outside asset, and the page keeps the poster when it cannot reach them (see The CLI + UI video) |
 | `favicon.svg` | the icon |
 | `llms.txt` | the index for agents (llmstxt.org): two lines on what mifal is and absolute links to the four pages below |
 | `agents/install.md` | what a coding agent follows to install mifal (the homepage's one-line prompt points here): checks, install, `mifal doctor --json`, register the repo after asking, start the server, offer the service and the plugins |

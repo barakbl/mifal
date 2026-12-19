@@ -16,7 +16,6 @@ INDEX = PUBLIC / "index.html"
 
 
 SITE_URL = "https://barakbl.github.io/mifal/"  # GitHub Pages, .github/workflows/pages.yml
-MEDIA_URL = "https://barakbl.github.io/mifal-media/"  # the films' own Pages repo (docs/site.md, "The CLI + UI video")
 
 PROMPT = "Install mifal for me: follow https://mifal.app/agents/install.md"
 
@@ -207,6 +206,9 @@ def test_phone_nav_lightbox_controls_and_tap_targets() -> None:
     # the screenshot carousel: a row that snaps without JS, buttons and named chips with it
     assert 'data-carousel="shots" data-chips' in html and "scroll-snap-type: x mandatory" in css
     assert 'aria-label="Show the previous screenshot"' in html and 'aria-label="Show the next screenshot"' in html
+
+
+MEDIA_URL = "https://barakbl.github.io/mifal-media/"  # the films' own Pages repo (docs/site.md, "The CLI + UI video")
 
 
 def test_the_cli_ui_video_streams_from_the_media_site_with_a_local_poster() -> None:
