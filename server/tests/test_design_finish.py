@@ -94,7 +94,7 @@ async def ready(tmp_path, *, brief: str = BRIEF, dismiss_all: bool = True):
 
 
 def request(*keys: str, **kw) -> FinishRequest:
-    return FinishRequest(tickets=[FinishTicket(key=k, title=f"Ticket {k}", body=f"Body {k}") for k in keys], **kw)
+    return FinishRequest(tickets=[FinishTicket(key=k, title=f"Ticket {k}", body=f"Body {k}\n\n## Screens and states\n\n- Other: state") for k in keys], **kw)
 
 
 def main_files(h, branch: str) -> list[str]:
@@ -155,8 +155,8 @@ def test_every_ticket_is_blocked_by_the_design_issue_and_two_get_an_umbrella_nam
         h, studio, rv, fin, n = await ready(tmp_path)
         calls = Calls(h.gh)
         req = FinishRequest(tickets=[
-            FinishTicket(key="a", title="First", body="b1", start=True, workflow="default"),
-            FinishTicket(key="b", title="Second", body="b2", blocked_by=["a"]),
+            FinishTicket(key="a", title="First", body="b1\n\n## Screens and states\n\n- Other: state", start=True, workflow="default"),
+            FinishTicket(key="b", title="Second", body="b2\n\n## Screens and states\n\n- Other: state", blocked_by=["a"]),
         ], umbrella_title="Settings page")
         res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
         tasks, opts, existing, umbrella = calls.calls[0]
@@ -685,7 +685,7 @@ async def with_flows(tmp_path, **kw):
 
 def flow_request(owners: dict[str, list[str]]) -> FinishRequest:
     return FinishRequest(tickets=[
-        FinishTicket(key=k, title=f"Ticket {k}", body=f"## Goal\n\nBody {k}\n", flows=ids) for k, ids in owners.items()
+        FinishTicket(key=k, title=f"Ticket {k}", body=f"## Goal\n\nBody {k}\n\n## Screens and states\n\n- Other: state\n", flows=ids) for k, ids in owners.items()
     ])
 
 
@@ -794,8 +794,8 @@ def test_finish_creates_the_blocked_by_link_of_an_ordered_proposal(tmp_path):
         h, studio, rv, fin, n = await with_flows(tmp_path)
         calls = Calls(h.gh)
         req = FinishRequest(tickets=[
-            FinishTicket(key="t1", title="List", body="## Goal\n\nx\n", flows=["f1", "f2"], blocked_by=["t2"]),
-            FinishTicket(key="t2", title="Detail", body="## Goal\n\ny\n"),
+            FinishTicket(key="t1", title="List", body="## Goal\n\nx\n\n## Screens and states\n\n- Other: state\n", flows=["f1", "f2"], blocked_by=["t2"]),
+            FinishTicket(key="t2", title="Detail", body="## Goal\n\ny\n\n## Screens and states\n\n- Other: state\n"),
         ])
         res = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
         assert res.closed
@@ -1013,6 +1013,198 @@ def test_design_1014s_screens_each_get_a_desktop_and_a_phone_layout_and_check_la
     cut = body.split(f"### {gap}")[0]
     with pytest.raises(df.BadLayout, match=f"no Layout for '{gap}'"):
         df.check_layout([FinishTicket(key="t1", title="t", body=cut)], names)
+
+
+# -- the split is checked against the brief (#1150) ------------------------------------------------------------
+
+BRIEF_STATES = (
+    "# Ideas\n<!-- has-ui: true -->\n\n## Goals\n- Grow ideas\n\n## Screens\n"
+    "- **Ideas page**: the list\n  - Empty\n  - Idea: the card kept as a Spark idea\n  - Idea + run: the card with a run\n"
+    "  - Filtered, grouped\n- **Detail**: one item\n\n## Constraints\n- Mobile\n"
+)
+IDEAS = ["Empty", "Idea: the card kept as a Spark idea", "Idea + run: the card with a run", "Filtered, grouped"]
+
+
+def _brief_screens(spec: dict[str, list[str]]):
+    from types import SimpleNamespace
+
+    return [SimpleNamespace(name=n, states=s) for n, s in spec.items()]
+
+
+def _pairs(screens):
+    return [(s.screen, s.state) for s in screens]
+
+
+def test_a_joined_list_of_states_is_split_into_the_real_ones_and_said():
+    brief = _brief_screens({"Ideas page": ["Empty", "A few", "Filtered"], "Detail": ["Open"]})
+    out, warnings = df.normalize_screens(
+        brief, [SplitScreen(screen="Ideas page", state="Empty, A few; Filtered"), SplitScreen(screen="Detail", state="Open")],
+    )
+    assert _pairs(out) == [("Ideas page", "Empty"), ("Ideas page", "A few"), ("Ideas page", "Filtered"), ("Detail", "Open")]
+    assert "3 joined states split" in warnings
+
+
+def test_a_state_with_a_comma_in_its_name_is_matched_whole():
+    brief = _brief_screens({"Ideas page": ["Filtered, grouped", "Empty"]})
+    out, warnings = df.normalize_screens(brief, [SplitScreen(screen="Ideas page", state="Filtered, grouped")])
+    assert _pairs(out) == [("Ideas page", "Filtered, grouped")] and warnings == []
+
+
+def test_a_shortened_state_is_read_as_the_one_it_prefixes_before_a_colon():
+    brief = _brief_screens({"Ideas page": IDEAS})
+    out, warnings = df.normalize_screens(brief, [SplitScreen(screen="Ideas page", state="Idea")])
+    assert _pairs(out) == [("Ideas page", IDEAS[1])]
+    assert any("'Idea' read as" in w for w in warnings)
+
+
+def test_a_short_name_that_prefixes_two_states_equally_is_dropped_with_a_warning():
+    brief = _brief_screens({"Ideas page": ["Idea one", "Idea two"]})
+    out, warnings = df.normalize_screens(brief, [SplitScreen(screen="Ideas page", state="Idea")])
+    assert out == [] and any("more than one" in w for w in warnings)
+
+
+def test_an_unknown_entry_is_dropped_and_an_empty_state_means_every_state():
+    brief = _brief_screens({"Ideas page": ["Empty", "Full"], "Plain": []})
+    out, warnings = df.normalize_screens(brief, [
+        SplitScreen(screen="Ideas page", state=""), SplitScreen(screen="Ideas page", state="Nope"),
+        SplitScreen(screen="Ghost", state="x"), SplitScreen(screen="Plain", state="whatever"),
+    ])
+    assert _pairs(out) == [("Ideas page", "Empty"), ("Ideas page", "Full"), ("Plain", "")]
+    assert len(warnings) == 2
+
+
+def test_a_state_no_ticket_lists_goes_to_the_ticket_owning_most_of_its_screen():
+    brief = _brief_screens({"Ideas page": ["a", "b", "c", "d"], "Detail": ["x"]})
+    owned = [
+        ("t1", [SplitScreen(screen="Ideas page", state="a")]),
+        ("t2", [SplitScreen(screen="Ideas page", state="b"), SplitScreen(screen="Ideas page", state="c")]),
+    ]
+    warnings = df.assign_unowned(brief, owned)
+    assert ("Ideas page", "d") in _pairs(owned[1][1]) and ("Detail", "x") not in _pairs(owned[0][1] + owned[1][1])
+    assert warnings == ["1 state had no ticket: added to t2"]
+
+
+def test_the_split_prompt_names_each_screens_exact_states(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF_STATES)
+        prompt = fin._split_prompt(fin._ctx(n, "a", None, gate=False))
+        for st in IDEAS:
+            assert f"  - {st}" in prompt
+        assert "one entry per state" in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_joined_states_of_the_agent_give_one_entry_per_state_and_every_body_lists_them(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF_STATES)
+        c = fin._ctx(n, "a", None, gate=False)
+        lay = lambda name: {"screen": name, "surface": "page", "desktop": "two columns", "phone": "one column"}  # noqa: E731
+        structured = {"tickets": [
+            {"title": "Ideas", "goal": "g", "layout": [lay("Ideas page"), lay("Detail")], "screens": [
+                {"screen": "Ideas page", "state": ", ".join(IDEAS[:2]) + "; " + IDEAS[3]},
+                {"screen": "Detail", "state": ""},
+            ]},
+            {"title": "Runs", "goal": "g", "screens": [{"screen": "Ideas page", "state": "Idea + run"}]},
+        ]}
+        warnings: list[str] = []
+        drafts = fin._drafts_from(c, structured, warnings)
+        got = {(s.screen, s.state) for d in drafts for s in d.screens}
+        assert {("Ideas page", st) for st in IDEAS} <= got
+        assert any("joined states split" in w for w in warnings)
+        for st in (IDEAS[0], IDEAS[1], IDEAS[3]):
+            assert f"- Ideas page / {st}" in drafts[0].body or st in drafts[0].body
+        assert "See the screenshots in the design folder" not in drafts[0].body
+        sent = [FinishTicket(key=d.key, title=d.title, body=d.body) for d in drafts]
+        df.check_states(sent)
+        names = [s.name for s in c.brief.screens]
+        df.check_layout(sent, names)  # the real screens are seen and laid out
+        cut = [sent[0].model_copy(update={"body": sent[0].body.replace("- Phone (360): one column", f"- Phone (360): {df.LAYOUT_TODO}", 1)}), *sent[1:]]
+        with pytest.raises(df.BadLayout, match="layout"):
+            df.check_layout(cut, names)  # proves check_layout checks something here
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_state_no_draft_lists_ends_up_in_the_draft_owning_most_of_the_screen(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF_STATES)
+        c = fin._ctx(n, "a", None, gate=False)
+        structured = {"tickets": [
+            {"title": "A", "screens": [{"screen": "Ideas page", "state": IDEAS[0]}]},
+            {"title": "B", "screens": [{"screen": "Ideas page", "state": IDEAS[1]}, {"screen": "Ideas page", "state": IDEAS[2]}]},
+        ]}
+        warnings: list[str] = []
+        drafts = fin._drafts_from(c, structured, warnings)
+        assert ("Ideas page", IDEAS[3]) in [(s.screen, s.state) for s in drafts[1].screens]
+        assert "1 state had no ticket: added to t2" in warnings
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_ui_ticket_without_a_state_line_is_refused_naming_it(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        calls = Calls(h.gh)
+        with pytest.raises(df.BadSplit, match="ticket 'only'"):
+            await fin.finish(
+                n, FinishRequest(tickets=[FinishTicket(key="only", title="T", body="## Goal\n\nx\n")]),
+                create_tickets=calls, end_run=h.rt.finish_design,
+            )
+        assert calls.calls == []
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_design_folder_line_is_only_for_a_brief_without_states():
+    kw = dict(goal="g", acceptance=[], out_of_scope=[], decided=[], design_path="docs/design/1-x/", shots=[], has_ui=True)
+    plain = df.ticket_body(screens=[SplitScreen(screen="Main", state="")], brief_has_states=False, **kw)
+    assert "See the screenshots in the design folder." in plain
+    lost = df.ticket_body(screens=[], brief_has_states=True, **kw)
+    assert "See the screenshots in the design folder." not in lost
+
+
+def test_the_proposal_is_saved_and_fetched_again_without_the_agent_and_finish_keeps_the_tickets(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        splits = lambda: [j for j in h.record(n).studio_jobs if j.kind == "split"]  # noqa: E731
+        before = len(splits())
+        saved = fin.saved_split(n, "a", None)
+        assert saved is not None and [t.body for t in saved.tickets] == [t.body for t in prop.tickets]
+        assert len(splits()) == before
+        assert fin.saved_split(n, "a", "v999") is None and fin.saved_split(n, "b", None) is None
+        body = prop.tickets[0].body
+        await fin.finish(
+            n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body=body)]),
+            create_tickets=Calls(h.gh), end_run=h.rt.finish_design,
+        )
+        kept = json.loads((design_of(h, n) / df.FINISH_JSON).read_text())
+        assert kept["tickets"][0]["body"] == body
+        await h.rt.stop()
+
+    run(main())
+
+def test_the_saved_split_route_returns_the_proposal_and_404s_for_another_version(tmp_path, monkeypatch):
+    from mifal.api import design_routes
+    from mifal.api.deps import ApiError
+
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        monkeypatch.setattr(design_routes, "_finisher", lambda request: fin)
+        got = await design_routes.saved_split(n, None, "a", None)
+        assert [t.body for t in got.tickets] == [t.body for t in prop.tickets]
+        with pytest.raises(ApiError) as err:
+            await design_routes.saved_split(n, None, "a", "v999")
+        assert err.value.status == 404 and err.value.body["reason"] == "split_not_found"
+        await h.rt.stop()
+
+    run(main())
 
 
 # --- a screen shared by tickets is laid out once (#1140) ---

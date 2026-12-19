@@ -37,7 +37,7 @@ from .design_review import DesignReview
 from .design_spec import (
     SPEC_JSON, apply_requirements, build_requirements, decisions_by_ticket, default_req_owners, dump_spec, shotless, shotless_message,
 )
-from .design_shots import read_index
+from .design_shots import read_index, slug as shot_slug
 from .runtime import design_state as ds
 from .runtime.commit_msg import branch_commit_message
 from .runtime.paths import issue_branch
@@ -58,6 +58,7 @@ SPLIT_LIMITS = (10, 300, 0.5)
 MAX_TICKETS = 6
 MAX_DOCS_BYTES = 25 * 1024 * 1024
 FINISH_JSON = "finish.json"
+SPLIT_JSON = "split.json"
 MATCH_SENTENCE = (
     "Match the demo's layout, flow, states and copy; implement with the repo's real components and patterns, "
     "do not copy the demo code."
@@ -215,11 +216,15 @@ def ticket_body(
     *, goal: str, acceptance: list[str], screens: list[SplitScreen], out_of_scope: list[str], decided: list[str],
     design_path: str, shots: list[dict[str, Any]], has_ui: bool, carry: list[str] | None = None,
     overrides: dict[str, str] | None = None, layout: list[dict[str, Any]] | None = None,
+    brief_has_states: bool | None = None,
 ) -> str:
     """The body of one ticket (the marker line is added when it is created). `carry`: review findings that were not
     rejected but left for implementation: they are acceptance criteria and listed apart from what was decided.
     A state is listed with its screenshot links or, when the owner overrode it, with `no screenshot: <reason>`; a state
-    with neither is not listed (never a bare line)."""
+    with neither is not listed (never a bare line). "See the screenshots in the design folder" is only for a design whose
+    brief has no states (`brief_has_states`, by default whether `screens` is not empty)."""
+    if brief_has_states is None:
+        brief_has_states = bool(screens)
     overrides = overrides or {}
     carry = [c for c in carry or [] if c.strip()]
     acceptance = [*acceptance, *[f"Address: {c}" for c in carry]]
@@ -243,7 +248,7 @@ def ticket_body(
                 out.append(f"{name}: {links}")
             elif reason:
                 out.append(f"{name}: no screenshot: {reason}")
-        if not any(ln.startswith("- ") for ln in out[out.index("## Screens and states"):]) and (shots or not screens):
+        if not any(ln.startswith("- ") for ln in out[out.index("## Screens and states"):]) and not brief_has_states:
             out.append("- See the screenshots in the design folder.")
         out += ["", MATCH_SENTENCE, LAYOUT_REFERENCE, ""]
         out += layout_section(screens, layout or [])
@@ -396,6 +401,142 @@ def check_layout(tickets: list[Any], screen_names: list[str]) -> None:
             "Every screen of a ticket needs a Layout for desktop and phone (the section `## Layout` of its body): "
             + "; ".join(problems) + "."
         )
+
+
+def _no_states_message(tickets: list[Any]) -> str | None:
+    bad = [t.key for t in tickets if not _state_lines(t.body)]
+    if not bad:
+        return None
+    return "; ".join(f'ticket {k!r} has no state line under "## Screens and states"' for k in bad)
+
+
+def _state_lines(body: str) -> list[str]:
+    m = re.search(r"^## Screens and states[ \t]*$", body, re.M)
+    if m is None:
+        return []
+    nxt = re.search(r"^## ", body[m.end():], re.M)
+    section = body[m.end(): m.end() + nxt.start() if nxt else len(body)]
+    return [ln for ln in section.splitlines() if ln.startswith("- ")]
+
+
+def check_states(tickets: list[Any]) -> None:
+    """422 unless every ticket of a UI design lists at least one state under `## Screens and states`: without one,
+    `check_layout` sees no screen and passes without checking anything."""
+    message = _no_states_message(tickets)
+    if message:
+        raise BadSplit(f"{message}. Every ticket of a design with screens lists the states it builds.")
+
+
+def _match_state(states: list[str], text: str, *, prefix: bool = True) -> tuple[str | None, str]:
+    """`(state, how)` for `text` among the exact `states` of one screen. `how`: `exact`, `slug`, `prefix`, `ambiguous`
+    or `none`. A prefix is the real name starting with `text` (ignoring case), best when `text` is all of it up to a `:`
+    or `(`; two states equally close make it ambiguous."""
+    text = " ".join(text.split())
+    if not text:
+        return None, "none"
+    if text in states:
+        return text, "exact"
+    for st in states:
+        if shot_slug(st) == shot_slug(text):
+            return st, "slug"
+    if not prefix:
+        return None, "none"
+    low = text.lower()
+    heads = [st for st in states if re.split(r"[:(]", st, maxsplit=1)[0].strip().lower() == low]
+    plain = [st for st in states if st.lower().startswith(low)]
+    for found in (heads, plain):
+        if len(found) == 1:
+            return found[0], "prefix"
+        if len(found) > 1:
+            return None, "ambiguous"
+    return None, "none"
+
+
+def _brief_screen(brief_screens: list[Any], name: str) -> Any | None:
+    name = " ".join(name.split())
+    for test in (lambda n: n == name, lambda n: n.lower() == name.lower(), lambda n: shot_slug(n) == shot_slug(name)):
+        for s in brief_screens:
+            if test(" ".join(s.name.split())):
+                return s
+    return None
+
+
+def normalize_screens(brief_screens: list[Any], entries: list[SplitScreen]) -> tuple[list[SplitScreen], list[str]]:
+    """The agent's `screens` of one ticket as the brief's real `(screen, state)` pairs, and what was repaired. Each entry
+    is matched by the exact name, the same slug, a joined list (split on `,` and `;`, each part matched again) and a
+    shortened name (a unique prefix). One that matches nothing is dropped; an empty state means every state of the screen."""
+    out: list[SplitScreen] = []
+    warnings: list[str] = []
+    joined = 0
+
+    def add(screen: str, state: str) -> None:
+        if not any(o.screen == screen and o.state == state for o in out):
+            out.append(SplitScreen(screen=screen, state=state))
+
+    for e in entries:
+        scr = _brief_screen(brief_screens, e.screen)
+        if scr is None:
+            warnings.append(f"screen {e.screen!r} is not in the brief: dropped")
+            continue
+        states = list(scr.states)
+        text = " ".join(e.state.split())
+        if not states:
+            add(scr.name, "")
+            continue
+        if not text:
+            for st in states:
+                add(scr.name, st)
+            continue
+        state, how = _match_state(states, text)
+        if state is not None:
+            if how == "prefix":
+                warnings.append(f"{text!r} read as {state!r}")
+            add(scr.name, state)
+            continue
+        parts = [p.strip() for p in re.split(r"[,;]", text) if p.strip()] if how != "ambiguous" else []
+        if len(parts) < 2:
+            if how == "ambiguous":
+                warnings.append(f"{text!r} of {scr.name!r} matches more than one state: dropped")
+            else:
+                warnings.append(f"state {text!r} of {scr.name!r} is not in the brief: dropped")
+            continue
+        n = 0
+        for part in parts:
+            state, how = _match_state(states, part)
+            if state is None:
+                warnings.append(
+                    f"{part!r} of {scr.name!r} matches more than one state: dropped" if how == "ambiguous"
+                    else f"state {part!r} of {scr.name!r} is not in the brief: dropped"
+                )
+                continue
+            if how == "prefix":
+                warnings.append(f"{part!r} read as {state!r}")
+            add(scr.name, state)
+            n += 1
+        if n:
+            joined += n
+    if joined:
+        warnings.insert(0, f"{joined} joined states split")
+    return out, warnings
+
+
+def assign_unowned(brief_screens: list[Any], owned: list[tuple[str, list[SplitScreen]]]) -> list[str]:
+    """Give each state of the brief that no ticket lists to the ticket that owns most other states of its screen, else to
+    the first ticket that owns the screen (a screen no ticket owns is left alone). `owned`: `(key, screens)`, changed in place."""
+    taken = {(s.screen, s.state) for _, screens in owned for s in screens}
+    added: dict[str, int] = {}
+    for scr in brief_screens:
+        for st in scr.states:
+            if (scr.name, st) in taken:
+                continue
+            counts = [(sum(1 for s in screens if s.screen == scr.name), i) for i, (_, screens) in enumerate(owned)]
+            counts = [(n, i) for n, i in counts if n]
+            if not counts:
+                continue
+            _, idx = max(counts, key=lambda ni: (ni[0], -ni[1]))
+            owned[idx][1].append(SplitScreen(screen=scr.name, state=st))
+            added[owned[idx][0]] = added.get(owned[idx][0], 0) + 1
+    return [f"{n} states had no ticket: added to {key}" if n != 1 else f"1 state had no ticket: added to {key}" for key, n in added.items()]
 
 
 def _acyclic(drafts: list[SplitDraft]) -> list[SplitDraft]:
@@ -803,7 +944,7 @@ class DesignFinisher:
             goal="; ".join(c.brief.goals) or c.brief.title, acceptance=[*c.brief.goals, *c.brief.constraints],
             screens=screens, out_of_scope=c.brief.out_of_scope, decided=decided_lines(c.brief_md),
             design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui, carry=c.carry,
-            overrides=c.overrides,
+            overrides=c.overrides, brief_has_states=any(s.states for s in c.brief.screens),
         )
         return [SplitDraft(
             key="t1", title=c.brief.title[:200] or f"Design #{c.number}", body=body, screens=screens,
@@ -821,7 +962,10 @@ class DesignFinisher:
         return [f"- {name}: " + ", ".join(f"{vp} {path}" for vp, path in files.items()) for name, files in by.items()]
 
     def _split_prompt(self, c: _Ctx) -> str:
-        known = [f"- {s.name}" + (f" ({', '.join(s.states)})" if s.states else "") for s in c.brief.screens]
+        known: list[str] = []
+        for s in c.brief.screens:
+            known.append(f"- {s.name}" + (": exact states, one per line below" if s.states else ""))
+            known += [f"  - {st}" for st in s.states]
         return "\n".join([
             SPLIT_HEADER, "",
             f"Split the design of #{c.number} into development tickets. One ticket when the work is one coherent change; "
@@ -834,6 +978,8 @@ class DesignFinisher:
             *[f"- [{r.id}] {r.text}" for r in c.requirements], "", "## Rules", "",
             "- Each ticket: a short `title`, a `goal`, acceptance criteria taken from the brief, the `screens` (name and state "
             "as in the brief) it covers, and `out_of_scope`.",
+            "- In `screens`, one entry per state, with the state's exact name from the list above: never join several states "
+            "in one string, never shorten or reword a name. Every state of every screen belongs to one ticket.",
             "- Each ticket also has a `layout`: one entry per screen it owns, in words, with `desktop` and `phone` (360 wide). "
             "Say the regions and their order, rough sizes, what stays and what swaps between screens, and what scrolls. "
             "Write it from the demo and the screenshots listed below (open them: the shots stay the reference). "
@@ -846,38 +992,53 @@ class DesignFinisher:
             "- Reply with the structured result: `tickets`.",
         ])
 
-    def _drafts_from(self, c: _Ctx, structured: Any) -> list[SplitDraft]:
+    def _drafts_from(self, c: _Ctx, structured: Any, warnings: list[str] | None = None) -> list[SplitDraft]:
+        """The drafts of the agent's split. Its `screens` are matched to the brief first (joined or shortened states, an
+        empty state, a state no ticket lists), and what was repaired is appended to `warnings`."""
+        if warnings is None:
+            warnings = []
         if not isinstance(structured, dict) or not isinstance(structured.get("tickets"), list):
             return []
         decided = decided_lines(c.brief_md)
-        parsed: list[tuple[str, dict[str, Any], list[SplitScreen], list[dict[str, Any]]]] = []
+        parsed: list[tuple[str, str, dict[str, Any], list[SplitScreen], list[dict[str, Any]]]] = []
         for i, raw in enumerate(structured["tickets"][:MAX_TICKETS], 1):
             if not isinstance(raw, dict) or not str(raw.get("title", "")).strip():
                 continue
             key = str(raw.get("key") or f"t{i}")[:64]
             if any(p[0] == key for p in parsed):
                 key = f"t{i}"
-            screens = [
+            entries = [
                 SplitScreen(screen=str(s.get("screen", ""))[:200], state=str(s.get("state", ""))[:200])
                 for s in raw.get("screens", []) if isinstance(s, dict) and str(s.get("screen", "")).strip()
             ] if isinstance(raw.get("screens"), list) else []
-
+            screens, notes = normalize_screens(c.brief.screens, entries)
+            warnings.extend(f"{key}: {n}" for n in notes)
             layout = [e for e in raw.get("layout", []) if isinstance(e, dict)] if isinstance(raw.get("layout"), list) else []
-            parsed.append((key, raw, screens, layout))
-        shared = share_layouts([(k, scr, lay) for k, _raw, scr, lay in parsed])
+            parsed.append((key, " ".join(str(raw["title"]).split())[:200], raw, screens, layout))
+        if c.has_ui:
+            warnings.extend(assign_unowned(c.brief.screens, [(p[0], p[3]) for p in parsed]))
+        has_states = any(s.states for s in c.brief.screens)
+        if c.has_ui and c.shots:
+            have = {(str(x.get("screen", "")), str(x.get("state", ""))) for x in c.shots if x.get("theme") == "light"}
+            bare = {
+                (s.screen, s.state) for p in parsed for s in p[3]
+                if (s.screen, s.state) not in have and f"{s.screen}::{s.state}" not in c.overrides
+            }
+            if bare:
+                warnings.append(f"{len(bare)} states have no screenshot")
+        shared = share_layouts([(p[0], p[3], p[4]) for p in parsed])
         drafts: list[SplitDraft] = []
-        for (key, raw, screens, _own_layout), layout in zip(parsed, shared):
-
+        for (key, title, raw, screens, _own_layout), layout in zip(parsed, shared):
             def strs(name: str, raw: dict[str, Any] = raw) -> list[str]:
                 v = raw.get(name)
                 return [str(x) for x in v if str(x).strip()] if isinstance(v, list) else []
 
             drafts.append(SplitDraft(
-                key=key, title=" ".join(str(raw["title"]).split())[:200], screens=screens,
+                key=key, title=title, screens=screens,
                 body=ticket_body(
                     goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
                     out_of_scope=strs("out_of_scope"), decided=decided, design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui,
-                    carry=c.carry, overrides=c.overrides, layout=layout,
+                    carry=c.carry, overrides=c.overrides, layout=layout, brief_has_states=has_states,
                 ),
                 blocked_by=strs("blocked_by"), workflow=self.default_workflow,
             ))
@@ -922,7 +1083,8 @@ class DesignFinisher:
             log.warning("design split job failed: %s", exc)
             proposal.fallback = True
             return proposal
-        drafts = self._drafts_from(c, result.structured if result is not None else None) if done.status == "succeeded" else []
+        warnings: list[str] = []
+        drafts = self._drafts_from(c, result.structured if result is not None else None, warnings) if done.status == "succeeded" else []
         if not drafts:
             if done.status == "succeeded":
                 self.studio.fail_job(number, c.record.seq, job.id, "the split gave no usable tickets")
@@ -930,7 +1092,35 @@ class DesignFinisher:
             return proposal
         self._own(c, drafts)
         proposal.tickets = drafts
+        proposal.warnings = warnings
+        self._save_split(c, proposal)
         return proposal
+
+    def _save_split(self, c: _Ctx, proposal: SplitProposal) -> None:
+        """Keep the latest proposal in the design folder: a refused Finish is retried with the tickets the person saw."""
+        proposal.option, proposal.version = c.option, c.version
+        try:
+            ds.write_json(c.design / SPLIT_JSON, proposal.model_dump(mode="json"))
+        except OSError as exc:
+            log.warning("design split: could not save the proposal: %s", exc)
+
+    def saved_split(self, number: int, option: str = "a", version: str | None = None) -> SplitProposal | None:
+        """The proposal `propose` saved, when it is for this option and version; no agent runs. Workflows are read fresh."""
+        try:
+            c = self._ctx(number, option, version, gate=False)
+        except (NotLatest, GateBlocked):
+            return None  # another version than the latest, or an option not built: nothing saved for it
+        data = ds.read_json(c.design / SPLIT_JSON, {})
+        if not isinstance(data, dict):
+            return None
+        try:
+            saved = SplitProposal.model_validate(data)
+        except ValueError:
+            return None
+        if saved.option != c.option or saved.version != c.version:
+            return None
+        saved.workflows, saved.default_workflow, saved.no_spec_review = self.workflows, self.default_workflow, self.no_spec_review
+        return saved
 
     # -- finishing -----------------------------------------------------------------------------------
 
@@ -996,6 +1186,7 @@ class DesignFinisher:
         check_assignment(c.flows, req.tickets)  # before anything is created
         check_requirements(c.requirements, req.tickets)
         if c.has_ui:
+            check_states(req.tickets)
             check_layout(req.tickets, [s.name for s in c.brief.screens])
             lacking = shotless(c.requirements, c.shots, c.overrides)
             if lacking:
@@ -1005,6 +1196,10 @@ class DesignFinisher:
                 )
         c.req_owner = {rid: t.key for t in req.tickets for rid in t.requirements}
         saved = self._saved(c)
+        saved["tickets"] = [
+            {"key": t.key, "title": t.title, "body": t.body, "blocked_by": list(t.blocked_by)} for t in req.tickets
+        ]
+        ds.write_json(self._finish_file(c), saved)
         result = FinishResult()
         # 1. the docs PR
         if req.docs_pr and not saved.get("pr"):

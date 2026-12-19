@@ -596,6 +596,11 @@ class SplitProposal(BaseModel):
     flows_note: str = ""
     #: every item of the brief as a requirement (`spec.json`), each owned by one ticket (`SplitDraft.requirements`)
     requirements: list[Requirement] = Field(default_factory=list)
+    #: what was repaired in the agent's split ("3 joined states split", "2 states had no ticket: added to T5")
+    warnings: list[str] = Field(default_factory=list)
+    #: the option and version the proposal was made for (set when it is saved as `split.json`)
+    option: str = ""
+    version: str | None = None
 
 
 class FinishTicket(BaseModel):

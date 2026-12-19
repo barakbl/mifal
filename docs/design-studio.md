@@ -558,6 +558,28 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   copy the demo code.", the path `docs/design/<issue>-<slug>/`, out of scope, the `Decided:` review points (settled: do not raise them) and, apart, a `## Carry into implementation`
   section with the findings left for implementation. These are also added to the acceptance criteria of every ticket as
   `Address: <finding>`. The dev reviewers' brief says the same: `Decided:` is settled, `Carry into implementation` is open work.
+- **The split is checked against the brief** (#1150): the agent's `screens` used to reach the tickets as they came, so a
+  joined string (`"empty, a few, 200 ideas"`) or a shortened name matched no screenshot: the ticket lost its links, and
+  `check_layout` saw no screen and passed without checking anything.
+  - The split prompt lists every screen with its exact state names, one per line, and asks for one `screens` entry per
+    state with the state's exact name.
+  - `_drafts_from` matches each entry to the brief (`normalize_screens`), in this order: the exact name; the same
+    `design_shots.slug` (a trailing `( … )` ignored); a joined list split on commas and semicolons, each part matched again
+    (a state whose own name has a comma is matched whole first); a shortened name that is the start of exactly one state
+    (case ignored; the part before a `:` or `(` counts first). An entry that matches nothing, or a short name that starts
+    two states equally, is dropped. An empty state means every state of the screen. A draft keeps only the brief's real
+    `(screen, state)` pairs.
+  - Every state has an owner (`assign_unowned`): a state no draft lists goes to the draft that owns most other states of
+    its screen, else to the first draft that owns the screen. A screen no draft owns is left alone (the agent's grouping).
+  - The proposal's `warnings` say what was repaired ("3 joined states split", "'Idea' read as 'Idea: the card kept as a Spark
+    idea'", "2 states had no ticket: added to t5", "N states have no screenshot") and the Finish dialog shows them.
+  - "See the screenshots in the design folder." is only for a design whose brief has no states. Finish refuses (422
+    `bad_split`) a UI ticket with no state line under `## Screens and states`, naming the ticket, so `check_layout` always
+    sees the screens.
+- **The proposal is kept** (#1150): `propose` saves the latest one as `split.json` in the design folder (with its option and
+  version). `GET /issues/{n}/design/split?option=&version=` returns it without running the agent (404 `split_not_found`
+  for another version, or when none is saved). The dialog opens the saved proposal; only "Propose again" runs the agent
+  (up to $0.50). `finish.json` keeps the tickets Finish was sent with, as it keeps the result.
 - **Layout** (#1060): the layout used to live only in the pictures ("Match the demo's layout" told a coder nothing, and a
   modal was kept where the design needed columns). Each ticket body has a `## Layout` section: one `### <screen>` block per
   screen the ticket owns, with `- Surface (design decision): full-window page | modal …` and one line each for

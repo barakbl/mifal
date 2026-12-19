@@ -4,7 +4,7 @@
 // The two long waits (drafting ~25 s, creating ~40 s) show a spinner, what is happening, how long it usually takes and the
 // elapsed seconds, in a live region. While creating, the dialog can NOT be closed (Escape, outside click, the X and Cancel are
 // all off) and says why: closing mid-way could leave it half done. The server reports no steps yet; a step list is a follow-up.
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowDownIcon, ArrowUpIcon, CircleAlertIcon, ExternalLinkIcon, Loader2Icon, Trash2Icon } from 'lucide-react'
 import { useNow } from '@/lib/format-run'
 import { Button } from '@/components/ui/button'
@@ -12,8 +12,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { Hint } from '@/components/hint'
+import { HttpError } from '@/lib/api/client'
 import type { FinishRequest, FinishResult, Flow, Requirement, SplitDraft, SplitProposal } from '@/lib/api/types'
-import { useAddSpecReview, useFinishDesign, useProposeSplit } from './hooks'
+import { useAddSpecReview, useFinishDesign, useProposeSplit, useSavedSplit } from './hooks'
 
 /** the docs PR limit (`MAX_DOCS_BYTES` on the server) and a size in whole MB, rounded up */
 export const DOCS_LIMIT_MB = 25
@@ -418,6 +420,10 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   docsBytes?: number | null
 }) {
   const propose = useProposeSplit(number, option)
+  const savedSplit = useSavedSplit(number, option)
+  const [saved, setSaved] = useState<'idle' | 'loading' | 'done'>('idle')
+  const [savedError, setSavedError] = useState<string | null>(null)
+  const [confirmAgain, setConfirmAgain] = useState(false)
   const finish = useFinishDesign(number)
   const [proposal, setProposal] = useState<SplitProposal | null>(null)
   const [tickets, setTickets] = useState<SplitDraft[]>([])
@@ -426,21 +432,38 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const [result, setResult] = useState<FinishResult | null>(null)
   const [specAdded, setSpecAdded] = useState<string[]>([])
   const { mutate: ask, isPending: asking, isError: askFailed } = propose
-  const drafting = asking || (!proposal && !askFailed)
+  const loadingSaved = !proposal && saved !== 'done' && !asking
+  const drafting = !loadingSaved && (asking || (!proposal && !askFailed && !savedError))
   const draftSecs = useElapsed(open && !result && drafting)
   const finishSecs = useElapsed(finish.isPending)
 
+  const adopt = useCallback((p: SplitProposal) => {
+    setProposal(p)
+    setTickets(p.tickets)
+    setDocsPr(p.has_ui)
+    setUmbrella(p.umbrella_title)
+  }, [])
+  const edited = proposal !== null && JSON.stringify(tickets) !== JSON.stringify(proposal.tickets)
+  const runAgain = () => { setConfirmAgain(false); ask(undefined, { onSuccess: adopt }) }
+  // A paid run that replaces the person's edits: ask first when there are edits.
+  const askAgain = () => (edited ? setConfirmAgain(true) : runAgain())
+
+  // The saved proposal (the one the person saw) first; only "Propose again", or no saved one, runs the agent.
+  const { mutate: loadSaved } = savedSplit
   useEffect(() => {
-    if (!open || proposal || asking || askFailed) return
-    ask(undefined, {
-      onSuccess: (p) => {
-        setProposal(p)
-        setTickets(p.tickets)
-        setDocsPr(p.has_ui)
-        setUmbrella(p.umbrella_title)
-      },
+    if (!open || saved !== 'idle') return
+    setSaved('loading')
+    loadSaved(undefined, {
+      onSuccess: (p) => { if (p) adopt(p); setSaved('done') },
+      // Only a 404 means "nothing saved": any other failure must not start a paid run that loses the tickets the person saw.
+      onError: (e) => { if (!(e instanceof HttpError && e.status === 404)) setSavedError(e.message || 'Could not open the saved tickets.'); setSaved('done') },
     })
-  }, [open, proposal, asking, askFailed, ask])
+  }, [open, saved, loadSaved, adopt])
+
+  useEffect(() => {
+    if (!open || saved !== 'done' || savedError || proposal || asking || askFailed) return
+    ask(undefined, { onSuccess: adopt })
+  }, [open, saved, savedError, proposal, asking, askFailed, ask, adopt])
 
   const flowList = proposal?.flows ?? []
   const noSpec = [...new Set(tickets.map((t) => t.workflow ?? proposal?.default_workflow ?? ''))]
@@ -488,26 +511,58 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
           </DialogDescription>
         </DialogHeader>
 
-        {result ? <Result result={result} /> : drafting ? (
+        {result ? <Result result={result} /> : loadingSaved ? (
+          <div aria-busy="true" className="space-y-2">
+            <BusyNote testId="finish-opening-saved">Opening the saved tickets…</BusyNote>
+            <div className="h-40 animate-pulse rounded-xl bg-muted/40" />
+          </div>
+        ) : drafting ? (
           <div data-testid="finish-loading" aria-busy="true" className="space-y-2">
             <BusyNote testId="finish-drafting">
               Drafting the tickets from the brief and the demo… usually 15-30 s · <span data-testid="finish-elapsed" aria-hidden="true">{draftSecs} s elapsed</span>
             </BusyNote>
             <div className="h-40 animate-pulse rounded-xl bg-muted/40" />
           </div>
-        ) : askFailed || !proposal ? (
+        ) : !proposal ? (
           <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-3 text-sm text-status-fail-text">
             <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
-            <span className="min-w-0 flex-1">{propose.error?.message ?? 'Could not draft the tickets.'}</span>
-            <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => propose.reset()}>Retry</Button>
+            <span className="min-w-0 flex-1">{savedError ?? propose.error?.message ?? 'Could not draft the tickets.'}</span>
+            <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => { propose.reset(); setSavedError(null); setSaved('idle') }}>Retry</Button>
           </div>
         ) : (
           <div className="space-y-3">
+            {askFailed && (
+              <div role="alert" data-testid="split-again-failed" className="flex flex-wrap items-center gap-3 rounded-xl border border-status-fail-text/30 p-3 text-sm text-status-fail-text">
+                <CircleAlertIcon className="size-4 shrink-0" aria-hidden />
+                <span className="min-w-0 flex-1">Could not draft a new split; your tickets are kept. {propose.error?.message}</span>
+                <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => propose.reset()}>Dismiss</Button>
+              </div>
+            )}
             {proposal.fallback && (
               <p role="status" data-testid="split-fallback" className="rounded-lg bg-status-warn/10 p-2.5 text-sm text-status-warn-text">
                 {proposal.paused ? 'The run budget is used up, so this is one ticket made from the brief. Edit it, or raise the budget and try again.' : 'The draft failed, so this is one ticket made from the brief. Edit it as you like.'}
               </p>
             )}
+            {(proposal.warnings ?? []).length > 0 && (
+              <div role="status" data-testid="split-warnings" className="rounded-lg bg-status-warn/10 p-2.5 text-sm text-status-warn-text">
+                <p className="font-medium">We fixed the draft to match your brief:</p>
+                <ul className="list-disc space-y-0.5 pl-5">{(proposal.warnings ?? []).map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}</ul>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <span className="mr-auto text-xs text-muted-foreground">Saved proposal</span>
+              {confirmAgain ? (
+                <div role="alert" data-testid="split-again-confirm" className="flex flex-wrap items-center gap-2 text-sm">
+                  <span>Replace your edits with a new draft? Costs up to $0.50.</span>
+                  <Button size="sm" className="max-md:h-11" data-testid="split-again-yes" onClick={runAgain}>Replace</Button>
+                  <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => setConfirmAgain(false)}>Keep my edits</Button>
+                </div>
+              ) : (
+                <Hint text="Runs the agent again (up to $0.50) and replaces the tickets below, with your edits.">
+                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="split-again" onClick={askAgain}>Propose again</Button>
+                </Hint>
+              )}
+            </div>
             <SpecReviewNote workflows={noSpec} onAdded={(w) => setSpecAdded((a) => [...a, w])} />
             {tickets.map((t, i) => (
               <TicketCard

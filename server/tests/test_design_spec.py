@@ -88,7 +88,7 @@ def test_the_requirements_block_is_replaced_never_doubled():
 
 def _req(*owners: list[str]) -> FinishRequest:
     return FinishRequest(tickets=[
-        FinishTicket(key=f"t{i}", title=f"Ticket {i}", body="## Goal\n\nx\n", requirements=ids) for i, ids in enumerate(owners, 1)
+        FinishTicket(key=f"t{i}", title=f"Ticket {i}", body="## Goal\n\nx\n\n## Screens and states\n\n- Other: state\n", requirements=ids) for i, ids in enumerate(owners, 1)
     ])
 
 
@@ -302,7 +302,7 @@ def test_the_gate_names_the_requirement_states_that_have_no_shot_and_finish_refu
 
         monkeypatch.setattr(df.DesignFinisher, "_use_approved_shots", lose_detail)
         with pytest.raises(df.GateBlocked, match=r"\[R\d+\] Detail") as err:
-            await fin.finish(n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body="## Goal\n\nx\n")]), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+            await fin.finish(n, FinishRequest(tickets=[FinishTicket(key="t1", title="T", body="## Goal\n\nx\n\n## Screens and states\n\n- Other: state\n")]), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
         assert "verify: screenshot" in str(err.value)
         await h.rt.stop()
 
