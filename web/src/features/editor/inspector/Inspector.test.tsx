@@ -35,7 +35,9 @@ beforeEach(() => {
 })
 
 function setup(nodeId: string) {
-  const store = createEditorStore(phase5Graph())
+  const graph = phase5Graph()
+  graph.nodes.push({ id: 'n_studio', type: 'studio', name: 'Design studio', position: { x: 640, y: 400 }, instructions: null })
+  const store = createEditorStore(graph)
   store.getState().selectNode(nodeId)
   renderApp(
     <EditorStoreContext.Provider value={store}>
@@ -103,6 +105,28 @@ describe('inspector: review node', () => {
     expect(await screen.findByTestId('review-instructions-preview')).toBeInTheDocument()
     await user.clear(screen.getByTestId('inspector-review-instructions'))
     expect(node()).toMatchObject({ instructions: null })
+  })
+})
+
+describe('inspector: studio node', () => {
+  it('sets and clears the Build and Changes model and effort', async () => {
+    const user = userEvent.setup()
+    const { node } = setup('n_studio')
+    for (const g of ['build', 'apply'] as const) {
+      const model = await screen.findByTestId(`inspector-studio-${g}-model`)
+      await user.type(model, 'claude-x')
+      expect(node()).toMatchObject({ [`${g}_model`]: 'claude-x' })
+      await user.clear(model)
+      expect(node()).toMatchObject({ [`${g}_model`]: null })
+      const effort = screen.getByTestId(`inspector-studio-${g}-effort`)
+      expect(effort).toHaveTextContent('Default')
+      await user.click(effort)
+      await user.click(await screen.findByRole('option', { name: 'xhigh' }))
+      expect(node()).toMatchObject({ [`${g}_effort`]: 'xhigh' })
+      await user.click(screen.getByTestId(`inspector-studio-${g}-effort`))
+      await user.click(await screen.findByRole('option', { name: 'Default' }))
+      expect(node()).toMatchObject({ [`${g}_effort`]: null })
+    }
   })
 })
 

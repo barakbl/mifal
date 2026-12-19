@@ -768,3 +768,94 @@ def test_a_change_the_designer_never_reports_gets_a_reason_and_stays_approved(tm
         await h.rt.stop()
 
     run(main())
+
+
+# -- model and effort of a job (#1112) --------------------------------------------------------------------------
+
+def publish_studio(h: Harness, **fields) -> int:
+    """Publish a new version of the design workflow whose studio step has these fields, and activate it."""
+    from mifal.workflows import WorkflowStore
+
+    store = WorkflowStore(h.project)
+    graph = store.active("design").graph.model_copy(deep=True)
+    node = next(n for n in graph.nodes if n.type == "studio")
+    for key, value in fields.items():
+        setattr(node, key, value)
+    version = store.publish("design", graph)
+    store.set_active("design", version.version)
+    return version.version
+
+
+def write_designer(h: Harness, extra: str = "") -> None:
+    (h.project.agents_dir / db.DESIGNER_FILE).write_text(
+        f"---\nname: Designer\nrole: coder\ntools: Read, Write\n{extra}---\nMy house style.\n", encoding="utf-8",
+    )
+
+
+async def build_then_apply(tmp_path, before=None):
+    h, studio, n = await parked(tmp_path)
+    if before:
+        before(h)
+    seen = recording(h)
+    b = db.DesignBuilder(studio)
+    b.build(n, "a")
+    await db.drain()
+    b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="Wider"))
+    b.apply(n, "a", ApplyRequest(version="v1"))
+    await db.drain()
+    jobs = h.record(n).studio_jobs
+    return h, b, n, seen, jobs
+
+
+def test_a_build_runs_at_high_effort_and_an_apply_at_the_model_default(tmp_path):
+    async def main():
+        h, b, n, seen, jobs = await build_then_apply(tmp_path)
+        assert [(r.model, r.effort) for r in (seen[0], seen[2])] == [("claude-opus-5-5", "high"), ("claude-sonnet-5-5", None)]
+        assert [(j.model, j.effort) for j in jobs] == [("claude-opus-5-5", "high"), ("claude-sonnet-5-5", None)]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_designer_file_sets_the_build_effort_and_the_studio_step_wins(tmp_path):
+    async def main():
+        h, b, n, seen, jobs = await build_then_apply(tmp_path, lambda h: write_designer(h, "effort: medium\nmodel: claude-sonnet-5-5\n"))
+        assert (seen[0].model, seen[0].effort) == ("claude-sonnet-5-5", "medium")
+        assert seen[2].effort is None  # the file never sets the Apply job
+        await h.rt.stop()
+        h, b, n, seen, jobs = await build_then_apply(
+            tmp_path / "two", lambda h: (write_designer(h, "effort: medium\nmodel: claude-sonnet-5-5\n"),
+                                         publish_studio(h, build_effort="xhigh", build_model="claude-haiku-5-5")),
+        )
+        assert (seen[0].model, seen[0].effort) == ("claude-haiku-5-5", "xhigh")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_studio_step_sets_the_apply_model_and_effort(tmp_path):
+    async def main():
+        h, b, n, seen, jobs = await build_then_apply(
+            tmp_path, lambda h: publish_studio(h, apply_model="claude-opus-5-5", apply_effort="max"),
+        )
+        assert (seen[2].model, seen[2].effort) == ("claude-opus-5-5", "max")
+        assert (jobs[1].model, jobs[1].effort) == ("claude-opus-5-5", "max")
+        assert (seen[0].model, seen[0].effort) == ("claude-opus-5-5", "high")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_newly_published_version_reaches_the_next_build_of_an_open_run(tmp_path):
+    async def main():
+        h, studio, n = await parked(tmp_path)  # the run started on version 1
+        assert h.record(n).workflow_version == 1
+        seen = recording(h)
+        publish_studio(h, build_effort="low")
+        b = db.DesignBuilder(studio)
+        b.build(n, "a")
+        await db.drain()
+        assert seen[0].effort == "low" and h.record(n).studio_jobs[0].effort == "low"
+        await h.rt.stop()
+
+    run(main())

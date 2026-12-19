@@ -26,6 +26,7 @@ class StudioJob(BaseModel):
     kind: str  # what the job is for (set by the studio action that starts it)
     status: StudioJobStatus = "running"
     model: str | None = None
+    effort: str | None = None  # the effort the job ran at (None: the model's own)
     started_at: str
     ended_at: str | None = None
     duration_ms: int | None = None

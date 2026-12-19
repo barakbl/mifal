@@ -374,9 +374,22 @@ class Studio:
         )
         return done
 
+    def studio_settings(self, record: RunRecord) -> Any:
+        """The studio step of the board's ACTIVE workflow version (not the version the run started on); None when there is none."""
+        if not record.workflow_id:
+            return None
+        from .workflows import WorkflowNotFound, WorkflowStore
+        try:
+            version = WorkflowStore(self.project).active(record.workflow_id)
+        except WorkflowNotFound:
+            return None
+        if version is None:
+            return None
+        return next((n for n in version.graph.nodes if n.type == "studio"), None)
+
     def begin_job(
         self, number: int, *, kind: str, prompt: str, system_prompt: str, model: str | None, max_budget_usd: float,
-        option: str | None = None, version: str | None = None,
+        option: str | None = None, version: str | None = None, effort: str | None = None,
     ) -> tuple[StudioJob, Path]:
         """Record a running job and hold its cap back from the budget (synchronously, so a request can refuse at once)."""
         record = self.latest(number)
@@ -387,7 +400,7 @@ class Studio:
                 f"the run budget of ${record.studio_budget_usd:.2f} is used up: the studio is paused; raise it to go on"
             )
         job = StudioJob(
-            id=f"j{len(record.studio_jobs) + 1}", kind=kind, model=model or load_settings(self.project).default_model,
+            id=f"j{len(record.studio_jobs) + 1}", kind=kind, model=model or load_settings(self.project).default_model, effort=effort,
             started_at=now_iso(), phase="starting", phase_at=now_iso(), cap_usd=round(min(max_budget_usd, remaining), 6), option=option, version=version,
         )
         design = self.paths.design_dir(record.ticket, record.seq)

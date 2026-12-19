@@ -11,6 +11,7 @@ export interface StudioJob {
   kind: string
   status: StudioJobStatus
   model: string | null
+  effort?: string | null
   started_at: string
   ended_at: string | null
   duration_ms: number | null

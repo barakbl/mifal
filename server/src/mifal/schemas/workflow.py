@@ -144,6 +144,11 @@ class StudioNode(_BaseNode):
 
     type: Literal["studio"]
     instructions: str | None = None  # shown on the studio page
+    #: model / effort of the first build of an option and of Apply changes (None = the default, docs/design-studio.md)
+    build_model: str | None = None
+    build_effort: Effort | None = None
+    apply_model: str | None = None
+    apply_effort: Effort | None = None
 
 
 class NetNode(_BaseNode):
