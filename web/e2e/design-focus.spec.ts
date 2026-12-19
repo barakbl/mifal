@@ -44,10 +44,10 @@ test.describe('design focus view', () => {
     // the sandbox is the studio page's: scripts only, and the server's CSP is the same
     const demo = view.getByTestId('demo-frame')
     await expect(demo).toBeVisible({ timeout: 30_000 })
-    expect(await demo.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(await demo.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
     const src = (await demo.getAttribute('src'))!
     const served = await request.get(src.split('#')[0])
-    expect(served.headers()['content-security-policy']).toContain('sandbox allow-scripts')
+    expect(served.headers()['content-security-policy']).toContain('sandbox allow-scripts allow-forms')
     expect(served.headers()['content-security-policy']).not.toContain('allow-same-origin')
 
     // phone: a 360 px frame centred; desktop: it fills the window

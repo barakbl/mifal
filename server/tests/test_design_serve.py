@@ -64,7 +64,7 @@ def test_demo_is_served_with_the_strict_csp(parked):
     assert directives["script-src"] == ["'self'"]
     assert directives["form-action"] == ["'none'"]
     assert directives["base-uri"] == ["'none'"]
-    assert directives["sandbox"] == ["allow-scripts"]  # a demo opened in its own tab is still an opaque origin
+    assert directives["sandbox"] == ["allow-scripts", "allow-forms"]  # still an opaque origin in its own tab
     assert "allow-same-origin" not in csp
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["referrer-policy"] == "no-referrer"
@@ -190,9 +190,11 @@ def test_the_sandbox_and_csp_of_the_demo_are_what_they_were_before_the_focus_vie
     """The focus view frames the demo exactly as the studio page does: scripts only, no origin token, no network."""
     assert DEMO_CSP == (
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
-        "form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+        "form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-forms"
     )
-    assert "allow-same-origin" not in DEMO_CSP
+    assert DEMO_CSP.endswith("sandbox allow-scripts allow-forms") and "form-action 'none'" in DEMO_CSP
+    for token in ("allow-same-origin", "allow-top-navigation", "allow-popups", "allow-modals"):
+        assert token not in DEMO_CSP
 
 
 def test_a_linked_sheet_is_themed_on_request_and_nothing_else_changes(parked, project: Project):

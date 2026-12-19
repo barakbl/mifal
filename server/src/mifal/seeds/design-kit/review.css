@@ -17,7 +17,10 @@ html[data-theme="dark"] .mifal-review-ui { --mr-bg: #1f2937; --mr-fg: #f3f4f6; -
   display: flex; align-items: center; gap: 6px; width: 100%; max-width: 100%; overflow: hidden; padding: 4px 6px;
   background: var(--mr-bg); border-bottom: 1px solid var(--mr-line); box-shadow: 0 1px 6px rgba(0, 0, 0, .25); pointer-events: auto;
 }
-.mifal-review-tab { position: absolute; top: 0; right: 8px; pointer-events: auto; border-radius: 0 0 8px 8px; }
+.mifal-review-btn.mifal-review-tab { position: absolute; top: 0; right: 8px; min-height: 28px; height: 28px; padding: 0 10px; pointer-events: auto; border-radius: 0 0 8px 8px; }
+/* the bar's own strip: the demo renders below it; review.js sets --mifal-review-h and moves viewport-pinned elements down */
+html.mifal-review-on { padding-top: var(--mifal-review-h, 0px); }
+[data-mifal-shift] { top: calc(var(--mifal-orig-top, 0px) + var(--mifal-review-h, 0px)) !important; }
 .mifal-review-notice { margin: 4px auto 0; width: fit-content; max-width: calc(100% - 16px); padding: 4px 10px; border-radius: 6px; background: var(--mr-bg); border: 1px solid var(--mr-line); pointer-events: none; }
 .mifal-review-count {
   margin-left: auto; min-width: 28px; padding: 2px 8px; border-radius: 999px; text-align: center; font-weight: 600;
@@ -41,10 +44,10 @@ html[data-theme="dark"] .mifal-review-ui { --mr-bg: #1f2937; --mr-fg: #f3f4f6; -
 }
 
 .mifal-review-box, .mifal-review-panel {
-  position: fixed; z-index: 2147483647; width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - 64px); overflow: auto; padding: 10px;
+  position: fixed; z-index: 2147483647; width: 320px; max-width: calc(100vw - 16px); max-height: calc(100vh - var(--mifal-review-h, 53px) - 11px); overflow: auto; padding: 10px;
   background: var(--mr-bg); border: 1px solid var(--mr-line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
 }
-.mifal-review-panel { top: 56px; right: 8px; }
+.mifal-review-panel { top: calc(var(--mifal-review-h, 53px) + 3px); right: 8px; }
 .mifal-review-box-head { font-weight: 700; margin-bottom: 6px; }
 .mifal-review-text {
   display: block; width: 100%; font: inherit; color: var(--mr-fg); background: var(--mr-bg); border: 1px solid var(--mr-line); border-radius: 8px;

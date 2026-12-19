@@ -1,7 +1,8 @@
 """Design studio under `/api` (docs/design-studio.md): state, jobs, budget, and the sandboxed demo files.
 
 Demos are written by agents, so they are untrusted: every served file carries a strict CSP and the web app renders
-them only in `<iframe sandbox="allow-scripts">` (never `allow-same-origin`). The CSP itself also has a `sandbox`
+them only in `<iframe sandbox="allow-scripts allow-forms">` (never `allow-same-origin`). `allow-forms` lets the demo's own `submit`
+handler run; `form-action 'none'` still blocks a real submission. The CSP itself also has a `sandbox`
 directive, so a demo opened in its own tab is still an opaque origin without mifal's cookies or storage."""
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ DEMO_CSP = "; ".join([
     "form-action 'none'",
     "base-uri 'none'",
     "frame-ancestors 'self'",
-    "sandbox allow-scripts",
+    "sandbox allow-scripts allow-forms",
 ])
 
 DEMO_HEADERS = {

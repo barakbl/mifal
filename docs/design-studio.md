@@ -28,7 +28,7 @@ the page has an **Open full screen** button (a link with `target=_blank`, `rel=n
 
 `/r/<repo>/design/<issue>/view?option=<k>&version=<v>` (opened in a new tab; `FocusViewPage.tsx`) is a full-screen working
 view of one demo, to judge and change the design at real size on a desktop and a phone. The demo is in the **same sandboxed
-frame with the same CSP** as everywhere (`sandbox="allow-scripts"`, opaque origin, no `allow-same-origin`; `DemoFrame`); only
+frame with the same CSP** as everywhere (`sandbox="allow-scripts allow-forms"`, opaque origin, no `allow-same-origin`; `DemoFrame`); only
 mifal's toolbar and panel are around it, and a test pins both. The state is in the URL, so a link reopens the same view:
 `option`, `version` (default: the latest), `view` (`phone` | `desktop`; default `phone`), `theme` (`light` | `dark`; default
 `light`), `screen` and `state` (names from the brief). A value it does not know falls back to its default.
@@ -122,11 +122,14 @@ inside its version folder: `..`, absolute paths, backslashes and symlinks are re
 `GET /api/repos/<repo>/issues/<n>/design/demo/<option>/<version>/<path>`. Only html, css, js, svg, png, json and woff2
 are served. Demos are written by agents, so they are untrusted:
 
-- The web app renders them only in `<iframe sandbox="allow-scripts">`, never with the same-origin token: the demo is an
+- The web app renders them only in `<iframe sandbox="allow-scripts allow-forms">`, never with the same-origin token: the demo is an
   opaque origin and cannot reach mifal's API, cookies or storage, or the parent page.
 - Every served file carries `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
-  img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts`.
-  There is no `connect-src`, so `fetch`, XHR and WebSocket are blocked, and no form can go anywhere. The `sandbox`
+  img-src 'self' data:; font-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-forms`.
+  There is no `connect-src`, so `fetch`, XHR and WebSocket are blocked, and no form can go anywhere (`form-action 'none'`).
+  `allow-forms` is there because without it the browser stops a submission before the `submit` event fires, so the demo's own
+  handler ("+ Idea", a one-line box) never runs in the studio; with it the handler runs and a real submission is still blocked.
+  Never `allow-same-origin`, `allow-top-navigation*`, `allow-popups` or `allow-modals` (pinned by `test_design_serve.py`). The `sandbox`
   directive keeps a demo opened in its own tab an opaque origin too.
 - Also `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
 
@@ -890,6 +893,13 @@ or failed with the reason. The Versions card marks the published versions and ha
 A published demo (on the site, or opened from its ZIP) carries a **review bar** (`seeds/design-kit/review.js` and
 `review.css`, classic scripts like `kit.js`; publish copies them into the demo and adds the tags to each `.html`). It
 works at an `https://` URL and from disk (`file://`), and sends nothing anywhere: no `fetch`, no network.
+
+The bar never covers the demo (#1138): it takes its own strip. `review.js` sets `--mifal-review-h` (the bar's height, or the
+thin `Review` tab's when collapsed) on `<html>`, `review.css` gives `html.mifal-review-on` that much `padding-top`, and an
+element pinned to the viewport top (`position: fixed` or `sticky`, computed `top` between 0 and the bar's height) gets
+`data-mifal-shift` and is moved down by the same amount, so a `position: fixed; top: 0` header stays clickable. The shift is
+re-measured on resize, on open / collapse and (debounced) when the demo's classes, styles or nodes change; markers use
+`getBoundingClientRect()`, so they follow the moved layout, and `data-mifal-shift` is not part of a recorded selector.
 
 The demo's identity comes from `mifal-demo.js`, which publish writes next to them. It is a classic script (the page's CSP
 blocks `fetch`): `window.mifalDemo = {repo, issue, ticket, slug, option, version, title, published_at}` (the review bar reads `ticket`, `slug`, `option`, `version` and `published_at`).

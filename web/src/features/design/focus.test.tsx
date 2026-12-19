@@ -90,7 +90,7 @@ describe('the frame', () => {
     renderPage('/r/test/design/9/view?option=a&version=v1')
     const frame = await screen.findByTestId('demo-frame')
     expect(frame).toHaveAttribute('src', expect.stringContaining('/a/v1/index.html'))
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
     expect(frame.getAttribute('sandbox')).not.toContain('allow-same-origin')
     expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
   })

@@ -346,7 +346,7 @@ describe('a built demo', () => {
     expect(frames.map((f) => f.getAttribute('src'))).toEqual([
       expect.stringContaining('/a/v1/index.html'), expect.stringContaining('/a/v2/index.html'),
     ])
-    expect(frames.every((f) => f.getAttribute('sandbox') === 'allow-scripts')).toBe(true)
+    expect(frames.every((f) => f.getAttribute('sandbox') === 'allow-scripts allow-forms')).toBe(true)
     await userEvent.selectOptions(within(view).getByTestId('compare-left'), 'v2')
     expect(within(view).getAllByTestId('demo-frame')[0]).toHaveAttribute('src', expect.stringContaining('/a/v2/index.html'))
     await userEvent.click(screen.getByTestId('compare-toggle'))
