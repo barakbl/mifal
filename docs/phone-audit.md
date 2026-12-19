@@ -40,7 +40,7 @@ Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `ur
 
 - `cd web && npx playwright test --project=phone-audit` (builds the app, boots the e2e server on port 8790; `E2E_REUSE=1` reuses one).
 - `mifal phone-audit [--route PATTERN ...] [--url URL] [--no-open] [--json] [--web-dir DIR] [--out DIR] [--sizes 360,390] [--themes light,dark]`: runs the same, prints the failures and opens the
-  contact sheet. With `--url` it audits a running app (for example `http://127.0.0.1:8765`): no seed, no known list, it only reports.
+  contact sheet. With `--url` it audits a running app (for example `http://127.0.0.1:4995`): no seed, no known list, it only reports.
 - Exit code 1 when there are new failures.
 
 ## CI

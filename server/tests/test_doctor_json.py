@@ -166,7 +166,7 @@ def test_server_down(monkeypatch):
     code, report = run_json()
     server = by_id(report)["server"]
     assert code == 1 and server["ok"] is False and server["fix"] == "nohup mifal serve >/dev/null 2>&1 &"
-    assert "http://127.0.0.1:8765" in server["detail"]
+    assert "http://127.0.0.1:4995" in server["detail"]
     assert by_id(report)["port"]["ok"] is True  # nothing listens: the port is free
 
 
@@ -174,7 +174,7 @@ def test_port_taken_by_another_program(monkeypatch):
     monkeypatch.setattr(doctor, "_probe_health", lambda host, port: None)
     port = by_id(run_json()[1])["port"]
     assert port["ok"] is False and port["fix_needs_person"] is True
-    assert port["fix"].startswith("lsof -i :8765")
+    assert port["fix"].startswith("lsof -i :4995")
 
 
 def test_port_check_against_a_real_listener():

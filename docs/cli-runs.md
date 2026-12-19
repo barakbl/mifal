@@ -9,7 +9,7 @@ the global `/api/events` stream.
 
 - `--repo ID` picks the repo. Without it, the one registered repo (`mifal repo list`) whose path contains the
   current directory is used; no match, or several, is an error.
-- The server is `http://127.0.0.1:<port>`, with the port from the global settings (default 8765). `--url`
+- The server is `http://127.0.0.1:<port>`, with the port from the global settings (default 4995). `--url`
   overrides it. When it cannot be reached the command says so and suggests `mifal serve`.
 - `--home` selects another mifal home, as for `mifal repo`.
 

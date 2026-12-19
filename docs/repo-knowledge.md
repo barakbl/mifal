@@ -716,5 +716,5 @@ that are succeeded or failed, never cancelled or explore):
   - Never call real GitHub or Claude in tests.
   - Tests use a tmp `MIFAL_HOME` and a tmp `MIFAL_CLAUDE_DIR`.
   - Never read or write `~/.mifal`, `~/.claude`, `~/dev/tvil`, `~/dev/mifal-playground` or `.sandbox*`.
-  - Never use ports 5173 or 8765.
+  - Never use ports 4995, 5173 or 8765.
   - Do not commit.

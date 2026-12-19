@@ -180,7 +180,7 @@ def test_fs_inspect(two, project, tmp_path):
 
 def test_global_settings_roundtrip_and_events(two):
     got = two.get("/api/settings").json()
-    assert got["max_concurrent_total"] == 2 and got["max_concurrent_checks"] == 2 and got["poll_interval_s"] == 30 and got["port"] == 8765
+    assert got["max_concurrent_total"] == 2 and got["max_concurrent_checks"] == 2 and got["poll_interval_s"] == 30 and got["port"] == 4995
     q = two.app.state.hub.bus.subscribe()
     r = two.put("/api/settings", json={**got, "max_concurrent_total": 7, "poll_interval_s": 60})
     assert r.status_code == 200 and r.json()["max_concurrent_total"] == 7

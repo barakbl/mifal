@@ -17,6 +17,7 @@ import typer
 from .runtime.states import is_stopped
 from . import __version__, cli_json, cli_safe, self_update, service, tailscale as ts_mod
 from .app import BIND_HOST_ENV
+from .config import DEFAULT_PORT
 from .cli_help import (
     EXIT_INTERRUPTED,
     EXIT_NOT_FOUND,
@@ -115,7 +116,9 @@ def version() -> None:
 
 
 def _open_home(home: Path | None) -> Home:
-    return open_home(home)
+    opened = open_home(home)
+    service.migrate_port_from_plist(opened)
+    return opened
 
 
 def _tailscale_preflight(settings, bind_host: str) -> str:
@@ -140,7 +143,7 @@ def _tailscale_preflight_or_exit(settings, bind_host: str) -> str:
 
 
 _HOST_HELP = "Bind host (default: global settings, 127.0.0.1)."
-_PORT_HELP = "Bind port (default: global settings, 8765)."
+_PORT_HELP = f"Bind port (default: global settings, {DEFAULT_PORT})."
 
 
 @app.command()
@@ -270,7 +273,7 @@ def _run_service(call) -> None:
 @doc(changes="local files: the launchd agent plist; starts the service; may save the tailscale setting", needs="macOS", output="text lines; --json: {schema, ok, lines[]} (what the text shows)", example="mifal service install", exit="0 ok, 1 failed, 2 bad usage")
 def service_install(
     host: Annotated[Optional[str], typer.Option(help="Bind host (default: global settings, 127.0.0.1).")] = None,
-    port: Annotated[Optional[int], typer.Option(help="Bind port (default: global settings, 8765).")] = None,
+    port: Annotated[Optional[int], typer.Option(help=_PORT_HELP)] = None,
     tailscale: Annotated[bool, typer.Option("--tailscale", help="Also reach mifal over your tailnet (tailscale serve; saved as a setting).")] = False,
     dry_run: DryRunOpt = False,
     home: HomeOpt = None,
