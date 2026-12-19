@@ -80,6 +80,8 @@ HEALTH_INTERVAL_S = 30.0
 ATTENTION_EVENTS = frozenset({"board", "run", "runtime", "repos", "workflows", "knowledge", "brain", "profile"})
 ATTENTION_POLL_S = 0.3  # how often the flag set by the events is looked at: a burst is one rebuild
 ATTENTION_TICK_S = 60.0
+#: at most one rebuild of the attention list (and so of the repo counts) per this many seconds (#1118)
+ATTENTION_MIN_S = 2.0
 #: phase 6: how often an owning runtime fetches its base branch and checks whether the setup files changed
 REVERIFY_INTERVAL_S = 15 * 60.0
 REVERIFY_FIRST_S = 30.0
@@ -295,8 +297,12 @@ class Hub:
         #: the chat push of the latest attention list runs here, so a slow chat never delays the refresh (#780)
         self._chat_push_task: asyncio.Task[None] | None = None
         self._chat_push_next: AttentionList | None = None
-        #: (when, per-repo counts) of the last list `summaries` built; the repos list is polled (#780)
-        self._counts_cache: tuple[float, dict[str, int]] | None = None
+        #: per-repo counts of the last list built; `GET /api/repos` serves these and never rebuilds (#1118)
+        self._attn_counts: dict[str, int] | None = None
+        self._clock: Callable[[], float] = time.monotonic  # injectable: tests drive the debounce with a fake clock
+        self._attention_last = float("-inf")  # when the loop last rebuilt
+        self._attention_idle = 0.0
+        self._own_repos = False  # True while the hub publishes the `repos` event of changed counts itself
         self._attention_dirty = False  # set by `_on_bus_event` from any thread
         self._attention_silent = False
         self._attention_sig: str | None = None  # signature of the last list the `attention` event announced
@@ -599,6 +605,14 @@ class Hub:
             return False
         if self.mode == "ui":  # every pass, not only a changed one: failed sends are retried and switches re-read
             self._push_to_chat(lst)
+        by_repo = dict(lst.counts.by_repo)
+        previous, self._attn_counts = self._attn_counts, by_repo
+        if previous is not None and previous != by_repo:
+            self._own_repos = True  # synchronous listeners: `_on_bus_event` skips this one, it is no new change
+            try:
+                self.bus.repos()  # the repos list is refetched; it serves these counts
+            finally:
+                self._own_repos = False
         sig = attention_mod.signature(lst)
         if sig == self._attention_sig:
             return False
@@ -635,9 +649,10 @@ class Hub:
     def _on_bus_event(self, event: dict[str, Any]) -> None:
         """Runs on whichever thread publishes: only marks the list as possibly changed (it wakes no loop)."""
         kind = event.get("type")
+        if kind == "repos" and self._own_repos:
+            return
         if kind in ATTENTION_EVENTS and not event.get("light"):
             self._attention_dirty = True
-            self._counts_cache = None
             if kind == "repos":
                 self._attention_silent = True  # clients refetch on `repos` anyway: a new baseline
 
@@ -647,18 +662,27 @@ class Hub:
         self.bus.listen(self._on_bus_event)
         try:
             await self.refresh_attention(silent=True)  # the baseline: the first change after start is announced
-            idle = 0.0
+            self._attention_last = self._clock()
             while True:
                 await asyncio.sleep(ATTENTION_POLL_S)
-                idle += ATTENTION_POLL_S
-                if not self._attention_dirty and idle < ATTENTION_TICK_S:
-                    continue
-                silent = self._attention_silent
-                self._attention_dirty = self._attention_silent = False
-                idle = 0.0
-                await self.refresh_attention(silent)
+                await self._attention_tick(ATTENTION_POLL_S)
         finally:
             self.bus.unlisten(self._on_bus_event)
+
+    async def _attention_tick(self, elapsed: float) -> bool:
+        """One look at the flag set by the events: rebuild when it is set (or the slow tick came), at most once per
+        `ATTENTION_MIN_S`; a burst inside the window is rebuilt when the window ends."""
+        self._attention_idle += elapsed
+        if not self._attention_dirty and self._attention_idle < ATTENTION_TICK_S:
+            return False
+        if self._clock() - self._attention_last < ATTENTION_MIN_S:
+            return False
+        silent = self._attention_silent
+        self._attention_dirty = self._attention_silent = False
+        self._attention_idle = 0.0
+        self._attention_last = self._clock()
+        await self.refresh_attention(silent)
+        return True
 
     async def _health_loop(self) -> None:
         while True:
@@ -933,17 +957,15 @@ class Hub:
     def summary(self, repo_id: str) -> RepoSummary:
         return self._summary(self._row(repo_id))
 
-    COUNTS_TTL_S = 3.0
-
     def _attention_counts(self) -> dict[str, int]:
-        """Per-repo attention counts for the repos list. A running server (background loops) reuses the last pass for a
-        few seconds, until an event that can change the list; the list is polled and reads `run.json` per question."""
-        hit = self._counts_cache
-        if self.background and hit is not None and time.monotonic() - hit[0] < self.COUNTS_TTL_S:
-            return hit[1]
+        """Per-repo attention counts for the repos list. A running server serves the last counts the background loop
+        built (`refresh_attention`) and builds them on the request only the first time, before any pass ran (#1118).
+        A hub without background loops (CLI, tests) builds fresh ones every time."""
+        if self.background and self._attn_counts is not None:
+            return self._attn_counts
         counts = attention_mod.build(self).counts.by_repo
         if self.background:
-            self._counts_cache = (time.monotonic(), counts)
+            self._attn_counts = counts
         return counts
 
     def summaries(self) -> RepoList:

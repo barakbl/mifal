@@ -167,8 +167,22 @@ Errors: unknown repo 404; missing repo 409 `reason=repo_missing` (registry/summa
 ## 7. Live updates
 
 One SSE stream. Every event a runtime emits carries `repo` (the `ScopedBus` adds it). New global event
-`{"type": "repos"}` when the registry or a repo's state changes. The web client invalidates `['repo', id, …]`
-keys for repo events, and the `repos` list (coalesced, ~120 ms) for `board`/`runtime`/`run` events so the overview stays live.
+`{"type": "repos"}` when the registry or a repo's state changes, or when a repo's attention counts changed. The web client
+invalidates `['repo', id, …]` keys for repo events (coalesced, ~120 ms). `board`, `runtime` and `run` events no longer
+refetch the `repos` list; the server's `repos` event does.
+
+**One stream per browser (#1118).** Chrome allows 6 HTTP/1.1 connections to a host, and a stream per tab left every
+other request waiting once 5 or 6 tabs were open. Tabs of one origin share one `/api/events` connection
+(`web/src/lib/api/sharedStream.ts`): a leader tab, elected with the Web Locks API (`navigator.locks`, lock
+`mifal-events-leader`), holds the stream and relays each event over a `BroadcastChannel` (`mifal-events`). Every tab
+applies each event to its own query client. When the leader's tab closes, the browser grants the lock to another tab,
+which opens the stream and invalidates its queries (it may have missed events, as after a reconnect). Without
+`navigator.locks` or `BroadcastChannel`, each tab keeps its own stream. The Daily stream stays per page.
+
+**The repo list's counts (#1118).** `GET /api/repos` never builds the attention list on the request: it serves the counts
+of the last pass, and builds them once only when none exist yet (the first request after start). The hub's background
+attention loop rebuilds after the events that can change them, at most once per `ATTENTION_MIN_S` (2 s; a burst inside
+the window is rebuilt when it ends), and publishes `repos` only when the counts changed.
 
 ## 8. Old layouts
 

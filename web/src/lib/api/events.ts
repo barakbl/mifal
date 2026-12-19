@@ -1,10 +1,11 @@
 // SHARED CONTRACT — live updates over Server-Sent Events (docs/phase2.md §10).
-// `useServerEvents()` is mounted once (RootLayout). Phase 3: one stream for every repo; events carry `repo`. It invalidates TanStack queries and fans trace
+// `useServerEvents()` is mounted once (RootLayout). Phase 3: one stream for every repo; events carry `repo`. #1118: the tabs of a browser share one stream (sharedStream.ts). It invalidates TanStack queries and fans trace
 // notifications out to subscribers (`onTrace`). Reconnects with backoff; refetches everything on reconnect.
 import { useEffect } from 'react'
 import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
-import { EVENTS_URL, qk } from './client'
+import { qk } from './client'
+import { startSharedStream } from './sharedStream'
 import { putStepProgress } from './stepProgress'
 import type { RunDetail, ServerEvent } from './types'
 
@@ -143,8 +144,8 @@ export function applyServerEvent(qc: QueryClient, e: ServerEvent) {
     queue(qc, qk.runtime(repo))
     return
   }
-  // overview counts, live runs, switcher dots (step/trace events change none of those)
-  if (e.type === 'board' || e.type === 'runtime' || e.type === 'run') queue(qc, qk.repos)
+  // the overview counts, live runs and switcher dots come with the server's own `repos` event (#1118): it recounts in the
+  // background and publishes when the counts changed, so board/runtime/run events do not refetch the repo list
   switch (e.type) {
     case 'board':
       // phase 4: boards are per workflow; `workflow: null` = every board of the repo
@@ -197,40 +198,10 @@ export function useServerEvents() {
   const qc = useQueryClient()
   const setConnected = useLiveStatus((s) => s.setConnected)
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return
-    let es: EventSource | null = null
-    let retry = 0
-    let timer: number | undefined
-    let closed = false
-
-    const connect = () => {
-      es = new EventSource(EVENTS_URL)
-      es.onopen = () => {
-        if (retry > 0) void qc.invalidateQueries() // we may have missed events
-        retry = 0
-        setConnected(true)
-      }
-      es.onmessage = (msg) => {
-        try {
-          applyServerEvent(qc, JSON.parse(msg.data) as ServerEvent)
-        } catch {
-          /* ignore malformed */
-        }
-      }
-      es.onerror = () => {
-        setConnected(false)
-        es?.close()
-        if (closed) return
-        retry += 1
-        timer = window.setTimeout(connect, Math.min(15_000, 500 * 2 ** Math.min(retry, 5)))
-      }
-    }
-    connect()
-    return () => {
-      closed = true
-      window.clearTimeout(timer)
-      es?.close()
-      setConnected(false)
-    }
+    return startSharedStream({
+      onEvent: (e) => applyServerEvent(qc, e),
+      onStatus: setConnected,
+      onResync: () => void qc.invalidateQueries(), // we may have missed events
+    })
   }, [qc, setConnected])
 }

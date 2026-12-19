@@ -82,11 +82,16 @@ router = APIRouter(prefix="/api")
 
 
 @router.get("/health")
-def health() -> Health:
+def health(request: Request) -> Health:
     from .. import disk
     from ..home import home_dir
 
-    return Health(version=__version__, disk_free_gb=round(disk.free_gb(home_dir()), 1))
+    watchdog = getattr(request.app.state, "watchdog", None)
+    return Health(
+        version=__version__,
+        disk_free_gb=round(disk.free_gb(home_dir()), 1),
+        loop_lag_max_ms=watchdog.max_lag_ms() if watchdog is not None else 0.0,
+    )
 
 
 @router.get("/time-report")

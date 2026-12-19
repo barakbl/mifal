@@ -17,6 +17,7 @@ from . import __version__
 from . import home as home_mod
 from . import hub as hub_mod
 from . import logs as logs_mod
+from .loop_watchdog import LoopWatchdog
 from .logs import request_duration_s
 from .api.deps import ApiError, CreatedNotPlaced
 from .api.add_routes import router as add_router
@@ -135,6 +136,9 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logs_mod.setup(hub.home.root)
         hub.bus.bind_loop(asyncio.get_running_loop())
+        watchdog = LoopWatchdog()
+        watchdog.start()
+        app.state.watchdog = watchdog
         app.state.stopping = asyncio.Event()
         install_server_exit_hook()
         await hub.start()
@@ -143,6 +147,7 @@ def create_app(
         finally:
             app.state.stopping.set()  # ends open SSE streams
             await hub.stop()
+            await watchdog.stop()
             logs_mod.teardown()
 
     app = FastAPI(title="mifal", version=__version__, lifespan=lifespan)
