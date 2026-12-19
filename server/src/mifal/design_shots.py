@@ -31,7 +31,7 @@ log = logging.getLogger("mifal.design_shots")
 
 ORIGIN = "http://demo.invalid"
 VIEWPORT_SIZES = {"360": (360, 740), "desktop": (1280, 800)}
-MAX_ITEMS = 30
+MAX_ITEMS = 150
 PAGE_TIMEOUT_MS = 15_000
 INSTALL_HINT = "install the browser with `python -m playwright install chromium`"
 INDEX_JSON = "index.json"
@@ -99,8 +99,8 @@ def slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", short.lower().strip()).strip("-")[:40] or "x"
 
 
-def plan_shots(brief: DesignBrief) -> list[ShotItem]:
-    """One item per screen x state (a screen without states gives one). Capped; file names are unique and safe."""
+def all_shot_items(brief: DesignBrief) -> list[ShotItem]:
+    """One item per screen x state (a screen without states gives one), not capped; file names are unique and safe."""
     items: list[ShotItem] = []
     seen: set[str] = set()
     for screen in brief.screens:
@@ -112,7 +112,12 @@ def plan_shots(brief: DesignBrief) -> list[ShotItem]:
                 n += 1
             seen.add(item.file)
             items.append(item)
-    return items[:MAX_ITEMS] or [ShotItem("Demo", "", "", "")]
+    return items
+
+
+def plan_shots(brief: DesignBrief) -> list[ShotItem]:
+    """The items the studio shoots: all_shot_items, at most MAX_ITEMS, in brief order (a brief without screens gives one)."""
+    return all_shot_items(brief)[:MAX_ITEMS] or [ShotItem("Demo", "", "", "")]
 
 
 def duplicate_state_slugs(brief: DesignBrief) -> list[str]:

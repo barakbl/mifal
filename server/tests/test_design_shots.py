@@ -42,7 +42,16 @@ def test_slugs_are_safe_and_names_that_collide_stay_apart():
     assert shots.slug("???") == "x"
     brief = parse_brief_markdown("# T\n\n## Screens\n- **A b**\n- **A-b**\n")
     assert [i.file for i in shots.plan_shots(brief)] == ["a-b--default.png", "a-b-2--default.png"]
-    assert len(shots.plan_shots(parse_brief_markdown("# T\n\n## Screens\n" + "".join(f"- **S{i}**\n" for i in range(50))))) == shots.MAX_ITEMS
+    assert shots.MAX_ITEMS == 150
+
+
+def test_every_state_of_a_big_brief_is_planned(monkeypatch):
+    brief = parse_brief_markdown(
+        "# T\n\n## Screens\n" + "".join(f"- **S{i}**\n" + "".join(f"  - st{k}\n" for k in range(7)) for i in range(10))
+    )
+    assert len(shots.plan_shots(brief)) == 70 and len(shots.all_shot_items(brief)) == 70
+    monkeypatch.setattr(shots, "MAX_ITEMS", 5)
+    assert len(shots.plan_shots(brief)) == 5 and len(shots.all_shot_items(brief)) == 70
 
 
 def test_a_brief_without_screens_still_gets_one_shot():

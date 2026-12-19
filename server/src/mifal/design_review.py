@@ -37,7 +37,8 @@ from .design_build import (
 )
 from .design_selector import parse_selector
 from .design_spec import build_requirements, shotless, shotless_message
-from .design_shots import duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
+from . import design_shots
+from .design_shots import all_shot_items, duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
@@ -367,7 +368,7 @@ class DesignReview:
         if not versions:
             raise BadPin("Nothing is built yet.")
         brief = self._brief_for(design, option, versions[-1])
-        if not any(i.screen == screen and i.state == state for i in plan_shots(brief)):
+        if not any(i.screen == screen and i.state == state for i in all_shot_items(brief)):
             raise BadPin(f"{_state_name(screen, state)} is not a state of the brief")
         return record, design
 
@@ -516,11 +517,21 @@ class DesignReview:
                 + ". Retake the screenshots, rebuild the links, or override each with a reason."
             )
         index = read_index(design, option, latest)
+        brief = self._brief_for(design, option, latest)
+        every = all_shot_items(brief) if brief.screens else []
+        cap = design_shots.MAX_ITEMS
+        if any(_override_key(i.screen, i.state) not in overrides for i in every[cap:]):
+            blockers.append(
+                f"the brief has {len(every)} states and the studio shoots at most {cap}: split the design or override the rest"
+            )
         if index.get("status") == "ok":
             named = {(m.screen, m.state) for m in missing}
+            planned = {(i.screen, i.state) for i in plan_shots(brief)}
+            planned_screens = {i.screen for i in plan_shots(brief)}
             lacking = [
-                r for r in shotless(build_requirements(self._brief_for(design, option, latest), [], []), self._reached_shots(design, option, latest), overrides)
+                r for r in shotless(build_requirements(brief, [], []), self._reached_shots(design, option, latest), overrides)
                 if (r.screen, r.state or "") not in named
+                and ((r.screen, r.state) in planned if r.state else r.screen in planned_screens)
             ]
             if lacking:
                 blockers.append(

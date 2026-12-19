@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import struct
-import zlib
-
 import pytest
+from PIL import Image
 from test_design_build import built, design_of
 from test_design_review import COLORS, SCREEN_COLORS, _png, again, asked, fake_shots, reviewed  # noqa: F401  (autouse fixture)
 from test_design_run import run
@@ -21,15 +19,10 @@ from mifal.schemas import AddPinRequest, ApplyRequest, DecisionRequest, PatchPin
 
 def _wide(path, width: int, bad: set[int] = frozenset(), delta: int = 100):
     """A `width` x 1 RGB PNG, grey 50; the pixels in `bad` are brighter by `delta`."""
-    raw = b"\x00" + b"".join(bytes([50 + (delta if x in bad else 0)] * 3) for x in range(width))
-
-    def chunk(kind: bytes, body: bytes) -> bytes:
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-
-    path.write_bytes(
-        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, 1, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-    )
+    img = Image.new("RGB", (width, 1), (50, 50, 50))
+    for x in bad:
+        img.putpixel((x, 0), (50 + delta,) * 3)
+    img.save(path)
     return path
 
 
@@ -45,6 +38,42 @@ def test_the_pixel_diff_has_a_small_tolerance(tmp_path):
     assert da.png_changed(a, tmp_path / "junk.png") and da.png_changed(a, tmp_path / "missing.png")
     (tmp_path / "junk2.png").write_bytes(b"junk")
     assert not da.png_changed(tmp_path / "junk.png", tmp_path / "junk2.png")  # the same bytes are the same
+
+
+def _block(path, mode: str, rows: int, delta: int):
+    """A 100 x 100 image, grey 100, whose first `rows` rows are brighter by `delta` in every channel."""
+    color = (100,) * len(mode)
+    img = Image.new(mode, (100, 100), color)
+    if rows:
+        img.paste(tuple(100 + delta for _ in mode), (0, 0, 100, rows))
+    img.save(path)
+    return path
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA"])
+def test_the_diff_counts_a_block_of_pixels_for_rgb_and_rgba(tmp_path, mode):
+    base = _block(tmp_path / "base.png", mode, 0, 0)
+    assert not da.png_changed(base, _block(tmp_path / "same.png", mode, 0, 0))
+    assert not da.png_changed(base, _block(tmp_path / "noise.png", mode, 100, da.TOLERANCE))  # every pixel, within tolerance
+    assert da.png_changed(base, _block(tmp_path / "big.png", mode, 1, da.TOLERANCE + 1))  # 1% of the pixels
+    assert not da.png_changed(base, _block(tmp_path / "small.png", mode, 0, 0))  # nothing
+    # 10 000 pixels * MAX_DIFF_SHARE = 20: a block of 20 pixels is under the share, 30 is over
+    under, over = tmp_path / "under.png", tmp_path / "over.png"
+    for path, n in ((under, 20), (over, 30)):
+        img = Image.new(mode, (100, 100), (100,) * len(mode))
+        img.paste((120,) * len(mode), (0, 0, n, 1))
+        img.save(path)
+    assert not da.png_changed(base, under)
+    assert da.png_changed(base, over)
+
+
+def test_a_different_mode_is_changed(tmp_path):
+    rgb = _block(tmp_path / "rgb.png", "RGB", 0, 0)
+    assert da.png_changed(rgb, _block(tmp_path / "rgba.png", "RGBA", 0, 0))
+
+
+def test_the_pure_python_decoder_is_gone():
+    assert not hasattr(da, "_decode")
 
 
 def _approve(rv, n, *screens):
