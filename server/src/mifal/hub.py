@@ -299,6 +299,7 @@ class Hub:
         self._chat_push_next: AttentionList | None = None
         #: per-repo counts of the last list built; `GET /api/repos` serves these and never rebuilds (#1118)
         self._attn_counts: dict[str, int] | None = None
+        self._repos_shown: str | None = None  # the repo list as last seen by the refresh: `repos` goes out on a change
         self._clock: Callable[[], float] = time.monotonic  # injectable: tests drive the debounce with a fake clock
         self._attention_last = float("-inf")  # when the loop last rebuilt
         self._attention_idle = 0.0
@@ -606,8 +607,14 @@ class Hub:
         if self.mode == "ui":  # every pass, not only a changed one: failed sends are retried and switches re-read
             self._push_to_chat(lst)
         by_repo = dict(lst.counts.by_repo)
-        previous, self._attn_counts = self._attn_counts, by_repo
-        if previous is not None and previous != by_repo:
+        self._attn_counts = by_repo
+        try:  # the list shows more than the counts (live runs, column counts, runtime): publish on any change
+            shown = (await self._io(self.summaries)).model_dump_json(exclude={"last_repo"})
+        except Exception:
+            log.exception("could not build the repo list")
+            shown = None
+        previous, self._repos_shown = self._repos_shown, shown
+        if previous is not None and previous != shown:
             self._own_repos = True  # synchronous listeners: `_on_bus_event` skips this one, it is no new change
             try:
                 self.bus.repos()  # the repos list is refetched; it serves these counts

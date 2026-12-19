@@ -158,6 +158,29 @@ describe('startSharedStream', () => {
     expect(FakeEventSource.all).toHaveLength(1)
   })
 
+  it('a stop before the first lock callback runs opens no stream and holds no lock', async () => {
+    const held: string[] = []
+    vi.stubGlobal('navigator', {
+      locks: {
+        // the browser grants the lock later than the call, as it does
+        request: (name: string, _o: object, cb: LockCb) =>
+          Promise.resolve().then(async () => {
+            held.push(name)
+            try {
+              return await cb({ name })
+            } finally {
+              held.pop()
+            }
+          }),
+      },
+    })
+    const stop = startSharedStream(tab().handlers)
+    stop()
+    await flush()
+    expect(FakeEventSource.all).toHaveLength(0)
+    expect(held).toHaveLength(0)
+  })
+
   it('without navigator.locks each tab opens its own stream', async () => {
     vi.stubGlobal('navigator', {})
     const a = tab()

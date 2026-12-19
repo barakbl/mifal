@@ -84,7 +84,21 @@ def test_repos_is_published_only_when_the_counts_changed(client, hub):
     repos_events()
     client.portal.call(hub.refresh_attention)
     assert repos_events() == 0  # nothing changed
-    hub._attn_counts = {"test": 99}  # the served counts are not the real ones any more
+    hub._repos_shown = "{}"  # the list announced last is not the real one any more
     client.portal.call(hub.refresh_attention)
     assert repos_events() == 1
     assert hub._attention_dirty is False  # its own event does not call for another rebuild
+
+
+def test_repos_is_published_when_a_run_starts(client, hub, monkeypatch):
+    ctx_of(client)
+    q = hub.bus.subscribe()
+    client.portal.call(hub.refresh_attention, True)  # the baseline
+    while not q.empty():
+        q.get_nowait()
+    monkeypatch.setattr(hub.slots, "running", lambda: 1)  # a run starts: no attention count moves
+    client.portal.call(hub.refresh_attention)
+    kinds = []
+    while not q.empty():
+        kinds.append(q.get_nowait()["type"])
+    assert kinds.count("repos") == 1

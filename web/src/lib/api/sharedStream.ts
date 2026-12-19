@@ -92,6 +92,7 @@ export function startSharedStream(h: StreamHandlers): () => void {
   }
 
   const lead = (takeover: boolean) => {
+    if (stopped) return undefined
     leading = true
     closeStream = openStream(
       { ...h, onStatus: (c) => { lastStatus = c; h.onStatus(c) } },
@@ -111,6 +112,7 @@ export function startSharedStream(h: StreamHandlers): () => void {
 
   void locks
     .request(LEADER_LOCK, { ifAvailable: true }, (lock) => {
+      if (stopped) return undefined
       if (lock) return lead(false)
       post({ kind: 'hello' }) // someone else leads: learn whether its stream is up
       // queue for the lock: it is granted when the leader's tab closes
