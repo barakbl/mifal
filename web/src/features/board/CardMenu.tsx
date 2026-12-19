@@ -11,6 +11,7 @@ import { isActive, useTypeMap, useWorkflows } from '@/features/workflows/hooks'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import type { BoardCard, BoardColumn } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { useOneMoreRound } from '@/features/runs/hooks'
 import { useBoardCtx } from './context'
 import { availableActions, sendBackBlock, type CardAction } from './lib'
 
@@ -26,6 +27,7 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
   retry_merge: { label: 'Retry merge', icon: GitMergeIcon },
   send_back: { label: 'Send back to Coder…', icon: SendIcon },
+  one_more_round: { label: 'One more round', icon: SendIcon, hint: 'Sends it back to the Coder with the findings left, on the same PR' },
   move_up: { label: 'Move up', icon: ArrowUpIcon },
   move_down: { label: 'Move down', icon: ArrowDownIcon },
   move_top: { label: 'Move to top of line', icon: ArrowUpToLineIcon },
@@ -70,6 +72,19 @@ function MoveToWorkflow({ number }: { number: number }) {
   )
 }
 
+/** "One more round": only when the server says the failed run has an open PR to send back on. */
+function OneMoreRoundItem({ number }: { number: number }) {
+  const { runAction } = useBoardCtx()
+  const q = useOneMoreRound(number, true)
+  const m = ACTION_META.one_more_round
+  if (!q.data?.available) return null
+  return (
+    <DropdownMenuItem data-testid="action-one_more_round" onClick={() => runAction('one_more_round', number)}>
+      <m.icon /> {m.label}
+    </DropdownMenuItem>
+  )
+}
+
 /** The ⋯ menu on a card: every action that is valid for the card's current state. */
 export function CardMenu({ card, column, className }: { card: BoardCard; column: BoardColumn | undefined; className?: string }) {
   const { runAction, merge, lineMoves } = useBoardCtx()
@@ -98,6 +113,7 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
       <DropdownMenuContent align="end" className="w-52 max-md:[&_[data-slot=dropdown-menu-item]]:min-h-11">
         {primary.map((a) => {
           if (a === 'move_workflow') return <MoveToWorkflow key={a} number={card.number} />
+          if (a === 'one_more_round') return <OneMoreRoundItem key={a} number={card.number} />
           const m = ACTION_META[a]
           const blocked = a === 'send_back' ? sendBackBlock(card) : null
           if ((a === 'move_up' || a === 'move_down' || a === 'move_top') && moves && !moves[a === 'move_up' ? 'up' : a === 'move_down' ? 'down' : 'top']) {

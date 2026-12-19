@@ -178,6 +178,17 @@ def test_github_errors_become_502(api, rt):
     assert r.status_code == 502 and r.json() == {"detail": "gh is not logged in"}
 
 
+def test_retry_of_a_retries_exhausted_run_is_a_409_with_its_code_and_one_more_round_is_read(api, rt):
+    text = "error: resuming replays the used-up review rounds and fails the same way. next: send it back for one more round (mifal issue send-back 5), or retry from scratch"
+    rt.errors["retry"] = MoveRefused("retries_exhausted", text)
+    r = api.post(f"{R}/issues/5/retry", json={"mode": "resume"})
+    assert r.status_code == 409 and r.json()["detail"] == text and r.json()["code"] == "retries_exhausted"
+    assert api.get(f"{R}/issues/5/one-more-round").json() == {"available": True, "pr": 11, "note": "- [blocking] left"}
+    rt.errors["one_more_round"] = LookupError("Issue #5 has no runs")
+    r = api.get(f"{R}/issues/5/one-more-round")
+    assert r.status_code == 404 and r.json() == {"detail": "Issue #5 has no runs"}
+
+
 def test_cancel_and_retry(api, rt):
     assert api.post(f"{R}/issues/5/cancel").json()["ticket"] == "5"
     assert api.post(f"{R}/issues/5/retry", json={"mode": "scratch"}).json()["status"] == "queued"

@@ -95,6 +95,7 @@ from ..schemas import (
     RepoSettingsView,
     ResearchItem,
     RetryRequest,
+    OneMoreRound,
     SendBackRequest,
     RunChatRequest,
     RunChatResponse,
@@ -450,6 +451,16 @@ async def hold_resume(number: IssueParam, request: Request) -> RunSummary:
 async def stack_cancel(number: IssueParam, request: Request) -> list[RunSummary]:
     """A paused stacked run: cancel every run stacked on its failed blocker."""
     return await _stack_action(number, _runtime(request).stack_cancel)  # type: ignore[no-any-return]
+
+
+@router.get("/issues/{number}/one-more-round")
+async def one_more_round(number: IssueParam, request: Request) -> OneMoreRound:
+    """Whether the failed run of the issue used up its review rounds and its PR is still open (Send back can go one
+    more round), and the findings left, as the note to start the dialog with. No writes."""
+    try:
+        return OneMoreRound(**await _runtime(request).one_more_round(number))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"Issue #{number} has no runs") from exc
 
 
 @router.post("/issues/{number}/send-back")

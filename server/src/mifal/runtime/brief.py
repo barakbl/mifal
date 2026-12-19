@@ -58,6 +58,8 @@ class FeedbackBrief:
     #: the owner sent the finished run back (docs/workflows.md): their note, and the failed merge stage's text if any
     note: str | None = None
     failure_text: str | None = None
+    #: the findings a run that used up its review rounds left (confirmed and unclear ones), shown before the note
+    findings_text: str | None = None
     #: a stand-in the Coder declared waits on a ticket that has merged now (issue #532)
     stub_text: str | None = None
 
@@ -1399,8 +1401,12 @@ def _feedback_section(fb: FeedbackBrief | None) -> str:
             "The owner reviewed the finished work and sent it back with the note below. Apply it on top of the work "
             "already on this branch, as new commits: do not reset, rebase or start over, and keep what is right.",
             "",
-            _cap(fb.note, _OUTPUT_CAP),
         ]
+        if fb.findings_text:
+            parts += ["### Findings left from the last review round", "",
+                      "The review rounds ran out with these findings still open (confirmed or unclear). Fix them:", "",
+                      _cap(fb.findings_text, _OUTPUT_CAP), "", "### The owner's note", ""]
+        parts.append(_cap(fb.note, _OUTPUT_CAP))
         if fb.failure_text:
             parts += ["", "### The merge failed", "", "The merge stage failed after the rebase. This is what it reported:", "",
                       _cap(fb.failure_text, _OUTPUT_CAP)]

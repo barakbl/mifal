@@ -123,6 +123,7 @@ from .repos import (
 )
 from .review import (
     AcceptDesignRequest, AnswerReviewRequest, CloseFailedRequest, CloseReviewRequest, FinishDesignRequest, SEND_BACK_NOTE_MAX,
+    OneMoreRound,
     SendBackRequest,
 )
 from .context import (
@@ -295,7 +296,7 @@ __all__ = [
     "RunSummary", "RuntimeLimits", "RuntimeLimitsOverride", "RuntimeSettings", "RuntimeState",
     "RuntimeStatus", "SEND_BACK_NOTE_MAX", "SETUP_TARGET", "SKILL_CHAT_TYPES", "SKILL_DOES",
     "SKILL_EXTRA_TOOLS", "SKILL_ICON_PATTERN", "SKILL_ID_PATTERN", "SKILL_LABEL_MAX",
-    "STEP_ID_PATTERN", "SendBackRequest", "ServerEvent", "SetActiveVersionRequest", "SetupRecord", "StepProgressData",
+    "STEP_ID_PATTERN", "OneMoreRound", "SendBackRequest", "ServerEvent", "SetActiveVersionRequest", "SetupRecord", "StepProgressData",
     "SkillCandidate", "SkillChatType", "SkillDetail", "SkillDoes", "SkillExtraTool", "SkillFile",
     "SkillFileDiff", "SkillHubResult", "SkillHubSearchResponse", "SkillImportFailure",
     "SkillImportPreview", "SkillImportRequest", "SkillImportResult", "SkillRule", "SkillRuleEntry",

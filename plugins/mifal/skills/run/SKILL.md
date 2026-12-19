@@ -69,7 +69,7 @@ If `answer` or `close` exits with code 2 the run is not waiting (somebody answer
 
 ## 4. When it ends
 
-On the final line, report the result: succeeded, failed (with the error) or cancelled, and the PR URL if there is one. For a failed run offer `mifal issue retry <n> --mode resume` (continue at the failed step) or `--mode scratch` (a fresh run).
+On the final line, report the result: succeeded, failed (with the error) or cancelled, and the PR URL if there is one. For a failed run offer `mifal issue retry <n> --mode resume` (continue at the failed step) or `--mode scratch` (a fresh run). When it failed with `retries_exhausted` and has an open PR, resume is refused: offer `mifal issue send-back <n> --note "..."` (one more round on the same PR, with a full retry budget) or `--mode scratch`.
 
 ## Safety rules
 

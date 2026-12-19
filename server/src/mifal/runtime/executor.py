@@ -2006,7 +2006,7 @@ class RunExecutor:
         if fb.kind == "sendback":
             return FeedbackBrief(
                 review_body=fb.note or "", reviewer=fb.reviewer, comments=[], base=self.record.base_branch or "",
-                note=fb.note or "", failure_text=fb.failure_text,
+                note=fb.note or "", failure_text=fb.failure_text, findings_text=fb.findings_text,
             )
         if fb.kind == "checks":
             return FeedbackBrief(review_body="", reviewer=fb.reviewer, comments=[], base=self.record.base_branch or "",

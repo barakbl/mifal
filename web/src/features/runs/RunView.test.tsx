@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getRun: vi.fn(), listRuns: vi.fn(), getRunEvents: vi.fn(), getStep: vi.fn(), getTrace: vi.fn(), getStepFile: vi.fn(),
       cancelIssue: vi.fn(), retryIssue: vi.fn(), rerunReviews: vi.fn(), sendBack: vi.fn(), getWorkflowBoard: vi.fn(), listWorkflows: vi.fn(), listWorkflowTypes: vi.fn(),
-      getShots: vi.fn(), getPublishSettings: vi.fn(),
+      getShots: vi.fn(), getPublishSettings: vi.fn(), oneMoreRound: vi.fn(),
     },
   }
 })
@@ -278,10 +278,11 @@ describe('tokens', () => {
 
 describe('failed runs', () => {
   it('shows the error banner and retry actions, expanding the failed step', async () => {
-    const { onSelectSeq } = setup(buildFailedRun())
+    const failed13 = buildFailedRun()
+    failed13.record.error = { reason: 'step_error', message: 'Agent crashed: connection reset', step: '13-coder' }
+    const { onSelectSeq } = setup(failed13)
     const banner = await screen.findByTestId('error-banner')
-    expect(banner).toHaveTextContent('Retries exhausted')
-    expect(banner).toHaveTextContent('limit is 3 retries')
+    expect(banner).toHaveTextContent('Agent crashed')
     const rows = await screen.findAllByTestId('step-row')
     const failed = rows.find((r) => r.getAttribute('data-step') === '13-coder')!
     expect(within(failed).getByTestId('step-toggle')).toHaveAttribute('aria-expanded', 'true')
@@ -365,6 +366,51 @@ describe('states', () => {
     m.listWorkflowTypes.mockResolvedValue([{ id: 'dev', name: 'Development', icon: 'code', color: 'blue', builtin: true, has_template: true }])
     renderWithProviders(<RunView ticket="42" seq={2} onSelectSeq={() => {}} />)
     await waitFor(() => expect(screen.getByTestId('run-workflow')).toHaveTextContent(/Development\s*· v1/))
+  })
+})
+
+describe('one more round', () => {
+  const PR = { number: 9, url: 'https://github.com/acme/app/pull/9' }
+  const exhausted = (extra = {}) => {
+    const d = buildFailedRun()
+    Object.assign(d.record, { seq: 3, ...extra })
+    m.listRuns.mockResolvedValue([{ ...summary(3), status: 'failed' }, summary(2), summary(1)])
+    return d
+  }
+
+  it('shows for retries_exhausted with an open PR, fills in the findings and offers only a scratch retry', async () => {
+    m.oneMoreRound.mockResolvedValue({ available: true, pr: 9, note: '- [blocking] Join drops the last verdict' })
+    const d = exhausted()
+    setup(d, 3)
+    m.listRuns.mockResolvedValue([{ ...summary(3), status: 'failed' }, summary(2), summary(1)])
+    const btn = await screen.findByTestId('run-one-more-round')
+    expect(screen.queryByRole('button', { name: /Resume from failed step/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Retry from scratch/ })).toBeInTheDocument()
+    await userEvent.click(btn)
+    expect(await screen.findByTestId('send-back-note')).toHaveValue('- [blocking] Join drops the last verdict\n\n')
+    m.sendBack.mockResolvedValue({ ...summary(4), kind: 'feedback', status: 'queued' })
+    await userEvent.type(screen.getByTestId('send-back-note'), 'and the empty case')
+    await userEvent.click(screen.getByTestId('send-back-confirm'))
+    await waitFor(() => expect(m.sendBack).toHaveBeenCalledWith('test', 42, '- [blocking] Join drops the last verdict\n\nand the empty case'))
+  })
+
+  it('is absent when the server finds no open PR', async () => {
+    m.oneMoreRound.mockResolvedValue({ available: false, pr: null, note: '' })
+    setup(exhausted({ pr: PR }), 3)
+    await screen.findByTestId('run-header')
+    await waitFor(() => expect(m.oneMoreRound).toHaveBeenCalled())
+    expect(screen.queryByTestId('run-one-more-round')).not.toBeInTheDocument()
+  })
+
+  it('is absent, and not asked for, for a failure that is not retries_exhausted', async () => {
+    m.oneMoreRound.mockResolvedValue({ available: true, pr: 9, note: 'x' })
+    const d = exhausted({ pr: PR })
+    d.record.error = { reason: 'step_error', message: 'boom', step: '13-coder' }
+    setup(d, 3)
+    await screen.findByTestId('run-header')
+    expect(screen.queryByTestId('run-one-more-round')).not.toBeInTheDocument()
+    expect(m.oneMoreRound).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Resume from failed step/ })).toBeInTheDocument()
   })
 })
 

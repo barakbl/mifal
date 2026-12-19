@@ -39,7 +39,7 @@ import { sendBackBlock } from '@/features/board/lib'
 import { InspectorPanel } from './InspectorPanel'
 import { RunVerify } from './RunVerify'
 import { canRetryMerge, canSendBackFromMerge, useRetryMerge } from '@/features/board/merge'
-import { useRunBoard } from './hooks'
+import { useOneMoreRound, useRunBoard } from './hooks'
 import { RunStory } from './RunStory'
 import { describeError, estimateRerunCost, mergeHeaderState, outcomeLine, type MergeTone } from './lib/model'
 
@@ -168,6 +168,10 @@ export function RunHeader({
   const latestSeq = runs.reduce((m, x) => Math.max(m, x.seq), 0)
   const notLatest = runs.length > 0 && r.seq < latestSeq
   const canSendBackRun = isIssue && !!r.pr && r.status === 'succeeded'
+  // a failed run that used up its review rounds: one more round (Send back on the PR of this or an earlier run) instead of Resume
+  const exhausted = isIssue && r.status === 'failed' && r.error?.reason === 'retries_exhausted'
+  const oneMore = useOneMoreRound(issueNo, exhausted && !notLatest)
+  const canOneMore = exhausted && !notLatest && !!oneMore.data?.available
   const wf = r.workflow_id
   const wfList = useQuery({ queryKey: qk.workflows(repo), queryFn: () => api.listWorkflows(repo), enabled: !!wf, staleTime: 10_000 })
   const typeMap = useTypeMap()
@@ -407,14 +411,21 @@ export function RunHeader({
             <RotateCcwIcon />Retry merge
           </Button>
         )}
+        {canOneMore && (
+          <Button size="sm" variant="outline" data-testid="run-one-more-round" className="max-md:h-11" onClick={() => setSendingBack(true)}>
+            <SendIcon />One more round
+          </Button>
+        )}
         {terminal && isIssue && (
           <>
             <Button size="sm" variant="outline" onClick={() => retry.mutate({ mode: 'scratch' })} disabled={retry.isPending}>
               <RotateCcwIcon />Retry from scratch
             </Button>
-            <Button size="sm" variant="outline" onClick={() => retry.mutate({ mode: 'resume' })} disabled={retry.isPending}>
-              <StepForwardIcon />Resume from failed step
-            </Button>
+            {!exhausted && (
+              <Button size="sm" variant="outline" onClick={() => retry.mutate({ mode: 'resume' })} disabled={retry.isPending}>
+                <StepForwardIcon />Resume from failed step
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -455,6 +466,7 @@ export function RunHeader({
         number={sendingBack && issueNo != null ? issueNo : null}
         pr={r.pr?.number ?? null}
         failure={sendBackFailure}
+        initialNote={canOneMore ? oneMore.data?.note : null}
         onClose={() => setSendingBack(false)}
         onSent={(run) => { refresh(); onSelectSeq(run.seq) }}
       />

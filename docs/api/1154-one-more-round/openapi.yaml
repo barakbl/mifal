@@ -1,0 +1,50 @@
+openapi: 3.1.0
+info:
+  title: One more round
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/issues/{number}/one-more-round:
+    get:
+      summary: Whether a failed retries_exhausted run can go one more round, and the findings left
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, pr, note]
+                properties:
+                  available: {type: boolean}
+                  pr: {type: [integer, 'null']}
+                  note: {type: string}
+              examples:
+                open:
+                  value: {available: true, pr: 1152, note: '- [blocking] Join drops the last verdict (executor.py:1880)'}
+                none:
+                  value: {available: false, pr: null, note: ''}
+        '404':
+          description: no runs for the issue
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: 'Issue #7 has no runs'}
+  /api/repos/{repo}/issues/{number}/retry:
+    post:
+      summary: Resume of a retries_exhausted run is refused
+      responses:
+        '409':
+          description: refused
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail: {type: string}
+                  code: {type: string}
+              example:
+                detail: 'error: resuming replays the used-up review rounds and fails the same way. next: send it back for one more round (mifal issue send-back 7), or retry from scratch'
+                code: retries_exhausted

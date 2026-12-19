@@ -63,6 +63,17 @@ describe('availableActions', () => {
     }
   })
 
+  it('offers One more round, not Resume, for a failed run that used up its review rounds', () => {
+    const failed = (reason: string) => card(8, 'failed', { run: run({ ticket: '8', status: 'failed', current: [], error: { reason, message: 'm', step: '04-coder' } }) })
+    const exhausted = availableActions(failed('retries_exhausted'), col('failed'))
+    expect(exhausted).toContain('one_more_round')
+    expect(exhausted).toContain('retry_scratch')
+    expect(exhausted).not.toContain('resume')
+    const other = availableActions(failed('step_error'), col('failed'))
+    expect(other).not.toContain('one_more_round')
+    expect(other).toContain('resume')
+  })
+
   it('offers Rerun reviews only for an open issue whose run succeeded or waits with a PR', () => {
     const pr = { number: 31, url: 'https://github.com/acme/widgets/pull/31' }
     const open = (status: 'succeeded' | 'waiting' | 'failed' | 'running', extra = {}) =>

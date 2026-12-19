@@ -174,6 +174,11 @@ class StubRuntime:
         self._maybe_raise("send_back")
         return self._summary(str(number))
 
+    async def one_more_round(self, number: int) -> dict:
+        self.calls.append(("one_more_round", number))
+        self._maybe_raise("one_more_round")
+        return {"available": True, "pr": 11, "note": "- [blocking] left"}
+
     async def stack_retry_blocker(self, number: int) -> RunSummary:
         self.calls.append(("stack_retry_blocker", number))
         self._maybe_raise("stack_retry_blocker")
