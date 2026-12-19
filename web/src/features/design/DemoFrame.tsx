@@ -3,8 +3,8 @@ import { designUrl } from '@/lib/api/client'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-/** The only sandbox tokens a demo gets: it may run scripts and nothing else. */
-export const DEMO_SANDBOX = 'allow-scripts'
+/** The only sandbox tokens a demo gets: it may run scripts and submit its own forms (the `submit` handler runs; the CSP's `form-action 'none'` blocks a real submission), and nothing else. */
+export const DEMO_SANDBOX = 'allow-scripts allow-forms'
 
 /**
  * One version of a demo, in a sandboxed frame. Demos are written by agents, so they are untrusted:

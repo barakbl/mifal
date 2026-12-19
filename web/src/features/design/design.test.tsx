@@ -61,8 +61,8 @@ describe('DemoFrame', () => {
       </MemoryRouter>,
     )
     const frame = screen.getByTestId('demo-frame')
-    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
-    expect(frame.getAttribute('sandbox')!.split(/\s+/)).toEqual(['allow-scripts'])
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms')
+    expect(frame.getAttribute('sandbox')!.split(/\s+/)).toEqual(['allow-scripts', 'allow-forms'])
     expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
     expect(frame).toHaveAttribute('src', '/api/repos/test/issues/9/design/demo/a/v2/index.html')
   })
@@ -97,7 +97,7 @@ describe('DesignStudioPage', () => {
     renderPage('/r/test/design/9?step=options')
     const frame = await screen.findByTestId('demo-frame')
     expect(frame).toHaveAttribute('src', '/api/repos/test/issues/9/design/demo/a/v2/index.html')
-    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-forms')
   })
 
   it('pauses at the cap and raises the budget from the studio', async () => {

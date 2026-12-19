@@ -386,10 +386,58 @@
     summaryEl.focus();
   }
 
+  /* The bar takes its own strip: <html> gets padding-top of the bar's height, and an element pinned to the viewport top
+   * (fixed or sticky, top within the bar) is moved down by it, so no demo control sits under the bar. Order matters:
+   * remove every shift, measure, then re-apply, so the original top is read from the unshifted style. */
+  var SHIFT = "data-mifal-shift", ORIG = "--mifal-orig-top", HVAR = "--mifal-review-h";
+  var observer = null, reflowQueued = false;
+  function observe() {
+    if (observer) observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
+  }
+  function reflow() {
+    if (!root) return;
+    if (observer) observer.disconnect();
+    try {
+      var html = document.documentElement;
+      Array.prototype.forEach.call(document.querySelectorAll("[" + SHIFT + "]"), function (n) {
+        n.removeAttribute(SHIFT);
+        n.style.removeProperty(ORIG);
+      });
+      var strip = collapsed ? tab : bar;
+      var h = Math.ceil(strip.getBoundingClientRect().height) || 0;
+      html.style.setProperty(HVAR, h + "px");
+      html.classList.add(PREFIX + "-on");
+      var found = [];
+      Array.prototype.forEach.call(document.body.querySelectorAll("*"), function (n) {
+        if (isOwn(n)) return;
+        var cs = window.getComputedStyle(n);
+        if (cs.position !== "fixed" && cs.position !== "sticky") return;
+        var m = /^(-?[\d.]+)px$/.exec(cs.top);
+        if (!m) return;
+        var top = parseFloat(m[1]);
+        if (top >= 0 && top < h) found.push([n, top]);
+      });
+      found.forEach(function (f) {
+        f[0].style.setProperty(ORIG, f[1] + "px");
+        f[0].setAttribute(SHIFT, "");
+      });
+    } finally {
+      observe();
+    }
+    drawMarkers();
+  }
+  function scheduleReflow() {
+    if (reflowQueued) return;
+    reflowQueued = true;
+    var run = safe("reflow", function () { reflowQueued = false; reflow(); });
+    if (window.requestAnimationFrame) window.requestAnimationFrame(run); else run();
+  }
+
   function setCollapsed(on) {
     collapsed = on;
     bar.hidden = on;
     tab.hidden = !on;
+    reflow();
     if (on) { setMode(false); closeBox(); closePanel(); }
     (on ? tab : collapseBtn).focus();
   }
@@ -431,9 +479,18 @@
     });
     document.addEventListener("keydown", safe("key", onKey), true);
     window.addEventListener("hashchange", safe("hash", function () { drawMarkers(); if (panelEl) fillPanel(); }));
-    window.addEventListener("resize", safe("resize", drawMarkers));
+    window.addEventListener("resize", safe("resize", scheduleReflow));
+    if (window.MutationObserver) {
+      observer = new MutationObserver(function (list) {
+        for (var i = 0; i < list.length; i++) {
+          var t = list[i].target;
+          if (t && t.nodeType === 1 && !isOwn(t) && t.getAttribute && !(list[i].type === "childList" && !list[i].addedNodes.length)) { scheduleReflow(); return; }
+        }
+      });
+    }
     window.addEventListener("scroll", scheduleDraw, true); // only nested scroll containers move an element; coalesced
     refresh();
+    reflow();
   }
 
   window.__mifalReview = { selectorOf: selectorOf, resolve: resolve, key: KEY };
