@@ -58,6 +58,17 @@ def proj(tmp_path: Path):
     return Project(root=root, config={})
 
 
+def test_a_webp_design_shot_is_paired_with_the_png_built_shot(proj, tmp_path):
+    folder = make_design(proj.root)
+    (folder / "screenshots/360-light/a--b.png").unlink()
+    (folder / "screenshots/360-light/a--b.webp").write_bytes(b"RIFF0000WEBP")
+    out = shots_page.build_package(proj, 1097, tmp_path / "out")
+    assert (out / "img/design/360-light/a--b.webp").is_file()
+    assert not (out / "img/design/360-light/a--b.png").exists()
+    page = (out / "index.html").read_text()
+    assert 'src="img/design/360-light/a--b.webp"' in page and "<h2>a <span>b" in page
+
+
 def test_the_package_has_the_page_the_images_and_the_rendered_compare(proj, tmp_path):
     make_design(proj.root)
     out = shots_page.build_package(proj, 1097, tmp_path / "out")

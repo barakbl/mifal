@@ -15,6 +15,9 @@ import { Textarea } from '@/components/ui/textarea'
 import type { FinishRequest, FinishResult, Flow, Requirement, SplitDraft, SplitProposal } from '@/lib/api/types'
 import { useAddSpecReview, useFinishDesign, useProposeSplit } from './hooks'
 
+/** the docs PR limit (`MAX_DOCS_BYTES` on the server) and a size in whole MB, rounded up */
+export const DOCS_LIMIT_MB = 25
+export const docsMb = (bytes: number) => Math.ceil(bytes / (1024 * 1024))
 export const SPEC_WARNING = 'This workflow has no Spec review: the result will not be compared with the design (docs/workflows.md, Spec review).'
 
 /** The warning of a chosen workflow with no Spec review, and the button that adds the step (#940). */
@@ -407,8 +410,12 @@ function Result({ result }: { result: FinishResult }) {
   )
 }
 
-export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
+export function FinishDialog({ open, onOpenChange, number, option, onDone, docsNotice, docsBytes }: {
   open: boolean; onOpenChange: (o: boolean) => void; number: number; option: string; onDone: () => void
+  /** #1135: set when the docs PR leaves the dark screenshots out because the design is too big */
+  docsNotice?: string
+  /** #1135: the size of the docs PR as it would be written (WebP), when the server has worked it out */
+  docsBytes?: number | null
 }) {
   const propose = useProposeSplit(number, option)
   const finish = useFinishDesign(number)
@@ -528,6 +535,10 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone }: {
                   </span>
                 </span>
               </label>
+              {docsPr && docsBytes != null && (
+                <p data-testid="docs-size" className="mt-2 text-xs text-muted-foreground">Docs PR: {docsMb(docsBytes)} MB of {DOCS_LIMIT_MB} MB</p>
+              )}
+              {docsPr && docsNotice && <p data-testid="docs-notice" role="status" className="mt-2 text-xs text-status-warn-text">{docsNotice}</p>}
               {docsPr && proposal.files.length > 0 && (
                 <details className="mt-2 text-xs text-muted-foreground">
                   <summary className="cursor-pointer">{proposal.files.length} files</summary>

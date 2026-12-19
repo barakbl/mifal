@@ -570,7 +570,7 @@ def design_acceptance_screenshot(number: IssueParam, name: str, request: Request
     path = design_acceptance.screenshot_path(_runtime(request), number, name)
     if path is None:
         raise HTTPException(404, "file not found")
-    return FileResponse(path, media_type="image/png" if path.suffix == ".png" else "image/jpeg")
+    return FileResponse(path, media_type={".png": "image/png", ".webp": "image/webp"}.get(path.suffix, "image/jpeg"))
 
 
 @router.post("/issues/{number}/design-acceptance/accept", status_code=204)

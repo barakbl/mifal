@@ -98,3 +98,23 @@ def test_links_outside_the_design_folder_never_reach_a_brief(tmp_path) -> None:
     ])
     got = layout_spec.owned_screens(body, tmp_path)
     assert [s["screen"] for s in got] == ["Ok"]
+
+
+def _body_with(path: str) -> str:
+    return f"<!-- mifal:design x -->\n## Screens and states\n\n- Home · Empty: [desktop]({path})\n"
+
+
+def test_a_webp_inside_docs_design_reaches_the_briefs_and_a_png_still_does(tmp_path: Path) -> None:
+    shots = tmp_path / "docs" / "design" / "x" / "screenshots" / "desktop-light"
+    shots.mkdir(parents=True)
+    for name in ("a.webp", "a.png"):
+        (shots / name).write_bytes(b"x")
+        out = layout_spec.owned_screens(_body_with(f"docs/design/x/screenshots/desktop-light/{name}"), tmp_path)
+        assert out and Path(out[0]["shots"]["desktop"]).name == name
+
+
+def test_a_webp_outside_docs_design_is_refused(tmp_path: Path) -> None:
+    other = tmp_path / "elsewhere" / "desktop-light"
+    other.mkdir(parents=True)
+    (other / "a.webp").write_bytes(b"x")
+    assert layout_spec.owned_screens(_body_with("elsewhere/desktop-light/a.webp"), tmp_path) == []

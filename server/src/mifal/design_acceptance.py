@@ -254,7 +254,7 @@ def _save(rt: Runtime, number: int, data: dict[str, Any]) -> None:
         s.commit()
 
 
-SHOT_SUFFIXES = (".png", ".jpg")
+SHOT_SUFFIXES = (".png", ".jpg", ".webp")
 MAX_SHOT_FILES = 80
 
 
@@ -780,10 +780,20 @@ def _pairs(walk: Walk, design: Path, out: Path) -> list[tuple[dict[str, Any], Pa
         if not s.get("reached"):
             continue
         app = out / s["file"]
-        theirs = design / "screenshots" / s["file"]
-        if app.is_file() and theirs.is_file():
+        theirs = design_shot(design, s["file"])
+        if app.is_file() and theirs is not None:
             pairs.append((s, app, theirs))
     return pairs
+
+
+def design_shot(design: Path, file: str) -> Path | None:
+    """The design's screenshot of an index name: new designs hold `.webp` (#1135), older ones `.png`; either is found."""
+    base = design / "screenshots"
+    stem = Path(file).with_suffix("")
+    for cand in (base / file, base / stem.with_suffix(".webp"), base / stem.with_suffix(".png")):
+        if cand.is_file():
+            return cand
+    return None
 
 
 async def _agent_reviewer(rt: Runtime, walk: Walk, design: Path, out: Path, max_cost: float) -> list[Finding]:
@@ -813,6 +823,6 @@ async def _agent_reviewer(rt: Runtime, walk: Walk, design: Path, out: Path, max_
         found.append(Finding(
             severity=str(raw.get("severity")), screen=str(raw.get("screen") or ""), state=str(raw.get("state") or ""),
             text=" ".join(raw["text"].split())[:500], shot_app=shot if pair else "",
-            shot_design=str(Path("screenshots") / shot) if pair else "",
+            shot_design=str(pair[1].relative_to(design)) if pair else "",
         ))
     return found

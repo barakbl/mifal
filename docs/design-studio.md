@@ -599,9 +599,18 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
 - **Wiring is checked in dev** (`runtime/design_wiring.py`): the Planner lists one Playwright e2e test per owned transition (a plan without one gets a `## Plan gaps` section and a warning), the Coder writes them, and the reviewers get the design's whole flow map with the ticket's transitions marked `[OWNED]`. An owned transition that is not wired to a real route (on the branch or main), or has no e2e test, is a **blocking** finding; an unbuilt target is allowed only as a declared stub.
 - **Create** `POST /issues/{n}/design/finish`: the server re-checks the gate (409 `gate_blocked`, 409 `not_latest`), then
   1. opens the **docs PR** from the design run's branch (`mifal/issue-<n>`): `docs/design/<issue>-<slug>/` with the chosen
-     (latest) demo version, its screenshots (`screenshots/index.json` lists them), `brief.md`, `flows.json`, `spec.json` and a README. The body starts with
+     (latest) demo version, its screenshots, `brief.md`, `flows.json`, `spec.json` and a README. The body starts with
      `Closes #<n>`; the run ends with this PR, which the normal merge stage merges, and the design issue
-     closes when it merges. Limit 25 MB (409 `too_large`). The PR and the issue get `mifal:risk:low` (docs only; `medium`
+     closes when it merges. **The screenshots are WebP** (#1135: Pillow, quality 90, `method=4`: the same to the eye, about
+     2.5 times smaller than PNG), at the same path with a `.webp` suffix; `screenshots/index.json` lists the `.webp` names.
+     The studio's own PNGs under `design/shots/` are not touched, and designs already on main keep their PNGs: everything
+     that reads a design's screenshots (the ticket links, the layout check, design acceptance, the Spec review's
+     `## Design`) takes `.webp` and `.png`. mifal's own screenshots under `.mifal/` stay PNG (`png_changed` compares those).
+     **Size rule:** limit 25 MB (409 `too_large`). The finish gate works out the docs size as it will be written (in a
+     thread, cached per version, re-encoding only the shots that changed) and shows it (`docs_bytes`); over the limit the
+     PR leaves out the dark screenshots (mifal keeps them; the README and the Finish dialog say "Dark screenshots are not
+     in the PR: the design was too big (N MB)"). Only when the light screenshots alone are still over does the gate block,
+     before the Finish dialog, and say to split the design. The PR and the issue get `mifal:risk:low` (docs only; `medium`
      when the PR holds a file outside `docs/design/<ref>/`), so the merge rules of that level apply (`review` shows "waits
      for you to mark it reviewed"). Ending the run **keeps the issue claimed by the design workflow** (`IssueRow.workflow_id`
      and the `mifal:wf:` label stay), so the card keeps its run and PR: it shows in Done/merging, never in Backlog, and the

@@ -31,7 +31,7 @@ CURRENT: dict[str, str] = {
     "agent-reviewer.md": "e455f99b8d8f13910c9608494b61ded47b0438ee1e8e7ae7ff42e28d2ecd563c",
     "agent-scrum-master.md": "710ee39ec8db7472085651112461febd4470fc16f4103758f827e06d9b782a29",
     "agent-security.md": "74b1043f6a562cabcbfa32f7873d405626ef6db07e77c1934118d6e99d646286",
-    "agent-spec.md": "3acd5a5d06e3143b7a1ce646a17b9746842d89d9736ff515228a5caaeadbd9df",
+    "agent-spec.md": "cd95a5c2c6f9651cac98448f201d77b67a9d48f901d883348ca3c4b5e102876a",
     "agent-ui.md": "ffa5c89ba089c44f91a1189015dd38eff64f0e0e0181b671baf02b48499b313d",
     "agent-ux.md": "232614210072c662d2d37aa77fd99dd0a632dfe760f9ec480430b3431c52706a",
 }

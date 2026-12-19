@@ -3,6 +3,8 @@ umbrella), the brain notes, ending the run, and the no-UI path."""
 
 from __future__ import annotations
 
+import io
+import json
 import subprocess
 
 import pytest
@@ -12,6 +14,7 @@ from test_design_run import run
 from test_design_shots import _fake_shooter
 
 from mifal import design_build as db
+from mifal import design_docs as dd
 from mifal import design_finish as df
 from mifal import design_review as dr
 from mifal import design_shots as shots
@@ -118,7 +121,8 @@ def test_the_docs_pr_holds_the_demo_the_shots_the_brief_and_closes_the_design_is
         base = f"docs/design/{n}-settings/"
         assert {f"{base}brief.md", f"{base}README.md", f"{base}demo/index.html", f"{base}demo/app.js"} <= set(files)
         assert f"{base}screenshots/index.json" in files
-        assert any(f.startswith(f"{base}screenshots/360-light/") and f.endswith(".png") for f in files)
+        assert any(f.startswith(f"{base}screenshots/360-light/") and f.endswith(".webp") for f in files)
+        assert not any(f.startswith(f"{base}screenshots/") and f.endswith(".png") for f in files)
         assert not any(".build-" in f for f in files)
         brief = subprocess.run(
             ["git", "show", f"origin/{pr.head}:{base}brief.md"], cwd=h.root, capture_output=True, text=True, check=True,
@@ -365,8 +369,168 @@ def test_the_docs_are_refused_over_the_size_limit(tmp_path, monkeypatch):
     async def main():
         h, studio, rv, fin, n = await ready(tmp_path)
         monkeypatch.setattr(df, "MAX_DOCS_BYTES", 10)
-        with pytest.raises(df.TooLarge):
+        with pytest.raises(df.GateBlocked, match="Split the design"):  # the gate says so before the last click (#1135)
             await fin.finish(n, request("a"), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        with pytest.raises(df.TooLarge):  # and collect stays the hard stop
+            fin.collect(fin._ctx(n, "a", None, gate=False))
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- WebP screenshots and the size in the gate (#1135) -------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def fresh_size_cache():
+    dd._sizes.clear()
+    yield
+    dd._sizes.clear()
+
+
+def _names(files):
+    return {rel: src for rel, src in files}
+
+
+def test_collect_writes_webp_with_the_same_pixels_and_leaves_the_pngs_alone(tmp_path):
+    from PIL import Image
+
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        design = design_of(h, n)
+        sdir = ds.shots_dir(design, "a", "v1")
+        pngs = {p: p.read_bytes() for p in sdir.rglob("*.png")}
+        assert pngs
+        c = fin._ctx(n, "a", None, gate=False)
+        files = _names(fin.collect(c))
+        webps = {k: v for k, v in files.items() if k.endswith(".webp")}
+        assert len(webps) == len(pngs) and not any(k.endswith(".png") for k in files)
+        for p in pngs:
+            rel = "screenshots/" + p.relative_to(sdir).with_suffix(".webp").as_posix()
+            with Image.open(io.BytesIO(webps[rel])) as got, Image.open(p) as want:
+                assert got.format == "WEBP" and got.size == want.size
+        index = json.loads(files["screenshots/index.json"])
+        assert index["shots"] and all(s["file"].endswith(".webp") for s in index["shots"])
+        assert "WebP" in files["README.md"].decode()
+        assert {p: p.read_bytes() for p in sdir.rglob("*.png")} == pngs
+        body = (await fin.propose(n)).tickets[0].body
+        assert "screenshots/360-light/" in body and ".webp" in body and ".png" not in body
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_gate_shows_the_size_blocks_when_over_and_caches_it(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        dd._sizes.clear()
+        rv._docs_cache.clear()  # `ready` may have worked the size out already
+        real = dd.encode_webp
+        calls = []
+        monkeypatch.setattr(dd, "encode_webp", lambda path: calls.append(path) or real(path))
+        g = rv.finish_gate(n, "a")
+        assert g.can_finish and g.docs_bytes and not g.dark_left_out
+        count = len(calls)
+        assert count == len(list(ds.shots_dir(design_of(h, n), "a", "v1").rglob("*.png")))
+        rv.finish_gate(n, "a")
+        assert len(calls) == count  # the second gate call does not encode again
+        assert rv.review_state(n, "a", "v1").gate.docs_bytes == g.docs_bytes
+        monkeypatch.setattr(df, "MAX_DOCS_BYTES", 10)
+        g = rv.finish_gate(n, "a")
+        assert not g.can_finish and any("Split the design" in b and "MB" in b for b in g.blockers)
+        assert len(calls) == count
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_only_the_changed_shot_is_encoded_again(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        rv.finish_gate(n, "a")
+        real = dd.encode_webp
+        calls = []
+        monkeypatch.setattr(dd, "encode_webp", lambda path: calls.append(path) or real(path))
+        one = next(ds.shots_dir(design_of(h, n), "a", "v1").rglob("*.png"))
+        one.write_bytes(one.read_bytes() + b"\0")  # a new size and mtime
+        rv.finish_gate(n, "a")
+        assert len(calls) <= 1
+        await h.rt.stop()
+
+    run(main())
+
+
+def _fixed_size(monkeypatch, size=1000):
+    monkeypatch.setattr(dd, "encode_webp", lambda path: b"x" * size)
+
+
+def test_dark_screenshots_are_left_out_when_that_makes_it_fit(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        dd._sizes.clear()
+        rv._docs_cache.clear()  # `ready` may have worked the size out already
+        _fixed_size(monkeypatch)
+        monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)
+        total = rv.finish_gate(n, "a").docs_bytes
+        dd._sizes.clear()
+        monkeypatch.setattr(df, "MAX_DOCS_BYTES", total - 1500)
+        g = rv.finish_gate(n, "a")
+        assert g.can_finish and g.dark_left_out
+        assert g.docs_notice.startswith("Dark screenshots are not in the PR: the design was too big (")
+        c = fin._ctx(n, "a", None, gate=True)
+        files = _names(fin.collect(c))
+        assert not any("-dark/" in k for k in files) and any("360-light/" in k for k in files)
+        assert "Dark screenshots are not in the PR: the design was too big" in files["README.md"].decode()
+        assert not any(s["theme"] == "dark" for s in json.loads(files["screenshots/index.json"])["shots"])
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_light_alone_over_the_limit_blocks_the_gate_and_collect(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        dd._sizes.clear()
+        rv._docs_cache.clear()  # `ready` may have worked the size out already
+        _fixed_size(monkeypatch)
+        monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)
+        total = rv.finish_gate(n, "a").docs_bytes
+        dd._sizes.clear()
+        monkeypatch.setattr(df, "MAX_DOCS_BYTES", total - 7000)
+        g = rv.finish_gate(n, "a")
+        assert not g.can_finish and any("split the design" in b.lower() for b in g.blockers)
+        with pytest.raises(df.TooLarge, match="split the design"):
+            fin.collect(fin._ctx(n, "a", None, gate=False))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_collect_stays_the_exact_stop_when_the_estimate_let_the_gate_pass(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        dd._sizes.clear()
+        rv._docs_cache.clear()  # `ready` may have worked the size out already
+        monkeypatch.setattr(dd, "encode_webp", lambda path: b"x" * (1 if "-dark" in str(path) else 1000))
+        monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)  # the estimate leaves out README, index.json and the rest
+        total = rv.finish_gate(n, "a").docs_bytes
+        dd._sizes.clear()
+        monkeypatch.setattr(df, "MAX_DOCS_BYTES", total)
+        assert rv.finish_gate(n, "a").can_finish
+        with pytest.raises(df.TooLarge):  # the 409 `too_large` of the last click
+            fin.collect(fin._ctx(n, "a", None, gate=False))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_collect_encodes_each_screenshot_once(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        real = dd.encode_webp
+        calls = []
+        monkeypatch.setattr(dd, "encode_webp", lambda path: calls.append(path) or real(path))
+        fin.collect(fin._ctx(n, "a", None, gate=False))
+        assert len(calls) == len(set(calls)) > 0
         await h.rt.stop()
 
     run(main())

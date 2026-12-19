@@ -435,6 +435,11 @@ class FinishGate(BaseModel):
     overrides: dict[str, str] = Field(default_factory=dict)
     #: #612: screens that are neither approved nor not needed
     unapproved: list[str] = Field(default_factory=list)
+    #: #1135: the docs PR as it would be written (WebP), in bytes; None until it is worked out
+    docs_bytes: int | None = None
+    #: the dark screenshots are left out of the docs PR (the design is too big) and what the dialog says about it
+    dark_left_out: bool = False
+    docs_notice: str = ""
 
 
 class ReviewState(BaseModel):

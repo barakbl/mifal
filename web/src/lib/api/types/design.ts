@@ -1,5 +1,6 @@
 // Design studio (docs/design-studio.md): mirrors server/src/mifal/schemas/studio.py.
 import type { FindingSeverity } from './runs'
+import type { FinishGateDocs } from './design-docs'
 
 export type StudioJobStatus = 'running' | 'succeeded' | 'failed'
 /** #663: where a build / apply job is */
@@ -259,7 +260,7 @@ export interface ReviewInfo {
   skipped_nice?: number
   no_shot?: number
 }
-export interface FinishGate {
+export interface FinishGate extends FinishGateDocs {
   can_finish: boolean; review_version: string | null; blockers: string[]
   /** findings that need no decision and that Finish carries into the tickets */
   carried?: number
@@ -269,8 +270,7 @@ export interface FinishGate {
   overrides?: Record<string, string>
   /** open questions of the brief with no answer: each blocks Finish */
   open_questions?: number
-  /** screens that are neither approved nor not needed */
-  unapproved?: string[]
+  unapproved?: string[] // screens that are neither approved nor not needed
 }
 
 export type ScreenStatusName = 'not reviewed' | 'has open items' | 'approved' | 'not needed'

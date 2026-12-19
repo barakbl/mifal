@@ -441,7 +441,7 @@ async def start_review(number: IssueParam, option: OptionParam, version: Version
 @router.get(_OPT + "/versions/{version}/review")
 async def get_review(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> ReviewState:
     try:
-        return _reviewer(request).review_state(number, option, version)
+        return await asyncio.to_thread(_reviewer(request).review_state, number, option, version)  # the gate may encode screenshots
     except StudioError as exc:
         raise _api_error(exc) from exc
 
@@ -475,7 +475,7 @@ async def decide_findings(
 async def get_finish_gate(number: IssueParam, option: OptionParam, request: Request) -> FinishGate:
     """Whether "Finish design" is enabled for the option, and what blocks it."""
     try:
-        return _reviewer(request).finish_gate(number, option)
+        return await asyncio.to_thread(_reviewer(request).finish_gate, number, option)
     except StudioError as exc:
         raise _api_error(exc) from exc
 
@@ -484,7 +484,9 @@ async def get_finish_gate(number: IssueParam, option: OptionParam, request: Requ
 async def put_shot_override(number: IssueParam, option: OptionParam, req: ShotOverrideRequest, request: Request) -> FinishGate:
     """The owner says a state needs no screenshot (the reason goes into the ticket); returns the gate."""
     try:
-        return _reviewer(request).set_shot_override(number, option, req.screen, req.state, req.reason)
+        return await asyncio.to_thread(
+            _reviewer(request).set_shot_override, number, option, req.screen, req.state, req.reason
+        )
     except StudioError as exc:
         raise _api_error(exc) from exc
 
@@ -493,7 +495,7 @@ async def put_shot_override(number: IssueParam, option: OptionParam, req: ShotOv
 async def clear_shot_override(number: IssueParam, option: OptionParam, req: ShotOverrideRequest, request: Request) -> FinishGate:
     """Take an override back (a body on DELETE is not portable, so this is a POST); returns the gate."""
     try:
-        return _reviewer(request).clear_shot_override(number, option, req.screen, req.state)
+        return await asyncio.to_thread(_reviewer(request).clear_shot_override, number, option, req.screen, req.state)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

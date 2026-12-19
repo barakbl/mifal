@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { DisabledReason } from '@/components/hint'
 import type { FinishGate, Pin, ScreensState } from '@/lib/api/types'
 import { approvable, cardsOf } from './approveModel'
-import { FinishDialog } from './FinishDialog'
+import { DOCS_LIMIT_MB, docsMb, FinishDialog } from './FinishDialog'
 import { useDecideFindings, useShotOverride } from './hooks'
 import { OpenQuestions } from './OpenQuestions'
 import { FIX, type FocusTarget } from './studioSteps'
@@ -106,7 +106,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   ]
 
   if (stage === 'split') {
-    return <FinishDialog open={open} onOpenChange={onOpenChange} number={number} option={option} onDone={onDone} />
+    return <FinishDialog open={open} onOpenChange={onOpenChange} number={number} option={option} onDone={onDone} docsNotice={gate?.docs_notice} docsBytes={gate?.docs_bytes} />
   }
   const approveAndFinish = async () => {
     if (!(await many.run(toApprove.map((c) => c.screen)))) return
@@ -181,6 +181,10 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
               )}
               {other.length > 0 && other.map((b) => <Row key={b} id="other" title={b} />)}
             </ul>
+            {gate?.docs_bytes != null && (
+              <p data-testid="popup-docs-size" className="text-xs text-muted-foreground">Docs PR: {docsMb(gate.docs_bytes)} MB of {DOCS_LIMIT_MB} MB</p>
+            )}
+            {gate?.docs_notice && <p data-testid="popup-docs-notice" role="status" className="text-xs text-status-warn-text">{gate.docs_notice}</p>}
             <DialogFooter className="max-md:flex-col">
               <Button variant="outline" className="max-md:h-11" data-testid="finish-not-yet" onClick={() => onOpenChange(false)}>Not yet</Button>
               {clear ? (
