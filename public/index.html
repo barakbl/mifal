@@ -74,11 +74,38 @@
           <a class="btn" href="#ask-claude">Install with Claude</a>
           <a class="btn" href="https://github.com/barakbl/mifal"><svg aria-hidden="true"><use href="#i-gh"/></svg>GitHub</a>
         </div>
-        <div class="shot-hero frame">
-          <picture>
-            <source srcset="img/board-dark.png" media="(prefers-color-scheme: dark)">
-            <img src="img/board-light.png" alt="The mifal board with work in progress: two tickets in the Planner step, three in the Coder step, one queued in Ready and four waiting in Backlog" width="1440" height="642" fetchpriority="high" decoding="async">
-          </picture>
+        <div class="films carousel" data-carousel="films" role="region" aria-roledescription="carousel" aria-label="mifal in action">
+          <ul class="track" data-track role="list">
+            <li class="slide film" data-title="CLI and UI, one run" aria-roledescription="slide" aria-label="CLI and UI, one run">
+              <figure>
+                <div class="frame film-frame">
+                  <picture class="film-poster">
+                    <source srcset="video/cli-ui-dark-poster.jpg" media="(prefers-color-scheme: dark)">
+                    <img src="video/cli-ui-light-poster.jpg" alt="The first frame of the video: the mifal board of a demo repo, with tickets waiting in Backlog and running in the Planner and Coder steps" width="1920" height="1080" fetchpriority="high" decoding="async">
+                  </picture>
+                  <video muted loop playsinline preload="none" width="1920" height="1080" aria-describedby="film-cli-ui">
+                    <source src="https://barakbl.github.io/mifal-media/cli-ui-dark.webm" type="video/webm" media="(prefers-color-scheme: dark)">
+                    <source src="https://barakbl.github.io/mifal-media/cli-ui-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)">
+                    <source src="https://barakbl.github.io/mifal-media/cli-ui-light.webm" type="video/webm">
+                    <source src="https://barakbl.github.io/mifal-media/cli-ui-light.mp4" type="video/mp4">
+                  </video>
+                  <a class="film-play" href="https://barakbl.github.io/mifal-media/cli-ui-light.mp4" aria-label="Play the video: CLI and UI, one run"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg></a>
+                  <button class="film-toggle" type="button" aria-label="Pause the video" hidden><svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg><svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>
+                </div>
+                <figcaption id="film-cli-ui">
+                  <strong>CLI and UI, working together.</strong>
+                  A new issue is triaged from the terminal with <code>mifal triage set</code>, dragged to Ready on the board, and followed live with <code>mifal issue watch</code> while the run view fills in, up to the merge.
+                  The CLI is there because mifal is agent-first: every command answers in <code>--json</code>, every write has a dry run, and every error names the next step, so scripts and coding agents drive it as well as you do.
+                  <a href="agents/cli.md">The CLI reference</a> · recorded in fake mode with a demo repo.
+                </figcaption>
+              </figure>
+            </li>
+          </ul>
+          <div class="carousel-nav" hidden>
+            <button class="btn carousel-prev" type="button" aria-label="Show the previous video">‹</button>
+            <span class="count" aria-live="polite">1 / 1</span>
+            <button class="btn carousel-next" type="button" aria-label="Show the next video">›</button>
+          </div>
         </div>
         <div class="stats-card">
           <p class="stats-lead">mifal builds mifal. Its own repo, run by itself since 22 Nov 2026:</p>
@@ -370,9 +397,10 @@
       <div class="wrap">
         <p class="kicker">Screenshots</p>
         <h2 id="shots-h">See it work</h2>
-        <p class="lede">Real screens from mifal in fake mode, with a demo repo. Click one to enlarge it. They follow your light or dark theme.</p>
-        <ul class="gallery">
-        <li>
+        <p class="lede">Real screens from mifal in fake mode, with a demo repo. Swipe or use the arrows, and click a screen to see all of it. They follow your light or dark theme.</p>
+        <div class="shots carousel" data-carousel="shots" data-chips role="region" aria-roledescription="carousel" aria-label="Screenshots">
+        <ul class="track" data-track role="list">
+        <li class="slide wide" data-title="Board with runs in progress" aria-roledescription="slide" aria-label="Board with runs in progress">
           <figure>
             <a class="shot" href="img/board-light.png" data-title="Board with runs in progress">
               <picture>
@@ -383,7 +411,7 @@
             <figcaption><strong>Board with runs in progress</strong>Two tickets in the Planner step, three in the Coder step, one queued and the rest waiting in Backlog. One column per workflow node.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="A run, step by step" aria-roledescription="slide" aria-label="A run, step by step">
           <figure>
             <a class="shot" href="img/run-light.png" data-title="A run, step by step">
               <picture>
@@ -394,7 +422,7 @@
             <figcaption><strong>A run, step by step</strong>The timeline of one run: each step with its cost and duration, and the live trace of the agent working.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="The workflow editor" aria-roledescription="slide" aria-label="The workflow editor">
           <figure>
             <a class="shot" href="img/editor-light.png" data-title="The workflow editor">
               <picture>
@@ -405,7 +433,7 @@
             <figcaption><strong>The workflow editor</strong>Agents, checks, reviewers and outcomes on a canvas. Publish a version when it is ready.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide wide" data-title="The merge line" aria-roledescription="slide" aria-label="The merge line">
           <figure>
             <a class="shot" href="img/merge-light.png" data-title="The merge line">
               <picture>
@@ -416,7 +444,7 @@
             <figcaption><strong>The merge line</strong>Finished PRs wait their turn. The strip above the board shows who is merging now and who is next.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="The dashboard" aria-roledescription="slide" aria-label="The dashboard">
           <figure>
             <a class="shot" href="img/dashboard-light.png" data-title="The dashboard">
               <picture>
@@ -427,7 +455,7 @@
             <figcaption><strong>The dashboard</strong>Runs, success rate and cost across all your repos, on a timeline.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="Triage" aria-roledescription="slide" aria-label="Triage">
           <figure>
             <a class="shot" href="img/triage-light.png" data-title="Triage">
               <picture>
@@ -438,7 +466,7 @@
             <figcaption><strong>Triage</strong>A new issue with its suggested board, reason, confidence and runner-up.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="The Design Studio" aria-roledescription="slide" aria-label="The Design Studio">
           <figure>
             <a class="shot" href="img/studio-light.png" data-title="The Design Studio">
               <picture>
@@ -449,7 +477,7 @@
             <figcaption><strong>The Design Studio</strong>Options built from one brief, side by side, with what is left before Finish.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="The Brain Map" aria-roledescription="slide" aria-label="The Brain Map">
           <figure>
             <a class="shot" href="img/brainmap-light.png" data-title="The Brain Map">
               <picture>
@@ -460,7 +488,7 @@
             <figcaption><strong>The Brain Map</strong>What the agents learned about a repo, and how it connects.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="The board manager" aria-roledescription="slide" aria-label="The board manager">
           <figure>
             <a class="shot" href="img/manager-light.png" data-title="The board manager">
               <picture>
@@ -471,7 +499,7 @@
             <figcaption><strong>The board manager</strong>A stuck or failed run, diagnosed, with a recommended fix you can apply or undo.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="The daily" aria-roledescription="slide" aria-label="The daily">
           <figure>
             <a class="shot" href="img/daily-light.png" data-title="The daily">
               <picture>
@@ -482,7 +510,7 @@
             <figcaption><strong>The daily</strong>A stand-up for your agents, with a summary and action items.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="The safety net" aria-roledescription="slide" aria-label="The safety net">
           <figure>
             <a class="shot" href="img/net-light.png" data-title="The safety net">
               <picture>
@@ -493,7 +521,7 @@
             <figcaption><strong>The safety net</strong>Gauges, rounds and the scenario tickets a net files until it meets its targets.</figcaption>
           </figure>
         </li>
-        <li>
+        <li class="slide" data-title="Feature toggles" aria-roledescription="slide" aria-label="Feature toggles">
           <figure>
             <a class="shot" href="img/toggles-light.png" data-title="Feature toggles">
               <picture>
@@ -504,7 +532,7 @@
             <figcaption><strong>Feature toggles</strong>Toggles across your services, with testers, history and cleanup.</figcaption>
           </figure>
         </li>
-        <li class="phone">
+        <li class="slide phone" data-title="The board on a phone" aria-roledescription="slide" aria-label="The board on a phone">
           <figure>
             <a class="shot" href="img/board-phone-light.png" data-title="The board on a phone">
               <picture>
@@ -516,6 +544,12 @@
           </figure>
         </li>
         </ul>
+        <div class="carousel-nav" hidden>
+          <button class="btn carousel-prev" type="button" aria-label="Show the previous screenshot">‹</button>
+          <span class="count" aria-live="polite">1 / 13</span>
+          <button class="btn carousel-next" type="button" aria-label="Show the next screenshot">›</button>
+        </div>
+        </div>
       </div>
     </section>
 

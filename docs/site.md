@@ -3,15 +3,17 @@
 A static product page for mifal: what it is, how it works, the features, screenshots and how to install it. Plain
 HTML and CSS, a few lines of JS, no build step and no external fonts or scripts, so it works offline, from
 `file://`, and from any static host at a sub-path (every asset path is relative). Published on GitHub Pages at
-https://barakbl.github.io/mifal/ (see Hosting).
+https://barakbl.github.io/mifal/ (see Hosting). The one exception is the films: they stream from a second Pages repo
+(see The CLI + UI video), and the page shows their posters when it cannot reach them.
 
 ## What is in `public/`
 
 | File | What |
 |---|---|
-| `index.html` | the page: hero with numbers from mifal's own runs, how it works (inline SVG), triage, Design Studio, how mifal redesigned its own studio, board manager and daily, the brain, safety net and feature toggles, features, under the hood with terminal examples, screenshot gallery, install, footer. The numbers are counted by hand from `.mifal/runtime/*/runs/*/run.json` and dated on the page: recount them when you refresh it |
+| `index.html` | the page: hero with a carousel of videos (one so far, the CLI + UI film) and numbers from mifal's own runs, how it works (inline SVG), triage, Design Studio, how mifal redesigned its own studio, board manager and daily, the brain, safety net and feature toggles, features, under the hood with terminal examples, a screenshot carousel, install, footer. The numbers are counted by hand from `.mifal/runtime/*/runs/*/run.json` and dated on the page: recount them when you refresh it |
 | `style.css` | tokens copied from `web/src/index.css` (oklch palette, the indigo accent, radius), light and dark through `prefers-color-scheme`, logical properties so it is RTL-safe |
-| `site.js` | the copy buttons and the lightbox (a native `<dialog>`); without JS the code is selectable and each screenshot links to its image |
+| `site.js` | the copy buttons, the two carousels (previous and next, an "n / N" counter, the arrow keys, named chips for the screenshots), the video (plays muted once in view, a pause button) and the lightbox (a native `<dialog>`); without JS the code is selectable, each carousel is a row that scrolls and snaps, each screenshot links to its image and the play button opens the film |
+| `video/cli-ui-<theme>-poster.jpg` | the first frame of the CLI + UI film, light and dark: the video's first paint. The films themselves are not here (see The CLI + UI video) |
 | `favicon.svg` | the icon |
 | `llms.txt` | the index for agents (llmstxt.org): two lines on what mifal is and absolute links to the four pages below |
 | `agents/install.md` | what a coding agent follows to install mifal (the homepage's one-line prompt points here): checks, install, `mifal doctor --json`, register the repo after asking, start the server, offer the service and the plugins |
@@ -65,6 +67,51 @@ studio, toggles and net shots are as tall as their page (up to 1400 px). Everyth
 `site-shots.ts` and `site-extras.ts`; change the seed there, not the images. Rerunning refreshes every image, so it can run from the
 `release` workflow later.
 
+## The CLI + UI video
+
+```sh
+scripts/site-video.sh                         # web/e2e/__video__/cli-ui-dark.*, about three minutes
+scripts/site-video.sh --theme light           # the light one
+scripts/site-video.sh --no-captions           # without the captions, for editing
+```
+
+The first film of the hero's video carousel: an example of the CLI and the UI working together on one issue, made
+like the screenshots: fake mode (fake GitHub and fake agents, no
+network, no cost) on a throwaway home with the `acme/orbit` demo repo. The film's script is `web/e2e/site-video.ts`.
+
+- **The CLI on screen is real.** The terminal window runs `mifal triage list`, `mifal triage set 13 …` and `mifal issue
+  watch 13` against that server, and prints their output as it comes. The commands get `--home` and `--url` for the
+  throwaway home and server, and those flags are not shown.
+- **The UI is real.** The cursor drags the card to Ready, and the run view fills in live. The fake agent's rules pace
+  the filmed issue (#13, created after the triage watermark, so it lands in Triage) for the camera.
+- **One part is drawn:** the merge line at the end is drawn over the real board, because fake mode runs no merge stage
+  (the same as the merge screenshot).
+- **Output:** the stage is 1440 x 810 filmed at 2x by Chrome's screencast. ffmpeg makes:
+  - `-master.mov`: ProRes 422 HQ, 2880 x 1620, 60 fps, for editing;
+  - `.mp4` (H.264) and `.webm` (VP9): 1920 x 1080, 30 fps, no audio;
+  - `-poster.jpg`: the first frame;
+  - `-chapters.json`: when each scene starts.
+
+  `--keep-frames` keeps the raw frames. Captions, the terminal and the end card are HTML on the stage page, so change
+  their wording in `site-video.ts`.
+
+### Where the films live
+
+The MP4 and WebM files are about 3 MB each, four per take, and git keeps every take, so they are not in this repo.
+They live in **barakbl/mifal-media**, published by GitHub Pages from its `main` branch at
+https://barakbl.github.io/mifal-media/ (the same host as the homepage, so nothing third-party). To publish a take:
+
+1. Copy `cli-ui-dark.mp4`, `cli-ui-dark.webm`, `cli-ui-light.mp4` and `cli-ui-light.webm` from `web/e2e/__video__/` to
+   the root of mifal-media. Amend its one commit and force-push, so that repo stays one take big.
+2. Copy the two posters to `public/video/` here, as `cli-ui-dark-poster.jpg` and `cli-ui-light-poster.jpg`.
+
+The page loads only the visitor's theme, WebM first with the MP4 for Safari, with `preload="none"`, and only after
+the page has loaded and the film is in view. So the film never counts toward the first paint. Under reduced motion or
+Data Saver it waits for its play button. If mifal-media is down, the poster stays and the buttons go away.
+`server/tests/test_site.py` checks the URLs and that no film is committed here; `web/e2e/site.spec.ts` serves a
+two-second clip (`web/e2e/fixtures/site/film.webm`) in place of the media site. A second film is a new `<li class="slide
+film">` in the hero carousel: its arrows and counter appear once there are two.
+
 ## Quality bar
 
 The target is 95 or more in Lighthouse (desktop and mobile) for performance, accessibility, best practices and SEO.
@@ -77,10 +124,10 @@ npx lighthouse http://127.0.0.1:8931/index.html --preset=desktop --view
 npx lighthouse http://127.0.0.1:8931/index.html --view
 ```
 
-Last measured (Lighthouse, headless Chrome, 16 Dec 2026, after the Triage, Studio, manager, brain, safety net, toggles and
-under-the-hood sections): 100 / 100 / 100 / 100 for performance, accessibility, best practices and SEO on desktop, and
-99 / 100 / 100 / 100 on mobile. A cold first desktop run once gave a
-performance score of 69; three reruns gave 100 each, so report the median of three.
+Last measured (Lighthouse 12, headless Chrome, 19 Dec 2026, after the video and screenshot carousels, with the films
+served from the same host as on Pages): 100 / 100 / 100 / 100 for performance, accessibility, best practices and SEO
+on desktop, and 99 / 100 / 100 / 100 on mobile (LCP 0.5 s and 2.0 s, no layout shift); the median of three each. A
+cold first desktop run once gave a performance score of 69; three reruns gave 100 each, so report the median of three.
 
 ## Phones
 
@@ -89,7 +136,11 @@ performance score of 69; three reruns gave 100 each, so report the median of thr
 - Header links, the copy buttons and the lightbox buttons are at least 44 x 44 px.
 - The lightbox has previous and next buttons (wrapping, with an "n / N" counter), ArrowLeft / ArrowRight and a swipe
   on touch.
-- The phone screenshot spans the gallery row at its own aspect ratio (up to 22rem wide), not a 16:10 crop.
+- The screenshot carousel shows one screen at a time in a 16:10 frame: tall pages show their top (a click opens all of
+  it in the lightbox), the two wide board shots fit whole, and the phone shot sits at its own aspect ratio. The buttons
+  wrap, the chips scroll sideways, a swipe moves the row (scroll-snap) and the counter follows; only the shown slide is
+  reachable by keyboard.
+- The video's play and pause buttons are at least 44 x 44 px.
 - `web/e2e/site.spec.ts` checks these in the `mobile` Playwright project (`cd web && npx playwright test site.spec.ts
   --project=mobile`). The PR shows the page at 1440 px and 390 px, light and dark.
 

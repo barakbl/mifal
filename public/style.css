@@ -110,7 +110,6 @@ code, pre { font-family: var(--mono); }
 .pitch { margin: 1.25rem auto 0; max-width: 40rem; font-size: clamp(1.15rem, 2.4vw, 1.5rem); line-height: 1.4; color: var(--muted-foreground); text-wrap: balance; }
 .pitch strong { color: var(--foreground); font-weight: 600; }
 .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.75rem; margin-block-start: 2rem; }
-.shot-hero { margin: clamp(2.5rem, 6vw, 4rem) auto 0; max-width: 64rem; }
 .frame { border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.6); overflow: hidden; background: var(--card); box-shadow: var(--shadow); }
 .frame img { width: 100%; }
 
@@ -221,18 +220,61 @@ h2 { margin: 0.4rem 0 0; font-size: clamp(1.8rem, 4.4vw, 2.75rem); line-height: 
 .duo .ticks li { font-size: 0.93rem; }
 .duo + .term { margin-block-start: 1.25rem; }
 
-/* gallery */
-.gallery { list-style: none; margin: 2.5rem 0 0; padding: 0; display: grid; gap: 1.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
-.gallery li.phone { grid-column: 1 / -1; }
-.gallery figure { margin: 0; height: 100%; display: flex; flex-direction: column; }
-.shot { display: block; flex: 1; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4); overflow: hidden; background: var(--card); cursor: zoom-in; box-shadow: var(--shadow); transition: transform 0.2s ease; }
-.shot:hover { transform: translateY(-3px); }
+/* a screenshot that opens the lightbox (the feature sections and the screenshot carousel) */
+.shot { display: block; width: 100%; padding: 0; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4); overflow: hidden; background: var(--card); cursor: zoom-in; box-shadow: var(--shadow); transition: transform 0.2s ease; }
+.feature-shot .shot:hover { transform: translateY(-3px); }
 .shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.phone .shot { display: grid; place-items: start center; background: var(--muted); flex: 0 1 auto; width: min(100%, 22rem); margin-inline: auto; }
-.phone .shot img { width: 100%; height: auto; object-fit: contain; }
-.phone figcaption { text-align: center; }
-.gallery figcaption { margin-block-start: 0.75rem; font-size: 0.92rem; color: var(--muted-foreground); }
-.gallery figcaption strong { display: block; color: var(--foreground); font-size: 1rem; }
+
+/* carousels: the videos in the hero and the screenshots. Without JS each is a row that scrolls and snaps. */
+.carousel .track { list-style: none; margin: 0; padding: 0; display: flex; gap: 1.5rem; overflow-x: auto; position: relative;
+  scroll-snap-type: x mandatory; scroll-behavior: smooth; overscroll-behavior-x: contain; scrollbar-width: none; }
+.carousel .track::-webkit-scrollbar { display: none; }
+.carousel .slide { flex: 0 0 100%; min-width: 0; scroll-snap-align: center; }
+.carousel figure { margin: 0; }
+.carousel-nav { display: flex; align-items: center; justify-content: center; gap: 0.75rem; margin-block-start: 1.25rem; }
+.carousel-nav[hidden] { display: none; }
+.carousel-nav .btn { min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.9rem; border-radius: 999px; font-size: 1.35rem; line-height: 1; }
+.carousel-nav .count { min-width: 4.5rem; text-align: center; color: var(--muted-foreground); font-size: 0.92rem; font-variant-numeric: tabular-nums; }
+.chips { position: relative; list-style: none; margin: 2rem 0 1.25rem; padding: 0.15rem; display: flex; gap: 0.5rem; overflow-x: auto; scrollbar-width: none; justify-content: safe center; }
+.chips::-webkit-scrollbar { display: none; }
+.chips button { flex: none; min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--foreground); font: inherit; font-size: 0.9rem; white-space: nowrap; cursor: pointer; }
+.chips button:hover { background: var(--muted); }
+.chips button[aria-current="true"] { background: var(--brand); border-color: var(--brand); color: var(--brand-foreground); }
+
+/* the videos */
+.films { margin: clamp(2.5rem, 6vw, 4rem) auto 0; max-width: 64rem; }
+.film-frame { position: relative; aspect-ratio: 16 / 9; }
+.film-frame > picture, .film-frame > video { position: absolute; inset: 0; width: 100%; height: 100%; }
+.film-frame img, .film-frame video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.film-poster { z-index: 1; transition: opacity 0.45s ease; }
+.film.is-playing .film-poster { opacity: 0; pointer-events: none; }
+.film-play { position: absolute; z-index: 2; inset: 0; margin: auto; width: 4.75rem; height: 4.75rem; display: grid; place-items: center; border-radius: 50%;
+  background: color-mix(in oklch, var(--brand) 94%, transparent); color: var(--brand-foreground); box-shadow: 0 10px 30px -8px oklch(0.2 0.1 275 / 60%); transition: transform 0.2s ease; }
+.film-play:hover { transform: scale(1.06); }
+.film-play svg { width: 2rem; height: 2rem; fill: currentColor; margin-inline-start: 0.2rem; }
+.film.is-auto .film-play, .film.is-playing .film-play, .film.no-video .film-play, .film.no-video .film-toggle { display: none; }
+.film-toggle { position: absolute; z-index: 2; inset-inline-end: 0.75rem; inset-block-end: 0.75rem; display: grid; place-items: center; width: 2.75rem; height: 2.75rem;
+  border: 1px solid oklch(1 0 0 / 18%); border-radius: 50%; background: oklch(0.15 0.01 260 / 62%); color: oklch(0.98 0 0); cursor: pointer;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.film-toggle[hidden] { display: none; }
+.film-toggle svg { width: 1.15rem; height: 1.15rem; fill: currentColor; }
+.film-toggle .i-play, .film.is-paused .film-toggle .i-pause { display: none; }
+.film.is-paused .film-toggle .i-play { display: block; }
+.films figcaption { margin: 1.25rem auto 0; max-width: 46rem; color: var(--muted-foreground); font-size: 0.98rem; text-wrap: pretty; }
+.films figcaption strong { display: block; margin-block-end: 0.25rem; color: var(--foreground); font-size: 1.1rem; }
+@media (max-width: 40rem) { .films figcaption { text-align: start; } }
+.films figcaption code { font-size: 0.88em; padding: 0.05em 0.35em; border-radius: 0.3rem; background: var(--muted); color: var(--foreground); }
+
+/* the screenshots */
+.shots { margin-block-start: 0.5rem; }
+.shots .shot { aspect-ratio: 16 / 10; max-height: min(70vh, 40rem); }
+/* a tall page shows its top (the lightbox shows all of it); a wide one fits whole */
+.shots .shot img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.shots .wide .shot img { object-fit: contain; object-position: center; }
+.shots .phone .shot { position: relative; background: var(--muted); }
+.shots .phone .shot img { position: absolute; inset: 0; margin: auto; width: auto; height: 92%; max-width: 100%; object-fit: contain; border-radius: calc(var(--radius) * 1.2); box-shadow: var(--shadow); }
+.shots figcaption { margin: 1rem auto 0; max-width: 44rem; text-align: center; font-size: 0.95rem; color: var(--muted-foreground); }
+.shots figcaption strong { display: block; color: var(--foreground); font-size: 1.05rem; }
 
 dialog.lightbox {
   width: min(96vw, 90rem); max-height: 94vh; padding: 0; border: 1px solid var(--border); border-radius: calc(var(--radius) * 1.4);
@@ -291,7 +333,7 @@ footer p { margin: 0; }
 .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
+  html, .carousel .track { scroll-behavior: auto; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 kbd { display: inline-block; min-width: 1.4em; padding: 0 0.35em; border: 1px solid var(--border); border-block-end-width: 2px; border-radius: 0.3rem; background: var(--muted); color: var(--foreground); font: 600 0.8em/1.5 var(--mono); text-align: center; }

@@ -65,6 +65,119 @@ test('the phone screenshot keeps its own aspect ratio', async ({ page }) => {
   expect(Math.abs(r.shown - r.natural)).toBeLessThan(0.02)
 })
 
+test('the screenshot carousel moves with buttons, chips, arrow keys and a swipe', async ({ page }) => {
+  await page.goto(PAGE)
+  const root = page.locator('[data-carousel="shots"]')
+  const slides = root.locator('[data-track] > li')
+  const count = root.locator('.count')
+  const n = await slides.count()
+  expect(n).toBeGreaterThanOrEqual(10)
+  await root.scrollIntoViewIfNeeded()
+  await expect(count).toHaveText(`1 / ${n}`)
+  const next = root.getByRole('button', { name: 'Show the next screenshot' })
+  const prev = root.getByRole('button', { name: 'Show the previous screenshot' })
+  for (const b of [next, prev]) {
+    const box = (await b.boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(44)
+    expect(box.height).toBeGreaterThanOrEqual(44)
+  }
+  await next.click()
+  await expect(count).toHaveText(`2 / ${n}`)
+  await expect(slides.nth(1)).toBeInViewport({ ratio: 0.9 })
+  await prev.click()
+  await expect(count).toHaveText(`1 / ${n}`)
+  await prev.click()
+  await expect(count).toHaveText(`${n} / ${n}`) // wraps
+  await expect(slides.nth(n - 1)).toBeInViewport({ ratio: 0.9 })
+  // a named chip jumps to its slide, and the arrow keys move from there
+  const third = (await slides.nth(2).getAttribute('data-title'))!
+  await root.locator('.chips').getByRole('button', { name: third, exact: true }).click()
+  await expect(count).toHaveText(`3 / ${n}`)
+  await expect(root.locator('.chips [aria-current="true"]')).toHaveText(third)
+  await expect(slides.nth(2)).toBeInViewport({ ratio: 0.9 })
+  await page.keyboard.press('ArrowRight')
+  await expect(count).toHaveText(`4 / ${n}`)
+  await expect(slides.nth(3)).toBeInViewport({ ratio: 0.9 })
+  // a swipe scrolls the row itself (scroll-snap): the counter follows, and only the shown slide is reachable
+  await root.locator('[data-track]').evaluate((el) => el.scrollTo({ left: (el.children[6] as HTMLElement).offsetLeft, behavior: 'instant' }))
+  await expect(count).toHaveText(`7 / ${n}`)
+  expect(await slides.evaluateAll((els) => els.map((e) => (e as HTMLElement).inert))).toEqual([...Array(n)].map((_, i) => i !== 6))
+  // a click opens that screen in the lightbox
+  await slides.nth(6).locator('a.shot').click()
+  await expect(page.locator('#lightbox .bar p')).toHaveText((await slides.nth(6).getAttribute('data-title'))!)
+})
+
+// The films live on the media site (docs/site.md): the tests serve a two-second clip in their place.
+const MEDIA = 'https://barakbl.github.io/mifal-media/'
+const CLIP = path.resolve(process.cwd(), 'e2e/fixtures/site/film.webm')
+
+test('the video plays muted once in view, follows the theme and pauses with its button', async ({ page }) => {
+  const asked: string[] = []
+  await page.route(`${MEDIA}**`, (route) => {
+    asked.push(route.request().url())
+    return route.fulfill({ path: CLIP, contentType: 'video/webm' })
+  })
+  await page.goto(PAGE)
+  const film = page.locator('.film').first()
+  const video = film.locator('video')
+  // only the visitor's theme is left, WebM first, and nothing loads before the film is in view
+  expect(await video.locator('source').evaluateAll((els) => els.map((e) => e.getAttribute('src')))).toEqual([
+    `${MEDIA}cli-ui-light.webm`,
+    `${MEDIA}cli-ui-light.mp4`,
+  ])
+  await film.scrollIntoViewIfNeeded()
+  await expect(film).toHaveClass(/is-playing/)
+  expect(asked.every((u) => u.includes('cli-ui-light'))).toBe(true)
+  expect(await video.evaluate((v) => (v as HTMLVideoElement).muted)).toBe(true)
+  await expect(film.locator('.film-play')).toBeHidden()
+  const pause = film.getByRole('button', { name: 'Pause the video' })
+  const box = (await pause.boundingBox())!
+  expect(box.width).toBeGreaterThanOrEqual(44)
+  expect(box.height).toBeGreaterThanOrEqual(44)
+  await pause.click()
+  await expect(film).toHaveClass(/is-paused/)
+  expect(await video.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true)
+  // out of view and back: it stays paused, as the visitor left it
+  await page.locator('#install').scrollIntoViewIfNeeded()
+  await film.scrollIntoViewIfNeeded()
+  await expect(film.getByRole('button', { name: 'Play the video' })).toBeVisible()
+  expect(await video.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true)
+  await film.getByRole('button', { name: 'Play the video' }).click()
+  await expect(film.getByRole('button', { name: 'Pause the video' })).toBeVisible()
+})
+
+test('with reduced motion the video waits for its play button, in the dark film', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, reducedMotion: 'reduce', colorScheme: 'dark' })
+  const page = await context.newPage()
+  await page.route(`${MEDIA}**`, (route) => route.fulfill({ path: CLIP, contentType: 'video/webm' }))
+  await page.goto(PAGE)
+  const film = page.locator('.film').first()
+  const video = film.locator('video')
+  expect(await video.locator('source').evaluateAll((els) => els.map((e) => e.getAttribute('src')))).toEqual([
+    `${MEDIA}cli-ui-dark.webm`,
+    `${MEDIA}cli-ui-dark.mp4`,
+  ])
+  await film.scrollIntoViewIfNeeded()
+  const play = film.getByRole('link', { name: /^Play the video/ })
+  await expect(play).toBeVisible()
+  await expect(play).toHaveAttribute('href', `${MEDIA}cli-ui-dark.mp4`)
+  expect(await video.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true)
+  await play.click()
+  await expect(film).toHaveClass(/is-playing/)
+  await context.close()
+})
+
+test('when the media site is down the poster stays, without buttons', async ({ page }) => {
+  await page.route(`${MEDIA}**`, (route) => route.fulfill({ status: 404, body: 'not found' }))
+  await page.goto(PAGE)
+  const film = page.locator('.film').first()
+  await film.scrollIntoViewIfNeeded()
+  await expect(film).toHaveClass(/no-video/)
+  await expect(film.locator('.film-poster img')).toBeVisible()
+  await expect(film.locator('.film-play')).toBeHidden()
+  await expect(film.locator('.film-toggle')).toBeHidden()
+})
+
 const PROMPT = 'Install mifal for me: follow https://mifal.app/agents/install.md'
 
 test('the Ask Claude card copies the exact prompt and the hero jumps to it', async ({ page, context }) => {

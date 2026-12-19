@@ -16,6 +16,7 @@ INDEX = PUBLIC / "index.html"
 
 
 SITE_URL = "https://barakbl.github.io/mifal/"  # GitHub Pages, .github/workflows/pages.yml
+MEDIA_URL = "https://barakbl.github.io/mifal-media/"  # the films' own Pages repo (docs/site.md, "The CLI + UI video")
 
 PROMPT = "Install mifal for me: follow https://mifal.app/agents/install.md"
 
@@ -155,7 +156,7 @@ def test_no_external_scripts_or_stylesheets_so_it_works_offline() -> None:
 
 def test_every_image_has_alt_text_and_a_size() -> None:
     imgs = page().imgs
-    assert len(imgs) >= 7  # the hero and the gallery
+    assert len(imgs) >= 7  # the video's poster and the screenshots
     for img in imgs:
         assert (img.get("alt") or "").strip(), f"image without alt text: {img.get('src')}"
         assert img.get("width") and img.get("height"), f"image without a size (layout shift): {img.get('src')}"
@@ -203,3 +204,27 @@ def test_phone_nav_lightbox_controls_and_tap_targets() -> None:
     assert "@media (max-width: 52rem)" in css
     assert 'aria-label="Previous screenshot"' in html and 'aria-label="Next screenshot"' in html
     assert "ArrowLeft" in js and "ArrowRight" in js and "pointerup" in js
+    # the screenshot carousel: a row that snaps without JS, buttons and named chips with it
+    assert 'data-carousel="shots" data-chips' in html and "scroll-snap-type: x mandatory" in css
+    assert 'aria-label="Show the previous screenshot"' in html and 'aria-label="Show the next screenshot"' in html
+
+
+def test_the_cli_ui_video_streams_from_the_media_site_with_a_local_poster() -> None:
+    html = INDEX.read_text(encoding="utf-8")
+    tag = re.search(r"<video\b[^>]*>", html)
+    assert tag, "the hero has no <video>"
+    for attr in (" muted", " loop", " playsinline", ' preload="none"'):
+        assert attr in tag.group(0), f"<video> lacks{attr}"
+    assert "autoplay" not in tag.group(0)  # site.js starts it once in view, after the page has loaded
+    sources = re.findall(r'<source src="([^"]+)" type="video/(?:webm|mp4)"', html)
+    assert sources == [f"{MEDIA_URL}cli-ui-{theme}.{ext}" for theme in ("dark", "light") for ext in ("webm", "mp4")]
+    # the films are not in this repo, where git would keep every take; the posters are, so the page paints without them
+    assert not [*PUBLIC.rglob("*.mp4"), *PUBLIC.rglob("*.webm"), *PUBLIC.rglob("*.mov")]
+    for theme in ("light", "dark"):
+        assert (PUBLIC / "video" / f"cli-ui-{theme}-poster.jpg").is_file()
+    assert 'srcset="video/cli-ui-dark-poster.jpg" media="(prefers-color-scheme: dark)"' in html
+    # the text under it says what the film shows and why the CLI is there
+    caption = re.search(r'<figcaption id="film-cli-ui">(.*?)</figcaption>', html, re.S)
+    assert caption
+    for words in ("CLI and UI", "agent-first", "scripts", "--json"):
+        assert words in caption.group(1), f"the video's caption lost {words!r}"
