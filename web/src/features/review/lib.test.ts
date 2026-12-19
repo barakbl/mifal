@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hasContent, notDoneLabel, overlapLabel, reviewBadgeText, ticketChangedLabel } from './lib'
+import { canSkip, hasContent, notDoneLabel, overlapLabel, reviewBadgeText, ticketChangedLabel } from './lib'
 
 
 describe('ticket changed review', () => {
@@ -30,5 +30,18 @@ describe('not done review', () => {
     expect(reviewBadgeText('not_done', 0)).toBe('Not done?')
     expect(notDoneLabel('wontfix')).toBe("Close as won't fix")
     expect(notDoneLabel('x')).toBeNull()
+  })
+})
+
+describe('ticket questions review', () => {
+  const tq = [{ id: 'tq1' }, { id: 'tq2' }]
+  it('can be sent empty: an empty answer skips', () => {
+    expect(canSkip('questions', tq)).toBe(true)
+    expect(hasContent('questions', { answers: ['', ''], note: '' }, tq)).toBe(true)
+  })
+  it('still needs content when the Planner asked too', () => {
+    expect(canSkip('questions', [...tq, { id: 'q1' }])).toBe(false)
+    expect(hasContent('questions', { answers: ['', '', ''], note: '' }, [...tq, { id: 'q1' }])).toBe(false)
+    expect(hasContent('questions', { answers: [''], note: '' })).toBe(false)
   })
 })

@@ -122,7 +122,16 @@ export function clearDraft(key: string): void {
   try { window.localStorage.removeItem(key) } catch { /* ignore */ }
 }
 
-export function hasContent(kind: ReviewKind, draft: ReviewDraft): boolean {
+/** A ticket's open question has the id `tq<N>` (server `ticket_questions.is_ticket_id`). */
+export function isTicketQuestion(q: { id: string }): boolean { return /^tq\d+$/.test(q.id) }
+
+/** A questions review made only of the ticket's open questions: an empty answer skips them (the Planner chooses). */
+export function canSkip(kind: ReviewKind, items: { id: string }[] | undefined): boolean {
+  return kind === 'questions' && !!items && items.length > 0 && items.every(isTicketQuestion)
+}
+
+export function hasContent(kind: ReviewKind, draft: ReviewDraft, items?: { id: string }[]): boolean {
+  if (canSkip(kind, items)) return true
   if (kind === 'environment' || kind === 'web_access') return true // an empty answer means "retry"; web access: the choices are the answer
   if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done' || kind === 'screenshots') return !!draft.answers[0]?.trim() // one of the three choices
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))

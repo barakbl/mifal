@@ -14,7 +14,7 @@ import { RunReviewCard } from './card/RunReviewCard'
 import { QuestionOptions, recommendedOption } from './QuestionOptions'
 import { defaultPicks, toChoices, WebHostChoices, type WebPick } from './WebHostChoices'
 import { useReviewActions, type ReviewResult } from './hooks'
-import { answeredLine, clearDraft, draftKey, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, NOT_DONE_CHOICES, notDoneLabel, SCREENSHOTS_CHOICES, screenshotsLabel, OVERLAP_CHOICES, overlapLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
+import { answeredLine, clearDraft, draftKey, canSkip, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, NOT_DONE_CHOICES, notDoneLabel, SCREENSHOTS_CHOICES, screenshotsLabel, OVERLAP_CHOICES, overlapLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
 import { repoPath, useRepoId } from '@/lib/repo'
 
 export interface ReviewFormProps {
@@ -353,7 +353,7 @@ function ReviewFormBody({
   const finished = !!review.answered_at || review.closed
   const githubUrl = commentUrl ?? review.comment_url ?? null
   const needsWhy = review.kind === 'screenshots' && draft.answers[0] === 'accept' && draft.note.trim() === '' // the waiver is logged with its why
-  const canSend = hasContent(review.kind, draft) && !needsWhy && !busy && !stale
+  const canSend = hasContent(review.kind, draft, review.question_items) && !needsWhy && !busy && !stale
   // "Write my own" seeds the note of a choice-only review: say why Send is still off
   const needsChoice = (review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' || review.kind === 'screenshots') && !draft.answers[0]?.trim() && draft.note.trim() !== ''
   const update = (next: ReviewDraft) => { setDraft(next); saveDraft(key, next) }
@@ -441,6 +441,9 @@ function ReviewFormBody({
         )}
         {draftSeeded && (
           <p className="text-xs text-muted-foreground" data-testid="review-draft-note">Prefilled from the manager’s draft: it is in the first answer only. Edit it or move it to the question it belongs to.</p>
+        )}
+        {canSkip(review.kind, review.question_items) && (
+          <p className="text-xs text-muted-foreground" data-testid="review-skip-hint">Leave an answer empty to skip it: the Planner chooses.</p>
         )}
         {review.kind === 'questions' ? (
           <ol className="space-y-5" aria-label="Questions">

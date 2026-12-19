@@ -64,4 +64,10 @@ describe('DecisionsCard', () => {
     const { container } = render(<DecisionsCard decisions={[]} />)
     expect(container).toBeEmptyDOMElement()
   })
+
+  it('marks a ticket decision that has no settled label', () => {
+    render(<DecisionsCard decisions={[{ ...D[1], source: 'ticket' }]} />)
+    expect(screen.getByTestId('decision-ticket')).toBeInTheDocument()
+    expect(screen.queryByTestId('decision-settled')).toBeNull()
+  })
 })
