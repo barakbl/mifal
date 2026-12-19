@@ -37,7 +37,8 @@ from .design_build import (
 )
 from .design_selector import parse_selector
 from .design_spec import build_requirements, shotless, shotless_message
-from .design_shots import duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
+from . import design_shots
+from .design_shots import all_shot_items, duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
@@ -114,6 +115,10 @@ _SHOTS_ACTIVE = da.SHOTS_ACTIVE
 MAX_REVIEW_IMAGES = 24
 #: (ticket, seq, option, version, review id) of the reviews this process runs; a `running` one outside it was interrupted
 _REVIEWS_ACTIVE: set[tuple[str, int, str, str, str]] = set()
+
+
+def _shots_cap() -> int:
+    return design_shots.MAX_ITEMS
 
 
 class ReviewRunning(DesignError):
@@ -516,11 +521,20 @@ class DesignReview:
                 + ". Retake the screenshots, rebuild the links, or override each with a reason."
             )
         index = read_index(design, option, latest)
+        brief = self._brief_for(design, option, latest)
+        total = len(all_shot_items(brief)) if brief.screens else 0
+        if total > _shots_cap():
+            blockers.append(
+                f"the brief has {total} states and the studio shoots at most {_shots_cap()}: split the design or override the rest"
+            )
         if index.get("status") == "ok":
             named = {(m.screen, m.state) for m in missing}
+            planned = {(i.screen, i.state) for i in plan_shots(brief)}
+            planned_screens = {i.screen for i in plan_shots(brief)}
             lacking = [
-                r for r in shotless(build_requirements(self._brief_for(design, option, latest), [], []), self._reached_shots(design, option, latest), overrides)
+                r for r in shotless(build_requirements(brief, [], []), self._reached_shots(design, option, latest), overrides)
                 if (r.screen, r.state or "") not in named
+                and ((r.screen, r.state) in planned if r.state else r.screen in planned_screens)
             ]
             if lacking:
                 blockers.append(

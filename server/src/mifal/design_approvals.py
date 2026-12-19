@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import struct
-import zlib
+import io
 from pathlib import Path
 from typing import Any
+
+from PIL import Image, ImageChops
 
 from . import design_changes as dc
 from .design_shots import plan_shots, read_index, take_shots
@@ -28,8 +29,6 @@ SHOTS_ACTIVE: set[tuple[str, int, str, str]] = set()
 #: two shots of a screen are the same when at most this share of the pixels differ by more than TOLERANCE per channel
 TOLERANCE = 8
 MAX_DIFF_SHARE = 0.002
-#: bigger images are not decoded (a diff of 20 M samples would stall the loop): they count as changed
-MAX_SAMPLES = 20_000_000
 
 
 class ApprovalError(ValueError):
@@ -38,84 +37,31 @@ class ApprovalError(ValueError):
 
 # -- the pixel diff ---------------------------------------------------------------------------------------
 
-def _decode(data: bytes) -> tuple[int, int, int, list[bytes]] | None:
-    """(width, height, bytes per pixel, unfiltered rows) of an 8-bit non-interlaced PNG (what Chromium writes), else None."""
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        return None
-    pos, idat, header = 8, [], None
-    while pos + 8 <= len(data):
-        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
-        body = data[pos + 8:pos + 8 + length]
-        pos += 12 + length
-        if kind == b"IHDR":
-            header = struct.unpack(">IIBBBBB", body)
-        elif kind == b"IDAT":
-            idat.append(body)
-        elif kind == b"IEND":
-            break
-    if header is None or not idat:
-        return None
-    width, height, depth, color, _comp, _flt, interlace = header
-    channels = {0: 1, 2: 3, 4: 2, 6: 4}.get(color)
-    if channels is None or depth != 8 or interlace != 0 or width * height * channels > MAX_SAMPLES:
-        return None
-    try:
-        raw = zlib.decompress(b"".join(idat))
-    except zlib.error:
-        return None
-    stride = width * channels
-    if len(raw) != height * (stride + 1):
-        return None
-    rows: list[bytes] = []
-    prev = bytearray(stride)
-    for y in range(height):
-        kind_, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        if kind_ == 1:
-            for i in range(channels, stride):
-                line[i] = (line[i] + line[i - channels]) & 255
-        elif kind_ == 2:
-            for i in range(stride):
-                line[i] = (line[i] + prev[i]) & 255
-        elif kind_ == 3:
-            for i in range(stride):
-                left = line[i - channels] if i >= channels else 0
-                line[i] = (line[i] + ((left + prev[i]) >> 1)) & 255
-        elif kind_ == 4:
-            for i in range(stride):
-                a = line[i - channels] if i >= channels else 0
-                b = prev[i]
-                c = prev[i - channels] if i >= channels else 0
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        elif kind_ != 0:
-            return None
-        rows.append(bytes(line))
-        prev = line
-    return width, height, channels, rows
-
-
 def png_changed(a: Path, b: Path) -> bool:
-    """Whether two screenshots differ: identical bytes are the same; a different size, a file that cannot be decoded or a
-    missing file is changed; otherwise changed when more than MAX_DIFF_SHARE of the pixels differ by more than TOLERANCE."""
+    """Whether two screenshots differ: identical bytes are the same; a different size or mode, a file that cannot be
+    decoded or a missing file is changed; otherwise changed when more than MAX_DIFF_SHARE of the pixels differ by more
+    than TOLERANCE in any channel. Pillow does the decoding and the comparison (the pure-Python one froze the server)."""
     try:
         da, db = a.read_bytes(), b.read_bytes()
     except OSError:
         return True
     if da == db:
         return False
-    ia, ib = _decode(da), _decode(db)
-    if ia is None or ib is None or ia[:3] != ib[:3]:
+    try:
+        with Image.open(io.BytesIO(da)) as ia, Image.open(io.BytesIO(db)) as ib:
+            ia.load()
+            ib.load()
+            if ia.size != ib.size or ia.mode != ib.mode:
+                return True
+            width, height = ia.size
+            bands = ImageChops.difference(ia, ib).split()
+            top = bands[0]
+            for band in bands[1:]:
+                top = ImageChops.lighter(top, band)
+            lut = [255 if v > TOLERANCE else 0 for v in range(256)]
+            differing = top.point(lut).histogram()[255]
+    except Exception:  # not a PNG, truncated, too big (DecompressionBombError): counts as changed
         return True
-    width, height, ch, rows_a = ia
-    rows_b = ib[3]
-    differing = 0
-    for ra, rb in zip(rows_a, rows_b, strict=True):
-        if ra == rb:
-            continue
-        for x in range(0, width * ch, ch):
-            if any(abs(ra[x + k] - rb[x + k]) > TOLERANCE for k in range(ch)):
-                differing += 1
     return differing > width * height * MAX_DIFF_SHARE
 
 

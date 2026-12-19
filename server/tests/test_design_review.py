@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from mifal.design_brief import parse_brief_markdown
 from test_design_build import BRIEF, FakeGithub, built, design_of, parked
 from test_design_run import run
 
@@ -757,6 +758,28 @@ def test_a_state_no_shot_reached_blocks_finish_names_it_and_a_retake_after_a_fix
         await db.drain()
         gate = rv.finish_gate(n, "a")
         assert not gate.missing_shots and not any("no screenshot" in x for x in gate.blockers)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_brief_over_the_cap_gets_one_blocker_not_one_per_state(tmp_path, monkeypatch):
+    monkeypatch.setattr(shots, "MAX_ITEMS", 5)
+    brief = parse_brief_markdown(
+        "# T\n<!-- has-ui: true -->\n\n## Screens\n- **Main screen**: x\n" + "".join(f"  - st{k}\n" for k in range(8))
+    )
+
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        monkeypatch.setattr(rv, "_brief_for", lambda design, option, version: brief)
+        rv.take_shots(n, "a", "v1")
+        await db.drain()
+        gate = rv.finish_gate(n, "a")
+        assert [x for x in gate.blockers if "studio shoots at most 5" in x] == [
+            "the brief has 8 states and the studio shoots at most 5: split the design or override the rest"
+        ]
+        assert not any("no screenshot" in x for x in gate.blockers)
+        assert len(rv.missing_shots(design_of(h, n), "a", "v1")) <= 5
         await h.rt.stop()
 
     run(main())

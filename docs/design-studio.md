@@ -321,7 +321,7 @@ approved earlier) that targets an approved screen is refused with 409 `screen_fr
 
 **Reopen by screenshot diff.** After every Apply that made a version, when a screen is approved, mifal retakes the new
 version's shots in the background (the gate says "Screenshots are being taken" meanwhile) and compares each approved shot
-with the approved one, pixel by pixel with a small tolerance (`design_approvals.TOLERANCE`: a channel may differ by 8, and at
+with the approved one, pixel by pixel (Pillow decodes and compares: `ImageChops.difference`, not Python loops, so the event loop is not starved) with a small tolerance (`design_approvals.TOLERANCE`: a channel may differ by 8, and at
 most 0.2 % of the pixels may; another size, a missing or an undecodable file counts as changed; a stdlib PNG decoder, no
 new dependency). A screen that changed goes back to `has open items` with `changed by v<n>: <the items applied>`; an
 unchanged one stays approved, now on the new version. Without Chromium nothing is compared and the approvals stay as they are.
@@ -351,7 +351,7 @@ pass itself fails) nothing is penalised and the first answer stands.
 `POST .../options/a/versions/<v>/screenshots` (202) takes the screenshots of a version in the background; `GET` on the
 same path says `none`, `running`, `ok`, `unavailable` or `failed` with the list of shots (screen, state, viewport, theme,
 file, `reached`). `design_shots.py` renders every **screen x state of the brief** (a screen without states counts once, at
-most 30) at **360 px and 1280 px** wide, in **light and dark** (`color_scheme`), with Playwright's Chromium: full page PNGs
+most 150: `design_shots.MAX_ITEMS`, so 600 shots) at **360 px and 1280 px** wide, in **light and dark** (`color_scheme`), with Playwright's Chromium: full page PNGs
 under `design/shots/<option>/<version>/<viewport>-<theme>/<screen>--<state>.png` with an `index.json`. Names are slugged
 (lower case, other characters → `-`); `GET .../screenshots/<viewport>/<theme>/<file>` serves one as a PNG (a plain `.png`
 inside that folder only, with the demo CSP and `nosniff`).
@@ -505,9 +505,11 @@ later versions (an approved screen that a later version changed is reopened, so 
 decision either: `carried` counts them (plus the carried ones) and Finish carries them into the tickets, blocking ones too,
 since the person approved the screens knowing about them. Rejected, carried and applied findings count as decided.
 
-**A required state without a screenshot blocks Finish.** Every screen x state of the version's brief (the 30-item cap
+**A required state without a screenshot blocks Finish.** Every screen x state of the version's brief (the 150-item cap
 applies) needs a shot that reached it (any viewport or theme), once the screenshots are `ok`. Otherwise the blocker says
-"N states have no screenshot: <list>" and the gate lists them in `missing_shots` (`{screen, state, why}`). The panel offers
+"N states have no screenshot: <list>" and the gate lists them in `missing_shots` (`{screen, state, why}`). A brief with more
+than 150 states gets one blocker instead ("the brief has N states and the studio shoots at most 150: split the design or
+override the rest"); the states past the cap are not listed one by one. The panel offers
 **Retake screenshots** and **Rebuild the links** (a chat message asking the designer to fix the `#screen=…&state=…`
 handling), and per state **Override…** with a one-line reason (e.g. "not needed"):
 `PUT .../options/a/shot-overrides` `{screen, state, reason}` (422 for an empty reason or a state that is not in the brief) and

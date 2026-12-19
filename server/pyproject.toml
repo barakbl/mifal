@@ -17,6 +17,7 @@ dependencies = [
     "jsonschema>=4.20",
     "sqlalchemy>=2.0",
     "rich>=13",
+    "pillow>=11",
 ]
 
 [project.scripts]
