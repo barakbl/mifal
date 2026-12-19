@@ -32,6 +32,19 @@ def run(r: CheckRequest, runner: ScriptCheckRunner | None = None):
     return asyncio.run((runner or ScriptCheckRunner(Redactor(env={}))).run(r))
 
 
+def assert_gone(pid: int) -> None:
+    """Poll until the process no longer exists (the group kill is a signal, not instant)."""
+    deadline = time.monotonic() + limit(10)
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        if time.monotonic() > deadline:
+            pytest.fail(f"pid {pid} still alive")
+        time.sleep(0.05)
+
+
 def test_protocol() -> None:
     assert isinstance(ScriptCheckRunner(), CheckRunner)
 
@@ -107,9 +120,7 @@ def test_timeout_kills_process_group(tmp_path: Path) -> None:
     assert time.monotonic() - t < limit(10)
     assert (res.status, res.error, res.summary) == ("fail", "timeout after 1s", "Timed out after 1s")
     pid = int(pidfile.read_text())
-    time.sleep(0.2)
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert_gone(pid)
     assert "started" in (tmp_path / "step" / "stdout.log").read_text()
 
 
@@ -119,19 +130,18 @@ def test_cancellation_kills_group(tmp_path: Path) -> None:
 
     async def main() -> None:
         task = asyncio.create_task(ScriptCheckRunner().run(req(tmp_path, s)))
-        for _ in range(50):
-            await asyncio.sleep(0.1)
+        for _ in range(int(limit(10) / 0.05)):
+            await asyncio.sleep(0.05)
             if pidfile.exists() and pidfile.read_text().strip():
                 break
+        assert pidfile.exists() and pidfile.read_text().strip(), "script never wrote its pid"
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
 
     asyncio.run(main())
     pid = int(pidfile.read_text())
-    time.sleep(0.2)
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert_gone(pid)
 
 
 @pytest.mark.timing
