@@ -589,6 +589,10 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   `TODO: write this …` lines. `check_layout` runs in Finish before anything is created: 422 `bad_layout` unless every screen
   of a ticket has a Desktop and a Phone entry (no `TODO`) and no surface says "Coder decides". The check reads the body, so
   the person can edit the section in the split editor.
+  A screen shared by tickets is laid out once (#1140): a ticket that owns a screen but has no usable entry for it (Desktop and
+  Phone, no `TODO`) reuses the entry of another ticket of the split (the one owning most of the screen's states, then the
+  earlier one), marked `- From: T3 (same screen)` under its `###` line. A ticket's own entry always wins; with no source
+  the `TODO` lines stay and `check_layout` refuses them.
 - **Split editor**: the person edits titles, bodies, order and blocked-by links, and per ticket the workflow (default: the
   repo's first active `dev` workflow) and "Start now".
 - **Flow map** (`design_flows.py`): Finish splits a design by screen, so the clicks *between* screens belonged to no ticket

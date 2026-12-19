@@ -1181,3 +1181,72 @@ def test_the_proposal_is_saved_and_fetched_again_without_the_agent_and_finish_ke
         await h.rt.stop()
 
     run(main())
+
+# --- a screen shared by tickets is laid out once (#1140) ---
+
+def _entry(screen="The brief", desktop="two columns", phone="one list", surface="full-window page"):
+    return {"screen": screen, "surface": surface, "desktop": desktop, "phone": phone}
+
+
+def _bodies(*tickets):
+    """tickets: (key, [(screen, state)], layout) -> the ticket bodies the split makes."""
+    items = [(k, [SplitScreen(screen=s, state=st) for s, st in scr], lay) for k, scr, lay in tickets]
+    shared = df.share_layouts(items)
+    return [
+        FinishTicket(key=k, title="t", body=df.ticket_body(
+            goal="g", acceptance=[], screens=scr, out_of_scope=[], decided=[], design_path="docs/design/x/",
+            shots=[], has_ui=True, layout=lay,
+            overrides={f"{sc.screen}::{sc.state}": "fixture" for sc in scr},
+        ))
+        for (k, scr, _), lay in zip(items, shared)
+    ]
+
+
+THREE = [("The brief", "first version"), ("The brief", "version history and compare"), ("The brief", "edited by you")]
+
+
+def test_a_ticket_that_shares_a_screen_takes_the_layout_of_the_ticket_that_has_one():
+    t3, t4 = _bodies(("T3", THREE, [_entry()]), ("T4", [("The brief", "updated after a grill")], []))
+    found = df.layout_of(t4.body)["the brief"]
+    assert found == {"surface": "full-window page", "desktop": "two columns", "phone": "one list"}
+    assert "### The brief\n- From: T3 (same screen)\n" in t4.body and "From:" not in t3.body
+    df.check_layout([t3, t4], ["The brief"])
+
+
+def test_a_tickets_own_entry_wins_and_has_no_from_line():
+    _, t4 = _bodies(("T3", THREE, [_entry()]), ("T4", [("The brief", "x")], [_entry(desktop="mine", phone="mine too")]))
+    assert df.layout_of(t4.body)["the brief"]["desktop"] == "mine" and "From:" not in t4.body
+
+
+def test_the_source_owning_most_states_wins_and_on_a_tie_the_earlier_ticket():
+    one = [("The brief", "a")]
+    t = _bodies(
+        ("T1", one, [_entry(desktop="d1", phone="p1")]), ("T2", THREE, [_entry(desktop="d2", phone="p2")]),
+        ("T3", one, []),
+    )[2]
+    assert "From: T2 (same screen)" in t.body and df.layout_of(t.body)["the brief"]["desktop"] == "d2"
+    t = _bodies(
+        ("T1", one, [_entry(desktop="d1", phone="p1")]), ("T2", one, [_entry(desktop="d2", phone="p2")]),
+        ("T3", one, []),
+    )[2]
+    assert "From: T1 (same screen)" in t.body
+
+
+def test_with_no_usable_source_the_todo_lines_stay_and_check_layout_names_the_screen():
+    partial = {"screen": "The brief", "desktop": "only desktop"}
+    t3, t4 = _bodies(("T3", THREE, [partial]), ("T4", [("The brief", "x")], []))
+    assert "From:" not in t4.body and df.LAYOUT_TODO in t4.body
+    with pytest.raises(df.BadLayout, match="'The brief' has no Phone"):
+        df.check_layout([t3, t4], ["The brief"])
+    with pytest.raises(df.BadLayout, match="ticket 'T4'"):
+        df.check_layout([t4], ["The brief"])
+
+
+def test_screen_names_match_ignoring_case_and_spaces():
+    _, t4 = _bodies(("T3", THREE, [_entry(screen="the  BRIEF")]), ("T4", [("The brief", "x")], []))
+    assert "From: T3 (same screen)" in t4.body
+
+
+def test_layout_of_ignores_the_from_line():
+    body = "## Layout\n\n### The brief\n- From: T3 (same screen)\n- Surface (design decision): page\n- Desktop: a\n- Phone (360): b\n"
+    assert df.layout_of(body) == {"the brief": {"surface": "page", "desktop": "a", "phone": "b"}}
