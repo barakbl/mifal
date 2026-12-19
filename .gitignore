@@ -21,3 +21,6 @@ web/.dist-old/
 
 # the phone audit output (screenshots, report.json, contact sheet; web/e2e/phone-audit.spec.ts)
 web/e2e/__phone__/
+
+# the CLI + UI film output (scripts/site-video.sh; the films live in barakbl/mifal-media, docs/site.md)
+web/e2e/__video__/
