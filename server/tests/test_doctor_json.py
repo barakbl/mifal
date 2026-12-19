@@ -59,7 +59,7 @@ def test_green_machine_follows_the_shape_and_exits_0():
     for c in report["checks"]:
         assert set(c) == {"id", "ok", "detail", "fix", "fix_needs_person", "docs"}
         assert c["ok"] is True and c["fix"] is None and c["fix_needs_person"] is False
-        assert c["docs"] == f"https://barakbl.github.io/mifal/agents/troubleshooting.md#{c['id']}"
+        assert c["docs"] == f"https://mifal.app/agents/troubleshooting.md#{c['id']}"
 
 
 def test_missing_binary_macos_uses_brew(monkeypatch):

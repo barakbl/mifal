@@ -1,4 +1,5 @@
-# The project site (public/) on GitHub Pages: https://barakbl.github.io/mifal/
+# The project site (public/) on GitHub Pages: https://mifal.app/ (the custom domain in Settings -> Pages;
+# https://barakbl.github.io/mifal/ redirects to it).
 # Pages source: "GitHub Actions" (Settings -> Pages). Runs on a push to main that changes public/ or this file, and by hand.
 name: Pages
 

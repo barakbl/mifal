@@ -13,9 +13,9 @@ Run the commands from inside the repo (it is detected from the current directory
 
 Before you drive mifal beyond one run, read what mifal is and what each command does:
 
-- Concepts (repos, boards, tickets and runs, triage, User reviews, the merge line): https://barakbl.github.io/mifal/agents/concepts.md
-- Every command, option, output and exit code: https://barakbl.github.io/mifal/agents/cli.md
-- When something fails: https://barakbl.github.io/mifal/agents/troubleshooting.md
+- Concepts (repos, boards, tickets and runs, triage, User reviews, the merge line): https://mifal.app/agents/concepts.md
+- Every command, option, output and exit code: https://mifal.app/agents/cli.md
+- When something fails: https://mifal.app/agents/troubleshooting.md
 
 To add a repo from GitHub, run `mifal repo add FOLDER --clone owner/name` (FOLDER empty or new), or turn a local folder into a new GitHub repo with `mifal repo add FOLDER --create --owner OWNER [--public] [--seed-design]`. Both need `gh auth login`. Run it with `--dry-run` first. If a step fails it prints `error: ... next: ...`: fix that and run the same command again, it resumes. Before the first push of `--create`, check the folder for private files (the dialog's file review does this; the CLI does not ask).
 

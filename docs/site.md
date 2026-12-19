@@ -4,7 +4,7 @@ A static product page for mifal: what it is, how it works, the features, screens
 HTML and CSS, a few lines of JS, no build step and no external fonts or stylesheets, so it works offline, from
 `file://`, and from any static host at a sub-path (every asset path is relative). Its one outside script is Google
 Analytics, loaded only on the published site and without cookies (see Analytics). Published on GitHub Pages at
-https://barakbl.github.io/mifal/ (see Hosting).
+https://mifal.app/ (see Hosting).
 
 ## What is in `public/`
 
@@ -198,8 +198,10 @@ change the ID in `analytics.js` and here; `server/tests/test_site.py` checks the
 
 GitHub Pages, source **GitHub Actions** (Settings, Pages). `.github/workflows/pages.yml` uploads `public/` as it is (no
 build) and deploys it on every push to `main` that changes `public/` or the workflow, and by hand (Run workflow).
-The site is https://barakbl.github.io/mifal/. `og:image` and `og:url` are absolute URLs on that host, because
-crawlers ignore a relative `og:image`; change them with the host.
+The site is https://mifal.app/, the custom domain set in Settings, Pages (GitHub keeps it there, so `public/` needs
+no `CNAME` file), and https://barakbl.github.io/mifal/ redirects to it. `og:image` and `og:url` are absolute URLs on
+that host, because crawlers ignore a relative `og:image`; so are the links in `llms.txt`, the `docs` link of each
+`mifal doctor --json` check (`DOCS_URL` in `doctor.py`) and the links in the `run` skill. Change them all with the host.
 
 The page has no version number: nothing fills it in at build time. If the `release` workflow should show one, it
 has to rewrite a static value in `index.html`.
