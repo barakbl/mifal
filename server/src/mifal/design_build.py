@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import math
 from collections.abc import Callable, Coroutine
@@ -205,6 +206,12 @@ def _norm(text: str) -> str:
 
 def _vnum(version: str) -> int:
     return int(version[1:])
+
+
+def _cut(label: str) -> bool:
+    """True when `slug` had to cut the name at its length limit."""
+    short = re.sub(r"\s*\([^()]*\)\s*$", "", label).strip() or label
+    return len(re.sub(r"[^a-z0-9]+", "-", short.lower().strip()).strip("-")) > 40
 
 
 class DesignBuilder:
@@ -634,8 +641,8 @@ class DesignBuilder:
         """The exact `data-screen` / `data-state` values: the name without a trailing `( ... )` explanation, as a slug."""
         out: list[str] = []
         for scr in brief.screens:
-            states = ", ".join(f"`{dc_shots.slug(st)}`" for st in scr.states)
-            out.append(f"  - screen “{scr.name}”: `data-screen=\"{dc_shots.slug(scr.name)}\"`" + (f"; `data-state` values: {states}" if states else ""))
+            states = ", ".join(f"`{dc_shots.slug(st)}`" + (" (cut: use exactly this value, never the long form)" if _cut(st) else "") for st in scr.states)
+            out.append(f"  - screen “{scr.name}”: `data-screen=\"{dc_shots.slug(scr.name)}\"`" + (" (cut: use exactly this value, never the long form)" if _cut(scr.name) else "") + (f"; `data-state` values: {states}" if states else ""))
         if not out:
             return []
         return ["- Use exactly these names (never the long label of the brief):", *out]
@@ -814,6 +821,9 @@ class DesignBuilder:
         if diff:
             lines += ["## Brief changes", "", "The approved brief changed since this version was made:", "", "```diff", diff, "```", ""]
         context, read_dirs, fingerprint = self._design_context(self._brief_text(design))
+        names = self._names_rule(parse_brief_markdown(self._brief_text(design)))
+        if names:
+            lines += ["## Names", "", "The shooter finds screens and states by these exact `data-screen` / `data-state` values:", *names, ""]
         lines += [
             *context,
             f"Your folder has the current `{DEMO_CSS}` of the repo's design profile: keep using its tokens, and use the "

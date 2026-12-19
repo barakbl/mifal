@@ -15,8 +15,8 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
-      getDesignShots: vi.fn(), takeDesignShots: vi.fn(), getDesignReview: vi.fn(), startDesignReview: vi.fn(), decideFinding: vi.fn(), decideFindings: vi.fn(), sendDesignChat: vi.fn(),
+      getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getScreens: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
+      getDesignShots: vi.fn(), takeDesignShots: vi.fn(), getDesignReview: vi.fn(), startDesignReview: vi.fn(), decideFinding: vi.fn(), decideFindings: vi.fn(), sendDesignChat: vi.fn(), addPin: vi.fn(),
       getFinishGate: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(),
     },
   }
@@ -71,6 +71,7 @@ beforeEach(() => {
   m.getDesignOption.mockResolvedValue(option())
   m.getBrief.mockResolvedValue(brief())
   m.listPins.mockResolvedValue([])
+  m.getScreens.mockResolvedValue({ screens: [], version: 'v1' })
   m.getDesignChat.mockResolvedValue({ messages: [], paused: false })
   m.getDesignShots.mockResolvedValue(shots({ status: 'none' }))
   m.getDesignReview.mockResolvedValue(review())
@@ -320,15 +321,15 @@ describe('deciding without twenty dialogs (#500)', () => {
     m.listPins.mockResolvedValue([finding('p1')])
     m.getDesignReview.mockResolvedValue(state)
     m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))
-    m.sendDesignChat.mockResolvedValue({ messages: [], paused: false })
+    m.addPin.mockResolvedValue({})
     renderPage()
     expect(await screen.findByTestId('review-warnings')).toHaveTextContent('not the design')
     expect(screen.getByTestId('review-warnings')).toHaveTextContent('did not show Detail')
     await userEvent.click(screen.getByTestId('retake-shots'))
     await waitFor(() => expect(m.takeDesignShots).toHaveBeenCalled())
     await userEvent.click(screen.getByTestId('ask-designer'))
-    await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalled())
-    expect(m.sendDesignChat.mock.calls[0][4]).toContain('#screen=<slug>&state=<slug>')
+    await waitFor(() => expect(m.addPin).toHaveBeenCalled())
+    expect(m.sendDesignChat).not.toHaveBeenCalled()
   })
 })
 
@@ -341,7 +342,7 @@ describe('a state without a screenshot', () => {
   it('names the state and why, offers Retake and Rebuild the links, and overrides it with a reason', async () => {
     setReview([], missingGate)
     m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))
-    m.sendDesignChat.mockResolvedValue({ messages: [], paused: false })
+    m.addPin.mockResolvedValue({})
     m.setShotOverride.mockResolvedValue(gate({ can_finish: true }))
     renderPage()
     expect(await screen.findByTestId('missing-shot')).toHaveTextContent('Main screen · Error')
@@ -349,7 +350,7 @@ describe('a state without a screenshot', () => {
     await userEvent.click(screen.getByTestId('gate-retake'))
     await waitFor(() => expect(m.takeDesignShots).toHaveBeenCalled())
     await userEvent.click(screen.getByTestId('gate-rebuild-links'))
-    await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalled())
+    await waitFor(() => expect(m.addPin).toHaveBeenCalled())
     await userEvent.click(screen.getByTestId('override-open'))
     expect(screen.getByTestId('override-save')).toBeDisabled() // a reason is required
     await userEvent.type(screen.getByTestId('override-reason'), 'not needed')

@@ -122,7 +122,7 @@ def touched_screens(
 
 def _prompt(
     option: str, applied: list[dict[str, Any]], shots: list[dict[str, Any]], check: Path,
-    before: Path | None, screens: list[str],
+    before: Path | None, screens: list[str], names: list[str] | None = None,
 ) -> str:
     lines = [
         SELFCHECK_HEADER, "",
@@ -141,6 +141,8 @@ def _prompt(
             path = before / ds.shot_key(s["viewport"], s["theme"], s["file"])
             if s["screen"] in screens and path.is_file():
                 lines.append(f"- before · {label(s['screen'], s['state'], s['viewport'], s['theme'])}: {path}")
+    if names:
+        lines += ["", "## Names", "", "The shooter finds screens and states by these exact `data-screen` / `data-state` values:", *names]
     if applied:
         lines += ["", "## Changes you reported as applied", ""]
         lines += [f"- id: {c['id']} · {c.get('screen') or 'page'} · {str(c.get('text', ''))[:300]}" for c in applied]
@@ -182,7 +184,7 @@ async def run(
         if not screens:
             return _settle(result, reported, shots, None)
         before_dir = ds.shots_dir(design, option, before) if before is not None and read_index(design, option, before) else None
-        prompt = _prompt(option, applied, shots, check, before_dir, screens)
+        prompt = _prompt(option, applied, shots, check, before_dir, screens, builder._names_rule(parse_brief_markdown(brief_text)))
         images = [
             check / ds.shot_key(s["viewport"], s["theme"], s["file"])
             for s in sorted(shots, key=lambda s: (s["theme"] != "light", s["viewport"] != "360"))

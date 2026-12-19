@@ -539,10 +539,11 @@ class DesignReview:
                     f"{'has' if len(lacking) == 1 else 'have'} no screenshot: " + shotless_message(lacking)
                     + ". Retake the screenshots, or override each state with a reason."
                 )
-        gone = da.missing_files(design, option)
+        shooting = any(k[:3] == (record.ticket, record.seq, option) for k in _SHOTS_ACTIVE)
+        gone = [] if shooting else da.missing_files(design, option)  # a retake clears the folder: the files come back
         if gone:
             blockers.append("The approved screenshots of " + ", ".join(gone) + " are gone: reopen and approve the screen again.")
-        if any(k[:3] == (record.ticket, record.seq, option) for k in _SHOTS_ACTIVE):
+        if shooting:
             blockers.append("Screenshots are being taken.")
         if self.b._running(record, option) is not None:
             blockers.append("A build or change is running.")

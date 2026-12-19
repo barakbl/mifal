@@ -5,7 +5,6 @@
 import { lockedReason } from './lockedReason'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { toast } from 'sonner'
 import {
   CameraIcon, ExpandIcon, GitCompareIcon, MonitorIcon, PaletteIcon,
   RotateCcwIcon, CheckCircle2Icon, Columns2Icon, Loader2Icon,
@@ -21,7 +20,7 @@ import { CompareView } from './CompareView'
 import { DemoFrame } from './DemoFrame'
 import {
   useApplyChanges, useBrief, useBuildOption, useDecideFinding, useDecideFindings, useDesignOption, usePatchPin,
-  usePins, useRestoreVersion, useReview, useSendChat, useShots, useScreenApproval, useScreens, useShotOverride, useStartReview, useTakeShots, useOptionsPlan,
+  useAskDesignerFix, usePins, useRestoreVersion, useReview, useShots, useScreenApproval, useScreens, useShotOverride, useStartReview, useTakeShots, useOptionsPlan,
   usePickOption,
 } from './hooks'
 import { activeOptions, earlierOptions, failedJob, optionJobState, optionLabel, planFromState } from './options'
@@ -33,7 +32,7 @@ import { ScreensList } from './ScreensList'
 import { UnreachedBox } from './UnreachedBox'
 import { ShotsGallery } from './ShotsGallery'
 import { SideBySide } from './SideBySide'
-import { applyPreview, askDesignerText, briefScreenStates, demoHash, focusSearch } from './pins'
+import { applyPreview, briefScreenStates, demoHash, focusSearch } from './pins'
 import { FocusScreensList } from './FocusScreensList'
 import { useDemoBridge } from './useDemoBridge'
 import { compareDefault, latestVersion, nextVersion, versionLabel, VERSION_SELECT_CLASS } from './versions'
@@ -119,7 +118,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
   const pins: Pin[] = useMemo(() => pinsQ.data ?? [], [pinsQ.data])
   const focused = focusOn?.version === version ? focusOn.id : null
   const patchPin = usePatchPin(number, option, version)
-  const send = useSendChat(number, option, version)
+  const askFix = useAskDesignerFix(number, option, latest)
   const apply = useApplyChanges(number, option)
   const restore = useRestoreVersion(number, option, setPicked)
   const shotsQ = useShots(number, option, version, parked)
@@ -221,11 +220,10 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
         <Failed job={detail.data.failed} onRetry={startApply} retrying={apply.isPending} retryLabel="Try again" />
       )}
       <UnreachedBox
-        meta={meta} editable={editable} busy={shotOverride.isPending} asking={send.isPending}
+        meta={meta} editable={editable} busy={shotOverride.isPending} asking={askFix.isPending}
         onOverride={(screen, state, reason) => shotOverride.mutate({ body: { screen, state, reason } })}
-        onAskDesigner={(names) => send.mutate({ text: askDesignerText(names) }, {
-          onSuccess: () => toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' }),
-        })}
+        onAskDesigner={(names) => askFix.mutate(names)}
+        lockedWhy={editable ? null : lockedReason({ parked, isLatest: version === latest, building, archived: info?.archived, needsPick })}
       />
       {meta?.kind === 'apply' && (() => {
         const job = state.jobs.find((j) => j.kind === 'apply' && j.option === option && j.version === version)
@@ -302,13 +300,8 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
               onOverride={(screen, state, reason) => shotOverride.mutate(
                 reason === null ? { body: { screen, state }, clear: true } : { body: { screen, state, reason } },
               )}
-              asking={send.isPending} asked={askedReview !== null && askedReview === (reviewQ.data?.review?.id ?? null)}
-              onAskDesigner={(names) => send.mutate({ text: askDesignerText(names) }, {
-                onSuccess: () => {
-                  setAskedReview(reviewQ.data?.review?.id ?? null)
-                  toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' })
-                },
-              })}
+              asking={askFix.isPending} asked={askedReview !== null && askedReview === (reviewQ.data?.review?.id ?? null)}
+              onAskDesigner={(names) => askFix.mutate(names, { onSuccess: () => setAskedReview(reviewQ.data?.review?.id ?? null) })}
             />
           </ChangesPanel>
           {parked && (

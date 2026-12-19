@@ -135,6 +135,49 @@ def test_the_build_prompt_names_the_short_screen_and_state_values():
     assert 'data-screen="daily-start"' in text and "`no-active-agents`" in text and "Start disabled" not in text
 
 
+def test_a_name_longer_than_the_slug_limit_shows_its_exact_cut_value():
+    long_state = "open questions: Answer, Ask me when it runs, or Coder decides"
+    brief = db.parse_brief_markdown(f"## Screens\n- Daily start\n  - {long_state}\n")
+    text = "\n".join(db.DesignBuilder._names_rule(brief))
+    exact = db.dc_shots.slug(long_state)
+    assert len(exact) == 40 and f"`{exact}` (cut: use exactly this value" in text
+
+
+def test_the_apply_and_the_first_build_prompts_list_the_exact_names(tmp_path):
+    long_state = "open questions: Answer, Ask me when it runs, or Coder decides"
+    brief = BRIEF.replace("  - Error\n", f"  - Error\n  - {long_state}\n")
+
+    async def main():
+        h, studio, b, n = await built(tmp_path, brief=brief)
+        exact = db.dc_shots.slug(long_state)
+        first = [p for p in (design_of(h, n) / "jobs").glob("*/prompt.md")]
+        assert first and all(f"`{exact}`" in p.read_text() for p in first)
+        b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="Bigger"))
+        job = b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        assert "## Names" in prompt and f"`{exact}` (cut: use exactly this value" in prompt and 'data-screen="main-screen"' in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_ask_the_designer_is_a_pin_without_a_spot_that_apply_sends(tmp_path):
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        pin = b.add_pin(n, "a", "v1", AddPinRequest(
+            selector="body", rx=0.5, ry=0.5, screen="Main screen", state="Error", viewport="desktop",
+            text="Make the state Error of Main screen open from #screen=main-screen&state=error",
+        ))
+        assert (pin.status, pin.source, pin.state) == ("approved", "you", "Error") and b.state(n, "a").approved == 1
+        job = b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        assert "#screen=main-screen&state=error" in (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        await h.rt.stop()
+
+    run(main())
+
+
 @pytest.mark.parametrize("flag", ["[fake:bad-demo]", "[fake:inline-script]", "[fake:no-index]"])
 def test_an_unsafe_or_incomplete_demo_is_not_kept_but_its_cost_counts(tmp_path, flag):
     async def main():
