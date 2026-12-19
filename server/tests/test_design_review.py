@@ -280,13 +280,13 @@ def test_dismissing_needs_a_one_line_reason_and_writes_it_into_the_brief(tmp_pat
         assert done.status == "rejected" and done.reason == "The spacing is on purpose"
         design = design_of(h, n)
         brief = (design / "brief.md").read_text()
-        assert "## Decided" in brief and "Decided: " in brief and "rejected: The spacing is on purpose" in brief
+        assert "## Decided" in brief and "Decided: " in brief and "rejected (The spacing is on purpose): " in brief
         assert pin.text[:60] in brief
         # the version's snapshot got the same line, so this is no brief change and asks for no "Apply brief edit"
-        assert "rejected: The spacing is on purpose" in (design / "briefs" / "a-v1.md").read_text()
+        assert "rejected (The spacing is on purpose): " in (design / "briefs" / "a-v1.md").read_text()
         assert b.state(n, "a").brief_changed is False
         assert studio.get_brief(n).approved is True
-        assert len(gh.updates) == 1 and "rejected: The spacing is on purpose" in gh.updates[0]
+        assert len(gh.updates) == 1 and "rejected (The spacing is on purpose): " in gh.updates[0]
         with pytest.raises(db.PinClosed):
             dismiss(rv, n, pin.id)
         with pytest.raises(db.PinClosed):
@@ -306,7 +306,7 @@ def test_a_failing_comment_update_never_fails_the_dismissal(tmp_path):
         studio.github = Broken()
         pin = rv.review_state(n, "a", "v1").findings[0]
         assert dismiss(rv, n, pin.id).status == "rejected"
-        assert "rejected: not needed here" in (design_of(h, n) / "brief.md").read_text()
+        assert "rejected (not needed here): " in (design_of(h, n) / "brief.md").read_text()
         await h.rt.stop()
 
     run(main())
@@ -335,7 +335,7 @@ def test_the_brief_edit_flow_ignores_the_decided_section(tmp_path):
         job = b.apply(n, "a", ApplyRequest(version="v1", note="x"))
         assert "Brief changes" not in (design_of(h, n) / job.prompt_file).read_text()
         await db.drain()
-        assert "rejected: not needed here" in (design_of(h, n) / "briefs" / "a-v2.md").read_text()
+        assert "rejected (not needed here): " in (design_of(h, n) / "briefs" / "a-v2.md").read_text()
         await h.rt.stop()
 
     run(main())
@@ -681,8 +681,8 @@ def test_deciding_many_findings_is_one_write_and_one_comment_update(tmp_path):
         assert all(p.status == "rejected" and p.reason == "Polish: later" for p in res.decided)
         assert {s["id"] for s in res.skipped} == {ids[3], "p999"}  # the decided one and the unknown one
         brief = (design_of(h, n) / "brief.md").read_text()
-        assert brief.count("rejected: Polish: later") == 3 and brief.count("rejected: not needed here") == 1
-        assert len(hub.updates) == before + 1 and hub.updates[-1].count("rejected: Polish: later") == 3
+        assert brief.count("rejected (Polish: later): ") == 3 and brief.count("rejected (not needed here): ") == 1
+        assert len(hub.updates) == before + 1 and hub.updates[-1].count("rejected (Polish: later): ") == 3
         await h.rt.stop()
 
     run(main())

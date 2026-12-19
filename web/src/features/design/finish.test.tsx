@@ -16,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
-      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), getDesignSplit: vi.fn(), finishDesign: vi.fn(), addSpecReview: vi.fn(),
+      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), getDesignSplit: vi.fn(), finishDesign: vi.fn(), addSpecReview: vi.fn(), checkDesignRestated: vi.fn(), decideFinding: vi.fn(),
     },
   }
 })
@@ -163,6 +163,56 @@ describe('the finish dialog', () => {
     await user.click(await screen.findByTestId('finish-design'))
     expect(await screen.findByText('disk on fire')).toBeInTheDocument()
     expect(m.proposeDesignSplit).not.toHaveBeenCalled()
+  })
+
+  describe('a criterion that restates a decided finding (#1155)', () => {
+    const criterion = 'On phone, search results show the first non-empty group tab, not an empty Spark tab'
+    const flagged = (over = {}) => ({
+      ticket: 's1', criterion, pin_id: 'p3', finding: 'The Spark tab is empty on phone', screen: 'Ideas page',
+      line: 'left as is (screen approved): The Spark tab is empty on phone', ...over,
+    })
+    const saved = () => proposal({
+      version: 'v1',
+      tickets: [draft('s1', { body: `## Acceptance criteria\n\n- ${criterion}\n- Keep the list\n\n## Decided in the design review\n\n- ${flagged().line}\n` })],
+      restated: [flagged()],
+    })
+
+    it('shows it with both actions and keeps Finish disabled until it is dropped', async () => {
+      const user = userEvent.setup()
+      m.getDesignSplit.mockResolvedValue(saved())
+      renderPage()
+      await user.click(await screen.findByTestId('finish-design'))
+      const box = await screen.findByTestId('split-restated')
+      expect(box).toHaveTextContent(criterion)
+      expect(box).toHaveTextContent('The Spark tab is empty on phone')
+      expect(screen.getByTestId('restated-drop-p3')).toHaveTextContent('Drop the criterion')
+      expect(screen.getByTestId('restated-reopen-p3')).toHaveTextContent('Reopen the finding')
+      expect(screen.getByTestId('finish-create')).toBeDisabled()
+      await user.click(screen.getByTestId('restated-drop-p3'))
+      expect(screen.queryByTestId('split-restated')).not.toBeInTheDocument()
+      expect(screen.getByTestId('finish-create')).toBeEnabled()
+      await user.click(screen.getByTestId('finish-create'))
+      await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+      const body = m.finishDesign.mock.calls[0][2].tickets[0].body as string
+      expect(body).not.toContain(`- ${criterion}`)
+      expect(body).toContain('- Keep the list')
+    })
+
+    it('reopens the finding, takes its line out of the ticket and asks the server again', async () => {
+      const user = userEvent.setup()
+      m.getDesignSplit.mockResolvedValue(saved())
+      m.decideFinding.mockResolvedValue({})
+      m.checkDesignRestated.mockResolvedValue({ restated: [] })
+      renderPage()
+      await user.click(await screen.findByTestId('finish-design'))
+      await user.click(await screen.findByTestId('restated-reopen-p3'))
+      await waitFor(() => expect(m.decideFinding).toHaveBeenCalledWith('test', 9, 'a', 'v1', 'p3', { action: 'reopen' }))
+      await waitFor(() => expect(screen.queryByTestId('split-restated')).not.toBeInTheDocument())
+      const sent = m.checkDesignRestated.mock.calls[0][2].tickets[0].body as string
+      expect(sent).not.toContain('left as is (screen approved)')
+      expect(sent).toContain(criterion)
+      expect(screen.getByTestId('finish-create')).toBeEnabled()
+    })
   })
 
   it('asks the agent when nothing is saved for this version (#1150)', async () => {

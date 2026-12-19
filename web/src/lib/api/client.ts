@@ -13,7 +13,7 @@ import type {
   GrillFinishRequest, GrillFinishResponse, GrillQuestionsRequest, GrillQuestionsResponse, GrillResearchRequest, GrillResearchResponse,
   UpdateIssueRequest, CloseRequest, TriageList, TriageRequest, TriageResult,
   ActiveSkill, ApproveSkillRequest, Skill, SkillChatType, SkillDetail, SkillRule, SkillRuleEntry, SkillHubSearch, SkillImportPreview, SkillImportRequest, SkillImportResult, SkillSource, SkillUpdatePreview, SkillUpdateStatus, SkillUsageReport, UpdateSkillRequest,
-  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, SplitProposal, WorkflowVersion, AnswerReviewRequest, CoderModelPreset, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement, DesignSettings, ReviewImport,
+  StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, RestatedCheck, SplitProposal, WorkflowVersion, AnswerReviewRequest, CoderModelPreset, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement, DesignSettings, ReviewImport,
   DashboardParams, DashboardResponse, TimeReport,
   DailyItem, DailyItemRequest, DailyList, DailyView,
   BrainApproveRequest, BrainAskChat, BrainMap, BrainMapPosition, BrainNoteDetail, BrainRecheckQueued, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
@@ -493,6 +493,9 @@ export const api = {
   /** #1150: the proposal `propose` saved for this option (the latest version), without running the agent; 404 when there is none */
   getDesignSplit: (repo: string, n: number, option: string) =>
     req<SplitProposal>('GET', r(repo, `/issues/${n}/design/split?option=${enc(option)}`)),
+  /** #1155: the criteria of these tickets that restate a finding the design review decided */
+  checkDesignRestated: (repo: string, n: number, body: FinishRequest) =>
+    req<RestatedCheck>('POST', r(repo, `/issues/${n}/design/split/restated`), body),
   /** #940: add the Spec review step to a workflow as a new (active) version; `changed` is false when it is there */
   addSpecReview: (repo: string, workflow: string) =>
     req<{ version: number; changed: boolean }>('POST', r(repo, `/design/workflows/${enc(workflow)}/spec-review`)),

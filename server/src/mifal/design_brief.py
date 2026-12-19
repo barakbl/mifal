@@ -149,6 +149,42 @@ def with_has_ui(markdown: str, has_ui: bool) -> str:
 CLIP_LIMIT = 1000
 
 
+#: the reason of a change left out when its screen is approved anyway (#1155: the decided line says so up front)
+LEFT_OUT_REASON = "approved as is"
+_LEFT_OUT_HEAD = "left as is (screen approved): "
+_REJECTED_NEW = re.compile(r"^rejected \((.*?)\): (.*)$", re.S)
+
+
+def decided_line(text: str, reason: str) -> str:
+    """The brief line of a rejected change. It leads with the decision, so it never reads like a defect to fix."""
+    body = clip(text)
+    if reason == LEFT_OUT_REASON:
+        return f"Decided: {_LEFT_OUT_HEAD}{body}"
+    return f"Decided: rejected ({reason}): {body}"
+
+
+def old_decided_line(text: str, reason: str) -> str:
+    """The form before #1155 (`<finding> — rejected: <reason>`): briefs in progress keep it."""
+    return f"Decided: {clip(text)} — rejected: {reason}"
+
+
+def parse_decided(line: str) -> tuple[str, str]:
+    """`(finding text, reason)` of a decided line (with or without the `Decided:` prefix), in the new or the old form.
+    A hand-written line has no reason: `(line, "")`."""
+    body = line.strip()
+    if body.startswith("Decided:"):
+        body = body[len("Decided:"):].strip()
+    if body.startswith(_LEFT_OUT_HEAD):
+        return body[len(_LEFT_OUT_HEAD):].strip(), LEFT_OUT_REASON
+    m = _REJECTED_NEW.match(body)
+    if m:
+        return m.group(2).strip(), m.group(1).strip()
+    head, sep, reason = body.rpartition(" — rejected: ")
+    if sep:
+        return head.strip(), reason.strip()
+    return body, ""
+
+
 def clip(text: str, limit: int = CLIP_LIMIT) -> str:
     """One line, whitespace collapsed; longer than `limit`: cut at a word boundary with an ellipsis."""
     flat = " ".join(text.split())

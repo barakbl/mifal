@@ -192,7 +192,7 @@ def test_approving_a_screen_anyway_leaves_its_open_changes_out_with_the_reason(t
             assert after[p.id].status == p.status  # the other screens' changes are untouched
         assert _by_name(rv, n)["Main screen"].status == "approved"
         brief = (design_of(h, n) / "brief.md").read_text()
-        assert "rejected: approved as is" in brief
+        assert "left as is (screen approved): " in brief and "rejected: approved as is" not in brief
         await h.rt.stop()
 
     run(main())

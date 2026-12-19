@@ -14,8 +14,9 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Hint } from '@/components/hint'
 import { HttpError } from '@/lib/api/client'
-import type { FinishRequest, FinishResult, Flow, Requirement, SplitDraft, SplitProposal } from '@/lib/api/types'
-import { useAddSpecReview, useFinishDesign, useProposeSplit, useSavedSplit } from './hooks'
+import type { FinishRequest, FinishResult, Flow, Requirement, Restated, SplitDraft, SplitProposal } from '@/lib/api/types'
+import { useAddSpecReview, useDecideFinding, useFinishDesign, useProposeSplit, useRestatedCheck, useSavedSplit } from './hooks'
+import { dropCriterion, RestatedCriteria, withoutDecided } from './RestatedCriteria'
 
 /** the docs PR limit (`MAX_DOCS_BYTES` on the server) and a size in whole MB, rounded up */
 export const DOCS_LIMIT_MB = 25
@@ -431,6 +432,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const [umbrella, setUmbrella] = useState('')
   const [result, setResult] = useState<FinishResult | null>(null)
   const [specAdded, setSpecAdded] = useState<string[]>([])
+  const [restated, setRestated] = useState<Restated[]>([])
   const { mutate: ask, isPending: asking, isError: askFailed } = propose
   const loadingSaved = !proposal && saved !== 'done' && !asking
   const drafting = !loadingSaved && (asking || (!proposal && !askFailed && !savedError))
@@ -440,6 +442,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const adopt = useCallback((p: SplitProposal) => {
     setProposal(p)
     setTickets(p.tickets)
+    setRestated(p.restated ?? [])
     setDocsPr(p.has_ui)
     setUmbrella(p.umbrella_title)
   }, [])
@@ -473,7 +476,20 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const reqProblems = requirementProblems(reqList, tickets)
   const needOwner = reqProblems.unassigned.length + reqProblems.doubled.length
   const valid = tickets.length > 0 && tickets.every((t) => t.title.trim().length > 0) && problems.unassigned.length === 0 && problems.doubled.length === 0
-    && reqProblems.unassigned.length === 0 && reqProblems.doubled.length === 0
+    && reqProblems.unassigned.length === 0 && reqProblems.doubled.length === 0 && restated.length === 0
+  const decide = useDecideFinding(number, option, proposal?.version ?? '')
+  const recheck = useRestatedCheck(number)
+  const dropRestated = (r: Restated) => {
+    setTickets((all) => dropCriterion(all, r))
+    setRestated((all) => all.filter((x) => !(x.ticket === r.ticket && x.criterion === r.criterion)))
+  }
+  const reopenRestated = (r: Restated) => decide.mutate({ id: r.pin_id, body: { action: 'reopen' } }, {
+    onSuccess: () => {
+      const next = tickets.map((t) => ({ ...t, body: withoutDecided(t.body, r.line) }))
+      setTickets(next)
+      recheck.mutate({ ...buildFinishRequest(option, next, docsPr, umbrella), version: proposal?.version ?? null }, { onSuccess: (c) => setRestated(c.restated) })
+    },
+  })
   const request = useMemo(() => buildFinishRequest(option, tickets, docsPr, umbrella), [option, tickets, docsPr, umbrella])
   const patch = (key: string, p: Partial<SplitDraft>) => setTickets((all) => all.map((t) => (t.key === key ? { ...t, ...p } : t)))
   const remove = (key: string) => setTickets((all) => {
@@ -549,6 +565,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
                 <ul className="list-disc space-y-0.5 pl-5">{(proposal.warnings ?? []).map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}</ul>
               </div>
             )}
+            <RestatedCriteria items={restated} busy={decide.isPending || recheck.isPending} onDrop={dropRestated} onReopen={reopenRestated} />
             <div className="flex flex-wrap items-center justify-end gap-2">
               <span className="mr-auto text-xs text-muted-foreground">Saved proposal</span>
               {confirmAgain ? (
@@ -628,6 +645,11 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
             </>
           ) : (
             <>
+              {restated.length > 0 && (
+                <p data-testid="finish-needs-restated" className="self-center text-sm text-status-fail-text max-md:w-full">
+                  {restated.length} criteri{restated.length === 1 ? 'on restates' : 'a restate'} a settled finding
+                </p>
+              )}
               {needOwner > 0 && (
                 <p data-testid="finish-needs-owner" className="self-center text-sm text-status-fail-text max-md:w-full">
                   {needOwner} requirement{needOwner === 1 ? ' needs' : 's need'} an owner

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .common import FindingSeverity
 from .spec import Requirement
+from .studio_finish import FinishPr, Restated
 
 #: a studio job's lifecycle (docs/design-studio.md)
 StudioJobStatus = Literal["running", "succeeded", "failed"]
@@ -598,6 +599,8 @@ class SplitProposal(BaseModel):
     requirements: list[Requirement] = Field(default_factory=list)
     #: what was repaired in the agent's split ("3 joined states split", "2 states had no ticket: added to T5")
     warnings: list[str] = Field(default_factory=list)
+    #: criteria that restate a finding the design review decided (#1155): Finish refuses while one is open
+    restated: list[Restated] = Field(default_factory=list)
     #: the option and version the proposal was made for (set when it is saved as `split.json`)
     option: str = ""
     version: str | None = None
@@ -631,11 +634,6 @@ class FinishResultItem(BaseModel):
     started: bool = False
     error: str | None = None
     warning: str | None = None
-
-
-class FinishPr(BaseModel):
-    number: int
-    url: str = ""
 
 
 class FinishResult(BaseModel):

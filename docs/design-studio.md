@@ -452,7 +452,8 @@ action names `accept`, `dismiss`, `defer` are still read):
 
 - `approve`: the item becomes `approved`; the next **Apply changes** sends it (with the reviewer's suggested fix).
 - `reject`: the item becomes `rejected`. The `reason` is required, one line, at most 200 characters (422 otherwise). It is
-  written into the brief as a bullet `Decided: <change> — rejected: <reason>` under a `## Decided` section, so nobody
+  written into the brief as a bullet `Decided: rejected (<reason>): <change>` (`Decided: left as is (screen approved): <change>` when its screen
+  was approved as is; #1155) under a `## Decided` section, so nobody
   raises it again: the dev workflow's reviewers read the brief, and the merge step drops a later duplicate.
 - `carry` ("Carry to dev"): **not now, not rejected**. The item becomes `carried` (the `reason` is an optional note). It is
   written as `<change> — fix: <fix>` under a `## Carry into implementation` section, never under `## Decided`. The dev
@@ -558,6 +559,12 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   copy the demo code.", the path `docs/design/<issue>-<slug>/`, out of scope, the `Decided:` review points (settled: do not raise them) and, apart, a `## Carry into implementation`
   section with the findings left for implementation. These are also added to the acceptance criteria of every ticket as
   `Address: <finding>`. The dev reviewers' brief says the same: `Decided:` is settled, `Carry into implementation` is open work.
+  #1155: a decided finding goes only to the tickets that own its screen (none, or a screen no ticket owns: the first ticket; a
+  `Decided:` line written by hand: every ticket), the split agent gets the findings as their own list ("Settled in the design
+  review: write no criterion that fixes or reverses these"), and Finish refuses (422 `restated_criteria`) a criterion of the
+  owning ticket that shares at least `RESTATE_THRESHOLD` of its meaningful words with a finding's text and fix. The dialog lists it
+  with **Drop the criterion** and **Reopen the finding** (`POST …/design/split/restated` re-checks after an edit). The old
+  line form (`<change> — rejected: <reason>`) is still read, and removed when its change is reopened.
 - **The split is checked against the brief** (#1150): the agent's `screens` used to reach the tickets as they came, so a
   joined string (`"empty, a few, 200 ideas"`) or a shortened name matched no screenshot: the ticket lost its links, and
   `check_layout` saw no screen and passed without checking anything.
