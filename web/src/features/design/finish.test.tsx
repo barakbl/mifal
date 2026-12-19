@@ -3,7 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import type {
   BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, Requirement, ReviewState, SplitDraft, SplitProposal, StudioState,
 } from '@/lib/api/types'
@@ -78,7 +78,7 @@ beforeEach(() => {
   m.getFinishGate.mockResolvedValue(gate())
   m.getOptionsPlan.mockResolvedValue(plan('a'))
   m.proposeDesignSplit.mockResolvedValue(proposal())
-  m.getDesignSplit.mockRejectedValue(new Error('no saved split for this version'))
+  m.getDesignSplit.mockRejectedValue(new HttpError(404, 'no saved split for this version'))
   m.finishDesign.mockResolvedValue(result())
 })
 
@@ -138,6 +138,31 @@ describe('the finish dialog', () => {
     await user.click(screen.getByTestId('split-again'))
     expect(await screen.findByTestId('split-title-t1')).toBeInTheDocument()
     expect(m.proposeDesignSplit).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks before "Propose again" replaces edits, and keeps the editor when the new draft fails (#1150)', async () => {
+    const user = userEvent.setup()
+    m.getDesignSplit.mockResolvedValue(proposal({ tickets: [draft('s1', { title: 'Saved ticket' })] }))
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    const title = await screen.findByTestId('split-title-s1')
+    await user.type(title, ' edited')
+    await user.click(screen.getByTestId('split-again'))
+    expect(screen.getByTestId('split-again-confirm')).toHaveTextContent('Costs up to $0.50')
+    expect(m.proposeDesignSplit).not.toHaveBeenCalled()
+    m.proposeDesignSplit.mockRejectedValue(new Error('boom'))
+    await user.click(screen.getByTestId('split-again-yes'))
+    expect(await screen.findByTestId('split-again-failed')).toHaveTextContent('your tickets are kept')
+    expect(screen.getByTestId('split-title-s1')).toHaveValue('Saved ticket edited')
+  })
+
+  it('does not run the agent when the saved proposal could not be read for another reason than a 404 (#1150)', async () => {
+    m.getDesignSplit.mockRejectedValue(new HttpError(500, 'disk on fire'))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByText('disk on fire')).toBeInTheDocument()
+    expect(m.proposeDesignSplit).not.toHaveBeenCalled()
   })
 
   it('asks the agent when nothing is saved for this version (#1150)', async () => {

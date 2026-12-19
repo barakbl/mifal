@@ -1089,7 +1089,6 @@ class DesignFinisher:
             if done.status == "succeeded":
                 self.studio.fail_job(number, c.record.seq, job.id, "the split gave no usable tickets")
             proposal.fallback = True
-            self._save_split(c, proposal)
             return proposal
         self._own(c, drafts)
         proposal.tickets = drafts

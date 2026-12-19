@@ -1100,8 +1100,9 @@ def test_joined_states_of_the_agent_give_one_entry_per_state_and_every_body_list
     async def main():
         h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF_STATES)
         c = fin._ctx(n, "a", None, gate=False)
+        lay = lambda name: {"screen": name, "surface": "page", "desktop": "two columns", "phone": "one column"}  # noqa: E731
         structured = {"tickets": [
-            {"title": "Ideas", "goal": "g", "screens": [
+            {"title": "Ideas", "goal": "g", "layout": [lay("Ideas page"), lay("Detail")], "screens": [
                 {"screen": "Ideas page", "state": ", ".join(IDEAS[:2]) + "; " + IDEAS[3]},
                 {"screen": "Detail", "state": ""},
             ]},
@@ -1115,7 +1116,13 @@ def test_joined_states_of_the_agent_give_one_entry_per_state_and_every_body_list
         for st in (IDEAS[0], IDEAS[1], IDEAS[3]):
             assert f"- Ideas page / {st}" in drafts[0].body or st in drafts[0].body
         assert "See the screenshots in the design folder" not in drafts[0].body
-        df.check_states([FinishTicket(key=d.key, title=d.title, body=d.body) for d in drafts])
+        sent = [FinishTicket(key=d.key, title=d.title, body=d.body) for d in drafts]
+        df.check_states(sent)
+        names = [s.name for s in c.brief.screens]
+        df.check_layout(sent, names)  # the real screens are seen and laid out
+        cut = [sent[0].model_copy(update={"body": sent[0].body.replace("- Phone (360): one column", f"- Phone (360): {df.LAYOUT_TODO}", 1)}), *sent[1:]]
+        with pytest.raises(df.BadLayout, match="layout"):
+            df.check_layout(cut, names)  # proves check_layout checks something here
         await h.rt.stop()
 
     run(main())
@@ -1181,6 +1188,24 @@ def test_the_proposal_is_saved_and_fetched_again_without_the_agent_and_finish_ke
         await h.rt.stop()
 
     run(main())
+
+def test_the_saved_split_route_returns_the_proposal_and_404s_for_another_version(tmp_path, monkeypatch):
+    from mifal.api import design_routes
+    from mifal.api.deps import ApiError
+
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        monkeypatch.setattr(design_routes, "_finisher", lambda request: fin)
+        got = await design_routes.saved_split(n, None, "a", None)
+        assert [t.body for t in got.tickets] == [t.body for t in prop.tickets]
+        with pytest.raises(ApiError) as err:
+            await design_routes.saved_split(n, None, "a", "v999")
+        assert err.value.status == 404 and err.value.body["reason"] == "split_not_found"
+        await h.rt.stop()
+
+    run(main())
+
 
 # --- a screen shared by tickets is laid out once (#1140) ---
 
