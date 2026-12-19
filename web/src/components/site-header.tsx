@@ -43,7 +43,7 @@ export function SiteHeader() {
           <Logo className="max-md:hidden" />
           <LogoMark className="md:hidden" />
         </Link>
-        <RepoSwitcher className="max-w-[min(60vw,18rem)] md:ml-1 md:min-w-[9rem]" />
+        <RepoSwitcher className="max-w-[min(60vw,18rem)] max-md:min-w-[7rem] md:ml-1 md:min-w-[9rem]" />
         {repo && repoOk && (
           <Link
             id="crumb-repo"
@@ -62,7 +62,7 @@ export function SiteHeader() {
         )}
         <AppNav className="ml-3 max-md:hidden" />
         <div className="min-w-0 flex-1 md:hidden" />
-        {repo && repoOk && <RuntimePill />}
+        {repo && repoOk && <div className="shrink-0 max-md:hidden"><RuntimePill /></div>}
         <Button
           variant="outline"
           data-testid="command-palette-trigger"
