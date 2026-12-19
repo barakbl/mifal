@@ -554,3 +554,34 @@ def test_help_names_the_default_port():
 
     for args in (["serve", "--help"], ["service", "install", "--help"]):
         assert "4995" in CliRunner().invoke(app, args).output
+
+
+def test_service_install_keeps_the_plist_port_when_settings_were_never_saved(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from mifal.cli import app
+    from mifal.home import global_settings_saved, load_global_settings, open_home
+
+    home = tmp_path / "home"
+    agents = tmp_path / "agents"
+    monkeypatch.setattr(service, "launch_agents_dir", lambda: agents)
+    _write_plist(service.plist_path(open_home(home).root, agents), 8765)
+    res = CliRunner().invoke(app, ["service", "install", "--dry-run", "--home", str(home)])
+    assert res.exit_code == 0, res.output
+    assert ":8765" in res.output
+    assert ":4995" not in res.output
+    assert load_global_settings(open_home(home)).port == 8765
+
+
+def test_service_install_without_a_plist_uses_the_default_and_saves_nothing(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from mifal.cli import app
+    from mifal.home import global_settings_saved, open_home
+
+    home = tmp_path / "home"
+    monkeypatch.setattr(service, "launch_agents_dir", lambda: tmp_path / "agents")
+    res = CliRunner().invoke(app, ["service", "install", "--dry-run", "--home", str(home)])
+    assert res.exit_code == 0, res.output
+    assert ":4995" in res.output
+    assert not global_settings_saved(open_home(home))

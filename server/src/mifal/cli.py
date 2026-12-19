@@ -254,7 +254,7 @@ app.add_typer(service_app, name="service")
 
 
 def _service(home: Path | None) -> service.Service:
-    return service.Service(home=open_home(home).root, echo=typer.echo)
+    return service.Service(home=_open_home(home).root, echo=typer.echo)
 
 
 def _exit(code: int) -> None:
@@ -280,7 +280,7 @@ def service_install(
 ) -> None:
     """Write the launchd agent and load it (safe to run again)."""
     svc = _service(home)
-    h = open_home(home)
+    h = _open_home(home)
     settings = load_global_settings(h)
     if dry_run:
         where = f"http://{host or settings.host}:{port or settings.port}"
@@ -1778,7 +1778,7 @@ app.add_typer(tailscale_app, name="tailscale")
 @doc(changes="nothing (read-only)", needs="tailscale logged in", output="text lines; --json: {schema, ok, lines[]}", example="mifal tailscale status", exit="0 ok, 1 tailscale not ready")
 def tailscale_status(home: HomeOpt = None) -> None:
     """The tailnet URL, mifal's serve entry and who is allowed in."""
-    settings = load_global_settings(open_home(home))
+    settings = load_global_settings(_open_home(home))
     ts = ts_mod.Tailscale()
     typer.echo(f"setting tailscale_serve: {'on' if settings.tailscale_serve else 'off'}")
     if settings.tailscale_allowed_logins:
@@ -1798,7 +1798,7 @@ def tailscale_status(home: HomeOpt = None) -> None:
 @doc(changes="local files: the global tailscale setting; removes mifal's tailscale serve entry", needs="tailscale logged in", output="text lines; --json: {schema, ok, lines[]}", example="mifal tailscale off", exit="0 ok, 1 tailscale failed")
 def tailscale_off(dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Remove mifal's serve entry and turn the setting off (other serve entries stay)."""
-    h = open_home(home)
+    h = _open_home(home)
     settings = load_global_settings(h)
     if dry_run:
         dry_run_report(["turn the tailscale_serve setting off", f"remove mifal's tailscale serve entry on port {ts_mod.HTTPS_PORT} (other entries stay)"])
@@ -1823,7 +1823,7 @@ def tailscale_off(dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
 @doc(changes="local files: the global settings (allowed logins)", needs="", output="one text line; --json: {schema, ok, lines[]}", example="mifal tailscale allow you@example.com", exit="0 ok, 1 empty login")
 def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, e.g. you@example.com.")], dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Let another Tailscale login in (besides the node owner). Applies after a restart."""
-    h = open_home(home)
+    h = _open_home(home)
     settings = load_global_settings(h)
     login = login.strip().lower()
     if not login:
@@ -1840,7 +1840,7 @@ def tailscale_allow(login: Annotated[str, typer.Argument(help="Tailscale login, 
 @doc(changes="local files: the global settings (allowed logins)", needs="", output="one text line; --json: {schema, ok, lines[]}", example="mifal tailscale disallow you@example.com", exit="0 ok")
 def tailscale_disallow(login: Annotated[str, typer.Argument(help="Tailscale login to remove.")], dry_run: DryRunOpt = False, home: HomeOpt = None) -> None:
     """Remove a login added with `mifal tailscale allow`. Applies after a restart."""
-    h = open_home(home)
+    h = _open_home(home)
     settings = load_global_settings(h)
     login = login.strip().lower()
     if dry_run:
