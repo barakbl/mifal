@@ -780,6 +780,10 @@ def test_a_brief_over_the_cap_gets_one_blocker_not_one_per_state(tmp_path, monke
         ]
         assert not any("no screenshot" in x for x in gate.blockers)
         assert len(rv.missing_shots(design_of(h, n), "a", "v1")) <= 5
+        for k in range(5, 8):
+            rv.set_shot_override(n, "a", "Main screen", f"st{k}", "not needed")
+        gate = rv.finish_gate(n, "a")
+        assert not any("studio shoots at most" in x for x in gate.blockers)
         await h.rt.stop()
 
     run(main())

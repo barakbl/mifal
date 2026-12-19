@@ -117,10 +117,6 @@ MAX_REVIEW_IMAGES = 24
 _REVIEWS_ACTIVE: set[tuple[str, int, str, str, str]] = set()
 
 
-def _shots_cap() -> int:
-    return design_shots.MAX_ITEMS
-
-
 class ReviewRunning(DesignError):
     reason = "review_running"
 
@@ -372,7 +368,7 @@ class DesignReview:
         if not versions:
             raise BadPin("Nothing is built yet.")
         brief = self._brief_for(design, option, versions[-1])
-        if not any(i.screen == screen and i.state == state for i in plan_shots(brief)):
+        if not any(i.screen == screen and i.state == state for i in all_shot_items(brief)):
             raise BadPin(f"{_state_name(screen, state)} is not a state of the brief")
         return record, design
 
@@ -522,10 +518,11 @@ class DesignReview:
             )
         index = read_index(design, option, latest)
         brief = self._brief_for(design, option, latest)
-        total = len(all_shot_items(brief)) if brief.screens else 0
-        if total > _shots_cap():
+        every = all_shot_items(brief) if brief.screens else []
+        cap = design_shots.MAX_ITEMS
+        if any(_override_key(i.screen, i.state) not in overrides for i in every[cap:]):
             blockers.append(
-                f"the brief has {total} states and the studio shoots at most {_shots_cap()}: split the design or override the rest"
+                f"the brief has {len(every)} states and the studio shoots at most {cap}: split the design or override the rest"
             )
         if index.get("status") == "ok":
             named = {(m.screen, m.state) for m in missing}

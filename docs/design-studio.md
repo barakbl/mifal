@@ -321,9 +321,9 @@ approved earlier) that targets an approved screen is refused with 409 `screen_fr
 
 **Reopen by screenshot diff.** After every Apply that made a version, when a screen is approved, mifal retakes the new
 version's shots in the background (the gate says "Screenshots are being taken" meanwhile) and compares each approved shot
-with the approved one, pixel by pixel (Pillow decodes and compares: `ImageChops.difference`, not Python loops, so the event loop is not starved) with a small tolerance (`design_approvals.TOLERANCE`: a channel may differ by 8, and at
-most 0.2 % of the pixels may; another size, a missing or an undecodable file counts as changed; a stdlib PNG decoder, no
-new dependency). A screen that changed goes back to `has open items` with `changed by v<n>: <the items applied>`; an
+with the approved one, pixel by pixel. Pillow decodes and compares (`ImageChops.difference`, not Python loops, so the
+event loop is not starved) with a small tolerance (`design_approvals.TOLERANCE`: a channel may differ by 8, and at
+most 0.2 % of the pixels may). Another size or mode, a missing or an undecodable file counts as changed. A screen that changed goes back to `has open items` with `changed by v<n>: <the items applied>`; an
 unchanged one stays approved, now on the new version. Without Chromium nothing is compared and the approvals stay as they are.
 
 **Approve anyway (#996).** Open changes on a screen do not stop it from being approved. `POST .../screens/approve` takes
