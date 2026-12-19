@@ -214,6 +214,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "close", "12", "--yes"], {"ok": True}),
         (["issue", "cancel", "12", "--yes"], {"ok": True}),
         (["issue", "retry", "12"], {"ok": True}),
+        (["issue", "send-back", "12", "--note", "fix the join"], {"ok": True}),
         (["issue", "accept-design", "12", "--reason", "fine", "--yes"], {"ok": True, "ticket": 12}),
         (["board", "list"], {"workflows": [{"meta": {"id": "default"}}]}),
         (["board", "show"], {"cards": [{"number": 3}]}),
