@@ -6,12 +6,12 @@ from __future__ import annotations
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi import Path as PathParam
 from sqlmodel import Session, col, select
 
 from .. import ideas
-from ..db import IdeaNoteRow, IdeaRow, utcnow
+from ..db import IdeaBriefVersionRow, IdeaNoteRow, IdeaRow, utcnow
 from ..schemas import AddNote, IdeaCreated, IdeaList, IdeaNote, IdeaPatch, IdeaView, NewIdea
 from .deps import ApiError, ctx_of, resolve_ctx
 
@@ -30,7 +30,7 @@ def _view(row: IdeaRow, notes: list[IdeaNoteRow], versions: int = 0) -> IdeaView
         id=row.id, title=row.title, maturity=row.maturity, status=row.status,  # type: ignore[arg-type]
         tags=ideas.tags_of(row), source_kind=row.source_kind, source_detail=row.source_detail,  # type: ignore[arg-type]
         brief=row.brief, brief_versions=versions, ticket_number=row.ticket_number, closed_reason=row.closed_reason,
-        ready_suggested=row.ready_suggested, created_at=_iso(row.created_at), updated_at=_iso(row.updated_at),
+        ready_suggested=ideas.suggests_ready(row, len(notes)), created_at=_iso(row.created_at), updated_at=_iso(row.updated_at),
         notes=[IdeaNote(id=n.id or 0, text=n.text, via=n.via, created_at=_iso(n.created_at)) for n in notes],
     )
 
@@ -110,12 +110,16 @@ def patch_idea(idea_id: IdeaParam, body: IdeaPatch, request: Request) -> IdeaVie
         row = _get(s, idea_id)
         if body.maturity is not None:
             row.maturity = body.maturity
+            if body.maturity != "closed":
+                row.closed_reason = None  # a reopened idea is no longer closed
         if body.status is not None:
             row.status = body.status
         if body.tags is not None:
             row.tags_json = json.dumps(ideas.normalize_tags(body.tags))
         if body.title is not None:
-            row.title = body.title.strip() or row.title
+            if not body.title.strip():
+                raise ApiError(422, "a title cannot be blank", "blank_title")
+            row.title = body.title.strip()
         if "ticket_number" in body.model_fields_set:
             row.ticket_number = body.ticket_number
         row.updated_at = utcnow()
@@ -123,3 +127,17 @@ def patch_idea(idea_id: IdeaParam, body: IdeaPatch, request: Request) -> IdeaVie
         s.commit()
         s.refresh(row)
         return _view(row, ideas.notes_of(s, idea_id), ideas.brief_versions_of(s, idea_id))
+
+
+@router.delete("/ideas/{idea_id}", status_code=204)
+def delete_idea(idea_id: IdeaParam, request: Request) -> Response:
+    """Permanent: the idea, its notes and its brief versions go. The short undo lives in the page, which waits before it calls this."""
+    with Session(ctx_of(request).engine) as s:
+        row = _get(s, idea_id)
+        for n in ideas.notes_of(s, idea_id):
+            s.delete(n)
+        for v in s.exec(select(IdeaBriefVersionRow).where(IdeaBriefVersionRow.idea_id == idea_id)):
+            s.delete(v)
+        s.delete(row)
+        s.commit()
+    return Response(status_code=204)

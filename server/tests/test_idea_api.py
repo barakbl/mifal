@@ -90,3 +90,30 @@ def test_two_hundred_ideas_come_back_in_one_call(client):
         add(client, f"idea number {i}", tags=[])
     ideas = client.get(f"{R}/ideas").json()["ideas"]
     assert len(ideas) == 200 and ideas[0]["title"] == "idea number 199"
+
+
+def test_ready_is_suggested_after_three_notes_and_the_owner_confirms_it(client):
+    idea = add(client, "Offline mode")["idea"]
+    assert idea["ready_suggested"] is False
+    for t in ("works on a plane", "cache the board"):
+        r = client.post(f"{R}/ideas/{idea['id']}/notes", json={"text": t})
+    assert r.json()["ready_suggested"] is True
+    done = client.patch(f"{R}/ideas/{idea['id']}", json={"maturity": "ready"}).json()
+    assert done["maturity"] == "ready" and done["ready_suggested"] is False
+
+
+def test_close_reopen_and_blank_title(client):
+    idea = add(client, "Dark mode")["idea"]
+    url = f"{R}/ideas/{idea['id']}"
+    assert client.patch(url, json={"maturity": "closed"}).json()["maturity"] == "closed"
+    assert client.patch(url, json={"maturity": "spark"}).json()["maturity"] == "spark"
+    assert client.patch(url, json={"title": "   "}).status_code == 422
+
+
+def test_delete_is_permanent_and_takes_the_notes(client):
+    idea = add(client, "Throwaway")["idea"]
+    url = f"{R}/ideas/{idea['id']}"
+    assert client.delete(url).status_code == 204
+    assert client.get(url).status_code == 404
+    assert client.delete(url).status_code == 404
+    assert client.get(f"{R}/ideas").json()["ideas"] == []

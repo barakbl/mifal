@@ -27,3 +27,12 @@ export function usePatchIdea() {
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.ideas(repo) }),
   })
 }
+
+export function useDeleteIdea() {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.deleteIdea(repo, id),
+    onSettled: () => qc.invalidateQueries({ queryKey: qk.ideas(repo) }),
+  })
+}

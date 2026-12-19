@@ -75,10 +75,10 @@ export function QuickAddButton() {
         data-testid="quick-add-idea"
         aria-label="Quick add idea"
         onClick={() => setOpen(true)}
-        className="shrink-0 gap-1.5 max-md:size-11 max-md:px-0 md:h-8"
+        className="shrink-0 gap-1.5 max-xl:size-8 max-xl:px-0 xl:h-8"
       >
         <PlusIcon className="size-4" />
-        <span className="max-md:sr-only">Idea</span>
+        <span className="max-xl:sr-only">Idea</span>
       </Button>
       {open && <QuickAddDialog open={open} onOpenChange={setOpen} />}
     </>

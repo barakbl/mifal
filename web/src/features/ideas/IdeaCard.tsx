@@ -1,4 +1,6 @@
 import { memo } from 'react'
+import { ArchiveIcon, ArchiveRestoreIcon, CheckIcon, Trash2Icon } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { Idea } from '@/lib/api/types'
 import { MATURITIES, SOURCE_LABEL, STATUSES } from './lib'
@@ -20,11 +22,19 @@ export function ago(iso: string, now = Date.now()): string {
   return `${Math.round(min / 60 / 24)} d`
 }
 
-interface Props { idea: Idea; showMaturity: boolean; highlight?: boolean }
+/** What the owner can do to an idea from its card (R74 confirm Ready, R76 close, reopen, delete). */
+export interface IdeaActions {
+  onReady: (idea: Idea) => void
+  onClose: (idea: Idea) => void
+  onReopen: (idea: Idea) => void
+  onDelete: (idea: Idea) => void
+}
+
+interface Props { idea: Idea; showMaturity: boolean; highlight?: boolean; actions?: IdeaActions }
 
 /** One idea: title, tags, maturity, status, source and, for an In work idea, its ticket. The detail screen is a later ticket,
  *  so a card is not a link yet. Memoised and `content-visibility: auto`, so 200 cards stay cheap. */
-export const IdeaCard = memo(function IdeaCard({ idea, showMaturity, highlight }: Props) {
+export const IdeaCard = memo(function IdeaCard({ idea, showMaturity, highlight, actions }: Props) {
   const status = STATUSES.find((s) => s.id === idea.status)?.label ?? idea.status
   const maturity = MATURITIES.find((m) => m.id === idea.maturity)?.label ?? idea.maturity
   return (
@@ -48,6 +58,29 @@ export const IdeaCard = memo(function IdeaCard({ idea, showMaturity, highlight }
         <span data-testid="idea-source">{SOURCE_LABEL[idea.source_kind] ?? idea.source_kind}</span>
         <span className="ml-auto tabular-nums">{ago(idea.created_at)}</span>
       </div>
+      {actions && (
+        <div className="mt-2 flex items-center gap-1" data-testid="idea-actions">
+          {idea.ready_suggested && (
+            <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => actions.onReady(idea)}>
+              <CheckIcon aria-hidden />Confirm Ready
+            </Button>
+          )}
+          <span className="ml-auto flex items-center gap-1">
+            {idea.maturity === 'closed' ? (
+              <Button type="button" size="icon" variant="ghost" aria-label={`Reopen: ${idea.title}`} title="Reopen" className="max-md:size-11" onClick={() => actions.onReopen(idea)}>
+                <ArchiveRestoreIcon className="size-4" />
+              </Button>
+            ) : idea.maturity !== 'in_work' && (
+              <Button type="button" size="icon" variant="ghost" aria-label={`Close: ${idea.title}`} title="Close (kept, can be reopened)" className="max-md:size-11" onClick={() => actions.onClose(idea)}>
+                <ArchiveIcon className="size-4" />
+              </Button>
+            )}
+            <Button type="button" size="icon" variant="ghost" aria-label={`Delete: ${idea.title}`} title="Delete" className="max-md:size-11" onClick={() => actions.onDelete(idea)}>
+              <Trash2Icon className="size-4" />
+            </Button>
+          </span>
+        </div>
+      )}
     </li>
   )
 })

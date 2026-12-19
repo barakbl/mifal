@@ -111,3 +111,11 @@ def ideas_dir(project: Project, idea_id: int | None = None) -> Path:
     """The local folder of the idea files (git-ignored runtime state)."""
     base = project.mifal_dir / "runtime" / "ideas"
     return base / str(idea_id) if idea_id is not None else base
+
+
+def suggests_ready(row: IdeaRow, note_count: int) -> bool:
+    """The suggestion that an idea is ready to work on: it has a brief, or has grown to three notes or more. Only a hint:
+    the owner confirms it (PATCH maturity=ready); nothing moves by itself."""
+    if row.maturity not in ("spark", "shaping"):
+        return False
+    return row.ready_suggested or bool(row.brief.strip()) or note_count >= 3

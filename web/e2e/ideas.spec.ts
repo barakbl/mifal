@@ -204,6 +204,8 @@ test.describe('ideas', () => {
     await expect(button.locator('svg.lucide-search')).toHaveCount(0)
     for (const el of [button, page.getByTestId('tab-shaping'), search(page)]) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     expect(await noHorizontalScroll(page)).toBe(true)
+    // the header quick add must not squeeze the repo switcher (it was 22 px wide at 360)
+    expect((await page.getByTestId('repo-switcher').boundingBox())!.width).toBeGreaterThanOrEqual(44)
     await shoot(page, 'R9', 'ideas-page', 'phone', async () => { await expect(cards(page).first()).toBeVisible() })
   })
 

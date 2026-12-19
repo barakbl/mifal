@@ -9,7 +9,7 @@ import IdeasPage from './IdeasPage'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), listIdeas: vi.fn(), createIdea: vi.fn(), patchIdea: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), listIdeas: vi.fn(), createIdea: vi.fn(), patchIdea: vi.fn(), deleteIdea: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -129,5 +129,26 @@ describe('IdeasPage', () => {
     await userEvent.type(await screen.findByLabelText('New idea'), '   {Enter}')
     expect(await screen.findByRole('alert')).toHaveTextContent('Write something first')
     expect(m.createIdea).not.toHaveBeenCalled()
+  })
+
+  it('confirms a suggested Ready, closes and reopens an idea', async () => {
+    m.patchIdea.mockResolvedValue(makeIdea(1))
+    m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Offline', ready_suggested: true }), makeIdea(2, { title: 'Old', maturity: 'closed' })))
+    renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm Ready' }))
+    await waitFor(() => expect(m.patchIdea).toHaveBeenCalledWith('widgets', 1, { maturity: 'ready' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Close: Offline' }))
+    await waitFor(() => expect(m.patchIdea).toHaveBeenCalledWith('widgets', 1, { maturity: 'closed' }))
+  })
+
+  it('hides a deleted idea at once and sends the permanent delete when the page is left', async () => {
+    m.deleteIdea.mockResolvedValue(undefined)
+    m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Throwaway' }), makeIdea(2, { title: 'Keeper' })))
+    const { unmount } = renderPage()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete: Throwaway' }))
+    expect(screen.getAllByTestId('idea-card')).toHaveLength(1)
+    expect(m.deleteIdea).not.toHaveBeenCalled() // still inside the undo window
+    unmount()
+    await waitFor(() => expect(m.deleteIdea).toHaveBeenCalledWith('widgets', 1))
   })
 })

@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { LightbulbIcon } from 'lucide-react'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
@@ -9,12 +10,15 @@ import type { IdeaCreated } from '@/lib/api/types'
 import { useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
 import { Board } from './Board'
 import { CaptureBox } from './CaptureBox'
-import { useIdeas, usePatchIdea } from './hooks'
+import type { IdeaActions } from './IdeaCard'
+import { useDeleteIdea, useIdeas, usePatchIdea } from './hooks'
 import { filterIdeas, groupIdeas, haystack, NO_FILTERS, type Filters, type GroupBy } from './lib'
 import { SavedNotice } from './SavedNotice'
 import { Toolbar } from './Toolbar'
 
 const EMPTY_STARTERS: string[] = []
+/** How long a deleted idea can still be brought back. The delete itself is permanent and only sent after this. */
+export const UNDO_MS = 6000
 
 /** The Ideas page: capture box, instant search (over the list already loaded, no round trip), filters, grouping. */
 export default function IdeasPage() {
@@ -28,10 +32,37 @@ export default function IdeasPage() {
   const [panel, setPanel] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
   const [saved, setSaved] = useState<IdeaCreated | null>(null)
+  const del = useDeleteIdea()
+  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set())
+  const pending = useRef(new Map<number, ReturnType<typeof setTimeout>>())
+  const sendDelete = del.mutate
+
+  useEffect(() => {
+    const timers = pending.current
+    // leaving the page ends the undo window: the deletes still waiting are sent now
+    return () => { for (const [id, t] of timers) { clearTimeout(t); sendDelete(id) } timers.clear() }
+  }, [sendDelete])
+
+  const actions = useMemo<IdeaActions>(() => ({
+    onReady: (i) => patch.mutate({ id: i.id, body: { maturity: 'ready' } }),
+    onClose: (i) => patch.mutate({ id: i.id, body: { maturity: 'closed' } }),
+    onReopen: (i) => patch.mutate({ id: i.id, body: { maturity: 'spark' } }),
+    onDelete: (i) => {
+      const unhide = () => setHidden((h) => { const n = new Set(h); n.delete(i.id); return n })
+      setHidden((h) => new Set(h).add(i.id))
+      const timer = setTimeout(() => { pending.current.delete(i.id); sendDelete(i.id) }, UNDO_MS)
+      pending.current.set(i.id, timer)
+      toast(`Deleted “${i.title}”`, {
+        duration: UNDO_MS,
+        action: { label: 'Undo', onClick: () => { clearTimeout(pending.current.get(i.id)); pending.current.delete(i.id); unhide() } },
+      })
+    },
+  }), [patch, sendDelete])
+  const visible = useCallback((list: typeof ideas) => (list ?? []).filter((i) => !hidden.has(i.id)), [hidden])
 
   const ideas = data?.ideas
   const hays = useMemo(() => new Map((ideas ?? []).map((i) => [i.id, haystack(i)])), [ideas])
-  const shown = useMemo(() => filterIdeas(ideas ?? [], filters, hays), [ideas, filters, hays])
+  const shown = useMemo(() => filterIdeas(visible(ideas), filters, hays), [ideas, filters, hays, visible])
   const groups = useMemo(() => groupIdeas(shown, by, filters.showClosed), [shown, by, filters.showClosed])
   const total = ideas?.filter((i) => i.maturity !== 'closed').length ?? 0
 
@@ -71,7 +102,7 @@ export default function IdeasPage() {
                 <Button variant="outline" className="max-md:h-11" onClick={() => setFilters(NO_FILTERS)}>Clear search and filters</Button>
               </div>
             ) : (
-              <Board groups={groups} by={by} picked={picked} onPick={setPicked} highlight={saved?.idea.id ?? null} />
+              <Board groups={groups} by={by} picked={picked} onPick={setPicked} highlight={saved?.idea.id ?? null} actions={actions} />
             )}
           </>
         )}

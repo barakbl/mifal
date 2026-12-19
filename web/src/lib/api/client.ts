@@ -219,6 +219,7 @@ export const api = {
   createIdea: (repo: string, body: NewIdea) => req<IdeaCreated>('POST', r(repo, '/ideas'), body),
   addIdeaNote: (repo: string, id: number, text: string) => req<Idea>('POST', r(repo, `/ideas/${id}/notes`), { text }),
   patchIdea: (repo: string, id: number, body: IdeaPatch) => req<Idea>('PATCH', r(repo, `/ideas/${id}`), body),
+  deleteIdea: (repo: string, id: number) => req<void>('DELETE', r(repo, `/ideas/${id}`)),
   followUpsChat: (repo: string, body: FollowUpsChatRequest) => req<FollowUpsChatResponse>('POST', r(repo, '/follow-ups/chat'), body),
   linkFollowUps: (repo: string, body: LinkFollowUpsRequest) => req<FollowUp[]>('POST', r(repo, '/follow-ups/link'), body),
   createIssue: (repo: string, body: CreateIssueRequest) => req<CreatedIssue>('POST', r(repo, '/issues'), body),
