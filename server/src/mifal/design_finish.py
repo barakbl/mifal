@@ -273,11 +273,63 @@ def layout_section(screens: list[SplitScreen], layout: list[dict[str, Any]]) -> 
     for name in names:
         e = have.get(" ".join(name.split()).lower(), {})
         out += [f"### {name}"]
+        if str(e.get("from", "")).strip():
+            out += [f"- From: {' '.join(str(e['from']).split())} (same screen)"]
         if str(e.get("surface", "")).strip():
             out += [f"- Surface (design decision): {' '.join(str(e['surface']).split())}"]
         for key, label in VIEWPORT_LABELS:
             out += [f"- {label}: {' '.join(str(e.get(key, '')).split()) or LAYOUT_TODO}"]
         out += [""]
+    return out
+
+
+def _norm_screen(name: Any) -> str:
+    return " ".join(str(name).split()).lower()
+
+
+def _usable_entry(e: Any) -> bool:
+    """A Layout entry with both a desktop and a phone line that is not a TODO (what `check_layout` accepts)."""
+    if not isinstance(e, dict):
+        return False
+    for key, _ in VIEWPORT_LABELS:
+        text = " ".join(str(e.get(key, "")).split())
+        if not text or text.upper().startswith("TODO"):
+            return False
+    return True
+
+
+def share_layouts(items: list[tuple[str, list[SplitScreen], list[dict[str, Any]]]]) -> list[list[dict[str, Any]]]:
+    """A screen is laid out once, whichever ticket owns it. `items`: (key, screens, layout) per ticket, in order. A ticket
+    that owns a screen without a usable entry takes the entry of another ticket that has one (the one owning the most
+    states of the screen, then the earlier), marked with `from`. A usable own entry always wins."""
+    usable: list[dict[str, dict[str, Any]]] = []
+    states: list[dict[str, int]] = []
+    for _key, screens, layout in items:
+        usable.append({_norm_screen(e.get("screen", "")): e for e in layout if _usable_entry(e)})
+        count: dict[str, int] = {}
+        for sc in screens:
+            count[_norm_screen(sc.screen)] = count.get(_norm_screen(sc.screen), 0) + 1
+        states.append(count)
+    out: list[list[dict[str, Any]]] = []
+    for i, (_key, screens, layout) in enumerate(items):
+        extra: list[dict[str, Any]] = []
+        replaced: set[str] = set()
+        for name in dict.fromkeys(_norm_screen(sc.screen) for sc in screens if sc.screen.strip()):
+            if name in usable[i]:
+                continue
+            best: int | None = None
+            for j in range(len(items)):
+                if j != i and name in usable[j] and (best is None or states[j].get(name, 0) > states[best].get(name, 0)):
+                    best = j
+            if best is None:
+                continue
+            src = usable[best][name]
+            replaced.add(name)
+            extra.append({
+                "screen": name, "surface": src.get("surface", ""), "desktop": src["desktop"], "phone": src["phone"],
+                "from": items[best][0],
+            })
+        out.append([e for e in layout if not (isinstance(e, dict) and _norm_screen(e.get("screen", "")) in replaced)] + extra)
     return out
 
 
@@ -798,23 +850,28 @@ class DesignFinisher:
         if not isinstance(structured, dict) or not isinstance(structured.get("tickets"), list):
             return []
         decided = decided_lines(c.brief_md)
-        drafts: list[SplitDraft] = []
+        parsed: list[tuple[str, dict[str, Any], list[SplitScreen], list[dict[str, Any]]]] = []
         for i, raw in enumerate(structured["tickets"][:MAX_TICKETS], 1):
             if not isinstance(raw, dict) or not str(raw.get("title", "")).strip():
                 continue
             key = str(raw.get("key") or f"t{i}")[:64]
-            if any(d.key == key for d in drafts):
+            if any(p[0] == key for p in parsed):
                 key = f"t{i}"
             screens = [
                 SplitScreen(screen=str(s.get("screen", ""))[:200], state=str(s.get("state", ""))[:200])
                 for s in raw.get("screens", []) if isinstance(s, dict) and str(s.get("screen", "")).strip()
             ] if isinstance(raw.get("screens"), list) else []
 
+            layout = [e for e in raw.get("layout", []) if isinstance(e, dict)] if isinstance(raw.get("layout"), list) else []
+            parsed.append((key, raw, screens, layout))
+        shared = share_layouts([(k, scr, lay) for k, _raw, scr, lay in parsed])
+        drafts: list[SplitDraft] = []
+        for (key, raw, screens, _own_layout), layout in zip(parsed, shared):
+
             def strs(name: str, raw: dict[str, Any] = raw) -> list[str]:
                 v = raw.get(name)
                 return [str(x) for x in v if str(x).strip()] if isinstance(v, list) else []
 
-            layout = [e for e in raw.get("layout", []) if isinstance(e, dict)] if isinstance(raw.get("layout"), list) else []
             drafts.append(SplitDraft(
                 key=key, title=" ".join(str(raw["title"]).split())[:200], screens=screens,
                 body=ticket_body(
