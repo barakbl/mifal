@@ -7,6 +7,7 @@ import type {
   PatchPinRequest, Pin, PublishedDemo, PublishedList, PublishSettingsView, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan, ReviewImport,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
+import { unreachedChanges } from './pins'
 
 /** The studio of issue `number`: stage, budget, jobs and demo options. Polled while the run is parked (jobs end by themselves). */
 export function useDesign(number: number, enabled = true) {
@@ -182,6 +183,21 @@ export function useAddPin(number: number, option: string, version: string) {
     mutationFn: (body: AddPinRequest) => api.addPin(repo, number, option, version, body),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) }),
     onError: (e) => toast.error('Could not add the pin', { description: errText(e) }),
+  })
+}
+
+/** "Ask the designer" on states no screenshot reached: one approved change per screen on the latest version, which the next Apply fixes. */
+export function useAskDesignerFix(number: number, option: string, latest: string, onDone?: () => void) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (names: string[]) => { for (const req of unreachedChanges(names)) await api.addPin(repo, number, option, latest, req) },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, latest) })
+      toast.success('Added to the next Apply', { description: 'Apply it from the Refine step: the designer can edit the files.' })
+      onDone?.()
+    },
+    onError: (e) => toast.error('Could not add the change', { description: errText(e) }),
   })
 }
 

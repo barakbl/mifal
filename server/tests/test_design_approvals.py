@@ -414,6 +414,15 @@ def test_finish_writes_the_approved_screenshots_of_each_screen(tmp_path):
         (design_of(h, n) / "shots" / "a" / "v1" / "360-light" / "detail--default.png").unlink()
         assert da.missing_files(design_of(h, n), "a") == ["Detail"]
         assert any("approved screenshots of Detail are gone" in x for x in rv.finish_gate(n, "a").blockers)
+        record = rv.b._record(n)
+        key = (record.ticket, record.seq, "a", "v1")
+        da.SHOTS_ACTIVE.add(key)  # a retake is running: the files come back, so "gone" is not said
+        try:
+            blockers = rv.finish_gate(n, "a").blockers
+        finally:
+            da.SHOTS_ACTIVE.discard(key)
+        assert not any("are gone" in x for x in blockers) and "Screenshots are being taken." in blockers
+        assert any("approved screenshots of Detail are gone" in x for x in rv.finish_gate(n, "a").blockers)  # the retake ended
         await h.rt.stop()
 
     run(main())

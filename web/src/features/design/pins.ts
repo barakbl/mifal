@@ -1,5 +1,5 @@
 // Pins on a demo: validating what the sandboxed frame says, numbering, grouping and what "Apply changes" would send.
-import type { FindingSeverity, Pin, PinSource, PinStatus } from '@/lib/api/types'
+import type { AddPinRequest, FindingSeverity, Pin, PinSource, PinStatus } from '@/lib/api/types'
 
 /** A click the pin script in the demo reports (`source: 'mifal-pin'`, see server seeds/design-kit/pin.js). */
 export interface PinClick {
@@ -203,8 +203,29 @@ export function boxAnchor(
   return { left: clamp(left, 8, Math.max(8, page.width - size.width - 8)), top: Math.max(0, top) }
 }
 
-/** The chat message that asks the designer to make every screen and state of the brief open from its link (the build defect). */
-export function askDesignerText(unreached: string[]): string {
-  const which = unreached.length > 0 ? ` Not reached now: ${unreached.join(', ')}.` : ''
-  return `Make every screen and state of the brief open from the URL hash, as #screen=<slug>&state=<slug> (slugs are the lower-case, dash-separated names in the brief), and keep the state switcher marked data-mifal-scaffold.${which}`
+/** The approved changes that ask the designer to make the unreached states open from their link: one per screen. `names` are
+ * "screen · state" (or just "screen"); a screen with several unreached states gets one change that lists them all. */
+export function unreachedChanges(names: string[]): AddPinRequest[] {
+  const byScreen = new Map<string, string[]>()
+  for (const n of names) {
+    const [screen, ...rest] = n.split(' · ')
+    byScreen.set(screen, [...(byScreen.get(screen) ?? []), rest.join(' · ')])
+  }
+  if (byScreen.size === 0) {
+    return [{
+      selector: 'body', rx: 0.5, ry: 0.5, viewport: 'desktop',
+      text: 'Make every screen and state of the brief open from the URL hash, as #screen=<slug>&state=<slug> (slugs are the lower-case, dash-separated names in the brief), and keep the state switcher marked data-mifal-scaffold.',
+    }]
+  }
+  return [...byScreen].map(([screen, all]) => {
+    const states = all.filter(Boolean)
+    const slug = (v: string) => v.toLowerCase().replace(/\([^()]*\)\s*$/, '').trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+    const link = (st: string) => `#screen=${slug(screen)}${st ? `&state=${slug(st)}` : ''}`
+    const links = states.length > 0 ? states.map(link) : [link('')]
+    return {
+      selector: 'body', rx: 0.5, ry: 0.5, screen, ...(states.length === 1 ? { state: states[0] } : {}), viewport: 'desktop' as const,
+      text: `Make ${states.length > 0 ? `the state${states.length === 1 ? '' : 's'} ${states.join(', ')} of "${screen}"` : `the screen "${screen}"`} open from the URL hash: ${links.join(' , ')} `
+        + '(the slugs are the exact values of data-screen and data-state). Keep the state switcher marked data-mifal-scaffold. The screenshots could not reach it from its link.',
+    }
+  })
 }

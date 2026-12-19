@@ -181,7 +181,7 @@ pass: `DesignVersion.unreached` lists the states of the version's brief that no 
 the same function and the same name rule as the finish gate's missing-shots blocker), each with what the page showed
 instead (`why`, shortened). Shots overridden with a reason or on an approved screen are left out, as in the gate. Before
 the first screenshot pass, or without Chromium (`shots_checked` false), the box shows nothing. Its actions are **Override
-with a reason** and **Ask the Designer to fix the marks** (a prepared chat message).
+with a reason** and **Ask the Designer to fix the marks**. The ask adds an approved change (a pin, as `POST …/versions/{version}/pins` makes) to the latest version, one per unreached screen, whose text asks for the exact hash links (`#screen=…&state=…`); the next Apply fixes it, because Apply can edit files (the design chat is read-only and quick: `CHAT_LIMITS` is unchanged, and the ask sends no chat message). The toast says "Added to the next Apply" and the Apply count includes it. While a job runs, or on an older version, the button is disabled and says why.
 
 A job whose process died (a restart) stays `running` on disk; the next read of the option marks it `failed`
 ("interrupted") and frees its budget hold.
@@ -320,7 +320,7 @@ Apply prompt has a `## Do not change` section naming the approved screens; appro
 approved earlier) that targets an approved screen is refused with 409 `screen_frozen` "reopen the screen first".
 
 **Reopen by screenshot diff.** After every Apply that made a version, when a screen is approved, mifal retakes the new
-version's shots in the background (the gate says "Screenshots are being taken" meanwhile) and compares each approved shot
+version's shots in the background (the gate says "Screenshots are being taken" meanwhile, and leaves out the "approved screenshots … are gone" blocker: a retake clears the folder and the files come back; once it ends, a file that is really missing blocks again) and compares each approved shot
 with the approved one, pixel by pixel. Pillow decodes and compares (`ImageChops.difference`, not Python loops, so the
 event loop is not starved) with a small tolerance (`design_approvals.TOLERANCE`: a channel may differ by 8, and at
 most 0.2 % of the pixels may). Another size or mode, a missing or an undecodable file counts as changed. A screen that changed goes back to `has open items` with `changed by v<n>: <the items applied>`; an
@@ -414,7 +414,7 @@ kept in every round (bblog converged with them). A review that found nothing cha
 **Scaffolding is never a finding.** A reviewer finding that says a screen or state is unreachable (`is_scaffold_finding`)
 is not made an item: it becomes a **warning** on the review (`ReviewInfo.warnings`), as does every `reached: false` shot
 (`ShotsState.unreached`). Warnings never block the gate (a state with no screenshot at all is a gate blocker, see the finish gate). The review controls (on top of the changes list) show them apart from the findings with
-**Retake screenshots** and **Ask the designer to fix the links** (a studio chat message asking for `#screen=…&state=…`).
+**Retake screenshots** and **Ask the designer to fix the links** (an approved change for the next Apply asking for `#screen=…&state=…`, as above).
 
 **The merge step (duplicates).** After the reviewers answer and before any finding becomes an item, one cheap job (Haiku,
 kind `merge`, 3 turns, $0.25 cap, no tools) is given the new findings and the option's whole list and groups the new UI and
@@ -510,7 +510,7 @@ applies) needs a shot that reached it (any viewport or theme), once the screensh
 "N states have no screenshot: <list>" and the gate lists them in `missing_shots` (`{screen, state, why}`). A brief with more
 than 150 states gets one blocker instead ("the brief has N states and the studio shoots at most 150: split the design or
 override the rest"); the states past the cap are not listed one by one. The panel offers
-**Retake screenshots** and **Rebuild the links** (a chat message asking the designer to fix the `#screen=…&state=…`
+**Retake screenshots** and **Rebuild the links** (an approved change for the next Apply asking the designer to fix the `#screen=…&state=…`
 handling), and per state **Override…** with a one-line reason (e.g. "not needed"):
 `PUT .../options/a/shot-overrides` `{screen, state, reason}` (422 for an empty reason or a state that is not in the brief) and
 `POST .../shot-overrides/clear` take it back; both return the gate. Overrides live in `design/shot-overrides.json`
@@ -791,6 +791,7 @@ The e2e test `web/e2e/design-shell.spec.ts` stubs the studio API per state and t
 The Refine step is one column: the next action, the job that runs (or its failure, or "The budget ran out"), the demo with its bar
 (screen, state, version, Inspect, full screen), the changes list with the Apply row, then the Review and Versions cards.
 
+- **Exact names in every prompt that can change the demo.** The first build, Apply and the self-check pass all carry the `Use exactly these names` block (`_names_rule`): the `data-screen` / `data-state` value of each screen and state of the current brief, as `design_shots.slug` spells it. A name that `slug` cuts at 40 characters is marked with the exact value to use, so the demo's routing and the shooter agree.
 - **Demo that does not load.** The step fetches the version's page; a 404 or 500 shows "The demo did not load" with Reload, Restore of the
   version before and "Ask the designer to fix it". The changes list and the versions stay usable.
 - **Changes list.** Each item shows its source (you, chat, review, brief) and status. While an Apply runs, the changes it was sent say

@@ -4,16 +4,19 @@ import { useAutoFocus } from '@/hooks/use-mobile'
 import { useState } from 'react'
 import { TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { DisabledReason } from '@/components/hint'
 import { Input } from '@/components/ui/input'
 import type { DesignVersion } from '@/lib/api/types'
 
 const nameOf = (m: { screen: string; state: string }) => (m.state ? `${m.screen} · ${m.state}` : m.screen)
 
 export function UnreachedBox({
-  meta, editable, busy, asking, onOverride, onAskDesigner,
+  meta, editable, busy, asking, onOverride, onAskDesigner, lockedWhy = null,
 }: {
   meta: DesignVersion | undefined; editable: boolean; busy: boolean; asking: boolean
   onOverride: (screen: string, state: string, reason: string) => void; onAskDesigner: (names: string[]) => void
+  /** why the demo cannot be changed now: the ask button is disabled and says it */
+  lockedWhy?: string | null
 }) {
   const autoFocusOk = useAutoFocus()
   const [open, setOpen] = useState<string | null>(null)
@@ -57,11 +60,11 @@ export function UnreachedBox({
           )
         })}
       </ul>
-      {editable && (
-        <Button variant="outline" size="sm" className="max-md:h-11" data-testid="unreached-ask" disabled={asking} onClick={() => onAskDesigner(missing.map(nameOf))}>
+      <DisabledReason reason={editable ? null : lockedWhy ?? 'This version cannot be changed now.'}>
+        <Button variant="outline" size="sm" className="max-md:h-11" data-testid="unreached-ask" disabled={asking || !editable} onClick={() => onAskDesigner(missing.map(nameOf))}>
           Ask the Designer to fix the marks
         </Button>
-      )}
+      </DisabledReason>
     </div>
   )
 }

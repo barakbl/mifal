@@ -13,12 +13,12 @@ import { ChangesPanel } from './ChangesPanel'
 import { DemoCard } from './DemoCard'
 import { FeedbackChat } from './FeedbackChat'
 import {
-  publishedOf, useAddPin, useApplyChanges, useBrief, useDecideFinding, useDecideFindings, useDemoLoads, useDesignOption, useImportReview, usePatchPin, usePins, usePublished, useRefineReviewChange, useReviewImports, useRestoreVersion,
+  publishedOf, useAddPin, useAskDesignerFix, useApplyChanges, useBrief, useDecideFinding, useDecideFindings, useDemoLoads, useDesignOption, useImportReview, usePatchPin, usePins, usePublished, useRefineReviewChange, useReviewImports, useRestoreVersion,
   useReview, useScreens, useSendChat, useSetAutoReview, useShotOverride, useStartReview, useTakeShots, useUnpublish,
 } from './hooks'
 import { Failed, JobsList } from './JobParts'
 import { InspectorBox } from './InspectorBox'
-import { applyPreview, askDesignerText, briefScreenStates, demoHash, focusSearch, type PinClick, type ScreenState } from './pins'
+import { applyPreview, briefScreenStates, demoHash, focusSearch, type PinClick, type ScreenState } from './pins'
 import { optionLabel } from './options'
 import { refineNext } from './refineNext'
 import { PublishDialog } from './PublishDialog'
@@ -77,6 +77,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const patchPin = usePatchPin(number, option, version)
   const addPin = useAddPin(number, option, version)
   const send = useSendChat(number, option, version)
+  const askFix = useAskDesignerFix(number, option, latest)
   const apply = useApplyChanges(number, option)
   const restore = useRestoreVersion(number, option, setPicked)
   const briefQ = useBrief(number, parked)
@@ -135,9 +136,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
     : `Makes ${next}. Up to ${formatCost(APPLY_CAP_USD)}${auto ? ' · review runs after' : ''}.`
   const waitingNext = building?.kind === 'apply' ? pins.filter((p) => p.status === 'approved' && Date.parse(p.created_at) > Date.parse(building.started_at)).length : 0
   const label = work > 0 ? `Apply ${work} ${work === 1 ? 'change' : 'changes'}` : 'Apply'
-  const unreachedFix = (names: string[]) => send.mutate({ text: askDesignerText(names) }, {
-    onSuccess: () => toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' }),
-  })
+  const unreachedFix = (names: string[], onDone?: () => void) => askFix.mutate(names, { onSuccess: onDone })
   const onFile = async (file: File | undefined) => {
     if (!file) return
     if (file.size > MAX_REVIEW_BYTES) { toast.error('That file is too big', { description: 'A review file is at most 1 MB.' }); return }
@@ -185,15 +184,15 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
       <DemoCard
         number={number} option={option} version={version} versions={versions} metas={metas} hash={`${hash}`} screens={screens} sel={sel}
         onSel={setSel} inspect={inspect && editable} canInspect={editable} onInspect={(on) => { setInspect(on); if (!on) setClick(null) }}
-        loads={demo.data} fullHref={full} previous={previous} restoring={restore.isPending} asking={send.isPending} onPublish={() => setPublishing(true)}
+        loads={demo.data} fullHref={full} previous={previous} restoring={restore.isPending} asking={askFix.isPending} onPublish={() => setPublishing(true)}
         onReload={() => { setReload((n) => n + 1); void demo.refetch() }} onRestore={(v) => restore.mutate(v)}
         onAskFix={() => send.mutate({ text: DEMO_FIX_TEXT(version) }, { onSuccess: () => toast.success('Asked the designer', { description: 'Their answer shows in the chat of the full screen view.' }) })}
         onVersion={setPicked} frameRef={bridge.frameRef} onLoad={bridge.onLoad} key={reload}
       />
       {shownPublish && <div data-testid="refine-publish-status"><PublishStatus entry={shownPublish} label={version} /></div>}
       <UnreachedBox
-        meta={meta} editable={editable} busy={shotOverride.isPending} asking={send.isPending}
-        onOverride={(screen, st, reason) => shotOverride.mutate({ body: { screen, state: st, reason } })} onAskDesigner={unreachedFix}
+        meta={meta} editable={editable} busy={shotOverride.isPending} asking={askFix.isPending}
+        onOverride={(screen, st, reason) => shotOverride.mutate({ body: { screen, state: st, reason } })} onAskDesigner={(names) => unreachedFix(names)} lockedWhy={editable ? null : hint}
       />
       {meta?.kind === 'apply' && (() => {
         const job = state.jobs.find((j) => j.kind === 'apply' && j.option === option && j.version === version)
@@ -256,9 +255,9 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
           version={version} nextVersion={next} editable={editable} paused={state.paused} starting={startReview.isPending} toggling={setAuto.isPending}
           waiting={approved} cost={reviewCost} screens={screensQ.data?.screens ?? []}
           onToggle={(on) => setAuto.mutate(on)} onReview={() => startReview.mutate()} onApprove={() => onGo('approve')}
-          retaking={takeShots.isPending} asking={send.isPending} asked={askedReview !== null && askedReview === (review?.id ?? null)} overriding={shotOverride.isPending}
+          retaking={takeShots.isPending} asking={askFix.isPending} asked={askedReview !== null && askedReview === (review?.id ?? null)} overriding={shotOverride.isPending}
           onRetake={() => takeShots.mutate()}
-          onAskDesigner={(names) => { setAskedReview(review?.id ?? null); unreachedFix(names) }}
+          onAskDesigner={(names) => unreachedFix(names, () => setAskedReview(review?.id ?? null))}
           onOverride={(screen, st, reason) => shotOverride.mutate(reason === null ? { body: { screen, state: st }, clear: true } : { body: { screen, state: st, reason } })}
         />
         <VersionsCard
