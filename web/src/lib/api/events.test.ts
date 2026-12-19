@@ -68,7 +68,7 @@ describe('applyServerEvent', () => {
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toEqual([qk.runtime('a')])
   })
 
-  it('a runtime event that is not light still refreshes the repos and boards', async () => {
+  it('a runtime event that is not light still refreshes the runtime and boards, not the repo list', async () => {
     vi.useFakeTimers()
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
@@ -76,7 +76,22 @@ describe('applyServerEvent', () => {
     await vi.advanceTimersByTimeAsync(200)
     const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
     expect(keys).toContain(JSON.stringify(qk.runtime('a')))
-    expect(keys).toContain(JSON.stringify(qk.repos))
+    expect(keys).not.toContain(JSON.stringify(qk.repos))
+  })
+
+  it('board, run and runtime events leave the repo list alone; a repos event refreshes it', async () => {
+    vi.useFakeTimers()
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    applyServerEvent(qc, { type: 'board', repo: 'a', workflow: null })
+    applyServerEvent(qc, { type: 'run', repo: 'a', ticket: '7', seq: 1 })
+    applyServerEvent(qc, { type: 'runtime', repo: 'a' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))).not.toContain(JSON.stringify(qk.repos))
+    spy.mockClear()
+    applyServerEvent(qc, { type: 'repos' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))).toContain(JSON.stringify(qk.repos))
   })
 
   it('a run event refreshes the record and its activity, not every step file', async () => {
@@ -102,7 +117,7 @@ describe('applyServerEvent', () => {
     expect(keys.filter((k) => k === JSON.stringify(['dashboard']))).toHaveLength(1)
   })
 
-  it('invalidates only the event\'s repo, plus the repos list for overview/switcher state', async () => {
+  it('invalidates only the event\'s repo', async () => {
     vi.useFakeTimers()
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
@@ -110,7 +125,6 @@ describe('applyServerEvent', () => {
     await vi.advanceTimersByTimeAsync(200)
     const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
     expect(keys).toContain(JSON.stringify(['repo', 'b', 'workflow']))
-    expect(keys).toContain(JSON.stringify(qk.repos))
     expect(keys.some((k) => k.includes('"a"'))).toBe(false)
   })
 

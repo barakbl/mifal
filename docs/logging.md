@@ -16,6 +16,15 @@ mifal writes structured, rotating logs. The webapp shows them under **Logs** in 
 
 Logs live in the home folder rather than in `<repo>/.mifal/`, so they survive removing or moving a repo.
 
+## Event loop watchdog (#1118)
+
+The server's lifespan runs a heartbeat task on the event loop (a beat every 0.5 s) and a small `mifal-loop-watchdog`
+thread. When no beat came for 1 second or more, the loop is blocked (sync work in an `async def` path, which stalls
+every request while `GET /api/health` may still answer from its thread). The thread then logs one `WARNING` to
+`server.log` (logger `mifal.loop_watchdog`): how long the loop has been blocked so far and the loop thread's stack
+(`sys._current_frames()`), which names the blocking function. It logs again only after the loop has recovered. The
+thread stops with the lifespan. `GET /api/health` has `loop_lag_max_ms`: the worst lag in the last 5 minutes.
+
 ## Schema
 
 One JSON object per line (UTF-8):

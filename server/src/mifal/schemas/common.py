@@ -30,6 +30,8 @@ class Health(BaseModel):
     version: str
     #: free GB on the volume of the mifal home (#359)
     disk_free_gb: float | None = None
+    #: the worst lag of the server's event loop in the last 5 minutes, in ms (#1118)
+    loop_lag_max_ms: float | None = None
 
 
 #: phase 5: `waiting` = parked at a User review node (no slot, no executor; answer → queued again)
