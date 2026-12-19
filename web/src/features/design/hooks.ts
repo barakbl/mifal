@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, designUrl, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult,
+  AddPinRequest, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult, RestatedCheck,
   PatchPinRequest, Pin, PublishedDemo, PublishedList, PublishSettingsView, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan, ReviewImport,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -615,6 +615,12 @@ export function useAddSpecReview() {
 }
 
 /** Create the docs PR and the tickets; the run ends when everything exists (the answer says what is missing otherwise). */
+/** #1155: which criteria of the edited tickets still restate a decided finding. */
+export function useRestatedCheck(number: number) {
+  const repo = useRepoId()
+  return useMutation<RestatedCheck, Error, FinishRequest>({ mutationFn: (body) => api.checkDesignRestated(repo, number, body) })
+}
+
 export function useFinishDesign(number: number) {
   const repo = useRepoId()
   const qc = useQueryClient()

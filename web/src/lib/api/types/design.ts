@@ -376,7 +376,7 @@ export interface SplitProposal {
   flows: Flow[]
   flows_note: string
   /** every item of the brief with an id (`spec.json`) */
-  requirements: Requirement[]; warnings?: string[] // #1150: warnings = what was repaired in the agent's split
+  requirements: Requirement[]; warnings?: string[]; restated?: import('./restated').Restated[]; version?: string | null // #1150 warnings: repairs; #1155 restated criteria
 }
 export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[]; requirements: string[] }
 export interface FinishRequest {

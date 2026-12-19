@@ -34,7 +34,7 @@ from ..design_theme import THEMES, themed_css
 from ..runtime import design_state
 from ..schemas import (
     AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
-    DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask,
+    DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask, RestatedCheck,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
     DesignPublishRequest, PublishedList, UnpublishResult,
@@ -711,6 +711,16 @@ async def saved_split(number: IssueParam, request: Request, option: str = "a", v
     if found is None:
         raise ApiError(404, "no saved split for this version", "split_not_found")
     return found
+
+
+@router.post("/issues/{number}/design/split/restated")
+async def restated_criteria(number: IssueParam, body: FinishRequest, request: Request) -> RestatedCheck:
+    """The criteria of these tickets that restate a finding the design review decided (Finish refuses while one is left)."""
+    try:
+        found = await asyncio.to_thread(_finisher(request).check_restated_for, number, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+    return RestatedCheck(restated=found)
 
 
 @router.post("/issues/{number}/design/finish")

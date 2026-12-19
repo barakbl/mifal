@@ -30,7 +30,9 @@ from PIL import Image
 
 from . import design_changes as dc
 from . import design_docs as dd
-from .design_brief import CARRY_HEADING, clip, parse_brief_markdown, section_items, unanswered
+from .design_brief import (
+    CARRY_HEADING, clip, decided_line, old_decided_line, parse_brief_markdown, parse_decided, section_items, unanswered,
+)
 from .design_build import BriefNotApproved, DesignError, NotLatest
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
 from .design_review import DesignReview
@@ -45,7 +47,7 @@ from .runtime.ports import GitError, GitHubError
 from .runtime.roles import READ_ONLY_TOOLS
 from .schemas import (
     CreateBatchOptions, CreatedIssues, DesignBrief, FinishDesignRequest, FinishPr, FinishRequest, FinishResult,
-    FinishResultItem, Flow, NewTask, Requirement, SplitDraft, SplitProposal, SplitScreen,
+    FinishResultItem, Flow, NewTask, Requirement, Restated, SplitDraft, SplitProposal, SplitScreen,
 )
 from .studio import StudioBudgetExceeded, _parked_step
 
@@ -161,6 +163,11 @@ class BadLayout(FinishError):
     reason = "bad_layout"
 
 
+class RestatedCriteria(FinishError):
+    status = 422
+    reason = "restated_criteria"
+
+
 class BadRequirements(FinishError):
     status = 422
     reason = "bad_requirements"
@@ -210,6 +217,137 @@ def decided_lines(brief_md: str) -> list[str]:
     """The `Decided:` bullets of the brief (what the design review already settled), without the prefix."""
     stripped = (ln.lstrip("- ").strip() for ln in brief_md.splitlines())
     return [ln[len("Decided:"):].strip() for ln in stripped if ln.startswith("Decided:")]
+
+
+@dataclass
+class DecidedFinding:
+    """A `Decided:` line of the brief. `pin_id` is set when a rejected change is behind it; a line written by hand has
+    none (it has no screen and no fix) and goes to every ticket."""
+
+    line: str
+    text: str
+    fix: str = ""
+    screen: str = ""
+    pin_id: str | None = None
+
+    @property
+    def hand(self) -> bool:
+        return self.pin_id is None
+
+
+def decided_findings(c: _Ctx) -> list[DecidedFinding]:
+    """The decided lines of the brief, each matched to the rejected change it came from (in the new form or in the
+    form before #1155). A line no change matches is hand-written."""
+    by_line: dict[str, list[dict[str, Any]]] = {}
+    if c.has_ui:
+        for pin in dc.items(c.design, c.option):
+            if isinstance(pin, dict) and pin.get("status") == "rejected":
+                text, reason = str(pin.get("text", "")), str(pin.get("reason", ""))
+                for form in (decided_line(text, reason), old_decided_line(text, reason)):
+                    by_line.setdefault(form[len("Decided:"):].strip(), []).append(pin)
+    out: list[DecidedFinding] = []
+    for line in decided_lines(c.brief_md):
+        pins = by_line.get(line)
+        if not pins:
+            out.append(DecidedFinding(line=line, text=parse_decided(line)[0]))
+            continue
+        pin = pins.pop(0)
+        out.append(DecidedFinding(
+            line=line, text=str(pin.get("text", "")), fix=str(pin.get("fix", "") or ""),
+            screen=str(pin.get("screen", "") or ""), pin_id=str(pin.get("id", "")) or None,
+        ))
+    return out
+
+
+def decided_for_tickets(
+    findings: list[DecidedFinding], owned: list[tuple[str, list[str]]], brief_screens: list[Any],
+) -> dict[str, list[str]]:
+    """The decided lines each ticket gets. `owned`: `(key, brief screen names it owns)` in ticket order. A finding goes
+    to the tickets that own its screen; with no screen, or a screen no ticket owns, to the first ticket. A line written
+    by hand goes to every ticket."""
+    out: dict[str, list[str]] = {key: [] for key, _ in owned}
+    for f in findings:
+        for key in finding_owners(f, owned, brief_screens):
+            out[key].append(f.line)
+    return out
+
+
+def finding_owners(f: DecidedFinding, owned: list[tuple[str, list[str]]], brief_screens: list[Any]) -> list[str]:
+    if not owned:
+        return []
+    if f.hand:
+        return [key for key, _ in owned]
+    found = _brief_screen(brief_screens, f.screen) if f.screen.strip() else None
+    name = " ".join(found.name.split()) if found is not None else ""
+    keys = [key for key, names in owned if name and name in {" ".join(n.split()) for n in names}]
+    return keys or [owned[0][0]]
+
+
+#: a criterion restates a finding when this share of the shorter text's meaningful words is in both
+RESTATE_THRESHOLD = 0.5
+#: ...and at least this many words are shared (two words in common are no restatement)
+RESTATE_MIN_SHARED = 3
+_RESTATE_WORD = re.compile(r"[a-z0-9]{3,}")
+_STOP_WORDS = frozenset(
+    "the and for with that this from are was were has have had not but its their there then than into onto when "
+    "while which what also can cannot should must will would own all any each every one two per via use uses used "
+    "show shows".split()
+)
+
+
+def _meaningful(text: str) -> set[str]:
+    words = (w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in _RESTATE_WORD.findall(text.lower()))
+    return {w for w in words if w not in _STOP_WORDS}
+
+
+def restating(criterion: str, finding: str) -> float:
+    """How much `criterion` restates `finding` (0..1; `finding` = its text and its fix): the shared meaningful words as a
+    share of the shorter side. 0 below `RESTATE_MIN_SHARED` shared words."""
+    a, b = _meaningful(criterion), _meaningful(finding)
+    shared = len(a & b)
+    if shared < RESTATE_MIN_SHARED or not a or not b:
+        return 0.0
+    return shared / min(len(a), len(b))
+
+
+def _criteria(body: str) -> list[str]:
+    """The bullets of `## Acceptance criteria` (the `Address:` carry lines are open findings, not criteria)."""
+    m = re.search(r"^## Acceptance criteria[ \t]*$", body, re.M)
+    if m is None:
+        return []
+    nxt = re.search(r"^## ", body[m.end():], re.M)
+    section = body[m.end(): m.end() + nxt.start() if nxt else len(body)]
+    items = [ln[2:].strip() for ln in section.splitlines() if ln.startswith("- ")]
+    return [i for i in items if i and not i.startswith("Address:")]
+
+
+def check_restated(tickets: list[Any], findings: list[DecidedFinding], brief_screens: list[Any]) -> list[Restated]:
+    """The criteria that restate a decided finding of a screen their ticket owns (a finding with no owner: the first
+    ticket's). Only findings with a change behind them are checked: a hand-written line has no fix to compare."""
+    if not tickets:
+        return []
+    names = [s.name for s in brief_screens]
+    owned = [(t.key, owned_screens(t.body, names)) for t in tickets]
+    out: list[Restated] = []
+    for f in findings:
+        if f.hand:
+            continue
+        keys = finding_owners(f, owned, brief_screens)
+        for t in tickets:
+            if t.key not in keys:
+                continue
+            for crit in _criteria(t.body):
+                if restating(crit, f"{f.text} {f.fix}") >= RESTATE_THRESHOLD:
+                    out.append(Restated(
+                        ticket=t.key, criterion=crit, pin_id=str(f.pin_id), finding=clip(f.text, 200), screen=f.screen, line=f.line,
+                    ))
+    return out
+
+
+def restated_message(items: list[Restated]) -> str:
+    shown = "; ".join(f"ticket {r.ticket!r}: {clip(r.criterion, 120)!r} restates the decided finding {clip(r.finding, 80)!r}" for r in items[:3])
+    more = f" (and {len(items) - 3} more)" if len(items) > 3 else ""
+    return f"{shown}{more}. Drop the criterion, or reopen the finding."
 
 
 def ticket_body(
@@ -966,6 +1104,7 @@ class DesignFinisher:
         for s in c.brief.screens:
             known.append(f"- {s.name}" + (": exact states, one per line below" if s.states else ""))
             known += [f"  - {st}" for st in s.states]
+        settled = [f"- [{f.screen or 'no screen'}] {clip(f.text, 400)}" for f in decided_findings(c)]
         return "\n".join([
             SPLIT_HEADER, "",
             f"Split the design of #{c.number} into development tickets. One ticket when the work is one coherent change; "
@@ -974,6 +1113,8 @@ class DesignFinisher:
             "## Screens", "", *(known or ["(none: no UI)"]), "",
             "## Screenshots (relative to the design folder)", "", *(self._shot_lines(c) or ["(none)"]), "",
             "## Brief (approved)", "", c.brief_md.strip(), "",
+            "## Settled in the design review: write no criterion that fixes or reverses these", "",
+            *(settled or ["(none)"]), "",
             "## Requirements (every item of the brief has an id; mifal assigns them to tickets itself)", "",
             *[f"- [{r.id}] {r.text}" for r in c.requirements], "", "## Rules", "",
             "- Each ticket: a short `title`, a `goal`, acceptance criteria taken from the brief, the `screens` (name and state "
@@ -985,7 +1126,8 @@ class DesignFinisher:
             "Write it from the demo and the screenshots listed below (open them: the shots stay the reference). "
             "`surface`: say whether the screen is a full-window page or a modal; that is a design decision, never "
             "`Coder decides`. Use the answers under `## Answers` when the brief has one.",
-            "- Lines of the brief that start with `Decided:` are decisions: do not reopen them.",
+            "- The findings under `Settled in the design review` are decisions: write no acceptance criterion that fixes or "
+            "reverses one. Lines of the brief that start with `Decided:` are the same decisions.",
             "- Refer to the requirement ids (`[R3]`) in the acceptance criteria instead of repeating the requirement.",
             "- Items under `Carry into implementation` are open review findings: the tickets address them (mifal adds them "
             "to the acceptance criteria itself).",
@@ -999,7 +1141,6 @@ class DesignFinisher:
             warnings = []
         if not isinstance(structured, dict) or not isinstance(structured.get("tickets"), list):
             return []
-        decided = decided_lines(c.brief_md)
         parsed: list[tuple[str, str, dict[str, Any], list[SplitScreen], list[dict[str, Any]]]] = []
         for i, raw in enumerate(structured["tickets"][:MAX_TICKETS], 1):
             if not isinstance(raw, dict) or not str(raw.get("title", "")).strip():
@@ -1027,6 +1168,9 @@ class DesignFinisher:
             if bare:
                 warnings.append(f"{len(bare)} states have no screenshot")
         shared = share_layouts([(p[0], p[3], p[4]) for p in parsed])
+        decided = decided_for_tickets(
+            decided_findings(c), [(p[0], [s.screen for s in p[3]]) for p in parsed], c.brief.screens,
+        )
         drafts: list[SplitDraft] = []
         for (key, title, raw, screens, _own_layout), layout in zip(parsed, shared):
             def strs(name: str, raw: dict[str, Any] = raw) -> list[str]:
@@ -1037,7 +1181,7 @@ class DesignFinisher:
                 key=key, title=title, screens=screens,
                 body=ticket_body(
                     goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
-                    out_of_scope=strs("out_of_scope"), decided=decided, design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui,
+                    out_of_scope=strs("out_of_scope"), decided=decided.get(key, []), design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui,
                     carry=c.carry, overrides=c.overrides, layout=layout, brief_has_states=has_states,
                 ),
                 blocked_by=strs("blocked_by"), workflow=self.default_workflow,
@@ -1092,9 +1236,22 @@ class DesignFinisher:
             return proposal
         self._own(c, drafts)
         proposal.tickets = drafts
+        proposal.restated = self._restated(c, drafts)
+        warnings.extend(
+            f"{r.ticket}: the criterion {clip(r.criterion, 100)!r} restates a decided finding ({clip(r.finding, 80)})"
+            for r in proposal.restated
+        )
         proposal.warnings = warnings
         self._save_split(c, proposal)
         return proposal
+
+    def _restated(self, c: _Ctx, tickets: list[Any]) -> list[Restated]:
+        return check_restated(tickets, decided_findings(c), c.brief.screens) if c.has_ui else []
+
+    def check_restated_for(self, number: int, req: FinishRequest) -> list[Restated]:
+        """The criteria of the tickets of `req` that restate a decided finding (no agent runs, nothing is written)."""
+        c = self._ctx(number, req.option, req.version, gate=False)
+        return self._restated(c, req.tickets)
 
     def _save_split(self, c: _Ctx, proposal: SplitProposal) -> None:
         """Keep the latest proposal in the design folder: a refused Finish is retried with the tickets the person saw."""
@@ -1188,6 +1345,9 @@ class DesignFinisher:
         if c.has_ui:
             check_states(req.tickets)
             check_layout(req.tickets, [s.name for s in c.brief.screens])
+            restated = self._restated(c, req.tickets)
+            if restated:
+                raise RestatedCriteria(restated_message(restated))
             lacking = shotless(c.requirements, c.shots, c.overrides)
             if lacking:
                 raise GateBlocked(

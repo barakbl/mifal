@@ -33,7 +33,10 @@ from . import design_changes as dc
 from . import design_docs as dd
 from . import design_selfcheck as sc
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
-from .design_brief import CARRY_HEADING, DECIDED_HEADING, clip, coder_decides_surface, parse_brief_markdown, unanswered
+from .design_brief import (
+    CARRY_HEADING, DECIDED_HEADING, LEFT_OUT_REASON, clip, coder_decides_surface, decided_line, old_decided_line,
+    parse_brief_markdown, unanswered,
+)
 from .design_build import (
     _ACTIVE, BadPin, DesignBuilder, DesignError, NotFound, NotLatest, OptionBusy, PinClosed, ScreenFrozen, _spawn,
 )
@@ -179,7 +182,6 @@ def coverage_first(shots: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [*firsts, *rest]
 
 
-LEFT_OUT_REASON = "approved as is"  # the reason of a change left out when its screen is approved anyway
 
 
 def _one_line(text: str, limit: int = 200) -> str:
@@ -1274,7 +1276,8 @@ class DesignReview:
                 raise PinClosed(f"a change that is {pin['status']} cannot be reopened")
             old = str(pin.get("reason", ""))
             if pin["status"] == "rejected":
-                out = (DECIDED_HEADING, [f"Decided: {clip(str(pin.get('text', '')))} — rejected: {old}"], True)
+                text = str(pin.get("text", ""))  # the line may be in the form before #1155: take both out
+                out = (DECIDED_HEADING, [decided_line(text, old), old_decided_line(text, old)], True)
             else:
                 base = _carry_line(pin)
                 out = (CARRY_HEADING, [base + f" — note: {old}"] if old else [base], True)
@@ -1294,7 +1297,7 @@ class DesignReview:
             return None
         if req.action == "reject":
             pin["status"], pin["reason"] = "rejected", reason
-            return DECIDED_HEADING, [f"Decided: {clip(str(pin.get('text', '')))} — rejected: {reason}"], False
+            return DECIDED_HEADING, [decided_line(str(pin.get("text", "")), reason)], False
         pin["status"], pin["reason"] = "carried", reason
         return CARRY_HEADING, [_carry_line(pin) + (f" — note: {reason}" if reason else "")], False
 
