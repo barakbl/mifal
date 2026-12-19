@@ -99,7 +99,9 @@ network, no cost) on a throwaway home with the `acme/orbit` demo repo. The film'
 
 The MP4 and WebM files are about 3 MB each, four per take, and git keeps every take, so they are not in this repo.
 They live in **barakbl/mifal-media**, published by GitHub Pages from its `main` branch at
-https://barakbl.github.io/mifal-media/ (the same host as the homepage, so nothing third-party). To publish a take:
+https://barakbl.github.io/mifal-media/: the same GitHub account, though not the homepage's origin (mifal.app). A
+`<video>` needs no CORS, and Pages answers with `access-control-allow-origin: *` and byte ranges anyway. To publish a
+take:
 
 1. Copy `cli-ui-dark.mp4`, `cli-ui-dark.webm`, `cli-ui-light.mp4` and `cli-ui-light.webm` from `web/e2e/__video__/` to
    the root of mifal-media. Amend its one commit and force-push, so that repo stays one take big.
@@ -125,8 +127,9 @@ npx lighthouse http://127.0.0.1:8931/index.html --view
 ```
 
 Last measured (Lighthouse 12, headless Chrome, 19 Dec 2026, after the video and screenshot carousels, with the films
-served from the same host as on Pages): 100 / 100 / 100 / 100 for performance, accessibility, best practices and SEO
-on desktop, and 99 / 100 / 100 / 100 on mobile (LCP 0.5 s and 2.0 s, no layout shift); the median of three each. A
+served beside the page; live they come from barakbl.github.io after the load, which the scores do not count): 100 /
+100 / 100 / 100 for performance, accessibility, best practices and SEO on desktop, and 99 / 100 / 100 / 100 on mobile
+(LCP 0.5 s and 2.0 s, no layout shift); the median of three each. A
 cold first desktop run once gave a performance score of 69; three reruns gave 100 each, so report the median of three.
 
 ## Phones
