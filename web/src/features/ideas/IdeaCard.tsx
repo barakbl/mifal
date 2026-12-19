@@ -67,15 +67,15 @@ export const IdeaCard = memo(function IdeaCard({ idea, showMaturity, highlight, 
           )}
           <span className="ml-auto flex items-center gap-1">
             {idea.maturity === 'closed' ? (
-              <Button type="button" size="icon" variant="ghost" aria-label={`Reopen: ${idea.title}`} title="Reopen" className="max-md:size-11" onClick={() => actions.onReopen(idea)}>
+              <Button type="button" size="icon" variant="ghost" aria-label={`Reopen: ${idea.title}`} className="max-md:size-11" onClick={() => actions.onReopen(idea)}>
                 <ArchiveRestoreIcon className="size-4" />
               </Button>
             ) : idea.maturity !== 'in_work' && (
-              <Button type="button" size="icon" variant="ghost" aria-label={`Close: ${idea.title}`} title="Close (kept, can be reopened)" className="max-md:size-11" onClick={() => actions.onClose(idea)}>
+              <Button type="button" size="icon" variant="ghost" aria-label={`Close: ${idea.title}`} className="max-md:size-11" onClick={() => actions.onClose(idea)}>
                 <ArchiveIcon className="size-4" />
               </Button>
             )}
-            <Button type="button" size="icon" variant="ghost" aria-label={`Delete: ${idea.title}`} title="Delete" className="max-md:size-11" onClick={() => actions.onDelete(idea)}>
+            <Button type="button" size="icon" variant="ghost" aria-label={`Delete: ${idea.title}`} className="max-md:size-11" onClick={() => actions.onDelete(idea)}>
               <Trash2Icon className="size-4" />
             </Button>
           </span>
