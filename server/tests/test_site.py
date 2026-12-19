@@ -153,6 +153,26 @@ def test_no_external_scripts_or_stylesheets_so_it_works_offline() -> None:
     assert "@import" not in css and "url(http" not in css and "@font-face" not in css
 
 
+def test_analytics_is_cookieless_and_only_on_the_published_site() -> None:
+    # docs/site.md, "Analytics": the one outside script, loaded by analytics.js, never by a tag in the page
+    js = (PUBLIC / "analytics.js").read_text(encoding="utf-8")
+    assert "analytics.js" in page().scripts
+    gate = js.index("location.hostname")
+    consent = js.index("gtag('consent', 'default'")
+    config = js.index("gtag('config'")
+    load = js.index("googletagmanager.com/gtag/js")
+    assert gate < consent < config < load, "the host check, then consent denied, then config, then load gtag.js"
+    default = js[consent : js.index("\n", consent)]
+    for kind in ("analytics_storage", "ad_storage", "ad_user_data", "ad_personalization"):
+        assert f"{kind}: 'denied'" in default, f"consent default must deny {kind}"
+    assert "'granted'" not in js and "'update'" not in js, "consent is never granted: there is no banner"
+    assert re.search(r"const ID = 'G-[A-Z0-9]+'", js)
+    for other in PUBLIC.glob("*.js"):
+        if other.name != "analytics.js":
+            assert "googletagmanager" not in other.read_text(encoding="utf-8"), f"{other.name} loads analytics"
+    assert "Google Analytics, without cookies" in INDEX.read_text(encoding="utf-8")
+
+
 def test_every_image_has_alt_text_and_a_size() -> None:
     imgs = page().imgs
     assert len(imgs) >= 7  # the video's poster and the screenshots

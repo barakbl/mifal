@@ -1,8 +1,9 @@
 # The homepage (`public/`)
 
 A static product page for mifal: what it is, how it works, the features, screenshots and how to install it. Plain
-HTML and CSS, a few lines of JS, no build step and no external fonts or scripts, so it works offline, from
-`file://`, and from any static host at a sub-path (every asset path is relative). Published on GitHub Pages at
+HTML and CSS, a few lines of JS, no build step and no external fonts or stylesheets, so it works offline, from
+`file://`, and from any static host at a sub-path (every asset path is relative). Its one outside script is Google
+Analytics, loaded only on the published site and without cookies (see Analytics). Published on GitHub Pages at
 https://barakbl.github.io/mifal/ (see Hosting).
 
 ## What is in `public/`
@@ -13,6 +14,7 @@ https://barakbl.github.io/mifal/ (see Hosting).
 | `style.css` | tokens copied from `web/src/index.css` (oklch palette, the indigo accent, radius), light and dark through `prefers-color-scheme`, logical properties so it is RTL-safe |
 | `site.js` | the copy buttons, the two carousels (previous and next, an "n / N" counter, the arrow keys, named chips for the screenshots), the video (plays muted once in view, a pause button) and the lightbox (a native `<dialog>`); without JS the code is selectable, each carousel is a row that scrolls and snaps, each screenshot links to its image and the play button opens the film |
 | `video/cli-ui-<theme>-poster.jpg` | the first frame of the CLI + UI film, light and dark: the video's first paint. The films themselves are not here: they stream from a second Pages repo, the page's one outside asset, and the page keeps the poster when it cannot reach them (see The CLI + UI video) |
+| `analytics.js` | visit counts: Google Analytics 4, cookieless, on the published hosts only (see Analytics) |
 | `favicon.svg` | the icon |
 | `llms.txt` | the index for agents (llmstxt.org): two lines on what mifal is and absolute links to the four pages below |
 | `agents/install.md` | what a coding agent follows to install mifal (the homepage's one-line prompt points here): checks, install, `mifal doctor --json`, register the repo after asking, start the server, offer the service and the plugins |
@@ -145,6 +147,16 @@ cold first desktop run once gave a performance score of 69; three reruns gave 10
 - The video's play and pause buttons are at least 44 x 44 px.
 - `web/e2e/site.spec.ts` checks these in the `mobile` Playwright project (`cd web && npx playwright test site.spec.ts
   --project=mobile`). The PR shows the page at 1440 px and 390 px, light and dark.
+
+## Analytics
+
+`analytics.js` counts visits with Google Analytics 4: the property "mifal.app" (web stream `https://mifal.app`,
+measurement ID `G-SB7Z6G0GP7`). It sets Consent Mode's default to denied for every kind of storage (analytics, ads,
+ad user data, ad personalization) before it loads `gtag.js`, and never grants it, so nothing is stored on the device
+and there is no consent banner: Google gets cookieless pings and models visits from them, so the numbers are rough.
+It does nothing unless the host is `mifal.app`, `www.mifal.app` or `barakbl.github.io`: a local copy, `file://`, the
+preview and the Lighthouse runs load no outside script. The footer says the page counts visits. To change the property,
+change the ID in `analytics.js` and here; `server/tests/test_site.py` checks the consent default comes first.
 
 ## Hosting
 
