@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 
 /**
  * One width rule on every page (as wide as the board), and one row that never wraps: the nav takes the leftover width
- * and moves links into More when short, the repo switcher keeps a minimum width, the search icon is hidden on a phone (the tab bar opens the palette), the runtime pill shortens its text,
+ * and moves links into More when short, the repo switcher shrinks and truncates its name on a phone, the search icon is hidden on a phone (the More sheet's Search item opens the palette), the runtime pill shortens its text,
  * and the search box is an icon below xl.
  */
 export function SiteHeader() {
@@ -43,7 +43,7 @@ export function SiteHeader() {
           <Logo className="max-md:hidden" />
           <LogoMark className="md:hidden" />
         </Link>
-        <RepoSwitcher className="max-w-[min(60vw,18rem)] max-md:min-w-[6rem] md:ml-1 md:min-w-[9rem]" />
+        <RepoSwitcher className="max-w-[min(60vw,18rem)] max-md:min-w-0 md:ml-1 md:min-w-[9rem]" />
         {repo && repoOk && (
           <Link
             id="crumb-repo"
