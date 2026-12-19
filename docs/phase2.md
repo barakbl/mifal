@@ -398,7 +398,9 @@ sees the other tickets that are open (issue #206; code: `runtime/in_flight.py`):
 `PlannerOutput.decisions` (`schemas/decisions.py`: `Decision`, `DecisionChange`) is the plan's structured decision
 list; see the "Decisions" item in [workflows.md](workflows.md). Step files: `decisions.json` in the planner's step
 folder (the normalised list; `planner.json` carries it too). The Coder's `Handoff.decision_changes` (in `run.json`)
-records departures.
+records departures. Issue #1128 adds to each `Decision` how it was made: `source` (`ticket` | `plan`), `question`,
+`settled_by` (`owner` | `coder_decides` | `skipped` | `planner`), `settled_where`, `settled_by_login`, `settled_at`,
+`constraint` and `note`, all optional; see "A ticket's open questions" in [autonomy.md](autonomy.md).
 
 ### API contracts (issue #624)
 

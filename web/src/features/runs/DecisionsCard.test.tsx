@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { Decision } from '@/lib/api/types'
 import { DecisionsCard } from './StepSections'
@@ -36,6 +36,28 @@ describe('DecisionsCard', () => {
     fireEvent.click(screen.getAllByRole('button')[1])
     expect(screen.getByText(/Plain text/)).toBeInTheDocument()
     expect(screen.getByText(/The client cannot parse JSON/)).toBeInTheDocument()
+  })
+
+  it('shows one label per decision: how it was made (#1128)', () => {
+    const base = { alternatives: [] as string[], reason: '', risk: 'low' as const, reversible: true, kind: 'product' as const }
+    const ds: Decision[] = [
+      { ...base, id: 'a', title: 'A', choice: 'Redis', source: 'ticket', settled_by: 'owner', settled_where: 'ticket' },
+      { ...base, id: 'b', title: 'B', choice: 'JSON', source: 'ticket', settled_by: 'owner', settled_where: 'mifal' },
+      { ...base, id: 'c', title: 'C', choice: 'YAML', source: 'ticket', settled_by: 'owner', settled_where: 'github', settled_by_login: 'alice' },
+      { ...base, id: 'd', title: 'D', choice: 'Cache', source: 'ticket', settled_by: 'coder_decides', constraint: 'keep it under 200 ms' },
+      { ...base, id: 'e', title: 'E', choice: 'Plain', source: 'ticket', settled_by: 'skipped' },
+      { ...base, id: 'f', title: 'F', choice: 'Retry', source: 'plan', settled_by: 'planner' },
+      { ...base, id: 'g', title: 'G', choice: 'Go', source: 'ticket', settled_by: 'planner', note: 'this workflow cannot ask' },
+      { ...base, id: 'h', title: 'H', choice: 'Old' },
+    ]
+    render(<DecisionsCard decisions={ds} />)
+    expect(screen.getAllByTestId('decision-settled').map((e) => e.textContent)).toEqual([
+      'You answered in the ticket', 'You answered in mifal', 'You answered on GitHub as @alice',
+      'The Coder decided (you handed it over): keep it under 200 ms', 'Skipped: the Planner chose',
+      'The Planner decided', 'The Planner decided (this workflow cannot ask)',
+    ])
+    expect(screen.getAllByTestId('decision-ticket')).toHaveLength(6)  // not the plan's own, not the old one
+    expect(within(screen.getAllByTestId('decision')[7]).queryByTestId('decision-settled')).toBeNull()
   })
 
   it('renders nothing without decisions', () => {

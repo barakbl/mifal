@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import autonomy_plan, claude_memory
+from .. import autonomy_plan, claude_memory, ticket_questions
 from ..config import Project
 from ..schemas.context import PromptSection
 from ..schemas import (
@@ -127,6 +127,8 @@ class BriefContext:
     inspector_notes: list[str] = field(default_factory=list)
     #: issue #621: the plan's decisions (`Decision`s): fixed for the Coder, checked by reviewers, kept by a re-plan
     decisions: list[Any] = field(default_factory=list)
+    #: #1128 (planner steps): the ticket's open questions (`TicketQuestion`s), answered, handed to the Coder, or open
+    ticket_questions: list[Any] = field(default_factory=list)
     #: #1061: the latest plan's Markdown, for the Spec review's layout check
     plan_md: str = ""
     #: issue #624: the repo's current API and conventions (rendered inventory) for the planner; the plan's contract fragments
@@ -369,7 +371,7 @@ def _decisions_planning() -> str:
         "consistency and ordering, idempotency and retries, error handling, migrations, permissions, and UX behaviour "
         "the ticket leaves open. A small ticket may have none (leave it empty). Per decision: `id` (`d1`, `d2`, ...), "
         "`title` (one line, e.g. \"Retry of POST /issues/batch\"), `choice`, `alternatives` (1 to 3 short lines), "
-        "`reason`, `risk` (`low`, `medium` or `high`; `high` = a migration, data loss, security, breaking a public "
+        "`reason`, `question` (only for a question of the ticket: its exact text), `risk` (`low`, `medium` or `high`; `high` = a migration, data loss, security, breaking a public "
         "API or a large blast radius), `reversible` (true or false) and `kind` (`product` = a decision the ticket "
         "should have made, `technical`). The Coder implements them as fixed and does not re-decide. On a re-plan, "
         "keep the earlier decisions (listed in `## Earlier decisions`) unless the feedback changes them."
@@ -389,11 +391,47 @@ def _decision_lines(decisions: list[Any]) -> list[str]:
     for d in decisions:
         flags = f"{d.risk} risk, {'reversible' if d.reversible else 'irreversible'}, {d.kind}"
         out.append(f"- `{d.id}` **{d.title}** ({flags}): {d.choice}")
+        how = ticket_questions.describe(d)
+        if how:
+            out.append(f"  - How it was made: {how}")
         if d.alternatives:
             out.append("  - Alternatives: " + "; ".join(d.alternatives))
         if d.reason:
             out.append(f"  - Reason: {d.reason}")
     return out
+
+
+def _ticket_questions_section(ctx: BriefContext) -> str:
+    """The ticket's own open questions for the Planner (issue #1128): answered ones are fixed, `Coder decides` ones are
+    the Planner's to decide within the constraint, open ones must be asked. "" when the ticket has none."""
+    if ctx.role != "planner" or not ctx.ticket_questions:
+        return ""
+    fixed, handed, asked = [], [], []
+    for t in ctx.ticket_questions:
+        if t.state == "answered":
+            fixed.append(f"- `{t.id}` {t.text} → **{t.answer}**")
+        elif t.state == "coder_decides":
+            handed.append(f"- `{t.id}` {t.text}" + (f" Constraint: {t.constraint}" if t.constraint else ""))
+        elif t.asked == "owner":
+            fixed.append(f"- `{t.id}` {t.text} → **{t.answer}** (the owner answered it in this run)")
+        elif t.asked == "skipped":
+            handed.append(f"- `{t.id}` {t.text} (the owner left it empty: choose and record it)")
+        else:
+            asked.append(f"- `{t.id}` {t.text}")
+    lines = ["## Open questions in the ticket", "", "The ticket's writer left these points open. They are the owner's to settle."]
+    if fixed:
+        lines += ["", "Answered. Treat as fixed; do not ask again and do not contradict them:", *fixed]
+    if handed:
+        lines += [
+            "", "Handed to you (`Coder decides`). Decide each one yourself, within its constraint, and record it in "
+            "`decisions` with `question` set to the exact ticket text:", *handed,
+        ]
+    if asked:
+        lines += [
+            "", "Open. Ask each one with `next` = `ask`, at every autonomy level: one entry in `questions` per line with "
+            "its `id` as written here, 2 to 4 `options` and your `recommended` choice. Do not decide them yourself:", *asked,
+        ]
+    return "\n".join(lines)
 
 
 def _decisions_section(ctx: BriefContext) -> str:
@@ -1526,6 +1564,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("migration", "Migration", "runtime", _migration_section(ctx)),
             ("agent_friendly", "Agent-friendly", "runtime", _agent_friendly_section(ctx)),
             ("decisions", "Decisions", "runtime", _decisions_section(ctx)),
+            ("ticket_questions", "Open questions in the ticket", "runtime", _ticket_questions_section(ctx)),
             ("contract", "Contract", "runtime", _contract_section(ctx)),
             ("net", "Safety net", "runtime", ctx.net_section.strip()),
             ("where_to_look", "Where to look", "runtime", ctx.where_to_look.strip()),
@@ -1549,6 +1588,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("migration", "Migration", "runtime", _migration_section(ctx)),
             ("agent_friendly", "Agent-friendly", "runtime", _agent_friendly_section(ctx)),
             ("decisions", "Decisions", "runtime", _decisions_section(ctx)),
+            ("ticket_questions", "Open questions in the ticket", "runtime", _ticket_questions_section(ctx)),
             ("contract", "Contract", "runtime", _contract_section(ctx)),
             ("net", "Safety net", "runtime", ctx.net_section.strip()),
             ("web", "Web access", "config.yaml web_access", ctx.web_section.strip()),

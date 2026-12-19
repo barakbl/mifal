@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from .states import is_succeeded_or_failed
-from .. import brain, brain_index, claude_md
-from ..schemas import RetroLearning, RetroOutput, RetroRecord, RunRecord
+from .. import brain, brain_index, claude_md, ticket_questions
+from ..schemas import PlannerOutput, RetroLearning, RetroOutput, RetroRecord, RunRecord
 from ..settings import load_settings
 from ..util import utc_now_iso
 from . import brain_usage, learning_gate, learning_route, librarian, roles
@@ -159,6 +159,19 @@ def _answer_lines(record: RunRecord) -> list[str]:
     return out
 
 
+def _decision_lines(record: RunRecord, run_dir: Path) -> list[str]:
+    """How each decision of the latest plan was made (issue #1128), in the words of the run page."""
+    planners = [s for s in record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded" and s.files.planner]
+    if not planners:
+        return []
+    last = max(planners, key=lambda s: s.index)
+    try:
+        plan = PlannerOutput.model_validate_json((run_dir / "steps" / last.id / (last.files.planner or "planner.json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [f"- decision {' '.join(d.title.split())[:200]}: {ticket_questions.describe(d)}" for d in plan.decisions if ticket_questions.describe(d)]
+
+
 def _words(text: str) -> set[str]:
     return set(_WORD_RE.findall(text.lower()))
 
@@ -201,7 +214,7 @@ def build_retro_brief(
         parts.append("## Failures and repairs\n" + "\n\n".join(fails))
     if learn:
         parts.append("## Learnings the agents wrote down\n" + "\n\n".join(learn))
-    answers = _answer_lines(record)
+    answers = [*_answer_lines(record), *_decision_lines(record, run_dir)]
     if answers:
         parts.append("## Review and question answers\n" + "\n".join(answers))
     if candidates:

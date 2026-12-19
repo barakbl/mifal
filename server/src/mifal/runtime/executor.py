@@ -33,6 +33,7 @@ from .. import model_override
 from .. import api_inventory, contract_diff, net_check
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
+from .. import ticket_questions
 from .. import triage as triage_mod
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
@@ -3160,6 +3161,7 @@ class RunExecutor:
             plan, note = normalize_planner(
                 parsed, options, max_research, autonomy=self._autonomy(), answered=self._answered_question_ids(),
                 asked_before=self._asked_before(),
+                ticket_open=[t for t in self._ticket_questions() if t.pending] if "ask" in options else (),
             )
             if note:
                 self._event("info", f"{step.node_name}: {note}")
@@ -3180,6 +3182,7 @@ class RunExecutor:
         plan = self._keep_earlier_decisions(plan)
         plan = self._keep_earlier_contracts(plan)
         plan = await self._apply_contract_risk(step, plan)
+        plan = self._settle(step, plan, options)
         self.redactor.write_text(step_dir / OUTPUT_MD, plan.plan_md)
         self.redactor.write_text(step_dir / PLANNER_JSON, plan.model_dump_json(indent=1))
         step.files.planner = PLANNER_JSON
@@ -3210,6 +3213,28 @@ class RunExecutor:
             s.review for s in self.record.steps
             if s.review is not None and s.review.kind == "questions" and s.review.answered_at
         ]
+
+    def _ticket_questions(self) -> list[ticket_questions.TicketQuestion]:
+        """The ticket's open questions (issue #1128), with the owner's replies of this run laid over them."""
+        body = self._issue.body if self._issue is not None else ""
+        return ticket_questions.resolve(ticket_questions.parse(body or ""), self._answered_reviews())
+
+    def _settle(self, step: StepRecord, plan: PlannerOutput, options: list[str]) -> PlannerOutput:
+        """Record how every decision was made (issue #1128). A ticket question no step can ask is decided by the Planner."""
+        tickets = self._ticket_questions()
+        cannot_ask = "ask" not in options
+        stuck = [t for t in tickets if t.pending] if cannot_ask else []
+        if stuck:
+            self._event(
+                "warning",
+                f"{step.node_name}: {len(stuck)} open question(s) of the ticket are decided by the Planner, "
+                f"{ticket_questions.CANNOT_ASK_NOTE}",
+                step=step.id,
+            )
+        decisions = ticket_questions.settle(
+            plan.decisions, tickets, self._answered_reviews(), cannot_ask=cannot_ask, now=now_iso(),
+        )
+        return plan.model_copy(update={"decisions": decisions})
 
     def _answered_question_ids(self) -> frozenset[str]:
         """Ids and texts of the questions the owner already answered in this run (autonomy 1 and 2 do not ask them again)."""
@@ -3351,7 +3376,10 @@ class RunExecutor:
         planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
         plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
         if role == "planner":
-            return {"toggle_mode": toggle_mode(self._issue_labels()), "decisions": plan.decisions if plan else []}
+            return {
+                "toggle_mode": toggle_mode(self._issue_labels()), "decisions": plan.decisions if plan else [],
+                "ticket_questions": self._ticket_questions(),
+            }
         if role not in ("coder", "reviewer"):
             return {}
         net = {"net_section": self._net_section(role)}

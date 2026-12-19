@@ -55,6 +55,38 @@ as *needs your approval before merge*. CI and the rest of the merge stage behave
 
 At levels 2 and 1 there is no hold: the owner has already been asked.
 
+## A ticket's open questions (issue #1128)
+
+A `## Open questions` section in a ticket (the Design Studio and, later, an idea's Move to Triage write it) lists points
+the writer has not decided. They are the owner's at every level, including 3: a question without an answer goes to a
+questions review before the Coder starts. Under `## Answers`, `- <question> → <answer>` is fixed,
+`→ Coder decides` (or `→ Coder decides: <constraint>`) hands the point to the Planner, who decides it within the
+constraint and records it.
+
+- The Planner's brief lists them in a section of their own. A question the Planner leaves out is added by the runtime
+  with the ticket's text and no options; a free-text answer is always allowed, and an empty answer skips the question.
+- Only the Planner's own questions become decisions at level 3. The ticket's are never trimmed by the question cap.
+- A question answered once in a run is not asked again on the re-plan.
+- If the workflow has no ask step, the run goes on: the question is recorded as decided by the Planner with the note
+  "this workflow cannot ask", and the run's events say so.
+- The manager never answers one of these questions (it answers `409` while automatic).
+
+### How each decision was made
+
+Every decision of the plan records it (`Decision` in `schemas/decisions.py`; all fields optional, so an old run file loads
+and shows no label):
+
+| `settled_by` | Meaning | Label on the run page |
+|---|---|---|
+| `owner` | you answered it; your answer is the choice for a ticket question | "You answered" + "in the ticket", "in mifal" or "on GitHub as @login" (`settled_where`, `settled_by_login`) |
+| `coder_decides` | you handed it over; the Planner's choice and reason stay, plus your `constraint` | "The Coder decided (you handed it over)" + the constraint |
+| `skipped` | you were asked and left it empty; the Planner's choice stays | "Skipped: the Planner chose" |
+| `planner` | decided without asking you (level 3, below the bar at level 2, or a workflow that cannot ask) | "The Planner decided" |
+
+`source` is `ticket` (an open question of the ticket, with its text in `question`; the label adds "from the ticket") or
+`plan` (the Planner found it). `settled_at` is the time. The record is written on every plan (`ticket_questions.settle`),
+so it is in `decisions.json`, `planner.json` and the run API. The Coder's brief and the retro use the same words.
+
 ## Questions with options
 
 The Planner's `questions` are structured: `{id, question, options: [{id, label, description}], recommended}`, 2 to 4

@@ -115,6 +115,24 @@ def test_the_action_itself_refuses_a_product_answer_while_automatic(ctx, rt):
     assert review_of(rt).answered_at is None
 
 
+def test_the_manager_cannot_answer_a_question_from_the_ticket_by_itself(ctx, rt):
+    """#1128: an open question of the ticket is the owner's, whatever the level."""
+    from mifal.runtime.manager import actions
+    from mifal.schemas import PlannerQuestion
+
+    waiting_run(ctx, question_items=[PlannerQuestion(id="tq1", question="Which db?")])
+    key = decided(ctx, rt, question_options())
+    row = store.get_problem(ctx.engine, key)
+    token = actions.AUTOMATIC.set(True)
+    try:
+        with pytest.raises(actions.ApplyError) as err:
+            go(actions.execute(auto._ctx(rt), actions.ACTIONS["answer"], row, {"text": "x"}, "x"))  # noqa: SLF001
+    finally:
+        actions.AUTOMATIC.reset(token)
+    assert err.value.status == 409
+    assert review_of(rt).answered_at is None
+
+
 def test_the_inbox_option_of_an_answer_carries_its_draft(ctx, rt):
     from mifal import attention as attention_mod
 
