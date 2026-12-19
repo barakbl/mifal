@@ -209,6 +209,7 @@ function NodeInspector({ node }: { node: WorkflowNode }) {
       {node.type === 'join' && <JoinInputs node={node} />}
       {node.type === 'research' && <ResearchFields node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'review' && <ReviewFields node={node} patch={patch} idPrefix={nid} />}
+      {node.type === 'studio' && <StudioFields node={node} patch={patch} idPrefix={nid} />}
       {node.type === 'prod_verify' && <ProdVerifyFields node={node} patch={patch} idPrefix={nid} />}
 
       {node.type !== 'end' && node.type !== 'prod_verify' && <Connections node={node} />}
@@ -547,6 +548,45 @@ function CheckFields({ node, patch }: { node: Extract<WorkflowNode, { type: 'che
           </pre>
         </section>
       )}
+    </>
+  )
+}
+
+type StudioPatch = { build_model?: string | null; build_effort?: Effort | null; apply_model?: string | null; apply_effort?: Effort | null }
+
+/** Design studio step: model and effort of the first build (Build) and of Apply changes (Changes). */
+function StudioFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'studio' }>; patch: (p: StudioPatch) => void; idPrefix: string }) {
+  const groups = [
+    { key: 'build', label: 'Build (first version of an option)', placeholder: 'Opus 5.5 (Designer file, then default)' },
+    { key: 'apply', label: 'Changes (Apply changes, later versions)', placeholder: 'Sonnet 5.5' },
+  ] as const
+  return (
+    <>
+      {groups.map((g) => (
+        <div key={g.key} className="grid gap-2" data-testid={`inspector-studio-${g.key}`}>
+          <p className="text-xs font-medium">{g.label}</p>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,8.5rem)] items-start gap-3">
+            <Field label="Model" htmlFor={`${idPrefix}-${g.key}-model`}>
+              <Input
+                id={`${idPrefix}-${g.key}-model`} data-testid={`inspector-studio-${g.key}-model`} value={node[`${g.key}_model`] ?? ''}
+                placeholder={g.placeholder} onChange={(e) => patch({ [`${g.key}_model`]: e.target.value || null })}
+                className={cn(inputCls, 'font-mono text-[13px]')} autoComplete="off" spellCheck={false}
+              />
+            </Field>
+            <Field label="Effort" htmlFor={`${idPrefix}-${g.key}-effort`}>
+              <EffortSelect
+                id={`${idPrefix}-${g.key}-effort`} testId={`inspector-studio-${g.key}-effort`} value={node[`${g.key}_effort`] ?? null}
+                inheritLabel="Default" onChange={(v) => patch({ [`${g.key}_effort`]: v })}
+              />
+            </Field>
+          </div>
+        </div>
+      ))}
+      <p className="-mt-3 text-xs text-muted-foreground">
+        Defaults: Build runs Opus 5.5 at high effort, Changes run Sonnet 5.5 at the model’s own effort. Build reads this step, then the
+        Designer agent file, then the default; Changes read this step, then the default. The Settings default effort does not apply.
+        A job reads the active workflow version when it starts.
+      </p>
     </>
   )
 }

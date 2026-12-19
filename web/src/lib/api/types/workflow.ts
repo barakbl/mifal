@@ -123,6 +123,11 @@ export interface ReviewNode extends BaseNode {
 export interface StudioNode extends BaseNode {
   type: 'studio'
   instructions: string | null
+  /** model / effort of the first build and of Apply changes; null = the default */
+  build_model?: string | null
+  build_effort?: Effort | null
+  apply_model?: string | null
+  apply_effort?: Effort | null
 }
 /** Safety net: the stage the umbrella parks at while the net is built; closing the net continues it along `answered`. */
 export interface NetNode extends BaseNode {

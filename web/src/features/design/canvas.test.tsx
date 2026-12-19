@@ -133,7 +133,7 @@ describe('building the first options', () => {
 
 describe('a built demo', () => {
   const two = () => {
-    m.getDesign.mockResolvedValue(studio(['v1', 'v2'], { jobs: [job({ status: 'succeeded', cost_usd: 1.25 }), job({ id: 'j2', kind: 'apply', version: 'v2', status: 'succeeded', cost_usd: 0.5 })] }))
+    m.getDesign.mockResolvedValue(studio(['v1', 'v2'], { jobs: [job({ status: 'succeeded', cost_usd: 1.25 }), job({ id: 'j2', kind: 'apply', version: 'v2', status: 'succeeded', cost_usd: 0.5, model: 'claude-sonnet-5-5', effort: 'low' })] }))
     m.getDesignOption.mockResolvedValue(option([version('v1'), version('v2', { kind: 'apply', from_version: 'v1', summary: 'Made it bigger', cost_usd: 0.5 })]))
   }
 
@@ -145,6 +145,8 @@ describe('a built demo', () => {
     expect(screen.getByTestId('version-summary')).toHaveTextContent('Made it bigger')
     expect(screen.getByTestId('job-j2')).toHaveTextContent('apply → v2')
     expect(screen.getByTestId('job-j2')).toHaveTextContent('$0.50')
+    expect(screen.getByTestId('job-j2-model')).toHaveTextContent('Sonnet 5.5 · low')
+    expect(screen.getByTestId('job-j1-model')).toHaveTextContent('Opus 5.5')
   })
 
   const unreached = [

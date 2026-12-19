@@ -996,3 +996,9 @@ board. See [autonomy.md](autonomy.md).
   `net` node that parks the run like a User review (outcome `answered`), Done without a PR; it shares the Review column of the
   board. The `dev` type also has the template `lean` (Coder, Lint, Typecheck, Run tests, Code review): the workflow for the
   safety net's harness child. See `docs/safety-net.md`.
+
+## Design studio step fields
+
+A `studio` node has four optional fields: `build_model` and `build_effort` (the first version of an option) and
+`apply_model` and `apply_effort` (Apply changes, each later version). Null means the default; workflows saved without them
+load unchanged. The order, the defaults and which workflow version counts are in `docs/design-studio.md`, "Building a demo".

@@ -50,10 +50,15 @@ export type NodePatch = Partial<{
   /** Prod verify node */
   suites: SmokeSuite[]
   wait_s: number
+  /** studio node */
+  build_model: string | null
+  build_effort: Effort | null
+  apply_model: string | null
+  apply_effort: Effort | null
 }>
 
 /** Optional contract fields that may be absent from a stored node: patching them must still apply. */
-const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths', 'run_on'], check: ['check_kind', 'wait_max_min', 'rerun_flaky'], join: ['lean_review_rounds', 'check_blocking_findings'] }
+const OPTIONAL_KEYS: Record<string, readonly string[]> = { start: ['feedback_target'], agent: ['effort', 'allow_curl', 'paths', 'run_on'], check: ['check_kind', 'wait_max_min', 'rerun_flaky'], studio: ['build_model', 'build_effort', 'apply_model', 'apply_effort'], join: ['lean_review_rounds', 'check_blocking_findings'] }
 const patchable = (n: { type: string }, k: string) => k in n || !!OPTIONAL_KEYS[n.type]?.includes(k)
 
 export type EdgePatch = Partial<Pick<WorkflowEdge, 'label' | 'max_retries' | 'outcome'>>

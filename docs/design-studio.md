@@ -160,6 +160,16 @@ replaced by a new one). `demos_exist` tells the UI that an edit is a change requ
 `claude-opus-5-5`, tools Read/Write/Edit/Glob/Grep, never Bash; editable like other agents; a repo that was added before
 this existed uses the packaged copy). Caps: 40 turns, 20 min, $5, and never more than the run budget has left.
 
+**Model and effort.** The first build of an option (v1) runs at effort `high` by default: it decides most of a design.
+Apply changes (each later version) runs Sonnet 5.5 at the model's own effort. Per job the order is: the field on the
+**Design studio step** in the workflow editor (Inspector: *Build* and *Changes*, each with a model and an effort; fields
+`build_model`, `build_effort`, `apply_model`, `apply_effort`), then, for builds only, the `model:` and `effort:` lines of
+the Designer file, then the default (build: Opus 5.5, `high`; changes: Sonnet 5.5, no effort sent). The Settings default
+effort does not apply to studio jobs. A job reads the studio step of the board's **active** workflow version when it
+starts, not the version the run started on: a design run stays parked for days, and a change to the step reaches the next
+build or Apply of a run that is already open. The job record keeps the model and effort it ran at, and the studio shows
+them ("Opus 5.5 · high"). The other jobs (directions, chat, review, load review, the Finish split) keep fixed models.
+
 The agent never writes into a version. It works in `options/a/.build-<job>/` (not a version, so never listed or served).
 When the job succeeds the folder is checked and renamed to `v1`; otherwise it is deleted, the job is marked `failed`
 with the reason, and its cost still counts (a retry is allowed). The check (`design_state.validate_demo`): an
@@ -693,6 +703,9 @@ while a demo job runs). The earlier rounds, their versions, pins and chat stay o
 Every build, apply, chat and review is a studio job: it shows with its cost per job and per version, holds its cap against the
 run budget while it runs, and a failed one still counts what it spent. At the cap the studio is paused until the budget is
 raised.
+
+The defaults, the order and where to change the model and effort of builds and changes are under "Building a demo":
+raising the effort of a build costs more per build, still within the $5 build cap.
 
 
 ## Mobile and keyboard

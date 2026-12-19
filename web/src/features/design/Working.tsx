@@ -1,4 +1,5 @@
 import { ChevronDownIcon, Loader2Icon } from 'lucide-react'
+import { jobModelLabel } from './JobParts'
 import { useState } from 'react'
 import type { JobStep, StudioJob, StudioJobPhase } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatDuration, useNow } from '@/lib/format-run'
@@ -76,7 +77,7 @@ export function Working({ job, what, number }: { job: StudioJob; what: string; n
       </div>
       <p data-testid="design-working-last" className="break-words text-xs text-muted-foreground">
         {lastMs != null ? `Last step ${ago(lastMs)}` : 'No step yet'}
-        {' · '}job {job.id}, {job.cost_usd > 0 ? `${formatCost(job.cost_usd)} so far, up to ${formatCost(job.cap_usd)}` : `up to ${formatCost(job.cap_usd)}`}
+        {' · '}job {job.id}{jobModelLabel(job) ? ` (${jobModelLabel(job)})` : ''}, {job.cost_usd > 0 ? `${formatCost(job.cost_usd)} so far, up to ${formatCost(job.cap_usd)}` : `up to ${formatCost(job.cap_usd)}`}
       </p>
       {stale && (
         <p data-testid="design-working-stale" className="rounded-lg bg-status-warn-text/10 px-2.5 py-1.5 text-xs text-status-warn-text">

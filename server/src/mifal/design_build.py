@@ -23,7 +23,7 @@ import math
 from collections.abc import Callable, Coroutine
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from . import design_approvals as da
@@ -41,6 +41,7 @@ from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.runindex import now_iso
+from .schemas.common import Effort
 from .schemas import (
     AddPinRequest, ApplyRequest, BringFrom, ChatElement, ChatMessage, ChatState, DesignOptionState, DesignVersion, DirectionDraft,
     DirectionsProposal, MissingShot, OptionsPlan, OptionsRound, PatchPinRequest, Pin, PlannedOption, RunRecord, StudioJob,
@@ -58,6 +59,7 @@ APPLY_MODEL = "claude-sonnet-5-5"
 CHAT_MODEL = "claude-sonnet-5-5"
 DESIGNER_FILE = "agent-designer.md"
 DEFAULT_DESIGNER_MODEL = "claude-opus-5-5"
+DEFAULT_BUILD_EFFORT = "high"  # the first build decides most of a design
 #: the demo agent edits files in its folder and never runs commands
 DESIGNER_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
 #: (max turns, timeout s, cost cap USD)
@@ -348,6 +350,24 @@ class DesignBuilder:
         tools = [t for t in (tools or DESIGNER_TOOLS) if not t.startswith("Bash")]  # the demo agent never runs commands
         return file, body, (model if isinstance(model, str) and model else DEFAULT_DESIGNER_MODEL), tools or list(DESIGNER_TOOLS)
 
+    def _designer_effort(self) -> str | None:
+        """The `effort:` line of the Designer file (the repo's copy, else the seed), None when absent or invalid."""
+        meta = load_agent_meta(self.project, DESIGNER_FILE)
+        if meta is not None:
+            return meta.effort
+        text = (resources.files("mifal") / "seeds" / "agents" / DESIGNER_FILE).read_text(encoding="utf-8")
+        effort = parse_frontmatter(text).get("effort")
+        return effort if effort in get_args(Effort) else None
+
+    def _job_model_effort(self, record: RunRecord, kind: str, file_model: str | None) -> tuple[str, str | None]:
+        """Model and effort of a build / apply job: the studio step's field, then the Designer file (build), then the default."""
+        step = self.studio.studio_settings(record)
+        if kind == "build":
+            model = (step.build_model if step else None) or file_model or DEFAULT_DESIGNER_MODEL
+            effort = (step.build_effort if step else None) or self._designer_effort() or DEFAULT_BUILD_EFFORT
+            return model, effort
+        return (step.apply_model if step else None) or APPLY_MODEL, (step.apply_effort if step else None) or None
+
     # -- design profile and fake data ---------------------------------------------------------------------
 
     def _stage_css(self, stage: Path) -> None:
@@ -547,7 +567,8 @@ class DesignBuilder:
         """Record the build job of one option (holding its cap now) and return the job and a function that starts it."""
         design = self._design(record)
         brief = self.studio._brief_state(record)
-        file, body, model, tools = self._designer()
+        file, body, file_model, tools = self._designer()
+        model, effort = self._job_model_effort(record, "build", file_model)
         version = "v1"
         context, read_dirs, fingerprint = self._design_context(brief.markdown)
         lines = [
@@ -584,6 +605,7 @@ class DesignBuilder:
         turns, timeout, _ = BUILD_LIMITS
         job, jdir = self.studio.begin_job(
             number, kind="build", prompt=prompt, system_prompt=body, model=model, max_budget_usd=cap, option=option, version=version,
+            effort=effort,
         )
         stage = ds.staging_dir(design, option, job.id)
         text = brief.markdown
@@ -602,7 +624,7 @@ class DesignBuilder:
             stage.mkdir(parents=True, exist_ok=True)
             self._stage_css(stage)
             _spawn(self._job_task(
-                number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish, read_dirs, check,
+                number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish, read_dirs, check, effort,
             ))
 
         return job, start
@@ -802,9 +824,11 @@ class DesignBuilder:
         ]
         prompt = "\n".join(lines)
         file, body, _, tools = self._designer()
+        model, effort = self._job_model_effort(record, "apply", None)
         turns, timeout, cap = APPLY_LIMITS
         job, jdir = self.studio.begin_job(
-            number, kind="apply", prompt=prompt, system_prompt=body, model=APPLY_MODEL, max_budget_usd=cap, option=option, version=version,
+            number, kind="apply", prompt=prompt, system_prompt=body, model=model, max_budget_usd=cap, option=option, version=version,
+            effort=effort,
         )
         _ACTIVE.add((record.ticket, record.seq, job.id))
         self.studio.set_applying(number, record.seq, job.id, len(pins))
@@ -838,7 +862,7 @@ class DesignBuilder:
             )
 
         _spawn(self._job_task(
-            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, APPLY_SCHEMA, finish, read_dirs, check,
+            number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, APPLY_SCHEMA, finish, read_dirs, check, effort,
         ))
         return job
 
@@ -846,13 +870,14 @@ class DesignBuilder:
         self, number: int, record: RunRecord, job: StudioJob, jdir: Path, stage: Path, file: str | None, body: str,
         prompt: str, tools: list[str], turns: int, timeout: int, schema: dict[str, Any] | None, finish: Any,
         read_dirs: list[Path] | None = None, selfcheck: Callable[[StudioJob, Any], Coroutine[Any, Any, Any]] | None = None,
+        effort: str | None = None,
     ) -> None:
         key = (record.ticket, record.seq, job.id)
         try:
             try:
                 done, result = await self.studio.execute_job(
                     number, record.seq, job, jdir, role="coder", agent_file=file, cwd=stage, tools=tools,
-                    system_prompt=body, prompt=prompt, max_turns=turns, timeout_s=timeout, effort=None, output_schema=schema,
+                    system_prompt=body, prompt=prompt, max_turns=turns, timeout_s=timeout, effort=effort, output_schema=schema,
                     read_dirs=read_dirs or (),
                 )
             except Exception:  # noqa: BLE001 - the job entry already says failed (execute_job finished it); keep the trace
