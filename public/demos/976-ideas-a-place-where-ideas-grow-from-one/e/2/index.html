@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head><meta http-equiv="Content-Security-Policy" content="default-src &#x27;none&#x27;; script-src &#x27;self&#x27;; style-src &#x27;self&#x27; &#x27;unsafe-inline&#x27;; img-src &#x27;self&#x27; data:; font-src &#x27;self&#x27;; form-action &#x27;none&#x27;; base-uri &#x27;none&#x27;"><link rel="stylesheet" href="./mifal-kit/review.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ideas · acme/storefront · mifal</title>
+  <link rel="stylesheet" href="design-profile.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="frame" class="frame">
+    <header class="topbar" id="topbar">
+      <a class="brand" href="#screen=ideas-page&amp;state=a-few-ideas" aria-label="mifal home"><span class="brand-mark" aria-hidden="true">m</span>mifal</a>
+      <button class="repo-pick" id="repo-pick" type="button" aria-label="Repository">acme/storefront</button>
+      <nav class="mainnav" id="mainnav" aria-label="Sections">
+        <a href="#" data-nav="board">Board</a>
+        <a href="#" data-nav="knowledge">Knowledge</a>
+        <a href="#" data-nav="followups">Follow-ups</a>
+        <a href="#" data-nav="ideas" aria-current="page">Ideas</a>
+      </nav>
+      <div class="quickadd-wrap">
+        <button class="btn btn-outline btn-sm" id="quickadd-btn" type="button" aria-haspopup="dialog" aria-expanded="false">
+          <span class="ico" data-ico="plus" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 5v14M5 12h14"/></svg></span><span class="qa-label">Idea</span>
+        </button>
+        <div id="quickadd-pop"></div>
+      </div>
+    </header>
+    <main id="app" tabindex="-1"></main>
+    <div id="overlay-root"></div>
+    <div id="toast-root" aria-live="polite"></div>
+  </div>
+
+  <nav data-mifal-scaffold id="switcher" class="switcher" aria-label="Demo states">
+    <button type="button" id="switcher-toggle" class="switcher-toggle" aria-expanded="false">States</button>
+    <div id="switcher-panel" class="switcher-panel" hidden></div>
+  </nav>
+
+  <script src="./mifal-kit/kit.js"></script>
+  <script src="./mifal-kit/icons.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+<script src="./mifal-kit/mifal-demo.js"></script><script src="./mifal-kit/review.js"></script></body>
+</html>
