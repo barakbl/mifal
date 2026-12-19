@@ -441,7 +441,7 @@ async def start_review(number: IssueParam, option: OptionParam, version: Version
 @router.get(_OPT + "/versions/{version}/review")
 async def get_review(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> ReviewState:
     try:
-        return _reviewer(request).review_state(number, option, version)
+        return await asyncio.to_thread(_reviewer(request).review_state, number, option, version)  # the gate may encode screenshots
     except StudioError as exc:
         raise _api_error(exc) from exc
 

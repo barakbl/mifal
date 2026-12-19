@@ -66,6 +66,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "ceffe9fdfc1fb6c10389d474953e2361f1315ac372a77504ffdff354d239ec72",  # #624: checks the fragment
         "b27da758136a449b59090fb7e8c7dfb288a56e47e2c6e43df9172009205de446",  # #953: shots not taken are cant_verify, stubs never block
         "e4998bcc9f764ce61063de6ab2c72396ee2c869dc71491b3e0df99a3e8e47241",  # #1061: the Spec review checks the plan's layout
+        "3acd5a5d06e3143b7a1ce646a17b9746842d89d9736ff515228a5caaeadbd9df",  # #1135: the design's shots may be .webp
     }),
     "agent-ux.md": frozenset({
         "9c67d6a90f8fb378afa19b8787b1820959d40220b485279c8c16a71f13759efa", "5b4988c3aca51510319bea3c8a4bca30dcd26260e0eb61ff5ba6f93fa657e170",
@@ -84,7 +85,7 @@ _SEED_UPDATE_NOTES = {
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
     "agent-coder.md": "the Coder commits the API contract", "agent-reviewer.md": "the reviewer checks the API contract",
-    "agent-spec.md": "the Spec review checks the API contract and the plan's layout",
+    "agent-spec.md": "the Spec review checks the API contract and the plan's layout, and reads a design's shots as .webp or .png",
 }
 
 

@@ -24,7 +24,7 @@ WEBP_QUALITY = 90
 WEBP_METHOD = 4
 IMAGE_SUFFIXES = (".png",)
 #: README, flows.json, spec.json: what the gate adds on top of the demo, the brief and the screenshots
-OTHER_ALLOWANCE = 64 * 1024
+OTHER_ALLOWANCE = 256 * 1024
 
 _lock = threading.Lock()
 _sizes: dict[tuple[str, int, int], int] = {}
@@ -48,7 +48,7 @@ def is_dark(key: str) -> bool:
     return key.split("/", 1)[0].endswith("-dark")
 
 
-def _plain_files(root: Path | None) -> dict[str, Path]:
+def plain_files(root: Path | None) -> dict[str, Path]:
     """The plain files of a folder (no symlinks, nothing hidden, nothing that resolves outside), by relative name."""
     out: dict[str, Path] = {}
     if root is None or not root.is_dir():
@@ -84,7 +84,7 @@ def approved_parts(design: Path, option: str) -> list[tuple[str, Path, list[dict
 def shot_sources(design: Path, option: str, version: str) -> dict[str, Path]:
     """`<viewport>-<theme>/<file>` → the file of the docs PR: the version's own files (not `index.json`), where an
     approved screen's files come from its approved version."""
-    out = {k: p for k, p in _plain_files(ds.shots_dir(design, option, version)).items() if k != "index.json"}
+    out = {k: p for k, p in plain_files(ds.shots_dir(design, option, version)).items() if k != "index.json"}
     for _screen, base, mine in approved_parts(design, option):
         for s in mine:
             key = ds.shot_key(str(s["viewport"]), str(s["theme"]), str(s["file"]))
@@ -94,11 +94,7 @@ def shot_sources(design: Path, option: str, version: str) -> dict[str, Path]:
 
 
 def demo_bytes(design: Path, option: str, version: str) -> int:
-    return sum(p.stat().st_size for p in _plain_files(_demo_dir(design, option, version)).values())
-
-
-def _demo_dir(design: Path, option: str, version: str) -> Path | None:
-    return ds.version_dir(design, option, version)
+    return sum(p.stat().st_size for p in plain_files(ds.version_dir(design, option, version)).values())
 
 
 def size_of(path: Path) -> int:
@@ -114,7 +110,7 @@ def size_of(path: Path) -> int:
         return hit
     try:
         n = len(encode_webp(path))
-    except (OSError, ValueError) as exc:  # a broken image: Finish names it; the gate counts the raw file
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:  # a broken image: Finish names it; the gate counts the raw file
         log.warning("design docs: could not encode %s: %s", path, exc)
         n = st.st_size
     with _lock:

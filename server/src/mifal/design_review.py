@@ -476,7 +476,7 @@ class DesignReview:
         ]
         return ReviewState(
             review=ReviewInfo(**latest) if latest is not None else None, findings=findings,
-            gate=self._gate(record, design, option, cached_only=True), shots=self._shots_of(record, design, option, version),
+            gate=self._gate(record, design, option), shots=self._shots_of(record, design, option, version),
             auto=aur.read_settings(design).auto_review,
         )
 
@@ -488,9 +488,10 @@ class DesignReview:
         self.b._check_option(option)
         return self._gate(record, design, option)
 
-    def _docs_plan(self, record: RunRecord, design: Path, option: str, version: str, cached_only: bool) -> dd.DocsPlan | None:
-        """The docs PR's size as it would be written (WebP), cached per version (#1135). The encoding is slow: callers on
-        the event loop pass `cached_only` and get None on a miss (the Finish gate request, in a thread, fills the cache).
+    def _docs_plan(self, record: RunRecord, design: Path, option: str, version: str) -> dd.DocsPlan | None:
+        """The docs PR's size as it would be written (WebP), cached per version (#1135). The encoding is slow: the routes
+        run the gate in a thread, and a second call finds the cache. The size adds a fixed allowance for README, flows.json
+        and spec.json; `collect` makes the exact check.
         None too when the size cannot be worked out: `collect` stays the hard stop."""
         try:
             sources = dd.shot_sources(design, option, version)
@@ -507,8 +508,6 @@ class DesignReview:
                 hit = self._docs_cache.get(key)
             if hit is not None and hit[0] == fp:
                 return hit[1]
-            if cached_only:
-                return None
             plan = dd.docs_plan(sources, other, limit)
             with self._docs_lock:
                 self._docs_cache[key] = (fp, plan)
@@ -517,7 +516,7 @@ class DesignReview:
             log.warning("design gate: could not work out the docs size: %s", exc)
             return None
 
-    def _gate(self, record: RunRecord, design: Path, option: str, cached_only: bool = False) -> FinishGate:
+    def _gate(self, record: RunRecord, design: Path, option: str) -> FinishGate:
         """True when every screen is approved (or not needed), no approved change waits to be applied, no job or screenshots
         run, the open questions are answered and every approved shot is still on disk. A fresh review of the latest version
         is not required: the approvals and the screenshot diff cover later versions (#612). Findings nobody decided are
@@ -556,7 +555,7 @@ class DesignReview:
                 + ", ".join(_state_name(m.screen, m.state) for m in missing)
                 + ". Retake the screenshots, rebuild the links, or override each with a reason."
             )
-        plan = self._docs_plan(record, design, option, latest, cached_only)
+        plan = self._docs_plan(record, design, option, latest)
         docs_notice = ""
         if plan is not None and not plan.fits:
             blockers.append(

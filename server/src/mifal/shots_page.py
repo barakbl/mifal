@@ -46,12 +46,16 @@ class Row:
 
     @property
     def screen(self) -> str:
-        return _label(self.filename.removesuffix(".png").split("--", 1)[0])
+        return _label(_stem(self.filename).split("--", 1)[0])
 
     @property
     def state(self) -> str:
-        parts = self.filename.removesuffix(".png").split("--", 1)
+        parts = _stem(self.filename).split("--", 1)
         return _label(parts[1]) if len(parts) > 1 else ""
+
+
+def _stem(name: str) -> str:
+    return name.removesuffix(".png").removesuffix(".webp")
 
 
 def _label(slug: str) -> str:
@@ -65,13 +69,13 @@ def _check_ticket(n: int | str) -> str:
     return text
 
 
-def _pngs(folder: Path) -> dict[str, Path]:
-    """The plain PNG files of a folder with safe names; symlinks and anything else are left out."""
+def _pngs(folder: Path, suffixes: tuple[str, ...] = (".png",)) -> dict[str, Path]:
+    """The plain image files of a folder with safe names (PNG; a design's own shots may be WebP); symlinks and anything else are left out."""
     out: dict[str, Path] = {}
     if not folder.is_dir() or folder.is_symlink():
         return out
     for p in sorted(folder.iterdir()):
-        if p.is_symlink() or not p.is_file() or p.suffix != ".png" or not _NAME_RE.fullmatch(p.name):
+        if p.is_symlink() or not p.is_file() or p.suffix not in suffixes or not _NAME_RE.fullmatch(p.name):
             continue
         out[p.name] = p
     return out
@@ -87,8 +91,9 @@ def collect(folder: Path) -> list[Row]:
             m = _FOLDER_RE.fullmatch(sub.name)
             if not m or sub.is_symlink() or not sub.is_dir():
                 continue
-            for name, path in _pngs(sub).items():
-                key = (m.group(1), m.group(2), name)
+            for name, path in _pngs(sub, (".png",) if kind == "built" else (".png", ".webp")).items():
+                # built shots are PNG; a design's own shot of the same screen and state may be WebP (#1135): match by stem
+                key = (m.group(1), m.group(2), name if kind == "built" else _stem(name) + ".png")
                 built, design = keys.get(key, (None, None))
                 keys[key] = (path, design) if kind == "built" else (built, path)
     rows = [Row(v, t, n, b, d) for (v, t, n), (b, d) in keys.items() if b is not None]
@@ -203,7 +208,7 @@ def _page(n: str, title: str, issue_url: str | None, rows: list[Row], compare_ht
             f'<section class="row" data-viewport="{r.viewport}" data-theme="{r.theme}">'
             f'<h2>{html.escape(r.screen)} <span>{html.escape(r.state)} · {r.viewport} · {r.theme}</span></h2>'
             '<div class="pair">'
-            + _figure("Design", f"img/design/{key}" if r.design else None, f"Design: {alt}")
+            + _figure("Design", f"img/design/{r.viewport}-{r.theme}/{r.design.name}" if r.design else None, f"Design: {alt}")
             + _figure("Built", f"img/built/{key}", f"Built: {alt}")
             + "</div></section>")
     link = (f' · <a href="{html.escape(issue_url, quote=True)}" rel="noopener noreferrer">Open the issue</a>' if issue_url else "")
@@ -256,7 +261,7 @@ def build_package(project: Project, n: int | str, dest: Path) -> Path:
     for r in rows:
         for kind, p in (("built", r.built), ("design", r.design)):
             if p is not None:
-                target = dest / "img" / kind / f"{r.viewport}-{r.theme}" / r.filename
+                target = dest / "img" / kind / f"{r.viewport}-{r.theme}" / p.name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(p, target)
     (dest / "shots.css").write_text(CSS, encoding="utf-8")

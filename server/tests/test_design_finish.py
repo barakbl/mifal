@@ -465,6 +465,7 @@ def test_dark_screenshots_are_left_out_when_that_makes_it_fit(tmp_path, monkeypa
     async def main():
         h, studio, rv, fin, n = await ready(tmp_path)
         _fixed_size(monkeypatch)
+        monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)
         total = rv.finish_gate(n, "a").docs_bytes
         dd._sizes.clear()
         monkeypatch.setattr(df, "MAX_DOCS_BYTES", total - 1500)
@@ -485,6 +486,7 @@ def test_light_alone_over_the_limit_blocks_the_gate_and_collect(tmp_path, monkey
     async def main():
         h, studio, rv, fin, n = await ready(tmp_path)
         _fixed_size(monkeypatch)
+        monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)
         total = rv.finish_gate(n, "a").docs_bytes
         dd._sizes.clear()
         monkeypatch.setattr(df, "MAX_DOCS_BYTES", total - 7000)
@@ -492,6 +494,35 @@ def test_light_alone_over_the_limit_blocks_the_gate_and_collect(tmp_path, monkey
         assert not g.can_finish and any("split the design" in b.lower() for b in g.blockers)
         with pytest.raises(df.TooLarge, match="split the design"):
             fin.collect(fin._ctx(n, "a", None, gate=False))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_collect_stays_the_exact_stop_when_the_estimate_let_the_gate_pass(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        monkeypatch.setattr(dd, "encode_webp", lambda path: b"x" * (1 if "-dark" in str(path) else 1000))
+        monkeypatch.setattr(dd, "OTHER_ALLOWANCE", 0)  # the estimate leaves out README, index.json and the rest
+        total = rv.finish_gate(n, "a").docs_bytes
+        dd._sizes.clear()
+        monkeypatch.setattr(df, "MAX_DOCS_BYTES", total)
+        assert rv.finish_gate(n, "a").can_finish
+        with pytest.raises(df.TooLarge):  # the 409 `too_large` of the last click
+            fin.collect(fin._ctx(n, "a", None, gate=False))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_collect_encodes_each_screenshot_once(tmp_path, monkeypatch):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        real = dd.encode_webp
+        calls = []
+        monkeypatch.setattr(dd, "encode_webp", lambda path: calls.append(path) or real(path))
+        fin.collect(fin._ctx(n, "a", None, gate=False))
+        assert len(calls) == len(set(calls)) > 0
         await h.rt.stop()
 
     run(main())

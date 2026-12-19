@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from . import design_changes as dc
 from . import design_docs as dd
 from .design_brief import CARRY_HEADING, clip, parse_brief_markdown, section_items, unanswered
@@ -635,12 +637,12 @@ class DesignFinisher:
         shots: dict[str, Path] = {}
         if c.has_ui and c.version:
             vdir = self.b._version_dir(c.design, c.option, c.version)
-            files += [(f"demo/{rel}", p) for rel, p in dd._plain_files(vdir).items()]
+            files += [(f"demo/{rel}", p) for rel, p in dd.plain_files(vdir).items()]
             shots = dd.shot_sources(c.design, c.option, c.version)
             index = read_index(c.design, c.option, c.version)
             if index.get("status") != "ok":  # nothing known about the shots: the version's own index.json goes as it is
                 sdir = ds.shots_dir(c.design, c.option, c.version)
-                raw = None if sdir is None else dd._plain_files(sdir).get("index.json")
+                raw = None if sdir is None else dd.plain_files(sdir).get("index.json")
                 if raw is not None:
                     files.append(("screenshots/index.json", raw))
             if c.flows:
@@ -648,40 +650,46 @@ class DesignFinisher:
         if c.requirements:
             files.append((SPEC_JSON, dump_spec(c.requirements, c.req_owner)))
         c.dark_left_out = False
-        other = sum(len(s) if isinstance(s, bytes) else s.stat().st_size for _, s in files)
+        enc: dict[str, bytes] = {}  # each screenshot is encoded once, here
         if shots and encode:
-            plan = dd.docs_plan(shots, other + dd.OTHER_ALLOWANCE, limit)
-            if plan.dark_dropped:
-                if not plan.fits:
-                    raise TooLarge(
-                        f"the design files are {dd.mb(plan.light_total)} MB: over the {limit // (1024 * 1024)} MB limit "
-                        "even without the dark screenshots: split the design"
-                    )
-                c.dark_left_out, c.dark_mb = True, dd.mb(plan.total)
-        if shots:
-            kept = {k: p for k, p in shots.items() if not (c.dark_left_out and dd.is_dark(k))}
-            for key, path in sorted(kept.items()):
-                name = f"screenshots/{dd.webp_name(key)}"
-                if not encode:
-                    files.append((name, b""))
-                elif path.suffix.lower() in dd.IMAGE_SUFFIXES:
+            for key, path in shots.items():
+                if path.suffix.lower() in dd.IMAGE_SUFFIXES:
                     try:
-                        files.append((name, dd.encode_webp(path)))
-                    except (OSError, ValueError) as exc:
+                        enc[key] = dd.encode_webp(path)
+                    except (OSError, ValueError, Image.DecompressionBombError) as exc:
                         raise DesignError(f"could not convert the screenshot {key} to WebP: {exc}") from exc
+
+        def assemble(drop_dark: bool) -> tuple[list[tuple[str, Path | bytes]], int]:
+            c.dark_left_out = drop_dark
+            out = list(files)
+            for key, path in sorted(shots.items()):
+                if drop_dark and dd.is_dark(key):
+                    continue
+                if not encode:
+                    out.append((f"screenshots/{dd.webp_name(key)}", b""))
+                elif key in enc:
+                    out.append((f"screenshots/{dd.webp_name(key)}", enc[key]))
                 else:
-                    files.append((f"screenshots/{key}", path))
-            if read_index(c.design, c.option, c.version).get("status") == "ok":
+                    out.append((f"screenshots/{key}", path))
+            if shots and read_index(c.design, c.option, c.version).get("status") == "ok":
                 idx = {k: v for k, v in read_index(c.design, c.option, c.version).items() if k != "shots"}
-                listed = [
-                    s for s in c.docs_shots if not (c.dark_left_out and s.get("theme") == "dark")
-                ]
-                files.append(("screenshots/index.json", json.dumps({**idx, "status": "ok", "shots": listed}, indent=1).encode()))
-        files.insert(0, ("README.md", self._readme(c).encode()))
-        total = sum(len(s) if isinstance(s, bytes) else s.stat().st_size for _, s in files)
+                listed = [s for s in c.docs_shots if not (drop_dark and s.get("theme") == "dark")]
+                out.append(("screenshots/index.json", json.dumps({**idx, "status": "ok", "shots": listed}, indent=1).encode()))
+            out.insert(0, ("README.md", self._readme(c).encode()))
+            return out, sum(len(x) if isinstance(x, bytes) else x.stat().st_size for _, x in out)
+
+        out, total = assemble(False)
+        if encode and total > limit and any(dd.is_dark(k) for k in shots):
+            c.dark_mb = dd.mb(total)
+            out, total = assemble(True)
+            if total > limit:
+                raise TooLarge(
+                    f"the design files are {dd.mb(total)} MB: over the {limit // (1024 * 1024)} MB limit "
+                    "even without the dark screenshots: split the design"
+                )
         if encode and total > limit:
-            raise TooLarge(f"the design files are {total // (1024 * 1024)} MB: over the {limit // (1024 * 1024)} MB limit")
-        return files
+            raise TooLarge(f"the design files are {dd.mb(total)} MB: over the {limit // (1024 * 1024)} MB limit")
+        return out
 
     def _docs_blocking(self, c: _Ctx, files: list[tuple[str, Path | bytes]], base: str, branch: str) -> None:
         """Write the files into the run's worktree, commit and push (blocking: run it in a thread)."""
