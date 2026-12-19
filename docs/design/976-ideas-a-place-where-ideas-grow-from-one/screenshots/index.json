@@ -1,0 +1,2203 @@
+{
+ "status": "ok",
+ "error": "",
+ "made_at": "2026-12-19T19:35:48.527220+00:00",
+ "shots": [
+  {
+   "screen": "Quick capture",
+   "state": "page box",
+   "viewport": "360",
+   "theme": "light",
+   "file": "quick-capture--page-box.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "header quick add from another page",
+   "viewport": "360",
+   "theme": "light",
+   "file": "quick-capture--header-quick-add-from-another-page.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "saved with suggested tags",
+   "viewport": "360",
+   "theme": "light",
+   "file": "quick-capture--saved-with-suggested-tags.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "quick-capture--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "page box",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "quick-capture--page-box.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "header quick add from another page",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "quick-capture--header-quick-add-from-another-page.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "saved with suggested tags",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "quick-capture--saved-with-suggested-tags.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "quick-capture--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "page box",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "quick-capture--page-box.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "header quick add from another page",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "quick-capture--header-quick-add-from-another-page.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "saved with suggested tags",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "quick-capture--saved-with-suggested-tags.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "quick-capture--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "page box",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "quick-capture--page-box.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "header quick add from another page",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "quick-capture--header-quick-add-from-another-page.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "saved with suggested tags",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "quick-capture--saved-with-suggested-tags.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Quick capture",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "quick-capture--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "first version",
+   "viewport": "360",
+   "theme": "light",
+   "file": "the-brief--first-version.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "updated after a grill",
+   "viewport": "360",
+   "theme": "light",
+   "file": "the-brief--updated-after-a-grill.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "version history and compare",
+   "viewport": "360",
+   "theme": "light",
+   "file": "the-brief--version-history-and-compare.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "edited by you",
+   "viewport": "360",
+   "theme": "light",
+   "file": "the-brief--edited-by-you.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "first version",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "the-brief--first-version.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "updated after a grill",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "the-brief--updated-after-a-grill.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "version history and compare",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "the-brief--version-history-and-compare.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "edited by you",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "the-brief--edited-by-you.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "first version",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "the-brief--first-version.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "updated after a grill",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "the-brief--updated-after-a-grill.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "version history and compare",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "the-brief--version-history-and-compare.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "edited by you",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "the-brief--edited-by-you.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "first version",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "the-brief--first-version.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "updated after a grill",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "the-brief--updated-after-a-grill.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "version history and compare",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "the-brief--version-history-and-compare.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "The brief",
+   "state": "edited by you",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "the-brief--edited-by-you.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "picking depth (quick, normal, deep)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "grill-me--picking-depth.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "a question",
+   "viewport": "360",
+   "theme": "light",
+   "file": "grill-me--a-question.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "done, brief updated",
+   "viewport": "360",
+   "theme": "light",
+   "file": "grill-me--done-brief-updated.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "failed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "grill-me--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "picking depth (quick, normal, deep)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "grill-me--picking-depth.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "a question",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "grill-me--a-question.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "done, brief updated",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "grill-me--done-brief-updated.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "failed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "grill-me--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "picking depth (quick, normal, deep)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "grill-me--picking-depth.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "a question",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "grill-me--a-question.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "done, brief updated",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "grill-me--done-brief-updated.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "failed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "grill-me--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "picking depth (quick, normal, deep)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "grill-me--picking-depth.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "a question",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "grill-me--a-question.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "done, brief updated",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "grill-me--done-brief-updated.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Grill me",
+   "state": "failed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "grill-me--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "empty (first idea)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "a few ideas",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--a-few-ideas.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "200 ideas",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--200-ideas.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "filtered or grouped by maturity, status and tag",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--filtered-or-grouped-by-maturity-status-a.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "search results",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--search-results.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "no matches",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--no-matches.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "Ask answering",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--ask-answering.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "Ask with links",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--ask-with-links.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "light",
+   "file": "ideas-page--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "empty (first idea)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "a few ideas",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--a-few-ideas.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "200 ideas",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--200-ideas.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "filtered or grouped by maturity, status and tag",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--filtered-or-grouped-by-maturity-status-a.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "search results",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--search-results.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "no matches",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--no-matches.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "Ask answering",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--ask-answering.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "Ask with links",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--ask-with-links.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "ideas-page--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "empty (first idea)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "a few ideas",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--a-few-ideas.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "200 ideas",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--200-ideas.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "filtered or grouped by maturity, status and tag",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--filtered-or-grouped-by-maturity-status-a.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "search results",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--search-results.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "no matches",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--no-matches.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "Ask answering",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--ask-answering.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "Ask with links",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--ask-with-links.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "ideas-page--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "empty (first idea)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "a few ideas",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--a-few-ideas.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "200 ideas",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--200-ideas.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "filtered or grouped by maturity, status and tag",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--filtered-or-grouped-by-maturity-status-a.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "search results",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--search-results.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "no matches",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--no-matches.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "Ask answering",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--ask-answering.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "Ask with links",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--ask-with-links.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Ideas page",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "ideas-page--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Spark (one line)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--spark.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Shaping (notes, brief, files, sketch, links)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--shaping.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Ready suggested",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--ready-suggested.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "In work \u2192 #123",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--in-work-123.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "split into several tickets",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--split-into-several-tickets.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Closed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--closed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "deleted with undo",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--deleted-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "captured elsewhere (Telegram, a run, Claude or Surprise me) showing its source",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--captured-elsewhere-telegram-a-run-claude.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "light",
+   "file": "idea-detail--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Spark (one line)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--spark.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Shaping (notes, brief, files, sketch, links)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--shaping.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Ready suggested",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--ready-suggested.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "In work \u2192 #123",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--in-work-123.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "split into several tickets",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--split-into-several-tickets.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Closed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--closed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "deleted with undo",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--deleted-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "captured elsewhere (Telegram, a run, Claude or Surprise me) showing its source",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--captured-elsewhere-telegram-a-run-claude.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "idea-detail--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Spark (one line)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--spark.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Shaping (notes, brief, files, sketch, links)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--shaping.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Ready suggested",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--ready-suggested.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "In work \u2192 #123",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--in-work-123.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "split into several tickets",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--split-into-several-tickets.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Closed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--closed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "deleted with undo",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--deleted-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "captured elsewhere (Telegram, a run, Claude or Surprise me) showing its source",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--captured-elsewhere-telegram-a-run-claude.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "idea-detail--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Spark (one line)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--spark.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Shaping (notes, brief, files, sketch, links)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--shaping.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Ready suggested",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--ready-suggested.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "In work \u2192 #123",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--in-work-123.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "split into several tickets",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--split-into-several-tickets.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "Closed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--closed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "deleted with undo",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--deleted-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "captured elsewhere (Telegram, a run, Claude or Surprise me) showing its source",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--captured-elsewhere-telegram-a-run-claude.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Idea detail",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "idea-detail--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "the button, with an optional focus box (\"something for onboarding\") and the expected cost",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--the-button-with-an-optional-focus-box-so.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "thinking (proposing, then the critic)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--thinking.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "three cards: small, medium, bold",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--three-cards-small-medium-bold.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "a card's evidence opened (the notes, tickets, runs and files it rests on)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--a-card-s-evidence-opened.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea: the card kept as a Spark idea",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--idea-the-card-kept-as-a-spark-idea.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea + run: the idea saved, its ticket on the suggested board and the run started (In work \u2192 #123, running)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--idea-run-the-idea-saved-its-ticket-on-th.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea + run queued (the board is at its run limit)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--idea-run-queued.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Not this: the card saved as a Closed idea, with an optional reason",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--not-this-the-card-saved-as-a-closed-idea.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "3 more",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--3-more.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "nothing new to suggest",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--nothing-new-to-suggest.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "failed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "light",
+   "file": "surprise-me--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "the button, with an optional focus box (\"something for onboarding\") and the expected cost",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--the-button-with-an-optional-focus-box-so.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "thinking (proposing, then the critic)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--thinking.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "three cards: small, medium, bold",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--three-cards-small-medium-bold.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "a card's evidence opened (the notes, tickets, runs and files it rests on)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--a-card-s-evidence-opened.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea: the card kept as a Spark idea",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--idea-the-card-kept-as-a-spark-idea.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea + run: the idea saved, its ticket on the suggested board and the run started (In work \u2192 #123, running)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--idea-run-the-idea-saved-its-ticket-on-th.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea + run queued (the board is at its run limit)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--idea-run-queued.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Not this: the card saved as a Closed idea, with an optional reason",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--not-this-the-card-saved-as-a-closed-idea.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "3 more",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--3-more.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "nothing new to suggest",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--nothing-new-to-suggest.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "failed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "surprise-me--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "the button, with an optional focus box (\"something for onboarding\") and the expected cost",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--the-button-with-an-optional-focus-box-so.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "thinking (proposing, then the critic)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--thinking.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "three cards: small, medium, bold",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--three-cards-small-medium-bold.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "a card's evidence opened (the notes, tickets, runs and files it rests on)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--a-card-s-evidence-opened.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea: the card kept as a Spark idea",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--idea-the-card-kept-as-a-spark-idea.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea + run: the idea saved, its ticket on the suggested board and the run started (In work \u2192 #123, running)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--idea-run-the-idea-saved-its-ticket-on-th.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea + run queued (the board is at its run limit)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--idea-run-queued.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Not this: the card saved as a Closed idea, with an optional reason",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--not-this-the-card-saved-as-a-closed-idea.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "3 more",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--3-more.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "nothing new to suggest",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--nothing-new-to-suggest.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "failed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "surprise-me--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "the button, with an optional focus box (\"something for onboarding\") and the expected cost",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--the-button-with-an-optional-focus-box-so.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "thinking (proposing, then the critic)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--thinking.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "three cards: small, medium, bold",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--three-cards-small-medium-bold.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "a card's evidence opened (the notes, tickets, runs and files it rests on)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--a-card-s-evidence-opened.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea: the card kept as a Spark idea",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--idea-the-card-kept-as-a-spark-idea.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea + run: the idea saved, its ticket on the suggested board and the run started (In work \u2192 #123, running)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--idea-run-the-idea-saved-its-ticket-on-th.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Idea + run queued (the board is at its run limit)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--idea-run-queued.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "Not this: the card saved as a Closed idea, with an optional reason",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--not-this-the-card-saved-as-a-closed-idea.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "3 more",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--3-more.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "nothing new to suggest",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--nothing-new-to-suggest.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "failed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Surprise me",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "surprise-me--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "running",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "findings (overlap with ticket #\u2026 or idea \u2026)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review--findings.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "findings applied to the brief",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review--findings-applied-to-the-brief.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "failed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "review--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "running",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "findings (overlap with ticket #\u2026 or idea \u2026)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review--findings.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "findings applied to the brief",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review--findings-applied-to-the-brief.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "failed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "review--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "running",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "findings (overlap with ticket #\u2026 or idea \u2026)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review--findings.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "findings applied to the brief",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review--findings-applied-to-the-brief.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "failed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "review--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "running",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "findings (overlap with ticket #\u2026 or idea \u2026)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review--findings.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "findings applied to the brief",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review--findings-applied-to-the-brief.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Review",
+   "state": "failed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "review--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "empty with example prompts",
+   "viewport": "360",
+   "theme": "light",
+   "file": "chat--empty-with-example-prompts.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "answering",
+   "viewport": "360",
+   "theme": "light",
+   "file": "chat--answering.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "proposed brief edit to accept or reject",
+   "viewport": "360",
+   "theme": "light",
+   "file": "chat--proposed-brief-edit-to-accept-or-reject.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "failed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "chat--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "empty with example prompts",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "chat--empty-with-example-prompts.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "answering",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "chat--answering.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "proposed brief edit to accept or reject",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "chat--proposed-brief-edit-to-accept-or-reject.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "failed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "chat--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "empty with example prompts",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "chat--empty-with-example-prompts.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "answering",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "chat--answering.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "proposed brief edit to accept or reject",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "chat--proposed-brief-edit-to-accept-or-reject.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "failed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "chat--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "empty with example prompts",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "chat--empty-with-example-prompts.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "answering",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "chat--answering.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "proposed brief edit to accept or reject",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "chat--proposed-brief-edit-to-accept-or-reject.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Chat",
+   "state": "failed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "chat--failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "upload",
+   "viewport": "360",
+   "theme": "light",
+   "file": "files-and-sketch--upload.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "image preview",
+   "viewport": "360",
+   "theme": "light",
+   "file": "files-and-sketch--image-preview.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "whiteboard open",
+   "viewport": "360",
+   "theme": "light",
+   "file": "files-and-sketch--whiteboard-open.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "AI drawing on the whiteboard",
+   "viewport": "360",
+   "theme": "light",
+   "file": "files-and-sketch--ai-drawing-on-the-whiteboard.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "upload too large",
+   "viewport": "360",
+   "theme": "light",
+   "file": "files-and-sketch--upload-too-large.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "upload",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "files-and-sketch--upload.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "image preview",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "files-and-sketch--image-preview.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "whiteboard open",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "files-and-sketch--whiteboard-open.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "AI drawing on the whiteboard",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "files-and-sketch--ai-drawing-on-the-whiteboard.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "upload too large",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "files-and-sketch--upload-too-large.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "upload",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "files-and-sketch--upload.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "image preview",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "files-and-sketch--image-preview.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "whiteboard open",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "files-and-sketch--whiteboard-open.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "AI drawing on the whiteboard",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "files-and-sketch--ai-drawing-on-the-whiteboard.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "upload too large",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "files-and-sketch--upload-too-large.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "upload",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "files-and-sketch--upload.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "image preview",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "files-and-sketch--image-preview.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "whiteboard open",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "files-and-sketch--whiteboard-open.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "AI drawing on the whiteboard",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "files-and-sketch--ai-drawing-on-the-whiteboard.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Files and sketch",
+   "state": "upload too large",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "files-and-sketch--upload-too-large.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "issue preview",
+   "viewport": "360",
+   "theme": "light",
+   "file": "move-to-triage--issue-preview.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "open questions: Answer, Ask me when it runs, or Coder decides",
+   "viewport": "360",
+   "theme": "light",
+   "file": "move-to-triage--open-questions-answer-ask-me-when-it-run.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "one ticket",
+   "viewport": "360",
+   "theme": "light",
+   "file": "move-to-triage--one-ticket.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "several tickets",
+   "viewport": "360",
+   "theme": "light",
+   "file": "move-to-triage--several-tickets.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "created",
+   "viewport": "360",
+   "theme": "light",
+   "file": "move-to-triage--created.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "GitHub failed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "move-to-triage--github-failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "issue preview",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "move-to-triage--issue-preview.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "open questions: Answer, Ask me when it runs, or Coder decides",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "move-to-triage--open-questions-answer-ask-me-when-it-run.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "one ticket",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "move-to-triage--one-ticket.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "several tickets",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "move-to-triage--several-tickets.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "created",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "move-to-triage--created.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "GitHub failed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "move-to-triage--github-failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "issue preview",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "move-to-triage--issue-preview.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "open questions: Answer, Ask me when it runs, or Coder decides",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "move-to-triage--open-questions-answer-ask-me-when-it-run.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "one ticket",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "move-to-triage--one-ticket.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "several tickets",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "move-to-triage--several-tickets.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "created",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "move-to-triage--created.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "GitHub failed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "move-to-triage--github-failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "issue preview",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "move-to-triage--issue-preview.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "open questions: Answer, Ask me when it runs, or Coder decides",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "move-to-triage--open-questions-answer-ask-me-when-it-run.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "one ticket",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "move-to-triage--one-ticket.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "several tickets",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "move-to-triage--several-tickets.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "created",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "move-to-triage--created.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Move to Triage",
+   "state": "GitHub failed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "move-to-triage--github-failed.webp",
+   "reached": true,
+   "why": ""
+  }
+ ]
+}
