@@ -186,18 +186,37 @@ export function useAddPin(number: number, option: string, version: string) {
   })
 }
 
-/** "Ask the designer" on states no screenshot reached: one approved change per screen on the latest version, which the next Apply fixes. */
+/** "Ask the designer" on states no screenshot reached: one approved change per screen on the latest version, which the next Apply fixes.
+ * Approved screens are left out (Apply refuses a change on a frozen screen) and so is a change that is already on the list. */
 export function useAskDesignerFix(number: number, option: string, latest: string, onDone?: () => void) {
   const repo = useRepoId()
   const qc = useQueryClient()
+  const refresh = () => qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, latest) })
   return useMutation({
-    mutationFn: async (names: string[]) => { for (const req of unreachedChanges(names)) await api.addPin(repo, number, option, latest, req) },
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, latest) })
-      toast.success('Added to the next Apply', { description: 'Apply it from the Refine step: the designer can edit the files.' })
+    mutationFn: async (names: string[]) => {
+      const [screens, pins] = await Promise.all([api.getScreens(repo, number, option), api.listPins(repo, number, option, latest)])
+      const frozen = new Set((screens?.screens ?? []).filter((s) => s.status === 'approved').map((s) => s.screen))
+      const open = new Set((pins ?? []).filter((p) => p.status === 'approved' && !p.applied_in).map((p) => p.text))
+      const left = names.filter((n) => !frozen.has(n.split(' · ')[0]))
+      const reqs = (names.length > 0 && left.length === 0 ? [] : unreachedChanges(left)).filter((r) => !open.has(r.text))
+      let added = 0
+      try {
+        for (const req of reqs) { await api.addPin(repo, number, option, latest, req); added += 1 }
+      } catch (e) {
+        throw new Error(`${errText(e)}${added > 0 ? ` (${added} of ${reqs.length} changes were added; ask again for the rest)` : ''}`)
+      }
+      return added
+    },
+    onSuccess: (added) => {
+      void refresh()
+      if (added === 0) toast.info('Nothing new to add', { description: 'The changes for these states are already on the list, or their screens are approved.' })
+      else toast.success('Added to the next Apply', { description: 'Apply it from the Refine step: the designer can edit the files.' })
       onDone?.()
     },
-    onError: (e) => toast.error('Could not add the change', { description: errText(e) }),
+    onError: (e) => {
+      void refresh()
+      toast.error('Could not add the change', { description: errText(e) })
+    },
   })
 }
 

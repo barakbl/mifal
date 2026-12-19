@@ -14,11 +14,12 @@ vi.mock('@/lib/api/client', async (orig) => {
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), saveBrief: vi.fn(), approveBrief: vi.fn(), raiseDesignBudget: vi.fn(), closeReview: vi.fn(),
       getDesignOption: vi.fn(), buildDesignOption: vi.fn(), applyDesignChanges: vi.fn(), restoreDesignVersion: vi.fn(),
-      getDesignShots: vi.fn(), listPins: vi.fn(), addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), setShotOverride: vi.fn(), listRepos: vi.fn(),
+      getDesignShots: vi.fn(), listPins: vi.fn(), getScreens: vi.fn(), addPin: vi.fn(), patchPin: vi.fn(), getDesignChat: vi.fn(), sendDesignChat: vi.fn(), setShotOverride: vi.fn(), listRepos: vi.fn(),
       getOptionsPlan: vi.fn(), proposeDirections: vi.fn(), startOptions: vi.fn(), rebuildOptions: vi.fn(), pickOption: vi.fn(),
     },
   }
 })
+import { unreachedChanges } from './pins'
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toasts }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => <header /> }))
@@ -174,6 +175,7 @@ describe('a built demo', () => {
     m.getDesign.mockResolvedValue(studio(['v1']))
     m.getDesignOption.mockResolvedValue(option([version('v1', { unreached, shots_checked: true })]))
     m.addPin.mockResolvedValue({})
+    m.getScreens.mockResolvedValue({ screens: [], version: 'v1' })
     renderPage()
     await userEvent.click(await screen.findByTestId('unreached-ask'))
     await waitFor(() => expect(m.addPin).toHaveBeenCalledTimes(2)) // one approved change per screen, on the latest version
@@ -185,6 +187,29 @@ describe('a built demo', () => {
     expect(m.addPin.mock.calls[1][4]).toMatchObject({ screen: 'Detail', state: 'Empty' })
     expect(m.addPin.mock.calls[1][4].text).toContain('#screen=detail&state=empty')
     await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Added to the next Apply', expect.anything()))
+  })
+
+  it('leaves out an approved screen and a change that is already on the list', async () => {
+    m.getDesign.mockResolvedValue(studio(['v1']))
+    m.getDesignOption.mockResolvedValue(option([version('v1', { unreached, shots_checked: true })]))
+    m.getScreens.mockResolvedValue({ screens: [{ screen: 'Daily start (repo page)', status: 'approved', reason: '', version: 'v1', states: [], open_items: 0, review: 'clean', reviewed_in: 'v1' }], version: 'v1' })
+    m.listPins.mockResolvedValue([{ id: 'p1', selector: 'body', rx: 0.5, ry: 0.5, reason: '', created_at: '2026-12-01T10:00:00Z', source: 'you', status: 'approved', applied_in: null, text: unreachedChanges(['Detail · Empty'])[0].text }])
+    m.addPin.mockResolvedValue({})
+    renderPage()
+    await userEvent.click(await screen.findByTestId('unreached-ask'))
+    await waitFor(() => expect(toasts.info).toHaveBeenCalledWith('Nothing new to add', expect.anything()))
+    expect(m.addPin).not.toHaveBeenCalled()
+  })
+
+  it('reloads the changes and says how many were added when one fails', async () => {
+    m.getDesign.mockResolvedValue(studio(['v1']))
+    m.getDesignOption.mockResolvedValue(option([version('v1', { unreached, shots_checked: true })]))
+    m.getScreens.mockResolvedValue({ screens: [], version: 'v1' })
+    m.listPins.mockResolvedValue([])
+    m.addPin.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('job running'))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('unreached-ask'))
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('Could not add the change', { description: expect.stringContaining('1 of 2') }))
   })
 
   it('disables the ask with the reason while a job runs', async () => {

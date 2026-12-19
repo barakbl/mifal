@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
+      getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getScreens: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
       getDesignShots: vi.fn(), takeDesignShots: vi.fn(), getDesignReview: vi.fn(), startDesignReview: vi.fn(), decideFinding: vi.fn(), decideFindings: vi.fn(), sendDesignChat: vi.fn(), addPin: vi.fn(),
       getFinishGate: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(),
     },
@@ -71,6 +71,7 @@ beforeEach(() => {
   m.getDesignOption.mockResolvedValue(option())
   m.getBrief.mockResolvedValue(brief())
   m.listPins.mockResolvedValue([])
+  m.getScreens.mockResolvedValue({ screens: [], version: 'v1' })
   m.getDesignChat.mockResolvedValue({ messages: [], paused: false })
   m.getDesignShots.mockResolvedValue(shots({ status: 'none' }))
   m.getDesignReview.mockResolvedValue(review())

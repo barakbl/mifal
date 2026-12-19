@@ -224,7 +224,7 @@ export function unreachedChanges(names: string[]): AddPinRequest[] {
     const links = states.length > 0 ? states.map(link) : [link('')]
     return {
       selector: 'body', rx: 0.5, ry: 0.5, screen, ...(states.length === 1 ? { state: states[0] } : {}), viewport: 'desktop' as const,
-      text: `Make ${states.length > 0 ? `the state${states.length === 1 ? '' : 's'} ${states.join(', ')} of "${screen}"` : `the screen "${screen}"`} open from the URL hash: ${links.join(' , ')} `
+      text: `Make ${states.length > 0 ? `the state${states.length === 1 ? '' : 's'} ${states.join(', ')} of "${screen}"` : `the screen "${screen}"`} open from the URL hash: ${links.join(', ')} `
         + '(the slugs are the exact values of data-screen and data-state). Keep the state switcher marked data-mifal-scaffold. The screenshots could not reach it from its link.',
     }
   })
