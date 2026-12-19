@@ -17,6 +17,7 @@ import { useStepFile } from './hooks'
 import { settingText } from '@/features/modelpicker/lib'
 import { formatCoderTip, researchAgents } from './lib/model'
 import { TraceView } from './TraceView'
+import { settledLabel } from './lib/decisions'
 
 // ---------------------------------------------------------------- planner
 
@@ -81,6 +82,7 @@ export function DecisionsCard({ decisions, changes = [] }: { decisions: Decision
         {decisions.map((d) => {
           const expanded = open.has(d.id)
           const change = byId.get(d.id)
+          const settled = settledLabel(d)
           return (
             <li key={d.id} data-testid="decision" data-decision-id={d.id}>
               <button
@@ -92,6 +94,8 @@ export function DecisionsCard({ decisions, changes = [] }: { decisions: Decision
                   <span className="block font-medium break-words">{d.title}</span>
                   <span className="block text-xs break-words text-muted-foreground">{d.choice}</span>
                   <span className="flex flex-wrap items-center gap-1.5">
+                    {settled && <span data-testid="decision-settled" data-settled-by={d.settled_by} className="inline-flex min-h-[18px] max-w-full items-center rounded-full bg-primary/10 px-1.5 text-xs font-medium py-0.5 break-words text-foreground ring-1 ring-primary/25 ring-inset">{settled}</span>}
+                    {d.source === 'ticket' && <span data-testid="decision-ticket" className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border ring-inset">from the ticket</span>}
                     <span data-testid="decision-risk" data-risk={d.risk} className={cn('inline-flex h-[18px] items-center rounded-full px-1.5 text-xs font-medium capitalize ring-1 ring-inset', RISK_STYLE[d.risk].badge)}>{RISK_LABEL[d.risk]}</span>
                     <span className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border ring-inset">{d.reversible ? 'Reversible' : 'Irreversible'}</span>
                     {d.kind === 'product' && <span className="inline-flex h-[18px] items-center rounded-full bg-muted px-1.5 text-xs font-medium text-muted-foreground ring-1 ring-border ring-inset">Product</span>}

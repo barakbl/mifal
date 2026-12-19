@@ -6,12 +6,14 @@ import copy
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 from typing import Any
 
 import yaml
 from pydantic import BaseModel
 
 from .. import autonomy_plan as autonomy_mod
+from .. import ticket_questions
 from ..agents import AgentMeta
 from .web_access import WebAccess
 from ..schemas import (
@@ -417,9 +419,13 @@ def _questions_md(review: StepReview) -> str:
     return "\n".join(lines)
 
 
+def ticket_match(q: Any, t: Any) -> bool:
+    return ticket_questions.matches(q, t)
+
+
 def normalize_planner(
     out: Any, options: list[str], max_research: int, autonomy: int = 3, answered: frozenset[str] = frozenset(),
-    asked_before: bool = False,
+    asked_before: bool = False, ticket_open: Sequence[Any] = (),
 ) -> tuple[Any, str | None]:
     """(PlannerOutput fixed up, note): an unavailable `next` or an empty question list becomes `code`; lists are
     trimmed (research to `max_research`, questions to MAX_PLANNER_QUESTIONS). `note` explains a downgrade.
@@ -428,7 +434,12 @@ def normalize_planner(
     decisions; at 1 (every decision) and 2 (product, high risk or irreversible decisions) a plan with such decisions
     and no questions is turned into questions, except for the `answered` ones (ids or titles asked in an earlier round).
     Once the owner has answered a round in this run (`asked_before`) no further questions are made from the list: the
-    re-plan has their answers, and a Planner that renumbers its decisions cannot send the run round in circles."""
+    re-plan has their answers, and a Planner that renumbers its decisions cannot send the run round in circles.
+
+    `ticket_open` (issue #1128) are the ticket's own open questions nobody answered yet: they go to the owner at every
+    level, ahead of the Planner's own questions and never trimmed by the cap (a missing one is added with the ticket's
+    text and no options). Only when the Planner goes on to `code` or `ask` and the workflow can ask; after research the
+    next Plan asks them. At level 3 only the Planner's own questions become decisions."""
     research = [q.strip() for q in out.research_questions if q.strip()][: max(max_research, 0)]
     questions = _clean_questions(out.questions)
     decisions = normalize_decisions(out.decisions)
@@ -449,7 +460,10 @@ def normalize_planner(
     elif nxt == "ask" and autonomy == 3:
         nxt = "code"
         note = "Autonomy 3: the questions are recorded as decisions with the recommended choice; continuing to code"
-        decisions = normalize_decisions([*decisions, *(autonomy_mod.decision_for(q, i) for i, q in enumerate(questions, 1))])
+        decisions = normalize_decisions([
+            *decisions,
+            *(autonomy_mod.decision_for(q, i) for i, q in enumerate(questions, 1) if not any(ticket_match(q, t) for t in ticket_open)),
+        ])
         questions = []
     elif nxt == "code" and "ask" in options and autonomy in (1, 2) and not questions and not asked_before:
         pending = [
@@ -460,6 +474,12 @@ def normalize_planner(
             nxt = "ask"
             questions = [autonomy_mod.question_for(d) for d in pending][:MAX_PLANNER_QUESTIONS]
             note = f"Autonomy {autonomy}: {len(questions)} decision(s) go to the owner before the Coder starts"
+    if ticket_open and "ask" in options and nxt in ("code", "ask"):
+        own = [q for q in (questions if nxt == "ask" else []) if not any(ticket_match(q, t) for t in ticket_open)]
+        asked = ticket_questions.ask_items(list(ticket_open), _clean_questions(out.questions))
+        questions = [*asked, *own[: max(MAX_PLANNER_QUESTIONS - len(asked), 0)]]
+        nxt = "ask"
+        note = f"{len(asked)} open question(s) of the ticket go to the owner before the Coder starts"
     fixed = out.model_copy(update={
         "next": nxt,
         "research_questions": research if nxt == "research" else [],

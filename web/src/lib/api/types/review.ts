@@ -23,6 +23,15 @@ export interface Decision {
   risk: RiskLevel
   reversible: boolean
   kind: 'product' | 'technical'
+  /** #1128: how it was made; all optional, an old run file has none of them */
+  source?: 'ticket' | 'plan' | null
+  question?: string
+  settled_by?: 'owner' | 'coder_decides' | 'skipped' | 'planner' | null
+  settled_where?: 'ticket' | 'mifal' | 'github' | 'manager' | null
+  settled_by_login?: string | null
+  settled_at?: string | null
+  constraint?: string
+  note?: string
 }
 /** #622: one answer a question offers (2 to 4 per question; free text is always allowed too) */
 export interface QuestionOption { id: string; label: string; description: string }

@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import disk
+from .. import disk, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -2914,7 +2914,10 @@ class Runtime:
         record, step = self._waiting_run(number)
         answers = [a.strip() for a in req.answers]
         note = req.note.strip()
-        if not any(answers) and not note and step.review.kind not in ("environment", "web_access", "screenshots") and not req.web_choices:  # environment: empty = "Retry"
+        only_ticket = step.review.kind == "questions" and bool(step.review.question_items) and all(
+            ticket_questions.is_ticket_id(q.id) for q in step.review.question_items
+        )  # #1128: leaving a question of the ticket empty skips it
+        if not any(answers) and not note and step.review.kind not in ("environment", "web_access", "screenshots") and not req.web_choices and not only_ticket:  # environment: empty = "Retry"
             raise ValueError("Write an answer or a note")
         if (step.review.kind == "screenshots" and source != "github" and not note
                 and spec_shots.screenshots_choice(answers[0] if answers else "") == "accept"):

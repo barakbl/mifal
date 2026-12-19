@@ -20,6 +20,15 @@ class Decision(BaseModel):
     risk: RiskLevel = "low"  # high = migration, data loss, security, breaking a public API, large blast radius
     reversible: bool = True
     kind: Literal["product", "technical"] = "technical"  # product = a decision the ticket should have made
+    #: #1128: how it was made. All optional, so a run file written before still loads (and shows no label)
+    source: Literal["ticket", "plan"] | None = None  # ticket = an open question of the ticket; plan = the Planner found it
+    question: str = ""  # source ticket: the ticket's own text
+    settled_by: Literal["owner", "coder_decides", "skipped", "planner"] | None = None
+    settled_where: Literal["ticket", "mifal", "github", "manager"] | None = None  # only for `owner`
+    settled_by_login: str | None = None  # the GitHub login of a GitHub answer
+    settled_at: str | None = None
+    constraint: str = ""  # coder_decides: the owner's constraint
+    note: str = ""  # e.g. "this workflow cannot ask"
 
 
 class DecisionChange(BaseModel):
