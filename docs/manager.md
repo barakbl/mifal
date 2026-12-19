@@ -365,19 +365,18 @@ one `expect` (about 40 tokens) to an answer. A call is bounded by `MAX_TURNS` 12
 (`runtime/manager/agent.py`), and the day by `daily_cap_usd`. Typical answers carry far less than the worst case, a few
 hundred tokens; nothing was run against a real model for this estimate.
 
-What one decision costs, before and after (an estimate, not a measurement; put the measured figures in the PR from
-`MIFAL_EVAL_REAL=1 scripts/manager_evals.py`, which prints the cost of each fixture). Only output grows; the prompt grows
-by the two new seed sections (about 500 input tokens). With `P` the model's price per million output tokens:
+What one decision costs, before and after, is an estimate, not a measurement. Only output grows; the prompt grows by the
+two new seed sections (about 500 input tokens). With `P` the model's price per million output tokens:
 
 | | Output added | Extra cost per decision |
 |---|---|---|
-| Typical (2 to 3 options, 1 to 2 short lines each) | about 150 to 300 tokens | `P x 0.0002` to `P x 0.0003` |
+| Typical (2 to 3 options, 1 to 2 short lines each) | about 150 to 300 tokens | `P x 0.00015` to `P x 0.0003` |
 | Worst case (4 options x 6 lines of 120 characters, plus `expect`) | about 790 tokens | `P x 0.0008` |
 
-At `P` = $75 (the highest output price of the models the manager uses) the worst case adds under $0.06, against
-`CALL_BUDGET_USD` 1.0 per call, so a decision cannot reach the call budget through the lists alone. Against
-`daily_cap_usd` the effect is the same size per decision, so the number of decisions a day that fit under a cap falls by
-the ratio of the added cost to the cost of a decision today (a few percent for a typical answer).
+The lists alone reach `CALL_BUDGET_USD` 1.0 only at a price above about $1,250 per million output tokens. Against
+`daily_cap_usd` the effect is the same size per decision: the number of decisions a day that fit under a cap falls by the
+ratio of the added cost to the cost of a decision today. To measure it, `scripts/manager_evals.py` sends the fixtures to
+the real models and prints the cost of each (it costs money; never in CI).
 
 ## Scoring (#1032)
 
