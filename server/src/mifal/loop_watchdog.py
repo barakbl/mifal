@@ -2,7 +2,8 @@
 
 A heartbeat task on the loop records a beat every `beat_s`. A small thread (`mifal-loop-watchdog`) looks at the last
 beat: when none came for `stall_s` or more, the loop is blocked (sync work in an `async def` path), and the thread
-logs one WARNING with how long it has been blocked and the loop thread's stack. It logs again only after the loop has
+logs one WARNING with how long it has been blocked, the loop thread's stack and the stacks of the other threads running
+Python (a worker holding the GIL blocks the loop too; #1125). It logs again only after the loop has
 recovered. `max_lag_ms` is the worst lag of the last `window_s` seconds (`GET /api/health`, `loop_lag_max_ms`).
 """
 
@@ -16,6 +17,7 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Callable
+from types import FrameType
 
 log = logging.getLogger("mifal.loop_watchdog")
 
@@ -24,6 +26,20 @@ STALL_S = 1.0
 WINDOW_S = 300.0
 CHECK_S = 0.25
 THREAD_NAME = "mifal-loop-watchdog"
+MAX_THREADS = 20
+MAX_FRAMES = 15
+# (path suffix of the file, function) of an innermost frame that is a known wait
+WAIT_FRAMES = (
+    ("threading.py", "wait"),
+    ("queue.py", "get"),
+    ("selectors.py", "select"),
+    ("concurrent/futures/thread.py", "_worker"),
+)
+
+
+def _is_waiting(frame: FrameType) -> bool:
+    path = frame.f_code.co_filename.replace("\\", "/")
+    return any(path.endswith("/" + f) and frame.f_code.co_name == fn for f, fn in WAIT_FRAMES)
 
 
 class LoopWatchdog:
@@ -78,10 +94,43 @@ class LoopWatchdog:
         return True
 
     def _stack(self) -> str:
-        frame = sys._current_frames().get(self.loop_thread_id) if self.loop_thread_id is not None else None
+        frames = sys._current_frames()
+        frame = frames.get(self.loop_thread_id) if self.loop_thread_id is not None else None
         if frame is None:
-            return "(the loop thread's stack is not available)"
-        return "".join(traceback.format_stack(frame)).rstrip()
+            text = "(the loop thread's stack is not available)"
+        else:
+            text = "".join(traceback.format_stack(frame)).rstrip()
+        try:
+            others = self._other_threads(frames)
+        except Exception:
+            log.exception("the loop watchdog could not read the other threads")
+            return text
+        return f"{text}\n\n{others}" if others else text
+
+    def _other_threads(self, frames: dict[int, FrameType]) -> str:
+        """The stacks of the other threads running Python: they may hold the GIL the loop waits for."""
+        names = {t.ident: t.name for t in threading.enumerate()}
+        skip = {self.loop_thread_id, threading.get_ident()}
+        running: list[tuple[str, int, FrameType]] = []
+        waiting = 0
+        for ident, frame in frames.items():
+            if ident in skip:
+                continue
+            if _is_waiting(frame):
+                waiting += 1
+            else:
+                running.append((names.get(ident, "?"), ident, frame))
+        running.sort(key=lambda item: (item[0], item[1]))
+        parts = []
+        for name, ident, frame in running[:MAX_THREADS]:
+            stack = "".join(traceback.format_stack(frame, limit=MAX_FRAMES)).rstrip()
+            parts.append(f"Thread {name} (id {ident}):\n{stack}")
+        over = len(running) - MAX_THREADS
+        if over > 0:
+            parts.append(f"... and {over} more threads running Python not shown")
+        if waiting:
+            parts.append(f"{waiting} threads waiting (not running Python) left out")
+        return "\n\n".join(parts)
 
     def max_lag_ms(self) -> float:
         """The worst lag of the last `window_s` seconds, including a stall still going on."""
