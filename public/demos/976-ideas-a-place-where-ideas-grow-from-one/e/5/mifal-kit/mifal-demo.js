@@ -1,0 +1,1 @@
+window.mifalDemo = Object.freeze({"issue": 976, "option": "e", "published_at": "2026-12-19T19:26:12Z", "repo": "mifal", "slug": "976-ideas-a-place-where-ideas-grow-from-one", "ticket": 976, "title": "Ideas: a place where ideas grow from one line into ready-to-work briefs", "version": 5});
