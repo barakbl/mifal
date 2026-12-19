@@ -22,8 +22,12 @@ The server's lifespan runs a heartbeat task on the event loop (a beat every 0.5 
 thread. When no beat came for 1 second or more, the loop is blocked (sync work in an `async def` path, which stalls
 every request while `GET /api/health` may still answer from its thread). The thread then logs one `WARNING` to
 `server.log` (logger `mifal.loop_watchdog`): how long the loop has been blocked so far and the loop thread's stack
-(`sys._current_frames()`), which names the blocking function. It logs again only after the loop has recovered. The
-thread stops with the lifespan. `GET /api/health` has `loop_lag_max_ms`: the worst lag in the last 5 minutes.
+(`sys._current_frames()`), which names the blocking function. A worker thread that holds the GIL (for example pure-Python
+work in `asyncio.to_thread`) stalls the loop too, so the warning then lists the other threads that are running Python:
+each as `Thread <name> (id <id>)` with its last 15 frames, after the loop stack. Threads parked in a known wait (their
+innermost frame is `threading.py` `wait`, `queue.py` `get`, `selectors.py` `select`, or the thread pool's `_worker`
+waiting for work) are left out. At most 20 threads are shown, and a line gives how many were left out (waiting or over
+the cap). It logs again only after the loop has recovered. The thread stops with the lifespan. `GET /api/health` has `loop_lag_max_ms`: the worst lag in the last 5 minutes.
 
 ## Schema
 

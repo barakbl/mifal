@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from api_helpers import app_client
 from mifal.config import Project
-from mifal.loop_watchdog import THREAD_NAME, LoopWatchdog
+from mifal.loop_watchdog import MAX_FRAMES, MAX_THREADS, THREAD_NAME, LoopWatchdog
 
 
 class Clock:
@@ -55,6 +56,101 @@ def test_a_stall_logs_one_warning_with_the_blocking_frame(blocked_thread, caplog
     text = rec.getMessage()
     assert "1200 ms" in text
     assert "blocked_in_the_handler" in text
+
+
+def spin_in_a_named_function(started: threading.Event, stop: threading.Event) -> None:
+    started.set()
+    while not stop.is_set():
+        pass
+
+
+def held_in_a_named_function(started: threading.Event, gate: threading.Lock, depth: int = 0) -> None:
+    """Runs Python frames `depth` deep, then blocks on a lock (a C-level wait: the frame is not a known wait)."""
+    if depth:
+        held_in_a_named_function(started, gate, depth - 1)
+        return
+    started.set()
+    gate.acquire()
+    gate.release()
+
+
+def stall_warning(blocked_thread, caplog) -> str:
+    clock = Clock()
+    wd = LoopWatchdog(clock=clock, loop_thread_id=blocked_thread.ident)
+    wd.beat()
+    clock.now += 1.2
+    with caplog.at_level(logging.WARNING, logger="mifal.loop_watchdog"):
+        assert wd.check() is True
+    (rec,) = warnings(caplog)
+    return rec.getMessage()
+
+
+def start_held_threads(count: int, depth: int = 0):
+    gate = threading.Lock()
+    gate.acquire()
+    threads, events = [], []
+    for i in range(count):
+        started = threading.Event()
+        t = threading.Thread(target=held_in_a_named_function, args=(started, gate, depth), name=f"run-test-held-{i:02d}")
+        t.start()
+        threads.append(t)
+        events.append(started)
+    for e in events:
+        assert e.wait(10)
+    return gate, threads
+
+
+def test_the_warning_names_a_helper_thread_that_runs_python(blocked_thread, caplog):
+    started, stop = threading.Event(), threading.Event()
+    helper = threading.Thread(target=spin_in_a_named_function, args=(started, stop), name="run-test-spinner")
+    helper.start()
+    try:
+        assert started.wait(10)
+        text = stall_warning(blocked_thread, caplog)
+    finally:
+        stop.set()
+        helper.join()
+    assert "blocked_in_the_handler" in text
+    assert "spin_in_a_named_function" in text
+    assert "Thread run-test-spinner (id " in text
+    assert text.index("blocked_in_the_handler") < text.index("spin_in_a_named_function")
+
+
+def test_an_idle_pool_worker_is_left_out(blocked_thread, caplog):
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="run-test-pool")
+    try:
+        assert pool.submit(lambda: 1).result(timeout=10) == 1  # the worker exists and goes back to waiting
+        text = stall_warning(blocked_thread, caplog)
+    finally:
+        pool.shutdown(wait=True)
+    assert "run-test-pool" not in text
+    assert "_worker" not in text
+
+
+def test_the_warning_holds_at_most_twenty_threads_and_counts_the_rest(blocked_thread, caplog):
+    gate, threads = start_held_threads(MAX_THREADS + 5)
+    try:
+        text = stall_warning(blocked_thread, caplog)
+    finally:
+        gate.release()
+        for t in threads:
+            t.join()
+    assert text.count("\nThread ") + text.startswith("Thread ") <= MAX_THREADS
+    assert text.count("Thread run-test-held-") <= MAX_THREADS
+    assert "more threads running Python not shown" in text
+
+
+def test_a_thread_stack_is_trimmed_to_its_last_frames(blocked_thread, caplog):
+    gate, threads = start_held_threads(1, depth=30)
+    try:
+        text = stall_warning(blocked_thread, caplog)
+    finally:
+        gate.release()
+        for t in threads:
+            t.join()
+    section = text.split("Thread run-test-held-00 (id ", 1)[1].split("\n\n", 1)[0]
+    assert 0 < section.count("  File ") <= MAX_FRAMES
+    assert "held_in_a_named_function" in section
 
 
 def test_a_new_stall_after_recovery_logs_again(blocked_thread, caplog):
