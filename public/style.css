@@ -268,9 +268,8 @@ h2 { margin: 0.4rem 0 0; font-size: clamp(1.8rem, 4.4vw, 2.75rem); line-height: 
 .films .more > summary::-webkit-details-marker { display: none; }
 .films .more > summary::after { content: ""; width: 0.5rem; height: 0.5rem; border-inline-end: 2px solid currentColor; border-block-end: 2px solid currentColor; transform: translateY(-0.12rem) rotate(45deg); transition: transform 0.2s ease; }
 .films .more[open] > summary::after { transform: translateY(0.1rem) rotate(-135deg); }
-.films .more > summary:focus-visible { outline: 2px solid var(--ring, currentColor); outline-offset: 2px; }
+.films .more > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .films .more-text { margin-block-start: 0.25rem; font-size: 0.85rem; }
-.films .more-text p { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .films .more > summary::after { transition: none; } }
 
 /* the screenshots */
