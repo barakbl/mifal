@@ -31,6 +31,78 @@ _STOP = frozenset(
 )
 
 
+_MEANING_WORD = re.compile(r"[a-z0-9]{3,}")
+_MEANING_STOP = frozenset(
+    "the and for with that this from are was were has have had not but its their there then than into onto when "
+    "while which what also can cannot should must will would own all any each every one two per via use uses used "
+    "show shows".split()
+)
+#: a requirement is about the split itself (the build order, how Finish divides the design), not about the product
+_SPLIT_TEXT = re.compile(
+    r"\b(build tickets?|ticket order|build order|order of (the )?(build )?tickets|the split|split (the|this) design|at finish)\b", re.I,
+)
+#: a screen named this far into a text (characters) is mentioned in passing, not its subject
+SUBJECT_WITHIN = 40
+_BUILT_IN = re.compile(r"\(#(\d+)\)")
+BUILT_NOTE = "already built in #{n}: check it, do not build it again"
+#: an out-of-scope line is met by a requirement when this share of its words, and at least `OVERLAP_MIN`, are in both
+OVERLAP_SHARE = 0.6
+OVERLAP_MIN = 2
+
+
+def meaningful(text: str) -> set[str]:
+    """The lowercase words of `text` without stop words and a plural `s`."""
+    words = (w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in _MEANING_WORD.findall(text.lower()))
+    return {w for w in words if w not in _MEANING_STOP}
+
+
+def overlap(requirement: str, scope_line: str) -> bool:
+    """Does `requirement` fall inside `scope_line` (an Out of scope bullet)? Most of the line's words are in the text."""
+    a, b = meaningful(requirement), meaningful(scope_line)
+    shared = len(a & b)
+    return bool(b) and shared >= OVERLAP_MIN and shared / len(b) >= OVERLAP_SHARE
+
+
+def out_of_scope_lines(body: str) -> list[str]:
+    """The bullets of `## Out of scope` of a ticket body."""
+    m = re.search(r"^## Out of scope[ \t]*$", body, re.M)
+    if m is None:
+        return []
+    nxt = re.search(r"^## ", body[m.end():], re.M)
+    section = body[m.end(): m.end() + nxt.start() if nxt else len(body)]
+    return [ln[2:].strip() for ln in section.splitlines() if ln.startswith("- ") and ln[2:].strip()]
+
+
+def is_split_text(text: str) -> bool:
+    return bool(_SPLIT_TEXT.search(text))
+
+
+def screen_subject(text: str, names: list[str]) -> str | None:
+    """The screen `text` is about: the one screen it names, when the name opens the text. A text that names several
+    screens, or one far into the text, is not about a screen (the split agent decides)."""
+    low = text.lower()
+    found = [(low.find(n.lower()), n) for n in sorted(set(names), key=len, reverse=True) if n and n.lower() in low]
+    # a name inside a longer found name is the same mention
+    found = [(i, n) for i, n in found if not any(n != m and n.lower() in m.lower() for _, m in found)]
+    if len(found) != 1:
+        return None
+    i, n = found[0]
+    return n if i <= SUBJECT_WITHIN else None
+
+
+def split_order(tickets: list[Any]) -> list[str]:
+    """The keys of `tickets` in build order (a blocker first; the given order otherwise)."""
+    keys = [t.key for t in tickets]
+    blockers = {t.key: [k for k in t.blocked_by if k in keys] for t in tickets}
+    out: list[str] = []
+    while len(out) < len(keys):
+        ready = [k for k in keys if k not in out and all(b in out for b in blockers[k])]
+        if not ready:  # a cycle: check_split refuses it before; keep the rest as given
+            ready = [k for k in keys if k not in out]
+        out.append(ready[0])
+    return out
+
+
 def _verify_of(text: str) -> str:
     return "unit" if _BACKEND.search(text) else "e2e"
 
@@ -42,13 +114,13 @@ def build_requirements(brief: DesignBrief, flows: list[Flow], carry: list[str]) 
     names = [s.name for s in brief.screens]
 
     def screen_in(text: str) -> str | None:
-        low = text.lower()
-        return next((n for n in sorted(names, key=len, reverse=True) if n and n.lower() in low), None)
+        return screen_subject(text, names)
 
     def add(text: str, kind: str, source: str, verify: str, screen: str | None = None, state: str | None = None) -> None:
+        split = kind in ("data", "constraint", "carry") and is_split_text(text)
         out.append(Requirement(
-            id=f"R{len(out) + 1}", text=clip(text, 1000), kind=kind, screen=screen, state=state,  # type: ignore[arg-type]
-            source=source, verify=verify,  # type: ignore[arg-type]
+            id=f"R{len(out) + 1}", text=clip(text, 1000), kind=kind, screen=None if split else screen, state=state,  # type: ignore[arg-type]
+            source=source, verify="manual" if split else verify, split_check=split,  # type: ignore[arg-type]
         ))
 
     for s in brief.screens:
@@ -93,14 +165,20 @@ def shotless_message(missing: list[Requirement]) -> str:
     return ", ".join(names)
 
 
-def default_req_owners(drafts: list[SplitDraft], reqs: list[Requirement]) -> None:
+def default_req_owners(
+    drafts: list[SplitDraft], reqs: list[Requirement], agent: dict[str, str] | None = None,
+) -> list[str]:
     """Give each requirement to one ticket: a screen or state to the ticket that covers it, a flow to the ticket that
-    wires it, anything else to the ticket that owns the screen it names (the first ticket when none does).
-    Call after `default_owners` / `order_by_flows`."""
+    wires it, one whose subject is a screen to the ticket that owns the screen. A requirement about the split itself
+    (`split_check`) goes to no ticket. A requirement with no clear screen goes to the ticket the split agent chose
+    (`agent`: id → ticket key), else to the ticket whose words fit it best, never to one whose Out of scope excludes it.
+    Returns the ids that had no agent choice (the person at Finish should look). Call after `default_owners` /
+    `order_by_flows`."""
+    agent = agent or {}
     for d in drafts:
         d.requirements = []
     if not drafts:
-        return
+        return []
 
     def by_screen(screen: str | None, state: str | None = None) -> SplitDraft | None:
         if not screen:
@@ -108,14 +186,33 @@ def default_req_owners(drafts: list[SplitDraft], reqs: list[Requirement]) -> Non
         exact = next((d for d in drafts if any(s.screen == screen and s.state == (state or "") for s in d.screens)), None)
         return exact or next((d for d in drafts if any(s.screen == screen for s in d.screens)), None)
 
+    def fit(r: Requirement) -> SplitDraft:
+        chosen = next((d for d in drafts if d.key == agent.get(r.id)), None)
+        if chosen is not None:
+            return chosen
+        allowed = [d for d in drafts if not any(overlap(r.text, ln) for ln in out_of_scope_lines(d.body))] or drafts
+
+        def score(d: SplitDraft) -> int:
+            return len(meaningful(r.text) & meaningful(f"{d.title} {d.body.split('## ')[0]}"))
+
+        return max(allowed, key=lambda d: (score(d), -allowed.index(d)))
+
+    unclear: list[str] = []
     for r in reqs:
+        if r.split_check:
+            continue
         owner: SplitDraft | None = None
         if r.kind == "flow":
             fid = r.source.removeprefix("flow ").strip()
             owner = next((d for d in drafts if fid in d.flows), None)
         if owner is None:
             owner = by_screen(r.screen, r.state)
+        if owner is None and r.kind in ("data", "constraint", "carry"):
+            if r.id not in agent:
+                unclear.append(r.id)
+            owner = fit(r)
         (owner or drafts[0]).requirements.append(r.id)
+    return unclear
 
 
 def _words(text: str) -> set[str]:
@@ -150,6 +247,12 @@ def _add_acceptance(body: str, line: str) -> str:
     return head + "\n" + line + "\n" + ("\n" + tail if tail else "")
 
 
+def _with_built(text: str) -> str:
+    """`text` plus the note that an issue it names (`(#1128)`) already built it."""
+    m = _BUILT_IN.search(text)
+    return text if m is None else f"{text} — {BUILT_NOTE.format(n=m.group(1))}"
+
+
 def apply_requirements(body: str, owned: list[Requirement], decisions: list[tuple[str, str]] | None = None) -> str:
     """The body with `## Requirements` (one `- [R7] <text> (verify: screenshot)` line per owned requirement), one
     acceptance line that refers to the ids and, when there are answers, `## Decisions`. What an earlier call added is
@@ -163,7 +266,7 @@ def apply_requirements(body: str, owned: list[Requirement], decisions: list[tupl
         lines = [
             REQ_OPEN, REQ_HEADING, "",
             "Each requirement has an ID; the acceptance criteria refer to them. `verify` is the planned evidence.", "",
-            *[f"- [{r.id}] {' '.join(r.text.split())} (verify: {r.verify})" for r in owned], REQ_CLOSE,
+            *[f"- [{r.id}] {_with_built(' '.join(r.text.split()))} (verify: {r.verify})" for r in owned], REQ_CLOSE,
         ]
         body = body.rstrip() + "\n\n" + "\n".join(lines) + "\n"
     if decisions:
@@ -179,6 +282,6 @@ def dump_spec(reqs: list[Requirement], ticket_of: dict[str, str]) -> bytes:
     """`spec.json`: `{"requirements": [...]}` with each requirement's owning ticket key."""
     data: list[dict[str, Any]] = []
     for r in reqs:
-        item = r.model_copy(update={"ticket": ticket_of.get(r.id, r.ticket)}).model_dump()
+        item = r.model_copy(update={"ticket": "split" if r.split_check else ticket_of.get(r.id, r.ticket)}).model_dump()
         data.append(item)
     return (json.dumps({"requirements": data}, indent=2, ensure_ascii=False) + "\n").encode()

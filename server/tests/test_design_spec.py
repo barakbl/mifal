@@ -131,7 +131,7 @@ def test_spec_json_is_in_the_docs_pr_with_the_owner_and_the_ticket_lists_what_it
         spec = json.loads(_git_show(h, pr.head, f"docs/design/{n}-settings/spec.json"))["requirements"]
         assert [r["id"] for r in spec] == ids
         assert {r["ticket"] for r in spec[:2]} == {"t1"} and {r["ticket"] for r in spec[2:]} == {"t2"}
-        assert set(spec[0]) == {"id", "text", "kind", "screen", "state", "source", "ticket", "verify"}
+        assert set(spec[0]) == {"id", "text", "kind", "screen", "state", "source", "ticket", "verify", "split_check"}
         bodies = {t.key: t.body for t in calls.calls[0][0]}
         assert bodies["t1"].count(sp.REQ_OPEN) == 1
         assert f"- [{ids[0]}] " in bodies["t1"] and f"- [{ids[2]}] " not in bodies["t1"] and f"- [{ids[2]}] " in bodies["t2"]
@@ -331,3 +331,102 @@ def test_coder_decides_is_refused_for_the_surface_and_an_old_answer_blocks_the_g
         await h.rt.stop()
 
     run(main())
+
+
+# -- #1181: the owner is the subject, not a passing mention ----------------------------------------------------
+
+R85 = "The Idea + run button shows the board and its expected cost. An idea that should become a ticket without running goes through its own Move to Triage."
+R86 = "Move to Triage: the dialog asks for the board and the autonomy; the run side of it is built (#1128)."
+R90 = "Build ticket order at Finish: data model, API, CLI, page; Move to Triage; Surprise me."
+ONE = "Move to Triage: the dialog keeps the title the person typed."
+
+
+def _split_brief() -> DesignBrief:
+    return DesignBrief(
+        title="Ideas", has_ui=True,
+        screens=[BriefScreen(name="Move to Triage"), BriefScreen(name="Surprise me")],
+    )
+
+
+def _split_drafts() -> list[SplitDraft]:
+    return [
+        SplitDraft(
+            key="t1", title="Move to Triage", screens=[SplitScreen(screen="Move to Triage", state="")],
+            body="## Goal\n\nMove an idea to Triage.\n\n## Out of scope\n\n- Surprise me Idea + run\n",
+        ),
+        SplitDraft(
+            key="t2", title="Surprise me", screens=[SplitScreen(screen="Surprise me", state="")],
+            body="## Goal\n\nSurprise me picks an idea and runs it.\n\n## Out of scope\n\n- the board picker of the dialog\n",
+        ),
+    ]
+
+
+def _split_reqs() -> dict[str, str]:
+    reqs = sp.build_requirements(_split_brief(), [], [R85, R86, R90, ONE])
+    return {r.text: r.id for r in reqs}, reqs  # type: ignore[return-value]
+
+
+def test_a_passing_mention_does_not_pick_the_owner_and_the_split_requirement_goes_to_no_ticket():
+    ids, reqs = _split_reqs()
+    by = {r.id: r for r in reqs}
+    assert by[ids[R90]].split_check and not by[ids[R85]].split_check and by[ids[R90]].screen is None
+    assert by[ids[R85]].screen is None  # named late in the text: not its subject
+    assert by[ids[R86]].screen == "Move to Triage" and by[ids[ONE]].screen == "Move to Triage"
+    drafts = _split_drafts()
+    unclear = sp.default_req_owners(drafts, reqs, {ids[R85]: "t2"})
+    t1, t2 = drafts[0].requirements, drafts[1].requirements
+    assert ids[R85] in t2 and ids[R85] not in t1
+    assert ids[R90] not in t1 + t2
+    assert ids[ONE] in t1 and ids[R86] in t1  # one screen as the subject: the old rule
+    assert unclear == []
+    assert "already built in #1128" in sp.apply_requirements("## Goal\n\nx\n", [by[ids[R86]]])
+
+
+def test_a_requirement_with_no_agent_choice_avoids_the_ticket_that_excludes_it_and_is_reported():
+    ids, reqs = _split_reqs()
+    drafts = _split_drafts()
+    unclear = sp.default_req_owners(drafts, reqs)
+    assert ids[R85] in drafts[1].requirements and ids[R85] not in drafts[0].requirements
+    assert unclear == [ids[R85]]
+
+
+def test_dump_spec_marks_the_split_requirement_as_split():
+    ids, reqs = _split_reqs()
+    data = json.loads(sp.dump_spec(reqs, {ids[R85]: "t2"}))["requirements"]
+    assert {d["id"]: d["ticket"] for d in data}[ids[R90]] == "split"
+
+
+def _ft(key: str, body: str, reqs: list[str]) -> FinishTicket:
+    return FinishTicket(key=key, title=key, body=body, requirements=reqs)
+
+
+def test_finish_refuses_a_ticket_that_owns_what_its_own_out_of_scope_excludes():
+    ids, reqs = _split_reqs()
+    t1 = _ft("t1", _split_drafts()[0].body, [ids[R85]])
+    with pytest.raises(df.OutOfScopeOwned) as err:
+        df.check_scope(reqs, [t1])
+    msg = str(err.value)
+    assert err.value.status == 422 and f"[{ids[R85]}]" in msg and "Surprise me Idea + run" in msg and "error:" in msg and "next:" in msg
+    df.check_scope(reqs, [_ft("t2", _split_drafts()[1].body, [ids[R85]])])  # its scope does not exclude it
+
+
+def test_a_criterion_that_names_a_requirement_another_ticket_owns_is_flagged():
+    ids, reqs = _split_reqs()
+    a, b = ids[R85], ids[ONE]
+    body = "## Goal\n\nx\n\n## Acceptance criteria\n\n- The cost shows [%s]\n- Every requirement under Requirements is met: [%s] <!-- mifal:requirements-met -->\n"
+    t1 = _ft("t1", body % (b, b), [b])
+    t2 = _ft("t2", body % (b, a), [a])
+    with pytest.raises(df.OutOfScopeOwned) as err:
+        df.check_criteria_refs(reqs, [t1, t2])
+    assert f"[{b}]" in str(err.value) and "'t1'" in str(err.value) and "next:" in str(err.value)
+    df.check_criteria_refs(reqs, [t1, _ft("t2", body % (a, a), [a])])
+
+
+def test_a_split_requirement_is_recorded_as_checked_and_owned_by_no_ticket():
+    ids, reqs = _split_reqs()
+    t1 = _ft("t1", "x", [ids[ONE]])
+    t2 = FinishTicket(key="t2", title="t2", body="x", blocked_by=["t1"])
+    lines = df.split_checked_lines(reqs, [t2, t1])
+    assert len(lines) == 1 and lines[0].startswith(f"- [{ids[R90]}]") and "holds" in lines[0] and "t1, t2" in lines[0]
+    with pytest.raises(df.BadRequirements):
+        df.check_requirements(reqs, [_ft("t1", "x", [ids[R90]])])

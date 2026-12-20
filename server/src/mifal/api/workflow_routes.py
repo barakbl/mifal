@@ -906,9 +906,10 @@ def _check_batch(tasks: list[NewTask]) -> None:
         raise HTTPException(422, "the blocked-by links form a cycle")
 
 
-def _umbrella_body(created: list[tuple[int, str]], link_issues: list[int] | None = None) -> str:
+def _umbrella_body(created: list[tuple[int, str]], link_issues: list[int] | None = None, note: str = "") -> str:
     links = "".join(f"Design: #{n}\n\n" for n in link_issues or [])
-    return f"{UMBRELLA_MARKER}\n{links}## Tasks\n\n" + "\n".join(f"- [ ] #{n} {t}" for n, t in created)
+    tasks = f"{UMBRELLA_MARKER}\n{links}## Tasks\n\n" + "\n".join(f"- [ ] #{n} {t}" for n, t in created)
+    return tasks + (f"\n\n{note.strip()}" if note.strip() else "")
 
 
 @router.post("/issues/batch")
@@ -1006,7 +1007,7 @@ async def create_batch(
         labels = list(ctx.workflows.meta(umb_board).filter_labels) if umb_board and ctx.workflows.exists(umb_board) else []
         try:
             u = await asyncio.to_thread(
-                remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(everything, body.link_issues), labels,
+                remote.create_issue, title[:MAX_NEW_ISSUE_TITLE], _umbrella_body(everything, body.link_issues, body.note), labels,
             )
             triage_mod.mark_mifal_created(ctx.engine, u.number)  # `_place` makes it untriaged itself
             seed_issue(runtime.engine, u)  # in the cache now, as the tasks are: the board suggestion needs the row

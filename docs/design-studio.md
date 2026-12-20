@@ -687,6 +687,15 @@ span screens with no owner, findings cut mid-word). Code: `design_spec.py`, `sch
   requirement), every Data shown and Constraints bullet, every flow (`source: "flow f3"`) and every carry item.
   `kind` is `screen|state|constraint|data|flow|carry`; `source` says where it came from (`brief: Constraints #4`);
   `screen` is set when the text names a screen of the brief; `ticket` is the key of the owning ticket.
+- **Who owns a requirement (#1181)**: the subject decides, not a passing mention. `screen` is set only when the text
+  names exactly one screen and the name opens it (within 40 characters). A requirement that names several screens, or
+  one late in its text, is placed by the split agent (it lists the ids it owns in `requirements`, and checks them
+  against its `out_of_scope`); mifal only checks the choice, and warns when it had to place one itself. A requirement
+  about the split itself (the build order, "at Finish"; `split_check: true`, `ticket: "split"`) is owned by no build
+  ticket: Finish records that it holds under `## Checked at Finish (no build ticket)` in the umbrella. Finish refuses
+  (`error: ... next: ...`) a ticket that owns a requirement its own `## Out of scope` excludes (word overlap), and a
+  criterion that names a requirement another ticket owns. A requirement text that names an issue (`(#1128)`) gets
+  "already built in #1128: check it, do not build it again" in the ticket.
 - **`verify`** is the planned evidence: `screenshot` for screens, states, data and carry items; `e2e` for flows and
   behaviour; `unit` for backend rules (constraints that mention permissions, limits, storage, validation…); `manual` only
   when nothing else can work (mifal never picks it; the reviewer then says "can't verify").

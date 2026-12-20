@@ -38,7 +38,7 @@ def own_requirements(monkeypatch):
         if not any(t.requirements for t in req.tickets):
             c = self._ctx(number, req.option, req.version, gate=False)
             await self._load_flows(c)
-            req.tickets[0].requirements = [r.id for r in c.requirements]
+            req.tickets[0].requirements = [r.id for r in c.requirements if not r.split_check]
         return await real(self, number, req, **kw)
 
     monkeypatch.setattr(df.DesignFinisher, "finish", finish)

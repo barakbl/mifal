@@ -23,6 +23,8 @@ class Requirement(BaseModel):
     ticket: str | None = None
     #: the planned evidence
     verify: Verify = "screenshot"
+    #: about the build order or the split itself: no build ticket owns it, Finish checks it against the split it made
+    split_check: bool = False
 
 
 class AnswerItem(BaseModel):
