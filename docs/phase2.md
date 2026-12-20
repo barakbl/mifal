@@ -85,6 +85,23 @@ active factory, runtime settings page + health check ("doctor"), PR-review feedb
 All JSON is written with `util.atomic_write`. `run.json` embeds the full `StepRecord` list so the board and the
 run view need one read. `paths.py` is the only place these paths are built.
 
+**How a run came to be (#1206).** Four optional fields say it without guessing from prompt text; a `run.json` written
+before them still loads (every field is `None`/absent):
+
+- `started_by` and `cancelled_by` on the run: `{kind, actor, action}`. `kind` is `owner`, `manager`, `inspector`,
+  `sync`, `stack` or `schedule`; `actor` is a GitHub login (the Tailscale login of a web click, else `owner`) or the
+  agent's name; `action` is `ready`, `retry`, `resume`, `send_back`, `cancel` or `replan`. The entry point says who is
+  acting (`runtime/origin.py`: the web routes, a control request, the manager, the umbrella inspector, the sync pass, the
+  stacker); the engine stamps the record. Nothing set means the field stays empty. A run ended by the inspector's
+  re-plan, or cancelled by a person, carries `cancelled_by`.
+- `replan_of` on the run the umbrella inspector starts after a re-plan: `{ticket, seq, umbrella}`, the run it cancelled
+  and the umbrella. The cancelled run ends `cancelled` with error reason `replan`.
+- `max_turns` on an agent step: the turn limit it really got, after the agent file's frontmatter override and any cap
+  (the run-level `limits` only holds the default).
+- `rerun` on a Planner step that ran again inside the run: `{reason, via_edge, note}`. `reason` is `ticket_changed`,
+  `overlap_drop`, `sent_back`, `inspector`, `review_findings` or `other`; `via_edge` the edge it came by (empty when a
+  person's answer started it); `note` the first 300 characters of the text it carried to the Planner.
+
 **Redaction** (applied to everything written under `runtime/`: prompts, traces, outputs, logs, and also `run.json`,
 `step.json`, `events.jsonl` and the `issue.json` snapshot, because summaries and error messages come from agents,
 checks and GitHub): regexes for GitHub tokens (`gh[pousr]_…`, `github_pat_…`), Anthropic keys (`sk-ant-…`), generic

@@ -150,10 +150,14 @@ from .status_comment import StatusComment
 from . import integration, leftovers, spec_shots, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
 from . import inspector as inspector_mod
+from . import origin
+from ..schemas.run_origin import ActorAction, ReplanOf
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
+
+INSPECTOR_ACTOR = "inspector"  # `started_by.actor` of the run an umbrella inspector re-plan starts
 
 #: how long syncing pauses after a rate limit with no known reset time (GitHub's secondary limits clear within a minute)
 RATE_LIMIT_BACKOFF = timedelta(seconds=60)
@@ -301,7 +305,7 @@ class Runtime:
         self._started = False
         self._loops: list[asyncio.Task[None]] = []
         self._run_tasks: dict[tuple[str, int], asyncio.Task[None]] = {}
-        self._replans: set[tuple[str, int]] = set()  # runs the umbrella inspector sends back to the Planner
+        self._replans: dict[tuple[str, int], int | None] = {}  # runs the umbrella inspector sends back to the Planner -> its umbrella
         #: control requests taken from disk (their files are gone) but not handled yet
         self._requests_in_flight = 0
         self._executors: dict[tuple[str, int], RunExecutor] = {}
@@ -858,6 +862,7 @@ class Runtime:
         resume: RunRecord | None = None,
         explore_mode: Literal["full", "verify"] | None = None, verify: VerifyInfo | None = None,
         issue_ref: IssueRef | None = None, pr: PrRef | None = None,
+        started_action: ActorAction = "ready", replan_of: ReplanOf | None = None,
     ) -> RunRecord:
         """Write a queued run (files + index) on the workflow's CURRENT active version, snapshotted into the run
         folder. A resume reuses the old run's snapshot and workflow. Raises `WorkflowNotFound`, `WorkflowInactive` or
@@ -894,6 +899,7 @@ class Runtime:
             limits=settings.limits, feedback=feedback, explore_mode=(explore_mode or "full") if kind == "explore" else None,
             issue=IssueRef(number=issue.number, title=issue.title, url=issue.url) if issue else issue_ref,
             frontier=initial_frontier(graph, kind, self.project), verify=verify, pr=pr,
+            started_by=origin.actor_for(started_action), replan_of=replan_of,
         )
         if verify is not None and verify.awaiting_approval:  # Ask mode: parked until a person approves the deploy
             record.status, record.started_at, record.waiting_since = "waiting", now_iso(), now_iso()
@@ -2000,11 +2006,11 @@ class Runtime:
             self.slots.release(self.repo_key)
         executor = self._executors.pop(key, None)
         pending_replan = key in self._replans
-        self._replans.discard(key)
+        umbrella = self._replans.pop(key, None)
         # the umbrella inspector's re-plan (docs/manager.md): a new run at the Planner, only when the run stopped at
         # the replan boundary (an owner cancel or a run that ended on its own drops the request)
         if pending_replan and getattr(executor, "replanned", False):
-            self._spawn_side_job(self._start_replan(int(key[0])))
+            self._spawn_side_job(self._start_replan(int(key[0]), key, umbrella))
         umbrella_mod.inspector.watch(self)  # a sub-ticket's run ended or moved on: the inspector may have news
         if integration.integrated_umbrellas(self.engine):  # run as one: the next phase may be due
             self._spawn_side_job(integration.advance_all(self))
@@ -2040,6 +2046,8 @@ class Runtime:
     def _end_unstarted(self, record: RunRecord, reason: str, message: str, status: str = "failed") -> None:
         """End a run that has no executor (still queued, or recovered but never launched); files and index only."""
         record.status = status  # type: ignore[assignment]
+        if reason in ("cancelled", "replan"):  # the person or agent who stopped it, when an entry point said who
+            record.cancelled_by = origin.actor_for("cancel")
         record.error = RunError(reason=reason, message=message)
         record.wait_reason, record.wait_until = None, None
         if reason not in ("stack_paused", "run_held"):
@@ -2128,6 +2136,10 @@ class Runtime:
             self._requests_in_flight -= 1
 
     async def _handle_request(self, req: ControlRequest) -> None:
+        with origin.acting_from_payload(req.payload):
+            await self._handle_request_as(req)
+
+    async def _handle_request_as(self, req: ControlRequest) -> None:
         if req.action == "cancel" and req.number is not None:
             await self.cancel_issue(req.number)
         elif req.action == "cancel":
@@ -2228,13 +2240,14 @@ class Runtime:
         return await self._cancel_record(record, None)
 
     async def _cancel_record(
-        self, record: RunRecord, number: int | None, *, relabel: bool = True, reason: str = "Cancelled"
+        self, record: RunRecord, number: int | None, *, relabel: bool = True, reason: str = "Cancelled",
+        error_reason: str = "cancelled",
     ) -> RunSummary:
         key = (record.ticket, record.seq)
         if self._external is not None:
             self.paths.cancel_flag(record.ticket, record.seq).parent.mkdir(parents=True, exist_ok=True)
             atomic_write(self.paths.cancel_flag(record.ticket, record.seq), now_iso())
-            write_request(self.paths, "cancel", number=number)  # number None = the explore run
+            write_request(self.paths, "cancel", number=number, payload=origin.with_origin(None))  # number None = the explore run
             return summarize(record)
         task, executor = self._run_tasks.get(key), self._executors.get(key)
         if task is not None and executor is not None:
@@ -2250,7 +2263,7 @@ class Runtime:
                 record.labels = parked.labels
         else:
             never_started = not record.started_at
-            self._end_unstarted(record, "cancelled", reason, status="cancelled")
+            self._end_unstarted(record, error_reason, reason, status="cancelled")
             # a run that never started leaves a closed ticket, and a queued feedback run's ticket, as they were
             leave = never_started and (record.kind == "feedback" or self._issue_closed(number))
             if relabel and not leave:
@@ -2267,7 +2280,7 @@ class Runtime:
 
     async def retry_issue(
         self, number: int, mode: Literal["scratch", "resume"], from_seq: int | None = None,
-        confirm_replace: bool = False, ask_replace: bool = True,
+        confirm_replace: bool = False, ask_replace: bool = True, replan_of: ReplanOf | None = None,
     ) -> RunSummary:
         """`from_seq` (resume only) resumes an earlier run instead of the latest, e.g. when the latest one is a mess
         a clean earlier one would not reproduce. The latest run must still be failed or cancelled."""
@@ -2304,18 +2317,19 @@ class Runtime:
             payload: dict[str, Any] = {"from_seq": source.seq} if source is not latest else {}
             if confirm_replace:
                 payload["confirm_replace"] = True
-            write_request(self.paths, "retry", number=number, mode=mode, payload=payload or None)
+            write_request(self.paths, "retry", number=number, mode=mode, payload=origin.with_origin(payload) or None)
             queued = latest.model_copy(update={"seq": latest.seq + 1, "status": "queued", "error": None, "steps": []})
             return summarize(queued)
         issue = await self._fresh_issue(number)
         if mode == "resume":
-            record = self.create_run("issue", str(number), issue, resume=source)
+            record = self.create_run("issue", str(number), issue, resume=source, started_action="resume", replan_of=replan_of)
         else:
             workflow_id = self._owner_of(number) or latest.workflow_id or self.default_workflow()
             if workflow_id is None:
                 raise WorkflowInactive("", "No active workflow can take this issue")
             record = self.create_run(
                 "issue", str(number), issue, workflow_id=workflow_id, reset=True, replace_ok=confirm_replace,
+                started_action="retry", replan_of=replan_of,
             )
             self._set_claim(number, workflow_id, add=[claim_label(workflow_id)])
         return summarize(record)
@@ -2324,7 +2338,7 @@ class Runtime:
         """Clear the umbrella inspector's hold on the run of `number` (Resume / Undo); a stack hold is refused."""
         return summarize(await self.stack.release_hold(number))
 
-    async def replan_run(self, number: int) -> str:
+    async def replan_run(self, number: int, umbrella: int | None = None) -> str:
         """The umbrella inspector's re-plan of a sibling that is mid-run: stop at the next step boundary and start a
         new run at the Planner (the inspector's note is already delivered). Returns how it went: `stopping` (a live run
         stops at the boundary), `restarted` (a parked run was ended and restarted), or `noted` (not started yet: its
@@ -2334,19 +2348,28 @@ class Runtime:
             raise LookupError(f"Issue #{number} has no runs")
         key = (latest.ticket, latest.seq)
         executor = self._executors.get(key)
-        if executor is not None and key in self._run_tasks:
-            self._replans.add(key)
-            executor.request_replan()
-            return "stopping"
-        if latest.status == "queued" and not latest.started_at:
-            return "noted"
-        await self._cancel_record(latest, number, relabel=False, reason="Sent back to the Planner by the umbrella inspector")
-        await self._start_replan(number)
+        with origin.acting("inspector", INSPECTOR_ACTOR, "replan"):
+            if executor is not None and key in self._run_tasks:
+                self._replans[key] = umbrella
+                executor.request_replan()
+                return "stopping"
+            if latest.status == "queued" and not latest.started_at:
+                return "noted"
+            await self._cancel_record(
+                latest, number, relabel=False, reason="Sent back to the Planner by the umbrella inspector",
+                error_reason="replan",
+            )
+            await self._start_replan(number, key, umbrella)
         return "restarted"
 
-    async def _start_replan(self, number: int) -> None:
+    async def _start_replan(self, number: int, cancelled: tuple[str, int], umbrella: int | None) -> None:
+        """The new run at the Planner after an inspector re-plan; it records the run it replaces and the umbrella."""
         try:
-            await self.retry_issue(number, "scratch", ask_replace=False)
+            with origin.acting("inspector", INSPECTOR_ACTOR, "replan"):
+                await self.retry_issue(
+                    number, "scratch", ask_replace=False,
+                    replan_of=ReplanOf(ticket=cancelled[0], seq=cancelled[1], umbrella=umbrella),
+                )
         except Exception as exc:  # noqa: BLE001 - the run stays cancelled; the owner can retry it by hand
             log.warning("re-plan of #%s: could not start the new run: %s", number, exc)
 
@@ -2546,7 +2569,8 @@ class Runtime:
         self.load_active(workflow_id)  # WorkflowNotFound / WorkflowInactive
         if self._external is not None:
             write_request(
-                self.paths, "send_back", number=number, payload={"note": note, "model": model, "effort": effort},
+                self.paths, "send_back", number=number,
+                payload=origin.with_origin({"note": note, "model": model, "effort": effort}),
             )
             queued = latest.model_copy(update={
                 "seq": self.paths.next_seq(str(number)), "kind": "feedback", "status": "queued", "error": None, "steps": [],
@@ -2570,7 +2594,9 @@ class Runtime:
             if self.merge_stage_active(number):
                 raise MoveRefused("merge_running", f"The merge stage of #{number} is running; wait for it to finish")
             self._apply_owner_model(number, model, effort)  # after the refusals: a refused send-back leaves no override
-            record = self.create_run("feedback", str(number), issue, workflow_id=workflow_id, feedback=feedback)
+            record = self.create_run(
+                "feedback", str(number), issue, workflow_id=workflow_id, feedback=feedback, started_action="send_back",
+            )
             with Session(self.engine) as s:
                 row = s.get(IssueRow, number)
                 claimed = row is None or row.workflow_id == workflow_id

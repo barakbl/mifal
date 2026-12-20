@@ -132,7 +132,8 @@ from .baseline import BASELINE_TICKET
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
-from . import layout_spec, spec_review, spec_shots
+from . import layout_spec, origin, spec_review, spec_shots
+from ..schemas.run_origin import RerunReason, RunActor, StepRerun
 from . import web_access as web_access_mod
 from . import web_requests as web_req
 from . import stubs as stubs_mod
@@ -294,6 +295,7 @@ REPAIR_NOTE = (
 # --------------------------------------------------------------------------------------------
 
 
+RERUN_NOTE_CHARS = 300  # #1206: how much of the carried text `StepRecord.rerun.note` keeps
 RERUN_SUFFIX = " (rerun after flake)"  # the name suffix of the one automatic rerun of a check
 
 
@@ -594,6 +596,8 @@ class RunExecutor:
         self._coder_criteria: str | None = None
         #: node id -> the "issue changed" markdown for the next step of that node (after a continue or a re-plan)
         self._node_change: dict[str, str] = {}
+        self._node_why: dict[str, RerunReason] = {}  # #1206: why a node's carried text is there (a Planner re-run)
+        self._cancelled_by: RunActor | None = None  # #1206: who asked for the stop, when an entry point said
         #: #828: notes of the umbrella inspector the next step has not read (under `INSPECTOR_ANY`; they are also on disk)
         self._inspector_notes: dict[str, str] = dict(inspector.pending_notes(env.paths, record))
         self._sync_inspector_notes()
@@ -682,6 +686,7 @@ class RunExecutor:
 
     def cancel(self) -> None:
         """Stop the run: cancel running steps, finish as `cancelled`."""
+        self._cancelled_by = self._cancelled_by or origin.actor_for("cancel")
         self._abort_run(RunFailure("cancelled", "Cancelled"))
 
     def pause_with_hold(self, hold: StackHold) -> None:
@@ -696,6 +701,7 @@ class RunExecutor:
         """The umbrella inspector's re-plan: stop at the next step boundary (never in the middle of a step) and end
         the run `cancelled` with reason `replan`; the runtime then starts a new run at the Planner."""
         self._replan = True
+        self._cancelled_by = self._cancelled_by or origin.actor_for("replan")
 
     def _abort_run(self, failure: RunFailure) -> None:
         if self._abort is None:
@@ -728,7 +734,7 @@ class RunExecutor:
                 await self._post_rerun_comment()
             await self._finish("succeeded")
         except RunFailure as f:
-            await self._finish("cancelled" if f.reason == "cancelled" else "failed", f)
+            await self._finish("cancelled" if f.reason in ("cancelled", "replan") else "failed", f)
         except asyncio.CancelledError:
             await self._drain()  # engine shutdown: leave everything as it is, recovery resumes the run
             raise
@@ -1145,7 +1151,7 @@ class RunExecutor:
         while self._abort is None:
             if self._replan and not self._tasks:  # the inspector's re-plan: the step boundary (nothing in flight)
                 self.replanned = True  # the run stopped at the replan boundary, not by a cancel or a failure
-                self._abort_run(RunFailure("cancelled", "Sent back to the Planner by the umbrella inspector"))
+                self._abort_run(RunFailure("replan", "Sent back to the Planner by the umbrella inspector"))
                 break
             if r.frontier and not env.is_paused() and not self._replan:
                 await self._admit_all()
@@ -1202,10 +1208,14 @@ class RunExecutor:
                         order = [n.id for n in self.graph.workflow.nodes]
                         reviewer_steps.append((order.index(node.id) if node.id in order else len(order), step.id))
                     carried = self._node_change.pop(node.id, "")
+                    why = self._node_why.pop(node.id, None)
                     if self._inspector_notes:  # #828: read now; the file on disk is emptied with it
+                        why = why or "inspector"
                         carried = "\n\n".join(x for x in (carried, self._node_change.pop(self.INSPECTOR_ANY, "")) if x)
                         self._inspector_notes = {}
                         inspector.clear_pending(self.paths, self.record)
+                    if why and step.attempt > 1 and self._role_of(node) == "planner":  # #1206: why the Planner ran again
+                        step.rerun = StepRerun(reason=why, via_edge=act.via_edge, note=carried[:RERUN_NOTE_CHARS])
                     if change or carried:
                         self._step_change[step.id] = "\n\n".join(x for x in (carried, change) if x)
                     if self._role_of(node) == "coder":
@@ -1473,6 +1483,7 @@ class RunExecutor:
                 note = "Finish these, or explain why each can't be done:\n" + "\n".join(f"- {x}" for x in review.reasons)
             if role == "planner":
                 note += "\n\nThe work already exists on the branch. Do not plan from scratch: plan only what is missing."
+            self._node_why[target.node_id] = "sent_back"
             self._node_change[target.node_id] = (
                 "A person sent this run back instead of delivering it with this note:\n\n" + note
                 + "\n\nThe run looked unfinished because: " + "; ".join(review.reasons)
@@ -1512,6 +1523,7 @@ class RunExecutor:
             planner = next((s for s in r.steps if s.id == review.source_step), None)
             if planner is not None:
                 what = "; ".join(f"#{o.ticket} ({o.note.strip() or 'the same change'})" for o in review.overlaps)
+                self._node_why[planner.node_id] = "overlap_drop"
                 self._node_change[planner.node_id] = (
                     f"The person chose to **drop** what {what} already does from this ticket. Narrow the plan to "
                     "what is left, and do not do that part again."
@@ -1530,6 +1542,7 @@ class RunExecutor:
         if answer == "replan":
             planner = next((s for s in sorted(r.steps, key=lambda s: s.index) if s.role == "planner"), None)
             if planner is not None:
+                self._node_why[planner.node_id] = "ticket_changed"
                 self._node_change[planner.node_id] = review.change_md
                 r.frontier.append(Activation(node_id=planner.node_id, parents=[step.id]))
                 self._save()
@@ -1798,6 +1811,7 @@ class RunExecutor:
             planner = next((s for s in sorted(r.steps, key=lambda s: s.index, reverse=True)
                             if s.role == "planner" and s.node_type == "agent"), None)
             if planner is not None:  # #1059: no spec is planned for a screenshot requirement: the Planner fixes the plan
+                self._node_why[planner.node_id] = "review_findings"
                 self._node_change[planner.node_id] = (
                     "The Spec review found gaps in the plan: a screenshot requirement it names no Playwright spec for, "
                     "a design ticket's plan with no `## Layout` section, or a `## Layout` that differs from the design's shots. Fix each (plan a screenshot spec; write the "
@@ -2596,6 +2610,8 @@ class RunExecutor:
         cap_budget = float("inf")
         if caps is not None:
             max_turns, timeout_s, cap_budget = min(max_turns, caps[0]), min(timeout_s, caps[1]), caps[2]
+        if agent is None:  # #1206: the turn limit this step really got (a research sub-agent has its own)
+            step.max_turns = max_turns
         if agent is not None:
             step_dir = step_dir / agent.dir
             step_dir.mkdir(parents=True, exist_ok=True)
@@ -5358,7 +5374,8 @@ class RunExecutor:
                     s_.failure_category = "environment"
         if failure is not None:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
-            if failure.reason == "cancelled":
+            if failure.reason in ("cancelled", "replan"):
+                r.cancelled_by = self._cancelled_by
                 r.error.step = min((s.id for s in r.steps if s.status == "cancelled"), default=None)
             elif r.error.step is None:
                 r.error.step = next((s.id for s in sorted(r.steps, key=lambda s: s.index) if s.error), None)

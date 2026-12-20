@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, select
 
+from . import origin
 from .states import is_active, is_failed_or_cancelled
 from ..config import Project
 from ..db import FollowUp, HandledReview, IssueRow, utcnow
@@ -624,7 +625,8 @@ class Syncer:
         if latest is not None and getattr(latest, "status", None) == "succeeded":
             log.info("#%s: its last run succeeded; the new run continues on the branch (sync never resets it)", number)
         try:
-            self.rt.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
+            with origin.acting("sync", "sync"):  # #1206: the label (or the board) asked for it; the pass started it
+                self.rt.create_run("issue", str(number), detail, workflow_id=workflow_id, reset=reset)
         except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass
             return False
         return True
@@ -674,7 +676,8 @@ class Syncer:
                 submitted_at=newest.submitted_at,
             )
             try:
-                record = self.rt.create_run("feedback", str(number), detail, workflow_id=workflow_id, feedback=feedback)
+                with origin.acting("sync", "sync"):
+                    record = self.rt.create_run("feedback", str(number), detail, workflow_id=workflow_id, feedback=feedback)
             except (WorkflowInactive, WorkflowNotFound):  # deactivated or deleted during this pass: the next pass
                 continue
             if row is not None and row.state == "open" and row.workflow_id != workflow_id:

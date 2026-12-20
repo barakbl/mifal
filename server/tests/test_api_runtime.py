@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from typing import Any
 
 import pytest
 import yaml
@@ -187,6 +188,28 @@ def test_retry_of_a_retries_exhausted_run_is_a_409_with_its_code_and_one_more_ro
     rt.errors["one_more_round"] = LookupError("Issue #5 has no runs")
     r = api.get(f"{R}/issues/5/one-more-round")
     assert r.status_code == 404 and r.json() == {"detail": "Issue #5 has no runs"}
+
+
+def test_cancel_and_retry_run_as_the_person_who_clicked(api, rt, monkeypatch):
+    """#1206: the engine stamps `started_by` / `cancelled_by` from the context the route sets: the tailnet login, else `owner`."""
+    from mifal.runtime import origin
+
+    seen: list[Any] = []
+    inner = rt.cancel_issue
+
+    async def spy(number):
+        seen.append(origin.ORIGIN.get())
+        return await inner(number)
+
+    monkeypatch.setattr(rt, "cancel_issue", spy)
+    assert api.post(f"{R}/issues/5/cancel").status_code == 200
+    assert seen == [origin.Origin("owner", "owner")]
+    from types import SimpleNamespace
+
+    from mifal.api.runtime_routes import _owner_acting
+
+    with _owner_acting(SimpleNamespace(headers={"Tailscale-User-Login": " Alice@Example.com "})):  # type: ignore[arg-type]
+        assert origin.ORIGIN.get() == origin.Origin("owner", "alice@example.com")
 
 
 def test_cancel_and_retry(api, rt):

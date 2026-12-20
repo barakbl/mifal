@@ -30,7 +30,9 @@ from ..runtime.design_state import design_marker
 from ..runtime.toggle_plan import toggle_label
 from ..importer import import_workflow
 from ..runtime.coder_tip import family as model_family
+from ..runtime import origin
 from ..runtime.paths import RuntimePaths
+from ..tailscale import LOGIN_HEADER
 from ..runtime.runindex import append_event
 from ..runtime.sync import seed_issue
 from ..runtime.engine import ActivationFailed, WorkflowInactive
@@ -756,7 +758,8 @@ async def move_issue(number: IssueParam, body: MoveIssueRequest, request: Reques
     if body.expect is not None and body.workflow is not None and body.to in ("ready", "merge"):
         await refuse_stale(ctx, runtime, number, body.workflow, body.expect, in_line=body.to == "merge")
     try:
-        board_wf = await runtime.move_issue(number, body)
+        with origin.acting("owner", request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner"):
+            board_wf = await runtime.move_issue(number, body)
     except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown
         resp = issue_error_response(exc, number)
         if resp is None:
@@ -846,7 +849,8 @@ async def _start_issue(ctx: RepoContext, number: int, url: str, workflow: str) -
     """Claims an opened issue for the workflow (it lands in Ready). Raises HTTPException saying the issue exists."""
     assert ctx.runtime is not None
     try:
-        await ctx.runtime.move_issue(number, MoveIssueRequest(to="ready", workflow=workflow))
+        with origin.acting("owner", "owner"):
+            await ctx.runtime.move_issue(number, MoveIssueRequest(to="ready", workflow=workflow))
     except Exception as exc:  # noqa: BLE001 - mapped below, re-raised when unknown
         resp = issue_error_response(exc, number)
         if resp is None:
