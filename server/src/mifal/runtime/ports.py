@@ -233,6 +233,11 @@ class GitHub(Protocol):
         """Open a new issue with these labels (which must exist)."""
         ...
 
+    def put_file(self, branch: str, path: str, data: bytes, message: str) -> str:
+        """Commit `data` as `path` on `branch` (the branch is created from the default branch when missing). Returns the
+        URL that shows the file in an issue (GitHub has no upload API for issue images). Raises GitHubError."""
+        ...
+
     def add_labels(self, number: int, labels: list[str]) -> None: ...
 
     def remove_labels(self, number: int, labels: list[str]) -> None:
@@ -370,6 +375,7 @@ class FakeGitHubState(BaseModel):
     labels: dict[str, str] = Field(default_factory=dict)  # name -> color
     #: issues opened on another repository (`create_issue_on`): {repo, title, body}
     outside_issues: list[dict[str, str]] = Field(default_factory=list)
+    files: dict[str, str] = Field(default_factory=dict)  # `<branch>:<path>` → hex of the bytes put_file committed
     prs: list[GhPr] = Field(default_factory=list)
     reviews: dict[str, list[GhReview]] = Field(default_factory=dict)  # str(pr number) -> reviews
     review_comments: dict[str, list[GhReviewComment]] = Field(default_factory=dict)  # str(review id)

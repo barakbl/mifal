@@ -40,6 +40,7 @@ commands:
   idea close           Close an idea.
   idea reopen          Reopen a closed idea.
   idea link            Link an idea to a URL, a ticket or another idea.
+  idea triage          Move an idea to Triage: GitHub issue(s) from the brief, images attached, a link back, open questions kept open.
   report time          Where the time goes: per merged ticket, the time in each phase, with totals, medians and throughput.
   board list           List the workflows of the repo, each with its active version and card counts.
   board show           Show a workflow's board: its columns with the cards in each.
@@ -734,6 +735,27 @@ exit: 0 ok, 2 bad usage (not exactly one of --link, --ticket, --idea; or a bad t
 changes: the running server: links the idea to a URL, a ticket or another idea
 needs: mifal serve running, an existing idea
 example: mifal idea link 7 --ticket 123
+```
+
+## mifal idea triage
+
+```text
+mifal idea triage ID [--several] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Move an idea to Triage: GitHub issue(s) from the brief, images attached, a link back, open questions kept open.
+args:
+  ID  int, required  Idea number (see `mifal idea list`).
+options:
+  --several         Split the brief into several linked tickets with an AI call (costs a few cents).
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line per issue; --json: {schema, ok, tickets[{number,title,url}], umbrella, warnings[]}; --dry-run: the issues it would open
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or idea, 5 refused (the idea is In work or Closed, or GitHub failed: nothing was created, try again)
+changes: GitHub and the running server: opens the idea's brief as a GitHub issue (with --several: an AI split into linked issues and an umbrella), then marks the idea In work. Open questions stay open for the run to ask; all of them go on the first ticket. --dry-run never runs the AI split
+needs: mifal serve running, an existing Spark, Shaping or Ready idea, GitHub configured for the repo
+example: mifal idea triage 7 --dry-run
 ```
 
 ## mifal report time

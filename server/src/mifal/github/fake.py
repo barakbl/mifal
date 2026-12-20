@@ -236,6 +236,7 @@ class FakeGitHub:
                 s.labels.setdefault(name, color.lstrip("#"))
 
     def create_issue(self, title: str, body: str, labels: list[str]) -> GhIssue:
+        self._fault("create_issue")
         with self._mutate() as s:
             n = self._next_number(s)
             now = _now()
@@ -245,6 +246,12 @@ class FakeGitHub:
             s.calls.append(f"create_issue {n} {' '.join(labels)}".rstrip())
             del s.calls[:-_MAX_CALLS]
             return GhIssue(**issue.model_dump(exclude={"comments"}))
+
+    def put_file(self, branch: str, path: str, data: bytes, message: str) -> str:
+        self._fault("put_file")
+        with self._mutate(f"put_file {branch} {path}") as s:
+            s.files[f"{branch}:{path}"] = data.hex()
+            return f"https://github.com/{s.repo.owner}/{s.repo.name}/blob/{branch}/{path}?raw=true"
 
     def create_issue_on(self, repo: str, title: str, body: str) -> GhIssue:
         """Another repository's issue: only recorded (`calls`, `outside_issues`), nothing is stored on this repo."""

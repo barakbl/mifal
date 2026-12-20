@@ -32,7 +32,23 @@ row in `idea_brief_versions` (`PUT /ideas/:id/brief`; the same text makes no ver
 - Links: a URL (http or https), a ticket of the repo, a brain note id or another idea.
 - `cost_usd` on the idea is the total cost shown on the page (later tickets add to it).
 
-CLI: `mifal idea show|brief|close|reopen|link` (see `public/agents/cli.md`).
+## Move to Triage (`POST /ideas/:id/triage`)
+
+The one step that sends an idea to GitHub. The dialog (`web/src/features/ideas/triage/`) shows the issue first
+(`POST /ideas/:id/triage/preview`: no GitHub call, nothing stored; `?split=true` runs the AI split and adds its cost to
+the idea). Create makes one issue, or several linked ones with an umbrella (`workflow_routes.create_batch`); they land
+untriaged on the Triage page. The idea becomes In work only after GitHub accepted them; a failure changes nothing, the
+dialog stays and Create becomes Try again. A second call for an In work idea is a 409.
+
+- Open questions: **Answer** goes under `## Answers`; **Ask me when it runs** (default) stays under `## Open questions`;
+  **Coder decides** writes `Coder decides[: constraint]` under `## Answers`; **Drop** leaves it out of the issue only.
+  The issue text never settles a question; the run asks the open ones (#1128).
+- Images: GitHub has no upload API for issue images, so they are committed to the branch `mifal-idea-assets`
+  (`ideas/<id>/<file>`) and linked from the body. An upload failure creates no issue.
+- The body ends with `Idea #<id> in mifal: <link>`.
+- Tags are shown in the dialog but are not sent as GitHub labels.
+
+CLI: `mifal idea show|brief|close|reopen|link|triage` (see `public/agents/cli.md`).
 
 ## AI tools: Grill me, Review, Chat, Ask (`server/src/mifal/idea_ai.py`)
 

@@ -126,6 +126,10 @@ class FakeBoardClient:
         if path.startswith("/ideas/"):
             if path.startswith("/ideas/99/"):
                 raise ic.ApiError(404, "no idea #99")
+            if path.endswith("/triage/preview"):
+                return {"one": {"title": "Dark mode", "body": "x", "tags": [], "blocked_by": []}, "several": [], "split_error": "", "questions": [{"text": "Which?", "choice": "ask", "answer": "", "constraint": "", "ticket": 0}], "images": [], "cost_usd": 0}
+            if path.endswith("/triage"):
+                return {"tickets": [{"number": 12, "title": body["tickets"][0]["title"], "url": "", "tags": []}], "umbrella": None, "warnings": []}
             if path.endswith(("/close", "/reopen", "/links")):
                 return {"id": 4, "maturity": "closed", "links": [body]}
             return {"id": 4, "title": "Dark mode", "maturity": "spark", "tags": [], "notes": [{"text": "a"}, {"text": body["text"]}]}
@@ -245,6 +249,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["idea", "close", "4", "--reason", "later"], {"ok": True, "idea": {"id": 4, "maturity": "closed"}}),
         (["idea", "reopen", "4"], {"ok": True, "idea": {"id": 4}}),
         (["idea", "link", "4", "--ticket", "5"], {"ok": True, "idea": {"id": 4}}),
+        (["idea", "triage", "4"], {"ok": True, "tickets": [{"number": 12, "title": "Dark mode"}], "warnings": []}),
         (["board", "list"], {"workflows": [{"meta": {"id": "default"}}]}),
         (["board", "show"], {"cards": [{"number": 3}]}),
         (["triage", "list"], {"items": [{"number": 7}]}),

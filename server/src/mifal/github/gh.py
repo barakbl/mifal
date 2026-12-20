@@ -281,6 +281,27 @@ class GhCliGitHub:
         data = self._run("POST", self._repo_path("issues"), {"title": title, "body": body, "labels": labels})
         return self._issue(data)
 
+    def put_file(self, branch: str, path: str, data: bytes, message: str) -> str:
+        """Commit a file to `branch`, creating the branch from the default branch when it is missing."""
+        try:
+            self._get(self._repo_path(f"git/ref/heads/{quote(branch, safe='/')}"))
+        except GitHubError as exc:
+            if not (isinstance(exc, _NotFound) or "404" in str(exc)):
+                raise
+            sha = self.get_ref_sha(self.default_branch())
+            self._run("POST", self._repo_path("git/refs"), {"ref": f"refs/heads/{branch}", "sha": sha})
+        route = self._repo_path(f"contents/{quote(path, safe='/')}")
+        body: dict[str, Any] = {"message": message, "content": base64.b64encode(data).decode(), "branch": branch}
+        try:
+            existing = self._get(f"{route}?ref={quote(branch, safe='/')}")
+            if isinstance(existing, dict) and existing.get("sha"):
+                body["sha"] = existing["sha"]  # the same path again replaces the file
+        except GitHubError as exc:
+            if not (isinstance(exc, _NotFound) or "404" in str(exc)):
+                raise
+        self._run("PUT", route, body)
+        return f"https://github.com/{self._repo}/blob/{branch}/{quote(path, safe='/')}?raw=true"
+
     def create_issue_on(self, repo: str, title: str, body: str) -> GhIssue:
         """Open an issue on another repository (the manager's "Report to mifal"); no labels."""
         if repo.count("/") != 1 or any(c.isspace() for c in repo):
