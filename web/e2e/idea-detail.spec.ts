@@ -322,7 +322,7 @@ test.describe('idea detail', () => {
   })
 
   test('R65 links to a URL, a ticket, a brain note and another idea', async ({ page }) => {
-    const s = await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai')])
+    const s = await stub(page, { ...SHAPING, files: [file(1, 'checkout-flow.png', true), file(2, 'cart-research.pdf', false)] }, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
     const links = page.getByTestId('idea-links')
     for (const [kind, target] of [['URL', 'https://example.com/cart-study'], ['Ticket', '123'], ['Brain note', 'repos/o/r/gotchas/carts'], ['Idea', '3']]) {
@@ -332,6 +332,10 @@ test.describe('idea detail', () => {
       await expect(links.getByRole('list')).toContainText(kind === 'Ticket' ? 'Ticket #123' : kind === 'Idea' ? 'Idea #3' : target)
     }
     expect(s.idea.links.map((l) => l.kind)).toEqual(['url', 'ticket', 'brain', 'idea'])
+    await shoot(page, 'R65', 'idea-detail', 'files-images-sketch-and-links', async () => {
+      await links.scrollIntoViewIfNeeded()
+      await expect(links.getByRole('list')).toContainText('Idea #3')
+    })
   })
 
   test('through the real API: create, brief versions, upload and the page', async ({ page, request }) => {
