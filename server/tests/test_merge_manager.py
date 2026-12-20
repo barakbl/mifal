@@ -970,13 +970,14 @@ def test_no_check_ever_starts_the_stage_steps_aside_then_fails_on_its_retry(live
 
 
 def test_checks_running_longer_than_the_old_limit_do_not_time_out(live, waits, fast_clock):
+    set_max_wait(live, 240)  # the ceiling is 3.6 s of wall time at the default 60 min: a slow runner would reach it
     pr = seed_running(live, 93)
     outcome_of(live, 93)
-    time.sleep(1.2)  # 1200 s for the stage's clock: past the old 15 minute limit
-    assert stage_of(live, 93)["status"] == "running"
 
     def minutes() -> int:  # each poll now fetches, so the detail lags the clock: wait for it to pass the old limit
-        m = re.search(r"running (\d+)m", stage_of(live, 93)["detail"] or "")
+        rec = stage_of(live, 93)
+        assert rec["status"] == "running", rec  # fail early and clearly if the stage stepped aside
+        m = re.search(r"running (\d+)m", rec["detail"] or "")
         return int(m.group(1)) if m else 0
 
     assert eventually(lambda: minutes() >= 16, seen=lambda: stage_of(live, 93))
