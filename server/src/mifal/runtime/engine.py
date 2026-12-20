@@ -2725,6 +2725,7 @@ class Runtime:
             env = self._exec_env()
             repo = await asyncio.to_thread(librarian.repo_name, env)
             if repo is None:
+                await self._fact_checks_due()
                 return []
             vault = librarian.vault_of(env)
             marker = self.paths.root / BRAIN_MARKER
@@ -2753,7 +2754,25 @@ class Runtime:
                     log.info("brain re-check scheduling failed: %s", exc)
         except Exception as exc:  # noqa: BLE001 - best effort; the next profile check tries again
             log.info("brain upkeep failed: %s", exc)
+        await self._fact_checks_due()
         return started
+
+    async def _fact_checks_due(self) -> None:
+        """The Challenger's fact checks (#1216): the weekly pass and the checks a merge queued. Off with the toggle."""
+        from .. import challenges, fact_checks
+
+        git = self.ports.git
+        if git is None or not challenges.enabled(self.project.home):
+            return
+        try:
+            base = await asyncio.to_thread(fact_checks.resolve_base, self.project, self.ports.github)
+            ran = await asyncio.to_thread(
+                fact_checks.run_due, self.engine, git, self.paths, base, datetime.now(timezone.utc), home=self.project.home,
+            )
+            if ran:
+                log.info("fact checks run: %s", ran)
+        except Exception as exc:  # noqa: BLE001 - best effort; the next upkeep pass tries again
+            log.info("fact checks failed: %s", exc)
 
     def _exec_env(self) -> ExecEnv:
         return ExecEnv(

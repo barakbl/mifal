@@ -1,0 +1,226 @@
+"""Fact checks (#1216, docs/challenger.md): the runner in a throwaway worktree, its environment, its clean-up, the
+triggers and the toggle. A real git repo with a bare local `origin`; `now` is passed in everywhere; the timeout test
+bounds the wait with the kill, it never asserts on elapsed time."""
+
+from __future__ import annotations
+
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from engine_stubs import make_repo, sh
+from sqlmodel import Session, select
+
+from mifal import challenges as ch
+from mifal import fact_checks as fc
+from mifal import features
+from mifal.config import Project
+from mifal.db import ChallengeEventRow, FactCheckRow, create_tables, make_engine
+from mifal.home import Home, home_dir
+from mifal.runtime.paths import RuntimePaths
+from mifal.vcs.git import GitCli
+
+NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
+
+
+def at(days: float = 0) -> datetime:
+    return NOW + timedelta(days=days)
+
+
+@pytest.fixture
+def engine(tmp_path):
+    e = make_engine(tmp_path / "repo.db")
+    create_tables(e)
+    yield e
+    e.dispose()
+
+
+@pytest.fixture
+def home() -> Home:
+    h = Home(home_dir())
+    features.set_feature(h, ch.TOGGLE, "on", by="test")
+    return h
+
+
+@pytest.fixture
+def repo(tmp_path) -> Path:
+    root = tmp_path / "work" / "repo"
+    make_repo(root)
+    (root / "fact.txt").write_text("alpha\n")
+    sh("git", "add", "-A", cwd=root)
+    sh("git", "commit", "-m", "fact", cwd=root)
+    sh("git", "push", "origin", "main", cwd=root)
+    return root
+
+
+@pytest.fixture
+def git(repo) -> GitCli:
+    return GitCli(repo)
+
+
+@pytest.fixture
+def paths(project: Project) -> RuntimePaths:
+    return RuntimePaths(project)
+
+
+def make(engine, script="true", **kw) -> int:
+    return fc.create(engine, NOW, subject_kind="note", subject="repos/a/b/n", script=script, **kw).id or 0
+
+
+def run(engine, git, paths, home, cid, now=NOW, **kw) -> FactCheckRow:
+    return fc.run_check(engine, git, paths, "main", cid, now, home=home, **kw)
+
+
+def worktrees(repo: Path) -> list[str]:
+    return [ln for ln in sh("git", "worktree", "list", cwd=repo).splitlines() if ln]
+
+
+def test_a_check_that_holds(engine, git, paths, home, repo):
+    cid = make(engine, "grep -q alpha fact.txt && echo ok", expect_contains="ok")
+    row = run(engine, git, paths, home, cid)
+    assert row.last_result == "holds" and "ok" in row.last_output and row.last_at == NOW.isoformat()
+    assert [r.result for r in fc.history(engine, cid)] == ["holds"]
+    assert len(worktrees(repo)) == 1 and not list((paths.root / "fact-checks").iterdir())
+
+
+def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, paths, home, repo):
+    with Session(engine) as s:
+        from mifal.db import ChallengeRow
+
+        s.add(ChallengeRow(target="brain", kind="B1", subject="x", title="?"))
+        s.commit()
+    seen: list[int] = []
+    fc.on_flip.append(lambda r: seen.append(r.id or 0))
+    try:
+        cid = fc.create(engine, NOW, subject_kind="challenge", subject="1", script="grep -q alpha fact.txt").id or 0
+        assert run(engine, git, paths, home, cid).last_result == "holds"
+        assert run(engine, git, paths, home, cid, at(1)).last_result == "holds"
+        assert seen == []
+        (repo / "fact.txt").write_text("beta\n")
+        sh("git", "commit", "-am", "change", cwd=repo)
+        sh("git", "push", "origin", "main", cwd=repo)
+        assert run(engine, git, paths, home, cid, at(2)).last_result == "flipped"
+        assert run(engine, git, paths, home, cid, at(3)).last_result == "flipped"  # no second flip
+    finally:
+        fc.on_flip.clear()
+    assert seen == [cid]
+    with Session(engine) as s:
+        events = s.exec(select(ChallengeEventRow).where(ChallengeEventRow.kind == "fact_check_flipped")).all()
+    assert len(events) == 1 and events[0].who == "rule" and events[0].challenge_id == 1
+    assert [r.result for r in fc.history(engine, cid)] == ["flipped", "flipped", "holds", "holds"]
+
+
+def test_the_expected_exit_code_and_text(engine, git, paths, home):
+    assert run(engine, git, paths, home, make(engine, "exit 3", expect_exit=3)).last_result == "holds"
+    assert run(engine, git, paths, home, make(engine, "exit 3")).last_result == "flipped"
+    assert run(engine, git, paths, home, make(engine, "echo hi", expect_contains="nope")).last_result == "flipped"
+
+
+def test_a_check_that_errors(engine, git, paths, home, repo):
+    row = fc.run_check(engine, git, paths, "no-such-branch", make(engine), NOW, home=home)
+    assert row.last_result == "error" and "origin/no-such-branch" in row.last_output
+    assert run(engine, git, paths, home, make(engine, "definitely-not-a-command-xyz")).last_result == "error"
+    assert run(engine, git, paths, home, make(engine, "kill -9 $$")).last_result == "error"
+    assert len(worktrees(repo)) == 1
+
+
+def test_runaway_output_is_capped_and_reported_as_an_error(engine, git, paths, home, repo):
+    row = run(engine, git, paths, home, make(engine, "yes"), timeout_override_s=20.0)
+    assert row.last_result == "error" and len(row.last_output) <= fc.OUTPUT_TAIL
+    assert not list((paths.root / "fact-checks").iterdir())
+
+
+def test_a_check_that_times_out_and_leaves_nothing_running(engine, git, paths, home, repo, tmp_path):
+    pidfile = tmp_path / "pid"
+    cid = make(engine, f"sleep 30 & echo $! > {pidfile}; sleep 30")
+    row = run(engine, git, paths, home, cid, timeout_override_s=1.0)
+    assert row.last_result == "timeout"
+    assert_gone(int(pidfile.read_text()))
+    assert len(worktrees(repo)) == 1 and not list((paths.root / "fact-checks").iterdir())
+
+
+def assert_gone(pid: int) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"process {pid} is still running")
+
+
+def test_a_background_child_does_not_outlive_a_finished_check(engine, git, paths, home, tmp_path):
+    pidfile = tmp_path / "pid"
+    row = run(engine, git, paths, home, make(engine, f"sleep 60 & echo $! > {pidfile}"))
+    assert row.last_result == "holds"
+    assert_gone(int(pidfile.read_text()))
+
+
+def test_the_environment_has_no_token_and_nothing_from_env_allow(engine, git, paths, home, monkeypatch):
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "MIFAL_ALLOWED_THING"):
+        monkeypatch.setenv(name, "secret-value")
+    row = run(engine, git, paths, home, make(engine, "env; echo HOME=$HOME"))
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY", "MIFAL_ALLOWED_THING", "secret-value"):
+        assert name not in row.last_output
+    assert "CI=1" in row.last_output
+
+
+def test_minimal_env_is_built_from_scratch(monkeypatch, tmp_path):
+    monkeypatch.setenv("GH_TOKEN", "x")
+    env = fc.minimal_env(tmp_path)
+    assert set(env) == {"PATH", "LANG", "HOME", "TMPDIR", "CI"} and env["HOME"] == str(tmp_path)
+
+
+def test_one_check_at_a_time(engine, git, paths, home):
+    cid = make(engine)
+    assert fc._LOCK.acquire(blocking=False)
+    try:
+        with pytest.raises(ch.ChallengeError) as e:
+            run(engine, git, paths, home, cid, wait=False)
+    finally:
+        fc._LOCK.release()
+    assert e.value.status == 409 and "next:" in e.value.message
+    assert run(engine, git, paths, home, cid, wait=False).last_result == "holds"
+
+
+@pytest.mark.parametrize("kw", [{"timeout_s": 61}, {"timeout_s": 0}, {"script": " "}, {"files": ["../x"]}, {"files": ["/etc/x"]}])
+def test_create_validates(engine, kw):
+    with pytest.raises(ch.ChallengeError) as e:
+        fc.create(engine, NOW, **{"subject_kind": "note", "subject": "n", "script": "true", **kw})
+    assert e.value.status == 422 and e.value.message.startswith("error: ") and "next:" in e.value.message
+
+
+def test_a_merge_marks_only_the_check_naming_a_changed_file_and_run_due_runs_it(engine, git, paths, home):
+    a = make(engine, files=["server/src/x.py"])
+    b = make(engine, files=["docs"])
+    c = make(engine, files=["other.py"])
+    for cid in (a, b, c):
+        run(engine, git, paths, home, cid)
+    assert fc.mark_files_changed(engine, ["server/src/x.py", "docs/a/b.md"], at(1), home=home) == [a, b]
+    assert fc.run_due(engine, git, paths, "main", at(1), home=home) == [a, b]
+    assert fc.get(engine, a).due_at is None and fc.run_due(engine, git, paths, "main", at(1), home=home) == []
+
+
+def test_weekly_runs_only_the_checks_that_are_a_week_old(engine, git, paths, home):
+    old, new = make(engine), make(engine)
+    run(engine, git, paths, home, old, at(0))
+    run(engine, git, paths, home, new, at(5))
+    assert fc.run_due(engine, git, paths, "main", at(6.5), home=home) == []
+    assert fc.run_due(engine, git, paths, "main", at(7), home=home) == [old]
+    never = make(engine)
+    assert fc.run_due(engine, git, paths, "main", at(7), home=home) == [never]
+
+
+def test_with_the_toggle_off_nothing_runs_and_nothing_is_written(engine, git, paths, repo):
+    cid = make(engine)
+    off = Home(home_dir())
+    features.set_feature(off, ch.TOGGLE, "off", by="test")
+    with pytest.raises(ch.ChallengerOff):
+        fc.run_check(engine, git, paths, "main", cid, NOW, home=off)
+    assert fc.run_due(engine, git, paths, "main", NOW, home=off) == []
+    assert fc.mark_files_changed(engine, ["x"], NOW, home=off) == []
+    assert fc.get(engine, cid).last_result is None and fc.history(engine, cid) == []
+    assert len(worktrees(repo)) == 1
