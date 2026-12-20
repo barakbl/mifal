@@ -34,7 +34,7 @@ from .triage import (
     TriageRunnerUp, TriageSkipped, TriageSuggestion, TriageTicket, UndoBatchRequest, UndoBatchResult,
 )
 from .challenge import (
-    Challenge, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeEvidence, Ruling,
+    Challenge, ChallengeBudget, ChallengeBudgetBlocked, ChallengeBudgetChallenge, ChallengeBudgetWeek, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeEvidence, Ruling,
 )
 from .attention import (
     AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption, AttentionPromotion,
@@ -229,7 +229,7 @@ from .workflow import (
 )
 
 __all__ = [
-    "Challenge", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "Ruling",
+    "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "Ruling",
     "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",
     "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",
     "IdeaQuestionChoice", "IdeaTriageImage", "IdeaTriageMode", "IdeaTriagePreview", "IdeaTriageQuestion", "IdeaTriageRequest", "IdeaTriageResult", "IdeaTriagedTicket", "IdeaTriageTicket",

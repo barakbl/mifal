@@ -9,10 +9,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import challenges
+from .. import challenge_budget, challenges
+from ..home import load_global_settings
 from ..db import ChallengeRow, RulingRow
 from ..schemas import (
-    Challenge, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, Ruling,
+    Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, Ruling,
 )
 from .deps import ApiError, ctx_of, resolve_ctx
 from .manager_routes import person_of
@@ -78,6 +79,16 @@ def revoke(ruling_id: int, request: Request) -> Ruling:
         return _ruling(challenges.revoke_ruling(ctx_of(request).engine, ruling_id, _now(), person_of(request)))
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
+
+
+@router.get("/budget", response_model=ChallengeBudget)
+def budget(request: Request) -> ChallengeBudget:
+    """The meter: the weekly cap, spent this week (booked + held), by kind, by challenge, the past 8 weeks, and why
+    paid work is blocked at the cap."""
+    _gate(request)
+    ctx = ctx_of(request)
+    cap = load_global_settings(ctx.project.home).challenger.weekly_cap_usd
+    return ChallengeBudget.model_validate(challenge_budget.status(ctx.engine, cap, _now()))
 
 
 @router.get("/dropped", response_model=ChallengeDropped)

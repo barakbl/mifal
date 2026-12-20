@@ -77,3 +77,37 @@ class Ruling(BaseModel):
 
 class ChallengeDropped(BaseModel):
     dropped: int
+
+
+class ChallengeBudgetBlocked(BaseModel):
+    reason: str  # budget_cap
+    message: str  # the `error: ... next: ...` line
+
+
+class ChallengeBudgetChallenge(BaseModel):
+    challenge_id: int | None = None
+    title: str = ""
+    spent_usd: float
+
+
+class ChallengeBudgetWeek(BaseModel):
+    week: str
+    starts_at: str
+    spent_usd: float
+
+
+class ChallengeBudget(BaseModel):
+    """`GET /challenges/budget` (#1212): this week's meter and the past weeks."""
+
+    week: str
+    week_starts_at: str
+    resets_at: str
+    cap_usd: float
+    spent_usd: float  # booked + held, this week
+    reserved_usd: float  # of which still held by running jobs
+    remaining_usd: float
+    by_kind: dict[str, float]
+    by_challenge: list[ChallengeBudgetChallenge]
+    by_billing: dict[str, float]
+    blocked: ChallengeBudgetBlocked | None = None
+    weeks: list[ChallengeBudgetWeek]  # 8, oldest first, this week last

@@ -839,6 +839,23 @@ class RulingRow(SQLModel, table=True):
     revoked_by: str | None = None
 
 
+class ChallengeSpendRow(SQLModel, table=True):
+    """The Challenger's ledger (#1212): one line per paid job. `reserved` holds the job's maximum, `booked` is the real
+    cost, `released` is a dropped hold. `week` is the ISO week (UTC) of the reservation."""
+
+    __tablename__ = "challenge_spend"
+
+    id: int | None = Field(default=None, primary_key=True)
+    at: str
+    week: str = Field(index=True)
+    amount: float = 0.0
+    status: str = "reserved"  # reserved | booked | released
+    kind: str = "other"  # look | fact_check | guess | other
+    challenge_id: int | None = Field(default=None, index=True)
+    job: str = Field(index=True)
+    billing: str = "api"  # api | subscription (the amount is the measured cost, not a bill)
+
+
 class ChallengeCounterRow(SQLModel, table=True):
     """Counters of the Challenger; `dropped_missing_evidence` counts challenges dropped for a reference that does not exist."""
 
@@ -992,7 +1009,7 @@ REPO_TABLES = [
     IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__, IdeaFileRow.__table__, IdeaLinkRow.__table__,
     IdeaAiRunRow.__table__, IdeaReviewRow.__table__, IdeaChatMessageRow.__table__,
     ChallengeRow.__table__, ChallengeCaseRow.__table__, ChallengeEventRow.__table__, RulingRow.__table__,
-    ChallengeCounterRow.__table__,
+    ChallengeCounterRow.__table__, ChallengeSpendRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

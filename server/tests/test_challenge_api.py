@@ -92,7 +92,7 @@ def test_dropped_count(client, on):
 
 @pytest.mark.parametrize("method,path", [
     ("get", ""), ("get", "/1"), ("post", "/1/accept"), ("post", "/1/dismiss"), ("get", "/rulings"),
-    ("post", "/rulings/1/revoke"), ("get", "/dropped"),
+    ("post", "/rulings/1/revoke"), ("get", "/dropped"), ("get", "/budget"),
 ])
 def test_every_route_is_404_feature_off_when_the_toggle_is_off(client, method, path):
     r = getattr(client, method)(C + path, **({"json": {"reason": "x"}} if path.endswith("dismiss") else {}))
