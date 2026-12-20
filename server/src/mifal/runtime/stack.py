@@ -38,6 +38,7 @@ from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
 from .executor import HOLD_REASONS
 from ..settings import load_settings
 from .check_slots import check_env, check_slot, slots_dir
+from . import origin
 from .paths import issue_branch
 from .ports import GitError, GitHubError
 from .runindex import append_event, end_wait, now_iso, save_record
@@ -625,7 +626,8 @@ class Stacker:
         )
         detail = await asyncio.to_thread(rt.ports.github.get_issue, int(rec.ticket))  # type: ignore[union-attr]
         async with rt.issue_guard(int(rec.ticket)):
-            rt.create_run("feedback", rec.ticket, detail, workflow_id=rec.workflow_id, feedback=feedback)
+            with origin.acting("stack", "stack"):
+                rt.create_run("feedback", rec.ticket, detail, workflow_id=rec.workflow_id, feedback=feedback)
 
     # ---- bottom-up merge ---------------------------------------------------------------------
 
@@ -806,7 +808,8 @@ class Stacker:
             )
             detail = await asyncio.to_thread(rt.ports.github.get_issue, int(rec.ticket))  # type: ignore[union-attr]
             async with rt.issue_guard(int(rec.ticket)):
-                rt.create_run("feedback", rec.ticket, detail, workflow_id=fresh.workflow_id, feedback=feedback)
+                with origin.acting("stack", "stack"):
+                    rt.create_run("feedback", rec.ticket, detail, workflow_id=fresh.workflow_id, feedback=feedback)
             self._event(fresh, "info", f"Moving onto {base} {fix.problem}: sent to Fix")
         except Exception as exc:  # the max-runs limit, an inactive workflow, GitHub: the card must say why it is stuck
             log.warning("stack: no Fix for #%s after its base merged: %s", rec.ticket, exc)
@@ -920,12 +923,14 @@ class Stacker:
         detail = await rt._fresh_issue(int(fresh.ticket))
         try:
             async with rt.issue_guard(int(fresh.ticket)):
-                rt.create_run("issue", fresh.ticket, detail, resume=fresh)
+                with origin.acting("stack", "stack"):
+                    rt.create_run("issue", fresh.ticket, detail, resume=fresh, started_action="resume")
         except ValueError as exc:  # stopped between two steps: nothing to resume from
             log.warning("stack: could not resume #%s: %s", fresh.ticket, exc)
             if hold is not None and hold.kind == "inspector":  # the pause was the owner's: start the run again, do not fail it
                 try:
-                    await rt.retry_issue(int(fresh.ticket), "scratch", ask_replace=False)
+                    with origin.acting("stack", "stack"):
+                        await rt.retry_issue(int(fresh.ticket), "scratch", ask_replace=False)
                     return
                 except (ValueError, LookupError) as again:
                     log.warning("stack: could not restart #%s: %s", fresh.ticket, again)

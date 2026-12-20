@@ -14,7 +14,7 @@ from mifal import attention as attention_mod
 from mifal import board as board_mod
 from mifal.runtime import inspector
 from mifal.runtime.manager import apply, inspector_apply, store
-from mifal.schemas import AnswerReviewRequest, InspectorActionOut, InspectorEvidence, RepoSettings
+from mifal.schemas import AnswerReviewRequest, InspectorActionOut, InspectorEvidence, RepoSettings, ReplanOf, RunActor
 from mifal.settings import load_repo_settings, save_repo_settings
 
 SHARED = "src/shared.py"
@@ -32,6 +32,15 @@ def set_level(h: Harness, name: str, level: str) -> None:
 
 def inspector_problems(h: Harness, state: str | None = None):
     return [p for p in store.list_problems(h.engine, state) if p.kind == "inspector"]
+
+
+def assert_replanned(h: Harness, sibling: int, old_seq: int, umbrella: int) -> None:
+    """#1206: the stopped run ends with reason `replan` and names the inspector; the new run says which run it replaces."""
+    old, new = h.record(sibling, old_seq), h.record(sibling, old_seq + 1)
+    inspector_actor = RunActor(kind="inspector", actor="inspector", action="replan")
+    assert old.error is not None and old.error.reason == "replan" and old.cancelled_by == inspector_actor
+    assert new.replan_of == ReplanOf(ticket=str(sibling), seq=old_seq, umbrella=umbrella)
+    assert new.started_by == inspector_actor
 
 
 def action(kind: str, sibling: int, *, cause: str = "shared helper changed", source: int | None = 2) -> InspectorActionOut:
@@ -190,6 +199,7 @@ def test_replan_of_a_parked_run_ends_it_and_the_new_planner_reads_the_note(tmp_p
         await apply.apply_option(ctx_of(h), problem.key, 0)
         await wait_for(lambda: h.rt.index.latest_for_issue(b).seq == first.seq + 1)
         assert h.record(b, first.seq).status == "cancelled"
+        assert_replanned(h, b, first.seq, u)
         assert [n.sibling for n in notes(h, u) if n.state == "delivered"] == [b]
         await wait_for(lambda: any(r.ticket == str(b) and r.role == "planner" and "Plan again on the new helper." in r.prompt for r in spy.requests))
         await h.rt.stop()
@@ -217,6 +227,7 @@ def test_replan_of_a_live_run_stops_at_the_next_step_boundary(tmp_path):
         old = h.record(b, first.seq)
         assert old.status == "cancelled" and all(s.status != "running" for s in old.steps)
         assert any(s.role == "coder" and s.status == "succeeded" for s in old.steps)
+        assert_replanned(h, b, first.seq, u)
         await wait_for(lambda: any(r.ticket == str(b) and r.role == "planner" and "Plan again on the new helper." in r.prompt for r in spy.requests))
         await h.rt.stop()
 

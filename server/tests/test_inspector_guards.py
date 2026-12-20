@@ -35,7 +35,7 @@ def test_a_pending_replan_starts_a_run_only_when_the_run_stopped_at_the_boundary
         rt = h.rt
         started: list[int] = []
 
-        async def fake_start(number: int) -> None:
+        async def fake_start(number: int, cancelled: object = None, umbrella: object = None) -> None:
             started.append(number)
 
         monkeypatch.setattr(rt, "_start_replan", fake_start)
@@ -45,7 +45,7 @@ def test_a_pending_replan_starts_a_run_only_when_the_run_stopped_at_the_boundary
         for ticket, executor, expect in cases:
             key = (ticket, 1)
             rt._executors[key] = executor  # noqa: SLF001
-            rt._replans.add(key)  # noqa: SLF001
+            rt._replans[key] = None  # noqa: SLF001
             started.clear()
             rt._run_done(key)  # noqa: SLF001
             await asyncio.gather(*list(rt._background))  # noqa: SLF001 - the side job the run end spawned

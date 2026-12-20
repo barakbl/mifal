@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from ...db import ManagerProblemRow
+from .. import origin
 from ...settings import load_manager, load_repo_settings, save_repo_settings
 from . import ledger, learn, levels, store
 from .actions import ACTIONS, TRACK_ONLY, ApplyError, ManagerAction, Outcome, execute, run_state
@@ -148,7 +149,8 @@ async def _apply(
     if levels.level_of(load_manager(ctx.project), name) == "off":
         raise ApplyError(409, f"The action {name} is turned off")
     try:
-        outcome = await execute(ctx, action, row, params, label)
+        with origin.acting("owner", person or "owner"):  # #1206: a run this click starts or cancels names who clicked
+            outcome = await execute(ctx, action, row, params, label)
     except ApplyError as exc:
         if exc.status in (404, 409) and row.ticket is not None and not action.available(_run_state(ctx, row)):
             raise _refused(ctx, row, name, exc, label) from exc  # the state changed in between

@@ -31,7 +31,8 @@ from ..config import Project
 from ..db import FindingRow, IssueRow, RunRow
 from ..run_chat import RunChatError, run_run_chat
 from ..skill_runner import SkillRefused
-from ..runtime import coder_preset, finding_merge, progress
+from ..runtime import coder_preset, finding_merge, origin, progress
+from ..tailscale import LOGIN_HEADER
 from ..runtime.bus import ScopedBus
 from ..runtime.engine import (
     GitHubNotConfigured,
@@ -390,10 +391,16 @@ async def refuse_stale(ctx: Any, runtime: Any, number: int, workflow: str, expec
         )
 
 
+def _owner_acting(request: Request) -> Any:
+    """#1206: the run record names who clicked: the Tailscale login of a request through the tailnet, else `owner`."""
+    return origin.acting("owner", request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner")
+
+
 @router.post("/issues/{number}/cancel")
 async def cancel_issue(number: IssueParam, request: Request) -> RunSummary:
     try:
-        return await _runtime(request).cancel_issue(number)
+        with _owner_acting(request):
+            return await _runtime(request).cancel_issue(number)
     except LookupError as exc:
         raise HTTPException(404, str(exc) or f"issue #{number} has no active run") from exc
     except ValueError as exc:
@@ -406,7 +413,8 @@ async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) 
     if body.expect is not None and body.workflow is not None:
         await refuse_stale(ctx_of(request), runtime, number, body.workflow, body.expect)
     try:
-        return await runtime.retry_issue(number, body.mode, body.from_seq, body.confirm_replace)
+        with _owner_acting(request):
+            return await runtime.retry_issue(number, body.mode, body.from_seq, body.confirm_replace)
     except WorkflowInactive as exc:  # its workflow was deactivated since: 409 with the reason the web understands
         raise ApiError(409, str(exc), "workflow_inactive") from exc
     except MoveRefused as exc:
@@ -467,7 +475,8 @@ async def one_more_round(number: IssueParam, request: Request) -> OneMoreRound:
 async def send_back(number: IssueParam, body: SendBackRequest, request: Request) -> RunSummary:
     """Send a finished run with an open PR back to the Coder: a `feedback` run on the same branch and PR."""
     try:
-        return await _runtime(request).send_back(number, body.note, model=body.model, effort=body.effort)
+        with _owner_acting(request):
+            return await _runtime(request).send_back(number, body.note, model=body.model, effort=body.effort)
     except WorkflowInactive as exc:
         raise ApiError(409, str(exc), "workflow_inactive") from exc
     except MoveRefused as exc:
@@ -657,7 +666,8 @@ async def change_decision(
         raise HTTPException(404, f"run {seq} of #{ticket} has no decision {decision_id!r}")
     note = autonomy_mod.change_note(decision, body.choice, body.note)
     try:
-        return await _runtime(request).send_back(number, note)
+        with _owner_acting(request):
+            return await _runtime(request).send_back(number, note)
     except WorkflowInactive as exc:
         raise ApiError(409, str(exc), "workflow_inactive") from exc
     except MoveRefused as exc:

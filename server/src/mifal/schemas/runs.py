@@ -15,6 +15,7 @@ from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatu
 from .merge import MergeStageRecord
 from .model_override import ModelChange
 from .risk import DiffRisk, EffectiveRisk
+from .run_origin import RunOriginFields, StepOriginFields
 from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
 from .verify_sandbox import SandboxStage
 from .web import WebRunState, WebReviewState
@@ -30,7 +31,7 @@ ERROR_REASONS = (
     "retries_exhausted", "step_error", "cancelled", "no_changes", "git_error", "github_error",
     "interrupted", "invalid_workflow", "invalid_output", "verify_failed", "sandbox_failed",
     "limit:agent_timeout", "limit:agent_turns", "limit:check_timeout", "limit:run_cost",
-    "limit:run_duration", "disk_full", "web_refused",
+    "limit:run_duration", "disk_full", "web_refused", "replan",
 )
 
 
@@ -236,7 +237,7 @@ class ReusedTest(BaseModel):
     tree: str
 
 
-class StepRecord(BaseModel):
+class StepRecord(StepOriginFields):
     schema_version: Literal[1] = 1
     id: str  # "04-coder"
     index: int  # 1-based start order
@@ -376,7 +377,7 @@ class VerifyInfo(BaseModel):
     manual: bool = False
 
 
-class RunRecord(WebRunState):
+class RunRecord(WebRunState, RunOriginFields):
     """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
     schema_version: Literal[1] = 1
     ticket: str

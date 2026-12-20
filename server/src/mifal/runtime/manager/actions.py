@@ -29,6 +29,7 @@ from ..states import ACTIVE as ACTIVE_STATUSES
 from ..states import FAILED_OR_CANCELLED, RUN_STATUSES
 from ..ports import GitError, GitHubError
 from ..runindex import append_event
+from .. import origin
 from . import store
 
 if TYPE_CHECKING:
@@ -833,7 +834,7 @@ async def _replan(ctx: RepoContext, row: ManagerProblemRow, p: ReplanParams, lab
     done = await asyncio.to_thread(inspector.deliver, rt, umbrella, note)
     notes.append(done)
     inspector.save_notes(rt.paths, umbrella, notes)
-    how = await rt.replan_run(n)
+    how = await rt.replan_run(n, p.umbrella)
     said = {
         "stopping": "its run stops at the next step boundary and a new run starts at the Planner",
         "restarted": "its parked run was ended and a new run starts at the Planner",
@@ -985,6 +986,9 @@ async def execute(
     """Run an action, turning the engine's refusals into `ApplyError`."""
     params = parse_params(action, raw_params)
     try:
+        if origin.ORIGIN.get() is None:  # an owner's click already said who (`apply._apply`); else the manager acts
+            with origin.acting("manager", "manager"):
+                return await action.run(ctx, row, params, label)
         return await action.run(ctx, row, params, label)
     except ApplyError:
         raise

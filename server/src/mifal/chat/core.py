@@ -20,6 +20,7 @@ from .. import skills as skills_mod
 from ..db import IssueRow
 from ..home import home_engine
 from ..hub import RepoNotFound, RepoUnavailable
+from ..runtime import origin
 from ..runtime.engine import MoveRefused, WorkflowInactive
 from ..runtime.ports import GitHubError
 from ..schemas import BoardCard, CreateIssueRequest, RunRecord, RunSummary
@@ -869,7 +870,8 @@ class ChatController:
         if ctx.runtime is None:
             return f"{ctx.id}: the runtime is disabled."
         try:
-            run = await ctx.runtime.retry_issue(number, mode, confirm_replace=confirm)  # type: ignore[arg-type]
+            with origin.acting("owner", "owner"):
+                run = await ctx.runtime.retry_issue(number, mode, confirm_replace=confirm)  # type: ignore[arg-type]
         except MoveRefused as exc:
             if exc.code == "replaces_pr":
                 return f"{exc}. Send /retry {number} scratch confirm to replace it."
