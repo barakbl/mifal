@@ -74,6 +74,9 @@ def test_scoped_approve_keeps_other_repos_deletions(vault: Vault) -> None:
 class _Runtime(SimpleNamespace):
     maybe_brain = engine_mod.Runtime.maybe_brain
 
+    async def _fact_checks_due(self) -> None:  # the Challenger's pass has its own tests (test_fact_checks.py)
+        return None
+
 
 def make_runtime(tmp_path: Path, vault: Vault, monkeypatch: pytest.MonkeyPatch) -> tuple[_Runtime, list[tuple[str, str]]]:
     calls: list[tuple[str, str]] = []

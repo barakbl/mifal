@@ -16,7 +16,8 @@ F = f"{R}/fact-checks"
 
 
 @pytest.fixture
-def on(client):
+def on(client, monkeypatch):
+    monkeypatch.setattr(fc, "resolve_base", lambda _project, _gh: "main")  # the fixture repo's branch, whatever the fake GitHub says
     features.set_feature(Home(home_dir()), ch.TOGGLE, "on", by="test")
     root = ctx_of(client).project.root
     bare = root.parent / "origin.git"
