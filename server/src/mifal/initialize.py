@@ -77,6 +77,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
     "agent-manager.md": frozenset({
         "45b81786df6ea665cb723855901b93974c2ae670ef669a9998fbe83e629c21b4",
         "6b0ba560773107f40846469626c8d2d202ebb2a372ad9900c77e21c549d37d28",  # #1034: good/bad/ugly and a forecast
+        "8b5d59cb75ef5de8a62334bf6f512f09f4fee27718f939482e6f8c3ca53c82a0",  # #1186: a held PR is the owner's to mark
     }),
 }
 
