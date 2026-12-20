@@ -24,9 +24,10 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
   the checkout is on the base branch (`main`); tracked files have no uncommitted changes; local `main` has no commits
   that `origin/main` lacks; the change is a fast-forward. Only `git merge --ff-only` is used: never a reset, stash or
   checkout. Untracked files are ignored.
-- **A plain update does not interrupt runs.** Applying pauses every repo's runtime (no new launches), then waits until the server is idle:
-  no run is `running` and no merge stage is running (a stage rebases, waits for CI and merges; a restart would drop it)
-  ("update waits for 1 running run and 1 PR merge"). Runs waiting at a User review step are persisted and don't count.
+- **A plain update does not interrupt runs.** Applying pauses every repo's runtime (queued runs do not start; runs park at their next step boundary),
+  then waits until no step is in flight and no merge stage is running (a stage rebases, waits for CI and merges; a restart would drop it)
+  ("update waits for 2 running steps and 1 PR merge"). Runs parked between steps and runs waiting at a User review step are persisted and
+  don't count. So: steps finish, runs park, the server restarts, the runs continue (a repo the user had paused stays paused).
   **Update now** restarts anyway (interrupted runs are recovered on start, as after Ctrl+C; a stacker restack or retarget, and a merge stage's rebase, cut off between the rebase and the push recover by themselves: the next tick or stage drops the unpushed local rebase and redoes the step). If any step fails, the
   runtimes are resumed and the error is shown.
 - **Rebuild only what changed** between the old and new commit:
@@ -60,7 +61,7 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
 ## API
 
 - `GET /api/update`: `{status, mode, reason, blocker, command, behind, commits, current, target, needs_restart,
-  needs_reload, running, merging, step, error, boot_id}`; `status` is one of `unavailable | up_to_date | available | blocked | waiting |
+  needs_reload, running (steps in flight), merging, step, error, boot_id}`; `status` is one of `unavailable | up_to_date | available | blocked | waiting |
   applying | failed | done`.
 - `POST /api/update/apply` with `{force: bool, restart: bool}`; `force` is **Update now**, `restart` is **Update & restart now**. 409 when there is nothing to apply.
 - Live event `{"type": "update"}` on `GET /api/events`.

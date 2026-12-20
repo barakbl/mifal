@@ -154,6 +154,7 @@ export interface UpdateState {
   target: string | null
   needs_restart: boolean
   needs_reload: boolean
+  /** steps still in flight while the update waits (parked runs are not counted) */
   running: number
   /** merge stages still running while the update waits */
   merging: number

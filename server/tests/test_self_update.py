@@ -95,6 +95,17 @@ class FakeRuntime:
         return self.merging
 
 
+class StepsRuntime(FakeRuntime):
+    """Reports steps in flight apart from runs: a parked run is `running` with no step."""
+
+    def __init__(self, running: int = 0, steps: int = 0, paused: bool = False) -> None:
+        super().__init__(running=running, paused=paused)
+        self.steps = steps
+
+    def steps_running(self) -> int:
+        return self.steps
+
+
 class FakeHub:
     def __init__(self, runtimes: dict[str, FakeRuntime]) -> None:
         self.home = open_home()
@@ -380,6 +391,45 @@ def test_waits_for_running_runs_then_applies(repos, tools):
 
     run(go())
     assert u.restarts == [1]
+
+
+def test_parked_runs_do_not_hold_the_update(repos, tools):
+    _, up = repos
+    push(up, {"server/src/x.py": "2"}, "server")
+    rt = StepsRuntime(running=3, steps=0)  # three runs parked between steps by the pause
+    u = make(repos, {"r": rt})
+    apply(u)
+    assert u.restarts == [1]
+
+
+def test_waits_for_steps_in_flight_not_for_runs(repos, tools):
+    _, up = repos
+    push(up, {"server/src/x.py": "2"}, "server")
+    rt = StepsRuntime(running=2, steps=2)
+    u = make(repos, {"r": rt})
+
+    async def go():
+        await u.check()
+        await u.apply()
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+        waiting = u.state()
+        assert waiting.status == "waiting" and waiting.running == 2 and u.restarts == []
+        rt.steps = 0  # the steps ended; the runs stay `running`, parked
+        await settle(u)
+
+    run(go())
+    assert u.restarts == [1]
+
+
+def test_a_user_paused_runtime_with_parked_runs_does_not_wait_and_stays_paused(repos, tools):
+    _, up = repos
+    push(up, {"server/src/x.py": "2"}, "server")
+    rt = StepsRuntime(running=1, steps=0, paused=True)
+    u = make(repos, {"r": rt})
+    apply(u)
+    assert u.restarts == [1] and rt.paused
+    assert json.loads((u.hub.home.root / MARKER_NAME).read_text())["paused"] == []
 
 
 def test_waits_for_a_running_merge_stage_then_applies(repos, tools):
@@ -669,3 +719,86 @@ def test_api_restart_flag(repos, tools, tmp_path):
     with TestClient(app) as c:
         assert c.post("/api/update/apply", json={"restart": True}).status_code == 202
         assert c.get("/api/update").json()["boot_id"]
+
+
+# ---- the drain against a real runtime (harness, fake agents): steps finish, runs park, restart, runs continue ----
+
+
+def _planner_done_and_parked(h, n):
+    def pred():
+        try:
+            rec = h.record(n)
+        except (FileNotFoundError, IndexError):
+            return None
+        return rec.status == "running" and any(s.node_name == "Planner" and s.status == "succeeded" for s in rec.steps)
+
+    return pred
+
+
+def _planner_running(h, n):
+    def pred():
+        try:
+            return any(s.node_name == "Planner" and s.status == "running" for s in h.record(n).steps)
+        except (FileNotFoundError, IndexError):
+            return False
+
+    return pred
+
+
+def test_update_waits_for_the_step_not_the_run_and_the_parked_run_resumes(repos, tools, tmp_path):
+    from engine_stubs import Harness, slow, wait_for
+
+    _, up = repos
+    push(up, {"server/src/x.py": "2"}, "server")
+
+    async def go():
+        h = Harness(tmp_path / "h", responses=[slow("Planner", 0.5)])
+        await h.rt.start()
+        n = h.issue()
+        await h.rt.sync_now()
+        await wait_for(_planner_running(h, n))
+        u = make(repos, {"r": h.rt})
+        await u.check()
+        await u.apply()
+        await wait_for(lambda: u.state().status == "waiting")
+        assert u.state().running == 1 and h.rt.is_paused()
+        await wait_for(lambda: u.restarts, describe=lambda: f"{u.state()}")  # the step ends; no wait for the next one
+        assert h.record(n).status == "running"  # parked between steps, not ended
+        assert h.rt.steps_running() == 0 and h.rt.is_paused()
+        assert [s.node_name for s in h.record(n).steps if s.status == "running"] == []
+        marker = json.loads((u.hub.home.root / MARKER_NAME).read_text())
+        assert marker["paused"] == ["r"]
+        # the restart (faked): the new process resumes what the update paused
+        await h.rt.resume()
+        await h.rt.run_until_idle(30)
+        assert h.record(n).status == "succeeded"
+        await h.rt.stop()
+
+    run(go())
+
+
+def test_update_with_a_user_paused_runtime_and_a_parked_run_does_not_wait(repos, tools, tmp_path):
+    from engine_stubs import Harness, slow, wait_for
+
+    _, up = repos
+    push(up, {"server/src/x.py": "2"}, "server")
+
+    async def go():
+        h = Harness(tmp_path / "h", responses=[slow("Planner", 0.3)])
+        await h.rt.start()
+        n = h.issue()
+        await h.rt.sync_now()
+        await wait_for(_planner_running(h, n))
+        await h.rt.pause()  # the user pauses; the run parks after its step
+        await wait_for(_planner_done_and_parked(h, n))
+        u = make(repos, {"r": h.rt})
+        await u.check()
+        await u.apply()
+        await wait_for(lambda: u.restarts, describe=lambda: f"{u.state()}")
+        assert h.rt.is_paused() and h.record(n).status == "running"
+        assert json.loads((u.hub.home.root / MARKER_NAME).read_text())["paused"] == []
+        await h.rt.resume()
+        await h.rt.run_until_idle(30)
+        await h.rt.stop()
+
+    run(go())

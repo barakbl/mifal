@@ -1187,6 +1187,10 @@ class Runtime:
         return {f"{ex.record.ticket}/{ex.record.seq}" for ex in self._executors.values()
                 if any(s.status == "running" and s.check_kind is not None for s in ex.record.steps)}
 
+    def steps_running(self) -> int:
+        """Steps in flight over this repo's runs (a step waiting at a User review or a parked run is not one)."""
+        return sum(1 for ex in self._executors.values() for s in ex.record.steps if s.status == "running")
+
     async def _leftover_tick(self, now: float) -> None:
         root = str(self.project.root)
         running = {

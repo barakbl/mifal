@@ -1,8 +1,10 @@
 """Self-update: pull a merged `main` into mifal's own checkout, rebuild what changed and restart when idle.
 
 Only the git checkout `mifal` runs from is ever updated (never a registered repo), and only with a fast-forward:
-nothing is reset, stashed or checked out. Runs are not interrupted by a plain update (the runtimes are paused and
-drained first, unless the user forces it); a "restart now" stops them gracefully and they resume after the restart.
+nothing is reset, stashed or checked out. Runs are not interrupted by a plain update. It drains: every runtime is paused (queued runs do not start, runs
+park at their next step boundary), the update waits for the steps in flight and the merge stages to end (parked runs
+and runs at a User review do not hold it), the server restarts, and the parked runs continue. "Restart now" does not
+wait: it stops everything gracefully and the runs resume after the restart.
 See docs/self-update.md.
 """
 
@@ -378,11 +380,14 @@ class SelfUpdater:
         return self._state
 
     def _running(self) -> tuple[int, int]:
-        """(running runs, running merge stages) over every repo: both are work the restart would interrupt."""
+        """(steps in flight, running merge stages) over every repo: both are work the restart would interrupt.
+
+        A run parked between steps by the pause (status `running`, no step in flight) loses nothing and does not count."""
         runs = merges = 0
         for ctx in self.hub.contexts():
             if ctx.runtime is not None:
-                runs += ctx.runtime.status().running
+                counter = getattr(ctx.runtime, "steps_running", None)
+                runs += counter() if callable(counter) else ctx.runtime.status().running
                 counter = getattr(ctx.runtime, "merge_stages_running", None)
                 merges += counter() if callable(counter) else 0
         return runs, merges
