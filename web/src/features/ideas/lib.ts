@@ -75,11 +75,25 @@ export function tagCounts(ideas: Idea[], starter: string[]): { tag: string; coun
   return [...counts].map(([tag, count]) => ({ tag, count }))
 }
 
-/** "Captured from Telegram · the note" / "Captured on the Ideas page": where an idea came from, for the detail header. */
-export function sourceText(i: Pick<Idea, 'source_kind' | 'source_detail'>): string {
-  const label = SOURCE_LABEL[i.source_kind] ?? i.source_kind
-  const where = i.source_kind === 'page' ? 'the Ideas page' : i.source_kind === 'header' ? 'Quick add' : label
-  return i.source_detail ? `Captured from ${where} · ${i.source_detail}` : `Captured from ${where}`
+const SOURCE_EXPLAIN: Record<string, string> = {
+  page: 'Written on the Ideas page. The text is kept as written.',
+  header: 'Added with Quick add from the header. The text is kept as written.',
+  cli: 'Added with `mifal idea add`. The text is kept as written.',
+  telegram: 'Sent from your Telegram bot. The text is kept as written.',
+  run: 'Saved from a run with Save as idea. The text is kept as written.',
+  claude: 'Saved from a Claude Code session. The text is kept as written.',
+  surprise: 'Suggested by Surprise me and kept by you.',
+}
+
+/** What the source banner of the detail page shows: the label, the detail, one line of explanation and the run it names. */
+export function sourceInfo(i: Pick<Idea, 'source_kind' | 'source_detail'>): { where: string; detail: string; explain: string; runNumber: number | null } {
+  const run = i.source_kind === 'run' ? /run #(\d+)/.exec(i.source_detail) : null
+  const runNumber = run ? Number(run[1]) : null
+  const where = i.source_kind === 'page' ? 'the Ideas page' : i.source_kind === 'header' ? 'Quick add' : i.source_kind === 'run' ? 'A run' : (SOURCE_LABEL[i.source_kind] ?? i.source_kind)
+  const explain = i.source_kind === 'run' && runNumber !== null
+    ? `Saved from run #${runNumber} with Save as idea. The text is kept as written.`
+    : (SOURCE_EXPLAIN[i.source_kind] ?? 'The text is kept as written.')
+  return { where, detail: i.source_detail, explain, runNumber }
 }
 
 export function maturityLabel(m: IdeaMaturity): string {

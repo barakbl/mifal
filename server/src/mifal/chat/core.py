@@ -13,6 +13,7 @@ from sqlmodel import Session
 
 from ..runtime.states import is_failed_or_cancelled, is_listed_active
 from .. import board as board_mod
+from .. import ideas
 from .. import merge_manager
 from .. import skill_runner
 from .. import skills as skills_mod
@@ -41,9 +42,11 @@ HELP = """mifal chat: tap the buttons of /start, or use the commands:
 /retry <n> - retry a failed task (resume); `/retry <n> scratch` starts over (add `confirm` to replace an open PR's work)
 /merge [n] - check PRs for conflicts and merge them (all tasks, or one; when the merge manager is on)
 /reviewed <n> - mark a task as reviewed so its PR can merge
+/idea <text> - save an idea (or send /idea, then your text, a voice message or a photo)
 /help - this text"""
 
 MAX_LIST = 15
+MAX_IDEA_TEXT = 2000
 _VERIFY_TITLES = {
     "deploy_started": "🚀 Deploy started",
     "deploy_finished": "📦 Deploy finished",
@@ -160,6 +163,8 @@ class ChatController:
         self._allowed = allowed  # service name -> allowed user ids (read per message: the env file may change)
         #: shows a typing indicator: (service, chat_id); set by the manager, None in tests without a service
         self.typing: Callable[[str, str], Awaitable[None]] | None = None
+        #: fetches a file the person sent: (service, file_id, max_bytes) -> (bytes, mime); set by the manager
+        self.download: Callable[[str, str, int], Awaitable[tuple[bytes, str]]] | None = None
 
     # ---- entry point ---------------------------------------------------------------------------
 
@@ -171,6 +176,11 @@ class ChatController:
             return await self._callback(msg, msg.callback)
         cmd, arg = _cmd(msg.text)
         try:
+            if msg.media is not None:
+                return await self._idea_media(msg)
+            idea_armed = self._take_pending_idea(msg)
+            if idea_armed and not cmd and arg:  # the next plain message after "Idea" is the idea
+                return await self._idea(msg, arg)
             pending = self._take_pending_new(msg)
             if pending and not cmd and arg:  # the next plain message after "New task" is the title
                 return await self._new(msg, arg)
@@ -202,6 +212,8 @@ class ChatController:
                 return await self._status(msg, arg)
             if cmd == "new":
                 return await self._new(msg, arg)
+            if cmd == "idea":
+                return await self._idea(msg, arg)
             if cmd == "retry":
                 return await self._retry(msg, arg)
             if cmd == "merge":
@@ -229,6 +241,67 @@ class ChatController:
             return False
         set_setting(engine, self._pending_key(msg), False)
         return True
+
+    # ---- ideas (docs/ideas.md, "Capture channels") ----------------------------------------------
+
+    def _idea_key(self, msg: IncomingMessage) -> str:
+        return f"chat_idea:{msg.service}:{msg.user_id}"
+
+    def _take_pending_idea(self, msg: IncomingMessage) -> bool:
+        engine = home_engine(self.hub.home)
+        if not get_setting(engine, self._idea_key(msg)):
+            return False
+        set_setting(engine, self._idea_key(msg), False)
+        return True
+
+    def _arm_idea(self, msg: IncomingMessage) -> None:
+        set_setting(home_engine(self.hub.home), self._idea_key(msg), True)
+
+    async def _idea(self, msg: IncomingMessage, text: str) -> str:
+        text = text.strip()
+        if not text:
+            self._ctx(msg)  # no repo chosen: say so now, not after they typed
+            self._arm_idea(msg)
+            return "💡 Send the idea as your next message: text, a voice message or a photo."
+        return self._capture(msg, text, "message")[1]
+
+    def _capture(self, msg: IncomingMessage, text: str, detail: str):
+        ctx = self._ctx(msg)
+        text = text[:MAX_IDEA_TEXT]
+        with Session(ctx.engine) as s:
+            row, _ = ideas.capture(s, text, "telegram", detail)
+            return ctx, f"💡 Saved idea #{row.id}: {row.title}", row
+
+    async def _idea_media(self, msg: IncomingMessage) -> str:
+        """A voice message or photo is always an idea: the person sent something that is not a command."""
+        self._take_pending_idea(msg)
+        if self._selected_id(msg) is None:
+            return "Choose a repo first: /repos"
+        voice = msg.media == "voice"
+        text = msg.text.strip() or (f"Voice note ({msg.duration} s)" if voice and msg.duration else "Voice note" if voice else "Photo")
+        ctx, reply, row = self._capture(msg, text, "voice note" if voice else "photo")
+        number = row.id
+        limit = ideas.MAX_FILE_BYTES
+        if msg.file_size is not None and msg.file_size > limit:
+            return f"{reply}\nThe file could not be attached: it is {ideas.mb(msg.file_size)}, the limit is {ideas.mb(limit)}."
+        try:
+            if self.download is None or msg.file_id is None:
+                raise NotImplementedError
+            data, mime = await self.download(msg.service, msg.file_id, limit)
+            if voice:
+                name, mime = f"voice-{number}.ogg", "audio/ogg"
+            else:
+                name, mime = "photo.jpg", mime if mime in ideas.IMAGE_MIMES else "image/jpeg"
+            with Session(ctx.engine) as s:
+                fresh = s.get(type(row), number)
+                assert fresh is not None
+                ideas.save_file(ctx.project, s, fresh, name, mime, data)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the idea is kept; say the file is not
+            log.info("chat: idea file not attached: %s", type(exc).__name__)
+            return f"💡 Saved idea #{number}, but the file could not be attached."
+        return f"{reply}\nThe {'audio' if voice else 'photo'} is attached."
 
     # ---- selected repo -------------------------------------------------------------------------
 
@@ -293,6 +366,8 @@ class ChatController:
             text += "\n\nWhat do you want to do?"
         row1 = [Button("📦 Repos", "r"), Button("🔀 Workflows", "w"), Button("📊 Status", "s")]
         row2 = [Button("➕ New task", "n")]
+        if repo_id is not None:
+            row2.append(Button("💡 Idea", "id"))
         if repo_id is not None and self._skills_on():  # toggle mifal-140-telegram-skills
             row2.append(Button("🧩 Skills", "z"))
         if repo_id is not None and merge_manager.enabled(self.hub.get(repo_id).project):
@@ -308,6 +383,8 @@ class ChatController:
         try:
             if data != "n":
                 self._take_pending_new(msg)
+            if data != "id":
+                self._take_pending_idea(msg)
             if not data.startswith("iy:"):  # a button other than "Send" ends "Answer"
                 notify.clear_pending(self.hub, msg)
             return await self._screen(msg, data)
@@ -351,6 +428,11 @@ class ChatController:
             set_setting(home_engine(self.hub.home), self._pending_key(msg), True)
             return self._exit("➕ New task\n\nSend the title as your next message. Extra lines become the "
                               "description. Tap Exit to cancel.")
+        if kind == "id":
+            self._ctx(msg)
+            self._arm_idea(msg)
+            return self._exit("💡 Idea\n\nSend the idea as your next message: text, a voice message or a photo. "
+                              "Tap Exit to cancel.")
         if kind == "h":
             return self._exit(HELP)
         if kind in ("i", "iy", "in"):

@@ -33,3 +33,19 @@ row in `idea_brief_versions` (`PUT /ideas/:id/brief`; the same text makes no ver
 - `cost_usd` on the idea is the total cost shown on the page (later tickets add to it).
 
 CLI: `mifal idea show|brief|close|reopen|link` (see `public/agents/cli.md`).
+
+## Capture channels
+
+Every channel ends in the same `POST /ideas` (`ideas.capture`); the idea keeps where it came from (`source_kind`, `source_detail`)
+and the detail page shows it in a banner ("Captured from Telegram · voice note", then one line on what that means).
+
+- The Ideas page box (`page`) and the header Quick add (`header`).
+- CLI: `mifal idea add "text"` (`cli`); `--source claude --detail "topic"` marks a Claude Code session (`claude`).
+- Claude skill: the `idea` skill of the `mifal-brain` plugin runs `mifal idea add --source claude`, or posts to the API.
+- Telegram (`telegram`): `/idea <text>`, or `/idea` / the 💡 Idea button and then the next message. A voice message or a photo
+  sent while a repo is chosen is always saved as an idea (no skill session needed): the voice note is kept as an audio file
+  (no transcription; the idea text is the caption or "Voice note (12 s)"), a photo as an image (text: its caption or "Photo").
+  Files are limited to 10 MB; a file that is too large or fails to download leaves the idea saved and says the file is missing.
+  Only users on the Telegram allow-list can capture. Plain text without `/idea` still shows the menu.
+- Save as idea (`run`): a button on a follow-up, a reviewer finding and a chat answer (run chat, follow-ups chat). One click
+  saves it, with detail `run #N · follow-up` / `reviewer finding` / `chat`; text over 2000 characters is cut.

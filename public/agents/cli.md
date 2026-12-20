@@ -569,19 +569,21 @@ example: mifal issue accept-design 42 --reason "fine as it is" --yes
 ## mifal idea add
 
 ```text
-mifal idea add TEXT [-t TAG] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+mifal idea add TEXT [-t TAG] [--source SOURCE] [--detail DETAIL] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
 Capture an idea.
 args:
   TEXT  str, required  The idea, as you would write it in a note. The first line becomes the title.
 options:
   -t, --tag   str, repeatable  A tag (free text, repeat for more). Without any, tags are suggested.
+  --source    str              Where it came from: cli (default) or claude (a Claude Code session).
+  --detail    str              A few words on the origin, shown on the idea (e.g. the session topic).
   --dry-run                    Print what it would do and change nothing.
   --json                       Print the raw JSON instead of formatted text.
   -r, --repo  str              Repo id (default: the registered repo containing the current directory).
   --url       str              Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
 output: one text line; --json: {schema, ok, idea{id,title,maturity,status,tags[],notes[]}, suggested_tags[]}
-exit: 0 ok, 2 bad usage (empty text), 3 mifal serve not reachable, 4 no such repo
+exit: 0 ok, 2 bad usage (empty text, unknown --source), 3 mifal serve not reachable, 4 no such repo
 changes: the running server: stores a new idea in the repo's database (never on GitHub)
 needs: mifal serve running, a registered repo
 example: mifal idea add "let the board show a dark mode" --tag ui

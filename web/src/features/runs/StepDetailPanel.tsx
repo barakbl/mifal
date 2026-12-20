@@ -195,7 +195,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
             <DiffView ticket={ticket} seq={seq} step={step.id} stats={d?.diff_files ?? null} />
           </TabsContent>
           <TabsContent value="verdict" className="pt-1">
-            {q.isPending ? <Skeleton className="h-24 w-full" /> : d?.verdict ? <VerdictView verdict={d.verdict} /> : <p className="text-sm text-muted-foreground">No verdict yet.</p>}
+            {q.isPending ? <Skeleton className="h-24 w-full" /> : d?.verdict ? <VerdictView verdict={d.verdict} ticket={ticket} /> : <p className="text-sm text-muted-foreground">No verdict yet.</p>}
           </TabsContent>
           <TabsContent value="result" className="pt-1">
             {q.isPending ? <Skeleton className="h-24 w-full" /> : d?.result ? <CheckResultView result={d.result} /> : <p className="text-sm text-muted-foreground">No result yet.</p>}

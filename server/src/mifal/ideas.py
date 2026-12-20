@@ -81,6 +81,13 @@ def create_idea(s: Session, text: str, tags: list[str] | None, source_kind: str,
     return row
 
 
+def capture(s: Session, text: str, source_kind: str, source_detail: str = "", tags: list[str] | None = None) -> tuple[IdeaRow, list[str]]:
+    """The one capture path (page, CLI, chat): tags given are kept as they are; without any, the suggestions are stored.
+    Returns the idea and the suggested tags."""
+    suggested = suggest_tags(text) if tags is None else []
+    return create_idea(s, text, tags if tags is not None else suggested, source_kind, source_detail), suggested
+
+
 def add_note(s: Session, row: IdeaRow, text: str, via: str) -> IdeaNoteRow:
     assert row.id is not None
     note = IdeaNoteRow(idea_id=row.id, text=text, via=via)

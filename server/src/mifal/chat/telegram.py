@@ -111,6 +111,23 @@ def make_transport(token: str) -> Transport:
     return call
 
 
+def _media_of(msg: dict[str, Any]) -> tuple[str, str, int | None, int | None] | None:
+    """(kind, file_id, duration, file_size) of a voice message or photo, else None."""
+    def num(v: Any) -> int | None:
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+    voice = msg.get("voice")
+    if isinstance(voice, dict) and isinstance(voice.get("file_id"), str):
+        return "voice", voice["file_id"], num(voice.get("duration")), num(voice.get("file_size"))
+    photos = msg.get("photo")
+    if isinstance(photos, list):
+        sizes = [p for p in photos if isinstance(p, dict) and isinstance(p.get("file_id"), str)]
+        if sizes:
+            best = max(sizes, key=lambda p: num(p.get("file_size")) or (num(p.get("width")) or 0) * (num(p.get("height")) or 0))
+            return "photo", best["file_id"], None, num(best.get("file_size"))
+    return None
+
+
 def _keyboard(reply: Reply) -> dict[str, Any]:
     return {"inline_keyboard": [
         [{"text": b.label, "url": b.url} if b.url else {"text": b.label, "callback_data": b.data} for b in row]
@@ -137,6 +154,7 @@ class TelegramService(ChatService):
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  jitter: Callable[[], float] = lambda: random.uniform(0, 1.0)) -> None:
         self._transport = transport or make_transport(token)
+        self._token = token
         self._key = _token_key(token)
         self._clock = clock
         self._sleep = sleep
@@ -163,6 +181,29 @@ class TelegramService(ChatService):
     async def send(self, chat_id: str, text: str) -> None:
         for chunk in split_message(text):
             await asyncio.to_thread(self._transport, "sendMessage", {"chat_id": chat_id, "text": chunk}, 15.0)
+
+    async def download(self, file_id: str, max_bytes: int) -> tuple[bytes, str]:
+        info = await asyncio.to_thread(self._transport, "getFile", {"file_id": file_id}, 15.0)
+        path = info.get("file_path") if isinstance(info, dict) else None
+        size = info.get("file_size") if isinstance(info, dict) else None
+        if not isinstance(path, str) or not path:
+            raise TelegramError("getFile: no file path")
+        if isinstance(size, int) and size > max_bytes:
+            raise TelegramError("getFile: file too large")
+        return await asyncio.to_thread(self._fetch, path, max_bytes)
+
+    def _fetch(self, path: str, max_bytes: int) -> tuple[bytes, str]:
+        req = urllib.request.Request(f"{API}/file/bot{self._token}/{path}")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - fixed https host
+                data = resp.read(max_bytes + 1)
+        except (urllib.error.URLError, OSError) as exc:
+            raise TelegramError(f"file download: {type(exc).__name__}") from None  # the URL carries the token
+        if len(data) > max_bytes:
+            raise TelegramError("file download: file too large")
+        ext = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+        mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "oga": "audio/ogg", "ogg": "audio/ogg"}.get(ext, "application/octet-stream")
+        return data, mime
 
     async def send_typing(self, chat_id: str) -> None:
         try:
@@ -297,12 +338,22 @@ class TelegramService(ChatService):
             await self._dispatch_callback(cq)
             return
         msg = upd.get("message")
-        if not isinstance(msg, dict) or not isinstance(msg.get("text"), str):
+        if not isinstance(msg, dict):
+            return
+        media = _media_of(msg)
+        if not isinstance(msg.get("text"), str) and media is None:
             return
         sender, chat = msg.get("from"), msg.get("chat")
         if not isinstance(sender, dict) or not isinstance(chat, dict) or "id" not in sender or "id" not in chat:
             return
         log.info("telegram update from sender %s", sender["id"])  # the id only, never the text
+        if media is not None:
+            kind, file_id, duration, size = media
+            caption = msg.get("caption")
+            await self._handle(IncomingMessage(
+                self.name, str(chat["id"]), str(sender["id"]), caption if isinstance(caption, str) else "",
+                media=kind, file_id=file_id, duration=duration, file_size=size))
+            return
         await self._handle(IncomingMessage(self.name, str(chat["id"]), str(sender["id"]), msg["text"]))
 
     async def _dispatch_callback(self, cq: dict[str, Any]) -> None:

@@ -46,6 +46,13 @@ describe('FollowUpsPage', () => {
     expect(screen.getAllByTestId('follow-up-run')[0]).toHaveAttribute('href', '/r/widgets/runs/7/2')
   })
 
+  it('has "Save as idea" on every card', async () => {
+    m.listFollowUps.mockResolvedValue([item(1, 'Fix A'), item(2, 'Fix B')])
+    renderPage()
+    expect(await screen.findAllByTestId('follow-up')).toHaveLength(2)
+    expect(screen.getAllByTestId('save-as-idea')).toHaveLength(2)
+  })
+
   it('creates a ticket and the item leaves the list', async () => {
     m.listFollowUps.mockResolvedValueOnce([item(1, 'Rename the helper')]).mockResolvedValue([])
     m.ticketFromFollowUp.mockResolvedValue({ number: 9, url: 'https://x/9', started: false, workflow: null })

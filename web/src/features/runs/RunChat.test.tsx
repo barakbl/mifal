@@ -8,7 +8,7 @@ import { renderWithProviders } from './testUtils'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { runChat: vi.fn(), activeSkills: vi.fn(), retryIssue: vi.fn(), createIssue: vi.fn() } }
+  return { ...mod, api: { runChat: vi.fn(), activeSkills: vi.fn(), retryIssue: vi.fn(), createIssue: vi.fn(), createIdea: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -40,6 +40,17 @@ describe('RunChat', () => {
     await say('and then?')
     await screen.findByText('More.')
     expect(m.runChat.mock.calls[1][3].messages.map((x: { role: string }) => x.role)).toEqual(['user', 'assistant', 'user'])
+  })
+
+  it('has "Save as idea" on the reply only, with the run as its source', async () => {
+    m.createIdea.mockResolvedValue({ idea: { id: 5 }, suggested_tags: [] })
+    m.runChat.mockResolvedValueOnce({ reply: 'The coder step failed.', actions: [] })
+    await openChat()
+    await say('what failed?')
+    await screen.findByText('The coder step failed.')
+    expect(screen.getAllByTestId('save-as-idea')).toHaveLength(1)
+    await userEvent.click(screen.getByTestId('save-as-idea'))
+    await waitFor(() => expect(m.createIdea).toHaveBeenCalledWith('test', { text: 'The coder step failed.', source_kind: 'run', source_detail: 'run #42 · chat' }))
   })
 
   it('has "Publish as page" on the reply, not on the user message or an error', async () => {

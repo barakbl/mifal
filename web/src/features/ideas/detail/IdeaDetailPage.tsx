@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeftIcon, CheckIcon, PencilIcon, SparklesIcon, TicketIcon, Undo2Icon } from 'lucide-react'
+import { ArrowLeftIcon, CheckIcon, MessageCircleIcon, PencilIcon, SparklesIcon, TicketIcon, Undo2Icon } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { SiteHeader } from '@/components/site-header'
@@ -14,7 +14,7 @@ import type { Idea } from '@/lib/api/types'
 import { repoPath, useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useCloseIdea, useDeleteIdea, useIdea, usePatchIdea, useReopenIdea } from '../hooks'
-import { maturityLabel, sourceText, STATUSES } from '../lib'
+import { maturityLabel, sourceInfo, STATUSES } from '../lib'
 import { ActionRow } from './ActionRow'
 import { BriefSection } from './BriefSection'
 import { CostLine } from './CostLine'
@@ -49,10 +49,27 @@ function Banner({ tone, children, testId }: { tone: 'violet' | 'blue' | 'amber' 
   return <div data-testid={testId} className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border p-3 text-sm', tones[tone])}>{children}</div>
 }
 
-function TicketRef({ n, slug }: { n: number; slug?: string }) {
+function TicketRef({ n, slug, prefix = '' }: { n: number; slug?: string; prefix?: string }) {
   return slug
-    ? <a href={`https://github.com/${slug}/issues/${n}`} target="_blank" rel="noreferrer noopener" className="font-semibold underline underline-offset-2">#{n}</a>
-    : <span className="font-semibold">#{n}</span>
+    ? <a href={`https://github.com/${slug}/issues/${n}`} target="_blank" rel="noreferrer noopener" className="font-semibold underline underline-offset-2">{prefix}#{n}</a>
+    : <span className="font-semibold">{prefix}#{n}</span>
+}
+
+/** Where the idea came from: the channel, its detail (a run links to its ticket) and one line on what that means. */
+function SourceBanner({ idea, slug }: { idea: Idea; slug?: string }) {
+  const { where, detail, explain, runNumber } = sourceInfo(idea)
+  return (
+    <div data-testid="idea-source" className="flex items-start gap-2.5 rounded-xl border bg-muted/40 p-3 text-sm">
+      <MessageCircleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="min-w-0">
+        <p className="break-words">
+          <strong>Captured from {where}</strong>
+          {detail && <> · {runNumber !== null ? <>{detail.split(`run #${runNumber}`)[0]}<TicketRef n={runNumber} slug={slug} prefix="run " />{detail.split(`run #${runNumber}`).slice(1).join(`run #${runNumber}`)}</> : detail}</>}
+        </p>
+        <p className="text-muted-foreground">{explain}</p>
+      </div>
+    </div>
+  )
 }
 
 function Title({ idea }: { idea: Idea }) {
@@ -155,7 +172,7 @@ export default function IdeaDetailPage() {
             <ul aria-label="Tags" className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">{idea.tags.map((t) => <li key={t}>#{t}</li>)}</ul>
           )}
         </div>
-        <p data-testid="idea-source" className="text-sm text-muted-foreground">{sourceText(idea)}</p>
+        <SourceBanner idea={idea} slug={slug} />
       </header>
 
       {suggest && (

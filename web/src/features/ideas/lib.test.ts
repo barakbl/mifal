@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeIdea } from './fixtures'
-import { activeGroup, filterIdeas, groupIdeas, haystack, matchText, NO_FILTERS, tagCounts } from './lib'
+import { activeGroup, filterIdeas, groupIdeas, haystack, matchText, NO_FILTERS, sourceInfo, tagCounts } from './lib'
 
 const dark = makeIdea(1, { title: 'Dark mode', tags: ['ui'], maturity: 'shaping', brief: 'Themes brief' })
 const backup = makeIdea(2, { title: 'Backup', tags: ['infra', 'bug'], status: 'parked' })
@@ -67,5 +67,17 @@ describe('tagCounts', () => {
   it('lists the starter set first, then used tags, with counts', () => {
     const out = tagCounts([dark, makeIdea(5, { tags: ['mine'] })], ['ui', 'bug'])
     expect(out).toEqual([{ tag: 'ui', count: 1 }, { tag: 'bug', count: 0 }, { tag: 'mine', count: 1 }])
+  })
+})
+
+describe('sourceInfo', () => {
+  it('names the channel, keeps the detail and explains each kind', () => {
+    expect(sourceInfo({ source_kind: 'telegram', source_detail: 'voice note' })).toEqual({
+      where: 'Telegram', detail: 'voice note', explain: 'Sent from your Telegram bot. The text is kept as written.', runNumber: null,
+    })
+    expect(sourceInfo({ source_kind: 'claude', source_detail: '' }).explain).toContain('Claude Code session')
+    expect(sourceInfo({ source_kind: 'page', source_detail: '' }).where).toBe('the Ideas page')
+    expect(sourceInfo({ source_kind: 'run', source_detail: 'run #118, step Tests' })).toMatchObject({ where: 'A run', runNumber: 118 })
+    expect(sourceInfo({ source_kind: 'run', source_detail: 'chat' }).runNumber).toBeNull()
   })
 })

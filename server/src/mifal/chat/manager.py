@@ -66,6 +66,7 @@ class ChatManager:
         self.hub = hub
         self.controller = ChatController(hub, self._allowed)
         self.controller.typing = self._typing
+        self.controller.download = self._download
         self._running: dict[str, ChatService] = {}
         self._errors: dict[str, str] = {}
         #: the connection test run once after a service starts (it learns the bot's @username)
@@ -78,6 +79,12 @@ class ChatManager:
         svc = self._running.get(service)
         if svc is not None:
             await svc.send_typing(chat_id)
+
+    async def _download(self, service: str, file_id: str, max_bytes: int) -> tuple[bytes, str]:
+        svc = self._running.get(service)
+        if svc is None:
+            raise NotImplementedError(f"{service} is not running")
+        return await svc.download(file_id, max_bytes)
 
     def _env(self) -> dict[str, str]:
         return load_chat_env(self.hub.home.root)

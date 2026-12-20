@@ -469,6 +469,17 @@ def test_exempt_commands_have_no_json_option():
     assert cli_json.EXEMPT.keys() >= EXEMPT
 
 
+def test_idea_add_sends_the_source_and_rejects_unknown_ones(fake_client):
+    sent: list[dict] = []
+    real = fake_client.post
+    fake_client.post = lambda path, body=None: (sent.append(body), real(path, body))[1]  # noqa: E731
+    result = runner.invoke(app, ["idea", "add", "dark mode", "--source", "claude", "--detail", "  refactor chat  ", "--json"])
+    assert result.exit_code == 0, (result.stdout, result.stderr)
+    assert sent == [{"text": "dark mode", "source_kind": "claude", "source_detail": "refactor chat"}]
+    assert_error(runner.invoke(app, ["idea", "add", "x", "--source", "telegram", "--json"]), "usage", 2, "use --source cli or --source claude")
+    assert len(sent) == 1
+
+
 def test_idea_errors_and_dry_run(fake_client):
     assert_error(runner.invoke(app, ["idea", "add", "   ", "--json"]), "usage", 2)
     assert_error(runner.invoke(app, ["idea", "add", "missing", "--json"]), "usage", 2, "mifal idea add --help")
