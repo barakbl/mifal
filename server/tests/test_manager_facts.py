@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -143,11 +143,11 @@ def test_a_step_that_declares_its_wait_is_read_from_waiting_on(ctx, rt):
     record, _ = running_tests(ctx, rt)
     step = record.steps[0]
     step.waiting_on = WaitingOn(kind="baseline", sha="abcdef123456", since=ago(3), done=412, total=1180, failed=3)
-    wait = facts.step_wait(rt, record, step, datetime.now(timezone.utc))
+    wait = facts.step_wait(rt, record, step, NOW)
     assert wait is not None and wait.kind == "baseline" and wait.sha == "abcdef123456"
     assert "baseline 412 done, 3 failed of 1180" in wait.text() and "progressing" in wait.text()
     step.waiting_on = WaitingOn(kind="baseline", sha="abcdef123456", since=ago(3), ahead=2)
-    assert "the baseline itself waits for a slot (2 ahead)" in facts.step_wait(rt, record, step, datetime.now(timezone.utc)).text()
+    assert "the baseline itself waits for a slot (2 ahead)" in facts.step_wait(rt, record, step, NOW).text()
 
 
 def test_a_step_in_the_slot_queue_says_how_many_are_ahead(ctx, rt):
