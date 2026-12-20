@@ -228,25 +228,36 @@ def test_phone_nav_lightbox_controls_and_tap_targets() -> None:
     assert 'aria-label="Show the previous screenshot"' in html and 'aria-label="Show the next screenshot"' in html
 
 
-MEDIA_URL = "https://barakbl.github.io/mifal-media/"  # the films' own Pages repo (docs/site.md, "The CLI + UI video")
+MEDIA_URL = "https://barakbl.github.io/mifal-media/"  # the films' own Pages repo (docs/site.md, "Where the films live")
+FILMS = ("idea-to-page", "cli-ui")  # the hero carousel, in order (docs/site.md)
 
 
-def test_the_cli_ui_video_streams_from_the_media_site_with_a_local_poster() -> None:
+def test_the_videos_stream_from_the_media_site_with_local_posters() -> None:
     html = INDEX.read_text(encoding="utf-8")
-    tag = re.search(r"<video\b[^>]*>", html)
-    assert tag, "the hero has no <video>"
-    for attr in (" muted", " loop", " playsinline", ' preload="none"'):
-        assert attr in tag.group(0), f"<video> lacks{attr}"
-    assert "autoplay" not in tag.group(0)  # site.js starts it once in view, after the page has loaded
+    tags = re.findall(r"<video\b[^>]*>", html)
+    assert len(tags) == len(FILMS), "one <video> per film"
+    for tag in tags:
+        for attr in (" muted", " loop", " playsinline", ' preload="none"'):
+            assert attr in tag, f"<video> lacks{attr}"
+        assert "autoplay" not in tag  # site.js starts it once in view, after the page has loaded
     sources = re.findall(r'<source src="([^"]+)" type="video/(?:webm|mp4)"', html)
-    assert sources == [f"{MEDIA_URL}cli-ui-{theme}.{ext}" for theme in ("dark", "light") for ext in ("webm", "mp4")]
+    assert sources == [f"{MEDIA_URL}{film}-{theme}.{ext}" for film in FILMS for theme in ("dark", "light") for ext in ("webm", "mp4")]
     # the films are not in this repo, where git would keep every take; the posters are, so the page paints without them
     assert not [*PUBLIC.rglob("*.mp4"), *PUBLIC.rglob("*.webm"), *PUBLIC.rglob("*.mov")]
-    for theme in ("light", "dark"):
-        assert (PUBLIC / "video" / f"cli-ui-{theme}-poster.jpg").is_file()
-    assert 'srcset="video/cli-ui-dark-poster.jpg" media="(prefers-color-scheme: dark)"' in html
-    # the text under it says what the film shows and why the CLI is there
-    caption = re.search(r'<figcaption id="film-cli-ui">(.*?)</figcaption>', html, re.S)
-    assert caption
+    for film in FILMS:
+        for theme in ("light", "dark"):
+            assert (PUBLIC / "video" / f"{film}-{theme}-poster.jpg").is_file()
+        assert f'srcset="video/{film}-dark-poster.jpg" media="(prefers-color-scheme: dark)"' in html
+    # only the first film's poster is part of the first paint
+    posters = re.findall(r'<img src="video/([a-z-]+)-light-poster\.jpg"[^>]*>', html)
+    assert posters == list(FILMS)
+    first, *rest = re.findall(r'<img src="video/[^"]+"[^>]*>', html)
+    assert 'fetchpriority="high"' in first and all('loading="lazy"' in r and "fetchpriority" not in r for r in rest)
+    # the text under each says what the film shows
+    captions = {k: re.search(rf'<figcaption id="film-{k}">(.*?)</figcaption>', html, re.S) for k in ("idea", "cli-ui")}
+    idea, cli = captions["idea"], captions["cli-ui"]
+    assert idea and cli
+    for words in ("planner chat", "Design Studio", "live demos", "brain", "fake mode"):
+        assert words in idea.group(1), f"the idea-to-page caption lost {words!r}"
     for words in ("CLI and UI", "agent-first", "scripts", "--json"):
-        assert words in caption.group(1), f"the video's caption lost {words!r}"
+        assert words in cli.group(1), f"the CLI + UI caption lost {words!r}"

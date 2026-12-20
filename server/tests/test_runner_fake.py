@@ -65,6 +65,38 @@ def test_structured_rule_by_node_and_attempt(tmp_path: Path, script: Path) -> No
     assert res2.structured["verdict"] == "approve"
 
 
+def test_prompt_rule_is_a_regex_searched_in_the_prompt(tmp_path: Path) -> None:
+    script = tmp_path / "script.yaml"
+    script.write_text(
+        'responses:\n'
+        '  - match: {prompt: "^# Design build[\\\\s\\\\S]*Option b of"}\n'
+        '    text: "option b"\n'
+        '  - match: {prompt: "^# Design build"}\n'
+        '    text: "any build"\n'
+    )
+    runner = FakeAgentRunner(script)
+    build = "# Design build\n\nOption {} of 3: Night shift. Direction: dark."
+    assert run(runner, agent_request(tmp_path, prompt=build.format("b")))[0].text == "option b"
+    assert run(runner, agent_request(tmp_path, prompt=build.format("a")))[0].text == "any build"
+    # `^` is a line start, so a header quoted inside another prompt does not match
+    res, _ = run(runner, agent_request(tmp_path, prompt="# Issue #7\n\nquote: # Design build"))
+    assert res.text not in ("option b", "any build")
+
+
+def test_a_planner_rule_text_is_the_plan_file(tmp_path: Path) -> None:
+    from mifal.runtime.roles import planner_schema
+
+    script = tmp_path / "script.yaml"
+    script.write_text('responses:\n  - match: {role: planner}\n    text: "## Goal\\n\\nShip #{ticket}.\\n\\n## Tests\\n\\n- Stub: R1"\n')
+    req = agent_request(tmp_path, role="planner", node_name="Planner", output_schema=planner_schema(["code"], 3))
+    res, _ = run(FakeAgentRunner(script), req)
+    assert res.status == "ok" and res.structured is not None
+    assert (req.step_dir / "plan.md").read_text() == "## Goal\n\nShip #7.\n\n## Tests\n\n- Stub: R1"
+    # without a rule the default plan is written
+    run(FakeAgentRunner(), req)
+    assert (req.step_dir / "plan.md").read_text().startswith("## Goal\n\nDeliver:")
+
+
 def test_edits_placeholders_and_tool_calls(tmp_path: Path, script: Path) -> None:
     req = agent_request(tmp_path, attempt=2)
     res, c = run(FakeAgentRunner(script), req)

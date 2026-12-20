@@ -49,7 +49,8 @@ participant whose ticket text holds `[fake:fail]` fails.
 Issue #411: the `manager` role answers a valid decision (resume or send back, recommended 0, confidence 0.9); rules
 can match the `model` (Sonnet or Opus) to script an escalation.
 
-`node` matches the node name or the agent file. Rules without a matching `text`/`structured` fall back to a
+`node` matches the node name or the agent file; `prompt` is a regular expression searched in the prompt (`^` matches at
+a line start), for jobs that differ only by their prompt, such as the design studio's (`^# Design build` with `Option b of`). Rules without a matching `text`/`structured` fall back to a
 role-based default (plan, coder summary, approving verdict, repository exploration).
 """
 
@@ -210,17 +211,18 @@ class FakeAgentRunner:
         structured = merged.get("structured")
         text = merged.get("text")
         base = _role_default(req)
+        subst = {"{ticket}": req.ticket, "{attempt}": str(req.attempt), "{node}": req.node_name}
         if structured is None and req.output_schema is not None:
             structured = base.structured or generate_from_schema(req.output_schema)
         if text is None:
             from_base = structured is base.structured and base.plan_file is not None
             text = base.text if from_base else _structured_text(structured) if structured is not None else base.text
-        if structured is base.structured and base.plan_file is not None:  # the planner's plan.md (not for scripted rules)
-            req.step_dir.mkdir(parents=True, exist_ok=True)
-            (req.step_dir / "plan.md").write_text(base.plan_file, encoding="utf-8")
+        if structured is base.structured and base.plan_file is not None:  # the planner's plan.md (not for scripted `structured`)
+            req.step_dir.mkdir(parents=True, exist_ok=True)  # a rule's own `text` is the plan
+            plan_md = base.plan_file if merged.get("text") is None else _fill(str(text), subst)
+            (req.step_dir / "plan.md").write_text(plan_md, encoding="utf-8")
         edits = merged["edits"] if "edits" in merged else base.edits
         tool_calls = merged["tool_calls"] if "tool_calls" in merged else base.tool_calls
-        subst = {"{ticket}": req.ticket, "{attempt}": str(req.attempt), "{node}": req.node_name}
         return _Plan(
             text=_fill(str(text), subst), structured=structured,
             edits=[{k: _fill(v, subst) if isinstance(v, str) else v for k, v in e.items()} for e in edits],
@@ -260,6 +262,9 @@ def _matches(match: dict[str, Any], req: AgentRequest) -> bool:
                 return False
         elif key == "model":  # the manager's Sonnet and Opus calls tell the two apart
             if req.model != want:
+                return False
+        elif key == "prompt":  # a regular expression searched in the prompt (`^` is a line start)
+            if not re.search(str(want), req.prompt, re.MULTILINE):
                 return False
         else:
             raise FakeScriptError(f"unknown match key {key!r}")
