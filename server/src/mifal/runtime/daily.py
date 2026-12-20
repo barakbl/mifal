@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from ..schemas import (
-    ActionItemOut, AgentReportOut, DailyEntry, DailyItem, DailyParticipant, DailyRecap, DailyState, DailyView, ScrumSummaryOut, ScrumTurnOut,
+    ActionItemOut, AgentReportOut, ChallengeAnswerOut, ChallengerReportOut, DailyEntry, DailyItem, DailyParticipant, DailyRecap, DailyState, DailyView, ScrumSummaryOut, ScrumTurnOut,
 )
 from ..util import iso
 from . import daily_facts as facts
@@ -112,6 +112,8 @@ class _Live:
     ended_by: str | None = None
     nobody_since: float | None = None
     task: asyncio.Task[None] | None = None
+    #: the challenges the Challenger named: the only ones an answer in the stand-up may touch
+    named_challenges: dict[int, str] = field(default_factory=dict)
 
     def present(self) -> int:
         return sum(1 for u in self.users.values() if u.joined and (u.streams > 0 or not u.seen_stream))
@@ -230,6 +232,9 @@ class DailyService:
         found = facts.participants(self.rt, recap)
         if not found and not recap.happened():
             raise DailyError(409, "no_participants", NO_PARTICIPANTS)
+        seat = facts.challenger_seat(self.rt, recap)  # speaks last; None with the toggle off
+        if seat is not None:
+            found = [*found, seat]
         users = {user_id: _User(name=name)}
         daily_id = store.create(
             self.rt.engine, started_at=started_at, started_by=name or user_id, participants=found,
@@ -472,11 +477,12 @@ class DailyService:
         live.speaking = p.node_name
         self._notify(live)
         system, _meta = prompts.agent_prompt(self.rt, p.agent_file)
-        brief = prompts.agent_wrapper(p, facts.packet(self.rt, p), question, self._transcript(live)[-20:])
+        seat = p.role == facts.CHALLENGER_ROLE
+        brief = prompts.agent_wrapper(p, facts.packet(self.rt, p, live.recap), question, self._transcript(live)[-20:])
         try:
             reply = await self._ask(
                 role="reviewer", agent_file=p.agent_file, node_name=f"Daily: {p.node_name}", system=system, prompt=brief,
-                model_cls=AgentReportOut, model=prompts.MODEL, tools=[], max_turns=AGENT_TURNS,  # the packet is all it needs; permission_mode dontAsk denies every unlisted tool
+                model_cls=ChallengerReportOut if seat else AgentReportOut, model=prompts.MODEL, tools=[], max_turns=AGENT_TURNS,  # the packet is all it needs; permission_mode dontAsk denies every unlisted tool
                 timeout_s=AGENT_TIMEOUT_S, budget=AGENT_BUDGET_USD, live=live,
             )
         finally:
@@ -491,6 +497,7 @@ class DailyService:
             )
         else:
             out: AgentReportOut = reply.data
+            named = self._named(live, out) if seat else []
             text = out.report.strip()
             if out.blockers.strip():
                 text += f"\n\nBlockers: {out.blockers.strip()}"
@@ -500,10 +507,57 @@ class DailyService:
                 text = f"In progress: {text}"
             self._say(
                 live, "agent_report", p.node_name, text, in_progress=p.in_progress, **common,
-                data={"key": p.key, "run_seq": p.run_seq, "blockers": out.blockers, "next": out.next},
+                data={"key": p.key, "run_seq": p.run_seq, "blockers": out.blockers, "next": out.next,
+                      **({"challenges": named} if seat else {})},
             )
         live.waiting_for = [k for k in live.waiting_for if k != p.key]
         self._notify(live)
+
+    def _named(self, live: _Live, out: AgentReportOut) -> list[int]:
+        """The ids the Challenger names: only real challenges, at most 3, kept so an answer can touch them."""
+        from .. import challenges
+
+        wanted = [n for n in dict.fromkeys(getattr(out, "challenges", []))]
+        named: list[int] = []
+        for n in wanted:
+            try:
+                row = challenges.get_challenge(self.rt.engine, n)
+            except challenges.ChallengeError:
+                continue  # an id the agent made up is not named
+            named.append(n)
+            live.named_challenges[n] = row.title
+            if len(named) == facts.MAX_NAMED:
+                break
+        return named
+
+    def _apply_answers(self, live: _Live, answers: list[ChallengeAnswerOut]) -> None:
+        """An accept or a dismissal said in the stand-up is applied to the card by code, never by the model: only a
+        challenge the Challenger named, only with the toggle on. A refusal is a line of the transcript; the daily goes on."""
+        from .. import challenges
+
+        if not answers or not challenges.enabled(self.rt.project.home):
+            return
+        who = f"user:{self._last_speaker(live)}"
+        for a in answers:
+            if a.id not in live.named_challenges:
+                self._say(live, "system", "", f"Could not apply: #{a.id} was not named by the Challenger in this daily")
+                continue
+            try:
+                if a.action == "accept":
+                    challenges.accept(self.rt.engine, a.id, self.clock.now(), who)
+                else:
+                    challenges.dismiss(self.rt.engine, a.id, self.clock.now(), who, a.reason)
+            except challenges.ChallengeError as exc:
+                self._say(live, "system", "", f"Could not apply: {exc.message}", data={"challenge": a.id, "action": a.action, "applied": False})
+                continue
+            done = "accepted" if a.action == "accept" else "dismissed"
+            self._say(live, "system", "", f"Challenge #{a.id} {done}", data={"challenge": a.id, "action": a.action, "applied": True})
+
+    def _last_speaker(self, live: _Live) -> str:
+        for e in reversed(self._transcript(live)):
+            if e.kind == "user" and e.speaker:
+                return e.speaker
+        return "stand-up"
 
     def _resolve(self, live: _Live, key: str) -> DailyParticipant | None:
         want = key.strip().lower()
@@ -545,7 +599,9 @@ class DailyService:
             fresh = live.unanswered > 0
             live.unanswered, live.turns = 0, live.turns + 1
             reply = await self._scrum(
-                live, prompts.turn_brief(live.participants, self._transcript(live), live.turns, MAX_TURNS, fresh, live.recap), ScrumTurnOut,
+                live, prompts.turn_brief(
+                    live.participants, self._transcript(live), live.turns, MAX_TURNS, fresh, live.recap, sorted(live.named_challenges.items()),
+                ), ScrumTurnOut,
             )
             if reply.data is None:
                 if reply.limited:
@@ -555,6 +611,7 @@ class DailyService:
                     live.ended_by = "error"
                 return
             turn: ScrumTurnOut = reply.data
+            self._apply_answers(live, turn.answers)
             self._say(live, "scrum_master", "Scrum master", turn.say)
             need_turn = False
             asked = [(p, a.question) for a in turn.ask if (p := self._resolve(live, a.agent)) is not None][:3]

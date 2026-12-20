@@ -624,8 +624,19 @@ def _daily_default(req: AgentRequest) -> _Base:
                     {"title": "Add a test for the reported edge case", "body": "Cover it in the suite.", "why": "An agent mentioned it."},
                 ],
             })
-        return _Base(text="", structured={"say": "Thanks, that covers it. Ending the daily.", "ask": [], "end": True})
+        answers: list[dict[str, Any]] = []
+        last = next((ln for ln in reversed(prompt.splitlines()) if ln.startswith("[user")), "")
+        said = re.search(r"\b(accept|dismiss) #(\d+)(?::\s*(.*))?$", last)
+        if said:
+            answers.append({"id": int(said.group(2)), "action": said.group(1), "reason": (said.group(3) or "").strip()})
+        return _Base(text="", structured={"say": "Thanks, that covers it. Ending the daily.", "ask": [], "end": True, "answers": answers})
     facts = prompt.split("## Your facts", 1)[-1].split("\n## ", 1)[0]
+    if req.node_name == "Daily: Challenger":  # speaks last: the ids of the `Challenge #N` lines (the code keeps 3)
+        ids = [int(n) for n in re.findall(r"^Challenge #(\d+)", facts, re.M)]
+        return _Base(text="", structured={
+            "report": "Fake report: the finished work took its rounds; the open challenges are named below.",
+            "blockers": "", "next": "Decide the challenges that are proven.", "challenges": ids,
+        })
     if "[fake:fail]" in facts:
         return _Base(text="", error="Fake daily failure")
     mid = "so far " if "mid-run" in facts else ""

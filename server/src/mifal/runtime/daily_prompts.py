@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("mifal.daily")
 
 SCRUM_FILE = "agent-scrum-master.md"
+CHALLENGER_AGENT_FILE = "agent-challenger.md"
 MODEL = "claude-sonnet-5-5"
 #: how much of the transcript a brief carries (characters, from the end)
 CUT_TRANSCRIPT = 14000
@@ -26,8 +27,18 @@ CUT_ENTRY = 1200
 FALLBACK_PROMPT = "You are an agent of a software factory taking part in a daily stand-up."
 
 
+CHALLENGER_FALLBACK = (
+    "You are the Challenger of a software factory, taking part in a daily stand-up. You speak last. Start from the facts "
+    "(the scorecards of finished runs and the open challenges) and say, in plain words, what the other agents left out: "
+    "what a finished ticket really cost and why (for example \"The Coder says #1143 is done. It took 3 rounds, because the "
+    "plan missed the web tests.\"). Name at most 3 challenges, by their id in `challenges`. Never invent a number or a "
+    "challenge the facts do not show."
+)
+
+
 def agent_prompt(rt: Runtime, file: str) -> tuple[str, AgentMeta | None]:
-    """The agent's prompt: the repo's copy of the file, else the seed that ships with mifal, else a generic line."""
+    """The agent's prompt: the repo's copy of the file, else the seed that ships with mifal, else a generic line (for
+    the Challenger's seat, a built-in prompt while its agent file does not exist)."""
     try:
         meta = load_agent_meta(rt.project, file)
     except ValueError:
@@ -37,12 +48,16 @@ def agent_prompt(rt: Runtime, file: str) -> tuple[str, AgentMeta | None]:
     try:
         seed = (resources.files("mifal") / "seeds" / "agents" / file).read_text(encoding="utf-8")
     except (OSError, ValueError):
+        if file == CHALLENGER_AGENT_FILE:
+            return CHALLENGER_FALLBACK, None
         log.warning("daily: no agent file %s", file)
         return FALLBACK_PROMPT, None
     return strip_frontmatter(seed).strip(), None
 
 
 def participant_line(p: DailyParticipant) -> str:
+    if p.role == "challenger":
+        return f"- key `{p.key}`: {p.node_name}, speaks last: what the finished work cost and why, and the open challenges"
     where = f"#{p.ticket} {untrusted(cut(p.title, 120))}" if p.ticket is not None else "a repository run"
     mid = " (mid-run, report is progress so far)" if p.in_progress else ""
     return f"- key `{p.key}`: {p.node_name} on {where}, run {p.run_seq} is {p.run_status}{mid}"
@@ -79,6 +94,8 @@ def recap_block(recap: DailyRecap | None) -> str:
             f"Brain: {c.expiring_candidates} learning{'s' if c.expiring_candidates != 1 else ''} seen once "
             "expire this week unless someone keeps them (Knowledge page: Seen once)."
         )
+    if recap.challenger.any():
+        lines.append(recap.challenger.line())
     for m in recap.merged:
         cost = f", ${m.cost_usd:.2f}" if m.cost_usd else ""
         phase = f", longest phase {m.longest_phase} ({time_report.format_ms(m.longest_phase_ms)})" if m.longest_phase else ""
@@ -108,7 +125,7 @@ def opening_brief(participants: list[DailyParticipant], recap: DailyRecap | None
 
 def turn_brief(
     participants: list[DailyParticipant], entries: list[DailyEntry], turn: int, max_turns: int, new_from_people: bool,
-    recap: DailyRecap | None = None,
+    recap: DailyRecap | None = None, named: list[tuple[int, str]] | None = None,
 ) -> str:
     block = recap_block(recap)
     lines = [
@@ -117,6 +134,12 @@ def turn_brief(
     ]
     if new_from_people:
         lines += ["A person wrote since your last turn: answer them first.", ""]
+    if named:
+        lines += [
+            "Challenges the Challenger named in this daily:", *(f"- #{n} {untrusted(cut(t, 120))}" for n, t in named),
+            "When a person said to accept one, or to dismiss one and why, put it in `answers` (`id`, `action` accept or "
+            "dismiss, `reason` for a dismissal). Leave `answers` empty otherwise; never decide for them.", "",
+        ]
     lines += [
         "Reply briefly. Ask a participant (by its key) only when a real question is open. Set `end` when every report is in "
         "and nothing is left to ask or answer.",

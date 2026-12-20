@@ -144,18 +144,34 @@ class AskedAgent(BaseModel):
     question: str
 
 
+class ChallengeAnswerOut(BaseModel):
+    """A person's answer on a challenge the Challenger named, said in the stand-up. Code applies it to the card."""
+
+    id: int
+    action: Literal["accept", "dismiss"]
+    reason: str = ""
+
+
 class ScrumTurnOut(BaseModel):
-    """The scrum master's turn: what it says, who it asks next, and whether the daily is over."""
+    """The scrum master's turn: what it says, who it asks next, and whether the daily is over. `answers` only when a
+    person said accept or dismiss (with a reason) on a challenge the Challenger named."""
 
     say: str
     ask: list[AskedAgent] = Field(default_factory=list)
     end: bool = False
+    answers: list[ChallengeAnswerOut] = Field(default_factory=list)
 
 
 class AgentReportOut(BaseModel):
     report: str
     blockers: str = ""
     next: str = ""
+
+
+class ChallengerReportOut(AgentReportOut):
+    """The Challenger's report: the same as any participant's, plus the ids of the challenges it names (at most 3 are kept)."""
+
+    challenges: list[int] = Field(default_factory=list)
 
 
 class ActionItemOut(BaseModel):

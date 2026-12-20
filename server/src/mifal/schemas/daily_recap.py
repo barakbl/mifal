@@ -77,6 +77,36 @@ class RecapBrain(BaseModel):
         return bool(self.warned or self.flagged)
 
 
+class RecapChallenger(BaseModel):
+    """The Challenger in the window (docs/challenger.md, "In the daily"): challenges raised, challenges proven and waiting
+    for the owner, notes it retired itself, and the week's spend. No new, proven or retired: no line (spend alone is none)."""
+
+    new: int = 0
+    proven: int = 0
+    retired: int = 0
+    spent_usd: float = 0.0
+    cap_usd: float = 0.0
+
+    def any(self) -> bool:
+        return bool(self.new or self.proven or self.retired)
+
+    def line(self) -> str:
+        """`Challenger: 2 new, 1 proven and waiting for you, retired 1 note, $6.40 of $25 used`; "" when `any()` is false."""
+        if not self.any():
+            return ""
+        parts = []
+        if self.new:
+            parts.append(f"{self.new} new")
+        if self.proven:
+            parts.append(f"{self.proven} proven and waiting for you")
+        if self.retired:
+            parts.append(f"retired {self.retired} note{'s' if self.retired != 1 else ''}")
+        if self.cap_usd > 0:
+            cap = f"{self.cap_usd:.0f}" if float(self.cap_usd).is_integer() else f"{self.cap_usd:.2f}"
+            parts.append(f"${self.spent_usd:.2f} of ${cap} used")
+        return "Challenger: " + ", ".join(parts)
+
+
 class DailyRecap(BaseModel):
     since: str
     until: str
@@ -89,6 +119,7 @@ class DailyRecap(BaseModel):
     items: list[RecapItem] = Field(default_factory=list)
     counts: RecapCounts = Field(default_factory=RecapCounts)
     brain: RecapBrain = Field(default_factory=RecapBrain)
+    challenger: RecapChallenger = Field(default_factory=RecapChallenger)
 
     def happened(self) -> bool:
         """Something happened in the window (the last daily's open items alone do not count)."""

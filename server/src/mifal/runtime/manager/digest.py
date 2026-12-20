@@ -69,13 +69,17 @@ def summarize(engine: Engine, now: datetime, days: int = DEFAULT_DAYS) -> list[M
     return [by_day[d] for d in sorted(by_day, reverse=True)]
 
 
-def build(engine: Engine, day: str, now: datetime) -> str:
-    """The digest of `day`: what was handled, what waits now and the cost. Empty when there is nothing to say."""
+def build(engine: Engine, day: str, now: datetime, challenger_line: str = "") -> str:
+    """The digest of `day`: what was handled, what waits now and the cost, then the Challenger's line (the same line as
+    the daily's recap; "" when it has nothing to say or its toggle is off). Empty when there is nothing to say."""
     mine = next((d for d in summarize(engine, now, MAX_DAYS) if d.day == day), ManagerDaySummary(day=day))
     waiting = len([r for r in store.list_problems(engine, "waiting_owner") if r.kind != store.DIGEST_KIND])
-    if not (mine.handled_alone or waiting or mine.cost_usd):
-        return ""
-    return f"Manager, {day}: handled alone {mine.handled_alone} · waiting for you {waiting} · cost ${mine.cost_usd:.2f}"
+    parts = []
+    if mine.handled_alone or waiting or mine.cost_usd:
+        parts.append(f"Manager, {day}: handled alone {mine.handled_alone} · waiting for you {waiting} · cost ${mine.cost_usd:.2f}")
+    if challenger_line:
+        parts.append(challenger_line)
+    return " · ".join(parts)  # one line: the inbox item and Telegram show a single summary
 
 
 def maybe_send(rt: Runtime) -> bool:
@@ -88,7 +92,11 @@ def maybe_send(rt: Runtime) -> bool:
     if _utc(now).astimezone(timezone.utc).hour < SEND_HOUR_UTC or get_setting(rt.engine, SENT_KEY) == today:
         return False
     set_setting(rt.engine, SENT_KEY, today)  # once a day, whether or not there is something to say
-    text = build(rt.engine, day_of(now - timedelta(days=1)), now)
+    yesterday = _utc(now).astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    from ..daily_facts import challenger_line  # the toggle `mifal-1204-challenger` off: an empty line
+
+    line = challenger_line(rt, yesterday.isoformat(), _utc(now).isoformat()).line()
+    text = build(rt.engine, day_of(now - timedelta(days=1)), now, line)
     if not text:
         return False
     key = f"digest:{today}"
