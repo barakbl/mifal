@@ -34,7 +34,7 @@ from .triage import (
     TriageRunnerUp, TriageSkipped, TriageSuggestion, TriageTicket, UndoBatchRequest, UndoBatchResult,
 )
 from .challenge import (
-    Challenge, ChallengeBudget, ChallengeBudgetBlocked, ChallengeBudgetChallenge, ChallengeBudgetWeek, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeEvidence, Ruling,
+    Challenge, ChallengeBudget, ChallengeBudgetBlocked, ChallengeBudgetChallenge, ChallengeBudgetWeek, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeEvidence, ChallengeLookRequest, ChallengeLookResult, ChallengerLook, LookEvidence, Ruling,
 )
 from .fact_check import FactCheck, FactCheckCreateRequest, FactCheckDetail, FactCheckRun
 from .attention import (
@@ -232,8 +232,8 @@ from .workflow import (
 from .scorecard import ScorecardList, ScorecardOut  # noqa: F401
 
 __all__ = [
-    "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "Ruling",
     "FactCheck", "FactCheckCreateRequest", "FactCheckDetail", "FactCheckRun",
+    "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "ChallengeLookRequest", "ChallengeLookResult", "ChallengerLook", "LookEvidence", "Ruling",
     "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",
     "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",
     "IdeaQuestionChoice", "IdeaTriageImage", "IdeaTriageMode", "IdeaTriagePreview", "IdeaTriageQuestion", "IdeaTriageRequest", "IdeaTriageResult", "IdeaTriagedTicket", "IdeaTriageTicket",

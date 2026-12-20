@@ -196,13 +196,24 @@ def _event(
     ))
 
 
+def add_event(
+    engine: Engine, challenge_id: int, now: datetime, kind: str, who: str, why: str = "", data: dict[str, Any] | None = None,
+) -> None:
+    """Add one event to a challenge's history (a look, a refused look). 404 for an unknown challenge."""
+    with Session(engine) as s:
+        _get(s, challenge_id)
+        _event(s, challenge_id, now, kind, who, why, data=data)
+        s.commit()
+
+
 def open_challenge(
     engine: Engine, paths: RuntimePaths, draft: ChallengeDraft, now: datetime, *, who: str = "rule",
-    home: Any = None, note_exists: Callable[[str], bool] = lambda _id: False,
+    home: Any = None, note_exists: Callable[[str], bool] = lambda _id: False, force_card: bool = False,
 ) -> OpenResult:
     """Record one case of (kind, subject). The evidence is checked first (a miss drops the challenge and counts it);
     then the case joins the open card of its kind and subject, or the card rule decides: 3 cases in 30 days, or one
-    of $10 or more, makes a card, else the case stays a note on the run's scorecard."""
+    of $10 or more, makes a card, else the case stays a note on the run's scorecard. `force_card` (a paid look, #1213)
+    skips the count: a case with checked evidence makes a card at once, or joins the open one."""
     if not enabled(home):
         raise ChallengerOff(TOGGLE)
     if draft.target not in TARGETS:
@@ -242,7 +253,7 @@ def open_challenge(
             )).all()
             if c.at >= since  # one clock, one format: ISO strings of the same zone sort as time
         ]
-        if len(cases) < CARD_CASES and not any((c.cost_usd or 0) >= CARD_COST_USD for c in cases):
+        if not force_card and len(cases) < CARD_CASES and not any((c.cost_usd or 0) >= CARD_COST_USD for c in cases):
             s.commit()
             return OpenResult("note", "a note on the run's scorecard: not enough cases for a card", case_id=case.id)
         card = ChallengeRow(

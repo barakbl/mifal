@@ -66,6 +66,7 @@ const ROLE_STYLE: Record<AgentRole, string> = {
   librarian: 'bg-muted text-muted-foreground',
   orchestrator: 'bg-muted text-muted-foreground',
   manager: 'bg-muted text-muted-foreground',
+  challenger: 'bg-muted text-muted-foreground',
 }
 export function RoleChip({ role }: { role: AgentRole }) {
   return (

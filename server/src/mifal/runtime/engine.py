@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import disk, features, ticket_questions
+from .. import challenges, disk, features, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -157,6 +157,7 @@ from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
 
+CHALLENGER_CHECK_S = 3600.0  # how often the Challenger's loop looks at whether the weekly pass is due
 INSPECTOR_ACTOR = "inspector"  # `started_by.actor` of the run an umbrella inspector re-plan starts
 
 #: how long syncing pauses after a rate limit with no known reset time (GitHub's secondary limits clear within a minute)
@@ -509,6 +510,7 @@ class Runtime:
                     asyncio.create_task(self._leftover_loop(), name="mifal-leftovers"),
                     asyncio.create_task(self._manager_loop(), name="mifal-manager"),
                     asyncio.create_task(self._scorecard_backfill(), name="mifal-scorecard-backfill"),  # one-time
+                    asyncio.create_task(self._challenger_loop(), name="mifal-challenger"),
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -1152,6 +1154,22 @@ class Runtime:
                         pass
         finally:
             self.bus.unlisten(on_event)
+
+    async def _challenger_loop(self) -> None:
+        """The Challenger's weekly pass (#1213): every `CHALLENGER_CHECK_S` it asks `weekly_pass` to look at the costliest
+        flagged runs, which does nothing while the toggle is off or once the ISO week has had its pass. A failure is logged;
+        it never stops the loop."""
+        from . import challenger_look
+
+        while True:
+            try:
+                with repo_context(self.repo_key):
+                    await challenger_look.weekly_pass(self)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - a failing pass never stops the loop
+                log.exception("challenger weekly pass failed")
+            await asyncio.sleep(CHALLENGER_CHECK_S)
 
     async def _reap_leftovers(self, what: str) -> None:
         """Stop every marked process of this repo that no live run owns (#487); one `warning` event per run it touched."""
@@ -2718,6 +2736,7 @@ class Runtime:
         if self._external is not None or not self._started:
             return []
         from .. import brain, brain_recheck
+        from . import challenger_brain
         from . import librarian
 
         started: list[str] = []
@@ -2746,6 +2765,17 @@ class Runtime:
             if has_notes:  # re-check queue (docs/brain.md §13): the pass limits itself to one run an hour
                 try:
                     await asyncio.to_thread(brain_recheck.queue_no_evidence, self.engine, vault, repo)
+                    # the measured triggers get their own daily slot: the re-check pass that used to queue them only
+                    # starts once the queue already holds a note, so a quiet repo never queued the first one
+                    # (behind the toggle mifal-1204-challenger: off, nothing new runs)
+                    if challenges.enabled() and brain.claim(marker, "measured:daily", BRAIN_SWEEP_S):
+                        await asyncio.to_thread(librarian.queue_measured, env, vault, repo)
+                    if challenges.enabled() and brain.claim(marker, "challenger-brain:daily", BRAIN_SWEEP_S):
+                        try:  # an optional feature must not stop the librarian upkeep below
+                            await asyncio.to_thread(
+                                challenger_brain.run, self.engine, self.paths, vault, repo, datetime.now(timezone.utc))
+                        except Exception as exc:  # noqa: BLE001 - logged; the upkeep goes on
+                            log.warning("challenger brain pass failed: %s", exc)
                     if await asyncio.to_thread(brain_recheck.open_note_ids, self.engine) and librarian.schedule(env, repo, "recheck"):
                         started.append("recheck")
                     if brain.claim(marker, "unused:daily", BRAIN_SWEEP_S) and librarian.schedule(env, repo, "unused"):

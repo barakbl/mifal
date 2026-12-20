@@ -742,6 +742,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _Base(text="", structured=_triager_default(req))
     if req.role == "inspector":
         return _Base(text="", structured=_inspector_default(req))
+    if req.role == "challenger":
+        return _Base(text="", structured=_challenger_default(req))
     if req.role == "manager":
         return _Base(text="", structured={
             "analysis": "Fake analysis: the run stopped on an error that looks transient.",
@@ -754,6 +756,33 @@ def _role_default(req: AgentRequest) -> _Base:
         })
     return _Base(text="", structured=_explorer_output(req.cwd).model_dump(mode="json"),
                  tool_calls=[{"tool": "Glob", "input": {"pattern": "*"}, "output": "README.md"}])
+
+
+def _challenger_default(req: AgentRequest) -> dict[str, Any]:
+    """Issue #1213, a look of the Challenger: one valid challenge whose evidence is the run (`Run: T/S` in the brief) and
+    its first step (the line "step `T/S/id`"), or the first note of a notes brief. `[fake:look-missing-step]` cites a step that
+    does not exist (the look is dropped); `[fake:look-bad-title]` answers a title that is not a question (invalid)."""
+    prompt = req.prompt
+    run = re.search(r"^Run: (\d+/\d+)$", prompt, re.MULTILINE)
+    step = re.search(r"step `(\d+/\d+/[^`]+)`", prompt)
+    note = re.search(r"^- `([^`]+)`:", prompt, re.MULTILINE)
+    if run is not None:
+        evidence = [{"type": "run", "ref": run.group(1), "fact": "the run finished"}]
+        if "[fake:look-missing-step]" in prompt:
+            evidence.append({"type": "step", "ref": f"{run.group(1)}/99-nothing", "fact": "a step that is not there"})
+        elif step is not None:
+            evidence.append({"type": "step", "ref": step.group(1), "fact": "the first step"})
+        kind = "R1"
+    else:
+        evidence = [{"type": "note", "ref": note.group(1) if note else "no-note", "fact": "the note was delivered"}]
+        kind = "B3"
+    return {
+        "what_happened": "Fake look: the run passed and cost more than it needed to.",
+        "title": "Did this run pass?" if "[fake:look-bad-title]" not in prompt else "This is not a question",
+        "claim": "Fake claim: part of the run was done again.", "kind": kind, "evidence": evidence,
+        "proposal_kind": "none", "proposal_text": "", "trade": "Fake trade: a look costs a little.",
+        "ugly": "Fake ugly line: the rework may have been needed.",
+    }
 
 
 def _inspector_default(req: AgentRequest) -> dict[str, Any]:

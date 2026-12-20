@@ -451,7 +451,7 @@ def build_recheck_brief(
     return "\n\n".join(parts), sha
 
 
-def _queue_measured(env: ExecEnv, vault: Vault, repo: str) -> None:
+def queue_measured(env: ExecEnv, vault: Vault, repo: str) -> None:
     """Queue the notes whose measured impact calls for a rewrite (runtime/brain_impact.py). Only the queue changes; the
     answer goes through the pending diff the owner approves. Never fails the pass."""
     try:
@@ -464,7 +464,7 @@ def _queue_measured(env: ExecEnv, vault: Vault, repo: str) -> None:
 async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult:
     """The re-check pass (docs/brain.md §13): up to RECHECK_MAX_NOTES queued notes, one small agent call, at most once an
     hour per repo. Nothing queued = no agent call and the hour is not spent."""
-    await asyncio.to_thread(_queue_measured, env, vault, repo)
+    await asyncio.to_thread(queue_measured, env, vault, repo)
     _entries, _queued, skip = await asyncio.to_thread(plan, vault, repo, "recheck", None, env.engine)
     if skip is not None:
         return LibrarianResult("skipped", skip)
