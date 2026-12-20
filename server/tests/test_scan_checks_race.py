@@ -1,0 +1,113 @@
+"""scan_checks must survive another session inserting the same new check path (checks.path is unique)."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import pytest
+from sqlmodel import Session, SQLModel, select
+
+from mifal import checks as checks_mod
+from mifal.config import Project
+from mifal.db import Check, make_engine
+from mifal.checks import scan_checks
+
+NEW = ["race-a.sh", "race-b.py", "sub/race-c.sh"]
+
+
+@pytest.fixture
+def engine(tmp_path: Path):
+    eng = make_engine(tmp_path / "race.db")
+    SQLModel.metadata.create_all(eng, tables=[Check.__table__])
+    yield eng
+    eng.dispose()
+
+
+def _write_checks(project: Project) -> None:
+    for rel in NEW:
+        p = project.checks_dir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+
+def _paths(engine) -> list[str]:
+    with Session(engine) as s:
+        return [c.path for c in s.exec(select(Check)).all()]
+
+
+def test_another_session_inserting_between_read_and_insert_does_not_fail(project: Project, engine, monkeypatch) -> None:
+    _write_checks(project)
+    expected = sorted(checks_mod._scan_disk(project))
+    fired: list[bool] = []
+
+    with Session(engine) as s:
+        real_exec = s.exec
+
+        def exec_then_race(stmt, *a, **kw):
+            result = real_exec(stmt, *a, **kw)
+            if not fired:
+                fired.append(True)
+                rows = result.all()  # the read: sees no rows
+                with Session(engine) as other:
+                    for rel in expected:
+                        other.add(Check(path=rel))
+                    other.commit()
+
+                class _Done:
+                    def all(self_inner):  # noqa: N805
+                        return rows
+
+                return _Done()
+            return result
+
+        monkeypatch.setattr(s, "exec", exec_then_race)
+        rows = scan_checks(project, s)
+
+    assert fired
+    assert sorted(c.path for c in rows) == expected
+    assert all(c.id is not None for c in rows)
+    assert sorted(_paths(engine)) == expected
+
+
+def test_scan_checks_from_several_threads_inserts_each_path_once(project: Project, engine) -> None:
+    _write_checks(project)
+    expected = sorted(checks_mod._scan_disk(project))
+    n = 6
+    barrier = threading.Barrier(n, timeout=30)
+    errors: list[BaseException] = []
+    results: list[list[str]] = []
+    lock = threading.Lock()
+
+    def work() -> None:
+        try:
+            with Session(engine) as s:
+                barrier.wait()
+                rows = scan_checks(project, s)
+            with lock:
+                results.append(sorted(c.path for c in rows))
+        except BaseException as exc:  # noqa: BLE001 - collected and asserted below
+            with lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=work, name=f"run-scan-{i}") for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert not any(t.is_alive() for t in threads)
+    assert errors == []
+    assert all(r == expected for r in results) and len(results) == n
+    assert sorted(_paths(engine)) == expected
+
+
+def test_vanished_and_returned_files_still_flip_missing(project: Project, engine) -> None:
+    _write_checks(project)
+    with Session(engine) as s:
+        scan_checks(project, s)
+        (project.checks_dir / "race-a.sh").unlink()
+        rows = {c.path: c for c in scan_checks(project, s)}
+        assert rows["race-a.sh"].missing is True
+        (project.checks_dir / "race-a.sh").write_text("exit 0\n", encoding="utf-8")
+        rows = {c.path: c for c in scan_checks(project, s)}
+        assert rows["race-a.sh"].missing is False
