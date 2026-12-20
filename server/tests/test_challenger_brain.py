@@ -384,10 +384,11 @@ def _seed_measured(paths: RuntimePaths) -> None:
 
 
 def test_a_quiet_repo_queues_the_measured_note_on_its_own_daily_slot(
-    engine, paths, vault, tmp_path, monkeypatch,
+    engine, paths, vault, tmp_path, monkeypatch, home,
 ) -> None:
     import asyncio
 
+    features.set_feature(home, ch.TOGGLE, "on", by="test")
     rt, calls = _runtime(engine, paths, vault, tmp_path, monkeypatch)
     _seed_measured(paths)
     with Session(engine) as s:  # the notes were already re-checked for evidence: nothing waits in the queue
@@ -420,3 +421,29 @@ def test_the_challenger_pass_runs_once_a_day_and_only_when_on(
     asyncio.run(rt.maybe_brain())
     asyncio.run(rt.maybe_brain())
     assert seen == ["run"]
+
+
+def test_the_measured_slot_is_off_with_the_toggle_off(engine, paths, vault, tmp_path, monkeypatch, home) -> None:
+    import asyncio
+
+    features.set_feature(home, ch.TOGGLE, "off", by="test")
+    rt, calls = _runtime(engine, paths, vault, tmp_path, monkeypatch)
+    _seed_measured(paths)
+    asyncio.run(rt.maybe_brain())
+    with Session(engine) as s:
+        assert [r for r in s.exec(select(BrainRecheck)).all() if r.reason == "failure-with-note"] == []
+
+
+def test_a_failing_challenger_pass_does_not_stop_the_recheck(engine, paths, vault, tmp_path, monkeypatch, home) -> None:
+    import asyncio
+
+    features.set_feature(home, ch.TOGGLE, "on", by="test")
+    rt, calls = _runtime(engine, paths, vault, tmp_path, monkeypatch)
+    _seed_measured(paths)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr(cb, "run", boom)
+    started = asyncio.run(rt.maybe_brain())
+    assert "recheck" in started and (R, "recheck") in calls

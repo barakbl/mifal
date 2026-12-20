@@ -136,7 +136,7 @@ in 40% or more of at least 5 steps in 7 days. B7: two notes with 80% or more of 
 bytes of brain per prompt and under half the notes in it with a reason (`failure` or `paths`).
 
 The measured librarian triggers ("failure with the note", "missed delivery") have their own daily slot (`measured:daily`) in
-`maybe_brain`, so a repo whose re-check queue is empty still queues the first note. This slot is not behind the toggle.
+`maybe_brain`, so a repo whose re-check queue is empty still queues the first note. Like the rules, it runs only with the toggle on.
 
 ## Settings and toggle
 

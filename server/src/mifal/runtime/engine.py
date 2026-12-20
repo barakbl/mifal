@@ -2748,11 +2748,15 @@ class Runtime:
                     await asyncio.to_thread(brain_recheck.queue_no_evidence, self.engine, vault, repo)
                     # the measured triggers get their own daily slot: the re-check pass that used to queue them only
                     # starts once the queue already holds a note, so a quiet repo never queued the first one
-                    if brain.claim(marker, "measured:daily", BRAIN_SWEEP_S):
+                    # (behind the toggle mifal-1204-challenger: off, nothing new runs)
+                    if challenges.enabled() and brain.claim(marker, "measured:daily", BRAIN_SWEEP_S):
                         await asyncio.to_thread(librarian.queue_measured, env, vault, repo)
                     if challenges.enabled() and brain.claim(marker, "challenger-brain:daily", BRAIN_SWEEP_S):
-                        await asyncio.to_thread(
-                            challenger_brain.run, self.engine, self.paths, vault, repo, datetime.now(timezone.utc))
+                        try:  # an optional feature must not stop the librarian upkeep below
+                            await asyncio.to_thread(
+                                challenger_brain.run, self.engine, self.paths, vault, repo, datetime.now(timezone.utc))
+                        except Exception as exc:  # noqa: BLE001 - logged; the upkeep goes on
+                            log.warning("challenger brain pass failed: %s", exc)
                     if await asyncio.to_thread(brain_recheck.open_note_ids, self.engine) and librarian.schedule(env, repo, "recheck"):
                         started.append("recheck")
                     if brain.claim(marker, "unused:daily", BRAIN_SWEEP_S) and librarian.schedule(env, repo, "unused"):
