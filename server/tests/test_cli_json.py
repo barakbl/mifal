@@ -119,6 +119,15 @@ class FakeBoardClient:
     def post(self, path: str, body: Any = None) -> Any:
         if path in ("/publish", "/publish/upload"):
             return {"id": "p1", "issue": 5, "target": body["target"], "url": None}
+        if path == "/surprise/suggest":
+            return {"round": 1, "cost_usd": 0.4, "empty": False, "note": "", "cards": [{
+                "id": "r1-1", "title": "Show a date", "size": "small", "problem": "p", "shape": "s", "risk": "low", "risk_reason": "r",
+                "good": ["g"], "bad": ["b"], "ugly": ["u"], "board": "default", "board_cost_usd": 3.0, "evidence": [{"kind": "ticket", "ref": "88", "label": "#88"}]}]}
+        if path.startswith("/surprise/cards/"):
+            idea = {"id": 7, "title": "Show a date", "maturity": "closed" if path.endswith("/reject") else "in_work" if body.get("run") else "spark"}
+            if path.endswith("/reject"):
+                return {"idea": idea}
+            return {"idea": idea, "ticket": {"number": 123, "url": "", "board": "default"} if body.get("run") else None, "state": "running" if body.get("run") else "saved", "warning": ""}
         if path == "/ideas":
             if body["text"] == "missing":
                 raise ic.ApiError(422, "write something first")
@@ -250,6 +259,10 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["idea", "reopen", "4"], {"ok": True, "idea": {"id": 4}}),
         (["idea", "link", "4", "--ticket", "5"], {"ok": True, "idea": {"id": 4}}),
         (["idea", "triage", "4"], {"ok": True, "tickets": [{"number": 12, "title": "Dark mode"}], "warnings": []}),
+        (["idea", "suggest", "--focus", "onboarding"], {"ok": True, "round": 1, "cards": [{"id": "r1-1", "risk": "low"}]}),
+        (["idea", "take", "r1-1"], {"ok": True, "state": "saved", "idea": {"id": 7}}),
+        (["idea", "take", "r1-1", "--run"], {"ok": True, "state": "running", "ticket": {"number": 123}}),
+        (["idea", "reject", "r1-1", "--reason", "tried"], {"ok": True, "idea": {"id": 7, "maturity": "closed"}}),
         (["board", "list"], {"workflows": [{"meta": {"id": "default"}}]}),
         (["board", "show"], {"cards": [{"number": 3}]}),
         (["triage", "list"], {"items": [{"number": 7}]}),

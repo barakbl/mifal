@@ -85,3 +85,26 @@ and the detail page shows it in a banner ("Captured from Telegram · voice note"
   Only users on the Telegram allow-list can capture. Plain text without `/idea` still shows the menu.
 - Save as idea (`run`): a button on a follow-up, a reviewer finding and a chat answer (run chat, follow-ups chat). One click
   saves it, with detail `run #N · follow-up` / `reviewer finding` / `chat`; text over 2000 characters is cut.
+
+## Surprise me (`/surprise/*`, `mifal idea suggest`, `mifal idea take`)
+
+A button on the Ideas page. It runs only when clicked: one **proposing** call writes three cards (small, medium, bold), and a
+separate **critic** call writes each card's risk (low, medium, high, the Planner's scale) with a reason, and its good, bad and
+ugly, so no card grades its own idea. The proposer starts from a digest (open tickets, every idea, failed runs, merges,
+follow-ups, brain notes) and may read the repo (Read, Grep, Glob). Its evidence is checked afterwards: a ticket in the cache, a
+run in the index, a file under the repo, an idea, a brain note; invented evidence is dropped, and a card left with none is
+dropped. A card whose title is the same feature (token overlap of 0.6) as an open ticket, any idea (a Closed idea is a card
+turned down) or, for **3 more**, a card of the last round, is dropped. A round that leaves nothing is `empty`; a failed call is 502
+and stores nothing. The expected cost before the click is the median of past rounds (else $0.50); the real cost comes with the round.
+
+Rounds (the last 10) are kept in `.mifal/runtime/surprise/rounds.json`; cards are `r<round>-<n>`.
+
+- **Idea** (`take`): a Spark idea, source `surprise`, the card as its first note and brief, its share of the round cost on it.
+- **Idea + run** (`take` with `run`): the idea, then the ticket (title, the brief, **Acceptance criteria** from the card's shape, the idea's
+  open questions as in Move to Triage) on the card's board, started at once: it skips Triage. The idea is In work. The response's
+  `state` is `running`, `queued` (the board is at its run limit) or `held`. The merge follows the board's autonomy. The button shows
+  the board and its median run cost ("Idea + run · Development · ~$4"). A GitHub failure keeps the Spark idea (502 with `idea_id`);
+  take again with that `idea_id`.
+- **Not this** (`reject`): a Closed idea with the optional reason.
+
+A card can be used once (409 after).

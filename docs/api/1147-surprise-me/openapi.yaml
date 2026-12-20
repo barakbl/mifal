@@ -1,0 +1,88 @@
+openapi: 3.1.0
+info: {title: Surprise me, version: '1'}
+paths:
+  /api/repos/{repo}/surprise/estimate:
+    get:
+      responses:
+        '200':
+          description: expected cost of a round and the median run cost per board
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cost_usd: {type: number}
+                  boards:
+                    type: array
+                    items: {type: object, properties: {id: {type: string}, name: {type: string}, median_cost_usd: {type: [number, 'null']}}}
+              example: {cost_usd: 0.5, boards: [{id: development, name: Development, median_cost_usd: 4.0}]}
+  /api/repos/{repo}/surprise/suggest:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {focus: {type: string}, more: {type: boolean}}}
+            example: {focus: something for onboarding, more: false}
+      responses:
+        '200':
+          description: one round, three cards (or none)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  round: {type: integer}
+                  cost_usd: {type: number}
+                  empty: {type: boolean}
+                  note: {type: string}
+                  cards:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        title: {type: string}
+                        size: {enum: [small, medium, bold]}
+                        problem: {type: string}
+                        shape: {type: string}
+                        risk: {enum: [low, medium, high]}
+                        risk_reason: {type: string}
+                        good: {type: array, items: {type: string}}
+                        bad: {type: array, items: {type: string}}
+                        ugly: {type: array, items: {type: string}}
+                        board: {type: string}
+                        board_cost_usd: {type: [number, 'null']}
+                        evidence: {type: array, items: {type: object, properties: {kind: {type: string}, ref: {type: string}, label: {type: string}}}}
+              example: {round: 1, cost_usd: 0.42, empty: false, note: '', cards: [{id: r1-1, title: Show a back in stock date, size: small, problem: Shoppers do not know when to come back., shape: Read the restock date the feed sends., risk: low, risk_reason: Read-only., good: [Small], bad: [Dates slip], ugly: [Two warehouses disagree], board: development, board_cost_usd: 3.0, evidence: [{kind: ticket, ref: '88', label: '#88 Sold out'}]}]}
+        '409': {description: a round is already running}
+        '502': {description: the model failed; nothing stored}
+  /api/repos/{repo}/surprise/cards/{card_id}/take:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {run: {type: boolean}, idea_id: {type: integer}}}
+            example: {run: true}
+      responses:
+        '200':
+          description: the idea, and with run the ticket and its state
+          content:
+            application/json:
+              schema: {type: object, properties: {idea: {type: object}, ticket: {type: [object, 'null']}, state: {enum: [saved, running, queued, held]}}}
+              example: {idea: {id: 7, maturity: in_work}, ticket: {number: 123, url: '', board: development}, state: running}
+        '409': {description: the card was already taken}
+        '502': {description: GitHub failed; the idea stays a Spark}
+  /api/repos/{repo}/surprise/cards/{card_id}/reject:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {reason: {type: string}}}
+            example: {reason: we already tried this}
+      responses:
+        '200':
+          description: the card saved as a Closed idea
+          content:
+            application/json:
+              schema: {type: object, properties: {idea: {type: object}}}
+              example: {idea: {id: 8, maturity: closed, closed_reason: we already tried this}}

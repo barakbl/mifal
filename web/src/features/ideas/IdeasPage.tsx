@@ -16,6 +16,7 @@ import type { IdeaActions } from './IdeaCard'
 import { useDeleteIdea, useIdeas, usePatchIdea } from './hooks'
 import { filterIdeas, groupIdeas, haystack, NO_FILTERS, UNDO_MS, type Filters, type GroupBy } from './lib'
 import { SavedNotice } from './SavedNotice'
+import { SurpriseButton } from './surprise/SurpriseButton'
 import { Toolbar } from './Toolbar'
 
 const EMPTY_STARTERS: string[] = []
@@ -75,11 +76,14 @@ export default function IdeasPage() {
     <div className="min-h-dvh">
       <SiteHeader />
       <main className="mx-auto flex max-w-[100rem] flex-col gap-4 px-4 py-6 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-8">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Ideas</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {isLoading ? 'Loading…' : `${total} ${total === 1 ? 'idea' : 'ideas'}${slug ? ` in ${slug}` : ''} · kept in mifal until you move one to Triage`}
-          </p>
+        <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Ideas</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {isLoading ? 'Loading…' : `${total} ${total === 1 ? 'idea' : 'ideas'}${slug ? ` in ${slug}` : ''} · kept in mifal until you move one to Triage`}
+            </p>
+          </div>
+          <SurpriseButton />
         </div>
         <CaptureBox onSaved={setSaved} />
         {saved && (

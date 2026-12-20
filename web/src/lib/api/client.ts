@@ -22,6 +22,7 @@ import type {
   DesignPublishResult, PublishedList,
   AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
+  SurpriseEstimate, SurpriseRound, SurpriseTaken,
 } from './types'
 
 export class HttpError extends Error {
@@ -250,6 +251,10 @@ export const api = {
   decideIdeaProposal: (repo: string, id: number, messageId: number, verdict: 'accept' | 'reject') => req<IdeaChatState>('POST', r(repo, `/ideas/${id}/chat/proposals/${messageId}/${verdict}`)),
   askIdeas: (repo: string, question: string) => req<IdeaAskRes>('POST', r(repo, '/ideas/ask'), { question }),
   previewIdeaTriage: (repo: string, id: number, split: boolean) => req<IdeaTriagePreview>('POST', r(repo, `/ideas/${id}/triage/preview${split ? '?split=true' : ''}`)),
+  surpriseEstimate: (repo: string) => req<SurpriseEstimate>('GET', r(repo, '/surprise/estimate')),
+  surpriseSuggest: (repo: string, body: { focus: string; more: boolean }) => req<SurpriseRound>('POST', r(repo, '/surprise/suggest'), body),
+  surpriseTake: (repo: string, card: string, body: { run: boolean; idea_id?: number }) => req<SurpriseTaken>('POST', r(repo, `/surprise/cards/${enc(card)}/take`), body),
+  surpriseReject: (repo: string, card: string, reason: string) => req<{ idea: Idea }>('POST', r(repo, `/surprise/cards/${enc(card)}/reject`), { reason }),
   triageIdea: (repo: string, id: number, body: IdeaTriageRequest) => req<IdeaTriageResult>('POST', r(repo, `/ideas/${id}/triage`), body),
   ideaFileUrl: (repo: string, id: number, fileId: number) => r(repo, `/ideas/${id}/files/${fileId}`),
   ideaSketchUrl: (repo: string, id: number) => r(repo, `/ideas/${id}/sketch.png`),
@@ -784,6 +789,7 @@ export const acceptanceShotUrl = (repo: string, n: number, file: string) =>
   r(repo, `/issues/${n}/design-acceptance/screenshots/${file.split('/').map(enc).join('/')}`)
 
 export const qk = {
+  surpriseEstimate: (repo: string) => ['repo', repo, 'surprise', 'estimate'] as const,
   designAcceptance: (repo: string, n: number) => ['repo', repo, 'design-acceptance', n] as const,
   nets: (repo: string) => ['repo', repo, 'nets'] as const,
   net: (repo: string, issue: number) => ['repo', repo, 'net', issue] as const,
