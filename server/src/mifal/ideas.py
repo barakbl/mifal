@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import uuid
 from pathlib import Path
 
 from sqlmodel import Session, col, select
 
-from .db import IdeaBriefVersionRow, IdeaNoteRow, IdeaRow, utcnow
+from .db import IdeaBriefVersionRow, IdeaFileRow, IdeaLinkRow, IdeaNoteRow, IdeaRow, IssueRow, RunRow, utcnow
 from .config import Project
 
 STARTER_TAGS = ["ui", "feature", "architecture", "app", "infra", "bug", "research"]
@@ -119,3 +121,203 @@ def suggests_ready(row: IdeaRow, note_count: int) -> bool:
     if row.maturity not in ("spark", "shaping"):
         return False
     return row.ready_suggested or bool(row.brief.strip()) or note_count >= 3
+
+
+# -- the brief and its versions -------------------------------------------------------------------
+
+#: the sections of a brief, as `## ` headings of the markdown (the page shows them in this order)
+BRIEF_SECTIONS = ["Problem", "Who it is for", "Shape of a solution", "Scope", "Open questions", "Risks"]
+
+
+def save_brief(s: Session, row: IdeaRow, text: str, by: str) -> IdeaBriefVersionRow | None:
+    """Store `text` as the next brief version (and as the idea's current brief). Nothing changes, and None comes back,
+    when it equals the current brief. A save by the owner uses `by="you"`."""
+    assert row.id is not None
+    if text.strip() == row.brief.strip():
+        return None
+    version = IdeaBriefVersionRow(idea_id=row.id, version=brief_versions_of(s, row.id) + 1, text=text, by=by or "you")
+    s.add(version)
+    row.brief = text
+    row.updated_at = utcnow()
+    s.add(row)
+    s.commit()
+    s.refresh(version)
+    return version
+
+
+def brief_versions(s: Session, idea_id: int) -> list[IdeaBriefVersionRow]:
+    return list(s.exec(select(IdeaBriefVersionRow).where(IdeaBriefVersionRow.idea_id == idea_id).order_by(col(IdeaBriefVersionRow.version))))
+
+
+def restore_version(s: Session, row: IdeaRow, version: int, by: str = "you") -> IdeaBriefVersionRow | None:
+    """Bring an old version back as a new one (history is never rewritten). None when it is already the current brief."""
+    assert row.id is not None
+    old = next((v for v in brief_versions(s, row.id) if v.version == version), None)
+    if old is None:
+        raise KeyError(version)
+    return save_brief(s, row, old.text, by)
+
+
+# -- state of the ticket(s) -----------------------------------------------------------------------
+
+
+def ticket_numbers_of(row: IdeaRow) -> list[int]:
+    try:
+        value = json.loads(row.ticket_numbers_json or "[]")
+    except json.JSONDecodeError:
+        value = []
+    nums = [n for n in value if isinstance(n, int)] if isinstance(value, list) else []
+    if row.ticket_number is not None and row.ticket_number not in nums:
+        nums.insert(0, row.ticket_number)
+    return nums
+
+
+def ticket_state(s: Session, number: int | None) -> str | None:
+    """open | closed | merged for a ticket in the issue cache (merged: a run of it has a merged PR); None when unknown."""
+    if number is None:
+        return None
+    issue = s.get(IssueRow, number)
+    if issue is None:
+        return None
+    if issue.state == "closed":
+        merged = s.exec(select(RunRow.id).where(RunRow.issue_number == number, RunRow.pr_state == "merged")).first()
+        return "merged" if merged is not None else "closed"
+    return "open"
+
+
+# -- files ----------------------------------------------------------------------------------------
+
+MAX_FILE_BYTES = 10 * 1024 * 1024
+IMAGE_MIMES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+_SAFE_SUFFIX = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
+
+
+def clean_file_name(name: str) -> str:
+    """The name as shown: no folder part, no control characters, at most 120 characters."""
+    base = re.split(r"[\\/]", name.replace("\x00", ""))[-1]
+    base = re.sub(r"[\x00-\x1f\x7f]", "", base).strip().lstrip(".")
+    return base[:120] or "file"
+
+
+def mb(n: int) -> str:
+    return f"{n / (1024 * 1024):.0f} MB" if n >= 1024 * 1024 else f"{max(1, n // 1024)} KB"
+
+
+def too_large_message(size: int) -> str:
+    return f"file is {mb(size)}; the limit is {mb(MAX_FILE_BYTES)}. next: pick a smaller file or link to it instead"
+
+
+def save_file(project: Project, s: Session, row: IdeaRow, name: str, mime: str, data: bytes) -> IdeaFileRow:
+    """Write the bytes under a generated name (never the client's path) and record the file."""
+    assert row.id is not None
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError(too_large_message(len(data)))
+    shown = clean_file_name(name)
+    suffix = Path(shown).suffix
+    stored = uuid.uuid4().hex + (suffix.lower() if _SAFE_SUFFIX.match(suffix) else "")
+    folder = ideas_dir(project, row.id)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / stored).write_bytes(data)
+    mime = mime.split(";")[0].strip().lower() or "application/octet-stream"
+    rec = IdeaFileRow(idea_id=row.id, name=shown, stored_name=stored, mime=mime, size=len(data))
+    s.add(rec)
+    row.updated_at = utcnow()
+    s.add(row)
+    s.commit()
+    s.refresh(rec)
+    return rec
+
+
+def file_path(project: Project, rec: IdeaFileRow) -> Path:
+    return ideas_dir(project, rec.idea_id) / rec.stored_name
+
+
+def files_of(s: Session, idea_id: int) -> list[IdeaFileRow]:
+    return list(s.exec(select(IdeaFileRow).where(IdeaFileRow.idea_id == idea_id).order_by(col(IdeaFileRow.id))))
+
+
+def remove_file(project: Project, s: Session, rec: IdeaFileRow) -> None:
+    file_path(project, rec).unlink(missing_ok=True)
+    s.delete(rec)
+    s.commit()
+
+
+def drop_idea_files(project: Project, idea_id: int) -> None:
+    shutil.rmtree(ideas_dir(project, idea_id), ignore_errors=True)
+
+
+# -- links ----------------------------------------------------------------------------------------
+
+
+def check_link(s: Session, kind: str, target: str) -> str:
+    """The cleaned target, or ValueError with a one-line reason: a URL is http(s), a ticket and an idea exist."""
+    target = target.strip()
+    if kind == "url":
+        if not re.match(r"^https?://[^\s/]+\S*$", target, re.IGNORECASE):
+            raise ValueError("a link needs a full http or https address")
+        return target
+    if kind in ("ticket", "idea"):
+        digits = target.lstrip("#")
+        if not digits.isdigit():
+            raise ValueError(f"a {kind} link is a number")
+        n = int(digits)
+        if kind == "ticket" and s.get(IssueRow, n) is None:
+            raise ValueError(f"no ticket #{n} on this repo's boards")
+        if kind == "idea" and s.get(IdeaRow, n) is None:
+            raise ValueError(f"no idea #{n}")
+        return str(n)
+    if not target or ".." in target.split("/") or target.startswith("/"):
+        raise ValueError("a brain link is a note id like repos/owner/name/gotchas/some-note")
+    return target
+
+
+def links_of(s: Session, idea_id: int) -> list[IdeaLinkRow]:
+    return list(s.exec(select(IdeaLinkRow).where(IdeaLinkRow.idea_id == idea_id).order_by(col(IdeaLinkRow.id))))
+
+
+# -- close, reopen --------------------------------------------------------------------------------
+
+
+def close_idea(s: Session, row: IdeaRow, reason: str) -> None:
+    """Closed ideas stay: kept, searchable, reopenable (R19)."""
+    row.maturity = "closed"
+    row.closed_reason = reason.strip() or None
+    row.updated_at = utcnow()
+    s.add(row)
+    s.commit()
+
+
+def reopen_idea(s: Session, row: IdeaRow) -> None:
+    """Back to Ready when it has a brief, else to Shaping."""
+    row.maturity = "ready" if row.brief.strip() else "shaping"
+    row.closed_reason = None
+    row.updated_at = utcnow()
+    s.add(row)
+    s.commit()
+
+
+# -- the sketch -----------------------------------------------------------------------------------
+
+#: the AI's drawing queue per (repo folder, idea): {"id": n, "ops": [...], "drawing": bool}. Memory only: a drawing
+#: not yet fetched is lost on a restart, which is harmless.
+_OPS: dict[tuple[str, int], dict] = {}
+
+
+def queue_ops(project: Project, idea_id: int, ops: list[dict], drawing: bool) -> dict:
+    key = (str(project.mifal_dir), idea_id)
+    cur = _OPS.get(key, {"id": 0, "ops": [], "drawing": False})
+    nxt = {"id": cur["id"] + 1 if ops else cur["id"], "ops": ops or cur["ops"], "drawing": drawing}
+    _OPS[key] = nxt
+    return nxt
+
+
+def current_ops(project: Project, idea_id: int) -> dict:
+    return _OPS.get((str(project.mifal_dir), idea_id), {"id": 0, "ops": [], "drawing": False})
+
+
+def drop_ops(project: Project, idea_id: int) -> None:
+    _OPS.pop((str(project.mifal_dir), idea_id), None)
+
+
+def sketch_png_path(project: Project, idea_id: int) -> Path:
+    return ideas_dir(project, idea_id) / "sketch.png"

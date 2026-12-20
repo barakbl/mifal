@@ -1,5 +1,7 @@
 // Mirrors server/src/mifal/schemas/ideas.py.
 
+import type { BoardOp } from './chat'
+
 export type IdeaMaturity = 'spark' | 'shaping' | 'ready' | 'in_work' | 'closed'
 export type IdeaStatus = 'active' | 'needs_you' | 'parked'
 export type IdeaSource = 'page' | 'header' | 'cli' | 'telegram' | 'run' | 'claude' | 'surprise'
@@ -10,6 +12,14 @@ export interface IdeaNote {
   via: string
   created_at: string
 }
+
+export type IdeaLinkKind = 'url' | 'ticket' | 'brain' | 'idea'
+export type TicketState = 'open' | 'closed' | 'merged'
+
+export interface IdeaFile { id: number; name: string; mime: string; size: number; is_image: boolean; created_at: string }
+export interface IdeaLink { id: number; kind: IdeaLinkKind; target: string; label: string }
+export interface BriefVersion { version: number; text: string; by: string; created_at: string }
+export interface SketchView { scene: Record<string, unknown>[]; has_png: boolean; drawing: boolean; ops_id: number; ops: BoardOp[] }
 
 export interface Idea {
   id: number
@@ -25,6 +35,13 @@ export interface Idea {
   ticket_number: number | null
   closed_reason: string | null
   ready_suggested: boolean
+  ticket_numbers?: number[]
+  ticket_state?: TicketState | null
+  ticket_closed_unmerged?: boolean
+  total_cost_usd?: number
+  files?: IdeaFile[]
+  links?: IdeaLink[]
+  has_sketch?: boolean
   created_at: string
   updated_at: string
 }

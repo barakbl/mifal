@@ -35,6 +35,11 @@ commands:
   idea add             Capture an idea.
   idea list            List the ideas of the repo, newest first (closed ones only with --closed).
   idea note            Add a note to an idea.
+  idea show            Show one idea: its state, links, cost and brief.
+  idea brief           Read an idea's brief or save a new version of it.
+  idea close           Close an idea.
+  idea reopen          Reopen a closed idea.
+  idea link            Link an idea to a URL, a ticket or another idea.
   report time          Where the time goes: per merged ticket, the time in each phase, with totals, medians and throughput.
   board list           List the workflows of the repo, each with its active version and card counts.
   board show           Show a workflow's board: its columns with the cards in each.
@@ -622,6 +627,111 @@ exit: 0 ok, 2 bad usage (empty text), 3 mifal serve not reachable, 4 no such rep
 changes: the running server: adds a note to an idea (notes are kept as written, never edited)
 needs: mifal serve running, an existing idea
 example: mifal idea note 7 "also works on the phone"
+```
+
+## mifal idea show
+
+```text
+mifal idea show ID [--json] [-r REPO] [--url URL] [--home PATH]
+Show one idea: its state, links, cost and brief.
+args:
+  ID  int, required  Idea number (see `mifal idea list`).
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text: title, maturity, status, ticket, cost, links and the brief; --json: {schema, idea{id,title,maturity,status,brief,brief_versions,notes[],links[],files[],ticket_number,ticket_state,total_cost_usd,...}}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or idea
+changes: nothing (read-only)
+needs: mifal serve running, an existing idea
+example: mifal idea show 7
+```
+
+## mifal idea brief
+
+```text
+mifal idea brief ID [--set PATH] [--versions] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Read an idea's brief or save a new version of it.
+args:
+  ID  int, required  Idea number (see `mifal idea list`).
+options:
+  --set       path  Save this markdown file as the next brief version. Sections are `## Problem`, `## Who it is for`, `## Shape of a solution`, `## Scope`, `## Open questions`, `## Risks`.
+  --versions        List the versions instead of the brief.
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: the brief text; --versions: one line per version; --json: {schema, brief, versions[{version,by,created_at}]} or {schema, ok, idea}
+exit: 0 ok, 2 bad usage (unreadable or empty file), 3 mifal serve not reachable, 4 no such repo or idea
+changes: with --set: the running server saves the file's text as a new brief version by you (the same text makes no version)
+needs: mifal serve running, an existing idea
+example: mifal idea brief 7 --set brief.md --dry-run
+```
+
+## mifal idea close
+
+```text
+mifal idea close ID [--reason REASON] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Close an idea.
+args:
+  ID  int, required  Idea number (see `mifal idea list`).
+options:
+  --reason    str   Why it is closed.
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line; --json: {schema, ok, idea{id,maturity,closed_reason}}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or idea
+changes: the running server: closes the idea (kept, searchable, can be reopened)
+needs: mifal serve running, an existing idea
+example: mifal idea close 7 --reason "not now"
+```
+
+## mifal idea reopen
+
+```text
+mifal idea reopen ID [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Reopen a closed idea.
+args:
+  ID  int, required  Idea number (see `mifal idea list`).
+options:
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line; --json: {schema, ok, idea{id,maturity}}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or idea
+changes: the running server: reopens a closed idea (Ready when it has a brief, else Shaping)
+needs: mifal serve running, an existing idea
+example: mifal idea reopen 7
+```
+
+## mifal idea link
+
+```text
+mifal idea link ID [--url LINK_URL] [--ticket INT] [--idea INT] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Link an idea to a URL, a ticket or another idea.
+args:
+  ID  int, required  Idea number (see `mifal idea list`).
+options:
+  --url       str   An http(s) address.
+  --ticket    int   A ticket number of this repo.
+  --idea      int   Another idea's number.
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line; --json: {schema, ok, idea{id,links[{kind,target}]}}
+exit: 0 ok, 2 bad usage (not exactly one of --url, --ticket, --idea; or a bad target), 3 mifal serve not reachable, 4 no such repo or idea
+changes: the running server: links the idea to a URL, a ticket or another idea
+needs: mifal serve running, an existing idea
+example: mifal idea link 7 --ticket 123
 ```
 
 ## mifal report time

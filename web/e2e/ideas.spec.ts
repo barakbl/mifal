@@ -279,7 +279,6 @@ test.describe('ideas', () => {
     await expect(cards(page).filter({ hasText: body.idea.title })).toHaveCount(1)
   })
 
-  // These need the idea detail screen and Ask, which are other tickets (#1144, #1145); no screenshot can exist yet.
-  test.fixme('R65 files, images, sketch and links (idea detail, #1144)', async () => {})
+  // This needs Ask, which is another ticket (#1145); no screenshot can exist yet.
   test.fixme('R69 Ask answers with links to ideas (Ask, #1145)', async () => {})
 })

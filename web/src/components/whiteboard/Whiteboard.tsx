@@ -21,12 +21,14 @@ export interface WhiteboardProps {
   /** shapes the bot draws: a new `id` applies `ops` once, as one undo step */
   botOps?: { id: number; ops: BoardOp[] } | null
   handleRef?: MutableRefObject<WhiteboardHandle | null>
+  /** elements the board opens with (a saved sketch); read once, when the board mounts */
+  initialElements?: readonly object[]
 }
 
 const SIDES = [1024, 768, 512] // longest side to try, largest first
 
 /** The shared whiteboard (Excalidraw): pen, shapes, text, pictures, undo and redo, and a way for the bot to draw. */
-export default function Whiteboard({ onChange, botOps, handleRef }: WhiteboardProps) {
+export default function Whiteboard({ onChange, botOps, handleRef, initialElements }: WhiteboardProps) {
   const api = useRef<ExcalidrawImperativeAPI | null>(null)
   const applied = useRef(0)
   const lastSignature = useRef('')
@@ -34,6 +36,8 @@ export default function Whiteboard({ onChange, botOps, handleRef }: WhiteboardPr
   const [count, setCount] = useState(0)
   const box_ = useRef<HTMLDivElement>(null)
   const pendingScroll = useRef<readonly object[] | null>(null)
+  const latestOps = useRef(botOps)
+  useEffect(() => { latestOps.current = botOps })
 
   const apply = (batch: { id: number; ops: BoardOp[] }) => {
     const a = api.current
@@ -103,9 +107,12 @@ export default function Whiteboard({ onChange, botOps, handleRef }: WhiteboardPr
       <Excalidraw
         excalidrawAPI={(a) => {
           api.current = a
-          if (botOps) apply(botOps)
+          // ops that were there when the board mounted: apply once the editor has set its scene up (an update sent
+          // from inside this callback is lost)
+          requestAnimationFrame(() => { if (latestOps.current) apply(latestOps.current) })
         }}
         theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
+        initialData={initialElements?.length ? ({ elements: initialElements } as never) : undefined}
         onChange={(els) => {
           const live = els.filter((e) => !e.isDeleted)
           // Excalidraw also reports pointer and view changes: pass on only real changes to the elements

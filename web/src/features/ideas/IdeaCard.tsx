@@ -1,9 +1,11 @@
 import { memo } from 'react'
+import { Link } from 'react-router'
 import { ArchiveIcon, ArchiveRestoreIcon, CheckIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/hint'
 import { cn } from '@/lib/utils'
 import type { Idea } from '@/lib/api/types'
+import { repoPath, useOptionalRepoId } from '@/lib/repo'
 import { MATURITIES, SOURCE_LABEL, STATUSES } from './lib'
 
 const TINT: Record<Idea['maturity'], string> = {
@@ -34,18 +36,21 @@ export interface IdeaActions {
 interface Props { idea: Idea; showMaturity: boolean; highlight?: boolean; actions?: IdeaActions }
 
 /** One idea: title, tags, maturity, status, source and, for an In work idea, its ticket. The detail screen is a later ticket,
- *  so a card is not a link yet. Memoised and `content-visibility: auto`, so 200 cards stay cheap. */
+ *  title opens it. Memoised and `content-visibility: auto`, so 200 cards stay cheap. */
 export const IdeaCard = memo(function IdeaCard({ idea, showMaturity, highlight, actions }: Props) {
   const status = STATUSES.find((s) => s.id === idea.status)?.label ?? idea.status
   const maturity = MATURITIES.find((m) => m.id === idea.maturity)?.label ?? idea.maturity
+  const repo = useOptionalRepoId()
   return (
     <li
       data-testid="idea-card"
       data-idea-id={idea.id}
       data-maturity={idea.maturity}
-      className={cn('rounded-lg border p-3 text-sm shadow-xs [contain-intrinsic-size:auto_112px] [content-visibility:auto]', TINT[idea.maturity], highlight && 'ring-2 ring-ring')}
+      className={cn('relative rounded-lg border p-3 text-sm shadow-xs [contain-intrinsic-size:auto_112px] [content-visibility:auto]', TINT[idea.maturity], highlight && 'ring-2 ring-ring')}
     >
-      <p className="text-base leading-snug font-medium break-words md:text-[0.95rem]">{idea.title}</p>
+      <p className="text-base leading-snug font-medium break-words md:text-[0.95rem]">
+        {repo ? <Link to={repoPath(repo, `/ideas/${idea.id}`)} className="after:absolute after:inset-0 hover:underline focus-visible:underline">{idea.title}</Link> : idea.title}
+      </p>
       {idea.tags.length > 0 && (
         <ul className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-xs text-muted-foreground" aria-label="Tags">
           {idea.tags.map((t) => <li key={t}>#{t}</li>)}
@@ -60,7 +65,7 @@ export const IdeaCard = memo(function IdeaCard({ idea, showMaturity, highlight, 
         <span className="ml-auto tabular-nums">{ago(idea.created_at)}</span>
       </div>
       {actions && (
-        <div className="mt-2 flex items-center gap-1" data-testid="idea-actions">
+        <div className="relative mt-2 flex items-center gap-1" data-testid="idea-actions">
           {idea.ready_suggested && (
             <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => actions.onReady(idea)}>
               <CheckIcon aria-hidden />Confirm Ready

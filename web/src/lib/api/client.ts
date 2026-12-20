@@ -20,7 +20,7 @@ import type {
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
   DesignPublishResult, PublishedList,
-  Idea, IdeaCreated, IdeaList, IdeaPatch, NewIdea,
+  BriefVersion, Idea, IdeaCreated, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
 } from './types'
 
@@ -220,6 +220,30 @@ export const api = {
   addIdeaNote: (repo: string, id: number, text: string) => req<Idea>('POST', r(repo, `/ideas/${id}/notes`), { text }),
   patchIdea: (repo: string, id: number, body: IdeaPatch) => req<Idea>('PATCH', r(repo, `/ideas/${id}`), body),
   deleteIdea: (repo: string, id: number) => req<void>('DELETE', r(repo, `/ideas/${id}`)),
+  getIdea: (repo: string, id: number) => req<Idea>('GET', r(repo, `/ideas/${id}`)),
+  ideaBriefVersions: (repo: string, id: number) => req<{ versions: BriefVersion[] }>('GET', r(repo, `/ideas/${id}/brief/versions`)),
+  saveIdeaBrief: (repo: string, id: number, text: string) => req<Idea>('PUT', r(repo, `/ideas/${id}/brief`), { text, by: 'you' }),
+  restoreIdeaBrief: (repo: string, id: number, version: number) => req<Idea>('POST', r(repo, `/ideas/${id}/brief/restore/${version}`)),
+  closeIdea: (repo: string, id: number, reason: string) => req<Idea>('POST', r(repo, `/ideas/${id}/close`), { reason }),
+  reopenIdea: (repo: string, id: number) => req<Idea>('POST', r(repo, `/ideas/${id}/reopen`)),
+  addIdeaLink: (repo: string, id: number, kind: IdeaLinkKind, target: string) => req<Idea>('POST', r(repo, `/ideas/${id}/links`), { kind, target }),
+  deleteIdeaLink: (repo: string, id: number, linkId: number) => req<void>('DELETE', r(repo, `/ideas/${id}/links/${linkId}`)),
+  /** The raw bytes are the body; an over-the-limit file answers 413 with the reason in the error message. */
+  uploadIdeaFile: async (repo: string, id: number, file: File): Promise<IdeaFile> => {
+    const res = await fetch(r(repo, `/ideas/${id}/files?name=${enc(file.name)}`), { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file })
+    if (!res.ok) {
+      let msg = res.statusText
+      try { const j = (await res.json()) as { detail?: unknown }; msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail) } catch { /* ignore */ }
+      throw new HttpError(res.status, msg)
+    }
+    return (await res.json()) as IdeaFile
+  },
+  deleteIdeaFile: (repo: string, id: number, fileId: number) => req<void>('DELETE', r(repo, `/ideas/${id}/files/${fileId}`)),
+  ideaFileUrl: (repo: string, id: number, fileId: number) => r(repo, `/ideas/${id}/files/${fileId}`),
+  ideaSketchUrl: (repo: string, id: number) => r(repo, `/ideas/${id}/sketch.png`),
+  getIdeaSketch: (repo: string, id: number) => req<SketchView>('GET', r(repo, `/ideas/${id}/sketch`)),
+  saveIdeaSketch: (repo: string, id: number, scene: unknown[], png_b64: string | null) => req<SketchView>('PUT', r(repo, `/ideas/${id}/sketch`), { scene, png_b64 }),
+  stopIdeaDrawing: (repo: string, id: number) => req<SketchView>('POST', r(repo, `/ideas/${id}/sketch/ops`), { ops: [], drawing: false }),
   followUpsChat: (repo: string, body: FollowUpsChatRequest) => req<FollowUpsChatResponse>('POST', r(repo, '/follow-ups/chat'), body),
   linkFollowUps: (repo: string, body: LinkFollowUpsRequest) => req<FollowUp[]>('POST', r(repo, '/follow-ups/link'), body),
   createIssue: (repo: string, body: CreateIssueRequest) => req<CreatedIssue>('POST', r(repo, '/issues'), body),
@@ -875,6 +899,7 @@ export const qk = {
   testTime: (repo: string) => ['repo', repo, 'test-time'] as const,
   followUps: (repo: string) => ['repo', repo, 'follow-ups'] as const,
   ideas: (repo: string) => ['repo', repo, 'ideas'] as const,
+  idea: (repo: string, id: number) => ['repo', repo, 'ideas', id] as const,
   followUpTriage: (repo: string) => ['repo', repo, 'follow-ups', 'triage'] as const,
   logs: (repo: string, p: object = {}) => ['repo', repo, 'logs', p] as const,
   knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,

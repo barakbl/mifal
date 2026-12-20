@@ -100,6 +100,10 @@ class FakeBoardClient:
             return {"settings": {"mode": "site", "dir": "public"}, "effective_mode": "site", "reason": None}
         if path == "/publish":
             return {"publishes": [{"id": "p1", "target": "demos/a", "issue": 5, "state": "live", "url": None, "remove": False, "created_at": "t"}]}
+        if path == "/ideas/4":
+            return {"id": 4, "title": "Dark mode", "maturity": "shaping", "status": "active", "tags": [], "source_kind": "page", "notes": [{"text": "a"}], "files": [], "links": [{"kind": "ticket", "target": "5"}], "brief": "## Problem\nx", "brief_versions": 2, "ticket_number": None, "total_cost_usd": 0.5}
+        if path == "/ideas/4/brief/versions":
+            return {"versions": [{"version": 1, "by": "you", "created_at": "t"}]}
         if path.startswith("/ideas"):
             return {"ideas": [{"id": 4, "title": "Dark mode", "maturity": "spark", "tags": ["ui"]}], "starter_tags": ["ui"]}
         raise AssertionError(path)
@@ -107,6 +111,10 @@ class FakeBoardClient:
     def get_global(self, path: str) -> Any:
         assert path.startswith("/api/time-report")
         return {"tickets": [{"number": 9, "title": "Done", "pr": 12}]}
+
+    def request(self, method: str, path: str, body: Any = None) -> Any:
+        assert (method, path) == ("PUT", "/ideas/4/brief")
+        return {"id": 4, "maturity": "shaping", "brief_versions": 3}
 
     def post(self, path: str, body: Any = None) -> Any:
         if path in ("/publish", "/publish/upload"):
@@ -118,6 +126,8 @@ class FakeBoardClient:
         if path.startswith("/ideas/"):
             if path.startswith("/ideas/99/"):
                 raise ic.ApiError(404, "no idea #99")
+            if path.endswith(("/close", "/reopen", "/links")):
+                return {"id": 4, "maturity": "closed", "links": [body]}
             return {"id": 4, "title": "Dark mode", "maturity": "spark", "tags": [], "notes": [{"text": "a"}, {"text": body["text"]}]}
         if path == "/triage/apply":
             return {"applied": body["numbers"][:1], "skipped": [{"number": n, "reason": "no suggestion"} for n in body["numbers"][1:]]}
@@ -229,6 +239,12 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["idea", "add", "dark mode", "--tag", "ui"], {"ok": True, "idea": {"id": 4, "tags": ["ui"]}}),
         (["idea", "list"], {"ideas": [{"id": 4}]}),
         (["idea", "note", "4", "also phone"], {"ok": True, "idea": {"id": 4}}),
+        (["idea", "show", "4"], {"ok": True, "idea": {"id": 4, "brief_versions": 2}}),
+        (["idea", "brief", "4"], {"brief": "## Problem\nx", "versions": 2}),
+        (["idea", "brief", "4", "--versions"], {"versions": [{"version": 1}]}),
+        (["idea", "close", "4", "--reason", "later"], {"ok": True, "idea": {"id": 4, "maturity": "closed"}}),
+        (["idea", "reopen", "4"], {"ok": True, "idea": {"id": 4}}),
+        (["idea", "link", "4", "--ticket", "5"], {"ok": True, "idea": {"id": 4}}),
         (["board", "list"], {"workflows": [{"meta": {"id": "default"}}]}),
         (["board", "show"], {"cards": [{"number": 3}]}),
         (["triage", "list"], {"items": [{"number": 7}]}),

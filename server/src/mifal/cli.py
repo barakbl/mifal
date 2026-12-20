@@ -1556,6 +1556,135 @@ def idea_note(
     typer.echo(f"Added note {len(idea['notes'])} to idea #{number}")
 
 
+@idea_app.command("show")
+@doc(changes="nothing (read-only)", needs="mifal serve running, an existing idea", output="text: title, maturity, status, ticket, cost, links and the brief; --json: {schema, idea{id,title,maturity,status,brief,brief_versions,notes[],links[],files[],ticket_number,ticket_state,total_cost_usd,...}}", example="mifal idea show 7", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or idea")
+def idea_show(number: IdeaArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Show one idea: its state, links, cost and brief."""
+    client = _issue_client(repo, url, home)
+    idea = _issue_call(lambda: _idea_call(lambda: client.get(f"/ideas/{number}"), number))
+    if as_json:
+        cli_json.emit({"ok": True, "idea": idea})
+        return
+    lines = [_idea_line(idea), f"status {idea['status']} · source {idea['source_kind']} · {len(idea['notes'])} notes · {len(idea.get('files', []))} files"]
+    if idea.get("ticket_number") is not None:
+        lines.append(f"ticket #{idea['ticket_number']} ({idea.get('ticket_state') or 'unknown'})")
+    if idea.get("closed_reason"):
+        lines.append(f"closed: {idea['closed_reason']}")
+    lines.append(f"cost ${idea.get('total_cost_usd', 0):.2f}")
+    lines += [f"link {ln['kind']}: {ln['target']}" for ln in idea.get("links", [])]
+    lines.append(f"brief v{idea['brief_versions']}:" if idea["brief"].strip() else "no brief yet")
+    if idea["brief"].strip():
+        lines.append(idea["brief"].rstrip())
+    _print_lines(lines)
+
+
+@idea_app.command("brief")
+@doc(changes="with --set: the running server saves the file's text as a new brief version by you (the same text makes no version)", needs="mifal serve running, an existing idea", output="the brief text; --versions: one line per version; --json: {schema, brief, versions[{version,by,created_at}]} or {schema, ok, idea}", example="mifal idea brief 7 --set brief.md --dry-run", exit="0 ok, 2 bad usage (unreadable or empty file), 3 mifal serve not reachable, 4 no such repo or idea")
+def idea_brief(
+    number: IdeaArg,
+    set_file: Annotated[Optional[Path], typer.Option("--set", help="Save this markdown file as the next brief version. Sections are `## Problem`, `## Who it is for`, `## Shape of a solution`, `## Scope`, `## Open questions`, `## Risks`.")] = None,
+    versions: Annotated[bool, typer.Option("--versions", help="List the versions instead of the brief.")] = False,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Read an idea's brief or save a new version of it."""
+    client = _issue_client(repo, url, home)
+    if set_file is not None:
+        try:
+            text = set_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            fail(f"cannot read {set_file}: {e}", "mifal idea brief --help", EXIT_USAGE, code="usage")
+        if not text.strip():
+            fail(f"{set_file} is empty", "write the brief as markdown first", EXIT_USAGE, code="usage")
+        body = {"text": text, "by": "cli"}
+        if dry_run:
+            dry_run_report([f"save {len(text)} characters as the next brief of idea #{number} (PUT /ideas/{number}/brief)"])
+            return
+        idea = _issue_call(lambda: _idea_call(lambda: client.request("PUT", f"/ideas/{number}/brief", body), number))
+        if as_json:
+            cli_json.emit({"ok": True, "idea": idea})
+            return
+        typer.echo(f"Saved brief version {idea['brief_versions']} of idea #{number}")
+        return
+    if versions:
+        got = _issue_call(lambda: _idea_call(lambda: client.get(f"/ideas/{number}/brief/versions"), number))
+        if as_json:
+            cli_json.emit({"versions": got["versions"]})
+            return
+        _print_lines([f"v{v['version']} by {v['by']} {v['created_at']}" for v in got["versions"]] or ["No brief versions."])
+        return
+    idea = _issue_call(lambda: _idea_call(lambda: client.get(f"/ideas/{number}"), number))
+    if as_json:
+        cli_json.emit({"brief": idea["brief"], "versions": idea["brief_versions"]})
+        return
+    typer.echo(idea["brief"].rstrip() or "No brief yet.")
+
+
+def _idea_post(number: int, tail: str, body: dict, what: str, done: str, dry_run: bool, as_json: bool, repo, url, home) -> None:
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/ideas/{number}{tail}", what, body)
+    idea = _issue_call(lambda: _idea_call(lambda: client.post(f"/ideas/{number}{tail}", body), number))
+    if as_json:
+        cli_json.emit({"ok": True, "idea": idea})
+        return
+    typer.echo(done.format(n=number, m=idea["maturity"]))
+
+
+@idea_app.command("close")
+@doc(changes="the running server: closes the idea (kept, searchable, can be reopened)", needs="mifal serve running, an existing idea", output="one text line; --json: {schema, ok, idea{id,maturity,closed_reason}}", example="mifal idea close 7 --reason \"not now\"", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or idea")
+def idea_close(
+    number: IdeaArg,
+    reason: Annotated[str, typer.Option("--reason", help="Why it is closed.")] = "",
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Close an idea. It stays in the list with --closed."""
+    _idea_post(number, "/close", {"reason": reason}, f"close idea #{number}", "Closed idea #{n}", dry_run, as_json, repo, url, home)
+
+
+@idea_app.command("reopen")
+@doc(changes="the running server: reopens a closed idea (Ready when it has a brief, else Shaping)", needs="mifal serve running, an existing idea", output="one text line; --json: {schema, ok, idea{id,maturity}}", example="mifal idea reopen 7", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or idea")
+def idea_reopen(number: IdeaArg, dry_run: DryRunOpt = False, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Reopen a closed idea."""
+    _idea_post(number, "/reopen", {}, f"reopen idea #{number}", "Reopened idea #{n} as {m}", dry_run, as_json, repo, url, home)
+
+
+@idea_app.command("link")
+@doc(changes="the running server: links the idea to a URL, a ticket or another idea", needs="mifal serve running, an existing idea", output="one text line; --json: {schema, ok, idea{id,links[{kind,target}]}}", example="mifal idea link 7 --ticket 123", exit="0 ok, 2 bad usage (not exactly one of --url, --ticket, --idea; or a bad target), 3 mifal serve not reachable, 4 no such repo or idea")
+def idea_link(
+    number: IdeaArg,
+    link_url: Annotated[Optional[str], typer.Option("--url", help="An http(s) address.")] = None,
+    ticket: Annotated[Optional[int], typer.Option("--ticket", help="A ticket number of this repo.")] = None,
+    other: Annotated[Optional[int], typer.Option("--idea", help="Another idea's number.")] = None,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Link an idea to a URL, a ticket or another idea."""
+    given = [(k, v) for k, v in (("url", link_url), ("ticket", ticket), ("idea", other)) if v is not None]
+    if len(given) != 1:
+        fail("give exactly one of --url, --ticket, --idea", "mifal idea link --help", EXIT_USAGE, code="usage")
+    kind, target = given[0]
+    client = _issue_client(repo, url, home)
+    body = {"kind": kind, "target": str(target)}
+    if dry_run:
+        return _would_post(client, f"/ideas/{number}/links", f"link idea #{number} to {kind} {target}", body)
+    idea = _issue_call(lambda: _idea_call(lambda: client.post(f"/ideas/{number}/links", body), number))
+    if as_json:
+        cli_json.emit({"ok": True, "idea": idea})
+        return
+    typer.echo(f"Linked idea #{number} to {kind} {target}")
+
+
 @board_app.command("list")
 @doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: {schema, workflows[{meta{id,...},active_version,counts...}]}", example="mifal board list --repo owner-name", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
 def board_list(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
