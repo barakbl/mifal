@@ -2,8 +2,8 @@
 
 A static product page for mifal: what it is, how it works, the features, screenshots and how to install it. Plain
 HTML and CSS, a few lines of JS, no build step and no external fonts or stylesheets, so it works offline, from
-`file://`, and from any static host at a sub-path (every asset path is relative). Its one outside script is Google
-Analytics, loaded only on the published site and without cookies (see Analytics). Published on GitHub Pages at
+`file://`, and from any static host at a sub-path (every asset path is relative). Its one outside script is
+GoatCounter, loaded only on the published site and without cookies (see Analytics). Published on GitHub Pages at
 https://mifal.app/ (see Hosting).
 
 ## What is in `public/`
@@ -14,7 +14,7 @@ https://mifal.app/ (see Hosting).
 | `style.css` | tokens copied from `web/src/index.css` (oklch palette, the indigo accent, radius), light and dark through `prefers-color-scheme`, logical properties so it is RTL-safe |
 | `site.js` | the copy buttons, the two carousels (previous and next, an "n / N" counter, the arrow keys, named chips for the screenshots), the video (plays muted once in view, a pause button) and the lightbox (a native `<dialog>`); without JS the code is selectable, each carousel is a row that scrolls and snaps, each screenshot links to its image and the play button opens the film |
 | `video/<film>-<theme>-poster.jpg` | the posters of the two films (`idea-to-page`, `cli-ui`), light and dark: each video's first paint, and the first film's is part of the page's. The films themselves are not here: they stream from a second Pages repo, and the page keeps the poster when it cannot reach them (see The CLI + UI video) |
-| `analytics.js` | visit counts: Google Analytics 4, cookieless, on the published hosts only (see Analytics) |
+| `analytics.js` | visit counts: GoatCounter, cookieless, on the published hosts only (see Analytics) |
 | `favicon.svg` | the icon |
 | `llms.txt` | the index for agents (llmstxt.org): two lines on what mifal is and absolute links to the four pages below |
 | `agents/install.md` | what a coding agent follows to install mifal (the homepage's one-line prompt points here): checks, install, `mifal doctor --json`, register the repo after asking, start the server, offer the service and the plugins |
@@ -186,13 +186,18 @@ cold first desktop run once gave a performance score of 69; three reruns gave 10
 
 ## Analytics
 
-`analytics.js` counts visits with Google Analytics 4: the property "mifal.app" (web stream `https://mifal.app`,
-measurement ID `G-SB7Z6G0GP7`). It sets Consent Mode's default to denied for every kind of storage (analytics, ads,
-ad user data, ad personalization) before it loads `gtag.js`, and never grants it, so nothing is stored on the device
-and there is no consent banner: Google gets cookieless pings and models visits from them, so the numbers are rough.
+`analytics.js` counts visits with [GoatCounter](https://www.goatcounter.com/) (the site code `mifal`,
+dashboard `https://mifal.goatcounter.com`). It adds GoatCounter's `count.js` with the site's count URL
+in `data-goatcounter`. GoatCounter stores nothing on the device (no cookies, no local storage), so there is no consent
+banner, and every visit is counted.
+
 It does nothing unless the host is `mifal.app`, `www.mifal.app` or `barakbl.github.io`: a local copy, `file://`, the
-preview and the Lighthouse runs load no outside script. The footer says the page counts visits. To change the property,
-change the ID in `analytics.js` and here; `server/tests/test_site.py` checks the consent default comes first.
+preview and the Lighthouse runs load no outside script. The footer says the page counts visits. To change the site,
+change the code in `analytics.js` and here; `server/tests/test_site.py` checks the host check comes first.
+
+Until 20 Dec 2026 the page used Google Analytics 4 in Consent Mode with every kind of storage denied (#1160). Google
+accepted those visits but never reported them: it only reports denied-consent events once a property also has at least
+1,000 daily users who granted consent, and this page asks no one. Nothing from that period can be recovered.
 
 ## Hosting
 
