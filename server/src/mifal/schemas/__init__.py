@@ -192,6 +192,7 @@ from .idea_ai import (
     IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsReq, IdeaGrillQuestionsRes, IdeaReviewApply, IdeaReviewFinding,
     IdeaReview, IdeaReviewScore, IdeaReviewTarget,
 )
+from .idea_triage import IdeaQuestionChoice, IdeaTriageImage, IdeaTriageMode, IdeaTriagePreview, IdeaTriageQuestion, IdeaTriageRequest, IdeaTriageResult, IdeaTriagedTicket, IdeaTriageTicket
 from .spec import AnswerItem, SaveAnswersRequest, Requirement, RequirementKind, Verify
 from .design_feedback import FeedbackRefineRequest, ReviewComment, ReviewImport, ReviewViewport
 from .studio_trace import JobStep, JobStepKind, JobTraceCounts, JobTracePage
@@ -220,6 +221,7 @@ from .workflow import (
 
 __all__ = [
     "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",
+    "IdeaQuestionChoice", "IdeaTriageImage", "IdeaTriageMode", "IdeaTriagePreview", "IdeaTriageQuestion", "IdeaTriageRequest", "IdeaTriageResult", "IdeaTriagedTicket", "IdeaTriageTicket",
     "AddNote", "BriefSave", "BriefVersion", "BriefVersions", "CloseIdea", "IdeaFile", "IdeaLink", "IdeaLinkKind", "LinkIn", "SketchOps", "SketchSave", "SketchView", "TicketState", "IdeaCreated", "IdeaList", "IdeaMaturity", "IdeaNote", "IdeaPatch", "IdeaSource", "IdeaStatus", "IdeaView", "MAX_IDEA_TEXT", "NewIdea",
     "AddJob", "AddJobList", "AddJobRequest", "AddJobStep", "AddOptions", "GitHubOwners", "GitHubRepoItem", "GitHubRepoList",
     "IgnoreRequest", "IgnoreResult", "JobKind", "JobStatus", "JobStepId", "JobStepStatus", "NameFree", "ParsedRef", "ParseRefRequest",

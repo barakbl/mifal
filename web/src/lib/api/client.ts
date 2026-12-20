@@ -20,7 +20,7 @@ import type {
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
   DesignPublishResult, PublishedList,
-  AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
+  AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
 } from './types'
 
@@ -249,6 +249,8 @@ export const api = {
   sendIdeaChat: (repo: string, id: number, text: string) => req<IdeaChatState>('POST', r(repo, `/ideas/${id}/chat`), { text }),
   decideIdeaProposal: (repo: string, id: number, messageId: number, verdict: 'accept' | 'reject') => req<IdeaChatState>('POST', r(repo, `/ideas/${id}/chat/proposals/${messageId}/${verdict}`)),
   askIdeas: (repo: string, question: string) => req<IdeaAskRes>('POST', r(repo, '/ideas/ask'), { question }),
+  previewIdeaTriage: (repo: string, id: number, split: boolean) => req<IdeaTriagePreview>('POST', r(repo, `/ideas/${id}/triage/preview${split ? '?split=true' : ''}`)),
+  triageIdea: (repo: string, id: number, body: IdeaTriageRequest) => req<IdeaTriageResult>('POST', r(repo, `/ideas/${id}/triage`), body),
   ideaFileUrl: (repo: string, id: number, fileId: number) => r(repo, `/ideas/${id}/files/${fileId}`),
   ideaSketchUrl: (repo: string, id: number) => r(repo, `/ideas/${id}/sketch.png`),
   getIdeaSketch: (repo: string, id: number) => req<SketchView>('GET', r(repo, `/ideas/${id}/sketch`)),

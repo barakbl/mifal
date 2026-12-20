@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, qk } from '@/lib/api/client'
-import type { Idea, IdeaLinkKind, IdeaPatch, NewIdea } from '@/lib/api/types'
+import type { Idea, IdeaLinkKind, IdeaPatch, IdeaTriageRequest, NewIdea } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 
 /** Every idea of the repo, closed ones too: search, filters and grouping all run on this list in the browser. */
@@ -67,3 +67,31 @@ export const useDeleteLink = (id: number) => useIdeaMutation((repo, linkId: numb
 export const useUploadFile = (id: number) => useIdeaMutation((repo, file: File) => api.uploadIdeaFile(repo, id, file))
 export const useDeleteFile = (id: number) => useIdeaMutation((repo, fileId: number) => api.deleteIdeaFile(repo, id, fileId))
 export const useAddNote = (id: number) => useIdeaMutation((repo, text: string) => api.addIdeaNote(repo, id, text))
+
+/** The Move to Triage draft: no GitHub call and nothing stored. `split` asks for the AI split (it costs a few cents, so
+ *  only when the person picks Several tickets); each answer is kept for the whole time the dialog is open. */
+export function useTriagePreview(id: number, split: boolean, enabled = true) {
+  const repo = useRepoId()
+  return useQuery({
+    queryKey: ['idea-triage-preview', repo, id, split],
+    queryFn: () => api.previewIdeaTriage(repo, id, split),
+    enabled,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+/** Create the issue(s). A failure leaves everything as it was (the dialog keeps its form and offers Try again). */
+export function useCreateTriage(id: number) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: IdeaTriageRequest) => api.triageIdea(repo, id, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.ideas(repo) })
+      void qc.invalidateQueries({ queryKey: ['triage'] })
+    },
+  })
+}

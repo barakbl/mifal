@@ -3,23 +3,27 @@ own database; nothing goes to GitHub."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from sqlmodel import Session, col, select
 
-from .. import idea_ai, ideas
+from .. import idea_ai, idea_triage, ideas
 from ..db import IdeaBriefVersionRow, IdeaFileRow, IdeaLinkRow, IdeaNoteRow, IdeaRow, utcnow
 from ..schemas import (
     AddNote, BriefSave, BriefVersion, BriefVersions, CloseIdea, IdeaCreated, IdeaFile, IdeaLink, IdeaList, IdeaNote, IdeaPatch,
-    IdeaView, LinkIn, NewIdea, SketchOps, SketchSave, SketchView,
+    IdeaView, LinkIn, NewIdea, SketchOps, SketchSave, SketchView, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, IdeaTriagedTicket,
 )
-from .deps import ApiError, ctx_of, resolve_ctx
+from ..schemas.board import CreateBatchOptions, CreateIssueRequest, NewTask
+from ..runtime.ports import GitHubError
+from . import workflow_routes
+from .deps import ApiError, CreatedNotPlaced, ctx_of, resolve_ctx
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
 
@@ -381,3 +385,109 @@ def post_sketch_ops(idea_id: IdeaParam, body: SketchOps, request: Request) -> Sk
         row = _get(s, idea_id)
         ideas.queue_ops(ctx.project, idea_id, [o.model_dump(by_alias=True, exclude_none=True) for o in body.ops], body.drawing)
         return _sketch(row, ctx)
+
+
+# -- Move to Triage -------------------------------------------------------------------------------
+
+_triage_locks: dict[tuple[str, int], asyncio.Lock] = {}
+
+
+def _triage_error(e: idea_triage.TriageError) -> ApiError:
+    return ApiError(e.status, e.detail, e.reason)
+
+
+def _github_error(what: str, exc: Exception) -> ApiError:
+    return ApiError(502, f"GitHub failed: {exc}. Nothing was created; the brief is unchanged. next: {what}", "github_failed")
+
+
+@router.post("/ideas/{idea_id}/triage/preview", response_model=IdeaTriagePreview)
+async def triage_preview(idea_id: IdeaParam, request: Request, split: bool = False) -> IdeaTriagePreview:
+    """The dialog's draft. No GitHub call and nothing stored, except the cost of the AI split (`split=true`)."""
+    ctx = ctx_of(request)
+    with Session(ctx.engine) as s:
+        row = _get(s, idea_id)
+        if row.maturity in ("in_work", "closed"):
+            raise ApiError(409, f"idea #{idea_id} is {row.maturity.replace('_', ' ')}. next: reopen it first, or leave it as it is", "not_movable")
+        preview = idea_triage.draft(row, ideas.files_of(s, idea_id))
+    if split:
+        if ctx.runtime is None:
+            preview.split_error = "the runtime is off, so the brief cannot be split"
+            return preview
+        tickets, error, cost = await idea_triage.split(ctx.runtime, row)
+        preview.several, preview.split_error, preview.cost_usd = tickets, error, round(cost, 4)
+        if cost:
+            with Session(ctx.engine) as s:
+                fresh = _get(s, idea_id)
+                fresh.cost_usd += cost
+                s.add(fresh)
+                s.commit()
+    return preview
+
+
+@router.post("/ideas/{idea_id}/triage", response_model=IdeaTriageResult)
+async def triage_idea(idea_id: IdeaParam, body: IdeaTriageRequest, request: Request) -> IdeaTriageResult:
+    """Create the issue(s) on GitHub, then (only after that worked) mark the idea In work. A failure changes nothing, so
+    the dialog can try again; a second call for an In work idea is a 409."""
+    ctx = ctx_of(request)
+    # One call per idea at a time: a double click or the CLI and the UI together must not both create the issues.
+    lock = _triage_locks.setdefault((str(ctx.project), idea_id), asyncio.Lock())
+    async with lock:
+        return await _triage_locked(ctx, idea_id, body)
+
+
+async def _triage_locked(ctx, idea_id: int, body: IdeaTriageRequest) -> IdeaTriageResult:
+    with Session(ctx.engine) as s:
+        row = _get(s, idea_id)
+        files = ideas.files_of(s, idea_id)
+    try:
+        idea_triage.check_request(row, body)
+    except idea_triage.TriageError as e:
+        raise _triage_error(e) from None
+    if ctx.runtime is None or ctx.runtime.ports.github is None:
+        raise ApiError(409, "GitHub is not configured for this repo. next: mifal doctor", "no_github")
+    github = ctx.runtime.ports.github
+    try:
+        images = await asyncio.to_thread(idea_triage.upload_images, github, idea_id, files, ctx.project)
+    except (GitHubError, OSError) as exc:
+        raise _github_error("check the GitHub login (`mifal doctor`), then try again", exc) from exc
+    try:
+        texts = [
+            idea_triage.render_body(t, [q for q in body.questions if q.ticket == i], images, idea_id, body.idea_url)
+            for i, t in enumerate(body.tickets)
+        ]
+    except idea_triage.TriageError as e:
+        raise _triage_error(e) from None
+    try:
+        made = await _create_issues(ctx, body, texts)
+    except HTTPException as exc:
+        raise ApiError(exc.status_code, f"GitHub failed: {exc.detail}. Nothing was created; the brief is unchanged. next: try again", "github_failed") from exc
+    with Session(ctx.engine) as s:
+        idea_triage.mark_in_work(s, _get(s, idea_id), [t.number for t in made.tickets])
+    return made
+
+
+async def _create_issues(ctx, body: IdeaTriageRequest, texts: list[str]) -> IdeaTriageResult:
+    """One ticket (`create_ticket`) or several (`create_batch`, which blocks, links and makes the umbrella). They land
+    untriaged on the Triage page. A ticket that exists but could not be placed still counts: it is on GitHub."""
+    if len(body.tickets) == 1:
+        t = body.tickets[0]
+        try:
+            made = await workflow_routes.create_ticket(ctx, CreateIssueRequest(title=t.title, body=texts[0]))
+        except CreatedNotPlaced as exc:
+            return IdeaTriageResult(tickets=[IdeaTriagedTicket(number=exc.number, title=t.title, url=str(exc.body.get("url") or ""), tags=t.tags)], warnings=[str(exc.detail)])
+        return IdeaTriageResult(tickets=[IdeaTriagedTicket(number=made.number, title=t.title, url=made.url, tags=t.tags)])
+    tasks = [
+        NewTask(key=f"t{i}", title=t.title, body=texts[i], blocked_by=[f"t{b}" for b in t.blocked_by if 0 <= b < len(body.tickets) and b != i])
+        for i, t in enumerate(body.tickets)
+    ]
+    res = await workflow_routes.create_batch(ctx, tasks, CreateBatchOptions(umbrella_title=body.umbrella_title or None))
+    tickets = [
+        IdeaTriagedTicket(number=item.number, title=body.tickets[i].title, url=item.url, tags=body.tickets[i].tags)
+        for i, item in enumerate(res.items) if item.number is not None
+    ]
+    if not tickets:
+        raise HTTPException(502, "; ".join(i.error for i in res.items if i.error) or "no ticket was created")
+    warnings = [m for item in res.items for m in (item.error, item.warning) if m]
+    if res.umbrella_error:
+        warnings.append(res.umbrella_error)
+    return IdeaTriageResult(tickets=tickets, umbrella=res.umbrella.number if res.umbrella else None, warnings=warnings)

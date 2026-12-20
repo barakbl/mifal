@@ -583,3 +583,24 @@ def test_repository_contents_for_the_skills_library(h):
         c.get_ref_sha("missing")
     h.route("repos/acme/widgets", {"default_branch": "trunk"})
     assert c.default_branch() == "trunk"
+
+
+def test_put_file_creates_the_branch_when_missing_then_commits_the_file(h):
+    h.route("GET repos/acme/widgets/git/ref/heads/mifal-idea-assets", stderr="gh: Not Found (HTTP 404)\n", code=1)
+    h.route("GET repos/acme/widgets", {"default_branch": "main"})
+    h.route("GET repos/acme/widgets/commits/main", {"sha": "abc123"})
+    h.route("POST repos/acme/widgets/git/refs", {})
+    h.route("PUT repos/acme/widgets/contents/ideas/7/a.png", {})
+    url = h.client().put_file("mifal-idea-assets", "ideas/7/a.png", b"PNG", "Image of idea #7")
+    assert url == "https://github.com/acme/widgets/blob/mifal-idea-assets/ideas/7/a.png?raw=true"
+    log = h.log()
+    assert json.loads(next(e for e in log if e["path"].endswith("git/refs"))["stdin"]) == {"ref": "refs/heads/mifal-idea-assets", "sha": "abc123"}
+    put = json.loads(next(e for e in log if e["method"] == "PUT")["stdin"])
+    assert put["branch"] == "mifal-idea-assets" and put["content"] == "UE5H" and "sha" not in put
+
+
+def test_put_file_failure_is_a_github_error(h):
+    h.route("GET repos/acme/widgets/git/ref/heads/b", {"ref": "x"})
+    h.route("PUT repos/acme/widgets/contents/f.png", stderr="gh: Forbidden (HTTP 403)\n", code=1)
+    with pytest.raises(GitHubError, match="403"):
+        h.client().put_file("b", "f.png", b"x", "m")

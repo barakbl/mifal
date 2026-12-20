@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeftIcon, CheckIcon, MessageCircleIcon, PencilIcon, SparklesIcon, TicketIcon, Undo2Icon } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { toast } from 'sonner'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,6 +12,7 @@ import { HttpError } from '@/lib/api/client'
 import type { Idea } from '@/lib/api/types'
 import { repoPath, useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { TriageDialog } from '../triage/TriageDialog'
 import { useCloseIdea, useDeleteIdea, useIdea, usePatchIdea, useReopenIdea } from '../hooks'
 import { maturityLabel, sourceInfo, STATUSES } from '../lib'
 import { ChatPanel } from '../ai/ChatPanel'
@@ -110,6 +110,7 @@ export default function IdeaDetailPage() {
   const [tool, setTool] = useState<Tool | null>(null)
   const [notYet, setNotYet] = useState(false)
   const [compare, setCompare] = useState(0) // bumped when the grill's "Compare" opens the brief's history
+  const [triage, setTriage] = useState(false)
   const listPath = repoPath(repo ?? '', '/ideas')
 
   useEffect(() => { if (undo.sent) navigate(listPath) }, [undo.sent, navigate, listPath])
@@ -211,11 +212,12 @@ export default function IdeaDetailPage() {
       <ActionRow
         idea={idea}
         busy={close.isPending || reopen.isPending}
-        onTriage={() => toast('Move to Triage arrives with ticket #1146')}
+        onTriage={() => setTriage(true)}
         onClose={() => close.mutate('')}
         onReopen={() => reopen.mutate()}
         onDelete={undo.start}
       />
+      {triage && <TriageDialog idea={idea} open={triage} onOpenChange={setTriage} slug={slug} />}
       <JumpBar active={tool} onPick={setTool} />
       {tool === 'grill' && <GrillPanel idea={idea} onClose={() => setTool(null)} onCompare={() => setCompare((n) => n + 1)} />}
       {tool === 'review' && <ReviewPanel idea={idea} onClose={() => setTool(null)} />}

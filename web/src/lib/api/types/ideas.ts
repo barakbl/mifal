@@ -71,3 +71,20 @@ export interface IdeaPatch {
   title?: string
   ticket_number?: number | null
 }
+
+// Move to Triage (server/src/mifal/schemas/idea_triage.py)
+export type IdeaQuestionChoice = 'answer' | 'ask' | 'coder' | 'drop'
+export interface IdeaTriageTicket { title: string; body: string; tags: string[]; blocked_by: number[] }
+export interface IdeaTriageQuestion { text: string; choice: IdeaQuestionChoice; answer: string; constraint: string; ticket: number }
+export interface IdeaTriageImage { file_id: number; name: string }
+export interface IdeaTriagePreview {
+  one: IdeaTriageTicket
+  several: IdeaTriageTicket[]
+  split_error: string
+  questions: IdeaTriageQuestion[]
+  images: IdeaTriageImage[]
+  cost_usd: number
+}
+export interface IdeaTriageRequest { mode: 'one' | 'several'; tickets: IdeaTriageTicket[]; questions: IdeaTriageQuestion[]; idea_url: string; umbrella_title?: string }
+export interface IdeaTriagedTicket { number: number; title: string; url: string; tags: string[] }
+export interface IdeaTriageResult { tickets: IdeaTriagedTicket[]; umbrella: number | null; warnings: string[] }

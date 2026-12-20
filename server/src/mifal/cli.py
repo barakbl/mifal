@@ -1691,6 +1691,57 @@ def idea_link(
     typer.echo(f"Linked idea #{number} to {kind} {target}")
 
 
+@idea_app.command("triage")
+@doc(changes="GitHub and the running server: opens the idea's brief as a GitHub issue (with --several: an AI split into linked issues and an umbrella), then marks the idea In work. Open questions stay open for the run to ask; all of them go on the first ticket. --dry-run never runs the AI split", needs="mifal serve running, an existing Spark, Shaping or Ready idea, GitHub configured for the repo", output="one text line per issue; --json: {schema, ok, tickets[{number,title,url}], umbrella, warnings[]}; --dry-run: the issues it would open", example="mifal idea triage 7 --dry-run", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or idea, 5 refused (the idea is In work or Closed, or GitHub failed: nothing was created, try again)")
+def idea_triage(
+    number: IdeaArg,
+    several: Annotated[bool, typer.Option("--several", help="Split the brief into several linked tickets with an AI call (costs a few cents).")] = False,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Move an idea to Triage: GitHub issue(s) from the brief, images attached, a link back, open questions kept open."""
+    from . import issue_client as ic
+
+    client = _issue_client(repo, url, home)
+
+    def refused(e: ic.ApiError) -> None:
+        parsed = parse_error_line(str(e.detail))
+        if parsed is not None:
+            fail(parsed[0], parsed[1], EXIT_REFUSED, code=e.reason or None)
+        fail(str(e.detail), "mifal idea show " + str(number), EXIT_REFUSED, code=e.reason or None)
+
+    try:
+        # --dry-run changes nothing, so it never runs the paid AI split: it previews one ticket and says what --several would do
+        split = several and not dry_run
+        preview = _issue_call(lambda: client.post(f"/ideas/{number}/triage/preview" + ("?split=true" if split else ""), {}))
+    except ic.ApiError as e:
+        if e.status == 404:
+            fail(f"no idea #{number}: {e.detail}", "mifal idea list", EXIT_NOT_FOUND)
+        return refused(e)
+    if split and not preview["several"]:
+        fail(f"cannot split idea #{number}: {preview['split_error'] or 'no split'}", f"mifal idea triage {number}", EXIT_REFUSED, code="split_failed")
+    tickets = preview["several"] if split else [preview["one"]]
+    questions = [{"text": q["text"], "choice": q["choice"], "answer": q["answer"], "constraint": q["constraint"], "ticket": 0} for q in preview["questions"]]
+    if dry_run:
+        what = ["it would split the brief into several tickets with an AI call (a few cents); the dry run does not make that call"] if several else []
+        dry_run_report([f"open {len(tickets)} GitHub issue{'s' if len(tickets) != 1 else ''} from idea #{number}: " + "; ".join(t["title"] for t in tickets)]
+                       + what
+                       + [f"keep {sum(1 for q in questions if q['choice'] == 'ask')} of {len(questions)} open questions open for the run to ask"])
+        return
+    body = {"mode": "several" if several else "one", "tickets": tickets, "questions": questions}
+    try:
+        done = _issue_call(lambda: client.post(f"/ideas/{number}/triage", body))
+    except ic.ApiError as e:
+        return refused(e)
+    if as_json:
+        cli_json.emit({"ok": True, **done})
+        return
+    _print_lines([f"#{t['number']} {t['title']}" for t in done["tickets"]] + ([f"umbrella #{done['umbrella']}"] if done.get("umbrella") else []) + [f"Idea #{number} is In work"] + [f"warning: {w}" for w in done["warnings"]])
+
+
 @board_app.command("list")
 @doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: {schema, workflows[{meta{id,...},active_version,counts...}]}", example="mifal board list --repo owner-name", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
 def board_list(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
