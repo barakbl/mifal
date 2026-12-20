@@ -2754,7 +2754,9 @@ class Runtime:
                     log.info("brain re-check scheduling failed: %s", exc)
         except Exception as exc:  # noqa: BLE001 - best effort; the next profile check tries again
             log.info("brain upkeep failed: %s", exc)
-        await self._fact_checks_due()
+        due = getattr(self, "_fact_checks_due", None)  # a stand-in runtime in a test may not have it
+        if due is not None:
+            await due()
         return started
 
     async def _fact_checks_due(self) -> None:

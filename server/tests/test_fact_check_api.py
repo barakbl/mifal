@@ -45,7 +45,8 @@ def test_create_runs_it_and_shows_the_history(client, on):
     r = client.post(F, json=body())
     assert r.status_code == 200, r.text
     got = r.json()
-    assert got["last_result"] == "holds" and len(got["history"]) == 1 and got["author"] == "owner"
+    assert got["last_result"] == "holds", got["history"]
+    assert len(got["history"]) == 1 and got["author"] == "owner"
     assert [c["id"] for c in client.get(F).json()] == [got["id"]]
     assert client.get(F, params={"subject": "other"}).json() == []
     assert client.get(f"{F}/{got['id']}").json()["history"][0]["result"] == "holds"
@@ -54,7 +55,8 @@ def test_create_runs_it_and_shows_the_history(client, on):
 def test_run_again(client, on):
     cid = client.post(F, json=body()).json()["id"]
     again = client.post(f"{F}/{cid}/run")
-    assert again.status_code == 200 and len(again.json()["history"]) == 2 and again.json()["last_result"] == "holds"
+    assert again.status_code == 200 and again.json()["last_result"] == "holds", again.json()["history"]
+    assert len(again.json()["history"]) == 2
     missing = client.post(f"{F}/999/run")
     assert missing.status_code == 404 and "next:" in missing.json()["detail"]
 

@@ -210,7 +210,7 @@ def _execute(git: Any, paths: RuntimePaths, base: str, check: FactCheckRow, time
                     ["bash", "-c", check.script], cwd=wt, env=minimal_env(wt), stdin=subprocess.DEVNULL,
                     stdout=sink, stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=_limit_output,
                 )
-        except OSError as exc:
+        except (OSError, subprocess.SubprocessError) as exc:
             return done("error", output=f"could not start the script: {exc}")
         pgid = proc.pid
         try:
