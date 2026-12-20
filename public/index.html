@@ -77,12 +77,36 @@
         </div>
         <div class="films carousel" data-carousel="films" role="region" aria-roledescription="carousel" aria-label="mifal in action">
           <ul class="track" data-track role="list">
+            <li class="slide film" data-title="From an idea to a shipped page" aria-roledescription="slide" aria-label="From an idea to a shipped page">
+              <figure>
+                <div class="frame film-frame">
+                  <picture class="film-poster">
+                    <source srcset="video/idea-to-page-dark-poster.jpg" media="(prefers-color-scheme: dark)">
+                    <img src="video/idea-to-page-light-poster.jpg" alt="A frame of the video: the Design Studio with three live demos of a sales report side by side, each in its own design direction" width="1920" height="1080" fetchpriority="high" decoding="async">
+                  </picture>
+                  <video muted loop playsinline preload="none" width="1920" height="1080" aria-describedby="film-idea">
+                    <source src="https://barakbl.github.io/mifal-media/idea-to-page-dark.webm" type="video/webm" media="(prefers-color-scheme: dark)">
+                    <source src="https://barakbl.github.io/mifal-media/idea-to-page-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)">
+                    <source src="https://barakbl.github.io/mifal-media/idea-to-page-light.webm" type="video/webm">
+                    <source src="https://barakbl.github.io/mifal-media/idea-to-page-light.mp4" type="video/mp4">
+                  </video>
+                  <a class="film-play" href="https://barakbl.github.io/mifal-media/idea-to-page-light.mp4" aria-label="Play the video: from an idea to a shipped page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg></a>
+                  <button class="film-toggle" type="button" aria-label="Pause the video" hidden><svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h3v14H8zM13 5h3v14h-3z"/></svg><svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>
+                </div>
+                <figcaption id="film-idea">
+                  <strong>From an idea to a shipped page.</strong>
+                  Add a repo and mifal learns how it builds and tests. Write a ticket for a sales report and let the planner chat sharpen it for the coder. Design it in the Design Studio: three directions built as live demos, screenshots on desktop and phone, an AI review that pins what to fix, and Finish splits it into tickets.
+                  Agents plan, code and review them while checks prove the work, and what the runs taught goes into the repo's brain once you approve it.
+                  Recorded in fake mode with a demo repo.
+                </figcaption>
+              </figure>
+            </li>
             <li class="slide film" data-title="CLI and UI, one run" aria-roledescription="slide" aria-label="CLI and UI, one run">
               <figure>
                 <div class="frame film-frame">
                   <picture class="film-poster">
                     <source srcset="video/cli-ui-dark-poster.jpg" media="(prefers-color-scheme: dark)">
-                    <img src="video/cli-ui-light-poster.jpg" alt="The first frame of the video: the mifal board of a demo repo, with tickets waiting in Backlog and running in the Planner and Coder steps" width="1920" height="1080" fetchpriority="high" decoding="async">
+                    <img src="video/cli-ui-light-poster.jpg" alt="The first frame of the video: the mifal board of a demo repo, with tickets waiting in Backlog and running in the Planner and Coder steps" width="1920" height="1080" loading="lazy" decoding="async">
                   </picture>
                   <video muted loop playsinline preload="none" width="1920" height="1080" aria-describedby="film-cli-ui">
                     <source src="https://barakbl.github.io/mifal-media/cli-ui-dark.webm" type="video/webm" media="(prefers-color-scheme: dark)">
@@ -104,7 +128,7 @@
           </ul>
           <div class="carousel-nav" hidden>
             <button class="btn carousel-prev" type="button" aria-label="Show the previous video">‹</button>
-            <span class="count" aria-live="polite">1 / 1</span>
+            <span class="count" aria-live="polite">1 / 2</span>
             <button class="btn carousel-next" type="button" aria-label="Show the next video">›</button>
           </div>
         </div>

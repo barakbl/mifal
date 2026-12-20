@@ -10,10 +10,10 @@ https://barakbl.github.io/mifal/ (see Hosting).
 
 | File | What |
 |---|---|
-| `index.html` | the page: hero with a carousel of videos (one so far, the CLI + UI film) and numbers from mifal's own runs, how it works (inline SVG), triage, Design Studio, how mifal redesigned its own studio, board manager and daily, the brain, safety net and feature toggles, features, under the hood with terminal examples, a screenshot carousel, install, footer. The numbers are counted by hand from `.mifal/runtime/*/runs/*/run.json` and dated on the page: recount them when you refresh it |
+| `index.html` | the page: hero with a carousel of videos (the idea-to-page film, then the CLI + UI film) and numbers from mifal's own runs, how it works (inline SVG), triage, Design Studio, how mifal redesigned its own studio, board manager and daily, the brain, safety net and feature toggles, features, under the hood with terminal examples, a screenshot carousel, install, footer. The numbers are counted by hand from `.mifal/runtime/*/runs/*/run.json` and dated on the page: recount them when you refresh it |
 | `style.css` | tokens copied from `web/src/index.css` (oklch palette, the indigo accent, radius), light and dark through `prefers-color-scheme`, logical properties so it is RTL-safe |
 | `site.js` | the copy buttons, the two carousels (previous and next, an "n / N" counter, the arrow keys, named chips for the screenshots), the video (plays muted once in view, a pause button) and the lightbox (a native `<dialog>`); without JS the code is selectable, each carousel is a row that scrolls and snaps, each screenshot links to its image and the play button opens the film |
-| `video/cli-ui-<theme>-poster.jpg` | the first frame of the CLI + UI film, light and dark: the video's first paint. The films themselves are not here: they stream from a second Pages repo, the page's one outside asset, and the page keeps the poster when it cannot reach them (see The CLI + UI video) |
+| `video/<film>-<theme>-poster.jpg` | the posters of the two films (`idea-to-page`, `cli-ui`), light and dark: each video's first paint, and the first film's is part of the page's. The films themselves are not here: they stream from a second Pages repo, and the page keeps the poster when it cannot reach them (see The CLI + UI video) |
 | `analytics.js` | visit counts: Google Analytics 4, cookieless, on the published hosts only (see Analytics) |
 | `favicon.svg` | the icon |
 | `llms.txt` | the index for agents (llmstxt.org): two lines on what mifal is and absolute links to the four pages below |
@@ -68,6 +68,40 @@ studio, toggles and net shots are as tall as their page (up to 1400 px). Everyth
 `site-shots.ts` and `site-extras.ts`; change the seed there, not the images. Rerunning refreshes every image, so it can run from the
 `release` workflow later.
 
+## The idea-to-page video
+
+```sh
+scripts/site-hero.sh                          # web/e2e/__video__/idea-to-page-dark.*, about two minutes
+scripts/site-hero.sh --theme light            # the light one
+scripts/site-hero.sh --no-captions            # without the captions, for editing
+```
+
+The first film of the hero's carousel: one idea from start to finish, in the UI only. The film's script is
+`web/e2e/site-hero.ts`; the shared rig (stage, cursor, camera, recorder, encoder) is `web/e2e/film/kit.ts`, and what the
+fake agents answer and build is `web/e2e/film/hero-content.ts`.
+
+- **What it shows:** add a repo by its folder (the explorer verifies how it builds and tests), write a ticket for a
+  sales report and sharpen it with Grill me in the planner chat, let triage suggest the Feature design board, then the
+  Design Studio: the brief, three directions built as live demos, a pick, a review that pins two fixes, Apply, the
+  screen approved, and Finish splitting it into three tickets. The tickets run on the board and the first one's run
+  opens once its checks and reviews pass, the Knowledge page shows what the brain learned and the notes are approved,
+  and the film ends on the page that was built.
+- **Everything on screen is real mifal**, in fake mode on a throwaway home: fake GitHub (`acme/storefront`, a small plant
+  shop with eight issues) and fake agents whose answers are scripted. The fake agent's `prompt` match (a regular
+  expression) tells the three design builds apart, and the fake Planner's `text` is the plan (with `Stub:` lines for the
+  screenshot requirements, which the shop has no Playwright setup for). The add runs no explore: the repo's origin is a
+  made-up GitHub URL until the script points it at a local bare copy, then the explore runs off camera. The page the fake designer and Coder write is
+  `web/e2e/film/storefront/` (the "Fern & Co" Sales report, with `night.css` and `ledger.css` for the other two
+  directions); the film opens it at the end.
+- **Time is cut, never faked.** Agent work and page loads are left out of the recording; a long wait is marked with a
+  Time-lapse badge and a flash. Three of the shop's issues are kept busy (their agents never finish) so the board
+  looks like a working day.
+- **The stage is served from mifal's own origin** (a route in the browser): a design demo's CSP has `frame-ancestors
+  'self'`, which the browser checks against every ancestor, and Chrome keeps a made-up page from framing another local
+  port. The shop page is served the same way.
+- **Output:** as the CLI + UI film below, named `idea-to-page-<theme>`. The poster is a frame from the Options step
+  (the three live demos), not the first frame.
+
 ## The CLI + UI video
 
 ```sh
@@ -104,16 +138,18 @@ https://barakbl.github.io/mifal-media/: the same GitHub account, though not the 
 `<video>` needs no CORS, and Pages answers with `access-control-allow-origin: *` and byte ranges anyway. To publish a
 take:
 
-1. Copy `cli-ui-dark.mp4`, `cli-ui-dark.webm`, `cli-ui-light.mp4` and `cli-ui-light.webm` from `web/e2e/__video__/` to
-   the root of mifal-media. Amend its one commit and force-push, so that repo stays one take big.
-2. Copy the two posters to `public/video/` here, as `cli-ui-dark-poster.jpg` and `cli-ui-light-poster.jpg`.
+1. Copy `<film>-dark.mp4`, `<film>-dark.webm`, `<film>-light.mp4` and `<film>-light.webm` (`<film>` is `idea-to-page`
+   or `cli-ui`) from `web/e2e/__video__/` to the root of mifal-media. Amend its one commit and force-push, so that repo
+   stays one take of each film big.
+2. Copy the two posters to `public/video/` here, as `<film>-dark-poster.jpg` and `<film>-light-poster.jpg`.
 
 The page loads only the visitor's theme, WebM first with the MP4 for Safari, with `preload="none"`, and only after
 the page has loaded and the film is in view. So the film never counts toward the first paint. Under reduced motion or
 Data Saver it waits for its play button. If mifal-media is down, the poster stays and the buttons go away.
 `server/tests/test_site.py` checks the URLs and that no film is committed here; `web/e2e/site.spec.ts` serves a
-two-second clip (`web/e2e/fixtures/site/film.webm`) in place of the media site. A second film is a new `<li class="slide
-film">` in the hero carousel: its arrows and counter appear once there are two.
+two-second clip (`web/e2e/fixtures/site/film.webm`) in place of the media site. Each film is a `<li class="slide film">` in
+the hero carousel, with its arrows and counter; only the film on screen plays, and only the first film's poster has
+`fetchpriority="high"` (the others load lazily).
 
 ## Quality bar
 

@@ -122,12 +122,12 @@ test('the video plays muted once in view, follows the theme and pauses with its 
   const video = film.locator('video')
   // only the visitor's theme is left, WebM first, and nothing loads before the film is in view
   expect(await video.locator('source').evaluateAll((els) => els.map((e) => e.getAttribute('src')))).toEqual([
-    `${MEDIA}cli-ui-light.webm`,
-    `${MEDIA}cli-ui-light.mp4`,
+    `${MEDIA}idea-to-page-light.webm`,
+    `${MEDIA}idea-to-page-light.mp4`,
   ])
   await film.scrollIntoViewIfNeeded()
   await expect(film).toHaveClass(/is-playing/)
-  expect(asked.every((u) => u.includes('cli-ui-light'))).toBe(true)
+  expect(asked.every((u) => u.includes('idea-to-page-light'))).toBe(true)
   expect(await video.evaluate((v) => (v as HTMLVideoElement).muted)).toBe(true)
   await expect(film.locator('.film-play')).toBeHidden()
   const pause = film.getByRole('button', { name: 'Pause the video' })
@@ -154,17 +154,38 @@ test('with reduced motion the video waits for its play button, in the dark film'
   const film = page.locator('.film').first()
   const video = film.locator('video')
   expect(await video.locator('source').evaluateAll((els) => els.map((e) => e.getAttribute('src')))).toEqual([
-    `${MEDIA}cli-ui-dark.webm`,
-    `${MEDIA}cli-ui-dark.mp4`,
+    `${MEDIA}idea-to-page-dark.webm`,
+    `${MEDIA}idea-to-page-dark.mp4`,
   ])
   await film.scrollIntoViewIfNeeded()
   const play = film.getByRole('link', { name: /^Play the video/ })
   await expect(play).toBeVisible()
-  await expect(play).toHaveAttribute('href', `${MEDIA}cli-ui-dark.mp4`)
+  await expect(play).toHaveAttribute('href', `${MEDIA}idea-to-page-dark.mp4`)
   expect(await video.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true)
   await play.click()
   await expect(film).toHaveClass(/is-playing/)
   await context.close()
+})
+
+test('the video carousel moves between the two films and plays only the one shown', async ({ page }) => {
+  const asked: string[] = []
+  await page.route(`${MEDIA}**`, (route) => {
+    asked.push(route.request().url())
+    return route.fulfill({ path: CLIP, contentType: 'video/webm' })
+  })
+  await page.goto(PAGE)
+  const root = page.locator('[data-carousel="films"]')
+  const films = root.locator('.film')
+  await expect(films).toHaveCount(2)
+  await root.scrollIntoViewIfNeeded()
+  await expect(root.locator('.count')).toHaveText('1 / 2')
+  await expect(films.nth(0)).toHaveClass(/is-playing/)
+  expect(asked.some((u) => u.includes('cli-ui'))).toBe(false)
+  await root.getByRole('button', { name: 'Show the next video' }).click()
+  await expect(root.locator('.count')).toHaveText('2 / 2')
+  await expect(films.nth(1)).toBeInViewport({ ratio: 0.9 })
+  await expect(films.nth(1)).toHaveClass(/is-playing/)
+  expect(await films.nth(0).locator('video').evaluate((v) => (v as HTMLVideoElement).paused)).toBe(true)
 })
 
 test('when the media site is down the poster stays, without buttons', async ({ page }) => {

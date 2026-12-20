@@ -1,0 +1,16 @@
+/* Direction c, "Field notes": a printed report. Ink on white, one red marker, no cards: sections sit under a heavy rule. */
+:root, :root:not(#x) {
+  --paper: #fdfdfc; --card: transparent; --ink: #1c1c1e; --muted: #6d6d72; --line: #1c1c1e; --line-2: #e6e6e3;
+  --leaf: #1c1c1e; --leaf-ink: #1c1c1e; --leaf-soft: rgba(28, 28, 30, .06); --marigold: #cf3b2b; --marigold-soft: rgba(207, 59, 43, .07);
+  --down: #cf3b2b; --last: #b9b9b4; --shadow: none; color-scheme: light;
+}
+.export { color: #fff; border-radius: 2px; }
+.period select, .search, .regions-switch, .regions-switch button { border-radius: 2px; }
+h1 .big { font-family: "Iowan Old Style", "Palatino", Georgia, serif; font-weight: 700; font-size: 84px; letter-spacing: -.02em; }
+.kpis { background: none; border: 0; border-top: 3px solid var(--ink); border-radius: 0; }
+.kpis div + div { border-left: 0; }
+.kpis dd { font-family: "Iowan Old Style", Georgia, serif; font-size: 30px; }
+.panel { background: none; border: 0; border-top: 3px solid var(--ink); border-radius: 0; padding: 14px 0 0; }
+.chart .fill-top { stop-opacity: .08; }
+.chart .line { stroke-width: 2.2; }
+.bars .fill { background: var(--ink); }

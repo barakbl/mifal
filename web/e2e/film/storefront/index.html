@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales report · Fern &amp; Co</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<div class="app" data-screen="Sales report">
+  <header class="top">
+    <a class="brand" href="#" aria-label="Fern &amp; Co home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 29c0-9 0-15 0-22" /><path d="M16 22c-5 0-9-3.5-10-9 5 0 9 3.5 10 9zM16 15c4.4 0 8-3 9-8-4.4 0-8 3-9 8z" /></svg>
+      <span class="name">Fern &amp; Co</span>
+      <span class="page">Sales report</span>
+    </a>
+    <div class="controls">
+      <label class="period">
+        <span class="sr">Period</span>
+        <select id="period">
+          <option value="12m">Last 12 months</option>
+          <option value="q">This quarter</option>
+          <option value="30d">Last 30 days</option>
+          <option value="none">December 2027</option>
+        </select>
+      </label>
+      <div class="regions-switch" role="radiogroup" aria-label="Region" id="region-switch">
+        <button role="radio" aria-checked="true" data-region="all">All</button>
+        <button role="radio" aria-checked="false" data-region="north">North</button>
+        <button role="radio" aria-checked="false" data-region="east">East</button>
+        <button role="radio" aria-checked="false" data-region="south">South</button>
+        <button role="radio" aria-checked="false" data-region="west">West</button>
+      </div>
+      <button class="export" id="export" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9m0 0 3.5-3.5M10 12 6.5 8.5M4 14.5V16h12v-1.5" /></svg>
+        Export CSV
+      </button>
+    </div>
+  </header>
+
+  <main id="report">
+    <section class="lede" aria-live="polite">
+      <p class="scope" id="scope">January to December 2026, all regions</p>
+      <h1><span class="big" id="revenue">$1.84M</span><span class="unit">in revenue</span></h1>
+      <p class="delta" id="delta"><span class="arrow" aria-hidden="true"></span><span id="delta-text">17.7% more than 2025</span></p>
+    </section>
+
+    <dl class="kpis">
+      <div><dt>Orders</dt><dd id="k-orders">24,310</dd></div>
+      <div><dt>Average order</dt><dd id="k-aov">$75.65</dd></div>
+      <div><dt>Repeat buyers</dt><dd id="k-ret">41%</dd></div>
+      <div><dt>Refunds</dt><dd id="k-ref">1.9%</dd></div>
+    </dl>
+
+    <section class="panel chart-panel">
+      <header>
+        <h2>Revenue by month</h2>
+        <ul class="legend">
+          <li class="this">2026</li>
+          <li class="last">2025</li>
+        </ul>
+      </header>
+      <div class="chart" id="chart">
+        <svg id="chart-svg" role="img" aria-label="Monthly revenue, 2026 against 2025"></svg>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+    </section>
+
+    <div class="split">
+      <section class="panel regions-panel">
+        <header><h2>By region</h2></header>
+        <ol class="bars" id="bars"></ol>
+        <p class="insight" id="insight">The North sells the most. Its spring starts about three weeks after the South’s.</p>
+      </section>
+
+      <section class="panel products-panel">
+        <header>
+          <h2>Top products</h2>
+          <label class="search">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" /><path d="m13.2 13.2 3.3 3.3" /></svg>
+            <span class="sr">Find a product</span>
+            <input id="search" type="search" placeholder="Find a product" autocomplete="off">
+          </label>
+        </header>
+        <table class="products" id="products">
+          <thead>
+            <tr>
+              <th scope="col" class="name"><button data-sort="name">Product</button></th>
+              <th scope="col" class="num"><button data-sort="units">Units</button></th>
+              <th scope="col" class="num"><button data-sort="revenue" aria-sort="descending">Revenue</button></th>
+              <th scope="col" class="trend">Monthly units</th>
+              <th scope="col" class="vs">vs 2025</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <p class="no-match" id="no-match" hidden>No product matches “<span id="no-match-q"></span>”.</p>
+      </section>
+    </div>
+  </main>
+
+  <section class="empty" id="empty" hidden>
+    <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 42V20" /><path d="M24 30c-7 0-12-5-13-12 7 0 12 5 13 12zM24 22c6 0 11-4 12-10-6 0-11 4-12 10z" /></svg>
+    <h2>No sales in December 2027 yet</h2>
+    <p>The report fills in as orders come in. Pick another period to see past sales.</p>
+    <button type="button" id="reset-period">Show the last 12 months</button>
+  </section>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="data.js"></script>
+<script src="report.js"></script>
+</body>
+</html>

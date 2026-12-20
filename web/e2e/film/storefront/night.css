@@ -1,0 +1,21 @@
+/* Direction b, "Night shift": a dense, always-dark console with square tiles and a cool blue accent. */
+:root, :root:not(#x) {
+  --paper: #0e1526; --card: #151f36; --ink: #e8edf7; --muted: #8995b2; --line: #24304d; --line-2: #1c2742;
+  --leaf: #6f8dff; --leaf-ink: #9db0ff; --leaf-soft: rgba(111, 141, 255, .16); --marigold: #f7b955; --marigold-soft: rgba(247, 185, 85, .04);
+  --down: #ff8d8d; --last: #4b5880; --shadow: none; --font: -apple-system, "SF Pro Text", system-ui, sans-serif; color-scheme: dark;
+}
+.app { max-width: 1280px; padding: 18px 28px 40px; }
+.brand svg { stroke: var(--leaf); }
+.export { color: #0e1526; border-radius: 6px; }
+.period select, .search { border-radius: 6px; }
+.regions-switch { border-radius: 6px; }
+.regions-switch button { border-radius: 4px; }
+.regions-switch button[aria-checked="true"] { background: var(--leaf-soft); color: var(--leaf-ink); box-shadow: none; }
+#report { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 12px; }
+.lede { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; }
+h1 .big { font-size: 56px; letter-spacing: -.02em; }
+.kpis, .panel { border-radius: 8px; }
+.kpis dd { font-size: 30px; }
+.split { gap: 12px; }
+.tip { background: #e8edf7; color: #0e1526; }
+.tip .c { color: #2f55e0; }

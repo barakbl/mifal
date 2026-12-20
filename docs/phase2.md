@@ -556,9 +556,11 @@ agent call, if the diff of the run (`git diff --numstat <base>..HEAD`) has no fi
 approved. The PR's Reviews table lists it as `skipped · No changes under web/**`.
 
 `FakeAgentRunner` (`runtime/agent_fake.py`), enabled by env `MIFAL_FAKE_AGENT=<yaml path>` (or `MIFAL_FAKE=1` for the
-built-in default script): scripted responses matched by `issue`, `node` (name or agent file), `role`, `attempt`;
+built-in default script): scripted responses matched by `issue`, `node` (name or agent file), `role`, `attempt`, `prompt` (a regular
+expression searched in the prompt, `^` at a line start: for jobs that differ only by their prompt);
 each response: `text`, `structured`, `edits` (`[{path, content}|{path, append}]` applied in cwd), `delay_s`,
-`cost_usd`, `turns`, `error`, `tool_calls` (fake trace entries). Default: planner → a short plan, coder → appends
+`cost_usd`, `turns`, `error`, `tool_calls` (fake trace entries). A planner response with `text` and no `structured` writes
+that text as the step's `plan.md`, so a script can give the plan its own sections and `Stub:` lines. Default: planner → a short plan, coder → appends
 a line to `MIFAL_FAKE.md`, reviewer → approve (`[fake:shallow]` in the issue: it only looks at the diff stat;
 `[fake:shallow-once]`: until the retry note; `[fake:deep]`: it reads files outside the diff), explorer → a plausible ExplorerOutput.
 
