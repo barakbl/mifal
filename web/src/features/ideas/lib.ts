@@ -85,3 +85,6 @@ export function sourceText(i: Pick<Idea, 'source_kind' | 'source_detail'>): stri
 export function maturityLabel(m: IdeaMaturity): string {
   return MATURITIES.find((x) => x.id === m)?.label ?? m
 }
+
+/** How long a deleted idea can be brought back, from the click (the list and the detail page). */
+export const UNDO_MS = 6000

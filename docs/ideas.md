@@ -13,7 +13,7 @@ the sketch and links. Action row and jump bar buttons are 44 px high at every wi
 - **In work** shows the ticket number(s) and the state of the first ticket from the issue cache (open, closed, merged).
   A ticket closed without a merge does not reopen the idea: the page offers *Reopen idea*.
 - **Close** keeps the idea (searchable, listed with `include_closed`); **Reopen** goes back to Ready when there is a brief,
-  else Shaping. **Delete** is permanent and also removes the files; the page waits 8 s (`DELETE_UNDO_MS`) so *Undo* can
+  else Shaping. **Delete** is permanent and also removes the files; the page waits 6 s (`UNDO_MS`) so *Undo* can
   cancel it, and sends it when the wait ends or the page is left.
 
 ## The brief

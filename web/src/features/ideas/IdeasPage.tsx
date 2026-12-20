@@ -12,13 +12,13 @@ import { Board } from './Board'
 import { CaptureBox } from './CaptureBox'
 import type { IdeaActions } from './IdeaCard'
 import { useDeleteIdea, useIdeas, usePatchIdea } from './hooks'
-import { filterIdeas, groupIdeas, haystack, NO_FILTERS, type Filters, type GroupBy } from './lib'
+import { filterIdeas, groupIdeas, haystack, NO_FILTERS, UNDO_MS, type Filters, type GroupBy } from './lib'
 import { SavedNotice } from './SavedNotice'
 import { Toolbar } from './Toolbar'
 
 const EMPTY_STARTERS: string[] = []
 /** How long a deleted idea can still be brought back. The delete itself is permanent and only sent after this. */
-export const UNDO_MS = 6000
+export { UNDO_MS }
 
 /** The Ideas page: capture box, instant search (over the list already loaded, no round trip), filters, grouping. */
 export default function IdeasPage() {

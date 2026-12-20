@@ -1657,10 +1657,10 @@ def idea_reopen(number: IdeaArg, dry_run: DryRunOpt = False, as_json: JsonOpt = 
 
 
 @idea_app.command("link")
-@doc(changes="the running server: links the idea to a URL, a ticket or another idea", needs="mifal serve running, an existing idea", output="one text line; --json: {schema, ok, idea{id,links[{kind,target}]}}", example="mifal idea link 7 --ticket 123", exit="0 ok, 2 bad usage (not exactly one of --url, --ticket, --idea; or a bad target), 3 mifal serve not reachable, 4 no such repo or idea")
+@doc(changes="the running server: links the idea to a URL, a ticket or another idea", needs="mifal serve running, an existing idea", output="one text line; --json: {schema, ok, idea{id,links[{kind,target}]}}", example="mifal idea link 7 --ticket 123", exit="0 ok, 2 bad usage (not exactly one of --link, --ticket, --idea; or a bad target), 3 mifal serve not reachable, 4 no such repo or idea")
 def idea_link(
     number: IdeaArg,
-    link_url: Annotated[Optional[str], typer.Option("--url", help="An http(s) address.")] = None,
+    link_url: Annotated[Optional[str], typer.Option("--link", help="An http(s) address.")] = None,
     ticket: Annotated[Optional[int], typer.Option("--ticket", help="A ticket number of this repo.")] = None,
     other: Annotated[Optional[int], typer.Option("--idea", help="Another idea's number.")] = None,
     dry_run: DryRunOpt = False,
@@ -1672,7 +1672,7 @@ def idea_link(
     """Link an idea to a URL, a ticket or another idea."""
     given = [(k, v) for k, v in (("url", link_url), ("ticket", ticket), ("idea", other)) if v is not None]
     if len(given) != 1:
-        fail("give exactly one of --url, --ticket, --idea", "mifal idea link --help", EXIT_USAGE, code="usage")
+        fail("give exactly one of --link, --ticket, --idea", "mifal idea link --help", EXIT_USAGE, code="usage")
     kind, target = given[0]
     client = _issue_client(repo, url, home)
     body = {"kind": kind, "target": str(target)}

@@ -143,6 +143,21 @@ def test_close_keeps_the_idea_and_reopen_goes_back(client):
     assert again["maturity"] == "ready" and again["closed_reason"] is None
 
 
+def test_reopen_only_a_closed_idea(client):
+    n = add(client)
+    r = client.post(url(n, "/reopen"))
+    assert r.status_code == 409 and "next:" in r.text
+
+
+def test_idea_link_cli_takes_link_not_url(client):
+    from typer.testing import CliRunner
+
+    from mifal.cli import app
+
+    out = CliRunner().invoke(app, ["idea", "link", "--help"]).output
+    assert "--link" in out and "--url" in out and "LINK_URL" not in out.split("--url")[1].split("--")[0]
+
+
 def test_delete_removes_files_links_and_the_folder(client):
     n = add(client)
     client.post(url(n, "/files"), params={"name": "a.txt"}, content=b"hi")

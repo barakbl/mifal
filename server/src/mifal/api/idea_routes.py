@@ -216,6 +216,9 @@ def close_idea(idea_id: IdeaParam, body: CloseIdea, request: Request) -> IdeaVie
 def reopen_idea(idea_id: IdeaParam, request: Request) -> IdeaView:
     with Session(ctx_of(request).engine) as s:
         row = _get(s, idea_id)
+        # Only a Closed idea reopens; the one other case is an In work idea whose ticket was closed without a merge.
+        if row.maturity != "closed" and not (row.maturity == "in_work" and ideas.ticket_state(s, row.ticket_number) == "closed"):
+            raise ApiError(409, f"idea #{idea_id} is not closed. next: mifal idea close {idea_id} first, or leave it as it is", "not_closed")
         ideas.reopen_idea(s, row)
         return _detail(s, row)
 

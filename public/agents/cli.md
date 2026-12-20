@@ -714,12 +714,12 @@ example: mifal idea reopen 7
 ## mifal idea link
 
 ```text
-mifal idea link ID [--url LINK_URL] [--ticket INT] [--idea INT] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+mifal idea link ID [--link LINK_URL] [--ticket INT] [--idea INT] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
 Link an idea to a URL, a ticket or another idea.
 args:
   ID  int, required  Idea number (see `mifal idea list`).
 options:
-  --url       str   An http(s) address.
+  --link      str   An http(s) address.
   --ticket    int   A ticket number of this repo.
   --idea      int   Another idea's number.
   --dry-run         Print what it would do and change nothing.
@@ -728,7 +728,7 @@ options:
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
 output: one text line; --json: {schema, ok, idea{id,links[{kind,target}]}}
-exit: 0 ok, 2 bad usage (not exactly one of --url, --ticket, --idea; or a bad target), 3 mifal serve not reachable, 4 no such repo or idea
+exit: 0 ok, 2 bad usage (not exactly one of --link, --ticket, --idea; or a bad target), 3 mifal serve not reachable, 4 no such repo or idea
 changes: the running server: links the idea to a URL, a ticket or another idea
 needs: mifal serve running, an existing idea
 example: mifal idea link 7 --ticket 123
