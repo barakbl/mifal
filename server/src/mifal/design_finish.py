@@ -37,7 +37,8 @@ from .design_build import BriefNotApproved, DesignError, NotLatest
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
 from .design_review import DesignReview
 from .design_spec import (
-    SPEC_JSON, apply_requirements, build_requirements, decisions_by_ticket, default_req_owners, dump_spec, shotless, shotless_message,
+    SPEC_JSON, apply_requirements, build_requirements, decisions_by_ticket, default_req_owners, dump_spec, meaningful as _meaningful,
+    out_of_scope_lines, overlap, shotless, shotless_message, split_order,
 )
 from .design_shots import read_index, slug as shot_slug
 from .runtime import design_state as ds
@@ -97,6 +98,7 @@ SPLIT_SCHEMA: dict[str, Any] = {
                 }},
                 "out_of_scope": {"type": "array", "items": {"type": "string"}},
                 "blocked_by": {"type": "array", "items": {"type": "string"}},
+                "requirements": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["key", "title", "goal"],
         }},
@@ -173,6 +175,11 @@ class BadRequirements(FinishError):
     reason = "bad_requirements"
 
 
+class OutOfScopeOwned(FinishError):
+    status = 422
+    reason = "out_of_scope_owned"
+
+
 def slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
     return slug or "design"
@@ -201,6 +208,8 @@ class _Ctx:
     #: every item of the brief with an id (`spec.json`), and the ticket key that owns each id
     requirements: list[Requirement] = field(default_factory=list)
     req_owner: dict[str, str] = field(default_factory=dict)
+    #: requirement id → ticket key, as the split agent chose it for the requirements mifal cannot place by a screen
+    agent_reqs: dict[str, str] = field(default_factory=dict)
     #: #612: `<viewport>-<theme>/<file>` → the approved shot file of an approved screen (the tickets show these)
     approved_shots: dict[str, Path] = field(default_factory=dict)
     #: #1135: the dark screenshots are not in the docs PR (the design was too big), and how big it was (MB)
@@ -287,18 +296,6 @@ def finding_owners(f: DecidedFinding, owned: list[tuple[str, list[str]]], brief_
 RESTATE_THRESHOLD = 0.5
 #: ...and at least this many words are shared (two words in common are no restatement)
 RESTATE_MIN_SHARED = 3
-_RESTATE_WORD = re.compile(r"[a-z0-9]{3,}")
-_STOP_WORDS = frozenset(
-    "the and for with that this from are was were has have had not but its their there then than into onto when "
-    "while which what also can cannot should must will would own all any each every one two per via use uses used "
-    "show shows".split()
-)
-
-
-def _meaningful(text: str) -> set[str]:
-    words = (w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in _RESTATE_WORD.findall(text.lower()))
-    return {w for w in words if w not in _STOP_WORDS}
-
 
 def restating(criterion: str, finding: str) -> float:
     """How much `criterion` restates `finding` (0..1; `finding` = its text and its fix): the shared meaningful words as a
@@ -831,7 +828,13 @@ def check_requirements(reqs: list[Requirement], tickets: list[Any]) -> None:
     def name(r: Requirement) -> str:
         return f"[{r.id}] {clip(r.text, 80)}"
 
-    unassigned = [name(r) for r in reqs if r.id not in owners]
+    for rid, keys in owners.items():
+        if known[rid].split_check:
+            raise BadRequirements(
+                f"error: ticket {keys[0]!r} owns {name(known[rid])}, which is about the split itself. "
+                f"next: give [{rid}] to no ticket: Finish checks it."
+            )
+    unassigned = [name(r) for r in reqs if r.id not in owners and not r.split_check]
     twice = [f"{name(known[rid])} ({', '.join(keys)})" for rid, keys in owners.items() if len(keys) > 1]
     problems = []
     if unassigned:
@@ -840,6 +843,74 @@ def check_requirements(reqs: list[Requirement], tickets: list[Any]) -> None:
         problems.append("more than one ticket owns " + "; ".join(twice))
     if problems:
         raise BadRequirements("Every requirement belongs to exactly one ticket: " + ". ".join(problems) + ".")
+
+
+def _owned_by_ticket(reqs: list[Requirement], tickets: list[Any]) -> dict[str, list[Requirement]]:
+    known = {r.id: r for r in reqs}
+    return {t.key: [known[i] for i in t.requirements if i in known] for t in tickets}
+
+
+def scope_problems(reqs: list[Requirement], tickets: list[Any]) -> list[str]:
+    """One `error: ... next: ...` line per requirement a ticket owns although its own `## Out of scope` excludes it."""
+    out: list[str] = []
+    owned = _owned_by_ticket(reqs, tickets)
+    for t in tickets:
+        lines = out_of_scope_lines(t.body)
+        for r in owned[t.key]:
+            line = next((ln for ln in lines if overlap(r.text, ln)), None)
+            if line is not None:
+                out.append(
+                    f"error: ticket {t.key!r} owns [{r.id}] {clip(r.text, 80)!r} but its Out of scope says {clip(line, 120)!r}. "
+                    f"next: give [{r.id}] to the ticket whose scope covers it."
+                )
+    return out
+
+
+def criteria_problems(reqs: list[Requirement], tickets: list[Any]) -> list[str]:
+    """One `error: ... next: ...` line per acceptance criterion that names a requirement another ticket owns."""
+    owner = {rid: t.key for t in tickets for rid in t.requirements}
+    out: list[str] = []
+    for t in tickets:
+        for crit in _criteria(t.body):
+            if "mifal:requirements-met" in crit:
+                continue
+            for rid in dict.fromkeys(re.findall(r"\[(R\d+)\]", crit)):
+                other = owner.get(rid)
+                if other is not None and other != t.key:
+                    out.append(
+                        f"error: ticket {t.key!r} criterion {clip(crit, 100)!r} names [{rid}], owned by ticket {other!r}. "
+                        f"next: give [{rid}] to this ticket too (say why in the criterion), or drop it from the criterion."
+                    )
+    return out
+
+
+def check_scope(reqs: list[Requirement], tickets: list[Any]) -> None:
+    """422 when a ticket owns a requirement its own Out of scope excludes."""
+    problems = scope_problems(reqs, tickets)
+    if problems:
+        more = f" (and {len(problems) - 3} more)" if len(problems) > 3 else ""
+        raise OutOfScopeOwned(" | ".join(problems[:3]) + more)
+
+
+def check_criteria_refs(reqs: list[Requirement], tickets: list[Any]) -> None:
+    """422 when a criterion names a requirement another ticket owns."""
+    problems = criteria_problems(reqs, tickets)
+    if problems:
+        more = f" (and {len(problems) - 3} more)" if len(problems) > 3 else ""
+        raise OutOfScopeOwned(" | ".join(problems[:3]) + more)
+
+
+def split_checked_lines(reqs: list[Requirement], tickets: list[Any]) -> list[str]:
+    """For each requirement about the split itself, a line that says it holds: the split passed `check_split` (the
+    keys are unique, the blockers known, no cycle), and the build order is the one the blockers give."""
+    mine = [r for r in reqs if r.split_check]
+    if not mine:
+        return []
+    order = ", ".join(split_order(tickets))
+    return [
+        f"- [{r.id}] {' '.join(r.text.split())} — holds: {len(tickets)} ticket{'s' if len(tickets) != 1 else ''}, built in order {order}"
+        for r in mine
+    ]
 
 
 def _one_line(text: str, limit: int = 300) -> str:
@@ -950,7 +1021,7 @@ class DesignFinisher:
             if c.flows:
                 out += [f"- Flow map: `flows.json` ({len(c.flows)} transitions between the screens, each wired by one ticket)."]
         if c.requirements:
-            out += [f"- Spec: `spec.json` ({len(c.requirements)} requirements `R1`…, each owned by one ticket)."]
+            out += [f"- Spec: `spec.json` ({len(c.requirements)} requirements `R1`…, each owned by one ticket, except those about the split itself: Finish checks them)."]
         out += [
             "- Brief: `brief.md`.", "",
             f"Tickets made from this design start with `<!-- mifal:design {c.ref} -->`: the dev reviewers check the "
@@ -1129,6 +1200,10 @@ class DesignFinisher:
             "- The findings under `Settled in the design review` are decisions: write no acceptance criterion that fixes or "
             "reverses one. Lines of the brief that start with `Decided:` are the same decisions.",
             "- Refer to the requirement ids (`[R3]`) in the acceptance criteria instead of repeating the requirement.",
+            "- mifal gives a requirement to the ticket that owns the one screen it is about. In `requirements`, list the ids of "
+            "the rest that you own (one that names no screen, several, or a screen only in passing): read each one and check it "
+            "against your `out_of_scope`; a requirement about how the design is split (the build order) belongs to no ticket.",
+            "- Name in a criterion only the requirements your ticket owns.",
             "- Items under `Carry into implementation` are open review findings: the tickets address them (mifal adds them "
             "to the acceptance criteria itself).",
             "- Reply with the structured result: `tickets`.",
@@ -1172,6 +1247,11 @@ class DesignFinisher:
             decided_findings(c), [(p[0], [s.screen for s in p[3]]) for p in parsed], c.brief.screens,
         )
         drafts: list[SplitDraft] = []
+        c.agent_reqs = {}
+        for p in parsed:
+            ids = p[2].get("requirements")
+            for rid in ids if isinstance(ids, list) else []:
+                c.agent_reqs.setdefault(str(rid).strip().upper(), p[0])
         for (key, title, raw, screens, _own_layout), layout in zip(parsed, shared):
             def strs(name: str, raw: dict[str, Any] = raw) -> list[str]:
                 v = raw.get(name)
@@ -1188,13 +1268,18 @@ class DesignFinisher:
             ))
         return _acyclic(drafts)
 
-    def _own(self, c: _Ctx, drafts: list[SplitDraft]) -> None:
-        """Default owners of the flows and the requirements, and their sections in the bodies."""
+    def _own(self, c: _Ctx, drafts: list[SplitDraft], warnings: list[str] | None = None) -> None:
+        """Default owners of the flows and the requirements, and their sections in the bodies. `warnings` gets the
+        requirements nobody could place and what the scope and criteria checks find."""
         default_owners(drafts, c.flows)
         order_by_flows(drafts, c.flows)
         render_flows(drafts, c.flows)
-        default_req_owners(drafts, c.requirements)
+        unclear = default_req_owners(drafts, c.requirements, c.agent_reqs)
         self._render_spec(c, drafts)
+        if warnings is not None:
+            warnings.extend(f"{rid} has no clear owner: check the ticket that got it" for rid in unclear)
+            warnings.extend(scope_problems(c.requirements, drafts))
+            warnings.extend(criteria_problems(c.requirements, drafts))
 
     async def propose(self, number: int, option: str = "a", version: str | None = None) -> SplitProposal:
         """The proposal: an agent's split, else (failed, or the budget is used up) one ticket from the brief."""
@@ -1234,7 +1319,7 @@ class DesignFinisher:
                 self.studio.fail_job(number, c.record.seq, job.id, "the split gave no usable tickets")
             proposal.fallback = True
             return proposal
-        self._own(c, drafts)
+        self._own(c, drafts, warnings)
         proposal.tickets = drafts
         proposal.restated = self._restated(c, drafts)
         warnings.extend(
@@ -1342,6 +1427,8 @@ class DesignFinisher:
         await self._load_flows(c)
         check_assignment(c.flows, req.tickets)  # before anything is created
         check_requirements(c.requirements, req.tickets)
+        check_scope(c.requirements, req.tickets)
+        check_criteria_refs(c.requirements, req.tickets)
         if c.has_ui:
             check_states(req.tickets)
             check_layout(req.tickets, [s.name for s in c.brief.screens])
@@ -1395,9 +1482,11 @@ class DesignFinisher:
                 )
                 for t in todo
             ]
+            checked = split_checked_lines(c.requirements, req.tickets)
             opts = CreateBatchOptions(
                 umbrella_title=req.umbrella_title or f"Design: {c.brief.title}", link_issues=[number],
                 autonomy=3,  # issue #622: the design already made the product decisions
+                note="\n".join(["## Checked at Finish (no build ticket)", "", *checked]) if checked else "",
             )
             existing = [(v["number"], v["title"]) for v in created.values()]
             batch = await create_tickets(tasks, opts, existing, saved.get("umbrella"))

@@ -363,6 +363,8 @@ class CreateBatchOptions(BaseModel):
     umbrella_title: str | None = Field(default=None, max_length=MAX_NEW_ISSUE_TITLE)
     #: issues the umbrella names in its body (a design issue): `Design: #N`
     link_issues: list[int] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+    #: text the umbrella body ends with (the design finish records what it checked)
+    note: str = Field("", max_length=20000)
 
 
 class CreateIssuesRequest(CreateBatchOptions):
