@@ -60,6 +60,7 @@ class IdeaView(BaseModel):
     ticket_state: TicketState | None = None  # of `ticket_number`, from the issue cache
     ticket_closed_unmerged: bool = False  # the ticket was closed (wontfix): the idea does not reopen by itself
     total_cost_usd: float = 0.0
+    cost_by_kind: dict[str, float] = {}  # grill | review | chat | ask, from the model calls of this idea
     files: list[IdeaFile] = []
     links: list[IdeaLink] = []
     has_sketch: bool = False

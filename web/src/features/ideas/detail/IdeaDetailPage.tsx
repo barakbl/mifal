@@ -15,11 +15,15 @@ import { repoPath, useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useCloseIdea, useDeleteIdea, useIdea, usePatchIdea, useReopenIdea } from '../hooks'
 import { maturityLabel, sourceInfo, STATUSES } from '../lib'
+import { ChatPanel } from '../ai/ChatPanel'
+import { GrillPanel } from '../ai/GrillPanel'
+import { ReviewPanel } from '../ai/ReviewPanel'
 import { ActionRow } from './ActionRow'
 import { BriefSection } from './BriefSection'
 import { CostLine } from './CostLine'
 import { FilesSection } from './FilesSection'
 import { JumpBar, type Tool } from './JumpBar'
+
 import { LinksSection } from './LinksSection'
 import { NotesSection } from './NotesSection'
 import { SketchSection } from './SketchSection'
@@ -32,11 +36,6 @@ const CHIP: Record<Idea['maturity'], string> = {
   ready: 'bg-violet-100 text-violet-900 dark:bg-violet-950/50 dark:text-violet-100',
   in_work: 'bg-blue-100 text-blue-900 dark:bg-blue-950/50 dark:text-blue-100',
   closed: 'bg-muted text-muted-foreground',
-}
-const TOOL_TEXT: Record<Tool, string> = {
-  grill: 'Grill me asks you questions and writes the answers into the brief. It arrives with ticket #1145.',
-  review: 'Review checks the brief and lists findings you can apply. It arrives with ticket #1145.',
-  chat: 'Chat talks the idea through and proposes edits to the brief. It arrives with ticket #1145.',
 }
 
 function Banner({ tone, children, testId }: { tone: 'violet' | 'blue' | 'amber' | 'muted'; children: React.ReactNode; testId: string }) {
@@ -110,6 +109,7 @@ export default function IdeaDetailPage() {
   const undo = useUndoableDelete(() => del.mutate(id))
   const [tool, setTool] = useState<Tool | null>(null)
   const [notYet, setNotYet] = useState(false)
+  const [compare, setCompare] = useState(0) // bumped when the grill's "Compare" opens the brief's history
   const listPath = repoPath(repo ?? '', '/ideas')
 
   useEffect(() => { if (undo.sent) navigate(listPath) }, [undo.sent, navigate, listPath])
@@ -217,21 +217,21 @@ export default function IdeaDetailPage() {
         onDelete={undo.start}
       />
       <JumpBar active={tool} onPick={setTool} />
-      {tool && (
-        <p data-testid="tool-note" role="status" className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">{TOOL_TEXT[tool]}</p>
-      )}
+      {tool === 'grill' && <GrillPanel idea={idea} onClose={() => setTool(null)} onCompare={() => setCompare((n) => n + 1)} />}
+      {tool === 'review' && <ReviewPanel idea={idea} onClose={() => setTool(null)} />}
+      {tool === 'chat' && <ChatPanel idea={idea} onClose={() => setTool(null)} />}
       {(close.error || reopen.error || patch.error) && <p role="alert" className="text-sm text-destructive">{(close.error ?? reopen.error ?? patch.error)?.message}</p>}
 
       <div className="flex flex-col gap-6 lg:grid lg:grid-cols-2 lg:items-start">
         <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
           <NotesSection idea={idea} className="max-lg:order-1" />
-          <BriefSection idea={idea} className="max-lg:order-2" />
+          <BriefSection idea={idea} className="max-lg:order-2" historyRequest={compare} />
           <LinksSection idea={idea} className="max-lg:order-5" />
         </div>
         <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
           <FilesSection idea={idea} className="max-lg:order-3" />
           <SketchSection idea={idea} className="max-lg:order-4" />
-          <div className="max-lg:order-6"><CostLine usd={idea.total_cost_usd ?? 0} /></div>
+          <div className="max-lg:order-6"><CostLine usd={idea.total_cost_usd ?? 0} byKind={idea.cost_by_kind} /></div>
         </div>
       </div>
     </>,

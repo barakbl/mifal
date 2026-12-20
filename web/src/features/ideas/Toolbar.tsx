@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ListFilterIcon, SearchIcon } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -14,11 +15,13 @@ interface Props {
   onOpen: (open: boolean) => void
   ideas: Idea[]
   starterTags: string[]
+  /** the Ask box, which sits next to the search field (below it on a phone) */
+  ask?: ReactNode
 }
 
 /** Search, the Filters button (its own icon, not the magnifier; it says tags are in there), the group-by control and the
  *  Filters panel: tags, status and closed ideas. */
-export function Toolbar({ filters, onFilters, by, onBy, open, onOpen, ideas, starterTags }: Props) {
+export function Toolbar({ filters, onFilters, by, onBy, open, onOpen, ideas, starterTags, ask }: Props) {
   const active = filters.tags.length + (filters.status !== 'all' ? 1 : 0) + (filters.showClosed ? 1 : 0)
   const set = (patch: Partial<Filters>) => onFilters({ ...filters, ...patch })
   const toggleTag = (t: string) => set({ tags: filters.tags.includes(t) ? filters.tags.filter((x) => x !== t) : [...filters.tags, t] })
@@ -36,6 +39,7 @@ export function Toolbar({ filters, onFilters, by, onBy, open, onOpen, ideas, sta
             className="h-11 pl-9 md:h-9"
           />
         </div>
+        {ask}
         <button
           type="button"
           data-testid="filters-button"

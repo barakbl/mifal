@@ -6,7 +6,7 @@ and live in its database (`<repo>/.mifal/mifal.db`) and under `<repo>/.mifal/run
 ## The detail page (`/r/:repo/ideas/:id`)
 
 A full-window page: header (back, title, maturity and status chips, tags, source), a labelled action row (Move to Triage,
-Close or Reopen, Delete), the jump bar (Grill me, Review, Chat; their logic is ticket #1145), then notes, the brief, files,
+Close or Reopen, Delete), the jump bar (Grill me, Review, Chat; see *AI tools* below), then notes, the brief, files,
 the sketch and links. Action row and jump bar buttons are 44 px high at every width.
 
 - **Ready** is only suggested (`ready_suggested`); the owner confirms with *Mark Ready* (`PATCH maturity=ready`).
@@ -34,6 +34,26 @@ row in `idea_brief_versions` (`PUT /ideas/:id/brief`; the same text makes no ver
 
 CLI: `mifal idea show|brief|close|reopen|link` (see `public/agents/cli.md`).
 
+## AI tools: Grill me, Review, Chat, Ask (`server/src/mifal/idea_ai.py`)
+
+Every one starts with a click and shows its cost before (`GET /ideas/ai/estimates`, constants in `idea_ai.ESTIMATES`) and
+after (`cost_usd` of the answer). There is no spending cap beyond each agent call's own `max_budget_usd`. Every call is
+stored in `idea_ai_runs` (also a failed one: the money was spent), added to the idea's `cost_usd` and listed per tool as
+`cost_by_kind` on the idea. A failure is a `502` with `error: … next: …`; the page keeps its input and offers Retry.
+
+- **Grill me** (`POST /ideas/:id/grill/questions`, `/grill/finish`): the feature grill (`grill.run_questions`) over the title,
+  notes, brief and file names. Depth: *quick* = one round of at most 5 questions, *normal* = at most 2 rounds, *deep* = up
+  to `GRILL_ROUNDS_MAX`. The client holds the rounds. Finish writes the whole brief as a new version by `grill`; a brief
+  that changed since the questions began is a `409` (`base_version`).
+- **Review** (`POST /ideas/:id/review`, `GET` for the last one, `POST …/review/apply`): one read-only run (Read, Grep,
+  Glob, brain search) over the brief, open tickets and other ideas. Value, effort and risk, and findings (overlap, in the
+  code, missing). An overlap target that is not a real ticket, idea or brain note is dropped. Apply adds only the ticked
+  findings (Risks, Open questions) as a new version by `review`. *Link them* is a separate click that uses the link route.
+- **Chat** (`GET|POST /ideas/:id/chat`): one persistent chat per idea. The model can only *propose* the new text of one
+  section; the proposal stays pending on its message. `POST …/chat/proposals/:message/accept` is the only way it reaches
+  the brief (a new version by `chat`; `409` when that section changed since), `…/reject` leaves the brief as it is.
+- **Ask** (`POST /ideas/ask`): one question over all ideas of the repo (newest first, within a size budget); the answer
+  links only to ideas that exist.
 ## Capture channels
 
 Every channel ends in the same `POST /ideas` (`ideas.capture`); the idea keeps where it came from (`source_kind`, `source_detail`)

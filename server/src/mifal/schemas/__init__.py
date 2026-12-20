@@ -187,6 +187,11 @@ from .screens import ScreenRequest, ScreenStateShots, ScreenStatus, ScreenStatus
 from .ideas import (
     AddNote, BriefSave, BriefVersion, BriefVersions, CloseIdea, IdeaCreated, IdeaFile, IdeaLink, IdeaLinkKind, IdeaList, LinkIn, SketchOps, SketchSave, SketchView, TicketState, IdeaMaturity, IdeaNote, IdeaPatch, IdeaSource, IdeaStatus, IdeaView, MAX_IDEA_TEXT, NewIdea,
 )
+from .idea_ai import (
+    AiEstimates, IdeaAskChip, IdeaAskReq, IdeaAskRes, IdeaChatProposal, IdeaChatSend, IdeaFindingKind, GrillDepth, IdeaChatMessage, IdeaChatState,
+    IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsReq, IdeaGrillQuestionsRes, IdeaReviewApply, IdeaReviewFinding,
+    IdeaReview, IdeaReviewScore, IdeaReviewTarget,
+)
 from .spec import AnswerItem, SaveAnswersRequest, Requirement, RequirementKind, Verify
 from .design_feedback import FeedbackRefineRequest, ReviewComment, ReviewImport, ReviewViewport
 from .studio_trace import JobStep, JobStepKind, JobTraceCounts, JobTracePage
@@ -214,6 +219,7 @@ from .workflow import (
 )
 
 __all__ = [
+    "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",
     "AddNote", "BriefSave", "BriefVersion", "BriefVersions", "CloseIdea", "IdeaFile", "IdeaLink", "IdeaLinkKind", "LinkIn", "SketchOps", "SketchSave", "SketchView", "TicketState", "IdeaCreated", "IdeaList", "IdeaMaturity", "IdeaNote", "IdeaPatch", "IdeaSource", "IdeaStatus", "IdeaView", "MAX_IDEA_TEXT", "NewIdea",
     "AddJob", "AddJobList", "AddJobRequest", "AddJobStep", "AddOptions", "GitHubOwners", "GitHubRepoItem", "GitHubRepoList",
     "IgnoreRequest", "IgnoreResult", "JobKind", "JobStatus", "JobStepId", "JobStepStatus", "NameFree", "ParsedRef", "ParseRefRequest",

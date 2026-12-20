@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import { diffLines, type DiffLine } from './briefDiff'
 import { SECTION_BTN } from './touch'
 
-const BY: Record<string, string> = { ai: 'first version', grill: 'after a grill', review: 'review applied', you: 'edited by you', cli: 'from the CLI' }
+const BY: Record<string, string> = { ai: 'first version', grill: 'after a grill', review: 'review applied', chat: 'chat edit accepted', you: 'edited by you', cli: 'from the CLI' }
 export const byLabel = (by: string) => BY[by] ?? by
 
 const LINE = { same: '', add: 'bg-emerald-100 text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-100', del: 'bg-red-100 text-red-950 line-through dark:bg-red-950/50 dark:text-red-100' }

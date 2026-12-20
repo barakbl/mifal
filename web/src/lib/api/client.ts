@@ -20,7 +20,7 @@ import type {
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
   DesignPublishResult, PublishedList,
-  BriefVersion, Idea, IdeaCreated, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
+  AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
 } from './types'
 
@@ -239,6 +239,16 @@ export const api = {
     return (await res.json()) as IdeaFile
   },
   deleteIdeaFile: (repo: string, id: number, fileId: number) => req<void>('DELETE', r(repo, `/ideas/${id}/files/${fileId}`)),
+  ideaAiEstimates: (repo: string) => req<AiEstimates>('GET', r(repo, '/ideas/ai/estimates')),
+  ideaGrillQuestions: (repo: string, id: number, depth: GrillDepth, rounds: GrillRound[]) => req<IdeaGrillQuestionsRes>('POST', r(repo, `/ideas/${id}/grill/questions`), { depth, rounds }),
+  ideaGrillFinish: (repo: string, id: number, body: IdeaGrillFinishReq) => req<IdeaGrillFinishRes>('POST', r(repo, `/ideas/${id}/grill/finish`), body),
+  ideaLastReview: (repo: string, id: number) => req<IdeaReview | null>('GET', r(repo, `/ideas/${id}/review`)),
+  ideaRunReview: (repo: string, id: number) => req<IdeaReview>('POST', r(repo, `/ideas/${id}/review`)),
+  ideaApplyReview: (repo: string, id: number, finding_ids: string[]) => req<IdeaReview>('POST', r(repo, `/ideas/${id}/review/apply`), { finding_ids }),
+  ideaChat: (repo: string, id: number) => req<IdeaChatState>('GET', r(repo, `/ideas/${id}/chat`)),
+  sendIdeaChat: (repo: string, id: number, text: string) => req<IdeaChatState>('POST', r(repo, `/ideas/${id}/chat`), { text }),
+  decideIdeaProposal: (repo: string, id: number, messageId: number, verdict: 'accept' | 'reject') => req<IdeaChatState>('POST', r(repo, `/ideas/${id}/chat/proposals/${messageId}/${verdict}`)),
+  askIdeas: (repo: string, question: string) => req<IdeaAskRes>('POST', r(repo, '/ideas/ask'), { question }),
   ideaFileUrl: (repo: string, id: number, fileId: number) => r(repo, `/ideas/${id}/files/${fileId}`),
   ideaSketchUrl: (repo: string, id: number) => r(repo, `/ideas/${id}/sketch.png`),
   getIdeaSketch: (repo: string, id: number) => req<SketchView>('GET', r(repo, `/ideas/${id}/sketch`)),

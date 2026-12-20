@@ -10,8 +10,10 @@ import { composeBrief, parseBrief, type Section } from './briefLib'
 import { SECTION_BTN } from './touch'
 
 /** The brief: its six sections, the version it is at and who wrote it, Edit (saves a new version by you) and History. */
-export function BriefSection({ idea, className }: { idea: Idea; className?: string }) {
+export function BriefSection({ idea, className, historyRequest = 0 }: { idea: Idea; className?: string; historyRequest?: number }) {
   const [mode, setMode] = useState<'view' | 'edit' | 'history'>('view')
+  const [seen, setSeen] = useState(historyRequest)
+  if (historyRequest !== seen) { setSeen(historyRequest); setMode('history') } // the grill's "Compare" opens the history
   const [draft, setDraft] = useState<Section[]>([])
   const versions = useBriefVersions(idea.id, idea.brief_versions > 0, idea.brief_versions)
   const save = useSaveBrief(idea.id)

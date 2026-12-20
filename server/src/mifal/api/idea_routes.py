@@ -13,7 +13,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from sqlmodel import Session, col, select
 
-from .. import ideas
+from .. import idea_ai, ideas
 from ..db import IdeaBriefVersionRow, IdeaFileRow, IdeaLinkRow, IdeaNoteRow, IdeaRow, utcnow
 from ..schemas import (
     AddNote, BriefSave, BriefVersion, BriefVersions, CloseIdea, IdeaCreated, IdeaFile, IdeaLink, IdeaList, IdeaNote, IdeaPatch,
@@ -41,6 +41,7 @@ def _detail(s: Session, row: IdeaRow, versions: int | None = None) -> IdeaView:
     view = _view(row, notes, ideas.brief_versions_of(s, row.id) if versions is None else versions)
     view.ticket_state = ideas.ticket_state(s, row.ticket_number)  # type: ignore[assignment]
     view.ticket_closed_unmerged = row.maturity == "in_work" and view.ticket_state == "closed"
+    view.cost_by_kind = idea_ai.cost_by_kind(s, row.id)
     view.files = [_file_view(f) for f in ideas.files_of(s, row.id)]
     view.links = [IdeaLink(id=ln.id or 0, kind=ln.kind, target=ln.target, label=ln.label) for ln in ideas.links_of(s, row.id)]  # type: ignore[arg-type]
     return view
@@ -163,6 +164,7 @@ def delete_idea(idea_id: IdeaParam, request: Request) -> Response:
             s.delete(f)
         for ln in ideas.links_of(s, idea_id):
             s.delete(ln)
+        idea_ai.drop_ai(s, idea_id)
         s.delete(row)
         s.commit()
     ideas.drop_idea_files(ctx_of(request).project, idea_id)

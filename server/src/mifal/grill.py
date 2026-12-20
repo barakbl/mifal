@@ -230,7 +230,7 @@ def _text_section(text: str) -> str:
 async def _call(
     project: Project, agents: AgentRunner, *, area: str, ticket: str, node_name: str, role: str, system: str, prompt: str,
     schema: dict[str, Any], model: str, tools: list[str], max_turns: int, timeout_s: int, budget: float, effort: str,
-    disallowed_tools: list[str] | None = None,
+    disallowed_tools: list[str] | None = None, cost: list[float] | None = None,
 ) -> tuple[dict[str, Any], Redactor, Any]:
     root = project.root / ".mifal" / "runtime" / "grill"
     root.mkdir(parents=True, exist_ok=True)
@@ -253,6 +253,8 @@ async def _call(
         _prune(root)
     except OSError as exc:  # housekeeping only
         log.info("grill: cannot prune old runs: %s", exc)
+    if cost is not None:
+        cost.append(result.cost_usd)
     if result.status != "ok":
         raise GrillError(result.error or f"The agent ended with status {result.status}")
     return result.structured or {}, red, run_dir
@@ -330,14 +332,15 @@ def _pos_of(q: GrillQuestion, option_id: str) -> int:
 
 
 async def run_questions(project: Project, settings: RuntimeSettings, agents: AgentRunner, req: GrillQuestionsRequest,
-                        engine: Any = None) -> GrillQuestionsResponse:
+                        engine: Any = None, cost: list[float] | None = None) -> GrillQuestionsResponse:
     """One round: the frontier of the design tree, given the context and every earlier round."""
     shallow = req.level == "shallow"
     rounds = [] if shallow else req.rounds
     rnd = len(rounds) + 1
     asked = sum(len(r.questions) for r in rounds)
-    if not shallow and (rnd > GRILL_ROUNDS_MAX or asked >= GRILL_TOTAL_MAX):
-        return GrillQuestionsResponse(questions=[], round=min(rnd, GRILL_ROUNDS_MAX + 1), done=True, reason="cap")
+    cap = GRILL_ROUNDS_MAX if req.max_rounds is None else min(req.max_rounds, GRILL_ROUNDS_MAX)
+    if not shallow and (rnd > cap or asked >= GRILL_TOTAL_MAX):
+        return GrillQuestionsResponse(questions=[], round=min(rnd, cap + 1), done=True, reason="cap")
     limit = GRILL_SHALLOW_MAX if shallow else min(GRILL_ROUND_MAX, GRILL_TOTAL_MAX - asked)
     names = _names(project, engine, req.context)
     sections = [context_prompt(req.context, *names), _text_section(req.text)]
@@ -352,7 +355,7 @@ async def run_questions(project: Project, settings: RuntimeSettings, agents: Age
                      disallowed_tools=[t for t in DENIED_TOOLS if t not in DEEP_TOOLS])
     raw, red, run_dir = await _call(
         project, agents, area="questions", ticket=TICKET_QUESTIONS, node_name="Grill me", role="planner", system=system,
-        prompt="\n\n".join(sections), schema=QUESTIONS_SCHEMA, model=settings.default_model, effort="low", **extra,
+        prompt="\n\n".join(sections), schema=QUESTIONS_SCHEMA, model=settings.default_model, effort="low", cost=cost, **extra,
     )
     try:
         out = _QuestionsOut.model_validate(raw)
@@ -364,7 +367,7 @@ async def run_questions(project: Project, settings: RuntimeSettings, agents: Age
     red.write_text(run_dir / OUTPUT_MD, "\n".join(q.text for q in questions))
     if shallow:
         return GrillQuestionsResponse(questions=questions, round=1, done=True, reason="frontier_empty")
-    if rnd >= GRILL_ROUNDS_MAX or asked + len(questions) >= GRILL_TOTAL_MAX:
+    if rnd >= cap or asked + len(questions) >= GRILL_TOTAL_MAX:
         return GrillQuestionsResponse(questions=questions, round=rnd, done=True, reason="cap")
     if out.done or not questions:
         return GrillQuestionsResponse(questions=questions, round=rnd, done=True, reason="frontier_empty")

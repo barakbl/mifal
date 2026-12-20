@@ -8,6 +8,8 @@ import { LoadError } from '@/features/settings/layout'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { IdeaCreated } from '@/lib/api/types'
 import { useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
+import { AskAnswer, AskBox } from './ai/AskPanel'
+import { useAsk } from './ai/hooks'
 import { Board } from './Board'
 import { CaptureBox } from './CaptureBox'
 import type { IdeaActions } from './IdeaCard'
@@ -32,6 +34,9 @@ export default function IdeasPage() {
   const [panel, setPanel] = useState(false)
   const [picked, setPicked] = useState<string | null>(null)
   const [saved, setSaved] = useState<IdeaCreated | null>(null)
+  const ask = useAsk()
+  const [question, setQuestion] = useState<string | null>(null)
+  const runAsk = (q: string) => { setQuestion(q); ask.mutate(q) }
   const del = useDeleteIdea()
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set())
   const pending = useRef(new Map<number, ReturnType<typeof setTimeout>>())
@@ -94,7 +99,14 @@ export default function IdeasPage() {
           </div>
         ) : (
           <>
-            <Toolbar filters={filters} onFilters={setFilters} by={by} onBy={(b) => { setBy(b); setPicked(null) }} open={panel} onOpen={setPanel} ideas={data.ideas} starterTags={data.starter_tags ?? EMPTY_STARTERS} />
+            <Toolbar
+              filters={filters} onFilters={setFilters} by={by} onBy={(b) => { setBy(b); setPicked(null) }} open={panel} onOpen={setPanel}
+              ideas={data.ideas} starterTags={data.starter_tags ?? EMPTY_STARTERS}
+              ask={<AskBox busy={ask.isPending} onAsk={runAsk} />}
+            />
+            {question && (
+              <AskAnswer question={question} pending={ask.isPending} error={ask.error} data={ask.data} onRetry={() => runAsk(question)} onDismiss={() => { ask.reset(); setQuestion(null) }} />
+            )}
             {shown.length === 0 ? (
               <div data-testid="ideas-no-matches" className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-12 text-center">
                 <h2 className="text-lg font-semibold">No ideas match</h2>

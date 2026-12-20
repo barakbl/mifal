@@ -31,6 +31,7 @@ from .api.prod_routes import router as prod_router
 from .api.flaky_routes import router as flaky_router
 from .api.test_time_routes import router as test_time_router
 from .api.follow_up_routes import router as follow_up_router
+from .api.idea_ai_routes import router as idea_ai_router
 from .api.idea_routes import router as idea_router
 from .api.triage_routes import global_router as triage_global_router, router as triage_router
 from .api.log_routes import router as log_router
@@ -287,6 +288,7 @@ def create_app(
     app.include_router(context_router)
     app.include_router(log_router)
     app.include_router(follow_up_router)
+    app.include_router(idea_ai_router)
     app.include_router(idea_router)
     app.include_router(triage_router)
     app.include_router(triage_global_router)

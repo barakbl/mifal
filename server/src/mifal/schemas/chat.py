@@ -320,6 +320,7 @@ class GrillQuestionsRequest(BaseModel):
     level: GrillLevel = "in_depth"
     text: str = Field("", max_length=20_000)  # what the person typed in the chat input
     rounds: list[GrillRound] = Field(default_factory=list, max_length=GRILL_ROUNDS_MAX + 1)
+    max_rounds: int | None = Field(default=None, ge=1, le=GRILL_ROUNDS_MAX)  # a lower cap on the rounds (ideas: normal = 2)
 
     _legacy = field_validator("level", mode="before")(_legacy_level)
 

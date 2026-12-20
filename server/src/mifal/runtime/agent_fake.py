@@ -1244,6 +1244,45 @@ def _skill_summary_default(req: AgentRequest) -> dict[str, Any]:
     }
 
 
+def _idea_fake(req: AgentRequest) -> _Base:
+    """The scripted answers of the idea tools (#1145). `[fake:fail]` anywhere in the prompt makes the call fail."""
+    if "[fake:fail]" in req.prompt:
+        return _Base(text="", error="Fake idea tool failure")
+    if req.ticket == "idea-grill-finish":
+        return _Base(text="", structured={
+            "brief": "## Problem\nPeople lose their place.\n\n## Who it is for\nOwners of the repo.\n\n## Shape of a solution\nA small panel.\n\n"
+                     "## Scope\nNo offline editing.\n\n## Open questions\nWho may edit?\n\n## Risks\nNone known.",
+            "changes": ["Scope: no offline editing", "Open questions: who may edit"], "summary": "You chose the simple path.",
+        })
+    if req.ticket == "idea-review":
+        ticket = re.search(r"^- #(\d+) ", req.prompt, re.M)
+        other = re.search(r"^- idea (\d+): ", req.prompt, re.M)
+        findings: list[dict[str, Any]] = [
+            {"kind": "code", "title": "The code already has a list view", "body": "Reuse it instead of a new screen."},
+            {"kind": "missing", "title": "No way to measure success", "body": "Say what number should move."},
+        ]
+        if ticket:
+            findings.insert(0, {"kind": "overlap", "title": f"Overlaps ticket #{ticket.group(1)}", "body": "Same area.",
+                                "target_kind": "ticket", "target_ref": ticket.group(1)})
+        if other:
+            findings.insert(0, {"kind": "overlap", "title": f"Overlaps idea {other.group(1)}", "body": "Looks like a duplicate.",
+                                "target_kind": "idea", "target_ref": other.group(1)})
+        findings.append({"kind": "overlap", "title": "Overlaps a ticket that does not exist", "body": "x", "target_kind": "ticket", "target_ref": "99999"})
+        return _Base(text="", structured={
+            "value": {"level": "high", "why": "Many people ask for it."}, "effort": {"level": "medium", "why": "One screen and an API."},
+            "risk": {"level": "low", "why": "Nothing it can break."}, "findings": findings,
+        })
+    if req.ticket == "idea-chat":
+        msg = req.prompt.rsplit("# New message from the owner", 1)[-1].lower()
+        out: dict[str, Any] = {"reply": "Here is my take: keep it small."}
+        if "rewrite" in msg or "propose" in msg:
+            out["reply"] = "I propose a sharper Problem section."
+            out["proposal"] = {"section": "Problem", "after": "Owners lose track of what to do next."}
+        return _Base(text="", structured=out)
+    ids = [int(x) for x in re.findall(r"^## idea (\d+):", req.prompt, re.M)][:2]  # idea-ask
+    return _Base(text="", structured={"answer": f"{len(ids)} ideas look related.", "idea_ids": ids})
+
+
 def _grill_finish_default(req: AgentRequest) -> dict[str, Any]:
     out: dict[str, Any] = {"summary": "You chose to keep things simple.", "suggestions": ["Add a test for the edge case", "State the expected behaviour"]}
     m = _DRAFT_TITLE_RE.search(req.prompt)
@@ -1323,6 +1362,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         {"tool": "Glob", "input": {"pattern": "**/*"}, "output": "README.md\nsrc/"},
         {"tool": "Read", "input": {"file_path": "README.md"}, "output": "# Project\n"},
     ]
+    if req.ticket in ("idea-grill-finish", "idea-review", "idea-chat", "idea-ask"):
+        return _idea_fake(req)
     if req.ticket == "grill-questions":
         return _Base(text="", structured=_grill_questions_default(req))
     if req.ticket == "skill-summary":
