@@ -188,7 +188,7 @@ def test_executor_context_toggle_and_brain_json(project: Project, tmp_path: Path
     engine = make_engine(tmp_path / "t.db")
     create_tables(engine)
     stub = SimpleNamespace(
-        env=SimpleNamespace(project=SimpleNamespace(home=Home(home_dir()), root=project.root), engine=engine),
+        env=SimpleNamespace(project=SimpleNamespace(home=Home(home_dir()), root=project.root, mifal_dir=project.mifal_dir), engine=engine),
         _issue=SimpleNamespace(title="Add thing", body="in web/src/app.ts"),
         _brain_repo=lambda: R, _brain_vault=lambda: vault,
     )

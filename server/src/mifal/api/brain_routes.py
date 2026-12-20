@@ -85,7 +85,9 @@ def _with_use(ctx: RepoContext, notes: list[BrainNote]) -> list[BrainNote]:
         log.warning("could not read the re-check queue: %s", exc)
         queued = set()
     try:
-        off = brain_impact.filler_off(ctx.engine, vault_of(ctx), repo_name(ctx) or "", notes=notes)
+        off = brain_impact.filler_off(
+            ctx.engine, vault_of(ctx), repo_name(ctx) or "", notes=notes, runtime_root=RuntimePaths(ctx.project).root,
+        )
     except Exception as exc:  # noqa: BLE001
         log.warning("could not read the filler rule: %s", exc)
         off = {}
@@ -224,7 +226,7 @@ def _impact(ctx: RepoContext) -> BrainImpact:
     except Exception as exc:  # noqa: BLE001 - the flag is a courtesy
         log.warning("could not read the lint for the impact view: %s", exc)
         changed = set()
-    off = brain_impact.filler_off(ctx.engine, vault, repo, now, notes=notes)
+    off = brain_impact.filler_off(ctx.engine, vault, repo, now, notes=notes, runtime_root=root)
     rows, baseline = brain_impact.impact(
         events, brain_usage.counters(ctx.engine), now, window_days=None, lint_changed=changed, filler_off_since=off,
     )

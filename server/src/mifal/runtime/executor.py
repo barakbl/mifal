@@ -2138,7 +2138,7 @@ class RunExecutor:
                 use = None  # the reviewers of a round share one prompt (#214): no counters, which change while they run
                 if role != "reviewer":
                     use = {nid: r.opened + r.cited for nid, r in brain_usage.counters(self.env.engine).items()}
-                off = brain_impact.filler_off_set(self.env.engine, vault, repo)
+                off = brain_impact.filler_off_set(self.env.engine, vault, repo, runtime_root=RuntimePaths(self.env.project).root)
                 pack = brain_pack.select(
                     vault, repo, role, files or [], text, failure_text=failure_text, use=use,
                     project_root=self.env.project.root, filler_off=off,

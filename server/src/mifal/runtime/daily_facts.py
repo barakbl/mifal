@@ -214,8 +214,9 @@ def _brain_line(rt: Runtime, since: str, until: str) -> RecapBrain:
         vault = librarian.vault_of(env)
         if not (vault.path / ".git").exists():
             return RecapBrain()
-        events = brain_impact.scan(RuntimePaths(rt.project).root, vault, repo)
-        return RecapBrain(**brain_impact.daily_numbers(events, rt.engine, vault, repo, a, b))
+        root = RuntimePaths(rt.project).root
+        events = brain_impact.scan(root, vault, repo)
+        return RecapBrain(**brain_impact.daily_numbers(events, rt.engine, vault, repo, a, b, root))
     except Exception:  # noqa: BLE001 - a line of the daily is never worth failing it
         log.warning("daily: could not measure the brain notes")
         return RecapBrain()

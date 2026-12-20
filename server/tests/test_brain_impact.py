@@ -238,3 +238,30 @@ def test_a_note_flagged_in_the_window_counts(vault: Vault, root: Path, engine) -
     brain_impact.queue_actions(engine, vault, R, events, NOW - timedelta(hours=1))
     assert brain_impact.daily_numbers(events, engine, vault, R, NOW - timedelta(days=1), NOW)["flagged"] == 1
     assert brain_impact.daily_numbers([], engine, vault, R, NOW - timedelta(days=1), NOW) == {"warned": 0, "missed": 0, "flagged": 1}
+
+
+def _stamp(run: Path, when: datetime, *, reasons: bool) -> None:
+    import json
+    import os
+
+    for p in run.glob("steps/*/brain.json"):
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not reasons:
+            data.pop("reasons", None)
+        p.write_text(json.dumps(data), encoding="utf-8")
+        os.utime(p, (when.timestamp(), when.timestamp()))
+
+
+def test_the_filler_clock_starts_with_the_first_recorded_reason(brain_dir: Path, engine, root: Path) -> None:
+    vault = make_vault(brain_dir, updated="2026-08-01")  # older than 60 days, only reason-less history
+    old = seed_run(root, "10", at=ago(days=50), coder_had=[OTHER], fix_had=None, fail_text=UNWARNED_FAIL, retry_passes=None)
+    _stamp(old, NOW - timedelta(days=50), reasons=False)
+    # no step has recorded a reason yet: nothing is switched off
+    assert brain_impact.filler_off(engine, vault, R, NOW, runtime_root=root) == {}
+    first = seed_run(root, "11", at=ago(days=10), coder_had=[OTHER], fix_had=None, fail_text=UNWARNED_FAIL, retry_passes=None)
+    _stamp(first, NOW - timedelta(days=10), reasons=True)
+    brain_impact._MEASURED.clear()  # noqa: SLF001
+    assert OTHER not in brain_impact.filler_off(engine, vault, R, NOW, runtime_root=root)
+    off = brain_impact.filler_off(engine, vault, R, NOW + timedelta(days=21), runtime_root=root)
+    assert OTHER in off
+    assert off[OTHER] == NOW - timedelta(days=10) + timedelta(days=30)

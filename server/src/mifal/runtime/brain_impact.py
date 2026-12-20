@@ -319,8 +319,35 @@ def overrides(engine: Engine) -> dict[str, datetime]:
         return {r.note_id: _aware(r.on_at) or utcnow() for r in s.exec(select(BrainFillerOverride)).all()}
 
 
+_MEASURED: dict[str, datetime] = {}
+
+
+def measured_since(runtime_root: Path) -> datetime | None:
+    """The day reasons began to be recorded: the oldest `brain.json` that has a `reasons` key. Steps before it carry no
+    reason, so the 30-day filler clock cannot start earlier. None while no step has recorded one."""
+    key = str(runtime_root)
+    if key in _MEASURED:
+        return _MEASURED[key]
+    best: datetime | None = None
+    if runtime_root.is_dir():
+        for p in runtime_root.glob("*/runs/*/steps/*/" + BRAIN_JSON):
+            data = _read_json(p)
+            if not isinstance(data, dict) or "reasons" not in data:
+                continue
+            try:
+                at = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
+            except OSError:
+                continue
+            if best is None or at < best:
+                best = at
+    if best is not None:
+        _MEASURED[key] = best
+    return best
+
+
 def filler_off(
     engine: Engine, vault: Vault, repo: str, now: datetime | None = None, notes: list[Any] | None = None,
+    runtime_root: Path | None = None,
 ) -> dict[str, datetime]:
     """{note id: the day it stopped being used as filler}: a note with no relevant delivery for 30 days that is itself
     older than 30 days, unless the owner turned filler back on (then the 30 days count from that day)."""
@@ -329,21 +356,28 @@ def filler_off(
     use = {r.note_id: r for r in _counters(engine)}
     on = overrides(engine)
     out: dict[str, datetime] = {}
+    floor: datetime | None = None
+    if runtime_root is not None:
+        floor = measured_since(runtime_root)
+        if floor is None:
+            return out  # no step has recorded a reason yet: the clock has not started
     for note in notes if notes is not None else brain_index.list_notes(vault, repo):
         born = _note_date(vault, note)
         if born is None or now - born < horizon:
             continue
         u = use.get(note.id)
         last = _aware(u.last_relevant) if u is not None and u.last_relevant else None
-        base = max([d for d in (last, born, on.get(note.id)) if d is not None])
+        base = max([d for d in (last, born, on.get(note.id), floor) if d is not None])
         since = base + horizon
         if since <= now:
             out[note.id] = since
     return out
 
 
-def filler_off_set(engine: Engine, vault: Vault, repo: str, now: datetime | None = None) -> frozenset[str]:
-    return frozenset(filler_off(engine, vault, repo, now))
+def filler_off_set(
+    engine: Engine, vault: Vault, repo: str, now: datetime | None = None, runtime_root: Path | None = None,
+) -> frozenset[str]:
+    return frozenset(filler_off(engine, vault, repo, now, runtime_root=runtime_root))
 
 
 def turn_filler_on(engine: Engine, note_id: str, now: datetime | None = None) -> None:
@@ -422,6 +456,7 @@ def evidence_text(reason: str, evidence: str) -> str:
 
 def daily_numbers(
     events: list[FailureEvent], engine: Engine, vault: Vault, repo: str, since: datetime, until: datetime,
+    runtime_root: Path | None = None,
 ) -> dict[str, int]:
     """For "Since last daily": failures a note warns about, how many with the note missing, notes flagged in the window
     (queued for a measured reason, or no longer used as filler since then)."""
@@ -430,7 +465,7 @@ def daily_numbers(
         rows = s.exec(select(BrainRecheck).where(BrainRecheck.reason.in_((REASON_WITH, REASON_MISSED)))).all()  # type: ignore[attr-defined]
     flagged = {r.note_id for r in rows if since <= (_aware(r.queued_at) or since) <= until}
     try:
-        flagged |= {n for n, d in filler_off(engine, vault, repo, until).items() if since <= d <= until}
+        flagged |= {n for n, d in filler_off(engine, vault, repo, until, runtime_root=runtime_root).items() if since <= d <= until}
     except Exception as exc:  # noqa: BLE001 - a line of the daily is never worth failing it
         log.warning("daily: could not read the filler rule: %s", exc)
     return {"warned": len(evs), "missed": sum(1 for e in evs if e.missed), "flagged": len(flagged)}
