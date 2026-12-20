@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 from sqlmodel import Session, select
 
+from ... import merge_hold
 from ... import merge_manager as mm
 from ...agents import load_agent_meta, strip_frontmatter
 from ...db import IssueRow, ManagerEventRow, ManagerProblemRow
@@ -30,6 +31,7 @@ from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
 from ..runindex import append_event
 from . import actions, auto, detect, facts, learn, ledger, levels, store, track
+from .detect import HOLD_KINDS
 
 if TYPE_CHECKING:
     from ..engine import Runtime
@@ -256,6 +258,37 @@ def _ci_section(rt: Runtime, row: ManagerProblemRow, detail: dict[str, Any]) -> 
     return lines
 
 
+def _merge_section(rt: Runtime, row: ManagerProblemRow, detail: dict[str, Any]) -> list[str]:
+    """A PR the merge manager holds or failed to merge: the stored outcome and the stage's own reason, so the decision
+    never guesses a cause (#1186)."""
+    if row.kind not in HOLD_KINDS or row.ticket is None:
+        return []
+    lines = ["## The merge", ""]
+    try:
+        outcome = mm.outcome_details(rt.engine).get(row.ticket) or {}
+        stage = mm.stage_records(rt.engine).get(row.ticket) or {}
+    except Exception:  # noqa: BLE001
+        log.exception("manager: could not read the merge of #%s", row.ticket)
+        outcome, stage = {}, {}
+    lines.append(f"Merge outcome: {outcome.get('outcome') or 'none stored'}" + (f" - {outcome['detail']}" if outcome.get("detail") else ""))
+    if stage:
+        lines.append(f"Merge stage {stage.get('n')}: {stage.get('status')}"
+                     + (f", category {stage['category']}" if stage.get("category") else "")
+                     + (f" - {stage['summary']}" if stage.get("summary") else ""))
+    hold = merge_hold.HoldFacts.from_dict(detail.get("hold"))
+    if hold is not None:
+        lines.append("Why it waits: " + merge_hold.text(hold, row.summary))
+        if hold.replaced_by_run is not None:
+            lines.append(f"Replaced: head {hold.old_head[:7]} is not in {hold.new_head[:7]}; run {hold.replaced_by_run} has "
+                         f"{hold.reviews_approved} of {hold.reviews_total} reviews approved; CI passed on the new head: "
+                         f"{'yes' if hold.ci_passed else 'no'}.")
+        if hold.stacked:
+            lines.append("Stacked behind it: " + ", ".join(f"#{n}" for n in hold.stacked))
+    lines += ["", "Use the reason above. Do not guess a CI cause when it says the PR was replaced: a PR a run replaced waits "
+              "for the owner's review and never merges by itself. Marking a PR reviewed is the owner's click, never yours."]
+    return lines
+
+
 def _board_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
     with Session(rt.engine) as s:
         issues = {i.number: i for i in s.exec(select(IssueRow).where(IssueRow.state == "open")).all()}
@@ -374,6 +407,9 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
     ci = _ci_section(rt, row, detail)
     if ci:
         lines += [""] + ci
+    merge = _merge_section(rt, row, detail)
+    if merge:
+        lines += [""] + merge
     if row.kind in ("question", "environment"):
         lines += [""] + _question_section(rt, row)
     lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
@@ -381,7 +417,7 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
     if record:
         lines += ["", *record]
     settings = load_manager(rt.project)
-    offered = [n for n in actions.ACTIONS if n not in actions.INSPECTOR_ONLY and n not in actions.TRACK_ONLY and levels.level_of(settings, n) != "off"]
+    offered = [n for n in actions.ACTIONS if n not in actions.INSPECTOR_ONLY and n not in actions.TRACK_ONLY and n not in actions.OWNER_CLICK and levels.level_of(settings, n) != "off"]
     heading = ["", "## Actions you may offer", ""]
     if row.ticket is not None:
         state = _state_of(rt, row.ticket)
@@ -575,14 +611,43 @@ def runaway_decision(row: ManagerProblemRow) -> dict[str, Any]:
     }
 
 
-async def decide_runaway(rt: Runtime, key: str) -> str:
-    """`decided` after recording the canned decision of a runaway process; `skipped` when the problem is gone or the
-    owner turned the action off. No model is called."""
+def held_decision(row: ManagerProblemRow) -> dict[str, Any] | None:
+    """The decision for a PR a run replaced whose reviews all approved and whose CI passed, without a paid agent call
+    (#1186): Mark reviewed is the owner's click, recommended. None for any other problem (the agent decides)."""
+    if row.kind not in HOLD_KINDS:
+        return None
+    hold = merge_hold.HoldFacts.from_dict(store.data_of(row).get("hold"))
+    if hold is None or not hold.recommend_mark:
+        return None
+    return {
+        "analysis": (merge_hold.text(hold, row.summary) + " The run's own reviews all approved and CI passed on the new "
+                     "head, so nothing is wrong with it: the merge manager only never merges a replaced PR by itself."),
+        "options": [
+            {"action": "mark_reviewed", "params": {}, "label": "Mark reviewed",
+             "why": f"Run {hold.replaced_by_run} replaced the head ({hold.old_head[:7]} -> {hold.new_head[:7]}); its "
+                    f"{hold.reviews_total} reviews approved and CI passed. Your click, not the manager's."},
+            {"action": "wait", "params": {"minutes": 15, "for": "your review"}, "label": "Leave it for now",
+             "why": "Only if you want to read the diff first."},
+        ],
+        "recommended": 0, "confidence": 0.9, "escalate": False,
+    }
+
+
+def _canned(row: ManagerProblemRow) -> dict[str, Any] | None:
+    return runaway_decision(row) if row.kind == "runaway_process" else held_decision(row)
+
+
+async def decide_canned(rt: Runtime, key: str) -> str:
+    """`decided` after recording a canned decision (a runaway process, a replaced PR ready to mark); `skipped` when the
+    problem is gone or the owner turned the action off. No model is called."""
     row = store.get_problem(rt.engine, key)
     if row is None or row.state not in ("open", "handling"):
         return "skipped"
+    canned = _canned(row)
+    if canned is None:
+        return "skipped"
     now = rt.manager_clock()
-    data = without_off_actions(rt, runaway_decision(row))
+    data = without_off_actions(rt, canned)
     if not data.get("options"):
         return "skipped"
     data.update({"model": "none", "tokens": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}, "cost_usd": 0.0, "valid": True})
@@ -593,6 +658,10 @@ async def decide_runaway(rt: Runtime, key: str) -> str:
     store.set_state(rt.engine, key, "waiting_owner", last_decision_id=event_id)
     rt.bus.attention()
     return "decided"
+
+
+async def decide_runaway(rt: Runtime, key: str) -> str:
+    return await decide_canned(rt, key)
 
 
 async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now: datetime, effort: str = "medium") -> Call:
@@ -772,7 +841,7 @@ async def decide_pending(rt: Runtime) -> int:
         if row.state == "handling" and not _settled(rt, row.key, now):
             continue
         try:
-            decided_now = await (decide_runaway if row.kind == "runaway_process" else decide)(rt, row.key)
+            decided_now = await (decide_canned if _canned(row) is not None else decide)(rt, row.key)
             if decided_now == "decided":
                 decided += 1
                 await auto.maybe_auto(rt, row.key)  # the owner's `auto` actions; otherwise the owner sees a button

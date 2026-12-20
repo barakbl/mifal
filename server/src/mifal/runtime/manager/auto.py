@@ -72,7 +72,7 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
     name = str(option.get("action"))
     action = ACTIONS.get(name)
     settings = load_manager(rt.project)
-    if action is None or levels.level_of(settings, name) != "auto" or settings.paused:
+    if action is None or name in levels.OWNER_ONLY or levels.level_of(settings, name) != "auto" or settings.paused:
         return False
     if name in PRODUCT_NEVER_AUTO and row.kind != "environment":  # a product question is never answered by itself
         return False

@@ -25,7 +25,7 @@ question, a new run, a new head). A ticket appears at most once per kind.
 | `question` | the ticket's latest run is `waiting` in a User review step (questions, verify, approval, ticket changed) | `waiting_since` of `run.json` | `answer` | the run |
 | `environment` | same, and the step is "Environment problem" | same | `fix_environment` | the run |
 | `environment` | the flaky-test guard tripped (a mass of flakes, or more than 3 fix tickets in an hour; `docs/flaky-tests.md`); one item, updated on a second trip within an hour, shown for 6 h | the notice's first trip | `check_machine` | the repo's Settings |
-| `merge_failed` | the PR's merge state is `merge_failed` or `sha_mismatch` (a state of an earlier run is ignored); the summary is the stage's one-line summary | the stage's `finished_at` | `retry_merge` | the board |
+| `merge_failed` | the PR's merge state is `merge_failed` or `sha_mismatch` (a state of an earlier run is ignored; a failed stage with category `review`, a PR replaced by a run, is `needs_review`); the summary is the stage's one-line summary | the stage's `finished_at` | `retry_merge` | the board |
 | `run_failed` | the ticket's latest run `failed`, or was `interrupted` and not resumed; nothing when a newer run exists (queued or running) | the run's `finished_at` | `retry_run` | the run |
 | `needs_review` | a finished run with an open PR that will not merge without the owner (below) | the run's `finished_at` | `mark_reviewed` | the board |
 | `brain` | the repo has brain changes or raw entries waiting for approval (one item per repo; the count is in the summary). Notes that merged without approval (docs/brain.md, "Ask me to approve") are not counted | none | `approve_brain` | Knowledge |

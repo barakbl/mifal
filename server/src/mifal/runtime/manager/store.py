@@ -20,6 +20,8 @@ log = logging.getLogger("mifal.manager")
 UNRESOLVED = ("open", "handling", "waiting_owner")
 #: the kind of the problem row behind a daily digest in the inbox (`digest.py`); no detector finds it, so nothing resolves it
 DIGEST_KIND = "digest"
+#: a PR held for the owner moves between these kinds under one problem key (`detect.HOLD_KINDS`)
+HOLD_KINDS = ("merge_failed", "needs_review")
 DEFAULT_EVENTS = 100
 MAX_EVENTS = 500
 
@@ -64,10 +66,20 @@ def upsert_problem(engine: Engine, p: Any, at: datetime) -> bool:
             row = ManagerProblemRow(key=p.key, kind=p.kind, ticket=p.ticket, first_seen=now)
         row.last_seen, row.summary, row.link = now, p.summary, p.link
         row.detail_json = json.dumps(p.detail, default=str)
+        moved_from = row.kind if row is not None and row.kind != p.kind and {row.kind, p.kind} <= set(HOLD_KINDS) else None
+        if moved_from is not None:  # the held PR's state changed (#1186): the same problem, decided again
+            row.kind, row.last_decision_id = p.kind, None
+            if row.state in ("handling", "waiting_owner"):
+                row.state = "open"
         if came_back:
             row.state = "open"
         s.add(row)
         s.commit()
+    if moved_from is not None and not fresh:
+        add_event(
+            engine, "detected", f"Moved from {moved_from} to {p.kind}: {p.summary}", at=at, problem_key=p.key,
+            ticket=p.ticket, link=p.link, data={"kind": p.kind, "from": moved_from},
+        )
     if fresh or came_back:
         add_event(
             engine, "detected", p.summary if fresh else f"Back again: {p.summary}", at=at, problem_key=p.key,

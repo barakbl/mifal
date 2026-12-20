@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import datetime, timezone
 from collections import deque
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -44,6 +45,7 @@ SWITCHES = {
     "brain_recurring": "notify_run_failed",  # "fix the source" (#1041): a decision for the owner, like a manager item
     "manager": "notify_run_failed",  # the manager's suggestion replaces the plain item a failed run would push (#411)
 }
+HOLD_NOTIFY_AFTER_S = 300.0  # a PR held for the owner is pushed once the hold is this old (#1186): a quick clear is no news
 BURST_MAX = 5  # more new items than this within BURST_WINDOW_S become one summary message
 BURST_WINDOW_S = 60.0
 ABSENT_PASSES = 2  # an item must be missing from this many lists in a row before its message is edited
@@ -190,6 +192,30 @@ def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None, asked:
     return (tuple(row),)
 
 
+def _epoch(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        at = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return (at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _is_hold_problem(hub: Hub, item: AttentionItem) -> bool:
+    """The manager's item is for a PR held for the owner. Blocking (reads the repo's DB): call it off the event loop."""
+    from ..runtime.manager import store  # runtime imports chat: import late
+
+    if not item.problem_key:
+        return False
+    try:
+        row = store.get_problem(hub.get(item.repo).engine, item.problem_key)
+    except Exception:  # noqa: BLE001 - unknown: push as before
+        log.info("chat: could not read the manager problem of an attention item")
+        return False
+    return row is not None and row.kind in store.HOLD_KINDS
+
+
 def build_message(hub: Hub, item: AttentionItem) -> Reply:
     """The message of one item. Blocking (reads run.json): call it off the event loop."""
     record = None
@@ -232,7 +258,7 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
         pr = record.pr if record is not None else None
         pr_url = pr.url if pr is not None else None
         title = record.issue.title if record is not None and record.issue is not None else item.title
-        body = f"PR: {title}\nRisk: {risk}" + (f"\nPR #{pr.number}" if pr is not None else "")
+        body = f"{item.summary}\n\nPR: {title}\nRisk: {risk}" + (f"\nPR #{pr.number}" if pr is not None else "")
     lines += ["", _cut(body, 3000)]
     return Reply(_cut("\n".join(lines), 3500), _buttons(item, pr_url, review, asked))
 
@@ -252,9 +278,10 @@ def summary_reply(items: list[AttentionItem]) -> Reply:
 
 
 class Notifier:
-    def __init__(self, hub: Hub, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, hub: Hub, clock: Callable[[], float] = time.monotonic, now: Callable[[], float] = time.time) -> None:
         self.hub = hub
         self._clock = clock
+        self._now = now  # wall clock (epoch seconds): the age of a hold is read from the item's `since`
         self._lock = asyncio.Lock()
         self._recent: deque[float] = deque()  # when new items were detected (the burst window)
 
@@ -283,6 +310,8 @@ class Notifier:
                 for i in current.values():
                     if i.id in data["items"] or not switches.get(i.kind):
                         continue
+                    if await self._too_fresh(i):  # not recorded: a later pass sends it once the hold is old enough
+                        continue
                     cause = _cause(i)
                     if cause in told:  # the same cause under another item (manager <-> plain): one push
                         data["items"][i.id] = {**_entry(i), "state": "open"}
@@ -291,6 +320,16 @@ class Notifier:
                     new.append(i)
                 await self._send_new(data, new, services, targets)
             _save(self.hub, data)
+
+    async def _too_fresh(self, item: AttentionItem) -> bool:
+        """A PR held for the owner (the plain item or the manager's item for it) younger than `HOLD_NOTIFY_AFTER_S`."""
+        if item.kind == "manager":
+            if not await self.hub._io(_is_hold_problem, self.hub, item):  # noqa: SLF001
+                return False
+        elif item.kind != "needs_review":
+            return False
+        since = _epoch(item.since)
+        return since is not None and self._now() - since < HOLD_NOTIFY_AFTER_S
 
     async def on_manager_actions(
         self, services: dict[str, ChatService], allowed: Callable[[str], frozenset[str]], switches: dict[str, bool],
