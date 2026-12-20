@@ -255,6 +255,9 @@ def _matches(match: dict[str, Any], req: AgentRequest) -> bool:
         elif key == "attempt":
             if req.attempt != int(want):
                 return False
+        elif key == "prompt_has":  # #1161: the second Spec ask (`## Missing rows`) can fail on its own
+            if str(want) not in req.prompt:
+                return False
         elif key == "model":  # the manager's Sonnet and Opus calls tell the two apart
             if req.model != want:
                 return False

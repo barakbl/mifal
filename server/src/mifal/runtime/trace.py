@@ -23,13 +23,14 @@ class TraceWriter:
     """Append-only trace of one agent step. Usable directly as a `ports.TraceSink` via `sink`."""
 
     def __init__(
-        self, step_dir: Path, redactor: Redactor, on_line: Callable[[int], None] | None = None
+        self, step_dir: Path, redactor: Redactor, on_line: Callable[[int], None] | None = None,
+        start: int = 0,
     ) -> None:
         self._dir = step_dir
         self._redactor = redactor
         self._on_line = on_line
         self._lock = threading.Lock()
-        self._lines = 0
+        self._lines = start  # a later call on the same step continues the file's seq
         self._fh: IO[str] | None = None
         self._tool_ids: dict[str, str] = {}  # tool_use_id -> trace entry id of that tool_use
 

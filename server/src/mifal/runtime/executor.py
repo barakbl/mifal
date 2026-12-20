@@ -560,6 +560,9 @@ def _baseline_state(snap: dict[str, Any], waiting: bool, counts: bool, minutes: 
     return f"running, {minutes} min"
 
 
+FOLLOW_UP_PROMPT_MD = "prompt-missing-rows.md"  # #1161: the second Spec ask; `prompt.md` keeps the first
+
+
 class RunExecutor:
     def __init__(self, env: ExecEnv, record: RunRecord, workflow: WorkflowGraph | None) -> None:
         self.env = env
@@ -2564,7 +2567,7 @@ class RunExecutor:
         agent: ResearchAgentRecord | None = None, tools: list[str] | None = None,
         disallowed: list[str] | None = None, retry_note: str = REPAIR_NOTE, invalid_message: str | None = None,
         depth: Callable[[int], ReviewDepth] | None = None, brain_shown: BrainShown | None = None,
-        caps: tuple[int, int, float] | None = None,
+        caps: tuple[int, int, float] | None = None, follow_up: bool = False,
     ) -> tuple[AgentResult, Any | None]:
         """Run the agent (with one repair retry when a structured result is required but invalid).
 
@@ -2594,7 +2597,14 @@ class RunExecutor:
             step.model = step.model or self.env.settings.default_model
             model, effort, node_name = step.model, step.effort, step.node_name
             on_line = lambda n: self.env.bus.trace(r.ticket, r.seq, step.id, n)  # noqa: E731
-        writer = TraceWriter(step_dir, self.redactor, on_line)
+        first_line = 0
+        if follow_up:  # #1161: a second ask on a step continues its trace; the first prompt and context stay
+            try:
+                with (step_dir / TRACE_JSONL).open("rb") as fh:
+                    first_line = sum(1 for _ in fh)
+            except OSError:
+                first_line = 0
+        writer = TraceWriter(step_dir, self.redactor, on_line, first_line)
         web = self._web_access(role)
         broker: web_req.WebBroker | None = None
         if web is not None and web.ask and not web.open and agent is None:  # #713: an unknown host is asked for
@@ -2616,9 +2626,12 @@ class RunExecutor:
             else:
                 if not sent:
                     sent.append(len(brief.system_prompt) + len(PROMPT_SEPARATOR) + len(brief.prompt))
-                self.redactor.write_text(step_dir / PROMPT_MD, brief.system_prompt + PROMPT_SEPARATOR + prompt)
+                self.redactor.write_text(
+                    step_dir / (FOLLOW_UP_PROMPT_MD if follow_up else PROMPT_MD),
+                    brief.system_prompt + PROMPT_SEPARATOR + prompt,
+                )
             # announce the prompt and the live trace before the agent starts, so the run view can follow it
-            if agent is None:
+            if agent is None and not follow_up:
                 step.files.prompt = PROMPT_MD
                 step.files.trace = TRACE_JSONL
             self._save(step)
@@ -2685,7 +2698,8 @@ class RunExecutor:
             if not writer.lines and agent is None:
                 step.files.trace = None
         self._account(step, result, agent)
-        self._record_context(step, step_dir, brief, sent[0] if sent else 0, result, role, node_name)
+        if not follow_up:
+            self._record_context(step, step_dir, brief, sent[0] if sent else 0, result, role, node_name)
         if broker is not None and broker.pending():  # #713: no answer within the hold: the run waits for the owner
             if result.session_id:
                 r.web_sessions[step.node_id] = result.session_id
@@ -3107,17 +3121,17 @@ class RunExecutor:
                 body = self._issue.body if self._issue is not None else ""
                 absent = spec_review.missing_ids(verdict, body)
                 if absent:  # #1161: a table that leaves requirements out is the reviewer's to complete, once
-                    self._event("info", f"{step.node_name}: asked again for {len(absent)} missing rows", step=step.id)
+                    self._event("info", f"{step.node_name}: asked again for {len(absent)} missing rows ({', '.join(absent[:5])})", step=step.id)
                     try:
                         _, again = await self._call_agent(
                             step, brief=build_brief(replace(brief_ctx, missing_rows=absent)), role=role, meta=meta,
                             cwd=self.worktree, schema=schema, parse=parse, tools=tools,
                             disallowed=denied_tools_for(role, allow_curl=curl, web=web),
-                            brain_shown=None, **extra,
+                            brain_shown=None, follow_up=True, **extra,
                         )
                     except RunFailure as exc:  # the second ask failed: the rows stay missing and `enforce` reports them
-                        if exc.reason != "invalid_output":
-                            raise
+                        if exc.reason != "step_error" and not exc.reason.startswith("limit:"):
+                            raise  # a pause, a parked or refused web access: the step stops as it would anyway
                         self._event("warning", f"{step.node_name}: the second ask failed: {exc}", step=step.id)
                         again = None
                     if again is not None:

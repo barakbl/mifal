@@ -145,6 +145,11 @@ def test_a_table_that_omits_a_requirement_is_asked_again_once_and_raises_no_find
         assert len(spec_prompts(h)) == 2 and "## Missing rows" in spec_prompts(h)[1] and "R3" in spec_prompts(h)[1]
         v = verdict_of(h, n, 1, steps(rec, "Spec review")[0])
         assert [r["verdict"] for r in v["spec"]].count("met") == 3 and not [f for f in v["findings"] if f["severity"] != "nice_to_have"]
+        step_dir = h.paths.step_dir(str(n), 1, steps(rec, "Spec review")[0].id)
+        seqs = [json.loads(line)["seq"] for line in (step_dir / "trace.jsonl").read_text().splitlines()]
+        assert seqs == list(range(len(seqs))), "the second ask continues the trace's seq"
+        assert "## Missing rows" not in (step_dir / "prompt.md").read_text()
+        assert "## Missing rows" in (step_dir / "prompt-missing-rows.md").read_text()
         await h.rt.stop()
 
     run(main())
@@ -167,6 +172,26 @@ def test_a_row_still_missing_after_the_second_ask_is_one_no_verdict_finding(tmp_
         # asked twice in the round (the loop may run more rounds; each asks twice)
         prompts = spec_prompts(h)
         assert len(prompts) % 2 == 0 and "## Missing rows" in prompts[1] and "## Missing rows" not in prompts[0]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_failed_second_ask_keeps_the_first_verdict_and_leaves_the_rows_missing(tmp_path) -> None:
+    async def main():
+        fail = {"match": {"node": "Spec review", "prompt_has": "## Missing rows"}, "error": "The second ask broke."}
+        h = Harness(tmp_path, responses=[plan_rule(MARK_A), fail])
+        await h.rt.start()
+        n = h.gh.add_issue(
+            "Build", body=body_of(("R1", "e2e"), ("R2", "unit"), ("R3", "unit")) + "\n[fake:spec-omit:R3]\n",
+            labels=("mifal:ready",),
+        ).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        first = steps(rec, "Spec review")[0]
+        assert first.status != "failed", "the step is not failed by the optional second ask"
+        v = verdict_of(h, n, 1, first)
+        assert len([f for f in v["findings"] if "no verdict" in f["summary"]]) == 1
         await h.rt.stop()
 
     run(main())
