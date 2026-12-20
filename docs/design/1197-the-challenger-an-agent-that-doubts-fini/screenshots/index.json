@@ -1,0 +1,2131 @@
+{
+ "status": "ok",
+ "error": "",
+ "made_at": "2026-12-20T20:47:02.077457+00:00",
+ "shots": [
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "just turned on, nothing to doubt",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenger-page--just-turned-on-nothing-to-doubt.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "a few challenges",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenger-page--a-few-challenges.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "40 challenges",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenger-page--40-challenges.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "filtered by target",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenger-page--filtered-by-target.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "budget under cap / near cap / at cap with paid work stopped",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenger-page--budget-under-cap-near-cap-at-cap-with-pa.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenger-page--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "just turned on, nothing to doubt",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenger-page--just-turned-on-nothing-to-doubt.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "a few challenges",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenger-page--a-few-challenges.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "40 challenges",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenger-page--40-challenges.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "filtered by target",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenger-page--filtered-by-target.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "budget under cap / near cap / at cap with paid work stopped",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenger-page--budget-under-cap-near-cap-at-cap-with-pa.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenger-page--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "just turned on, nothing to doubt",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenger-page--just-turned-on-nothing-to-doubt.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "a few challenges",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenger-page--a-few-challenges.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "40 challenges",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenger-page--40-challenges.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "filtered by target",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenger-page--filtered-by-target.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "budget under cap / near cap / at cap with paid work stopped",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenger-page--budget-under-cap-near-cap-at-cap-with-pa.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenger-page--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "just turned on, nothing to doubt",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenger-page--just-turned-on-nothing-to-doubt.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "a few challenges",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenger-page--a-few-challenges.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "40 challenges",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenger-page--40-challenges.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "filtered by target",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenger-page--filtered-by-target.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "budget under cap / near cap / at cap with paid work stopped",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenger-page--budget-under-cap-near-cap-at-cap-with-pa.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenger-page--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "New",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-card--new.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Testing",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-card--testing.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Your call",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-card--your-call.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Applied by owner",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-card--applied-by-owner.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Done by Challenger with Undo",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-card--done-by-challenger-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Closed: worked / did not work / dismissed / not proven",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-card--closed-worked-did-not-work-dismissed-not.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "About the owner",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-card--about-the-owner.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "New",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-card--new.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Testing",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-card--testing.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Your call",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-card--your-call.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Applied by owner",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-card--applied-by-owner.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Done by Challenger with Undo",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-card--done-by-challenger-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Closed: worked / did not work / dismissed / not proven",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-card--closed-worked-did-not-work-dismissed-not.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "About the owner",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-card--about-the-owner.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "New",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-card--new.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Testing",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-card--testing.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Your call",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-card--your-call.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Applied by owner",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-card--applied-by-owner.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Done by Challenger with Undo",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-card--done-by-challenger-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Closed: worked / did not work / dismissed / not proven",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-card--closed-worked-did-not-work-dismissed-not.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "About the owner",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-card--about-the-owner.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "New",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-card--new.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Testing",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-card--testing.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Your call",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-card--your-call.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Applied by owner",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-card--applied-by-owner.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Done by Challenger with Undo",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-card--done-by-challenger-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "Closed: worked / did not work / dismissed / not proven",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-card--closed-worked-did-not-work-dismissed-not.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge card",
+   "state": "About the owner",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-card--about-the-owner.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "none yet",
+   "viewport": "360",
+   "theme": "light",
+   "file": "rulings--none-yet.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "list",
+   "viewport": "360",
+   "theme": "light",
+   "file": "rulings--list.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "pattern raised again because cases doubled",
+   "viewport": "360",
+   "theme": "light",
+   "file": "rulings--pattern-raised-again-because-cases-doubl.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "none yet",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "rulings--none-yet.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "list",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "rulings--list.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "pattern raised again because cases doubled",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "rulings--pattern-raised-again-because-cases-doubl.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "none yet",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "rulings--none-yet.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "list",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "rulings--list.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "pattern raised again because cases doubled",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "rulings--pattern-raised-again-because-cases-doubl.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "none yet",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "rulings--none-yet.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "list",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "rulings--list.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Rulings",
+   "state": "pattern raised again because cases doubled",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "rulings--pattern-raised-again-because-cases-doubl.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "fact check holds / flipped / error / running",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-detail--fact-check-holds-flipped-error-running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "ticket draft read in full / created with progress",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-detail--ticket-draft-read-in-full-created-with-p.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "empty dismiss reason refused",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-detail--empty-dismiss-reason-refused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "undone",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-detail--undone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "applied: expected effect, deadline, standing, end result",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-detail--applied-expected-effect-deadline-standin.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-detail--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "fact check holds / flipped / error / running",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-detail--fact-check-holds-flipped-error-running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "ticket draft read in full / created with progress",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-detail--ticket-draft-read-in-full-created-with-p.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "empty dismiss reason refused",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-detail--empty-dismiss-reason-refused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "undone",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-detail--undone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "applied: expected effect, deadline, standing, end result",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-detail--applied-expected-effect-deadline-standin.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-detail--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "fact check holds / flipped / error / running",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-detail--fact-check-holds-flipped-error-running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "ticket draft read in full / created with progress",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-detail--ticket-draft-read-in-full-created-with-p.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "empty dismiss reason refused",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-detail--empty-dismiss-reason-refused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "undone",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-detail--undone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "applied: expected effect, deadline, standing, end result",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-detail--applied-expected-effect-deadline-standin.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-detail--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "fact check holds / flipped / error / running",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-detail--fact-check-holds-flipped-error-running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "ticket draft read in full / created with progress",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-detail--ticket-draft-read-in-full-created-with-p.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "empty dismiss reason refused",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-detail--empty-dismiss-reason-refused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "undone",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-detail--undone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "applied: expected effect, deadline, standing, end result",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-detail--applied-expected-effect-deadline-standin.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge detail",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-detail--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "clean pass",
+   "viewport": "360",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--clean-pass.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "passed with rework",
+   "viewport": "360",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--passed-with-rework.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "failed with class and first cause, seen N times before",
+   "viewport": "360",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--failed-with-class-and-first-cause-seen-n.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "after a look",
+   "viewport": "360",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--after-a-look.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "run from before the feature",
+   "viewport": "360",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--run-from-before-the-feature.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "clean pass",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--clean-pass.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "passed with rework",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--passed-with-rework.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "failed with class and first cause, seen N times before",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--failed-with-class-and-first-cause-seen-n.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "after a look",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--after-a-look.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "run from before the feature",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--run-from-before-the-feature.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "clean pass",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--clean-pass.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "passed with rework",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--passed-with-rework.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "failed with class and first cause, seen N times before",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--failed-with-class-and-first-cause-seen-n.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "after a look",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--after-a-look.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "run from before the feature",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--run-from-before-the-feature.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "run-page-challenger-s-view-panel--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "clean pass",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--clean-pass.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "passed with rework",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--passed-with-rework.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "failed with class and first cause, seen N times before",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--failed-with-class-and-first-cause-seen-n.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "after a look",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--after-a-look.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "run from before the feature",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--run-from-before-the-feature.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Run page: Challenger's view panel",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "run-page-challenger-s-view-panel--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "recap line",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-recap-and-stand-up-seat--recap-line.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "no line when nothing to say",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-recap-and-stand-up-seat--no-line-when-nothing-to-say.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "stand-up seat",
+   "viewport": "360",
+   "theme": "light",
+   "file": "daily-recap-and-stand-up-seat--stand-up-seat.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "recap line",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-recap-and-stand-up-seat--recap-line.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "no line when nothing to say",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-recap-and-stand-up-seat--no-line-when-nothing-to-say.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "stand-up seat",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "daily-recap-and-stand-up-seat--stand-up-seat.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "recap line",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-recap-and-stand-up-seat--recap-line.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "no line when nothing to say",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-recap-and-stand-up-seat--no-line-when-nothing-to-say.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "stand-up seat",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "daily-recap-and-stand-up-seat--stand-up-seat.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "recap line",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-recap-and-stand-up-seat--recap-line.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "no line when nothing to say",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-recap-and-stand-up-seat--no-line-when-nothing-to-say.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Daily recap and stand-up seat",
+   "state": "stand-up seat",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "daily-recap-and-stand-up-seat--stand-up-seat.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "your call",
+   "viewport": "360",
+   "theme": "light",
+   "file": "inbox--your-call.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "owner card",
+   "viewport": "360",
+   "theme": "light",
+   "file": "inbox--owner-card.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "retired-note notice",
+   "viewport": "360",
+   "theme": "light",
+   "file": "inbox--retired-note-notice.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "your call",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "inbox--your-call.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "owner card",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "inbox--owner-card.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "retired-note notice",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "inbox--retired-note-notice.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "your call",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "inbox--your-call.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "owner card",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "inbox--owner-card.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "retired-note notice",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "inbox--retired-note-notice.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "your call",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "inbox--your-call.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "owner card",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "inbox--owner-card.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Inbox",
+   "state": "retired-note notice",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "inbox--retired-note-notice.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "not enough data",
+   "viewport": "360",
+   "theme": "light",
+   "file": "dashboard-challenger-section--not-enough-data.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "one repo",
+   "viewport": "360",
+   "theme": "light",
+   "file": "dashboard-challenger-section--one-repo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "all repos",
+   "viewport": "360",
+   "theme": "light",
+   "file": "dashboard-challenger-section--all-repos.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "light",
+   "file": "dashboard-challenger-section--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "not enough data",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "dashboard-challenger-section--not-enough-data.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "one repo",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "dashboard-challenger-section--one-repo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "all repos",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "dashboard-challenger-section--all-repos.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "phone",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "dashboard-challenger-section--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "not enough data",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "dashboard-challenger-section--not-enough-data.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "one repo",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "dashboard-challenger-section--one-repo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "all repos",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "dashboard-challenger-section--all-repos.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "dashboard-challenger-section--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "not enough data",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "dashboard-challenger-section--not-enough-data.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "one repo",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "dashboard-challenger-section--one-repo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "all repos",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "dashboard-challenger-section--all-repos.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Dashboard Challenger section",
+   "state": "phone",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "dashboard-challenger-section--phone.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "button",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-this--button.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "dialog",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-this--dialog.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "new card made",
+   "viewport": "360",
+   "theme": "light",
+   "file": "challenge-this--new-card-made.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "button",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-this--button.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "dialog",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-this--dialog.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "new card made",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "challenge-this--new-card-made.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "button",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-this--button.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "dialog",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-this--dialog.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "new card made",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "challenge-this--new-card-made.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "button",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-this--button.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "dialog",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-this--dialog.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Challenge this",
+   "state": "new card made",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "challenge-this--new-card-made.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "holds",
+   "viewport": "360",
+   "theme": "light",
+   "file": "knowledge-page-additions--holds.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "flipped",
+   "viewport": "360",
+   "theme": "light",
+   "file": "knowledge-page-additions--flipped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "none",
+   "viewport": "360",
+   "theme": "light",
+   "file": "knowledge-page-additions--none.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "retired with Undo",
+   "viewport": "360",
+   "theme": "light",
+   "file": "knowledge-page-additions--retired-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "holds",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "knowledge-page-additions--holds.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "flipped",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "knowledge-page-additions--flipped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "none",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "knowledge-page-additions--none.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "retired with Undo",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "knowledge-page-additions--retired-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "holds",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "knowledge-page-additions--holds.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "flipped",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "knowledge-page-additions--flipped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "none",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "knowledge-page-additions--none.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "retired with Undo",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "knowledge-page-additions--retired-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "holds",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "knowledge-page-additions--holds.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "flipped",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "knowledge-page-additions--flipped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "none",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "knowledge-page-additions--none.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Knowledge page additions",
+   "state": "retired with Undo",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "knowledge-page-additions--retired-with-undo.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "guess shown",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-bugs-found-after-merge--guess-shown.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "confirmed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-bugs-found-after-merge--confirmed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "changed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-bugs-found-after-merge--changed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "not a regression",
+   "viewport": "360",
+   "theme": "light",
+   "file": "triage-bugs-found-after-merge--not-a-regression.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "guess shown",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-bugs-found-after-merge--guess-shown.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "confirmed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-bugs-found-after-merge--confirmed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "changed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-bugs-found-after-merge--changed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "not a regression",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "triage-bugs-found-after-merge--not-a-regression.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "guess shown",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-bugs-found-after-merge--guess-shown.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "confirmed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-bugs-found-after-merge--confirmed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "changed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-bugs-found-after-merge--changed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "not a regression",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "triage-bugs-found-after-merge--not-a-regression.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "guess shown",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-bugs-found-after-merge--guess-shown.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "confirmed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-bugs-found-after-merge--confirmed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "changed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-bugs-found-after-merge--changed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Triage: bugs found after merge",
+   "state": "not a regression",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "triage-bugs-found-after-merge--not-a-regression.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Settings: Challenger section",
+   "state": "on",
+   "viewport": "360",
+   "theme": "light",
+   "file": "settings-challenger-section--on.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Settings: Challenger section",
+   "state": "off",
+   "viewport": "360",
+   "theme": "light",
+   "file": "settings-challenger-section--off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Settings: Challenger section",
+   "state": "on",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "settings-challenger-section--on.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Settings: Challenger section",
+   "state": "off",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "settings-challenger-section--off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Settings: Challenger section",
+   "state": "on",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "settings-challenger-section--on.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Settings: Challenger section",
+   "state": "off",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "settings-challenger-section--off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Settings: Challenger section",
+   "state": "on",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "settings-challenger-section--on.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Settings: Challenger section",
+   "state": "off",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "settings-challenger-section--off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "look failed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "errors-and-edges--look-failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "cap reached during a look",
+   "viewport": "360",
+   "theme": "light",
+   "file": "errors-and-edges--cap-reached-during-a-look.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "fact check error or timeout",
+   "viewport": "360",
+   "theme": "light",
+   "file": "errors-and-edges--fact-check-error-or-timeout.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "GitHub failed on ticket create",
+   "viewport": "360",
+   "theme": "light",
+   "file": "errors-and-edges--github-failed-on-ticket-create.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "Undo no longer possible because note changed",
+   "viewport": "360",
+   "theme": "light",
+   "file": "errors-and-edges--undo-no-longer-possible-because-note-cha.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "challenges dropped for missing evidence",
+   "viewport": "360",
+   "theme": "light",
+   "file": "errors-and-edges--challenges-dropped-for-missing-evidence.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "look failed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "errors-and-edges--look-failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "cap reached during a look",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "errors-and-edges--cap-reached-during-a-look.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "fact check error or timeout",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "errors-and-edges--fact-check-error-or-timeout.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "GitHub failed on ticket create",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "errors-and-edges--github-failed-on-ticket-create.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "Undo no longer possible because note changed",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "errors-and-edges--undo-no-longer-possible-because-note-cha.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "challenges dropped for missing evidence",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "errors-and-edges--challenges-dropped-for-missing-evidence.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "look failed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "errors-and-edges--look-failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "cap reached during a look",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "errors-and-edges--cap-reached-during-a-look.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "fact check error or timeout",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "errors-and-edges--fact-check-error-or-timeout.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "GitHub failed on ticket create",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "errors-and-edges--github-failed-on-ticket-create.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "Undo no longer possible because note changed",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "errors-and-edges--undo-no-longer-possible-because-note-cha.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "challenges dropped for missing evidence",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "errors-and-edges--challenges-dropped-for-missing-evidence.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "look failed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "errors-and-edges--look-failed.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "cap reached during a look",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "errors-and-edges--cap-reached-during-a-look.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "fact check error or timeout",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "errors-and-edges--fact-check-error-or-timeout.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "GitHub failed on ticket create",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "errors-and-edges--github-failed-on-ticket-create.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "Undo no longer possible because note changed",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "errors-and-edges--undo-no-longer-possible-because-note-cha.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Errors and edges",
+   "state": "challenges dropped for missing evidence",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "errors-and-edges--challenges-dropped-for-missing-evidence.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Budget",
+   "state": "under cap",
+   "viewport": "360",
+   "theme": "light",
+   "file": "budget--under-cap.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Budget",
+   "state": "at cap",
+   "viewport": "360",
+   "theme": "light",
+   "file": "budget--at-cap.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Budget",
+   "state": "under cap",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "budget--under-cap.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Budget",
+   "state": "at cap",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "budget--at-cap.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Budget",
+   "state": "under cap",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "budget--under-cap.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Budget",
+   "state": "at cap",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "budget--at-cap.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Budget",
+   "state": "under cap",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "budget--under-cap.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Budget",
+   "state": "at cap",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "budget--at-cap.webp",
+   "reached": true,
+   "why": ""
+  }
+ ]
+}

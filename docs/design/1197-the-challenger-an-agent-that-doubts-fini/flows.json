@@ -1,0 +1,74 @@
+[
+ {
+  "id": "f1",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "Open the board"
+   }
+  },
+  "to": {
+   "screen": "Challenger page (/r/<repo>/challenger)",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f2",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "Recap"
+   }
+  },
+  "to": {
+   "screen": "Daily recap and stand-up seat",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f3",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"nav\"]",
+    "label": "The cap is a setting"
+   }
+  },
+  "to": {
+   "screen": "Settings: Challenger section",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f4",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "#budget-meter",
+    "label": "This week of $ at Paid work stopped near left \u00b7 near the cap left Resets"
+   }
+  },
+  "to": {
+   "screen": "Budget",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ }
+]
