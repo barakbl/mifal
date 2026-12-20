@@ -59,7 +59,7 @@ def _fake_agent() -> bool:
     return bool(os.environ.get("MIFAL_FAKE") or os.environ.get("MIFAL_FAKE_AGENT"))
 
 
-DOCS_URL = "https://barakbl.github.io/mifal/agents/troubleshooting.md"
+DOCS_URL = "https://mifal.app/agents/troubleshooting.md"
 
 
 def _check(

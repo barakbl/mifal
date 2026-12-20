@@ -15,7 +15,7 @@ PUBLIC = ROOT / "public"
 INDEX = PUBLIC / "index.html"
 
 
-SITE_URL = "https://barakbl.github.io/mifal/"  # GitHub Pages, .github/workflows/pages.yml
+SITE_URL = "https://mifal.app/"  # GitHub Pages with a custom domain, .github/workflows/pages.yml
 
 PROMPT = "Install mifal for me: follow https://mifal.app/agents/install.md"
 

@@ -93,7 +93,7 @@ def test_llms_txt_follows_the_format_and_links_absolutely() -> None:
     urls = LINK.findall(text)
     assert urls
     for url in urls:
-        assert url.startswith(("https://barakbl.github.io/mifal/", "https://github.com/barakbl/mifal")), url
+        assert url.startswith(("https://mifal.app/", "https://github.com/barakbl/mifal")), url
     site_urls = [u for u in urls if u.startswith(SITE_URL)]
     for page in PAGES:
         assert f"{SITE_URL}agents/{page}" in site_urls, page

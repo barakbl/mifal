@@ -213,7 +213,7 @@ the fixes, run it again. It exits 0 when no check failed and 1 otherwise (a warn
 {"schema": 1, "ok": false, "checks": [
   {"id": "gh_auth", "ok": false, "detail": "gh is installed but not logged in",
    "fix": "gh auth login", "fix_needs_person": true,
-   "docs": "https://barakbl.github.io/mifal/agents/troubleshooting.md#gh_auth"}]}
+   "docs": "https://mifal.app/agents/troubleshooting.md#gh_auth"}]}
 ```
 
 - `fix` is a command, or `null`. `fix_needs_person: true` means a person must do it (a browser login, a password,
