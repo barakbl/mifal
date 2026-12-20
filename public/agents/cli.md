@@ -65,6 +65,7 @@ commands:
   tailscale off        Remove mifal's serve entry and turn the setting off (other serve entries stay).
   tailscale allow      Let another Tailscale login in (besides the node owner).
   tailscale disallow   Remove a login added with `mifal tailscale allow`.
+  merge defaults       Show or set who and what may auto-merge on every new board (a board's own rules win).
 exit codes (every command):
   0    ok
   1    the command ran and the result is a failure (a check failed, the run failed)
@@ -272,7 +273,7 @@ options:
   --dry-run                     Print what it would do and change nothing.
   --home                  path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json                        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: text lines; --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null}; with --create/--clone: {schema, ok, kind, folder, github, repo{id,name,github,path}, steps[{id,status,error}], status}
+output: text lines, the last says what auto-merge applies to the new repo's boards (it does not ask; change it with `mifal merge defaults`); --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null, merge_defaults}; with --create/--clone: {schema, ok, kind, folder, github, repo{id,name,github,path}, steps[{id,status,error}], status}
 exit: 0 ok (also when already added), 1 cannot add or a step failed (run it again to resume), 2 bad usage, 4 not found, 5 refused (already added, inside another repo, folder not empty)
 changes: local files: seeds <repo>/.mifal/ and the registry; queues an explorer agent run unless --no-explore. --create makes a GitHub repo from the folder (git init, gh repo create, first push); --clone clones one into it
 needs: a git repo, or for --create/--clone an authenticated gh (gh auth login) and network
@@ -1200,5 +1201,24 @@ output: one text line; --json: {schema, ok, lines[]}
 exit: 0 ok
 changes: local files: the global settings (allowed logins)
 example: mifal tailscale disallow you@example.com
+```
+
+## mifal merge defaults
+
+```text
+mifal merge defaults [--on/--off] [--auto AUTO] [--author AUTHOR] [--dry-run] [--home PATH] [--json]
+Show or set who and what may auto-merge on every new board (a board's own rules win).
+options:
+  --on/--off                   Turn the merge manager on or off (off by default).
+  --auto      str              Risk levels that merge by themselves on a new board: low | low,medium | all | none.
+  --author    str, repeatable  GitHub login whose tickets may auto-merge (repeat it). With none saved: the account mifal runs as. Replaces the saved list.
+  --dry-run                    Print what it would do and change nothing.
+  --home      path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                       Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, merge_manager, auto[low|medium|high], authors[], configured, summary, changed, would[]}
+exit: 0 ok, 2 bad usage (unknown --auto value or login)
+changes: local files: the global settings (the merge switch, the default risk levels and trusted authors). A board that saved its own merge rules keeps them. Needs no running server
+needs: nothing; with no flags it only prints
+example: mifal merge defaults  |  mifal merge defaults --on --auto low,medium --author yoav  |  mifal merge defaults --off --dry-run
 ```
 

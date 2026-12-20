@@ -88,7 +88,7 @@ from .followups import (
 )
 from .merge import (
     BaseHealth, BaseHealthOverride, MergeMethod, MergeOutcome, MergeOutcomeKind, MergeRequest,
-    MergeCheckNames, MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep, MergeStageStability, MergeStageTestTime,
+    MergeCheckNames, MergeDefaults, MergeRule, MergeRules, MergeRunResult, MergeStageCi, MergeStageRecord, MergeStageStep, MergeStageStability, MergeStageTestTime,
     ReviewedRequest,
 )
 from .progress import StepProgressData
@@ -282,7 +282,7 @@ __all__ = [
     "KindStats", "LEARNING_KINDS", "LEARNING_TRIGGERS", "NO_SECOND_RUN_KINDS", "LearningKind", "LearningStats", "LearningTrigger", "LinkFollowUpsRequest", "MAX_BATCH_TASKS",
     "MAX_NEW_ISSUE_BODY", "MAX_NEW_ISSUE_TITLE", "MAX_PLANNER_QUESTIONS", "MAX_SKILL_BUDGET_USD",
     "MODEL_PATTERN", "MemoryType", "MergeMethod", "MergeOutcome", "MergeOutcomeKind",
-    "MergeCheckNames", "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageStability", "MergeStageTestTime", "MergeStageRecord",
+    "MergeCheckNames", "MergeDefaults", "MergeRequest", "MergeRule", "MergeRules", "MergeRunResult", "MergeStageCi", "MergeStageStability", "MergeStageTestTime", "MergeStageRecord",
     "MergeStageStep", "MoveIssueRequest", "NODE_NAME_PATTERN", "NODE_OUTCOMES", "NewTask",
     "NodeType", "OpenTicketAction", "Outcome", "Overlap", "OverlapKind", "PHASE2_DEFAULTS",
     "Crumb", "FolderEntry", "FolderListing", "FolderRef", "FolderVerdict", "FolderVerdictKind", "MkdirRequest",

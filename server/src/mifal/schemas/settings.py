@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 from ..config import DEFAULT_PORT
 from .manager import ACTION_NAMES
 from .publish import PublishSettings
-from .common import BRANCH_PATTERN, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
+from .common import BRANCH_PATTERN, GitHubLogin, RiskLevel, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
 
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
@@ -272,6 +272,11 @@ class GlobalSettings(BaseModel):
     #: the board merge manager (merge_manager.py): off by default, since it merges PRs on GitHub. Off hides it on the
     #: board and the API and chat commands refuse it
     merge_manager: bool = False
+    #: the merge levels a new board starts with (#1187): the risk levels that merge by themselves. None = never set, so
+    #: the code default (low only) stays. A board's own saved rules win
+    merge_default_auto: list[RiskLevel] | None = None
+    #: GitHub logins whose issues auto-merge on a board with no saved authors. Empty = the cached GitHub account
+    merge_default_authors: list[GitHubLogin] = Field(default_factory=list, max_length=100)
     #: "Add repo" remembers the last GitHub owner, visibility and parent folder (#1018)
     add_repo_owner: str = Field("", max_length=100)
     add_repo_visibility: Literal["private", "public"] = "private"

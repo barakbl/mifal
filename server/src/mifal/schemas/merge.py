@@ -75,6 +75,19 @@ class MergeRules(BaseModel):
         return out
 
 
+class MergeDefaults(BaseModel):
+    """The global defaults a board with no saved rules starts with (`GlobalSettings.merge_default_*`)."""
+
+    auto: list[RiskLevel] | None = None
+    authors: list[GitHubLogin] = Field(default_factory=list)
+
+    def levels(self) -> dict[RiskLevel, MergeRule]:
+        """Risk level -> rule: `auto` for the levels in `auto`, `review` for the rest (None: the code default)."""
+        if self.auto is None:
+            return dict(MergeRules().levels)
+        return {lvl: ("auto" if lvl in self.auto else "review") for lvl in ("low", "medium", "high")}
+
+
 class BaseHealth(BaseModel):
     """The checks on the head commit of the base branch (docs/merge-stage.md, "Red main")."""
 

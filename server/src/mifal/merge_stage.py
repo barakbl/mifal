@@ -369,7 +369,7 @@ class MergeStage:
         if self.viewer is None:
             self.viewer = await self._gh(mm.viewer_login, self.hub)
             mm.cache_viewer(self.engine, self.viewer)
-        return mm.get_rules(self.engine, self.req.workflow_id, self.viewer)
+        return mm.get_rules(self.engine, self.req.workflow_id, self.viewer, mm.global_defaults(self.project))
 
     async def _fetch_retrying(self, branch: str, retry: bool) -> None:
         """Fetch one branch. Inside the wait (`retry`) a failed fetch is retried after the GitHub back-off delays, as a
@@ -1278,12 +1278,13 @@ class MergeStage:
         assert hub is not None
         self._step("Checks", "running", "Waiting for the required GitHub checks.")
         viewer = await self._gh(mm.viewer_login, hub)
-        wait = _Wait(mm.get_rules(self.engine, req.workflow_id, viewer).checks_max_wait_min * 60.0)  # read once, at the start
+        defaults = mm.global_defaults(self.project)
+        wait = _Wait(mm.get_rules(self.engine, req.workflow_id, viewer, defaults).checks_max_wait_min * 60.0)  # read once, at the start
         self.recovery = recovery = merge_ci.CiRecovery(self)
         while True:
             if self._turned_off():
                 return
-            rules = mm.get_rules(self.engine, req.workflow_id, viewer)
+            rules = mm.get_rules(self.engine, req.workflow_id, viewer, defaults)
             expected = self.pushed_head or req.head  # follows the stage's own pushes: those are not "a new commit"
             try:
                 current = await asyncio.to_thread(hub.get_pr, req.pr)
