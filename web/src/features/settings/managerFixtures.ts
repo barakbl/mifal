@@ -1,5 +1,5 @@
 // Test data for the board manager's settings: global defaults and the action catalog (as `GET /api/manager/catalog`).
-import type { ManagerCatalogEntry, ManagerDefaults, ManagerOverrides } from '@/lib/api/types'
+import type { ChallengerSettings, ManagerCatalogEntry, ManagerDefaults, ManagerOverrides } from '@/lib/api/types'
 
 export const MANAGER_DEFAULTS: ManagerDefaults = {
   enabled: false, levels: {}, model: 'claude-sonnet-5-5', escalation_model: 'claude-opus-5-5', effort: 'medium', escalation_effort: 'medium', review_model: 'claude-opus-5-5', review_effort: 'high', daily_cap_usd: 5,
@@ -25,3 +25,7 @@ export const CATALOG: ManagerCatalogEntry[] = [
   entry('change_setting', 'Follow-up', 'suggest', true),
   entry('answer', 'Questions', 'suggest'),
 ]
+
+export const CHALLENGER_DEFAULTS: ChallengerSettings = {
+  weekly_cap_usd: 25, look_max_usd: 1, model: 'claude-opus-5-5', effort: 'high', own_actions_per_week: 5, owner_cards_open_max: 3,
+}

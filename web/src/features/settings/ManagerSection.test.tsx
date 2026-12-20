@@ -3,10 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
-import type { ManagerDefaults } from '@/lib/api/types'
+import type { GlobalSettings, ManagerDefaults } from '@/lib/api/types'
 import { useState } from 'react'
 import { fromGlobalForm, fromRepoForm, toGlobalForm, toRepoForm, validateGlobal, type FormValues } from './forms'
-import { CATALOG, MANAGER_DEFAULTS, NO_MANAGER_OVERRIDES } from './managerFixtures'
+import { CATALOG, CHALLENGER_DEFAULTS, MANAGER_DEFAULTS, NO_MANAGER_OVERRIDES } from './managerFixtures'
 import { ManagerSection } from './ManagerSection'
 import type { ManagerScope } from './managerForm'
 
@@ -46,6 +46,11 @@ beforeEach(() => {
 })
 
 describe('ManagerSection', () => {
+  it('keeps the Challenger settings when the form is saved', () => {
+    const g = { ...(GLOBAL_BASE as object), manager: MANAGER_DEFAULTS, challenger: { ...CHALLENGER_DEFAULTS, weekly_cap_usd: 40 } } as never as GlobalSettings
+    expect(fromGlobalForm(toGlobalForm(g), g).challenger).toEqual(g.challenger)
+  })
+
   it('groups the actions, with a description and an undo note on each row', async () => {
     renderApp(<Harness scope="global" initial={globalForm()} />)
     const rows = await screen.findByTestId('mgr-actions')

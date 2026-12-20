@@ -6,7 +6,7 @@ import { api, HttpError } from '@/lib/api/client'
 import type { DoctorReport, GlobalSettings } from '@/lib/api/types'
 import { TYPES } from '@/features/workflows/testData'
 import GlobalSettingsPage from './GlobalSettingsPage'
-import { CATALOG, MANAGER_DEFAULTS } from './managerFixtures'
+import { CATALOG, CHALLENGER_DEFAULTS, MANAGER_DEFAULTS } from './managerFixtures'
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
@@ -24,6 +24,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 const global: GlobalSettings = {
+  challenger: CHALLENGER_DEFAULTS,
   poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false, notify_question: true, notify_environment: true, notify_run_failed: true, notify_merge_failed: true, notify_needs_review: true, notify_base_red: true, notify_usage_limit: true }, merge_manager: false, manager: MANAGER_DEFAULTS, node_name: '', auto_take_authors: ['owner@example.com'],
   limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
 }
