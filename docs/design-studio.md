@@ -379,20 +379,23 @@ and the first console or page error (about 300 characters, `why_text`). The warn
 (the repo's copy, else the packaged seed) as two parallel studio jobs of kind `review` (Sonnet, 20 turns, 10 min, $1.50
 each). Reviewers have no browser: the prompt lists the absolute paths of the in-scope screenshots (grouped by screen and state)
 and **attaches them as images** (`AgentRequest.images`, a streaming user message with base64 `image` blocks; the first 24,
-one light desktop and one light 360 px shot of every screen first; the rest the reviewer opens with the Read tool, `read_dirs` lets it read that folder), with the demo
+one light desktop shot of every screen first, then one light 360 px shot of every screen; the rest the reviewer opens with the Read tool, `read_dirs` lets it read that folder), with the demo
 code as their working folder and the brief. They answer `{summary, findings: [{severity, summary, fix, screen, state,
 viewport, theme, selector}]}`. **Every finding must name the shot it is about** (screen, state, viewport and theme of a shot
 in scope); one that names none is dropped and counted (`no_shot`). If the runner cannot attach images
 (`supports_images` false) the prompt keeps the paths and the job's trace is checked: a review that `Read` none of the
 in-scope shots is marked failed and retried once.
 
-**Every screen at both sizes** (#1060). The attached images start with one light desktop and one light 360 shot of every
-screen in scope (`coverage_first`; the cap is 24 images), then the rest. The prompt's `## Coverage` rule tells the
+**Every screen at both sizes** (#1060). The attached images start with one light desktop shot of every screen in scope,
+then one light 360 shot of every screen (`coverage_first`; the cap is 24 images), then the rest. Desktop comes first
+because a missing desktop shot fails the review: so a design of up to 24 screens has every desktop shot attached (#1197;
+the old order, both sizes per screen, attached the first 12 screens only). The prompt's `## Coverage` rule tells the
 reviewer to open at least one desktop and one 360 shot of every screen and to list them in `shots_opened`
 (`{screen, viewport}`): on a phone a screen is often one list, so only the desktop shots show its columns. What counts as
 seen is the images attached plus the shots `Read` in the trace (`coverage_gaps`). A review that saw no desktop shot of a
 screen (or none at all) is failed ("the reviewer saw no desktop shot of <screens>") and run once more with a
-`## Shots you must open` list, those shots attached; a second miss fails the review. The review record keeps
+`## Shots you must open` list: the missing shots, attached first, and every screen's desktop shot that no longer fits in
+the 24 images (`retry_shots`), so the second run is not failed on a screen the first one saw; a second miss fails the review. The review record keeps
 `opened` (`{agent: ["<screen> · <viewport>"]}`).
 
 **Scope and bar.** *Round 1* (the first finished review of an option) covers every screen with all severities. *Later

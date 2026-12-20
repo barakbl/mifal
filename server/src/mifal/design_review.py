@@ -167,12 +167,14 @@ def coverage_gaps(shots: list[dict[str, Any]], root: Path, seen: set[str]) -> li
 
 
 def coverage_first(shots: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The reached shots in the order they are attached: one light 360 and one light desktop shot of every screen
-    first, then the rest (light before dark, 360 before desktop)."""
+    """The reached shots in the order they are attached: one light desktop shot of every screen first, then one light
+    360 shot of every screen, then the rest (light before dark, 360 before desktop). Desktop comes first because a
+    review that saw no desktop shot of a screen fails: with the 24-image cap, 14 screens fit only this way (#1197)."""
     reached = [s for s in shots if s.get("reached", True)]
+    screens = list(dict.fromkeys(str(s["screen"]) for s in reached))
     firsts: list[dict[str, Any]] = []
-    for screen in dict.fromkeys(str(s["screen"]) for s in reached):
-        for vp in ("desktop", "360"):
+    for vp in ("desktop", "360"):
+        for screen in screens:
             pick = next((s for s in reached if s["screen"] == screen and s["viewport"] == vp and s["theme"] == "light"), None) or next(
                 (s for s in reached if s["screen"] == screen and s["viewport"] == vp), None
             )
@@ -180,6 +182,29 @@ def coverage_first(shots: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 firsts.append(pick)
     rest = sorted((s for s in reached if not any(s is f for f in firsts)), key=lambda s: (s["theme"] != "light", s["viewport"] != "360"))
     return [*firsts, *rest]
+
+
+def retry_shots(
+    shots: list[dict[str, Any]], root: Path, images: list[Path], missing: list[tuple[str, str]], cap: int,
+) -> tuple[list[Path], list[str]]:
+    """What the second run of a review attaches, and the shots its prompt says it must open. The missing shots go first
+    in the attachments, so with `cap` images others fall off the end. Every screen's desktop shot that is not attached
+    is named too, or the second run fails on a screen the first run saw (#1197). Without images (`images` empty) the
+    reviewer must open them all."""
+    ordered = coverage_first(shots)
+
+    def first(key: tuple[str, str]) -> str:
+        return str(shot_path(root, next(s for s in ordered if (str(s["screen"]), str(s["viewport"])) == key)))
+
+    names = [first(m) for m in missing]
+    attach = list(dict.fromkeys([*(Path(n) for n in names), *images]))[: max(cap, len(names))] if images else []
+    attached = {str(p) for p in attach}
+    desktop: dict[str, str] = {}
+    for s in ordered:
+        if s["viewport"] == "desktop":
+            desktop.setdefault(str(s["screen"]), str(shot_path(root, s)))
+    must = list(dict.fromkeys([*names, *(p for p in desktop.values() if p not in attached)]))
+    return attach, must
 
 
 
@@ -959,7 +984,7 @@ class DesignReview:
             )
             return
         in_scope = [s for s in index["shots"] if s["screen"] in scope]
-        # the shots of the changed screens go into the prompt as images (light theme and the narrow viewport first)
+        # the shots of the changed screens go into the prompt as images (a desktop shot of every screen first, then a 360 one)
         images: list[Path] = []
         if getattr(self.studio.agents, "supports_images", False):
             images = [shot_path(root, s) for s in coverage_first(in_scope)][:MAX_REVIEW_IMAGES]
@@ -1022,14 +1047,11 @@ class DesignReview:
             missing = [(sc, vp) for sc, vp in gaps if vp == "desktop"] or gaps
             screens = ", ".join(dict.fromkeys(sc for sc, _ in missing)) or "any screen"
             self.studio.fail_job(number, record.seq, job.id, NO_DESKTOP_OPENED.format(screens=screens) if any(p in wanted for p in seen) else NO_SHOT_OPENED)
-            ordered = coverage_first(in_scope)
-            names = [
-                str(shot_path(root, next(s for s in ordered if (str(s["screen"]), str(s["viewport"])) == m))) for m in missing
-            ]
-            prompt2 = prompt + "\n## Shots you must open\n\nYour first review did not open these shots: open each one before you answer.\n\n" + "\n".join(
-                f"- {n}" for n in names
-            ) + "\n"
-            attach2 = list(dict.fromkeys([*(Path(n) for n in names), *images]))[: max(MAX_REVIEW_IMAGES, len(names))] if images else []
+            attach2, must = retry_shots(in_scope, root, images, missing, MAX_REVIEW_IMAGES)
+            prompt2 = prompt + (
+                "\n## Shots you must open\n\nOpen each of these shots with the Read tool before you answer. Your first "
+                "review did not see some of them, and the others are not attached this time.\n\n"
+            ) + "\n".join(f"- {n}" for n in must) + "\n"
             job2, jdir2 = self.studio.begin_job(
                 number, kind="review", prompt=prompt2, system_prompt=body, model=job.model, max_budget_usd=cap,
                 option=option, version=version,
