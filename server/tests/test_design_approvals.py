@@ -443,13 +443,38 @@ def test_coverage_gaps_name_the_screens_with_no_seen_shot_per_viewport(tmp_path)
     assert dr.coverage_gaps(shots_, root, {str(dr.shot_path(root, s)) for s in shots_}) == []
 
 
-def test_the_attached_images_start_with_a_desktop_and_a_360_shot_of_every_screen():
+def test_the_attached_images_start_with_a_desktop_shot_of_every_screen_then_a_360_shot():
     shots_ = [_shot(s, vp, th) for s in ("A", "B") for th in ("dark", "light") for vp in ("desktop", "360")]
     first = dr.coverage_first(shots_)[:4]
     assert [(s["screen"], s["viewport"], s["theme"]) for s in first] == [
-        ("A", "desktop", "light"), ("A", "360", "light"), ("B", "desktop", "light"), ("B", "360", "light"),
+        ("A", "desktop", "light"), ("B", "desktop", "light"), ("A", "360", "light"), ("B", "360", "light"),
     ]
     assert len(dr.coverage_first(shots_)) == len(shots_)
+
+
+def test_fourteen_screens_each_get_a_desktop_shot_in_the_attached_images():
+    # #1197: 14 screens, and the old order (desktop and 360 per screen) attached both sizes of the first 12 only
+    screens = [f"S{i:02}" for i in range(14)]
+    shots_ = [_shot(s, vp, th) for s in screens for th in ("light", "dark") for vp in ("desktop", "360")]
+    attached = dr.coverage_first(shots_)[: dr.MAX_REVIEW_IMAGES]
+    assert {s["screen"] for s in attached if s["viewport"] == "desktop"} == set(screens)
+
+
+def test_the_second_run_names_every_desktop_shot_it_does_not_attach(tmp_path):
+    # 3 screens and room for 2 images: the first run saw A and B on desktop, not C. The second run attaches C first, so B
+    # falls off the end: B must be named, or the second run fails on a screen the first one saw (#1197).
+    root = tmp_path
+    shots_ = [{**_shot(s, vp), "file": f"{s}-{vp}.png"} for s in ("A", "B", "C") for vp in ("desktop", "360")]
+    path = {(s["screen"], s["viewport"]): str(dr.shot_path(root, s)) for s in shots_}
+    images = [dr.shot_path(root, s) for s in dr.coverage_first(shots_)][:2]
+    assert [str(p) for p in images] == [path["A", "desktop"], path["B", "desktop"]]
+    attach, must = dr.retry_shots(shots_, root, images, [("C", "desktop")], 2)
+    assert [str(p) for p in attach] == [path["C", "desktop"], path["A", "desktop"]]
+    assert must == [path["C", "desktop"], path["B", "desktop"]]
+    assert {path[sc, "desktop"] for sc in "ABC"} <= {str(p) for p in attach} | set(must)
+    # without images the reviewer has to open a desktop shot of every screen, the missing one first
+    attach, must = dr.retry_shots(shots_, root, [], [("C", "desktop")], 2)
+    assert attach == [] and must == [path["C", "desktop"], path["A", "desktop"], path["B", "desktop"]]
 
 
 def test_the_review_brief_asks_for_both_sizes_of_every_screen_and_the_schema_has_shots_opened(tmp_path):
@@ -468,10 +493,18 @@ def test_the_review_brief_asks_for_both_sizes_of_every_screen_and_the_schema_has
     run(main())
 
 
+def _obeying_reviewer(jdir, wanted):
+    """A reviewer that opens exactly the shots its prompt says it must open (the fake agent opens none)."""
+    text = (jdir / "prompt.md").read_text()
+    block = text.split("## Shots you must open", 1)[1] if "## Shots you must open" in text else ""
+    return {line[2:].strip() for line in block.splitlines() if line.startswith("- ") and line[2:].strip() in wanted}
+
+
 def test_a_review_that_saw_no_desktop_shot_of_a_screen_is_run_again_with_the_missing_shots(tmp_path, monkeypatch):
     async def main():
         h, studio, b, n = await built(tmp_path)
-        monkeypatch.setattr(dr, "MAX_REVIEW_IMAGES", 2)  # only the first two shots are attached: the other screen's desktop is not seen
+        monkeypatch.setattr(dr, "MAX_REVIEW_IMAGES", 1)  # only the first screen's desktop shot is attached: the other's is not seen
+        monkeypatch.setattr(dr, "opened_shots", _obeying_reviewer)
         rv = dr.DesignReview(b)
         rv.start(n, "a", "v1")
         await db.drain()
@@ -480,6 +513,9 @@ def test_a_review_that_saw_no_desktop_shot_of_a_screen_is_run_again_with_the_mis
         assert all("saw no desktop shot" in j.error for j in jobs if j.status == "failed")
         again_prompt = (design_of(h, n) / jobs[-1].prompt_file).read_text()
         assert "## Shots you must open" in again_prompt
+        must = again_prompt.split("## Shots you must open", 1)[1]
+        # the second run attaches the missing shot, so the first screen's desktop shot no longer fits: it is named too
+        assert "desktop-light/detail" in must and "desktop-light/main-screen" in must
         review = rv.review_state(n, "a", "v1").review
         assert review.status == "done" and sorted(review.opened) == ["ui", "ux"]
         await h.rt.stop()
