@@ -188,7 +188,7 @@ def test_executor_context_toggle_and_brain_json(project: Project, tmp_path: Path
     engine = make_engine(tmp_path / "t.db")
     create_tables(engine)
     stub = SimpleNamespace(
-        env=SimpleNamespace(project=SimpleNamespace(home=Home(home_dir()), root=project.root), engine=engine),
+        env=SimpleNamespace(project=SimpleNamespace(home=Home(home_dir()), root=project.root, mifal_dir=project.mifal_dir), engine=engine),
         _issue=SimpleNamespace(title="Add thing", body="in web/src/app.ts"),
         _brain_repo=lambda: R, _brain_vault=lambda: vault,
     )
@@ -201,8 +201,53 @@ def test_executor_context_toggle_and_brain_json(project: Project, tmp_path: Path
     assert on["brain_hub"] == "" and on["brain_menu"] == "" and on["brain_pack"].ids == [f"repos/{R}/gotchas/g"]
     shown = RunExecutor._brain_shown(stub, on)
     assert shown.injected == [f"repos/{R}/gotchas/g"] and shown.shown == shown.injected
-    data = brain_usage.build(vault.path, tmp_path / "none.jsonl", "", shown.shown, shown.inlined, shown.injected)
+    assert shown.reasons == {f"repos/{R}/gotchas/g": "paths"} and shown.pack_bytes > 0
+    data = brain_usage.build(
+        vault.path, tmp_path / "none.jsonl", "", shown.shown, shown.inlined, shown.injected,
+        reasons=shown.reasons, pack_bytes=shown.pack_bytes,
+    )
     assert data["injected"] == [f"repos/{R}/gotchas/g"]
+    assert data["reasons"] == shown.reasons and data["bytes"] == shown.pack_bytes
+
+
+def test_each_chosen_note_gets_a_reason(vault: Vault) -> None:
+    _merge(vault, {
+        **_gotcha("names-test", "# Flaky\n\n`test_merge_stage_after_rebase` needs `npm ci` first.", ["docs/**"]),
+        **_gotcha("scoped", "# Scoped\n\nweb stuff", ["web/**"]),
+        **_gotcha("texty", "# Texty\n\nthe quokka parser misreads tokens", ["docs/**"]),
+        **_gotcha("filler", "# Filler\n\nnothing alike", ["docs/**"]),
+    })
+    tail = "FAILED tests/test_merge.py::test_merge_stage_after_rebase - assert 1 == 2"
+    pack = _select(vault, files=["web/src/app.ts"], issue="quokka parser", failure_text=tail)
+    base = f"repos/{R}/gotchas/"
+    assert pack.reasons[base + "names-test"] == "failure"
+    assert pack.reasons[base + "scoped"] == "paths"
+    assert pack.reasons[base + "filler"] == "filler"
+    assert set(pack.reasons) == set(pack.ids)
+    assert set(pack.reasons.values()) <= {"failure", "paths", "text", "filler"}
+
+
+def test_a_step_without_a_failure_has_only_paths_and_filler_reasons(vault: Vault) -> None:
+    _merge(vault, {**_gotcha("scoped", "# Scoped\n\nweb", ["web/**"]), **_gotcha("other", "# Other\n\nzzz", ["docs/**"])})
+    pack = _select(vault)
+    assert set(pack.reasons.values()) == {"paths", "filler"}
+
+
+def test_filler_off_skips_filler_but_keeps_matches(vault: Vault) -> None:
+    base = f"repos/{R}/gotchas/"
+    _merge(vault, {
+        **_gotcha("scoped", "# Scoped\n\nweb", ["web/**"]),
+        **_gotcha("stale", "# Stale\n\nnothing `test_x_stale` here", ["docs/**"]),
+        **_gotcha("other", "# Other\n\nzzz", ["docs/**"]),
+    })
+    off = frozenset({base + "stale"})
+    pack = _select(vault, filler_off=off)
+    assert base + "stale" not in pack.ids and base + "other" in pack.ids and base + "scoped" in pack.ids
+    by_failure = _select(vault, filler_off=off, failure_text="FAILED tests/t.py::test_x_stale")
+    assert by_failure.reasons[base + "stale"] == "failure"
+    by_files = _select(vault, filler_off=off, files=["docs/a.md"])
+    assert by_files.reasons[base + "stale"] == "paths"
+    assert base + "stale" in _select(vault).ids
 
 
 # ---- the one-time pass ---------------------------------------------------------------------------

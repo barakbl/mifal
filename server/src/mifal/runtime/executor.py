@@ -93,6 +93,7 @@ from ..schemas import (
 from .. import brain, brain_index, brain_pack
 from . import (
     agent_tests,
+    brain_impact,
     brain_usage,
     context_report,
     finding_merge,
@@ -399,6 +400,9 @@ class BrainShown:
     inlined: list[str] = field(default_factory=list)
     #: toggle `mifal-260-brain-pack`: the notes injected in full
     injected: list[str] = field(default_factory=list)
+    #: why each injected note was picked (`failure`, `paths`, `text`, `filler`) and the bytes of the brain section
+    reasons: dict[str, str] = field(default_factory=dict)
+    pack_bytes: int = 0
 
 
 @dataclass
@@ -2134,9 +2138,10 @@ class RunExecutor:
                 use = None  # the reviewers of a round share one prompt (#214): no counters, which change while they run
                 if role != "reviewer":
                     use = {nid: r.opened + r.cited for nid, r in brain_usage.counters(self.env.engine).items()}
+                off = brain_impact.filler_off_set(self.env.engine, vault, repo, runtime_root=RuntimePaths(self.env.project).root)
                 pack = brain_pack.select(
                     vault, repo, role, files or [], text, failure_text=failure_text, use=use,
-                    project_root=self.env.project.root,
+                    project_root=self.env.project.root, filler_off=off,
                 )
             except Exception as exc:  # noqa: BLE001 - the brain never fails a step
                 log.warning("brain pack failed: %s", exc)
@@ -2161,7 +2166,10 @@ class RunExecutor:
             return None
         pack = ctx.get("brain_pack")
         if pack is not None:
-            return BrainShown(vault=vault, shown=list(pack.ids), injected=list(pack.ids))
+            size = sum(len(f"\n\n### [[{i}]]\n\n{b}".encode("utf-8")) for i, b in pack.notes) + len(pack.core.encode("utf-8"))
+            return BrainShown(
+                vault=vault, shown=list(pack.ids), injected=list(pack.ids), reasons=dict(pack.reasons), pack_bytes=size,
+            )
         shown = brain_usage.menu_ids(str(ctx.get("brain_menu") or ""))
         repo = str(ctx.get("brain_repo") or "")
         if ctx.get("brain_hub") and repo:
@@ -2771,6 +2779,7 @@ class RunExecutor:
         try:
             data = brain_usage.build(
                 Path(shown.vault), step_dir / TRACE_JSONL, text, shown.shown, shown.inlined, shown.injected,
+                reasons=shown.reasons or None, pack_bytes=shown.pack_bytes or None,
             )
             self.redactor.write_text(step_dir / BRAIN_JSON, json.dumps(data, indent=1))
             if agent is None:

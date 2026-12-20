@@ -95,6 +95,21 @@ function List({ repo, recap, kind, proposedOnly }: { repo: string; recap: DailyR
   )
 }
 
+/** The brain line of the recap: "Brain: 3 failures a note warns about, 2 with the note missing; 1 note flagged." Nothing when there were none. */
+export function brainLine(recap: DailyRecap): string | null {
+  const b = recap.brain
+  if (!b || (b.warned === 0 && b.flagged === 0)) return null
+  const parts = []
+  if (b.warned > 0) parts.push(`${b.warned} ${b.warned === 1 ? 'failure' : 'failures'} a note warns about, ${b.missed} with the note missing`)
+  if (b.flagged > 0) parts.push(`${b.flagged} ${b.flagged === 1 ? 'note' : 'notes'} flagged`)
+  return `Brain: ${parts.join('; ')}.`
+}
+
+function BrainLine({ recap }: { recap: DailyRecap }) {
+  const text = brainLine(recap)
+  return text ? <p className="mt-1 text-sm text-muted-foreground" data-testid="recap-brain">{text}</p> : null
+}
+
 /** The start panel's line: "Since Tue 09:12: 4 merged · 1 failed …", each count opens its tickets. */
 export function RecapLine({ repo, recap }: { repo: string; recap: DailyRecap }) {
   const [open, setOpen] = useState<Kind | null>(null)
@@ -121,6 +136,7 @@ export function RecapLine({ repo, recap }: { repo: string; recap: DailyRecap }) 
           </span>
         ))}
       </p>
+      <BrainLine recap={recap} />
       {open && <div id="daily-recap-open" className="mt-2"><List repo={repo} recap={recap} kind={open} proposedOnly /></div>}
     </section>
   )
@@ -135,6 +151,7 @@ export function RecapSection({ repo, recap }: { repo: string; recap: DailyRecap 
       <h3 id="daily-recap-title" className="text-sm font-semibold">Since last daily</h3>
       <p className="mb-2 text-xs text-muted-foreground" data-testid="daily-recap-window">{windowLabel(recap.since, recap.capped)}</p>
       {kinds.length === 0 && <p className="text-sm text-muted-foreground">Nothing happened in this window.</p>}
+      <BrainLine recap={recap} />
       {kinds.map((k) => (
         <div key={k.id} className="mb-3">
           <h4 className="mb-1 text-xs font-medium text-muted-foreground">{HEADING[k.id]} · {k.id === 'items' ? recap.items.length : k.count(recap)}</h4>

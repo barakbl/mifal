@@ -739,3 +739,38 @@ def test_a_usage_limit_after_a_user_end_keeps_the_reason_user(d):
     d.agents.script = script
     asyncio.run(d.rt.daily._agent_turn(live, a, "What did you do?"))  # noqa: SLF001
     assert live.end_requested == "user"
+
+
+# ---- the brain line of "Since last daily" (#1192) -------------------------------------------------------
+
+
+def _brain_notes(d, monkeypatch, brain_dir):
+    from brain_impact_helpers import R as BRAIN_REPO
+    from brain_impact_helpers import make_vault
+
+    from mifal.runtime import librarian
+
+    vault = make_vault(brain_dir)
+    monkeypatch.setattr(librarian, "repo_name", lambda env: BRAIN_REPO)
+    monkeypatch.setattr(librarian, "vault_of", lambda env: vault)
+    return RuntimePaths(d.ctx.project).root
+
+
+def test_the_recap_counts_failures_a_note_warns_about_and_the_missing_note(d, monkeypatch, brain_dir):
+    from brain_impact_helpers import ALPHA_FAIL, WARNS, seed_run
+
+    root = _brain_notes(d, monkeypatch, brain_dir)
+    seed_daily(d, "done", ago(d, days=2))
+    seed_run(root, "301", at=ago(d, days=1), coder_had=[WARNS], fix_had=None, fail_text=ALPHA_FAIL, retry_passes=None)
+    seed_run(root, "302", at=ago(d, days=1), coder_had=[], fix_had=None, fail_text=ALPHA_FAIL, retry_passes=None)
+    seed_run(root, "303", at=ago(d, days=5), coder_had=[], fix_had=None, fail_text=ALPHA_FAIL, retry_passes=None)  # before the daily
+    assert recap(d)["brain"] == {"warned": 2, "missed": 1, "flagged": 0}
+
+
+def test_the_recap_has_no_brain_numbers_when_nothing_happened(d, monkeypatch, brain_dir):
+    from brain_impact_helpers import UNWARNED_FAIL, seed_run
+
+    root = _brain_notes(d, monkeypatch, brain_dir)
+    seed_daily(d, "done", ago(d, days=2))
+    seed_run(root, "304", at=ago(d, days=1), coder_had=[], fix_had=None, fail_text=UNWARNED_FAIL, retry_passes=None)
+    assert recap(d)["brain"] == {"warned": 0, "missed": 0, "flagged": 0}

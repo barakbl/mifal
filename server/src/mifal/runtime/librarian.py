@@ -25,8 +25,8 @@ from .. import brain, brain_gen, brain_index, brain_recheck, envvars
 from ..brain import HUB_MAX_WORDS, Vault
 from ..schemas import BrainRawEntry
 from ..util import utc_now_iso
-from . import learning_gate
-from .paths import OUTPUT_MD, PROMPT_MD
+from . import brain_impact, learning_gate
+from .paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
 from .ports import AgentRequest, AgentResult
 from .redact import Redactor, allowed_values
 from .trace import TraceWriter
@@ -140,6 +140,8 @@ RECHECK_SYSTEM_PROMPT = (
     "- A note that states a command must match the repo's commands shown in the brief: rewrite it when it differs.\n"
     "- A note without evidence: add a `path:line` of the code that proves it (to `evidence` in the frontmatter and the "
     "`Evidence:` line of the body) and answer `rewrite`, or answer `retire` when you cannot find any.\n"
+    "- A note queued with a measured failure (runs, check and failing lines under it): reword it so the agent avoids "
+    "that failure, or, for a missed delivery, add `paths` or wording that would have matched; answer `rewrite`.\n"
     "- Write only to the listed notes. Never touch index.md, a _hub.md below the generated line, a log.md or raw/.\n"
     "- You have no shell: look with Read, Glob and Grep, change a note with Edit.\n"
     "- Never write secrets, tokens or values of environment variables.\n"
@@ -437,6 +439,10 @@ def build_recheck_brief(
         sha = sha or head
         text = (wt / f"{d.note_id}.md").read_text(encoding="utf-8", errors="replace") if (wt / f"{d.note_id}.md").is_file() else ""
         why = ", ".join(d.reasons) + (f" (PR {', '.join('#' + str(p) for p in d.prs)})" if d.prs else "")
+        measured = "".join(
+            "\n" + brain_impact.evidence_text(reason, ev) for reason, ev in d.evidence.items()
+        )
+        why += measured
         parts.append(
             f"### NOTE {d.note_id}\nQueued because: {why}\nFiles changed: {', '.join(d.files[:20]) or '(none)'}\n\n"
             f"```markdown\n{text[:4000]}\n```\n\nCode change:\n```diff\n{diff or '(no diff available)'}\n```"
@@ -445,9 +451,20 @@ def build_recheck_brief(
     return "\n\n".join(parts), sha
 
 
+def _queue_measured(env: ExecEnv, vault: Vault, repo: str) -> None:
+    """Queue the notes whose measured impact calls for a rewrite (runtime/brain_impact.py). Only the queue changes; the
+    answer goes through the pending diff the owner approves. Never fails the pass."""
+    try:
+        events = brain_impact.scan(RuntimePaths(env.project).root, vault, repo)
+        brain_impact.queue_actions(env.engine, vault, repo, events)
+    except Exception as exc:  # noqa: BLE001 - the measure is a courtesy
+        log.warning("brain impact: could not queue notes: %s", exc)
+
+
 async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult:
     """The re-check pass (docs/brain.md §13): up to RECHECK_MAX_NOTES queued notes, one small agent call, at most once an
     hour per repo. Nothing queued = no agent call and the hour is not spent."""
+    await asyncio.to_thread(_queue_measured, env, vault, repo)
     _entries, _queued, skip = await asyncio.to_thread(plan, vault, repo, "recheck", None, env.engine)
     if skip is not None:
         return LibrarianResult("skipped", skip)

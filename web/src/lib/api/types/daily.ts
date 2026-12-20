@@ -122,7 +122,10 @@ export interface DailyRecap {
   new: RecapTicket[]
   items: RecapItem[]
   counts: RecapCounts
+  /** failures a brain note warns about in the window, how many with the note missing, notes flagged (docs/brain.md §12) */
+  brain?: RecapBrain
 }
+export interface RecapBrain { warned: number; missed: number; flagged: number }
 
 export interface DailyList {
   items: DailySummary[]

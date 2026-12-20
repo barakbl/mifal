@@ -365,7 +365,7 @@ function NoteRow({ note }: { note: BrainNote }) {
         className="order-last flex basis-full gap-x-4 text-xs tabular-nums text-muted-foreground sm:order-none sm:basis-auto sm:grid sm:grid-cols-[3.5rem_3.5rem_5rem] sm:gap-x-2 sm:text-right"
       >
         <div className="flex gap-1 sm:block"><dt className="sm:sr-only">Shown</dt><dd data-testid="use-shown" className="font-medium text-foreground">{note.shown}</dd></div>
-        <div className="flex gap-1 sm:block"><dt className="sm:sr-only">Opened</dt><dd data-testid="use-opened" className="font-medium text-foreground">{note.opened}</dd></div>
+        <div className="flex gap-1 sm:block"><dt className="sm:sr-only">Delivered</dt><dd data-testid="use-delivered" className="font-medium text-foreground">{note.delivered}</dd></div>
         <div className="flex gap-1 sm:block"><dt className="sm:sr-only">Last used</dt><dd data-testid="use-last" className="font-medium text-foreground">{note.last_used ? formatRelative(note.last_used) : 'never'}</dd></div>
       </dl>
       {note.obsidian_url ? (
@@ -388,7 +388,7 @@ function Notes({ view }: { view: BrainView }) {
   const retired = useRetiredNotes(showRetired)
   const notes = useMemo(() => sortNotes(filterNotes(view.notes, filter, neverOpened, kind), sortKey, sortDir), [view.notes, filter, neverOpened, kind, sortKey, sortDir])
   const team = view.notes.filter((n) => n.team).length
-  const noCounters = view.notes.length > 0 && view.notes.every((n) => n.shown === 0 && n.opened === 0 && !n.last_used)
+  const noCounters = view.notes.length > 0 && view.notes.every((n) => n.shown === 0 && n.delivered === 0 && n.opened === 0 && !n.last_used)
   return (
     <section aria-labelledby="notes-title" data-testid="brain-notes">
       <div className="mb-3 flex flex-wrap items-end gap-x-3 gap-y-2">
@@ -464,7 +464,7 @@ function Notes({ view }: { view: BrainView }) {
         {noCounters && <p data-testid="usage-hint" className="mb-2 text-xs text-muted-foreground">Counted from runs since usage tracking began, so older notes show “never”.</p>}
         <div aria-hidden data-testid="note-use-header" className="hidden gap-x-3 px-4 pb-1 text-xs text-muted-foreground sm:flex">
           <span className="min-w-0 flex-1" />
-          <span className="grid grid-cols-[3.5rem_3.5rem_5rem] gap-x-2 text-right"><span>Shown</span><span>Opened</span><span>Last used</span></span>
+          <span className="grid grid-cols-[3.5rem_3.5rem_5rem] gap-x-2 text-right"><span>Shown</span><span>Delivered</span><span>Last used</span></span>
           <span className="w-32 shrink-0" />
         </div>
         <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Notes">

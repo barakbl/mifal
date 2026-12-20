@@ -45,6 +45,13 @@ class BrainNote(BaseModel):
     opened: int = 0
     cited: int = 0
     last_used: str | None = None
+    #: prompts the note went into in full (any reason), those where it matched a failure or the step's files, and the
+    #: last delivery (docs/brain.md §11)
+    delivered: int = 0
+    relevant: int = 0
+    last_delivered: str | None = None
+    #: the day the note stopped being used as filler (no relevant delivery for 30 days); None while it is used
+    filler_off_since: str | None = None
 
 
 class BrainRetiredNote(BaseModel):

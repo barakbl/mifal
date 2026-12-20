@@ -354,31 +354,31 @@ describe('Knowledge page: the notes', () => {
 
   describe('use by agents', () => {
     const used = [
-      bnote({ id: 'a', title: 'Alpha', shown: 5, opened: 0, last_used: null }),
-      bnote({ id: 'b', title: 'Bravo', shown: 2, opened: 4, last_used: new Date(Date.now() - 3 * 3600_000).toISOString() }),
-      bnote({ id: 'c', title: 'Charlie', shown: 9, opened: 1, last_used: new Date(Date.now() - 2 * 86400_000).toISOString() }),
+      bnote({ id: 'a', title: 'Alpha', shown: 5, opened: 0, delivered: 0, last_used: null }),
+      bnote({ id: 'b', title: 'Bravo', shown: 2, opened: 4, delivered: 40, last_used: new Date(Date.now() - 3 * 3600_000).toISOString() }),
+      bnote({ id: 'c', title: 'Charlie', shown: 9, opened: 1, delivered: 12, last_used: new Date(Date.now() - 2 * 86400_000).toISOString() }),
     ]
     const order = () => within(screen.getByRole('list', { name: 'Notes' })).getAllByRole('listitem').map((li) => li.getAttribute('data-testid'))
 
-    it('shows Shown, Opened and Last used for each note', async () => {
+    it('shows Shown, Delivered and Last used for each note', async () => {
       renderPage(view([], { notes: used }))
       const b = await screen.findByTestId('note-b')
       expect(within(b).getByTestId('use-shown')).toHaveTextContent('2')
-      expect(within(b).getByTestId('use-opened')).toHaveTextContent('4')
+      expect(within(b).getByTestId('use-delivered')).toHaveTextContent('40')
       expect(within(b).getByTestId('use-last')).toHaveTextContent('3h ago')
       expect(within(screen.getByTestId('note-a')).getByTestId('use-last')).toHaveTextContent('never')
       // one block per row: on the phone it wraps under the title, from `sm` it is a column group
       expect(within(b).getByTestId('note-use').className).toMatch(/basis-full/)
     })
 
-    it('sorts by Shown, Opened and Last used, and flips the direction', async () => {
+    it('sorts by Shown, Delivered and Last used, and flips the direction', async () => {
       const user = userEvent.setup()
       renderPage(view([], { notes: used }))
       await screen.findByTestId('note-a')
       expect(order()).toEqual(['note-a', 'note-b', 'note-c'])
       await user.selectOptions(screen.getByTestId('note-sort'), 'shown')
       expect(order()).toEqual(['note-c', 'note-a', 'note-b'])
-      await user.selectOptions(screen.getByTestId('note-sort'), 'opened')
+      await user.selectOptions(screen.getByTestId('note-sort'), 'delivered')
       expect(order()).toEqual(['note-b', 'note-c', 'note-a'])
       await user.selectOptions(screen.getByTestId('note-sort'), 'last_used')
       expect(order()).toEqual(['note-b', 'note-c', 'note-a'])
@@ -540,7 +540,7 @@ describe('Knowledge page: notes list details (#769)', () => {
     renderPage(view([], { notes: [bnote({ id: 'a', title: 'Alpha', kind: 'decision' }), bnote({ id: 'b', title: 'Bravo', kind: '' })] }))
     expect(within(await screen.findByTestId('note-b')).getByTestId('note-no-kind')).toHaveTextContent('No kind')
     expect(within(screen.getByTestId('note-a')).queryByTestId('note-no-kind')).toBeNull()
-    expect(screen.getByTestId('note-use-header')).toHaveTextContent('ShownOpenedLast used')
+    expect(screen.getByTestId('note-use-header')).toHaveTextContent('ShownDeliveredLast used')
     expect(within(screen.getByTestId('note-a')).getByText('Shown').className).toMatch(/sm:sr-only/)
     await user.selectOptions(screen.getByTestId('note-kind-filter'), 'Not classified')
     expect(order()).toEqual(['note-b'])

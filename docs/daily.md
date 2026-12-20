@@ -124,6 +124,14 @@ summary is written the page re-reads the daily every 2 s, up to a cap. A failed 
 for the grace period and the length cap: no sleep. `--fake` mode answers the daily from `runtime/agent_fake.py`;
 `[fake:fail]` in a ticket's title makes that agent's call fail.
 
+## Brain line of the recap (#1192)
+
+`recap.brain` (`warned`, `missed`, `flagged`; `runtime/brain_impact.daily_numbers`) counts, in the window, the failed
+checks a brain note warns about, how many of them without the note in the Coder's prompt, and the notes flagged (queued
+for the librarian for a measured reason, or no longer used as filler). The start panel and the result screen show one
+line, "Brain: 3 failures a note warns about, 2 with the note missing; 1 note flagged." and nothing when `warned` and
+`flagged` are 0 (docs/brain.md §12).
+
 ## UI of the recap
 
 The start panel shows "Since Tue 09:12: 4 merged · 1 failed · …" under the participants; each count opens its tickets.

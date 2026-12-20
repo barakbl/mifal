@@ -36,10 +36,10 @@ export const STATUS_LABEL: Record<CommandStatus, string> = {
 /** Base-sha short form. */
 export const sha7 = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : null)
 
-export type NoteSortKey = 'title' | 'shown' | 'opened' | 'last_used'
+export type NoteSortKey = 'title' | 'shown' | 'delivered' | 'last_used'
 export type NoteSortDir = 'asc' | 'desc'
 
-export const NOTE_SORT_LABEL: Record<NoteSortKey, string> = { title: 'Title', shown: 'Shown', opened: 'Opened', last_used: 'Last used' }
+export const NOTE_SORT_LABEL: Record<NoteSortKey, string> = { title: 'Title', shown: 'Shown', delivered: 'Delivered', last_used: 'Last used' }
 
 /** The kinds of a note (docs/brain.md), with the label the page shows. */
 export const NOTE_KIND_LABEL: Record<string, string> = {
@@ -65,7 +65,7 @@ export function filterNotes(notes: BrainNote[], text: string, neverOpened: boole
 /** A sorted copy. Notes never used sort as the oldest; ties keep the title order. */
 export function sortNotes(notes: BrainNote[], key: NoteSortKey, dir: NoteSortDir): BrainNote[] {
   const sign = dir === 'asc' ? 1 : -1
-  const value = (n: BrainNote): number => (key === 'shown' ? n.shown : key === 'opened' ? n.opened : n.last_used ? Date.parse(n.last_used) || 0 : 0)
+  const value = (n: BrainNote): number => (key === 'shown' ? n.shown : key === 'delivered' ? n.delivered : n.last_used ? Date.parse(n.last_used) || 0 : 0)
   return [...notes].sort((a, b) => {
     const byTitle = a.title.localeCompare(b.title)
     if (key === 'title') return sign * byTitle

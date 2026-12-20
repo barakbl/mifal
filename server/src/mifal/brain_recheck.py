@@ -167,6 +167,7 @@ class Due:
     reasons: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     prs: list[int] = field(default_factory=list)
+    evidence: dict[str, str] = field(default_factory=dict)  # reason -> JSON of what a measured trigger found
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -288,6 +289,8 @@ def due(engine: Engine, limit: int = 10) -> list[Due]:
         if r.reason not in d.reasons:
             d.reasons.append(r.reason)
         d.files += [f for f in json.loads(r.files or "[]") if f not in d.files]
+        if r.evidence:
+            d.evidence[r.reason] = r.evidence
         if r.pr is not None and r.pr not in d.prs:
             d.prs.append(r.pr)
     return list(out.values())

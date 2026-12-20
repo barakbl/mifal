@@ -19,9 +19,16 @@ from .. import (
     brain_recheck,
 )
 from ..hub import RepoContext
-from ..runtime import brain_usage, learning_gate, librarian
+from ..runtime import brain_impact, brain_usage, learning_gate, librarian
 from ..runtime.paths import RuntimePaths
 from ..schemas import (
+    BrainFillerRequest,
+    BrainFillerResult,
+    BrainImpact,
+    BrainImpactBaseline,
+    BrainImpactNote,
+    BrainImpactSummary,
+    FixedAfter,
     BrainApproveRequest,
     BrainAskChat,
     BrainAskProposeRequest,
@@ -77,15 +84,26 @@ def _with_use(ctx: RepoContext, notes: list[BrainNote]) -> list[BrainNote]:
     except Exception as exc:  # noqa: BLE001
         log.warning("could not read the re-check queue: %s", exc)
         queued = set()
+    try:
+        off = brain_impact.filler_off(
+            ctx.engine, vault_of(ctx), repo_name(ctx) or "", notes=notes, runtime_root=RuntimePaths(ctx.project).root,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("could not read the filler rule: %s", exc)
+        off = {}
     out = []
     for n in notes:
         if n.id in queued:
             n = n.model_copy(update={"recheck_pending": True})
+        if n.id in off:
+            n = n.model_copy(update={"filler_off_since": brain_impact.iso_day(off[n.id])})
         u = use.get(n.id)
         if u is not None:
             n = n.model_copy(update={
                 "shown": u.shown, "inlined": u.inlined, "opened": u.opened, "cited": u.cited,
                 "last_used": u.last_used.isoformat() if u.last_used else None,
+                "delivered": u.delivered, "relevant": u.relevant,
+                "last_delivered": u.last_delivered.isoformat() if u.last_delivered else None,
             })
         out.append(n)
     return out
@@ -193,6 +211,59 @@ async def put_map_positions(body: BrainMapPositionsRequest, request: Request) ->
         return await asyncio.to_thread(brain_map.save_positions, ctx.project, repo, body.positions)
     except ValueError as exc:
         raise ApiError(422, str(exc), "too_many_positions") from exc
+
+
+def _impact(ctx: RepoContext) -> BrainImpact:
+    vault, repo = vault_of(ctx), repo_name(ctx)
+    if not repo or not (vault.path / ".git").exists():
+        return BrainImpact()
+    now = brain_impact.utcnow()
+    root = RuntimePaths(ctx.project).root
+    events = brain_impact.scan(root, vault, repo)
+    notes = brain_index.list_notes(vault, repo)
+    try:
+        changed = brain_impact.code_changed_ids(brain_index.lint(vault, ctx.project.root, repo))
+    except Exception as exc:  # noqa: BLE001 - the flag is a courtesy
+        log.warning("could not read the lint for the impact view: %s", exc)
+        changed = set()
+    off = brain_impact.filler_off(ctx.engine, vault, repo, now, notes=notes, runtime_root=root)
+    rows, baseline = brain_impact.impact(
+        events, brain_usage.counters(ctx.engine), now, window_days=None, lint_changed=changed, filler_off_since=off,
+    )
+    titles = {n.id: n.title for n in notes}
+    return BrainImpact(
+        summary=BrainImpactSummary(**brain_impact.summary(root, vault, repo, events, now)),
+        baseline=BrainImpactBaseline(**baseline),
+        notes=[
+            BrainImpactNote(**{**r, "fixed_after": FixedAfter(**r["fixed_after"]), "title": titles.get(r["id"], "")})
+            for r in rows if r["id"] in titles  # a note retired or gone is not on the page
+        ],
+    )
+
+
+@router.get("/impact")
+async def get_impact(request: Request) -> BrainImpact:
+    """Per note: deliveries, and the failure it warns about with it, missed, fixed after; the 7-day summary. Read-only."""
+    ctx = ctx_of(request)
+    return await asyncio.to_thread(_impact, ctx)
+
+
+@router.post("/notes/{note_id:path}/filler")
+async def set_filler(note_id: str, body: BrainFillerRequest, request: Request) -> BrainFillerResult:
+    """The owner turns a note's filler use back on (after it was switched off for lack of relevant use)."""
+    ctx = ctx_of(request)
+    repo = repo_name(ctx)
+    vault = vault_of(ctx)
+    if not repo or not brain_note.valid_id(note_id) or not (vault.path / ".git").exists():
+        raise ApiError(404, f"{note_id} is not a note of this repo", "not_found")
+    notes = await asyncio.to_thread(brain_index.list_notes, vault, repo)
+    if not any(n.id == note_id for n in notes):
+        raise ApiError(404, f"{note_id} is not a note of this repo", "not_found")
+    if body.on:
+        await asyncio.to_thread(brain_impact.turn_filler_on, ctx.engine, note_id)
+        ctx.bus.brain()
+    off = await asyncio.to_thread(brain_impact.filler_off, ctx.engine, vault, repo, None, notes)
+    return BrainFillerResult(filler_off_since=brain_impact.iso_day(off.get(note_id)))
 
 
 @router.post("/notes/{note_id:path}/recheck", status_code=202)

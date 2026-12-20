@@ -28,21 +28,21 @@ describe('helpers', () => {
 
 describe('note list sort and filter', () => {
   const n = (title: string, over: Partial<BrainNote>) => bnote({ id: title, title, ...over })
-  const a = n('A', { shown: 1, opened: 0, last_used: null })
-  const b = n('B', { shown: 3, opened: 2, last_used: '2026-11-30T10:00:00Z' })
-  const c = n('C', { shown: 3, opened: 1, last_used: '2026-12-01T10:00:00Z' })
+  const a = n('A', { shown: 1, opened: 0, delivered: 0, last_used: null })
+  const b = n('B', { shown: 3, opened: 2, delivered: 30, last_used: '2026-11-30T10:00:00Z' })
+  const c = n('C', { shown: 3, opened: 1, delivered: 10, last_used: '2026-12-01T10:00:00Z' })
   const titles = (l: BrainNote[]) => l.map((x) => x.title).join('')
 
   it('sorts by a number, with the title as the tie-break, and never-used notes oldest', () => {
     expect(titles(sortNotes([c, a, b], 'shown', 'desc'))).toBe('BCA')
-    expect(titles(sortNotes([c, a, b], 'opened', 'asc'))).toBe('ACB')
+    expect(titles(sortNotes([c, a, b], 'delivered', 'asc'))).toBe('ACB')
     expect(titles(sortNotes([b, a, c], 'last_used', 'desc'))).toBe('CBA')
     expect(titles(sortNotes([c, a, b], 'title', 'desc'))).toBe('CBA')
   })
 
   it('does not change the input', () => {
     const list = [c, a, b]
-    sortNotes(list, 'opened', 'desc')
+    sortNotes(list, 'delivered', 'desc')
     expect(titles(list)).toBe('CAB')
   })
 

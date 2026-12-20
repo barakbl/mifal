@@ -22,6 +22,12 @@ export interface BrainNote {
   opened: number
   cited: number
   last_used: string | null
+  /** prompts the note went into in full, those where it matched a failure or the step's files, and the last one (docs/brain.md §11) */
+  delivered: number
+  relevant: number
+  last_delivered: string | null
+  /** the day the note stopped being used as filler (no relevant delivery for 30 days); null while it is used (docs/brain.md §12) */
+  filler_off_since?: string | null
   /** the day a re-check last confirmed the note, and the commit it was checked against (docs/brain.md §13) */
   last_confirmed?: string | null
   confirmed_commit?: string | null
@@ -174,3 +180,27 @@ export interface BrainAskMessage {
   at: string
 }
 export interface BrainAskChat { note_id: string; messages: BrainAskMessage[]; total_cost_usd: number }
+
+/** The impact measure of the brain notes (docs/brain.md §12). */
+export type BrainImpactFlag = 'only_filler' | 'failure_with_it' | 'missed' | 'code_changed'
+export interface BrainImpactNote {
+  id: string
+  title: string
+  delivered: number
+  relevant: number
+  /** failed checks the note warns about: with the note in the Coder's prompt / without it (missed delivery) */
+  with_note: number
+  missed: number
+  /** the fix round had the note: n of m next tries passed */
+  fixed_after: { n: number; m: number }
+  last_delivered: string | null
+  filler_off_since: string | null
+  flags: BrainImpactFlag[]
+}
+export interface BrainImpact {
+  /** the last 7 days */
+  summary: { steps: number; avg_brain_bytes: number; filler_share: number; warned: number; with_note: number; missed: number }
+  /** the fix rate of failed checks no note warns about */
+  baseline: { fixed: number; total: number }
+  notes: BrainImpactNote[]
+}

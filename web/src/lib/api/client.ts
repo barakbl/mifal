@@ -16,7 +16,7 @@ import type {
   StudioState, JobTracePage, DesignProfileState, ProfileScreenshot, BriefState, SaveBriefRequest, SaveAnswersRequest, DesignOptionState, DesignVersion, Pin, AddPinRequest, PatchPinRequest, ChatState, ApplyRequest, StudioJob, ShotsState, ReviewState, ReviewInfo, DecisionRequest, BulkDecisionRequest, BulkDecisionResult, FinishGate, ShotOverrideRequest, ScreensState, FinishRequest, FinishResult, RestatedCheck, SplitProposal, WorkflowVersion, AnswerReviewRequest, CoderModelPreset, WebAnswerRequest, CloseReviewRequest, WorkflowTemplateInfo, OptionsPlan, DirectionsProposal, DirectionDraft, BringFrom, ChatElement, DesignSettings, ReviewImport,
   DashboardParams, DashboardResponse, TimeReport,
   DailyItem, DailyItemRequest, DailyList, DailyView,
-  BrainApproveRequest, BrainAskChat, BrainMap, BrainMapPosition, BrainNoteDetail, BrainRecheckQueued, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
+  BrainApproveRequest, BrainAskChat, BrainImpact, BrainMap, BrainMapPosition, BrainNoteDetail, BrainRecheckQueued, BrainRefusal, BrainRetiredNote, BrainView, EntryHit, EnvCandidate, ExploreRequest, KnowledgePrResult, LogsParams, LogsView, RepoProfileView,
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
   DesignPublishResult, PublishedList,
@@ -733,6 +733,9 @@ export const api = {
   getBrain: (repo: string) => req<BrainView>('GET', r(repo, '/brain')),
   getBrainMap: (repo: string, scope: 'repo' | 'whole' = 'repo') =>
     req<BrainMap>('GET', r(repo, scope === 'whole' ? '/brain/map?scope=whole' : '/brain/map')),
+  getBrainImpact: (repo: string) => req<BrainImpact>('GET', r(repo, '/brain/impact')),
+  setNoteFiller: (repo: string, id: string, on: boolean) =>
+    req<{ filler_off_since: string | null }>('POST', r(repo, `/brain/notes/${id}/filler`), { on }),
   getBrainNote: (repo: string, id: string) => req<BrainNoteDetail>('GET', r(repo, `/brain/notes/${id}`)),
   getBrainAsk: (repo: string, id: string) => req<BrainAskChat>('GET', r(repo, `/brain/notes/${id}/ask`)),
   askBrainNote: (repo: string, id: string, question: string) => req<BrainAskChat>('POST', r(repo, `/brain/notes/${id}/ask`), { question }),
@@ -906,6 +909,7 @@ export const qk = {
   envCandidates: (repo: string) => ['repo', repo, 'env'] as const,
   brain: (repo: string) => ['repo', repo, 'brain'] as const,
   brainMap: (repo: string, scope: 'repo' | 'whole' = 'repo') => (scope === 'whole' ? ['repo', repo, 'brain', 'map', 'whole'] : ['repo', repo, 'brain', 'map']) as readonly string[],
+  brainImpact: (repo: string) => ['repo', repo, 'brain', 'impact'] as const,
   brainAsk: (repo: string, id: string) => ['repo', repo, 'brain', 'ask', id] as const,
   brainNote: (repo: string, id: string) => ['repo', repo, 'brain', 'note', id] as const,
   brainRetired: (repo: string) => ['repo', repo, 'brain', 'retired'] as const,
