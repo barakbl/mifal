@@ -1,0 +1,130 @@
+"""The Challenger's challenges, accept, dismiss and rulings (#1208, docs/challenger.md). Every route answers 404
+`reason: feature_off` while the toggle `mifal-1204-challenger` is off."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from .. import challenges
+from ..db import ChallengeRow, RulingRow
+from ..schemas import (
+    Challenge, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, Ruling,
+)
+from .deps import ApiError, ctx_of, resolve_ctx
+from .manager_routes import person_of
+
+router = APIRouter(prefix="/api/repos/{repo}/challenges", dependencies=[Depends(resolve_ctx)])
+
+
+def _gate(request: Request) -> None:
+    if not challenges.enabled(ctx_of(request).project.home):
+        raise ApiError(404, f"error: the Challenger is off. next: turn on {challenges.TOGGLE} on the Toggles page", "feature_off")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _refused(exc: challenges.ChallengeError) -> ApiError:
+    return ApiError(exc.status, exc.message, "challenge_refused")
+
+
+def _challenge(row: ChallengeRow) -> dict:
+    return {
+        "id": row.id, "target": row.target, "kind": row.kind, "subject": row.subject, "pattern_key": row.pattern_key,
+        "title": row.title, "claim": row.claim, "evidence": json.loads(row.evidence_json or "[]"),
+        "evidence_level": row.evidence_level, "proposal_kind": row.proposal_kind, "proposal_text": row.proposal_text,
+        "trade": row.trade, "ugly": row.ugly, "cost_amount": row.cost_amount, "cost_unit": row.cost_unit,
+        "state": row.state, "outcome": row.outcome, "linked_ticket": row.linked_ticket,
+        "linked_fact_checks": json.loads(row.linked_fact_checks_json or "[]"),
+        "created_at": row.created_at, "updated_at": row.updated_at,
+    }
+
+
+def _ruling(row: RulingRow) -> Ruling:
+    return Ruling.model_validate(row, from_attributes=True)
+
+
+@router.get("", response_model=list[Challenge])
+def list_(request: Request, target: str | None = None, state: str | None = None) -> list[Challenge]:
+    """Newest first; `?target=` and `?state=` narrow the list."""
+    _gate(request)
+    try:
+        rows = challenges.list_challenges(ctx_of(request).engine, target, state)
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    return [Challenge.model_validate(_challenge(r)) for r in rows]
+
+
+# the fixed paths come before `/{challenge_id}`
+
+
+@router.get("/rulings", response_model=list[Ruling])
+def rulings(request: Request, all: Annotated[bool, Query()] = False) -> list[Ruling]:  # noqa: A002
+    """The rulings in force; `?all=true` adds the revoked ones."""
+    _gate(request)
+    return [_ruling(r) for r in challenges.list_rulings(ctx_of(request).engine, all)]
+
+
+@router.post("/rulings/{ruling_id}/revoke", response_model=Ruling)
+def revoke(ruling_id: int, request: Request) -> Ruling:
+    """Take a ruling back: the pattern may be raised again. 404 unknown; 409 already revoked."""
+    _gate(request)
+    try:
+        return _ruling(challenges.revoke_ruling(ctx_of(request).engine, ruling_id, _now(), person_of(request)))
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+
+
+@router.get("/dropped", response_model=ChallengeDropped)
+def dropped(request: Request) -> ChallengeDropped:
+    """How many challenges were dropped because a reference of their evidence does not exist."""
+    _gate(request)
+    return ChallengeDropped(dropped=challenges.dropped_count(ctx_of(request).engine))
+
+
+@router.get("/{challenge_id}", response_model=ChallengeDetail)
+def one(challenge_id: int, request: Request) -> ChallengeDetail:
+    """One challenge with its events and cases. 404 unknown."""
+    _gate(request)
+    engine = ctx_of(request).engine
+    try:
+        row = challenges.get_challenge(engine, challenge_id)
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    events = [
+        ChallengeEvent(
+            id=e.id or 0, at=e.at, kind=e.kind, from_state=e.from_state, to_state=e.to_state, who=e.who, why=e.why,
+            data=json.loads(e.data_json or "{}"),
+        )
+        for e in challenges.events_of(engine, challenge_id)
+    ]
+    cases = [ChallengeCase(id=c.id or 0, run_ref=c.run_ref, cost_usd=c.cost_usd, at=c.at)
+             for c in challenges.cases_of(engine, challenge_id)]
+    return ChallengeDetail.model_validate({**_challenge(row), "events": events, "cases": cases})
+
+
+@router.post("/{challenge_id}/accept", response_model=Challenge)
+def accept(challenge_id: int, request: Request) -> Challenge:
+    """Take the proposal: `your_call` -> `applied`. 404 unknown; 409 in any other state."""
+    _gate(request)
+    try:
+        row = challenges.accept(ctx_of(request).engine, challenge_id, _now(), person_of(request))
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    return Challenge.model_validate(_challenge(row))
+
+
+@router.post("/{challenge_id}/dismiss", response_model=Challenge)
+def dismiss(challenge_id: int, body: ChallengeDismissRequest, request: Request) -> Challenge:
+    """Close it as dismissed. 422 without a reason; an owner card also makes a ruling; 409 when it cannot be dismissed."""
+    _gate(request)
+    try:
+        row = challenges.dismiss(ctx_of(request).engine, challenge_id, _now(), person_of(request), body.reason)
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    return Challenge.model_validate(_challenge(row))

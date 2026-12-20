@@ -51,6 +51,10 @@ commands:
   triage set           Triage a ticket: send it to a board with a priority and labels.
   triage apply         Apply the stored suggestion (board, normal priority, no labels) of one or more tickets.
   triage undo          Undo the triage of a ticket (while the undo window is open).
+  challenger list      List the Challenger's challenges, newest first.
+  challenger show      Show one challenge with its evidence and everything that happened to it.
+  challenger accept    Accept the proposal of a challenge that waits for your call.
+  challenger dismiss   Dismiss a challenge with a reason.
   service install      Write the launchd agent and load it (safe to run again).
   service uninstall    Stop the agent and remove its plist.
   service start        Load the agent (says who owns the home when another server runs).
@@ -960,6 +964,85 @@ exit: 0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachabl
 changes: the running server and GitHub: undoes a triage
 needs: mifal serve running, the undo window open; a person (refused inside a mifal agent)
 example: mifal triage undo 12 --yes
+```
+
+## mifal challenger list
+
+```text
+mifal challenger list [--target TARGET] [--state STATE] [--json] [-r REPO] [--url URL] [--home PATH]
+List the Challenger's challenges, newest first.
+options:
+  --target    str   brain, run, setup or owner.
+  --state     str   new, testing, your_call, applied or closed.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines, newest first; --json: {schema, items[{id,target,kind,title,state,outcome,evidence[],...}]}
+exit: 0 ok, 2 bad usage (unknown target or state), 3 mifal serve not reachable, 4 no such repo, 5 the Challenger is off
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo, the toggle mifal-1204-challenger On
+example: mifal challenger list --state your_call
+```
+
+## mifal challenger show
+
+```text
+mifal challenger show ID [--json] [-r REPO] [--url URL] [--home PATH]
+Show one challenge with its evidence and everything that happened to it.
+args:
+  ID  int, required  Challenge id (see `mifal challenger list`).
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines: the challenge, its evidence and its events; --json: {schema, id, state, evidence[], events[], cases[], ...}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or challenge, 5 the Challenger is off
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo, the toggle mifal-1204-challenger On
+example: mifal challenger show 7
+```
+
+## mifal challenger accept
+
+```text
+mifal challenger accept ID [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Accept the proposal of a challenge that waits for your call.
+args:
+  ID  int, required  Challenge id (see `mifal challenger list`).
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, id, state}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, or the Challenger is off)
+changes: the running server: a challenge in your_call becomes applied
+needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
+example: mifal challenger accept 7
+```
+
+## mifal challenger dismiss
+
+```text
+mifal challenger dismiss ID [--reason REASON] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Dismiss a challenge with a reason.
+args:
+  ID  int, required  Challenge id (see `mifal challenger list`).
+options:
+  --reason    str   Why it is dismissed (required; an owner card keeps it as a ruling).
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, id, state, outcome}
+exit: 0 ok, 2 bad usage (no --reason), 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (already closed, or the Challenger is off)
+changes: the running server: closes the challenge as dismissed; an owner card also makes a ruling
+needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
+example: mifal challenger dismiss 7 --reason "already decided"
 ```
 
 ## mifal service install

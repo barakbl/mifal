@@ -74,6 +74,8 @@ app.add_typer(board_app, name="board")
 
 triage_app = AgentTyper(help="Triage new GitHub issues: pick a board and a priority (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(triage_app, name="triage")
+challenger_app = AgentTyper(help="The Challenger's challenges: list, show, accept, dismiss (talks to a running `mifal serve`).", no_args_is_help=True)
+app.add_typer(challenger_app, name="challenger")
 
 HomeOpt = Annotated[
     Optional[Path],
@@ -1998,6 +2000,108 @@ def triage_undo(number: IssueArg, yes: YesOpt = False, dry_run: DryRunOpt = Fals
         cli_json.emit({"ok": True, "ticket": number})
         return
     typer.echo(f"Undid the triage of #{number}.")
+
+
+# -- mifal challenger ----------------------------------------------------------------------------
+
+ChallengeArg = Annotated[int, typer.Argument(metavar="ID", help="Challenge id (see `mifal challenger list`).")]
+
+
+def _challenger_call(fn):
+    """`_issue_call`, plus: the toggle off is a refusal with its own message, and any refusal of the store is shown as the
+    server wrote it (`error: ... next: ...`)."""
+    from . import issue_client as ic
+
+    try:
+        return fn()
+    except ic.ApiError as e:
+        if e.reason == "feature_off":
+            fail("the Challenger is off", "turn on mifal-1204-challenger on the Toggles page", EXIT_REFUSED, code="feature_off")
+        parsed = parse_error_line(str(e.detail))
+        if parsed is not None:
+            code = EXIT_NOT_FOUND if e.status == 404 else EXIT_USAGE if e.status == 422 else EXIT_REFUSED
+            fail(parsed[0], parsed[1], code, code=e.reason or None)
+        raise
+
+
+def _challenger(fn):
+    return _issue_call(lambda: _challenger_call(fn))
+
+
+@challenger_app.command("list")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo, the toggle mifal-1204-challenger On", output="text lines, newest first; --json: {schema, items[{id,target,kind,title,state,outcome,evidence[],...}]}", example="mifal challenger list --state your_call", exit="0 ok, 2 bad usage (unknown target or state), 3 mifal serve not reachable, 4 no such repo, 5 the Challenger is off")
+def challenger_list(
+    target: Annotated[Optional[str], typer.Option("--target", help="brain, run, setup or owner.")] = None,
+    state: Annotated[Optional[str], typer.Option("--state", help="new, testing, your_call, applied or closed.")] = None,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """List the Challenger's challenges, newest first."""
+    from .cli_style import format_challenges
+
+    client = _issue_client(repo, url, home)
+    query = "&".join(f"{k}={v}" for k, v in (("target", target), ("state", state)) if v)
+    rows = _challenger(lambda: client.get("/challenges" + (f"?{query}" if query else "")))
+    if as_json:
+        _print_json(rows, "items")
+        return
+    _print_lines(format_challenges(rows, color=_color()))
+
+
+@challenger_app.command("show")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo, the toggle mifal-1204-challenger On", output="text lines: the challenge, its evidence and its events; --json: {schema, id, state, evidence[], events[], cases[], ...}", example="mifal challenger show 7", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or challenge, 5 the Challenger is off")
+def challenger_show(number: ChallengeArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Show one challenge with its evidence and everything that happened to it."""
+    from .cli_style import format_challenge
+
+    client = _issue_client(repo, url, home)
+    detail = _challenger(lambda: client.get(f"/challenges/{number}"))
+    if as_json:
+        _print_json(detail, "challenge")
+        return
+    _print_lines(format_challenge(detail, color=_color()))
+
+
+@challenger_app.command("accept")
+@doc(changes="the running server: a challenge in your_call becomes applied", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, state}", example="mifal challenger accept 7", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, or the Challenger is off)")
+def challenger_accept(number: ChallengeArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Accept the proposal of a challenge that waits for your call."""
+    _refuse_for_agents("challenger accept")
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/challenges/{number}/accept", f"accept challenge #{number}")
+    row = _challenger(lambda: client.post(f"/challenges/{number}/accept"))
+    if cli_json.active():
+        cli_json.emit({"ok": True, "id": number, "state": row["state"]})
+        return
+    typer.echo(f"Accepted challenge #{number}: {row['state']}.")
+
+
+@challenger_app.command("dismiss")
+@doc(changes="the running server: closes the challenge as dismissed; an owner card also makes a ruling", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, state, outcome}", example='mifal challenger dismiss 7 --reason "already decided"', exit="0 ok, 2 bad usage (no --reason), 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (already closed, or the Challenger is off)")
+def challenger_dismiss(
+    number: ChallengeArg,
+    reason: Annotated[Optional[str], typer.Option("--reason", help="Why it is dismissed (required; an owner card keeps it as a ruling).")] = None,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Dismiss a challenge with a reason."""
+    _refuse_for_agents("challenger dismiss")
+    if not reason or not reason.strip():
+        fail("--reason must say why", 'pass --reason "..."', EXIT_USAGE)
+    client = _issue_client(repo, url, home)
+    body = {"reason": reason}
+    if dry_run:
+        return _would_post(client, f"/challenges/{number}/dismiss", f"dismiss challenge #{number}", body)
+    row = _challenger(lambda: client.post(f"/challenges/{number}/dismiss", body))
+    if cli_json.active():
+        cli_json.emit({"ok": True, "id": number, "state": row["state"], "outcome": row.get("outcome")})
+        return
+    typer.echo(f"Dismissed challenge #{number}.")
 
 
 @app.command("merged")

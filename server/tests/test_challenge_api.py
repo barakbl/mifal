@@ -1,0 +1,99 @@
+"""The Challenger's REST routes (#1208): list, one, accept, dismiss, rulings, the dropped count, and the toggle."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+from api_helpers import R, ctx_of
+
+from mifal import challenges as ch
+from mifal import features
+from mifal.home import Home, home_dir
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+C = f"{R}/challenges"
+
+
+@pytest.fixture
+def on():
+    features.set_feature(Home(home_dir()), ch.TOGGLE, "on", by="test")
+
+
+def card(client, target="brain", subject="n1", state=None) -> int:
+    c = ctx_of(client)
+    c.project.mifal_dir.joinpath("runtime", "5", "runs", "1").mkdir(parents=True, exist_ok=True)
+    d = ch.ChallengeDraft(target=target, kind="B1", subject=subject, title=f"Why {subject}?", cost_usd=10,
+                          evidence=[{"type": "run", "ref": "5/1", "fact": "x"}])
+    r = ch.open_challenge(c.engine, ch.RuntimePaths(c.project), d, NOW, home=c.project.home)
+    assert r.outcome == "card"
+    if state:
+        ch.transition(c.engine, r.challenge_id, state, NOW, who="challenger")
+    return r.challenge_id
+
+
+def test_list_filters(client, on):
+    a = card(client, "brain", "a")
+    b = card(client, "owner", "b", "your_call")
+    assert [c["id"] for c in client.get(C).json()] == [b, a]
+    assert [c["id"] for c in client.get(C, params={"target": "owner"}).json()] == [b]
+    assert [c["id"] for c in client.get(C, params={"state": "new"}).json()] == [a]
+    r = client.get(C, params={"state": "nope"})
+    assert r.status_code == 422 and r.json()["detail"].startswith("error: ") and "next:" in r.json()["detail"]
+
+
+def test_one_challenge_with_events_and_cases(client, on):
+    cid = card(client)
+    body = client.get(f"{C}/{cid}").json()
+    assert body["title"] == "Why n1?" and body["evidence"][0]["ref"] == "5/1" and body["state"] == "new"
+    assert [e["kind"] for e in body["events"]] == ["opened"] and len(body["cases"]) == 1
+    r = client.get(f"{C}/999")
+    assert r.status_code == 404 and "next:" in r.json()["detail"]
+
+
+def test_accept(client, on):
+    cid = card(client)
+    r = client.post(f"{C}/{cid}/accept")
+    assert r.status_code == 409 and "next:" in r.json()["detail"]
+    ch.transition(ctx_of(client).engine, cid, "your_call", NOW, who="challenger")
+    assert client.post(f"{C}/{cid}/accept").json()["state"] == "applied"
+
+
+def test_dismiss_needs_a_reason(client, on):
+    cid = card(client)
+    r = client.post(f"{C}/{cid}/dismiss", json={})
+    assert r.status_code == 422
+    assert r.json()["detail"] == 'error: a dismissal needs a reason. next: say why, e.g. --reason "already decided"'
+    assert client.get(f"{C}/{cid}").json()["state"] == "new"
+    body = client.post(f"{C}/{cid}/dismiss", json={"reason": "no"}).json()
+    assert (body["state"], body["outcome"]) == ("closed", "dismissed")
+    assert client.get(f"{C}/rulings").json() == []  # not an owner card
+
+
+def test_owner_dismissal_makes_a_ruling_that_can_be_revoked(client, on):
+    cid = card(client, "owner")
+    client.post(f"{C}/{cid}/dismiss", json={"reason": "decided"})
+    [ruling] = client.get(f"{C}/rulings").json()
+    assert ruling["reason"] == "decided" and ruling["revoked_at"] is None
+    assert client.post(f"{C}/rulings/{ruling['id']}/revoke").json()["revoked_by"] == "owner"
+    assert client.get(f"{C}/rulings").json() == []
+    assert len(client.get(f"{C}/rulings", params={"all": "true"}).json()) == 1
+    assert client.post(f"{C}/rulings/{ruling['id']}/revoke").status_code == 409
+    assert client.post(f"{C}/rulings/999/revoke").status_code == 404
+
+
+def test_dropped_count(client, on):
+    c = ctx_of(client)
+    assert client.get(f"{C}/dropped").json() == {"dropped": 0}
+    d = ch.ChallengeDraft(target="brain", kind="B1", subject="x", title="?", evidence=[{"type": "run", "ref": "8/8"}])
+    assert ch.open_challenge(c.engine, ch.RuntimePaths(c.project), d, NOW, home=c.project.home).outcome == "dropped"
+    assert client.get(f"{C}/dropped").json() == {"dropped": 1}
+
+
+@pytest.mark.parametrize("method,path", [
+    ("get", ""), ("get", "/1"), ("post", "/1/accept"), ("post", "/1/dismiss"), ("get", "/rulings"),
+    ("post", "/rulings/1/revoke"), ("get", "/dropped"),
+])
+def test_every_route_is_404_feature_off_when_the_toggle_is_off(client, method, path):
+    r = getattr(client, method)(C + path, **({"json": {"reason": "x"}} if path.endswith("dismiss") else {}))
+    assert r.status_code == 404 and r.json()["reason"] == "feature_off" and "next:" in r.json()["detail"]

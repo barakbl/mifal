@@ -104,6 +104,10 @@ class FakeBoardClient:
             return {"id": 4, "title": "Dark mode", "maturity": "shaping", "status": "active", "tags": [], "source_kind": "page", "notes": [{"text": "a"}], "files": [], "links": [{"kind": "ticket", "target": "5"}], "brief": "## Problem\nx", "brief_versions": 2, "ticket_number": None, "total_cost_usd": 0.5}
         if path == "/ideas/4/brief/versions":
             return {"versions": [{"version": 1, "by": "you", "created_at": "t"}]}
+        if path.startswith("/challenges/"):
+            return {"id": 7, "target": "brain", "kind": "B1", "title": "Why?", "state": "your_call", "evidence": [{"type": "run", "ref": "5/1", "fact": "x"}], "events": [{"id": 1, "at": "t", "kind": "opened", "who": "rule", "why": ""}]}
+        if path.startswith("/challenges"):
+            return [{"id": 7, "target": "brain", "kind": "B1", "title": "Why?", "state": "your_call", "created_at": "t"}]
         if path.startswith("/ideas"):
             return {"ideas": [{"id": 4, "title": "Dark mode", "maturity": "spark", "tags": ["ui"]}], "starter_tags": ["ui"]}
         raise AssertionError(path)
@@ -142,6 +146,8 @@ class FakeBoardClient:
             if path.endswith(("/close", "/reopen", "/links")):
                 return {"id": 4, "maturity": "closed", "links": [body]}
             return {"id": 4, "title": "Dark mode", "maturity": "spark", "tags": [], "notes": [{"text": "a"}, {"text": body["text"]}]}
+        if path.startswith("/challenges/"):
+            return {"id": 7, "state": "applied" if path.endswith("/accept") else "closed", "outcome": None if path.endswith("/accept") else "dismissed"}
         if path == "/triage/apply":
             return {"applied": body["numbers"][:1], "skipped": [{"number": n, "reason": "no suggestion"} for n in body["numbers"][1:]]}
         return {"ticket": "12", "seq": 2, "status": "running"}
@@ -265,6 +271,10 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["idea", "reject", "r1-1", "--reason", "tried"], {"ok": True, "idea": {"id": 7, "maturity": "closed"}}),
         (["board", "list"], {"workflows": [{"meta": {"id": "default"}}]}),
         (["board", "show"], {"cards": [{"number": 3}]}),
+        (["challenger", "list"], {"items": [{"id": 7}]}),
+        (["challenger", "show", "7"], {"id": 7, "state": "your_call"}),
+        (["challenger", "accept", "7"], {"ok": True, "id": 7, "state": "applied"}),
+        (["challenger", "dismiss", "7", "--reason", "no"], {"ok": True, "id": 7, "outcome": "dismissed"}),
         (["triage", "list"], {"items": [{"number": 7}]}),
         (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
         (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),
@@ -302,11 +312,11 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
-        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "tailscale", "publish", "merge"} else argv[0])
+        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "tailscale", "publish", "merge"} else argv[0])
     assert {"doctor", "report time", "version"} <= ran
     # every command is covered: a new command without a case here fails this list
     commands = set(all_commands()) - EXEMPT
-    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "tailscale", "publish", "merge"} else 1]) for argv, _ in _cases(local, vault)}
+    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "tailscale", "publish", "merge"} else 1]) for argv, _ in _cases(local, vault)}
     assert commands <= covered | {"issue watch", "smoke"}, sorted(commands - covered)
 
 

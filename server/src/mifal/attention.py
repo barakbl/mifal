@@ -537,6 +537,23 @@ def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
+def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """#1208: the Challenger's cards that wait for the owner: `your_call`, and an owner card that is not closed. One
+    item per card; nothing while the toggle `mifal-1204-challenger` is off."""
+    from . import challenges
+
+    if not challenges.enabled(ctx.project.home):
+        return []
+    return [
+        AttentionItem(
+            id=_id("challenge", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
+            summary=row.title, since=row.created_at or None, action="review_challenge",
+            link=repo_link(ctx.id, "/challenger"),
+        )
+        for row in challenges.attention_cards(ctx.engine)
+    ]
+
+
 def _manager_kind(row: Any) -> str:
     """`brain_recurring` for the "fix the source" offer (a fact the brain keeps re-learning), else `manager`."""
     if row.kind == "track_record" and store_detail(row).get("track_record") == "brain_recurring":
@@ -643,7 +660,8 @@ def build_repo(
                       ("base", lambda: _base_items(ctx, name)),
                       ("base_red", lambda: _base_red_items(ctx, name)),
                       ("stubs", lambda: _stub_items(ctx, name)),
-                      ("flaky_env", lambda: _flaky_env_items(ctx, name))):
+                      ("flaky_env", lambda: _flaky_env_items(ctx, name)),
+                      ("challenges", lambda: _challenge_items(ctx, name))):
         try:
             out.extend(fn())
         except Exception:

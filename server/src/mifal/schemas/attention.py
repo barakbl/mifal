@@ -9,7 +9,7 @@ from .model_override import ModelEffort
 
 AttentionKind = Literal[
     "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit",
-    "manager", "stub", "web_access", "umbrella_stuck", "brain_recurring",
+    "manager", "stub", "web_access", "umbrella_stuck", "brain_recurring", "challenge",
 ]
 AttentionAction = Literal[
     "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",
@@ -20,6 +20,7 @@ AttentionAction = Literal[
     "manager_apply",  # manager (#411): the item's own options are the buttons
     "allow_host",  # web_access (#713): Allow for this run / Always allow / Deny
     "stub_orphaned",  # stub (#651): its waited-on ticket closed without merging; the options are the buttons
+    "review_challenge",  # challenge (#1208): a Challenger card waits for the owner
 ]
 
 

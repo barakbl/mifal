@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Engine, UniqueConstraint, event
+from sqlalchemy import Engine, Index, UniqueConstraint, event
 from sqlmodel import Field, SQLModel, create_engine
 
 
@@ -760,6 +760,94 @@ class SuggestionRow(SQLModel, table=True):
     ugly_json: str = "[]"
 
 
+class ChallengeRow(SQLModel, table=True):
+    """A challenge of the Challenger (docs/challenger.md): a question with its evidence, a test and a proposal."""
+
+    __tablename__ = "challenges"
+    __table_args__ = (Index("ix_challenges_kind_subject_state", "kind", "subject", "state"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    target: str = Field(default="", index=True)  # brain | run | setup | owner
+    kind: str = ""  # an id of the catalogue (B1, R3, ...)
+    subject: str = ""  # what the kind is about: a note id, a step, a reviewer, a pattern
+    pattern_key: str = ""  # `kind:subject` unless the rule gave another; the key of a ruling
+    title: str = ""  # always a question
+    claim: str = ""
+    evidence_json: str = "[]"  # [{type: run|step|finding|note, ref, fact}]
+    evidence_level: int = 1
+    proposal_kind: str = "none"  # ticket_draft | setting_change | own_action | none
+    proposal_text: str = ""
+    trade: str = ""
+    ugly: str = ""
+    cost_amount: float | None = None
+    cost_unit: str = ""
+    state: str = Field(default="new", index=True)  # new | testing | your_call | applied | closed
+    outcome: str | None = None  # worked | did_not_work | dismissed | not_proven (when closed)
+    linked_ticket: int | None = None
+    linked_fact_checks_json: str = "[]"
+    created_at: str = ""
+    updated_at: str = ""
+
+
+class ChallengeCaseRow(SQLModel, table=True):
+    """One case the Challenger's rules saw. A case with no `challenge_id` did not reach the card rule: it is a note on
+    the run's scorecard."""
+
+    __tablename__ = "challenge_cases"
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: str = ""
+    subject: str = ""
+    target: str = ""
+    run_ref: str = ""
+    evidence_json: str = "[]"
+    cost_usd: float | None = None
+    at: str = ""
+    challenge_id: int | None = Field(default=None, index=True)
+
+
+class ChallengeEventRow(SQLModel, table=True):
+    """Every change of a challenge: who did what and why."""
+
+    __tablename__ = "challenge_events"
+
+    id: int | None = Field(default=None, primary_key=True)
+    challenge_id: int = Field(index=True)
+    at: str = ""
+    kind: str = ""  # opened | case_added | state | ruling | ruling_revoked
+    from_state: str | None = None
+    to_state: str | None = None
+    who: str = ""  # owner | a login | challenger | rule
+    why: str = ""
+    data_json: str = "{}"
+
+
+class RulingRow(SQLModel, table=True):
+    """The owner's answer to an owner card (docs/challenger.md, "Owner cards"): do not raise this pattern again."""
+
+    __tablename__ = "rulings"
+
+    id: int | None = Field(default=None, primary_key=True)
+    pattern_key: str = Field(default="", index=True)
+    kind: str = ""
+    subject: str = ""
+    reason: str = ""
+    created_at: str = ""
+    case_count: int = 0  # the cases of the card when it was dismissed
+    challenge_id: int | None = None
+    revoked_at: str | None = None  # None = in force
+    revoked_by: str | None = None
+
+
+class ChallengeCounterRow(SQLModel, table=True):
+    """Counters of the Challenger; `dropped_missing_evidence` counts challenges dropped for a reference that does not exist."""
+
+    __tablename__ = "challenge_counters"
+
+    key: str = Field(primary_key=True)
+    value: int = 0
+
+
 class DeploymentRow(SQLModel, table=True):
     """A commit that was deployed (Deploy manager, docs/prod.md). The newest row is "the last deployed commit"; the
     first row is the `baseline` one: the commit that was live when the table was created."""
@@ -903,6 +991,8 @@ REPO_TABLES = [
     PremortemRiskRow.__table__, EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
     IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__, IdeaFileRow.__table__, IdeaLinkRow.__table__,
     IdeaAiRunRow.__table__, IdeaReviewRow.__table__, IdeaChatMessageRow.__table__,
+    ChallengeRow.__table__, ChallengeCaseRow.__table__, ChallengeEventRow.__table__, RulingRow.__table__,
+    ChallengeCounterRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

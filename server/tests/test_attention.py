@@ -449,3 +449,50 @@ def test_a_review_kind_is_shown_as_a_plain_phrase_and_an_unknown_one_not_at_all(
 ])
 def test_the_stub_sentence_follows_the_reason(resolution, text):
     assert attention_mod._stub_reason_text(resolution) == text
+
+
+# ---- challenge (#1208) ---------------------------------------------------------------------------
+
+
+def _challenge_card(ctx, subject: str, target: str, state: str | None = None) -> int:
+    from mifal import challenges as ch
+
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    RuntimePaths(ctx.project).run_dir("5", 1).mkdir(parents=True, exist_ok=True)
+    d = ch.ChallengeDraft(target=target, kind="B1", subject=subject, title=f"Why {subject}?", cost_usd=10,
+                          evidence=[{"type": "run", "ref": "5/1", "fact": "x"}])
+    r = ch.open_challenge(ctx.engine, RuntimePaths(ctx.project), d, now, home=ctx.project.home)
+    if state:
+        ch.transition(ctx.engine, r.challenge_id, state, now, who="challenger")
+    return r.challenge_id
+
+
+def test_challenge_cards_that_wait_for_the_owner_are_items(client, ctx):
+    from mifal import challenges as ch
+    from mifal import features
+    from mifal.home import Home, home_dir
+
+    features.set_feature(Home(home_dir()), ch.TOGGLE, "on", by="test")
+    _challenge_card(ctx, "new-one", "brain")  # a new brain card does not wait for the owner
+    call = _challenge_card(ctx, "call", "run", "your_call")
+    owner = _challenge_card(ctx, "pattern", "owner")
+    got = items(client, "challenge")
+    assert sorted(i["summary"] for i in got) == ["Why call?", "Why pattern?"]
+    assert all(i["action"] == "review_challenge" and i["link"] == "/r/test/challenger" for i in got)
+    assert client.get("/api/attention").json()["counts"]["by_kind"]["challenge"] == 2
+    ch.dismiss(ctx.engine, owner, datetime(2026, 12, 21, tzinfo=timezone.utc), "owner", "no")
+    ch.transition(ctx.engine, call, "closed", datetime(2026, 12, 21, tzinfo=timezone.utc), who="x", outcome="not_proven")
+    assert items(client, "challenge") == []
+
+
+def test_challenge_items_are_hidden_while_the_toggle_is_off(client, ctx):
+    from mifal import challenges as ch
+    from mifal import features
+    from mifal.home import Home, home_dir
+
+    h = Home(home_dir())
+    features.set_feature(h, ch.TOGGLE, "on", by="test")
+    _challenge_card(ctx, "call", "run", "your_call")
+    assert len(items(client, "challenge")) == 1
+    features.set_feature(h, ch.TOGGLE, "off", by="test")
+    assert items(client, "challenge") == []
