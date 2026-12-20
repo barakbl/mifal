@@ -10,10 +10,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import challenge_budget, challenges
+from ..runtime import challenger_look
 from ..home import load_global_settings
 from ..db import ChallengeRow, RulingRow
 from ..schemas import (
-    Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, Ruling,
+    Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, Ruling,
 )
 from .deps import ApiError, ctx_of, resolve_ctx
 from .manager_routes import person_of
@@ -96,6 +97,31 @@ def dropped(request: Request) -> ChallengeDropped:
     """How many challenges were dropped because a reference of their evidence does not exist."""
     _gate(request)
     return ChallengeDropped(dropped=challenges.dropped_count(ctx_of(request).engine))
+
+
+@router.post("/look", response_model=ChallengeLookResult)
+async def look(body: ChallengeLookRequest, request: Request) -> ChallengeLookResult:
+    """A paid look at a finished run, or at the run of a card ("Look closer"). 404 unknown run or card; 409 the run has not
+    finished; 422 a card with no run evidence; 429 the weekly cap is used up (`budget_cap`, and the card says so)."""
+    _gate(request)
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise ApiError(503, "error: the runtime is disabled. next: start mifal serve with the runtime on", "runtime_off")
+    run = body.run
+    if body.challenge_id is not None:
+        try:
+            row = challenges.get_challenge(ctx.engine, body.challenge_id)
+        except challenges.ChallengeError as exc:
+            raise _refused(exc) from exc
+        run = next((e["ref"] for e in json.loads(row.evidence_json or "[]") if e.get("type") == "run"), None)
+        if run is None:
+            raise ApiError(422, f"error: challenge {row.id} has no run in its evidence. next: ask for a look at a run: {{\"run\": \"12/1\"}}", "challenge_refused")
+    try:
+        return await challenger_look.look(ctx.runtime, run or "", ctx.runtime.manager_clock(), body.challenge_id)
+    except challenge_budget.BudgetRefused as exc:
+        raise ApiError(429, exc.message, challenge_budget.BLOCKED) from exc
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
 
 
 @router.get("/{challenge_id}", response_model=ChallengeDetail)

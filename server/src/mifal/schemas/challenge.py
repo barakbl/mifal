@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class ChallengeEvidence(BaseModel):
@@ -111,3 +111,55 @@ class ChallengeBudget(BaseModel):
     by_billing: dict[str, float]
     blocked: ChallengeBudgetBlocked | None = None
     weeks: list[ChallengeBudgetWeek]  # 8, oldest first, this week last
+
+
+# ---- the Challenger's looks (#1213) ----------------------------------------------------------------------------
+
+
+class LookEvidence(BaseModel):
+    type: str  # run | step | finding | note
+    ref: str
+    fact: str = ""
+
+
+class ChallengerLook(BaseModel):
+    """The structured answer of one look. Code checks every evidence reference before a card opens."""
+
+    what_happened: str = Field(min_length=1)
+    title: str  # a question
+    claim: str = ""
+    kind: str = "R1"  # a catalogue id (docs/challenger.md)
+    evidence: list[LookEvidence] = Field(min_length=1)
+    proposal_kind: str = "none"  # ticket_draft | setting_change | own_action | none
+    proposal_text: str = ""
+    trade: str = ""
+    ugly: str = ""
+
+    @field_validator("title")
+    @classmethod
+    def _question(cls, v: str) -> str:
+        v = v.strip()
+        if not v.endswith("?"):
+            raise ValueError("the title must be a question")
+        return v
+
+
+class ChallengeLookRequest(BaseModel):
+    """Exactly one of `run` ("ticket/seq") or `challenge_id`."""
+
+    run: str | None = None
+    challenge_id: int | None = None
+
+    @model_validator(mode="after")
+    def _one(self):
+        if (self.run is None) == (self.challenge_id is None):
+            raise ValueError("error: give either run or challenge_id. next: send {\"run\": \"12/1\"} or {\"challenge_id\": 4}")
+        return self
+
+
+class ChallengeLookResult(BaseModel):
+    outcome: str  # card | joined | note | dropped | failed
+    challenge_id: int | None = None
+    reason: str = ""
+    cost_usd: float = 0.0
+    what_happened: str = ""

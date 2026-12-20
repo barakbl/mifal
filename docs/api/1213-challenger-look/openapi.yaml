@@ -1,0 +1,39 @@
+openapi: 3.1.0
+info: {title: Challenger look, version: '1'}
+paths:
+  /api/repos/{repo}/challenges/look:
+    post:
+      summary: Ask for a paid look at a finished run, or at a card's run
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                run: {type: string, description: ticket/seq}
+                challenge_id: {type: integer}
+            examples:
+              byRun: {value: {run: '12/1'}}
+      responses:
+        '200':
+          description: The look ran
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outcome]
+                properties:
+                  outcome: {type: string, enum: [card, joined, note, dropped, failed]}
+                  challenge_id: {type: [integer, 'null']}
+                  reason: {type: string}
+                  cost_usd: {type: number}
+                  what_happened: {type: string}
+              examples:
+                card: {value: {outcome: card, challenge_id: 4, reason: '', cost_usd: 0.01, what_happened: 'Fake look'}}
+        '404': {description: 'error: ... next: ... (feature_off, unknown run or card)'}
+        '409': {description: 'error: run has not finished. next: ask again when it ends'}
+        '422': {description: 'error: ... next: ... (card has no run evidence, bad body)'}
+        '429': {description: 'error: the Challenger weekly cap is used up. next: ... (code budget_cap)'}

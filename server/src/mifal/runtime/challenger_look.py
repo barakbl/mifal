@@ -1,0 +1,343 @@
+"""A paid look of the Challenger (#1213, docs/challenger.md "Looks"): a read-only agent reads a finished run (or a set of
+notes), writes what happened and offers one challenge. Code checks the evidence (`challenges.open_challenge`) before a
+card opens; a look whose references do not exist is dropped and counted. Each look is capped at `look_max_usd` and paid
+from the weekly budget (`challenge_budget`). Never on a run that has not finished. Behind `mifal-1204-challenger`.
+
+The weekly pass (`weekly_pass`) looks at the costliest flagged runs until the budget allows no more."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import tempfile
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from importlib import resources
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
+from sqlmodel import Session
+
+from .. import challenge_budget as budget
+from .. import challenges
+from ..agents import load_agent_meta, strip_frontmatter
+from ..db import SettingRow
+from ..home import load_global_settings
+from ..schemas import ChallengeLookResult, ChallengerLook, TraceEntry
+from . import roles, scorecard
+from .ports import AgentRequest, AgentResult
+
+if TYPE_CHECKING:
+    from .engine import Runtime
+
+log = logging.getLogger("mifal.challenger")
+
+AGENT_FILE = "agent-challenger.md"
+WHO = "challenger"
+MAX_TURNS = 30
+TIMEOUT_S = 600
+#: a run is flagged when part of it was work done again and it failed or the share is at least this
+FLAG_SHARE = 0.25
+#: the weekly pass looks at runs that ended in this many days
+PASS_DAYS = 30
+LOOK_KEY = "challenger_look:"
+PASS_KEY = "challenger_pass_week"
+#: a run that has one of these outcomes is not looked at again by the weekly pass
+DONE_OUTCOMES = ("card", "joined", "dropped")
+_KIND_RE = re.compile(r"^[RSOB][0-9]{1,2}$")
+_TARGETS = {"R": "run", "S": "setup", "O": "owner", "B": "brain"}
+_STEP_FILES = ("verdict.json", "decisions.json", "plan.md", "stderr", "output.md")
+
+
+def output_schema() -> dict[str, Any]:
+    return roles._schema_of(ChallengerLook)  # noqa: SLF001
+
+
+def system_prompt(rt: Runtime) -> tuple[str, Any]:
+    """The repo's `agents/agent-challenger.md` when it has one, else the seed that ships with mifal."""
+    meta = load_agent_meta(rt.project, AGENT_FILE)
+    if meta is not None:
+        return meta.body, meta
+    seed = (resources.files("mifal") / "seeds" / "agents" / AGENT_FILE).read_text(encoding="utf-8")
+    return strip_frontmatter(seed).strip(), None
+
+
+# ---- the record of looks -------------------------------------------------------------------------
+
+
+def look_record(rt: Runtime, ref: str) -> dict[str, Any] | None:
+    with Session(rt.engine) as s:
+        row = s.get(SettingRow, LOOK_KEY + ref)
+        if row is None:
+            return None
+        try:
+            data = json.loads(row.value_json)
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+
+def _set(rt: Runtime, key: str, value: Any) -> None:
+    with Session(rt.engine) as s:
+        s.merge(SettingRow(key=key, value_json=json.dumps(value)))
+        s.commit()
+
+
+def _record(rt: Runtime, ref: str, now: datetime, outcome: str, challenge_id: int | None, cost: float) -> None:
+    _set(rt, LOOK_KEY + ref, {"at": now.isoformat(), "outcome": outcome, "challenge_id": challenge_id, "cost_usd": cost})
+
+
+# ---- the brief -----------------------------------------------------------------------------------
+
+
+def _untrusted(text: str) -> str:
+    return f"<untrusted>\n{text}\n</untrusted>" if text.strip() else "(none)"
+
+
+def _save_brief(rt: Runtime, name: str, brief: str) -> Path:
+    folder = rt.project.mifal_dir / "runtime" / "challenger" / "briefs"
+    folder.mkdir(parents=True, exist_ok=True)
+    n = len(list(folder.glob(f"{name}-*.md"))) + 1
+    path = folder / f"{name}-{n}.md"
+    path.write_text(brief, encoding="utf-8")
+    return path
+
+
+def build_run_brief(rt: Runtime, ticket: str, seq: int, card: dict[str, Any]) -> str:
+    """The scorecard and the paths of the run's files. The agent opens what it needs; it gets no run text inline."""
+    paths = rt.paths
+    run_dir = paths.run_dir(ticket, seq)
+    lines = [
+        f"# Look at run {ticket}/{seq}", "",
+        f"Run: {ticket}/{seq}", "",
+        "The run has finished. Read its files, find the one thing worth a question, and answer in the schema.",
+        "Cite only references you have seen: `run` is `ticket/seq`, `step` is `ticket/seq/step-id`, `finding` is a finding id.",
+        "", "## Scorecard", "", _untrusted(json.dumps(card, indent=2, sort_keys=True)), "",
+        "## Files", "", f"- run folder: `{run_dir}`", f"- run record: `{paths.run_json(ticket, seq)}`",
+    ]
+    steps = paths.step_dir(ticket, seq, "x").parent
+    if steps.is_dir():
+        for step in sorted(p for p in steps.iterdir() if p.is_dir()):
+            have = [f for f in _STEP_FILES if (step / f).is_file()]
+            lines.append(f"- step `{ticket}/{seq}/{step.name}`: `{step}`" + (f" ({', '.join(have)})" if have else ""))
+    return "\n".join(lines) + "\n"
+
+
+def build_notes_brief(note_ids: list[str], rows: list[dict[str, Any]]) -> str:
+    """The notes and their brain impact numbers (`brain_impact.impact` rows)."""
+    lines = ["# Look at notes", "", "Cite a note as `note` evidence with its id. Cite only ids listed here.", "", "## Notes", ""]
+    by_id = {str(r.get("id")): r for r in rows}
+    for nid in note_ids:
+        lines.append(f"- `{nid}`: " + (_untrusted(json.dumps(by_id[nid], sort_keys=True)) if nid in by_id else "(no impact numbers)"))
+    return "\n".join(lines) + "\n"
+
+
+# ---- one look ------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Called:
+    look: ChallengerLook | None
+    cost: float
+    error: str | None
+    usage_limited: bool = False
+
+
+async def _call(rt: Runtime, brief: str, ticket: str, max_usd: float) -> _Called:
+    prompt, meta = system_prompt(rt)
+    settings = load_global_settings(rt.project.home).challenger
+    with tempfile.TemporaryDirectory(prefix="mifal-challenger-") as tmp:
+        req = AgentRequest(
+            step_dir=Path(tmp), cwd=rt.project.root, role="challenger", agent_file=AGENT_FILE, node_name="Challenger look",
+            system_prompt=prompt, prompt=brief, model=settings.model, tools=roles.tools_for("challenger", meta),
+            max_turns=MAX_TURNS, timeout_s=TIMEOUT_S, max_budget_usd=max_usd, output_schema=output_schema(),
+            ticket=ticket, effort=settings.effort,
+        )
+
+        def sink(_entry: TraceEntry) -> None:  # the trace of a look is not kept; the card has the numbers
+            return None
+
+        result: AgentResult = await rt.ports.agents.run(req, sink)
+    cost = float(result.cost_usd or 0.0)
+    if result.status == "usage_limited":
+        return _Called(None, cost, result.error or "usage limit", usage_limited=True)
+    if result.status != "ok":
+        return _Called(None, cost, result.error or f"the agent ended with status {result.status}")
+    if not isinstance(result.structured, dict):
+        return _Called(None, cost, "the Challenger returned no structured result")
+    try:
+        return _Called(ChallengerLook.model_validate(result.structured), cost, None)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        where = ".".join(str(p) for p in first.get("loc", ()))
+        return _Called(None, cost, f"invalid look ({where}): {first.get('msg', 'does not match the schema')}")
+
+
+def _draft(look: ChallengerLook, subject: str, run_ref: str, default_target: str, cost: float) -> challenges.ChallengeDraft:
+    kind = look.kind if _KIND_RE.match(look.kind) else ("B1" if default_target == "brain" else "R1")
+    return challenges.ChallengeDraft(
+        target=_TARGETS[kind[0]], kind=kind, subject=subject, title=look.title, claim=look.claim,
+        evidence=[e.model_dump() for e in look.evidence], run_ref=run_ref, cost_usd=cost, evidence_level=2,
+        proposal_kind=look.proposal_kind if look.proposal_kind in challenges.PROPOSALS else "none",
+        proposal_text=look.proposal_text, trade=look.trade, ugly=look.ugly,
+    )
+
+
+async def _paid_look(
+    rt: Runtime, *, subject: str, run_ref: str, brief_name: str, brief: str, ticket: str, now: datetime,
+    challenge_id: int | None, target: str, note_exists: Any = lambda _id: False,
+) -> ChallengeLookResult:
+    """Reserve, call, book, then open the challenge (the evidence is checked there)."""
+    home = rt.project.home
+    cfg = load_global_settings(home).challenger
+    job = f"look:{subject}:{now.isoformat()}:{uuid.uuid4().hex[:8]}"  # two looks of one run are two jobs
+    try:
+        budget.reserve(
+            rt.engine, job, cfg.look_max_usd, cfg.weekly_cap_usd, now, kind="look", challenge_id=challenge_id, home=home)
+    except budget.BudgetRefused as exc:
+        if challenge_id is not None:
+            challenges.add_event(rt.engine, challenge_id, now, "look_refused", WHO, exc.message, {"reason": exc.reason})
+        raise
+    _save_brief(rt, brief_name, brief)
+    try:
+        called = await _call(rt, brief, ticket, cfg.look_max_usd)
+    except BaseException:  # noqa: BLE001 - a cancelled or crashed call holds nothing
+        budget.release(rt.engine, job, home)
+        raise
+    if called.usage_limited:
+        budget.release(rt.engine, job, home)
+        return ChallengeLookResult(outcome="failed", reason=f"error: the agent hit its usage limit. next: ask again later ({called.error})")
+    booked = budget.book(rt.engine, job, min(called.cost, cfg.look_max_usd), now, challenge_id=challenge_id, home=home)
+    cost = booked.amount
+    if called.look is None:
+        log.warning("challenger: no valid look of %s: %s", subject, called.error)
+        return ChallengeLookResult(outcome="failed", reason=f"error: {called.error}. next: ask again", cost_usd=cost)
+    opened = challenges.open_challenge(
+        rt.engine, rt.paths, _draft(called.look, subject, run_ref, target, cost), now, who=WHO, home=home,
+        note_exists=note_exists, force_card=True,
+    )
+    if opened.challenge_id is not None:
+        challenges.add_event(
+            rt.engine, opened.challenge_id, now, "look", WHO, called.look.what_happened,
+            {"cost_usd": cost, "model": cfg.model, "subject": subject},
+        )
+    return ChallengeLookResult(
+        outcome=opened.outcome, challenge_id=opened.challenge_id, reason=opened.reason, cost_usd=cost,
+        what_happened=called.look.what_happened,
+    )
+
+
+def _split(ref: str) -> tuple[str, int] | None:
+    ticket, _, seq = ref.strip().partition("/")
+    return (ticket, int(seq)) if ticket and seq.isdigit() else None
+
+
+async def look(rt: Runtime, run: str, now: datetime | None = None, challenge_id: int | None = None) -> ChallengeLookResult:
+    """A paid look at one finished run. Raises `ChallengerOff` (toggle off), `ChallengeError` (404 unknown run, 409 not
+    finished, 422 bad ref) and `BudgetRefused` (429 at the cap; the card, when asked on one, gets a `look_refused` event).
+    Nothing is reserved and no agent is called in those cases. An agent that fails gives outcome `failed`."""
+    home = rt.project.home
+    if not challenges.enabled(home):
+        raise challenges.ChallengerOff(challenges.TOGGLE)
+    now = now or rt.manager_clock()
+    parsed = _split(run)
+    if parsed is None:
+        raise challenges.refusal(422, f"{run!r} is not a run", "use ticket/seq, e.g. 12/1")
+    ticket, seq = parsed
+    ref = f"{ticket}/{seq}"
+    if not rt.paths.run_json(ticket, seq).is_file():
+        raise challenges.refusal(404, f"there is no run {ref}", "mifal runs list")
+    row = scorecard.ensure(rt.paths, rt.engine, ticket, seq)
+    if row is None:
+        raise challenges.refusal(409, f"run {ref} has not finished", "ask again when it ends")
+    card = json.loads(row.data_json)
+    try:
+        result = await _paid_look(
+            rt, subject=ref, run_ref=ref, brief_name=f"{ticket}-{seq}", brief=build_run_brief(rt, ticket, seq, card),
+            ticket=ticket, now=now, challenge_id=challenge_id, target="run",
+        )
+    except budget.BudgetRefused as exc:
+        _record(rt, ref, now, "refused", challenge_id, 0.0)
+        log.info("challenger: look at %s refused: %s", ref, exc.message)
+        raise
+    _record(rt, ref, now, result.outcome, result.challenge_id, result.cost_usd)
+    return result
+
+
+async def look_notes(
+    rt: Runtime, note_ids: list[str], impact_rows: list[dict[str, Any]], now: datetime | None = None,
+) -> ChallengeLookResult:
+    """A paid look at notes, with their brain impact numbers. Same budget, call and evidence check; target `brain`."""
+    if not challenges.enabled(rt.project.home):
+        raise challenges.ChallengerOff(challenges.TOGGLE)
+    if not note_ids:
+        raise challenges.refusal(422, "no notes to look at", "name at least one note id")
+    now = now or rt.manager_clock()
+    known = set(note_ids)
+    subject = "notes:" + ",".join(sorted(known))
+    return await _paid_look(
+        rt, subject=subject, run_ref="", brief_name="notes", brief=build_notes_brief(note_ids, impact_rows), ticket="",
+        now=now, challenge_id=None, target="brain", note_exists=lambda nid: nid in known,
+    )
+
+
+# ---- the weekly pass -----------------------------------------------------------------------------
+
+
+def is_flagged(card: dict[str, Any]) -> bool:
+    """Work was done again and the run failed or a good part of it was rework."""
+    rework = card.get("rework") or {}
+    if float(rework.get("cost_usd") or 0) <= 0:
+        return False
+    return (card.get("result") or {}).get("status") == "failed" or float(rework.get("share") or 0) >= FLAG_SHARE
+
+
+def flagged_runs(rt: Runtime, now: datetime) -> list[tuple[float, str]]:
+    """(run cost, `ticket/seq`) of the flagged runs of the last `PASS_DAYS` days, costliest first."""
+    out: list[tuple[float, str]] = []
+    for r in scorecard.finished_runs(rt.engine, now - timedelta(days=PASS_DAYS), now):
+        try:
+            row = scorecard.ensure(rt.paths, rt.engine, r.ticket, r.seq)
+        except Exception:  # noqa: BLE001 - one broken run must not stop the rest
+            log.exception("challenger: no scorecard for %s/%s", r.ticket, r.seq)
+            continue
+        if row is None:
+            continue
+        card = json.loads(row.data_json)
+        if is_flagged(card):
+            out.append((float((card.get("money") or {}).get("cost_usd") or 0), f"{r.ticket}/{r.seq}"))
+    out.sort(key=lambda p: (-p[0], p[1]))
+    return out
+
+
+async def weekly_pass(rt: Runtime, now: datetime | None = None) -> list[ChallengeLookResult]:
+    """Look at the costliest flagged runs until the weekly budget allows no more. Once per ISO week: the week is marked
+    when the list ends or the budget stops it (not when a look fails for another reason). Nothing while the toggle is off."""
+    home = rt.project.home
+    if not challenges.enabled(home):
+        return []
+    now = now or rt.manager_clock()
+    week = budget.week_key(now)
+    with Session(rt.engine) as s:
+        done = s.get(SettingRow, PASS_KEY)
+        if done is not None and json.loads(done.value_json) == week:
+            return []
+    cfg = load_global_settings(home).challenger
+    results: list[ChallengeLookResult] = []
+    for _cost, ref in flagged_runs(rt, now):
+        prior = look_record(rt, ref)
+        if prior is not None and prior.get("outcome") in DONE_OUTCOMES:
+            continue
+        if budget.status(rt.engine, cfg.weekly_cap_usd, now)["remaining_usd"] + 1e-9 < cfg.look_max_usd:
+            break
+        try:
+            results.append(await look(rt, ref, now))
+        except budget.BudgetRefused:
+            break
+        except challenges.ChallengeError as exc:
+            log.info("challenger: skipped %s: %s", ref, exc.message)
+    _set(rt, PASS_KEY, week)
+    return results

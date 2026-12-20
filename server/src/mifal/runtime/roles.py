@@ -44,6 +44,8 @@ READ_ONLY_TOOLS: list[str] = [
     "Read", "Grep", "Glob",
     "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "Bash(git status:*)", "Bash(ls:*)",
 ]
+#: the Challenger (#1213) reads the run folder and the repo, nothing else
+CHALLENGER_TOOLS: list[str] = ["Read", "Grep", "Glob"]
 #: phase 6: long commands go to the background, so the agent needs the tools that watch them
 BACKGROUND_TOOLS: list[str] = ["Monitor", "ToolSearch", "TaskOutput", "TaskStop"]
 WRITE_TOOLS: list[str] = ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "NotebookEdit", *BACKGROUND_TOOLS]
@@ -143,6 +145,8 @@ def _base_tools_for(role: AgentRole, meta: AgentMeta | None) -> list[str]:
         return list(REPAIRER_TOOLS)
     if role == "checker":
         return list(CHECKER_TOOLS)
+    if role == "challenger":
+        return list(CHALLENGER_TOOLS)
     return list(WRITE_TOOLS if is_write_role(role) else READ_ONLY_TOOLS)
 
 

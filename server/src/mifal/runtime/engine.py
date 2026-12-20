@@ -157,6 +157,7 @@ from .sync import Syncer, apply_issue, pick_default_workflow
 
 log = logging.getLogger("mifal.runtime")
 
+CHALLENGER_CHECK_S = 3600.0  # how often the Challenger's loop looks at whether the weekly pass is due
 INSPECTOR_ACTOR = "inspector"  # `started_by.actor` of the run an umbrella inspector re-plan starts
 
 #: how long syncing pauses after a rate limit with no known reset time (GitHub's secondary limits clear within a minute)
@@ -509,6 +510,7 @@ class Runtime:
                     asyncio.create_task(self._leftover_loop(), name="mifal-leftovers"),
                     asyncio.create_task(self._manager_loop(), name="mifal-manager"),
                     asyncio.create_task(self._scorecard_backfill(), name="mifal-scorecard-backfill"),  # one-time
+                    asyncio.create_task(self._challenger_loop(), name="mifal-challenger"),
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -1152,6 +1154,22 @@ class Runtime:
                         pass
         finally:
             self.bus.unlisten(on_event)
+
+    async def _challenger_loop(self) -> None:
+        """The Challenger's weekly pass (#1213): every `CHALLENGER_CHECK_S` it asks `weekly_pass` to look at the costliest
+        flagged runs, which does nothing while the toggle is off or once the ISO week has had its pass. A failure is logged;
+        it never stops the loop."""
+        from . import challenger_look
+
+        while True:
+            try:
+                with repo_context(self.repo_key):
+                    await challenger_look.weekly_pass(self)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - a failing pass never stops the loop
+                log.exception("challenger weekly pass failed")
+            await asyncio.sleep(CHALLENGER_CHECK_S)
 
     async def _reap_leftovers(self, what: str) -> None:
         """Stop every marked process of this repo that no live run owns (#487); one `warning` event per run it touched."""
