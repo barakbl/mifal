@@ -205,6 +205,21 @@ def test_needs_review_shows_risk_and_links_to_the_pr(env, ctx):
     assert buttons[1]["url"] == "u" and "callback_data" not in buttons[1]
 
 
+def test_a_fresh_hold_is_not_pushed_until_it_is_five_minutes_old(env, ctx):
+    issue(ctx, 12, title="Dark mode")
+    run(ctx, 12, 1, "succeeded", finished=ago(1), pr=40, risk="high")
+    env.push()
+    assert env.fake.sent(ALLOWED) == []  # too young: not recorded either
+    from datetime import datetime, timezone
+
+    later = datetime.now(timezone.utc).timestamp() + 6 * 60
+    env.hub.chat.notifier._now = lambda: later
+    env.push()
+    env.push()
+    assert len(env.fake.sent(ALLOWED)) == 1  # sent once, with the item's own text
+    assert "PR #40 waits for you" in env.fake.sent(ALLOWED)[0]["text"]
+
+
 # ---- once, also after a restart ------------------------------------------------------------------
 
 

@@ -18,6 +18,8 @@ class HasLevels(Protocol):
 DEFAULT_AUTO = frozenset({"resume", "send_back", "answer_environment_retry", "rerun_failed_jobs", "retry_merge", "stop_processes", "note_sibling"})
 #: auto only when the owner sets it explicitly (the settings page warns about it)
 NEVER_AUTO_UNLESS_EXPLICIT = frozenset({"close_issue", "cancel_run", "change_setting"})
+#: approving a merge is the owner's: these are a button only, whatever the settings say (never `auto`; `off` still hides them)
+OWNER_ONLY = frozenset({"mark_reviewed"})
 #: automatic actions on one problem cause; the next decision is a suggestion
 MAX_AUTO_PER_CAUSE = 2
 
@@ -29,6 +31,8 @@ def default_level(name: str) -> str:
 def level_of(settings: HasLevels, name: str) -> str:
     """`off`, `suggest` or `auto`: the owner's choice, else the default."""
     explicit = settings.levels.get(name)
+    if name in OWNER_ONLY:
+        return "off" if explicit == "off" else "suggest"
     if explicit is not None:
         return explicit
     return default_level(name)

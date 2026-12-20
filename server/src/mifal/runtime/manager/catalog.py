@@ -16,6 +16,9 @@ _META: dict[str, tuple[str, str, str]] = {
     "answer_environment_retry": ("Run", "Answer an environment problem with Retry once the cause is gone.", "Cannot be undone: the run it continued stays."),
     "rerun_failed_jobs": ("CI & merge", "Run the failed CI jobs again.", "Cannot be undone: a CI run that started cannot be stopped from here."),
     "retry_merge": ("CI & merge", "Run the merge again after a cause that has passed.", "Cannot be undone: a merge cannot be taken back."),
+    "mark_reviewed": (
+        "CI & merge", "Mark a PR held for you as reviewed, so the merge manager merges it. Only your click: the manager never does it.",
+        "Undo takes the review mark off again."),
     "rebase": ("CI & merge", "Rebase the PR on its base branch.", "Cannot be undone: the rebase has been pushed."),
     "rebase_onto_base": (
         "CI & merge", "Drop the leading commits named for another ticket (a merged blocker; carried commits after an own commit stay) and move the run's own commits onto the base, then resume.",

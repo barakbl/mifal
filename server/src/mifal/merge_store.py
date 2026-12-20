@@ -98,6 +98,18 @@ def merge_states(engine: Engine) -> dict[int, str]:
     return out
 
 
+def outcome_details(engine: Engine) -> dict[int, dict[str, Any]]:
+    """Ticket -> {"outcome", "detail", "at", "pr"} of the same row `merge_states` reads."""
+    with Session(engine) as s:
+        runs = _current_runs(s)
+        rows = list(s.exec(select(MergeOutcomeRow).order_by(col(MergeOutcomeRow.at))).all())
+    out: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        if r.run_seq == runs.get(r.ticket, 0) or r.outcome == "merged":
+            out[r.ticket] = {"outcome": r.outcome, "detail": r.detail, "at": r.at, "pr": r.pr}
+    return out
+
+
 def remember_outcomes(engine: Engine, outcomes: list[Any], head: str = "") -> None:
     """Replace the stored outcome of these tasks (`MergeOutcome`s) for the task's current run."""
     if not outcomes:

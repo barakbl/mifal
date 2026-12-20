@@ -309,6 +309,32 @@ async def _retry_merge(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, la
     return Outcome(await _merge_manager(ctx, row))
 
 
+async def _mark_reviewed(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
+    """The owner's click on a PR held for review (never run by the manager itself: `levels.OWNER_ONLY`)."""
+    n = _ticket(row)
+    rt = _runtime(ctx)
+    issue = _issue(ctx, n)
+    record = rt.index.latest_for_issue(n)
+    workflow = (issue.workflow_id if issue is not None else None) or (record.workflow_id if record else None)
+    if workflow is None:
+        raise ApplyError(409, f"#{n} is not on a board")
+    if not mm.enabled(ctx.project):
+        raise ApplyError(409, mm.OFF_MESSAGE)
+    try:
+        await asyncio.to_thread(mm.mark_reviewed, ctx.engine, rt.ports.github, n, workflow, True)
+    except (mm.NothingToReview, mm.MergeUnavailable) as exc:
+        raise ApplyError(409, str(exc)) from exc
+    ctx.bus.board()
+    return Outcome(f"Marked #{n} as reviewed; the merge manager merges it.", {"kind": "unmark", "ticket": n, "workflow": workflow})
+
+
+async def _undo_mark_reviewed(ctx: RepoContext, data: dict[str, Any]) -> str:
+    n = int(data["ticket"])
+    await asyncio.to_thread(mm.mark_reviewed, ctx.engine, None, n, str(data.get("workflow") or ""), False)
+    ctx.bus.board()
+    return f"Took the review mark off #{n}."
+
+
 async def _rebase(ctx: RepoContext, row: ManagerProblemRow, p: NoParams, label: str) -> Outcome:
     # there is no standalone "rebase this PR": the merge stage rebases a PR that is behind, so the merge manager is it
     return Outcome(await _merge_manager(ctx, row))
@@ -519,6 +545,9 @@ async def _undo_open_ticket(ctx: RepoContext, data: dict[str, Any]) -> str:
 # ---- the track record's offers (docs/manager.md, "Learning") --------------------------------------
 
 #: the actions only the track record's items offer: the board manager's agent is never offered them
+#: the actions only the owner's click runs: the board manager's agent is never offered them (a held PR's canned decision
+#: lists `mark_reviewed` itself) and `auto` never applies them
+OWNER_CLICK = ("mark_reviewed",)
 TRACK_ONLY = ("demote", "teach_repo", "report_mifal", "keep_review_model", "review_back_to_sonnet", "ask_again_later")
 #: where "Report to mifal" goes
 MIFAL_REPO = "barakbl/mifal"
@@ -850,6 +879,8 @@ _CATALOG = [
        no_undo="a CI run that started cannot be stopped from here"),
     _a("retry_merge", NoParams, "run the merge again. Good when the merge failed for a reason that has passed (the base "
        "moved, a check turned green).", _retry_merge, no_undo="a merge cannot be taken back"),
+    _a("mark_reviewed", NoParams, "mark the PR as reviewed so the merge manager merges it. Never offered to the board "
+       "manager: only the owner's click does it.", _mark_reviewed, _undo_mark_reviewed),
     _a("rebase", NoParams, "rebase the PR on its base branch (the merge manager does it for a PR that is behind).",
        _rebase, no_undo="a rebase has been pushed"),
     _a("rebase_onto_base", NoParams, "drop the LEADING commits of this branch that are named for another ticket (a blocker that "

@@ -15,6 +15,7 @@ from typing import Any, Callable
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from ... import merge_hold
 from ... import merge_manager as mm
 from ...db import IssueRow, MergeOutcomeRow, RunRow
 from ...schemas import AttentionItem
@@ -61,6 +62,8 @@ class DetectCtx:
     progress_of: Callable[[Any, Any], dict[str, Any] | None] | None = None
     #: the processes the leftover watcher flagged (`leftovers.Runaway`); None = no watcher (a standalone runtime)
     runaways: Callable[[], list[Any]] | None = None
+    #: the repo's project (reads a held PR's run record for the board manager's brief); None in a bare context
+    project: Any = None
 
 
 def cause_key(kind: str, ticket: int | str | None, run: int | str | None, head: str | None, ids: list[str] | tuple[str, ...]) -> str:
@@ -102,8 +105,15 @@ def _latest_runs(engine: Engine) -> dict[int, RunRow]:
 # ---- the attention list --------------------------------------------------------------------------
 
 
+#: a PR the merge manager holds for the owner is one problem whichever of these two kinds it is in (#1186): a failed
+#: stage that says "review before merging" and the `needs_review` outcome that follows share one cause key
+HOLD_KINDS = ("merge_failed", "needs_review")
+
+
 def attention_cause_key(item: AttentionItem) -> str:
     """The cause key of a plain attention item; the manager item that replaces it in the list has the same one."""
+    if item.kind in HOLD_KINDS:
+        return cause_key("merge_hold", item.issue_number, item.run_seq, "", [])
     return cause_key(item.kind, item.issue_number, item.run_seq, "", [item.id])
 
 
@@ -114,10 +124,12 @@ def from_attention(ctx: DetectCtx) -> list[Problem]:
     for item in ctx.attention():
         if item.kind not in ATTENTION_KINDS:
             continue
+        detail: dict[str, Any] = {"attention_id": item.id, "title": item.title}
+        if item.kind in HOLD_KINDS and item.issue_number is not None and item.run_seq is not None:
+            detail["hold"] = merge_hold.facts_for(ctx.project, ctx.engine, item.issue_number, item.run_seq).to_dict()
         out.append(Problem(
             key=attention_cause_key(item), kind=item.kind,
-            ticket=item.issue_number, summary=item.summary, link=item.link, run_seq=item.run_seq,
-            detail={"attention_id": item.id, "title": item.title},
+            ticket=item.issue_number, summary=item.summary, link=item.link, run_seq=item.run_seq, detail=detail,
         ))
     return out
 

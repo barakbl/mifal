@@ -19,7 +19,7 @@ from sqlmodel import Session, col, select
 
 from .runtime.states import is_failed_or_interrupted
 from . import merge_manager as mm
-from . import risk_diff
+from . import merge_hold, risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import IssueRow, RunRow
 from .runtime import integration
@@ -55,6 +55,7 @@ class MergeView:
         self.marks = mm.review_marks(ctx.engine) if self.on else {}
         self.states = mm.merge_states(ctx.engine) if self.on else {}
         self.stages = mm.stage_records(ctx.engine) if self.on else {}
+        self.outcomes = mm.outcome_details(ctx.engine) if self.on else {}
         self.viewer = mm.cached_viewer(ctx.engine)  # the account mifal runs as; None until the sync has read it
         self.defaults = mm.global_defaults(ctx.project)
         self._rules: dict[str | None, MergeRules] = {}
@@ -83,11 +84,13 @@ class MergeView:
             return "needs_review"  # merging is off: nothing merges without the owner
         state, stage = self.stage(number, run_seq)
         if state in _FAILED_STATES:
-            return "merge_failed"
+            return "needs_review" if _held_for_review(stage) else "merge_failed"  # a replaced PR waits for the owner
         if state in _MERGING_STATES or (stage is not None and stage.get("status") == "running"):
             return "merging"
         if mm.mark_matches_run(self.marks.get(number), pr, run_seq):
             return "merging"  # marked: the merge manager merges it
+        if state == "needs_review":
+            return "needs_review"  # the merge manager holds it (a replaced head, autonomy, risk): its word, not a re-derivation
         rules = self.rules(workflow_id)
         level = _risk_level(risk_json)
         if self.risk_mode == "enforce":
@@ -96,6 +99,11 @@ class MergeView:
             if mm.may_auto_merge(rules, author):
                 return "merging"
         return "needs_review"
+
+
+def _held_for_review(stage: dict[str, Any] | None) -> bool:
+    """A failed merge stage that ended in "review before merging" (the PR was replaced by a run): the PR waits for the owner."""
+    return stage is not None and stage.get("status") == "failed" and stage.get("category") == "review"
 
 
 class _Seq:
@@ -156,6 +164,19 @@ def _latest_runs(ctx: RepoContext) -> tuple[dict[int, tuple[RunRow, str | None]]
     return latest, issues
 
 
+def _hold_facts(view: MergeView, ctx: RepoContext, number: int, run: RunRow, stage: dict[str, Any] | None) -> merge_hold.HoldFacts:
+    detail = str((view.outcomes.get(number) or {}).get("detail") or "")
+    return merge_hold.hold_facts(ctx.project, ctx.engine, number, run.seq, run.pr_number, stage, detail)
+
+
+def _hold_text(view: MergeView, ctx: RepoContext, number: int, run: RunRow, stage: dict[str, Any] | None, fallback: str) -> str:
+    """The real reason a PR waits for the owner (the stage's summary, the replacing run, its reviews and CI, what is
+    stacked behind it); `fallback` only when nothing more is known."""
+    if not view.on:
+        return fallback
+    return merge_hold.text(_hold_facts(view, ctx, number, run, stage), fallback)
+
+
 def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     latest, issues = _latest_runs(ctx)
     view = MergeView(ctx)
@@ -195,18 +216,22 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
                 state = view.states.get(number)
                 n = stage.get("n") if stage else None
                 since = (stage or {}).get("finished_at") or run.finished_at
+                summary = _merge_summary(stage, state) or f"The merge of PR #{run.pr_number} failed"
+                behind = merge_hold.stacked_text(_hold_facts(view, ctx, number, run, stage).stacked)
                 out.append(AttentionItem(
                     id=_id("merge_failed", ctx.id, number, n if n is not None else run.seq), kind="merge_failed",
-                    since=since, summary=_merge_summary(stage, state) or f"The merge of PR #{run.pr_number} failed",
+                    since=since, summary=f"{summary} {behind}" if behind else summary,
                     action="retry_merge", link=board_link, **base,
                 ))
             elif bucket == "needs_review":
                 head = (stage or {}).get("head") or ""
-                why = (f"PR #{run.pr_number} waits for you to mark it reviewed" if view.on
-                       else f"PR #{run.pr_number} waits for you: merging is off")
+                fallback = (f"PR #{run.pr_number} waits for you to mark it reviewed" if view.on
+                            else f"PR #{run.pr_number} waits for you: merging is off")
+                since = (stage or {}).get("finished_at") if _held_for_review(stage) else None
                 out.append(AttentionItem(
                     id=_id("needs_review", ctx.id, number, run.pr_number, run.seq, head), kind="needs_review",
-                    since=run.finished_at, summary=why, action="mark_reviewed", link=board_link, **base,
+                    since=since or run.finished_at, summary=_hold_text(view, ctx, number, run, stage, fallback),
+                    action="mark_reviewed", link=board_link, **base,
                 ))
     return out
 
@@ -585,7 +610,7 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
         out.append(AttentionItem(
             id=_id("manager", row.key, row.last_decision_id), kind=_manager_kind(row), repo=ctx.id, repo_name=name,
             workflow=issue.workflow_id if issue is not None else None, issue_number=row.ticket,
-            title=issue.title if issue is not None else "", since=event.at if event is not None else row.first_seen,
+            title=issue.title if issue is not None else "", since=row.first_seen if event is None or row.kind in store.HOLD_KINDS else event.at,  # a held PR: since the hold, not the decision
             summary=str(data.get("analysis") or row.summary), action="manager_apply",
             link=row.link or repo_link(ctx.id), problem_key=row.key, promotion=offer,
             forecast=_forecast_of(options, recommended),

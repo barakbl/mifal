@@ -390,6 +390,11 @@ def stage_records(engine: Engine) -> dict[int, dict[str, Any]]:
     return merge_store.stage_records(engine)
 
 
+def outcome_details(engine: Engine) -> dict[int, dict[str, Any]]:
+    """Issue number -> the task's latest outcome with its detail, see `merge_store.outcome_details`."""
+    return merge_store.outcome_details(engine)
+
+
 def write_stage(engine: Engine, number: int, record: dict[str, Any] | None, shown: bool = True) -> None:
     merge_store.write_stage(engine, number, record, shown)
 
@@ -770,6 +775,10 @@ def _replaced_head(
         log.warning("merge: could not read an earlier run of #%s: %s", number, exc)
         return _UNREADABLE, run_seq
     return None, run_seq
+
+
+replaced_head = _replaced_head  # public name for the hold text (`merge_hold`)
+UNREADABLE = _UNREADABLE
 
 
 def ci_passed_on(project: Project, engine: Engine, number: int, run_seq: int, head: str) -> bool:

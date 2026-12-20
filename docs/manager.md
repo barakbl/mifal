@@ -150,7 +150,7 @@ plain item shows again. Telegram pushes the item with one button per option (the
 description for the prompt, an `undo` when one is possible, and a call to code that already exists. None has logic of its own.
 
 * Run: `resume`, `retry_scratch`, `send_back(note, model?, effort?)` (a model and effort, `sonnet`/`opus` and `low`..`max`, only when the Coder lacked the skill: they set the ticket's model override as the owner's change, #1066; the default level stays, the person decides), `answer_environment_retry`, `stop_processes` (the processes a step left running, #487).
-* CI and merge: `rerun_failed_jobs`, `retry_merge`, `rebase`, `quarantine_test(test_id)` (opens the quarantine PR of
+* CI and merge: `rerun_failed_jobs`, `retry_merge`, `mark_reviewed` (the owner's click only: never offered to the agent and never `auto`, whatever the level), `rebase`, `quarantine_test(test_id)` (opens the quarantine PR of
   `flaky.py`). There is no standalone "rebase this PR": `rebase` runs the merge manager for the ticket, which rebases a
   PR that is behind its base.
 * `rebase_onto_base`: for a stale stack (the blocker was squash-merged and its commits are still on the branch). It drops
@@ -445,3 +445,10 @@ Every action in the catalog says which states of the ticket's latest run it acce
 ## The review card (#1067)
 
 A run that waits for a person shows one card, in the Inbox (`manager` item) and on the run page (the "Not done?" review and the questions). Its parts, in order, come from the attention item: what happened (`summary`, three lines, "More" for the rest); why it is stuck (a chip from `cause`); the options (label, `why`, and a cost or time line: the recommended option's `forecast`, else the first `bad` line); the usual choice (`usual_choice`, a muted line under the options, only when it exists); and "Send back to the Coder". The send-back part opens from the `send_back` option when `GET /issues/{n}/review/coder-model` answers: the note starts from the option's `note`, the model toggle and effort start from the preset (`why` under them), the estimate line reads the preset's `estimate` (and `GET /issues/{n}/model/estimate` when the owner changes it), and Send posts `POST /issues/{n}/review/answer` with `answers: ["coder"]`, `note`, `model` and `effort`. Without a waiting "not done" review (409) the option applies as any other. Without a decision the run page shows the plain form.
+
+
+## A PR held for the owner (#1186)
+
+A PR the merge manager holds for the owner is one problem from the hold until it merges or the owner marks it. `merge_failed` (a failed stage that ended in "review before merging") and `needs_review` share one cause key (`detect.attention_cause_key`), so a PR that moves between the two is the same problem: `store.upsert_problem` changes its kind in place, logs "Moved from X to Y" and decides it again; it is never closed as "Cause gone".
+
+The attention item, the brief ("The merge" section) and the inbox and Telegram line carry the stage's reason, the run that replaced the PR's head with both heads, that run's reviews and CI, and the PRs stacked behind it (`merge_hold.py`). When the PR was replaced by a run whose own reviews all approved and whose CI passed, the decision is made without a model call and recommends **Mark reviewed**: the owner's click. Telegram pushes the item once the hold is 5 minutes old (`notify.HOLD_NOTIFY_AFTER_S`).
