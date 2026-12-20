@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from ..db import FindingRow, FollowUp, utcnow
@@ -195,6 +196,16 @@ def _follow_up_map(session: Session, record: RunRecord) -> dict[tuple[str, str],
 def record_run(engine: Engine, paths: RuntimePaths, record: RunRecord) -> int:
     """Upsert the run's finding rows (and drop rows of steps that no longer exist). Returns the number of rows.
     `outcome_at` moves only when the outcome changes. Safe to repeat."""
+    for attempt in (1, 2):
+        try:
+            return _record_run_once(engine, paths, record)
+        except IntegrityError:  # a second writer inserted the same (step, ordinal) between our read and insert
+            if attempt == 2:
+                raise
+    raise AssertionError("unreachable")
+
+
+def _record_run_once(engine: Engine, paths: RuntimePaths, record: RunRecord) -> int:
     now: datetime = utcnow()
     with Session(engine) as s:
         wanted = compute(record, paths, _follow_up_map(s, record))

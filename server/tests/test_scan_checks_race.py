@@ -125,3 +125,40 @@ def test_skill_session_start_twice_replaces_the_row(mifal_home):
     with Session(home_engine(home)) as s:
         rows = s.exec(select(ChatSessionRow)).all()
     assert [r.skill_id for r in rows] == ["b"]
+
+
+def test_runindex_upsert_survives_a_competing_insert(tmp_path, monkeypatch):
+    """RunIndex.upsert reads (ticket, seq) then inserts; a row that lands in between is merged on the retry."""
+    from sqlalchemy import create_engine
+    from sqlmodel import Session, SQLModel, select
+
+    from mifal.db import RunRow
+    from mifal.runtime import runindex
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'r.db'}")
+    SQLModel.metadata.create_all(engine)
+    idx = runindex.RunIndex.__new__(runindex.RunIndex)
+    idx.engine = engine
+    record = type("R", (), {"ticket": "1", "seq": 1})()
+    fired = []
+
+    def fake_row(r):
+        return RunRow(ticket=r.ticket, seq=r.seq, kind="issue", status="running")
+
+    monkeypatch.setattr(runindex, "_row", fake_row)
+    real_exec = Session.exec
+
+    def exec_hook(self, stmt, *a, **kw):
+        res = real_exec(self, stmt, *a, **kw)
+        if not fired:
+            fired.append(1)
+            with Session(engine) as other:
+                other.add(fake_row(record))
+                other.commit()
+        return res
+
+    monkeypatch.setattr(Session, "exec", exec_hook)
+    idx.upsert(record)  # type: ignore[arg-type]
+    monkeypatch.undo()
+    with Session(engine) as s:
+        assert len(s.exec(select(RunRow)).all()) == 1

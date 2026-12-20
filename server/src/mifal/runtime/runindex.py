@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Engine, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, delete, select
 
 from .states import FAILED_OR_CANCELLED, LISTED_ACTIVE, LIVE, QUEUED_OR_RUNNING, is_failed_or_cancelled
@@ -189,15 +190,24 @@ class RunIndex:
         self.paths = RuntimePaths(project)
 
     def upsert(self, record: RunRecord) -> None:
-        new = _row(record)
-        with Session(self.engine) as s:
-            old = s.exec(select(RunRow).where(RunRow.ticket == record.ticket, RunRow.seq == record.seq)).first()
-            if old is not None:
-                new.id = old.id
-                s.merge(new)
-            else:
-                s.add(new)
-            s.commit()
+        # Read-then-insert on UNIQUE(ticket, seq): a second writer can insert the row between the read and the insert.
+        # The loser rolls back and goes again; the second read finds the row, so it takes the merge branch.
+        for attempt in (1, 2):
+            new = _row(record)
+            try:
+                with Session(self.engine) as s:
+                    old = s.exec(
+                        select(RunRow).where(RunRow.ticket == record.ticket, RunRow.seq == record.seq)).first()
+                    if old is not None:
+                        new.id = old.id
+                        s.merge(new)
+                    else:
+                        s.add(new)
+                    s.commit()
+                return
+            except IntegrityError:
+                if attempt == 2:
+                    raise
 
     def reindex(self) -> None:
         records: list[RunRecord] = []
