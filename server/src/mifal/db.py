@@ -776,6 +776,9 @@ class IdeaRow(SQLModel, table=True):
     ticket_number: int | None = None  # the ticket of an In work idea
     closed_reason: str | None = None
     ready_suggested: bool = False
+    ticket_numbers_json: str = "[]"  # an idea split into several tickets (`ticket_number` stays the first)
+    sketch_json: str = ""  # the whiteboard scene (Excalidraw elements) as JSON; empty = no sketch
+    cost_usd: float = 0.0  # what the model calls made for this idea cost, in total (later tickets add to it)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -805,6 +808,33 @@ class IdeaBriefVersionRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class IdeaFileRow(SQLModel, table=True):
+    """A file attached to an idea. The bytes live in `<repo>/.mifal/runtime/ideas/<id>/` under `stored_name`."""
+
+    __tablename__ = "idea_files"
+
+    id: int | None = Field(default=None, primary_key=True)
+    idea_id: int = Field(index=True)
+    name: str  # as shown: the client's file name, without any folder
+    stored_name: str  # on disk: a generated name, never the client's path
+    mime: str = "application/octet-stream"
+    size: int = 0
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class IdeaLinkRow(SQLModel, table=True):
+    """A link of an idea to a URL, a ticket, a brain note or another idea."""
+
+    __tablename__ = "idea_links"
+
+    id: int | None = Field(default=None, primary_key=True)
+    idea_id: int = Field(index=True)
+    kind: str  # url | ticket | brain | idea
+    target: str
+    label: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 REPO_TABLES = [
     SuggestionRow.__table__, DeploymentRow.__table__, ManagerProblemRow.__table__, ManagerEventRow.__table__,
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
@@ -812,7 +842,7 @@ REPO_TABLES = [
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,
     HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
     PremortemRiskRow.__table__, EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
-    IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__,
+    IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__, IdeaFileRow.__table__, IdeaLinkRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

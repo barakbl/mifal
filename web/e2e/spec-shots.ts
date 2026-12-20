@@ -1,0 +1,35 @@
+// Spec-review screenshots (docs: "Requirements to verify by screenshot"): <screen>--<state>/<viewport>-<theme>.png under
+// $MIFAL_SPEC_SHOTS_DIR, listed in index.json (several tests merge into it).
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Page } from '@playwright/test'
+
+export const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
+export const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 860 }] as const
+export const THEMES = ['light', 'dark'] as const
+
+interface Shot { requirement: string; screen: string; state: string; viewport: string; theme: string; file: string }
+
+function record(shot: Shot) {
+  const index = path.join(SHOTS, 'index.json')
+  const cur = fs.existsSync(index) ? (JSON.parse(fs.readFileSync(index, 'utf8')) as { shots: Shot[] }) : { shots: [] }
+  cur.shots = [...cur.shots.filter((s) => s.file !== shot.file || s.requirement !== shot.requirement), shot]
+  fs.writeFileSync(index, JSON.stringify(cur, null, 1))
+}
+
+/** One screenshot per viewport and theme; `ready` runs after each resize and must wait for what the shot shows. */
+export async function shoot(page: Page, requirement: string, screen: string, state: string, ready: () => Promise<void>) {
+  for (const v of VIEWPORTS) {
+    for (const theme of THEMES) {
+      await page.setViewportSize({ width: v.width, height: v.height })
+      await page.emulateMedia({ colorScheme: theme })
+      await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
+      await ready()
+      await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished'))
+      const file = `${screen}--${state}/${v.name}-${theme}.png`
+      fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })
+      await page.screenshot({ path: path.join(SHOTS, file) })
+      record({ requirement, screen, state, viewport: v.name, theme, file })
+    }
+  }
+}

@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .chat import BoardOp
+
 IdeaMaturity = Literal["spark", "shaping", "ready", "in_work", "closed"]
 IdeaStatus = Literal["active", "needs_you", "parked"]
 IdeaSource = Literal["page", "header", "cli", "telegram", "run", "claude", "surprise"]
@@ -18,6 +20,26 @@ class IdeaNote(BaseModel):
     text: str
     via: str = "page"
     created_at: str
+
+
+IdeaLinkKind = Literal["url", "ticket", "brain", "idea"]
+TicketState = Literal["open", "closed", "merged"]
+
+
+class IdeaFile(BaseModel):
+    id: int
+    name: str
+    mime: str
+    size: int
+    is_image: bool = False
+    created_at: str
+
+
+class IdeaLink(BaseModel):
+    id: int
+    kind: IdeaLinkKind
+    target: str
+    label: str = ""
 
 
 class IdeaView(BaseModel):
@@ -34,6 +56,13 @@ class IdeaView(BaseModel):
     ticket_number: int | None = None
     closed_reason: str | None = None
     ready_suggested: bool = False
+    ticket_numbers: list[int] = []
+    ticket_state: TicketState | None = None  # of `ticket_number`, from the issue cache
+    ticket_closed_unmerged: bool = False  # the ticket was closed (wontfix): the idea does not reopen by itself
+    total_cost_usd: float = 0.0
+    files: list[IdeaFile] = []
+    links: list[IdeaLink] = []
+    has_sketch: bool = False
     created_at: str
     updated_at: str
 
@@ -66,3 +95,47 @@ class IdeaPatch(BaseModel):
 class IdeaCreated(BaseModel):
     idea: IdeaView
     suggested_tags: list[str]
+
+
+class BriefVersion(BaseModel):
+    version: int
+    text: str
+    by: str
+    created_at: str
+
+
+class BriefVersions(BaseModel):
+    versions: list[BriefVersion]
+
+
+class BriefSave(BaseModel):
+    text: str = Field(max_length=60_000)
+    by: str = Field(default="you", max_length=40)
+
+
+class LinkIn(BaseModel):
+    kind: IdeaLinkKind
+    target: str = Field(min_length=1, max_length=500)
+    label: str = Field(default="", max_length=200)
+
+
+class CloseIdea(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
+class SketchSave(BaseModel):
+    scene: list[dict] = Field(default_factory=list, max_length=500)
+    png_b64: str | None = Field(default=None, max_length=2_000_000)
+
+
+class SketchView(BaseModel):
+    scene: list[dict] = []
+    has_png: bool = False
+    drawing: bool = False  # the AI is drawing: `ops` is the next batch to apply
+    ops_id: int = 0
+    ops: list[BoardOp] = []
+
+
+class SketchOps(BaseModel):
+    ops: list[BoardOp] = Field(max_length=40)
+    drawing: bool = False  # more batches follow

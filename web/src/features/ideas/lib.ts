@@ -74,3 +74,17 @@ export function tagCounts(ideas: Idea[], starter: string[]): { tag: string; coun
   for (const i of ideas) for (const t of i.tags) counts.set(t, (counts.get(t) ?? 0) + 1)
   return [...counts].map(([tag, count]) => ({ tag, count }))
 }
+
+/** "Captured from Telegram · the note" / "Captured on the Ideas page": where an idea came from, for the detail header. */
+export function sourceText(i: Pick<Idea, 'source_kind' | 'source_detail'>): string {
+  const label = SOURCE_LABEL[i.source_kind] ?? i.source_kind
+  const where = i.source_kind === 'page' ? 'the Ideas page' : i.source_kind === 'header' ? 'Quick add' : label
+  return i.source_detail ? `Captured from ${where} · ${i.source_detail}` : `Captured from ${where}`
+}
+
+export function maturityLabel(m: IdeaMaturity): string {
+  return MATURITIES.find((x) => x.id === m)?.label ?? m
+}
+
+/** How long a deleted idea can be brought back, from the click (the list and the detail page). */
+export const UNDO_MS = 6000

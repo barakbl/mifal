@@ -55,3 +55,17 @@ def test_notes_are_kept_verbatim_and_in_order(tmp_path):
         assert [n.text for n in notes] == [text, "later thought"]
         assert [n.via for n in notes] == ["cli", "page"]
         assert ideas.tags_of(row) == ["b", "a"]
+
+
+def test_save_brief_numbers_versions_and_skips_an_unchanged_text(tmp_path):
+    from sqlmodel import Session, SQLModel, create_engine
+
+    engine = create_engine(f"sqlite:///{tmp_path}/t.db")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as s:
+        row = ideas.create_idea(s, "Offline mode", [], "page")
+        assert ideas.save_brief(s, row, "## Problem\nA", "you").version == 1
+        assert ideas.save_brief(s, row, "## Problem\nA\n", "you") is None
+        assert ideas.save_brief(s, row, "## Problem\nB", "grill").version == 2
+        assert [(v.version, v.by) for v in ideas.brief_versions(s, row.id)] == [(1, "you"), (2, "grill")]
+        assert ideas.restore_version(s, row, 1).version == 3 and row.brief == "## Problem\nA"

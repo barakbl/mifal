@@ -185,7 +185,7 @@ from .skills import (
 )
 from .screens import ScreenRequest, ScreenStateShots, ScreenStatus, ScreenStatusName, ScreensState
 from .ideas import (
-    AddNote, IdeaCreated, IdeaList, IdeaMaturity, IdeaNote, IdeaPatch, IdeaSource, IdeaStatus, IdeaView, MAX_IDEA_TEXT, NewIdea,
+    AddNote, BriefSave, BriefVersion, BriefVersions, CloseIdea, IdeaCreated, IdeaFile, IdeaLink, IdeaLinkKind, IdeaList, LinkIn, SketchOps, SketchSave, SketchView, TicketState, IdeaMaturity, IdeaNote, IdeaPatch, IdeaSource, IdeaStatus, IdeaView, MAX_IDEA_TEXT, NewIdea,
 )
 from .spec import AnswerItem, SaveAnswersRequest, Requirement, RequirementKind, Verify
 from .design_feedback import FeedbackRefineRequest, ReviewComment, ReviewImport, ReviewViewport
@@ -214,7 +214,7 @@ from .workflow import (
 )
 
 __all__ = [
-    "AddNote", "IdeaCreated", "IdeaList", "IdeaMaturity", "IdeaNote", "IdeaPatch", "IdeaSource", "IdeaStatus", "IdeaView", "MAX_IDEA_TEXT", "NewIdea",
+    "AddNote", "BriefSave", "BriefVersion", "BriefVersions", "CloseIdea", "IdeaFile", "IdeaLink", "IdeaLinkKind", "LinkIn", "SketchOps", "SketchSave", "SketchView", "TicketState", "IdeaCreated", "IdeaList", "IdeaMaturity", "IdeaNote", "IdeaPatch", "IdeaSource", "IdeaStatus", "IdeaView", "MAX_IDEA_TEXT", "NewIdea",
     "AddJob", "AddJobList", "AddJobRequest", "AddJobStep", "AddOptions", "GitHubOwners", "GitHubRepoItem", "GitHubRepoList",
     "IgnoreRequest", "IgnoreResult", "JobKind", "JobStatus", "JobStepId", "JobStepStatus", "NameFree", "ParsedRef", "ParseRefRequest",
     "ReviewFile", "ReviewRequest", "ReviewResult",
