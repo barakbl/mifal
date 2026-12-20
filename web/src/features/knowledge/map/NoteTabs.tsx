@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { FileTextIcon, GitCommitHorizontalIcon, LinkIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { BrainNoteDetail, BrainNoteRelated } from '@/lib/api/types'
+import { Button } from '@/components/ui/button'
+import { useFillerOn } from '../hooks'
 import { NoteMarkdown } from './NoteMarkdown'
 
 export const dayOf = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : '—')
@@ -71,16 +73,31 @@ export function OverviewTab({ d, onFull }: { d: BrainNoteDetail; onFull: () => v
 
 const HOW_TONE: Record<string, string> = { opened: 'border-sky-500/40 text-sky-700 dark:text-sky-300', cited: 'border-emerald-500/40 text-emerald-700 dark:text-emerald-300', shown: 'border-border text-muted-foreground', inlined: 'border-violet-500/40 text-violet-700 dark:text-violet-300' }
 
+/** A note that stopped being used as filler (docs/brain.md §12): the day, and the owner's switch. */
+function FillerOff({ id, since }: { id: string; since: string }) {
+  const fill = useFillerOn()
+  return (
+    <div data-testid="note-filler-off" className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed p-3 text-sm">
+      <span>Not used as filler since {since}</span>
+      <Button type="button" size="sm" variant="outline" className="max-md:h-11" data-testid="note-filler-on" disabled={fill.isPending} onClick={() => fill.mutate(id)}>
+        Turn filler back on
+      </Button>
+    </div>
+  )
+}
+
 export function UsageTab({ d }: { d: BrainNoteDetail }) {
   const n = d.note
-  const tiles: [string, number, string][] = [['Shown', n.shown, 'in briefings'], ['Opened', n.opened, 'read in full'], ['Cited', n.cited, 'in a step result'], ['Inlined', n.inlined, 'pasted in a prompt']]
+  const tiles: [string, number, string][] = [['Shown', n.shown, 'in briefings'], ['Delivered', n.delivered, `in a prompt, ${n.relevant} matched`], ['Opened', n.opened, 'read in full'], ['Cited', n.cited, 'in a step result'], ['Inlined', n.inlined, 'pasted in a prompt']]
   return (
     <div className="grid gap-4" data-testid="note-usage">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {tiles.map(([k, v, sub]) => (
           <div key={k} className="grid gap-0.5 rounded-xl border p-3"><span className="text-xs text-muted-foreground">{k}</span><span className="text-xl font-semibold tabular-nums">{v}</span><span className="text-[11px] text-muted-foreground">{sub}</span></div>
         ))}
       </div>
+      {n.last_delivered && muted(`Last delivered ${when(n.last_delivered)} (${dayOf(n.last_delivered)})`)}
+      {n.filler_off_since && <FillerOff id={n.id} since={n.filler_off_since} />}
       {muted(`Last used ${when(n.last_used)}${n.last_used ? ` (${dayOf(n.last_used)})` : ''} · from the steps’ brain.json`)}
       {d.uses.length === 0 ? (
         <div className="grid gap-1 rounded-xl border border-dashed p-4 text-sm"><strong>No agent has opened this note yet</strong><span className="text-muted-foreground">It was shown {n.shown} time{n.shown === 1 ? '' : 's'} in briefings. If it stays unopened it may need a clearer title.</span></div>

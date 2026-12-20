@@ -23,6 +23,9 @@ from .paths import BRAIN_JSON, OUTPUT_MD, TRACE_JSONL
 
 log = logging.getLogger("mifal.brain_usage")
 
+#: the reasons that count a delivery as relevant (the note matched the failure or the step's files)
+RELEVANT_REASONS = ("failure", "paths")
+
 _PREFIX_WORDS = {"uv", "run", "env", "time", "nohup", "sudo", "exec"}
 _READERS = {"cat", "head", "tail", "less", "more", "sed", "bat", "nl", "awk"}
 _SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", ";;", "|&"}
@@ -168,6 +171,7 @@ def menu_ids(menu: str) -> list[str]:
 
 def build(
     vault: Path, trace: Path, output_text: str, shown: list[str], inlined: list[str], injected: list[str] | None = None,
+    *, reasons: dict[str, str] | None = None, pack_bytes: int | None = None,
 ) -> dict[str, Any]:
     entries = trace_entries(trace)
     data: dict[str, Any] = {
@@ -177,6 +181,11 @@ def build(
     }
     if injected:  # toggle `mifal-260-brain-pack`: the notes put in the prompt in full
         data["injected"] = list(dict.fromkeys(injected))
+        picked = {n: r for n, r in (reasons or {}).items() if n in data["injected"]}
+        if picked:  # why each note was picked: failure | paths | text | filler (docs/brain.md §11)
+            data["reasons"] = picked
+        if pack_bytes:
+            data["bytes"] = int(pack_bytes)
     return data
 
 
@@ -195,6 +204,18 @@ def _add(rows: dict[str, BrainNoteUse], data: dict[str, Any], ts: datetime) -> N
             setattr(row, field, getattr(row, field) + 1)
             if field != "shown" and (row.last_used is None or ts > row.last_used):
                 row.last_used = ts
+    reasons = data.get("reasons") if isinstance(data.get("reasons"), dict) else {}
+    for nid in data.get("injected") or []:
+        if not isinstance(nid, str):
+            continue
+        row = _bump(rows, nid)
+        row.delivered += 1
+        if row.last_delivered is None or ts > row.last_delivered:
+            row.last_delivered = ts
+        if reasons.get(nid) in RELEVANT_REASONS:
+            row.relevant += 1
+            if row.last_relevant is None or ts > row.last_relevant:
+                row.last_relevant = ts
 
 
 _LOCK = threading.Lock()  # `apply` and `rebuild` must not interleave: a rebuild would drop a step counted meanwhile
@@ -203,7 +224,7 @@ _LOCK = threading.Lock()  # `apply` and `rebuild` must not interleave: a rebuild
 def apply(engine: Engine, data: dict[str, Any], ts: datetime | None = None) -> None:
     """Add one finished step's `brain.json` to the counters (+1 per note and list)."""
     ts = ts or utcnow()
-    ids = {n for f in ("shown", "inlined", "opened", "cited") for n in data.get(f) or [] if isinstance(n, str)}
+    ids = {n for f in ("shown", "inlined", "opened", "cited", "injected") for n in data.get(f) or [] if isinstance(n, str)}
     if not ids:
         return
     with _LOCK, Session(engine) as s:

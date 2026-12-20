@@ -4,6 +4,7 @@ per-note counters and their rebuild from the step folders."""
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -251,3 +252,84 @@ def test_cited_text_is_the_diagnosis_for_a_repair_step() -> None:
 
     out = RepairOutput(diagnosis_md="The pin is stale, see [[topics/pytest]].")
     assert _final_text(SimpleNamespace(text="chatter"), out) == "The pin is stale, see [[topics/pytest]]."  # type: ignore[arg-type]
+
+
+# ---- delivered and relevant (docs/brain.md §11) ---------------------------------------------------------
+
+
+def _delivered_step(root: Path, step: str, vault: Vault, reasons: dict[str, str] | None, ts: datetime) -> dict:
+    d = root / "1" / "runs" / "1" / "steps" / step
+    write_trace(d / "trace.jsonl", [bash("ls")])
+    ids = ["topics/pytest", "repos/acme/app/gotchas/uv"]
+    data = brain_usage.build(vault.path, d / "trace.jsonl", "", ids, [], ids, reasons=reasons, pack_bytes=1234)
+    (d / "brain.json").write_text(json.dumps(data))
+    os.utime(d / "brain.json", (ts.timestamp(), ts.timestamp()))
+    return data
+
+
+def _use(engine) -> dict[str, tuple]:
+    return {k: (r.delivered, r.relevant, r.last_delivered, r.last_relevant) for k, r in brain_usage.counters(engine).items()}
+
+
+def test_build_stores_reasons_of_the_injected_notes_and_the_bytes(vault: Vault, tmp_path: Path) -> None:
+    data = brain_usage.build(
+        vault.path, tmp_path / "none.jsonl", "", ["a", "b"], [], ["a", "b"],
+        reasons={"a": "failure", "b": "filler", "gone": "paths"}, pack_bytes=900,
+    )
+    assert data["reasons"] == {"a": "failure", "b": "filler"} and data["bytes"] == 900
+    plain = brain_usage.build(vault.path, tmp_path / "none.jsonl", "", ["a"], [])
+    assert "reasons" not in plain and "bytes" not in plain
+
+
+def test_delivered_and_relevant_counters_and_rebuild_agree(vault: Vault, engine, tmp_path: Path) -> None:
+    root = tmp_path / "runtime"
+    t1, t2, t3 = (datetime(2026, 12, d, 10, tzinfo=timezone.utc) for d in (1, 2, 3))
+    pytest_note, uv = "topics/pytest", "repos/acme/app/gotchas/uv"
+    steps = [
+        ("01-a", {pytest_note: "failure", uv: "filler"}, t1),
+        ("02-b", {pytest_note: "filler", uv: "paths"}, t2),
+        ("03-old", None, t3),  # an older brain.json: delivered, not relevant
+    ]
+    for name, reasons, ts in steps:
+        brain_usage.apply(engine, _delivered_step(root, name, vault, reasons, ts), ts)
+    live = _use(engine)
+    assert live[pytest_note] == (3, 1, t3, t1)
+    assert live[uv] == (3, 1, t3, t2)
+    assert brain_usage.rebuild(engine, root, vault.path) == 3
+    assert _use(engine) == live
+
+
+def test_rebuild_keeps_the_owners_filler_switch(vault: Vault, engine, tmp_path: Path) -> None:
+    from sqlmodel import Session
+
+    from mifal.db import BrainFillerOverride
+
+    with Session(engine) as s:
+        s.add(BrainFillerOverride(note_id="topics/pytest"))
+        s.commit()
+    brain_usage.rebuild(engine, tmp_path / "runtime", vault.path)
+    with Session(engine) as s:
+        assert s.get(BrainFillerOverride, "topics/pytest") is not None
+
+
+def test_the_new_columns_and_table_are_added_to_an_old_database(tmp_path: Path) -> None:
+    from sqlalchemy import create_engine, inspect, text
+
+    from mifal.db import create_tables
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with engine.begin() as c:
+        c.execute(text(
+            "CREATE TABLE brain_note_use (note_id VARCHAR PRIMARY KEY, shown INTEGER, inlined INTEGER, opened INTEGER, "
+            "cited INTEGER, last_used DATETIME)"))
+        c.execute(text("INSERT INTO brain_note_use VALUES ('topics/x', 3, 0, 1, 0, NULL)"))
+        c.execute(text(
+            "CREATE TABLE brain_recheck (id INTEGER PRIMARY KEY, note_id VARCHAR, reason VARCHAR, pr INTEGER, files VARCHAR, "
+            "queued_at DATETIME, done_at DATETIME, answer VARCHAR)"))
+    create_tables(engine)
+    insp = inspect(engine)
+    assert {"delivered", "relevant", "last_delivered", "last_relevant"} <= {c["name"] for c in insp.get_columns("brain_note_use")}
+    assert "evidence" in {c["name"] for c in insp.get_columns("brain_recheck")}
+    assert "brain_filler_override" in insp.get_table_names()
+    row = brain_usage.counters(engine)["topics/x"]
+    assert (row.shown, row.opened, row.delivered, row.relevant) == (3, 1, 0, 0)  # old data kept, new counters at zero

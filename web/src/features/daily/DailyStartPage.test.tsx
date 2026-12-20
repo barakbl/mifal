@@ -176,6 +176,21 @@ describe('DailyStartPage', () => {
     expect(screen.getByTestId('daily-recap-line')).toHaveTextContent('Nothing happened in the last 7 days')
   })
 
+  it('has one brain line when a note warned about a failure or was flagged, and none otherwise', async () => {
+    m.dailyPreview.mockResolvedValue({ ...READY, recap: recap({ brain: { warned: 3, missed: 2, flagged: 1 } }) })
+    const { unmount } = renderPage()
+    expect(await screen.findByTestId('recap-brain')).toHaveTextContent('Brain: 3 failures a note warns about, 2 with the note missing; 1 note flagged.')
+    unmount()
+    m.dailyPreview.mockResolvedValue({ ...READY, recap: recap({ brain: { warned: 0, missed: 0, flagged: 2 } }) })
+    const second = renderPage()
+    expect(await screen.findByTestId('recap-brain')).toHaveTextContent('Brain: 2 notes flagged.')
+    second.unmount()
+    m.dailyPreview.mockResolvedValue({ ...READY, recap: recap({ brain: { warned: 0, missed: 0, flagged: 0 } }) })
+    renderPage()
+    await screen.findByTestId('daily-recap-line')
+    expect(screen.queryByTestId('recap-brain')).toBeNull()
+  })
+
   it('counts only the proposed items and lists the same ones', async () => {
     const r = recap({
       items: [

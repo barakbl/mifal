@@ -17,7 +17,7 @@ from .. import time_report
 from ..agents import name_from_filename
 from ..db import IssueRow, RunRow, TriageRow
 from ..schemas import (
-    DailyParticipant, DailyRecap, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket, RunRecord, StepRecord,
+    DailyParticipant, DailyRecap, RecapBrain, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket, RunRecord, StepRecord,
 )
 from ..util import iso
 from . import daily_store
@@ -195,7 +195,30 @@ def recap(rt: Runtime, since: str, until: str, capped: bool = False) -> DailyRec
         open_items=sum(1 for i in out.items if i.status == "proposed"),
         expiring_candidates=_expiring_candidates(rt),
     )
+    out.brain = _brain_line(rt, since, until)
     return out
+
+
+def _brain_line(rt: Runtime, since: str, until: str) -> RecapBrain:
+    """Failures a note warns about, with the note missing, and notes flagged in the window; zeros when the brain is off,
+    has no notes or anything fails (docs/brain.md §12)."""
+    from . import brain_impact, librarian
+    from .paths import RuntimePaths
+
+    try:
+        env = rt._exec_env()  # noqa: SLF001
+        repo = librarian.repo_name(env)
+        a, b = brain_impact.parse_ts(since), brain_impact.parse_ts(until)
+        if not repo or a is None or b is None:
+            return RecapBrain()
+        vault = librarian.vault_of(env)
+        if not (vault.path / ".git").exists():
+            return RecapBrain()
+        events = brain_impact.scan(RuntimePaths(rt.project).root, vault, repo)
+        return RecapBrain(**brain_impact.daily_numbers(events, rt.engine, vault, repo, a, b))
+    except Exception:  # noqa: BLE001 - a line of the daily is never worth failing it
+        log.warning("daily: could not measure the brain notes")
+        return RecapBrain()
 
 
 def _expiring_candidates(rt: Runtime) -> int:

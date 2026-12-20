@@ -1,0 +1,44 @@
+openapi: 3.1.0
+info: {title: Brain impact, version: 1.0.0}
+paths:
+  /api/repos/{repo}/brain/impact:
+    get:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Per-note impact and the 7-day summary
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrainImpact'}
+              example:
+                summary: {steps: 120, avg_brain_bytes: 6100, filler_share: 0.4, warned: 3, with_note: 1, missed: 2}
+                baseline: {fixed: 107, total: 141}
+                notes:
+                  - {id: repos/o/r/gotchas/x, delivered: 40, relevant: 5, with_note: 1, missed: 0, fixed_after: {n: 1, m: 1}, last_delivered: '2026-12-19T10:00:00Z', filler_off_since: null, flags: [only_filler]}
+  /api/repos/{repo}/brain/notes/{id}/filler:
+    post:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [on], properties: {on: {type: boolean}}}
+            example: {on: true}
+      responses:
+        '200':
+          description: Filler use switched back on
+          content:
+            application/json:
+              schema: {type: object, properties: {filler_off_since: {type: [string, 'null']}}}
+              example: {filler_off_since: null}
+        '404': {description: not_found}
+components:
+  schemas:
+    BrainImpact:
+      type: object
+      properties:
+        summary: {type: object}
+        baseline: {type: object}
+        notes: {type: array, items: {type: object}}

@@ -3,21 +3,23 @@ import { LoadError, PageHeader } from '@/features/settings/layout'
 import { useSearchParams } from 'react-router'
 import { BrainReview } from './BrainReview'
 import { BrainMapView } from './map/BrainMap'
+import { ImpactView } from './ImpactView'
 import { ProfileCard } from './ProfileCard'
 import { Segmented } from './Segmented'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-type View = 'notes' | 'map'
+type View = 'notes' | 'map' | 'impact'
 
 export default function KnowledgePage() {
   usePageTitle(['Knowledge', useOptionalRepoId()])
   const [params, setParams] = useSearchParams()
-  const view: View = params.get('view') === 'map' ? 'map' : 'notes'
+  const raw = params.get('view')
+  const view: View = raw === 'map' || raw === 'impact' ? raw : 'notes'
   const setView = (v: View) => setParams((p) => {
     const next = new URLSearchParams(p)
-    if (v === 'map') next.set('view', 'map')
+    if (v !== 'notes') next.set('view', v)
     else next.delete('view')
     return next
   }, { replace: true })
@@ -32,9 +34,9 @@ export default function KnowledgePage() {
           label="Knowledge view"
           testId="knowledge-view"
           className="mb-6"
-          options={[{ value: 'notes', label: 'Notes' }, { value: 'map', label: 'Map' }]}
+          options={[{ value: 'notes', label: 'Notes' }, { value: 'map', label: 'Map' }, { value: 'impact', label: 'Impact' }]}
         />
-        {view === 'map' ? <BrainMapView /> : (
+        {view === 'map' ? <BrainMapView /> : view === 'impact' ? <ImpactView /> : (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-8 md:gap-10">
             <ProfileCard />
             <BrainReview

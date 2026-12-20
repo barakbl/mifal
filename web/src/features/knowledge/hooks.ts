@@ -50,6 +50,24 @@ export function useBrainMap(enabled = true, scope: 'repo' | 'whole' = 'repo') {
   return useQuery({ queryKey: qk.brainMap(repo, scope), queryFn: () => api.getBrainMap(repo, scope), enabled })
 }
 
+/** Per note: deliveries and the failure it warns about, with and without it (docs/brain.md §12). */
+export function useBrainImpact(enabled = true) {
+  const repo = useRepoId()
+  return useQuery({ queryKey: qk.brainImpact(repo), queryFn: () => api.getBrainImpact(repo), enabled })
+}
+
+/** The owner turns a note's filler use back on. */
+export function useFillerOn() {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.setNoteFiller(repo, id, true),
+    onSuccess: () => toast.success('Used as filler again', { description: 'The note counts 30 days from today.' }),
+    onError: (e) => toast.error('Could not turn it back on', { description: errMsg(e) }),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['repo', repo, 'brain'] }) },
+  })
+}
+
 /** One note for the side panel: text, usage, history and links.  */
 export function useBrainNote(id: string | null) {
   const repo = useRepoId()

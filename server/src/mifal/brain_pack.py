@@ -44,6 +44,9 @@ _GUIDANCE = {
 class Pack:
     core: str = ""
     notes: list[tuple[str, str]] = field(default_factory=list)  # (note id, full body)
+    #: why each note was picked: `failure` (names the failing test or error), `paths` (its `paths` match the files),
+    #: `text` (full-text score only) or `filler` (filled up to the minimum with no match)
+    reasons: dict[str, str] = field(default_factory=dict)
 
     @property
     def ids(self) -> list[str]:
@@ -104,8 +107,12 @@ def _folder(path: str) -> str:
     return parts[3] if parts[0] == "repos" and len(parts) > 4 else ""
 
 
-def _failure_match(body: str, tests: list[str], errors: list[str]) -> bool:
+def failure_match(body: str, tests: list[str], errors: list[str]) -> bool:
+    """Whether a note body names a failing test or an error line (the one matcher of the pack and the impact measure)."""
     return any(t in body for t in tests) or any(len(e) >= 12 and e in body for e in errors)
+
+
+_failure_match = failure_match
 
 
 def core_for(vault: Vault, repo: str, project_root: Path | None = None) -> str:
@@ -164,11 +171,14 @@ def render(*, role: str, pack: Pack, vault: str, repo: str, search: bool = False
 def select(
     vault: Vault, repo: str, role: str, files: list[str], issue_text: str, *, failure_text: str = "",
     use: dict[str, int] | None = None, project_root: Path | None = None, cap: int = SECTION_CAP,
+    filler_off: frozenset[str] | set[str] = frozenset(),
 ) -> Pack:
     """Choose the notes for one step. Order: notes naming the failure (a failed check), notes whose `paths` match
     `files`, the role's kind of note, the full-text score (against the failing tests and errors, else the issue text),
     the use counters (`use`; reviewers pass None so one round's prompts stay identical), the id.
-    Whole notes only: one that does not fit the cap is skipped. Core and framing count against `cap`."""
+    Whole notes only: one that does not fit the cap is skipped. Core and framing count against `cap`.
+    `Pack.reasons` says why each note went in. Notes in `filler_off` are never taken as filler (the fill-up with no
+    match); they still go in when they match a failure, the files or the text score."""
     candidates = brain_index.pack_candidates(vault, repo)
     core = core_for(vault, repo, project_root)
     tests, errors = brain_index.failure_query(failure_text) if failure_text.strip() else ([], [])
@@ -194,6 +204,7 @@ def select(
     ))
     budget = cap - len(render(role=role, pack=Pack(core=core), vault=str(vault.path), repo=repo, search=True).encode("utf-8")) - 300
     chosen: list[tuple[str, str]] = []
+    reasons: dict[str, str] = {}
     for pass_relevant in (True, False):
         for n in candidates:
             if len(chosen) >= MAX_NOTES or (not pass_relevant and len(chosen) >= MIN_NOTES):
@@ -201,9 +212,13 @@ def select(
             is_rel = any(flags[n["id"]]) or n["id"] in scores
             if is_rel != pass_relevant or any(n["id"] == c for c, _ in chosen):
                 continue
+            if not is_rel and n["id"] in filler_off:
+                continue
             size = len(f"\n\n### [[{n['id']}]]\n\n{n['body']}".encode("utf-8"))
             if size > budget:
                 continue
             chosen.append((n["id"], n["body"]))
+            fail, by_paths = flags[n["id"]]
+            reasons[n["id"]] = "failure" if fail else "paths" if by_paths else "text" if is_rel else "filler"
             budget -= size
-    return Pack(core=core, notes=chosen)
+    return Pack(core=core, notes=chosen, reasons=reasons)

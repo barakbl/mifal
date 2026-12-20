@@ -48,6 +48,7 @@ from .brain import (
     LearningStats, BrainCandidate, KindStats,
 )
 from .brain_ask import BrainAskChat, BrainAskMessage, BrainAskProposal, BrainAskProposeRequest, BrainAskRequest
+from .brain_impact import BrainFillerRequest, BrainFillerResult, BrainImpact, BrainImpactBaseline, BrainImpactNote, BrainImpactSummary, FixedAfter
 from .brain_map import (
     BrainMap, BrainMapLink, BrainMapNote, BrainMapPosition, BrainMapPositionsRequest, BrainMapTogether, BrainNoteDetail,
     BrainNoteRecheck, BrainNoteRelated, BrainNoteUse, BrainNoteVersion,
@@ -148,7 +149,7 @@ from .contract import (
     ApiConventions, ApiField, ApiInventory, ApiModel, ApiRoute, ApiStream, ContractFormat, ContractFragment,
 )
 from .stubs import Stub
-from .daily_recap import DailyRecap, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket
+from .daily_recap import DailyRecap, RecapBrain, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket
 from .daily import (
     DailyStatus, EntryKind, ItemStatus, ActionItemOut, AgentReportOut, AskedAgent, DailyEntry, DailyItem, DailyItemRequest, DailyList, DailyMessageRequest,
     DailyParticipant, DailyPreview, DailyState, DailySummary, DailyUserRequest, DailyView, ScrumSummaryOut, ScrumTurnOut,
@@ -224,6 +225,7 @@ from .workflow import (
 )
 
 __all__ = [
+    "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",
     "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",
     "IdeaQuestionChoice", "IdeaTriageImage", "IdeaTriageMode", "IdeaTriagePreview", "IdeaTriageQuestion", "IdeaTriageRequest", "IdeaTriageResult", "IdeaTriagedTicket", "IdeaTriageTicket",
     "SurpriseBoard", "SurpriseCard", "SurpriseEstimate", "SurpriseEvidence", "SurpriseReject", "SurpriseRejected", "SurpriseRisk", "SurpriseRound", "SurpriseSize", "SurpriseState", "SurpriseSuggest", "SurpriseTake", "SurpriseTaken", "SurpriseTicket",
@@ -236,7 +238,7 @@ __all__ = [
     "ContextOrigin", "ContextReport", "ContextWarning", "HiddenItem", "HiddenKind", "PromptSection", "RepoContextStats", "RoleContextStats", "RunContext",
     "RunContextStep", "SectionHistory", "SectionPoint", "ToolWeight", "TurnContext",
     "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",
-    "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
+    "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapBrain", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
     "ScrumSummaryOut", "ScrumTurnOut", "StartDailyRequest",
     "BulkApplyRequest", "BulkApplyResult", "CloseReason", "CloseRequest", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult", "TriageVia",
     "TriageRunnerUp", "TriageSkipped", "TriageSuggestion", "TriageTicket", "UndoBatchRequest", "UndoBatchResult",

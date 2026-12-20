@@ -65,6 +65,18 @@ class RecapCounts(BaseModel):
     expiring_candidates: int = 0
 
 
+class RecapBrain(BaseModel):
+    """Brain notes in the window (docs/brain.md §12): failures a note warns about, how many with the note missing from
+    the prompt, and notes flagged (queued for the librarian, or no longer used as filler). All zero: no line."""
+
+    warned: int = 0
+    missed: int = 0
+    flagged: int = 0
+
+    def any(self) -> bool:
+        return bool(self.warned or self.flagged)
+
+
 class DailyRecap(BaseModel):
     since: str
     until: str
@@ -76,6 +88,7 @@ class DailyRecap(BaseModel):
     new: list[RecapTicket] = Field(default_factory=list)
     items: list[RecapItem] = Field(default_factory=list)
     counts: RecapCounts = Field(default_factory=RecapCounts)
+    brain: RecapBrain = Field(default_factory=RecapBrain)
 
     def happened(self) -> bool:
         """Something happened in the window (the last daily's open items alone do not count)."""

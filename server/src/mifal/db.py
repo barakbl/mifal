@@ -543,6 +543,21 @@ class BrainNoteUse(SQLModel, table=True):
     opened: int = 0
     cited: int = 0
     last_used: datetime | None = None  # the last step that opened, cited or inlined the note
+    #: prompts the note went into in full (any reason) / for a reason that matched (`failure` or `paths`), and when last
+    delivered: int = 0
+    relevant: int = 0
+    last_delivered: datetime | None = None
+    last_relevant: datetime | None = None
+
+
+class BrainFillerOverride(SQLModel, table=True):
+    """The owner turned a note's filler use back on (docs/brain.md §12). Not derived from the step folders: `rebuild-usage`
+    keeps it."""
+
+    __tablename__ = "brain_filler_override"
+
+    note_id: str = Field(primary_key=True)
+    on_at: datetime = Field(default_factory=utcnow)
 
 
 class BrainRecheck(SQLModel, table=True):
@@ -553,12 +568,14 @@ class BrainRecheck(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     note_id: str = Field(index=True)  # vault-relative path without `.md`
-    reason: str = "paths"  # paths | evidence | command | no-evidence | manual
+    reason: str = "paths"  # paths | evidence | command | no-evidence | manual | failure-with-note | missed-delivery
     pr: int | None = None  # the merged PR that queued it
     files: str = "[]"  # JSON list: the files of the PR(s) that matched
     queued_at: datetime = Field(default_factory=utcnow)
     done_at: datetime | None = None
     answer: str = ""  # confirmed | rewrite | retire
+    #: JSON: what a measured trigger found (docs/brain.md §12: runs, check, failing lines); "" for the other reasons
+    evidence: str = ""
 
 
 #: tables of a repo's .mifal/mifal.db
@@ -882,7 +899,7 @@ REPO_TABLES = [
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
     MergeNoticeRow.__table__, DailyRow.__table__, DailyEntryRow.__table__,
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,
-    HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
+    HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__, BrainFillerOverride.__table__,
     PremortemRiskRow.__table__, EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
     IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__, IdeaFileRow.__table__, IdeaLinkRow.__table__,
     IdeaAiRunRow.__table__, IdeaReviewRow.__table__, IdeaChatMessageRow.__table__,

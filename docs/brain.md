@@ -376,7 +376,9 @@ note in the linking note's own `repos/<owner>/<name>/` folder, and is reported a
 `GET /api/repos/{repo}/brain` (view: pending diff, notes, waiting raw count, lint, `learning_stats`), `/pending`, `/notes`, `/search?q=`,
 `POST /approve`, `/reject`, `/auto-merged/remove`, `/update`; the view also has `approval` and `auto_merged`. SSE event `brain`. The Knowledge page shows the pending diff with a
 checkbox per note (an unticked note takes a reason: five chips, "Other" with a line of text), the "Merged without approval" list, an approve bar, the note list with stale/orphan markers,
-Shown / Opened / Last used per note (§11) and `obsidian://open?path=…` links; browsing happens in Obsidian.
+Shown / Delivered / Last used per note (§11) and `obsidian://open?path=…` links; browsing happens in Obsidian.
+`GET /brain/impact` (per note: delivered, relevant, with it, missed, fixed after, last delivered, flags, `filler_off_since`; the 7-day `summary`
+and the `baseline`) feeds the Impact view (`?view=impact`, §12). `POST /brain/notes/{id}/filler` `{on: true}` turns a note's filler use back on.
 
 ## 9b. The Map tab (issue #870)
 
@@ -461,6 +463,8 @@ repairers) writes `brain.json` in its step folder when it ends, also when it fai
 | `shown` | notes listed in the prompt's note menu, plus the repo's hub (`repos/<repo>/_hub`) |
 | `inlined` | notes put into the prompt after a failed check (the failure notes) |
 | `injected` | with the scoped pack on (§12): the notes put into the prompt in full (they are also in `shown`, so the counters keep working) |
+| `reasons` | with the scoped pack on: why each injected note was picked, `{id: reason}`: `failure` (names the failing test or an error line), `paths` (its `paths` match the step's files), `text` (only its full-text score) or `filler` (filled up to the minimum with no match). Steps from before this field have none: they count as delivered, not relevant |
+| `bytes` | the size of the prompt's brain section (core and notes), for the "brain per prompt" average |
 | `opened` | vault notes the agent read: a `Read`, or a Bash `cat`/`head`/`tail`/`sed`/… of a file in the vault, from `trace.jsonl`. `raw/`, `.index.db` and `.git` do not count |
 | `cited` | notes named in the step's final output as `[[id]]` or by their vault path; only notes that exist |
 | `searches` | real search commands |
@@ -478,9 +482,16 @@ Knowledge page loads a repo that has no counters yet). A step folder with a trac
 counts what the trace and `output.md` show (opened, cited), not shown or inlined. Rebuilding is also the way to fix
 drift, for example after deleting run folders.
 
-**Reading the Knowledge list.** Each note shows *Shown* (steps whose prompt listed it), *Opened* (steps that read the
-file) and *Last used*. Sort by Title, Shown, Opened or Last used (the arrow flips the direction); "Never opened"
-keeps the notes no agent has read. A note shown often and never opened is a candidate for rewording or removal. On the
+**Delivered and relevant.** `brain_note_use` also counts, per note, `delivered` (prompts the note went into in full,
+whatever the reason: `injected` in `brain.json`) and `relevant` (those whose reason is `failure` or `paths`), with
+`last_delivered` and `last_relevant`. Both are added by the same `apply` and recomputed by `rebuild-usage` from the step
+folders, like the other counters. Being delivered does not move `last_used`. Agents hardly ever open a note (2 opens in
+4,645 steps on 20 Dec 2026), so *opened* alone says little: a note reaches an agent when mifal puts it into the prompt.
+The owner's "filler back on" switch (§12, table `brain_filler_override`) is not derived: `rebuild-usage` keeps it.
+
+**Reading the Knowledge list.** Each note shows *Shown* (steps whose prompt listed it), *Delivered* (prompts it went
+into in full) and *Last used*. Sort by Title, Shown, Delivered or Last used (the arrow flips the direction); "Never opened"
+keeps the notes no agent has read. A note delivered often with no relevant delivery is filler (see the Impact view, §12). On the
 phone the three numbers sit under the title.
 
 **The librarian skips quiet digests.** With learning evidence on (toggle `mifal-153-brain-evidence`), when every waiting
@@ -530,7 +541,49 @@ code a note's evidence cites and the existing files named in backticks in its te
 become `folder/**`). The edits go to the pending branch and through the normal approval diff. A note that already has
 `paths` or cites no existing file is skipped, so the command can run again safely.
 
-`brain.json` lists the notes put in the prompt in `injected` (§11).
+`brain.json` lists the notes put in the prompt in `injected` (§11), with the reason of each in `reasons`.
+
+### Why a note was picked, and whether it helps (issue #1192)
+
+**Reasons.** `brain_pack.select` returns `Pack.reasons`: per chosen note, `failure` (it names the failing test or an
+error line, `brain_pack.failure_match`), else `paths` (its `paths` match the files), else `text` (picked in the relevant
+pass only by its full-text score), else `filler` (the fill-up to 6 with no match). `filler` and `text` are not
+*relevant* deliveries (§11).
+
+**Impact measure** (`runtime/brain_impact.py`; derived from the step folders and the counters, recomputable, no agent call).
+A note *warns about* a failed check when it would match the check's output the way the pack does
+(`brain_index.failure_query` and `brain_pack.failure_match`, on the note's current text). For every failed check step
+and each note that warns about it:
+- **with it**: the note was in the `injected` of the Coder step whose work the check tested (the nearest earlier Coder);
+- **missed delivery**: the note existed but was not (also when that step has no `brain.json`);
+- **fixed after**: the note was in the next Coder's prompt (the fix round) and the next try of the same check passed.
+
+Per note: deliveries, relevant deliveries, failures with it, missed deliveries, fixed after (n of m), last delivered.
+For comparison, the *baseline* is the same fix rate for failed checks no note warns about. The Impact view (Knowledge,
+`?view=impact`) lists one row per note, sortable, with the flags *only ever filler* (delivered, never relevant),
+*failure still happens with it*, *missed delivery* and *cites code that changed* (the lint's "cites missing code"), and a
+summary of the last 7 days: steps, brain bytes per prompt (average), the share of notes that were filler, failures a note
+warns about (with it / missed). On the phone the three main numbers (Delivered, With it, Missed) sit under the title. The
+daily's "Since last daily" has one line: failures a note warns about, how many with the note missing, notes flagged
+since the last daily; nothing when there were none (docs/daily.md).
+
+**Automatic actions.** The measure only watches what agents get, except for three things; none edits a note.
+1. **Filler off.** A note with no relevant delivery for 30 days (`last_relevant`, else its own date) that is itself older
+   than 30 days (its `updated` or `verified` day, else its file's time) is no longer taken as filler
+   (`select(filler_off=…)`). It still goes in when it matches a failure or the step's files. The Impact view and the
+   note's Usage tab say "Not used as filler since <day>" with a "Turn filler back on" button (`POST …/filler`,
+   table `brain_filler_override`); the 30 days then count from that day.
+2. **Failure with the note.** A note whose warned-about failure happened while it was in the prompt 2 times or more in
+   30 days is queued for the librarian (`brain_recheck`, reason `failure-with-note`) with the evidence (runs, check step,
+   failing lines).
+3. **Missed delivery.** A note with 2 or more missed deliveries in 30 days is queued the same way (reason
+   `missed-delivery`).
+
+The queueing runs at the start of the librarian's re-check pass (`librarian._queue_measured`); a note with an open row
+for the same reason, or queued for it in the last 30 days, is not queued again. The re-check brief prints the evidence
+and asks for rewording (failure with the note) or for `paths` or wording that would have matched (missed delivery). The
+librarian's answer is a change on the pending branch: **everything it proposes still goes through the pending diff the owner
+approves**, nothing edits or retires a note without that.
 
 ## 13. Re-checking notes (issue #264)
 
