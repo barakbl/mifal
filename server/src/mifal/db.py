@@ -835,6 +835,48 @@ class IdeaLinkRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class IdeaAiRunRow(SQLModel, table=True):
+    """One model call made on the owner's click for an idea (or across ideas: `idea_id` None for Ask): what it cost."""
+
+    __tablename__ = "idea_ai_runs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    idea_id: int | None = Field(default=None, index=True)
+    kind: str  # grill | review | chat | ask
+    cost_usd: float = 0.0
+    model: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class IdeaReviewRow(SQLModel, table=True):
+    """The last review results of an idea (newest wins) and the brief version it was applied as."""
+
+    __tablename__ = "idea_reviews"
+
+    id: int | None = Field(default=None, primary_key=True)
+    idea_id: int = Field(index=True)
+    result_json: str = "{}"
+    cost_usd: float = 0.0
+    applied_version: int | None = None
+    applied_ids_json: str = "[]"
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class IdeaChatMessageRow(SQLModel, table=True):
+    """A message of the chat of an idea. An assistant message may carry a brief edit the owner has not decided yet."""
+
+    __tablename__ = "idea_chat_messages"
+
+    id: int | None = Field(default=None, primary_key=True)
+    idea_id: int = Field(index=True)
+    role: str  # user | assistant | system
+    text: str = ""
+    cost_usd: float = 0.0
+    proposal_json: str = ""  # {section, before, after, base_version}
+    proposal_state: str | None = None  # pending | accepted | rejected
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 REPO_TABLES = [
     SuggestionRow.__table__, DeploymentRow.__table__, ManagerProblemRow.__table__, ManagerEventRow.__table__,
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
@@ -843,6 +885,7 @@ REPO_TABLES = [
     HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__,
     PremortemRiskRow.__table__, EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
     IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__, IdeaFileRow.__table__, IdeaLinkRow.__table__,
+    IdeaAiRunRow.__table__, IdeaReviewRow.__table__, IdeaChatMessageRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

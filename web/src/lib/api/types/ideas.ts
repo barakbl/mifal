@@ -39,6 +39,7 @@ export interface Idea {
   ticket_state?: TicketState | null
   ticket_closed_unmerged?: boolean
   total_cost_usd?: number
+  cost_by_kind?: Record<string, number>
   files?: IdeaFile[]
   links?: IdeaLink[]
   has_sketch?: boolean
