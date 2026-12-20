@@ -41,6 +41,9 @@ commands:
   idea reopen          Reopen a closed idea.
   idea link            Link an idea to a URL, a ticket or another idea.
   idea triage          Move an idea to Triage: GitHub issue(s) from the brief, images attached, a link back, open questions kept open.
+  idea suggest         Surprise me: three grounded feature ideas (small, medium, bold), each checked by a separate critic.
+  idea take            Keep a Surprise me card as an idea (Idea), or keep it and start its run (Idea + run).
+  idea reject          Not this: turn a Surprise me card down (a Closed idea, never proposed again).
   report time          Where the time goes: per merged ticket, the time in each phase, with totals, medians and throughput.
   board list           List the workflows of the repo, each with its active version and card counts.
   board show           Show a workflow's board: its columns with the cards in each.
@@ -756,6 +759,69 @@ exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or idea, 5 refused (the 
 changes: GitHub and the running server: opens the idea's brief as a GitHub issue (with --several: an AI split into linked issues and an umbrella), then marks the idea In work. Open questions stay open for the run to ask; all of them go on the first ticket. --dry-run never runs the AI split
 needs: mifal serve running, an existing Spark, Shaping or Ready idea, GitHub configured for the repo
 example: mifal idea triage 7 --dry-run
+```
+
+## mifal idea suggest
+
+```text
+mifal idea suggest [--focus FOCUS] [--more] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Surprise me: three grounded feature ideas (small, medium, bold), each checked by a separate critic.
+options:
+  --focus     str   An optional hint, like "something for onboarding".
+  --more            Three more: never a card of the last round.
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text: each card with its id, size, risk, board and evidence; --json: {schema, round, cost_usd, empty, note, cards[{id,title,size,problem,shape,risk,risk_reason,good[],bad[],ugly[],board,board_cost_usd,evidence[{kind,ref,label}]}]}; --dry-run: the expected cost
+exit: 0 ok (also when there is nothing new: empty is true), 3 mifal serve not reachable, 4 no such repo, 5 refused (the runtime is off, a round is already running, or the model failed: nothing was saved)
+changes: the running server and your Claude budget: one proposing call and one critic call (about $0.50 a round), and the round's three cards are kept for `mifal idea take`. Nothing is saved as an idea and nothing goes to GitHub. --dry-run calls nothing
+needs: mifal serve running with the runtime on, a registered repo with an active board
+example: mifal idea suggest --focus "something for onboarding" --json
+```
+
+## mifal idea take
+
+```text
+mifal idea take CARD [--run] [--idea INT] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Keep a Surprise me card as an idea (Idea), or keep it and start its run (Idea + run).
+args:
+  CARD  str, required  A card id from `mifal idea suggest` (like r1-2).
+options:
+  --run             Also make the GitHub issue on the card's board and start the run (Idea + run).
+  --idea      int   A retry after GitHub failed: the Spark idea the first try saved (named in the error).
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line; --json: {schema, ok, idea{id,maturity,ticket_number,...}, ticket{number,url,board}|null, state: saved|running|queued|held, warning}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or card, 5 refused (the card was already used, or GitHub failed: the idea stays a Spark: take again with `--run --idea ID`, the id is in the error)
+changes: the running server: saves the card as a Spark idea (source Surprise me, the card is its first brief). With --run it also opens the GitHub issue on the card's board, starts the run at once (it skips Triage) and marks the idea In work; the merge follows the board's autonomy and the idea's open questions stay open for the run to ask. --dry-run changes nothing
+needs: mifal serve running, a card from `mifal idea suggest`, and with --run GitHub configured for the repo
+example: mifal idea take r1-2 --run
+```
+
+## mifal idea reject
+
+```text
+mifal idea reject CARD [--reason REASON] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Not this: turn a Surprise me card down (a Closed idea, never proposed again).
+args:
+  CARD  str, required  A card id from `mifal idea suggest` (like r1-2).
+options:
+  --reason    str   Why not (optional).
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: one text line; --json: {schema, ok, idea{id,maturity,closed_reason}}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or card, 5 refused (the card was already used)
+changes: the running server: saves the card as a Closed idea with your reason, so it stays searchable and is not proposed again. --dry-run changes nothing
+needs: mifal serve running, a card from `mifal idea suggest`
+example: mifal idea reject r1-3 --reason "we already tried this"
 ```
 
 ## mifal report time

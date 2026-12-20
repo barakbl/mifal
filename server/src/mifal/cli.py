@@ -1742,6 +1742,122 @@ def idea_triage(
     _print_lines([f"#{t['number']} {t['title']}" for t in done["tickets"]] + ([f"umbrella #{done['umbrella']}"] if done.get("umbrella") else []) + [f"Idea #{number} is In work"] + [f"warning: {w}" for w in done["warnings"]])
 
 
+CardArg = Annotated[str, typer.Argument(metavar="CARD", help="A card id from `mifal idea suggest` (like r1-2).")]
+
+
+def _surprise_refused(e) -> None:
+    """A refusal of the Surprise me routes (the server's line is already `error: ... next: ...`): exit 5, or 4 for an unknown card."""
+    parsed = parse_error_line(str(e.detail))
+    code = EXIT_NOT_FOUND if e.status == 404 else EXIT_REFUSED
+    if parsed is not None:
+        fail(parsed[0], parsed[1], code, code=e.reason or None)
+    fail(str(e.detail), "mifal idea suggest", code, code=e.reason or None)
+
+
+def _surprise_call(fn, statuses: tuple[int, ...] = (404, 409, 502)):
+    """`_issue_call` for the Surprise me routes: their refusals are already `error: ... next: ...` lines."""
+    from . import issue_client as ic
+
+    def inner():
+        try:
+            return fn()
+        except ic.ApiError as e:
+            if e.status in statuses:
+                _surprise_refused(e)
+            raise
+
+    return _issue_call(inner)
+
+
+def _card_lines(card: dict[str, Any]) -> list[str]:
+    cost = f" ~${card['board_cost_usd']:.0f}" if card.get("board_cost_usd") else ""
+    return [
+        f"{card['id']} [{card['size']}] {card['title']} (risk {card['risk']}: {card['risk_reason']}) -> {card['board']}{cost}",
+        f"  problem: {card['problem']}", f"  shape: {card['shape']}",
+        *[f"  {k}: {x}" for k in ("good", "bad", "ugly") for x in card[k]],
+        *[f"  evidence {e['kind']}: {e['label'] or e['ref']}" for e in card["evidence"]],
+    ]
+
+
+@idea_app.command("suggest")
+@doc(changes="the running server and your Claude budget: one proposing call and one critic call (about $0.50 a round), and the round's three cards are kept for `mifal idea take`. Nothing is saved as an idea and nothing goes to GitHub. --dry-run calls nothing", needs="mifal serve running with the runtime on, a registered repo with an active board", output="text: each card with its id, size, risk, board and evidence; --json: {schema, round, cost_usd, empty, note, cards[{id,title,size,problem,shape,risk,risk_reason,good[],bad[],ugly[],board,board_cost_usd,evidence[{kind,ref,label}]}]}; --dry-run: the expected cost", example="mifal idea suggest --focus \"something for onboarding\" --json", exit="0 ok (also when there is nothing new: empty is true), 3 mifal serve not reachable, 4 no such repo, 5 refused (the runtime is off, a round is already running, or the model failed: nothing was saved)")
+def idea_suggest(
+    focus: Annotated[str, typer.Option("--focus", help="An optional hint, like \"something for onboarding\".")] = "",
+    more: Annotated[bool, typer.Option("--more", help="Three more: never a card of the last round.")] = False,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Surprise me: three grounded feature ideas (small, medium, bold), each checked by a separate critic."""
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        est = _issue_call(lambda: client.get("/surprise/estimate"))
+        dry_run_report([f"propose three features and have them criticised: two model calls, about ${est['cost_usd']:.2f} (POST /surprise/suggest); nothing is called now"])
+        return
+    got = _surprise_call(lambda: client.post("/surprise/suggest", {"focus": focus, "more": more}))
+    if as_json:
+        cli_json.emit({"ok": True, **got})
+        return
+    if got["empty"]:
+        typer.echo(got["note"])
+        return
+    _print_lines([ln for c in got["cards"] for ln in _card_lines(c)] + [f"round {got['round']} cost ${got['cost_usd']:.2f}", "next: mifal idea take CARD [--run]"])
+
+
+@idea_app.command("take")
+@doc(changes="the running server: saves the card as a Spark idea (source Surprise me, the card is its first brief). With --run it also opens the GitHub issue on the card's board, starts the run at once (it skips Triage) and marks the idea In work; the merge follows the board's autonomy and the idea's open questions stay open for the run to ask. --dry-run changes nothing", needs="mifal serve running, a card from `mifal idea suggest`, and with --run GitHub configured for the repo", output="one text line; --json: {schema, ok, idea{id,maturity,ticket_number,...}, ticket{number,url,board}|null, state: saved|running|queued|held, warning}", example="mifal idea take r1-2 --run", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or card, 5 refused (the card was already used, or GitHub failed: the idea stays a Spark: take again with `--run --idea ID`, the id is in the error)")
+def idea_take(
+    card: CardArg,
+    run: Annotated[bool, typer.Option("--run", help="Also make the GitHub issue on the card's board and start the run (Idea + run).")] = False,
+    idea: Annotated[Optional[int], typer.Option("--idea", min=1, help="A retry after GitHub failed: the Spark idea the first try saved (named in the error).")] = None,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Keep a Surprise me card as an idea (Idea), or keep it and start its run (Idea + run)."""
+    client = _issue_client(repo, url, home)
+    path = f"/surprise/cards/{card}/take"
+    if dry_run:
+        return _would_post(client, path, f"save card {card} as a Spark idea" + (" and run it on its board" if run else ""), {"run": run})
+    body: dict[str, Any] = {"run": run} if idea is None else {"run": run, "idea_id": idea}
+    done = _surprise_call(lambda: client.post(path, body))
+    if as_json:
+        cli_json.emit({"ok": True, **done})
+        return
+    saved = done["idea"]
+    if done["ticket"]:
+        typer.echo(f"Idea #{saved['id']} is In work -> #{done['ticket']['number']} on {done['ticket']['board']} ({done['state']})" + (f"\nwarning: {done['warning']}" if done.get("warning") else ""))
+    else:
+        typer.echo(f"Saved idea {_idea_line(saved)}")
+
+
+@idea_app.command("reject")
+@doc(changes="the running server: saves the card as a Closed idea with your reason, so it stays searchable and is not proposed again. --dry-run changes nothing", needs="mifal serve running, a card from `mifal idea suggest`", output="one text line; --json: {schema, ok, idea{id,maturity,closed_reason}}", example="mifal idea reject r1-3 --reason \"we already tried this\"", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or card, 5 refused (the card was already used)")
+def idea_reject(
+    card: CardArg,
+    reason: Annotated[str, typer.Option("--reason", help="Why not (optional).")] = "",
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Not this: turn a Surprise me card down (a Closed idea, never proposed again)."""
+    client = _issue_client(repo, url, home)
+    path = f"/surprise/cards/{card}/reject"
+    if dry_run:
+        return _would_post(client, path, f"save card {card} as a Closed idea", {"reason": reason})
+    done = _surprise_call(lambda: client.post(path, {"reason": reason}), (404, 409))
+    if as_json:
+        cli_json.emit({"ok": True, **done})
+        return
+    typer.echo(f"Closed idea #{done['idea']['id']} ({card} will not be proposed again)")
+
+
 @board_app.command("list")
 @doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: {schema, workflows[{meta{id,...},active_version,counts...}]}", example="mifal board list --repo owner-name", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
 def board_list(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
