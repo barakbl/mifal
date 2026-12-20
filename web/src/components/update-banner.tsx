@@ -14,8 +14,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 function waitingParts(s: UpdateState): string {
   const parts: string[] = []
-  // the run count is always shown, unless only merges are waiting
-  if (s.running > 0 || !s.merging) parts.push(plural(s.running, 'running run'))
+  // the step count is always shown, unless only merges are waiting
+  if (s.running > 0 || !s.merging) parts.push(plural(s.running, 'running step'))
   if (s.merging > 0) parts.push(plural(s.merging, 'PR merge'))
   return parts.join(' and ')
 }
@@ -28,7 +28,7 @@ export function bannerModel(s: UpdateState): { tone: 'info' | 'warn' | 'fail'; t
     case 'blocked':
       return { tone: 'warn', title: `mifal update available: ${plural(s.behind, 'commit')}`, detail: `Not updating: ${s.reason ?? 'blocked'}` }
     case 'waiting':
-      return { tone: 'info', title: `update waits for ${waitingParts(s)}`, detail: 'New runs are paused until it is done.' }
+      return { tone: 'info', title: `update waits for ${waitingParts(s)}`, detail: 'Runs pause at their next step and continue after the restart.' }
     case 'applying':
       return { tone: 'info', title: `Updating mifal${s.step ? `: ${s.step}` : ''}…`, detail: s.step === 'restarting' ? 'This page reloads by itself when the new version is up.' : undefined }
     case 'failed':

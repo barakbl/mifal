@@ -314,7 +314,7 @@ class UpdateState(BaseModel):
     #: the pending change touches server/ (a restart is needed) / only web/ (reload the page afterwards)
     needs_restart: bool = False
     needs_reload: bool = False
-    #: waiting: runs still running
+    #: waiting: steps still in flight (runs parked between steps are not counted)
     running: int = 0
     #: waiting: merge stages still running
     merging: int = 0

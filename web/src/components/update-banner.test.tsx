@@ -31,7 +31,7 @@ const show = (s: UpdateState) => {
 
 describe('bannerModel', () => {
   it('names a running merge stage next to the runs', () => {
-    expect(bannerModel({ ...base, status: 'waiting', running: 1, merging: 1 })?.title).toBe('update waits for 1 running run and 1 PR merge')
+    expect(bannerModel({ ...base, status: 'waiting', running: 1, merging: 1 })?.title).toBe('update waits for 1 running step and 1 PR merge')
     expect(bannerModel({ ...base, status: 'waiting', running: 0, merging: 2 })?.title).toBe('update waits for 2 PR merges')
   })
 
@@ -71,10 +71,11 @@ describe('UpdateBanner', () => {
     expect(screen.queryByTestId('update-apply')).toBeNull()
   })
 
-  it('says it waits for running runs and offers Update now', async () => {
+  it('says it waits for running steps and offers Update now', async () => {
     m.applyUpdate.mockResolvedValue({ ...base, status: 'applying' })
     show({ ...base, status: 'waiting', running: 3 })
-    expect(await screen.findByTestId('update-title')).toHaveTextContent('update waits for 3 running runs')
+    expect(await screen.findByTestId('update-title')).toHaveTextContent('update waits for 3 running steps')
+    expect(screen.getByText('Runs pause at their next step and continue after the restart.')).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('update-now'))
     await waitFor(() => expect(m.applyUpdate).toHaveBeenCalledWith(true))
   })
