@@ -356,8 +356,7 @@ export interface SplitDraft {
   /** the ids of the transitions this ticket wires */
   flows: string[]
   /** the ids of the requirements this ticket owns */
-  requirements: string[]
-  backend?: boolean // no screen: the screen and layout checks skip it
+  requirements: string[]; backend?: boolean // backend: no screen, the screen and layout checks skip it
 }
 export interface SplitProposal {
   tickets: SplitDraft[]
