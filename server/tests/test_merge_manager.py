@@ -378,7 +378,7 @@ def test_github_refusal_is_reported_not_raised(live, monkeypatch):
     assert "405" in board_card(live, 21)["merge_detail"]
 
 
-def test_busy_run_is_rejected(live):
+def test_busy_run_is_rejected(live, no_auto_merge):
     lock = merge_manager.run_lock(ctx_of(live).project)
     assert lock.acquire(blocking=False)
     try:
@@ -387,7 +387,7 @@ def test_busy_run_is_rejected(live):
         lock.release()
 
 
-def test_a_run_in_another_repo_does_not_block(live, tmp_path):
+def test_a_run_in_another_repo_does_not_block(live, tmp_path, no_auto_merge):
     from types import SimpleNamespace
 
     other = merge_manager.run_lock(SimpleNamespace(root=tmp_path / "elsewhere"))  # type: ignore[arg-type]
@@ -595,7 +595,7 @@ def test_chat_merge_and_reviewed(live, chat):
     assert chat("/reviewed").startswith("Usage")
 
 
-def test_chat_merge_reports_a_busy_run(live, chat):
+def test_chat_merge_reports_a_busy_run(live, chat, no_auto_merge):
     seed(live, 33, "low")
     chat("/repo test")
     lock = merge_manager.run_lock(ctx_of(live).project)
@@ -606,7 +606,7 @@ def test_chat_merge_reports_a_busy_run(live, chat):
         lock.release()
 
 
-def test_chat_merge_of_an_unknown_task(live, chat):
+def test_chat_merge_of_an_unknown_task(live, chat, no_auto_merge):
     chat("/repo test")
     assert "has no finished PR" in chat("/merge 4040")
 
@@ -664,6 +664,18 @@ def waits(live, monkeypatch):
     monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 0.02)
 
 
+@pytest.fixture
+def no_auto_merge(live, monkeypatch):
+    """Silence the runtime loop's merge tick, so the test's own POSTs are the only merge runs (a tick holding the
+    project's lock makes a POST answer 409 merge_busy), and wait for a tick already in flight to let go."""
+    async def no_tick() -> None:
+        return
+
+    monkeypatch.setattr(ctx_of(live).runtime, "_merge_tick", no_tick)
+    lock = merge_manager.run_lock(ctx_of(live).project)
+    eventually(lambda: not lock.locked(), seen=lambda: "the merge lock is still held")
+
+
 def eventually(cond, timeout: float = 30.0, seen=None) -> bool:
     """Wait for a state, not for a fixed time: returns as soon as `cond()` holds, so the generous bound costs a passing
     test nothing. On timeout it raises, naming the state last seen (`seen()` when given)."""
@@ -717,7 +729,7 @@ def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
     assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
 
 
-def test_a_red_quarantine_job_never_blocks_the_merge(live, waits):
+def test_a_red_quarantine_job_never_blocks_the_merge(live, waits, no_auto_merge):
     """The quarantine step of `server (1)` may fail (it is not required): `unstable` with only it red still merges."""
     live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})  # with recovery on, Retry merge reruns
     pr = seed(live, 77, "low")
@@ -733,7 +745,7 @@ def test_a_red_quarantine_job_never_blocks_the_merge(live, waits):
 
 
 
-def test_the_stability_job_is_never_waited_for_and_never_blocks_the_merge(live, waits):
+def test_the_stability_job_is_never_waited_for_and_never_blocks_the_merge(live, waits, no_auto_merge):
     """`stability` only warns (ci.yml, docs/flaky-tests.md): running, timed out (cancelled) or red, a PR whose other checks
     passed merges; a real failure next to it is still named."""
     live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})  # with recovery on, Retry merge reruns
