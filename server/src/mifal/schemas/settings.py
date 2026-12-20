@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ..config import DEFAULT_PORT
 from .manager import ACTION_NAMES
@@ -241,6 +241,42 @@ class EffectiveManager(ManagerDefaults):
     """global ⊕ repo: every field concrete, exactly what the engine uses."""
 
 
+DEFAULT_CHALLENGER_WEEKLY_CAP_USD = 25.0
+DEFAULT_CHALLENGER_LOOK_MAX_USD = 1.0
+DEFAULT_CHALLENGER_MODEL = "claude-opus-5-5"
+DEFAULT_CHALLENGER_OWN_ACTIONS = 5
+DEFAULT_CHALLENGER_OWNER_CARDS = 3
+
+
+class ChallengerSettings(BaseModel):
+    """`challenger` of the global settings (docs/challenger.md): the budget and limits of the Challenger. The agent
+    cannot change them. The feature itself is the toggle `mifal-1204-challenger` (Off by default)."""
+
+    #: the agent's paid work per week, in USD; at the cap paid work stops until the next week
+    weekly_cap_usd: float = Field(DEFAULT_CHALLENGER_WEEKLY_CAP_USD, ge=0, le=100000)
+    #: the most one look may cost, in USD
+    look_max_usd: float = Field(DEFAULT_CHALLENGER_LOOK_MAX_USD, ge=0, le=100000)
+    model: str = Field(DEFAULT_CHALLENGER_MODEL, pattern=MODEL_PATTERN)
+    effort: Effort = "high"
+    #: notes it may retire, switch, queue or fact-check by itself per week
+    own_actions_per_week: int = Field(DEFAULT_CHALLENGER_OWN_ACTIONS, ge=0, le=1000)
+    #: owner cards open at once; the rest wait in line
+    owner_cards_open_max: int = Field(DEFAULT_CHALLENGER_OWNER_CARDS, ge=0, le=100)
+
+    @field_validator("weekly_cap_usd", "look_max_usd", "own_actions_per_week", "owner_cards_open_max", mode="before")
+    @classmethod
+    def _not_negative(cls, v, info):
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v < 0:
+            raise ValueError(f"error: {info.field_name} is negative. next: set it to 0 or more")
+        return v
+
+    @model_validator(mode="after")
+    def _look_within_cap(self):
+        if self.look_max_usd > self.weekly_cap_usd:
+            raise ValueError("error: look_max_usd is above weekly_cap_usd. next: lower look_max_usd or raise weekly_cap_usd")
+        return self
+
+
 class GlobalSettings(BaseModel):
     """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""
 
@@ -294,6 +330,8 @@ class GlobalSettings(BaseModel):
     auto_take_authors: list[str] = Field(default_factory=lambda: list(DEFAULT_AUTO_TAKE_AUTHORS), max_length=50)
     #: the board manager's defaults (docs/manager.md); a repo overrides them under `runtime.manager`
     manager: ManagerDefaults = Field(default_factory=ManagerDefaults)
+    #: the Challenger's budget and limits (docs/challenger.md); global only
+    challenger: ChallengerSettings = Field(default_factory=ChallengerSettings)
 
 
 class UpdateCommit(BaseModel):
