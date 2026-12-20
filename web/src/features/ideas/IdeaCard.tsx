@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { ArchiveIcon, ArchiveRestoreIcon, CheckIcon, Trash2Icon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Hint } from '@/components/hint'
 import { cn } from '@/lib/utils'
 import type { Idea } from '@/lib/api/types'
 import { MATURITIES, SOURCE_LABEL, STATUSES } from './lib'
@@ -67,17 +68,23 @@ export const IdeaCard = memo(function IdeaCard({ idea, showMaturity, highlight, 
           )}
           <span className="ml-auto flex items-center gap-1">
             {idea.maturity === 'closed' ? (
-              <Button type="button" size="icon" variant="ghost" aria-label={`Reopen: ${idea.title}`} className="max-md:size-11" onClick={() => actions.onReopen(idea)}>
-                <ArchiveRestoreIcon className="size-4" />
-              </Button>
+              <Hint text="Reopen this idea" focusable={false}>
+                <Button type="button" size="sm" variant="ghost" aria-label={`Reopen: ${idea.title}`} className="max-md:h-11" onClick={() => actions.onReopen(idea)}>
+                  <ArchiveRestoreIcon className="size-4" aria-hidden /><span className="md:sr-only">Reopen</span>
+                </Button>
+              </Hint>
             ) : idea.maturity !== 'in_work' && (
-              <Button type="button" size="icon" variant="ghost" aria-label={`Close: ${idea.title}`} className="max-md:size-11" onClick={() => actions.onClose(idea)}>
-                <ArchiveIcon className="size-4" />
-              </Button>
+              <Hint text="Close this idea (kept, searchable, can be reopened)" focusable={false}>
+                <Button type="button" size="sm" variant="ghost" aria-label={`Close: ${idea.title}`} className="max-md:h-11" onClick={() => actions.onClose(idea)}>
+                  <ArchiveIcon className="size-4" aria-hidden /><span className="md:sr-only">Close</span>
+                </Button>
+              </Hint>
             )}
-            <Button type="button" size="icon" variant="ghost" aria-label={`Delete: ${idea.title}`} className="max-md:size-11" onClick={() => actions.onDelete(idea)}>
-              <Trash2Icon className="size-4" />
-            </Button>
+            <Hint text="Delete permanently (short undo)" focusable={false}>
+              <Button type="button" size="sm" variant="ghost" aria-label={`Delete: ${idea.title}`} className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive max-md:h-11" onClick={() => actions.onDelete(idea)}>
+                <Trash2Icon className="size-4" aria-hidden /><span className="md:sr-only">Delete</span>
+              </Button>
+            </Hint>
           </span>
         </div>
       )}
