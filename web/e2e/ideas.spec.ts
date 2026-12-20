@@ -279,6 +279,37 @@ test.describe('ideas', () => {
     await expect(cards(page).filter({ hasText: body.idea.title })).toHaveCount(1)
   })
 
-  // This needs Ask, which is another ticket (#1145); no screenshot can exist yet.
-  test.fixme('R69 Ask answers with links to ideas (Ask, #1145)', async () => {})
+  test('R69 Ask answers with links to ideas', async ({ page }) => {
+    await stub(page, FEW)
+    const asked: unknown[] = []
+    await page.route(/\/api\/repos\/alpha\/ideas\/ai\/estimates$/, (route) => route.fulfill({
+      json: { grill_quick: 0.4, grill_normal: 1.2, grill_deep: 2.8, review: 0.5, chat: 0.1, ask: 0.15, questions: { quick: 5, normal: 10, deep: 20 } },
+    }))
+    await page.route(/\/api\/repos\/alpha\/ideas\/ask$/, (route) => {
+      asked.push(route.request().postDataJSON())
+      return route.fulfill({
+        json: {
+          answer: 'Two ideas touch the cart:\n\n- **Saved carts** survive logging out\n- **One-tap reorder** starts from the history',
+          ideas: [{ id: 1, title: FEW[0].title }, { id: 3, title: FEW[2].title }],
+          cost_usd: 0.14,
+        },
+      })
+    })
+    await open(page)
+    await page.getByLabel('Ask a question about your ideas').fill('Which ideas change the cart?')
+    await page.getByRole('button', { name: /^Ask/ }).click()
+    const answer = page.getByTestId('ask-answer')
+    await expect(answer).toContainText('Two ideas touch the cart')
+    await expect(answer).toContainText('This answer cost $0.14')
+    expect(JSON.stringify(asked)).toContain('Which ideas change the cart?')
+    const links = page.getByRole('list', { name: 'Ideas in the answer' }).getByRole('link')
+    await expect(links).toHaveCount(2)
+    await expect(links.nth(1)).toHaveAttribute('href', new RegExp(`${rp('/ideas/3')}$`))
+    await shoot(page, 'R69', 'ideas-page', 'ask-answer-links', async () => {
+      await expect(links.first()).toBeVisible()
+      await noHorizontalScroll(page)
+    })
+    await links.nth(1).click()
+    await expect(page).toHaveURL(new RegExp(`${rp('/ideas/3')}$`))
+  })
 })
