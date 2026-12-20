@@ -125,6 +125,19 @@ A challenge whose references do not exist is dropped and counted.
 | O6 | Was the autonomy level or priority right for this ticket? | triage data; the scorecard |
 | O7 | Does this setting ever matter? | limit events |
 
+### The brain rules (code only)
+
+`runtime/challenger_brain.py` runs once a day (the marker `challenger-brain:daily`), only with the toggle on, and calls no
+model. B1: a note of kind environment or test-howto whose problem was logged 2 or more times in 14 days after the note was
+written, or any note restated 3 times in 30 days; a note that already has an "Agents keep re-learning" item gets no
+challenge. B11: a note of kind environment, test-howto or flaky-test written in the last day opens a B1 check. B3 (2 or more fix rounds that had the note, fixed no more often than the fix rounds of failures no note warns about), B4
+(2 failures with the note in the prompt in 30 days), B8 (2 missed deliveries in 30 days). B5: delivered
+in 40% or more of at least 5 steps in 7 days. B7: two notes with 80% or more of their words in common. B10: more than 6000
+bytes of brain per prompt and under half the notes in it with a reason (`failure` or `paths`).
+
+The measured librarian triggers ("failure with the note", "missed delivery") have their own daily slot (`measured:daily`) in
+`maybe_brain`, so a repo whose re-check queue is empty still queues the first note. This slot is not behind the toggle.
+
 ## Settings and toggle
 
 Global settings, key `challenger` (`GET` and `PUT /api/settings`, like the board manager's `manager`). Amounts are not negative, and `look_max_usd` is not above `weekly_cap_usd`; a bad value is refused with `error: ... next: ...`.

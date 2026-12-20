@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import disk, features, ticket_questions
+from .. import challenges, disk, features, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -2718,6 +2718,7 @@ class Runtime:
         if self._external is not None or not self._started:
             return []
         from .. import brain, brain_recheck
+        from . import challenger_brain
         from . import librarian
 
         started: list[str] = []
@@ -2745,6 +2746,13 @@ class Runtime:
             if has_notes:  # re-check queue (docs/brain.md §13): the pass limits itself to one run an hour
                 try:
                     await asyncio.to_thread(brain_recheck.queue_no_evidence, self.engine, vault, repo)
+                    # the measured triggers get their own daily slot: the re-check pass that used to queue them only
+                    # starts once the queue already holds a note, so a quiet repo never queued the first one
+                    if brain.claim(marker, "measured:daily", BRAIN_SWEEP_S):
+                        await asyncio.to_thread(librarian.queue_measured, env, vault, repo)
+                    if challenges.enabled() and brain.claim(marker, "challenger-brain:daily", BRAIN_SWEEP_S):
+                        await asyncio.to_thread(
+                            challenger_brain.run, self.engine, self.paths, vault, repo, datetime.now(timezone.utc))
                     if await asyncio.to_thread(brain_recheck.open_note_ids, self.engine) and librarian.schedule(env, repo, "recheck"):
                         started.append("recheck")
                     if brain.claim(marker, "unused:daily", BRAIN_SWEEP_S) and librarian.schedule(env, repo, "unused"):
