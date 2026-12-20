@@ -21,6 +21,7 @@ const PHRASE: Record<AttentionKind, [string, string]> = {
   stub: ['orphaned stub', 'orphaned stubs'],
   web_access: ['web access request', 'web access requests'],
   umbrella_stuck: ['stuck umbrella', 'stuck umbrellas'],
+  challenge: ['challenge', 'challenges'],
 }
 
 /** "1 merge failed · 2 need review": the kinds behind a count, in the inbox order. */

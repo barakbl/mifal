@@ -37,6 +37,7 @@ from .api.surprise_routes import router as surprise_router
 from .api.triage_routes import global_router as triage_global_router, router as triage_router
 from .api.log_routes import router as log_router
 from .api.feature_routes import router as feature_router
+from .api.challenge_routes import router as challenge_router
 from .api.manager_routes import global_router as manager_global_router, router as manager_router
 from .api.stub_routes import router as stub_router
 from .api.daily_routes import router as daily_router
@@ -299,6 +300,7 @@ def create_app(
     app.include_router(toggle_router)
     app.include_router(feature_router)
     app.include_router(manager_router)
+    app.include_router(challenge_router)
     app.include_router(stub_router)
     app.include_router(daily_router)
     app.include_router(manager_global_router)

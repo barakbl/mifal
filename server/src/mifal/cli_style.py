@@ -135,6 +135,34 @@ def format_triage(listing: dict[str, Any], *, color: bool, recent: bool = False,
     return lines or ["Nothing to triage."]
 
 
+def format_challenges(rows: list[dict[str, Any]], *, color: bool) -> list[str]:
+    """`mifal challenger list`: one line per challenge, newest first."""
+    lines = []
+    for c in rows:
+        state = style(c["state"], "yellow" if c["state"] == "your_call" else "gray", color=color)
+        lines.append(f"{style('#' + str(c['id']), 'blue', color=color)} {c['kind']:<4} {c['target']:<6} {state:<9} {one_line(c['title'], 60)}  {ago(c.get('created_at'))}")
+    return lines or ["No challenges."]
+
+
+def format_challenge(c: dict[str, Any], *, color: bool) -> list[str]:
+    """`mifal challenger show`: the challenge, its evidence and its events."""
+    lines = [
+        f"{style('#' + str(c['id']), 'blue', color=color)} {style(clean(c['title']), bold=True, color=color)}",
+        f"  {c['kind']} · {c['target']} · {c['state']}" + (f" ({c['outcome']})" if c.get("outcome") else "") + f" · evidence level {c.get('evidence_level', 1)}",
+    ]
+    if c.get("claim"):
+        lines.append(f"  claim: {one_line(c['claim'], 200)}")
+    for e in c.get("evidence") or []:
+        lines.append(f"  evidence: {e.get('type')} {clean(e.get('ref'))}" + (f" - {one_line(e['fact'], 100)}" if e.get("fact") else ""))
+    if c.get("proposal_kind") not in (None, "none"):
+        lines.append(f"  proposal ({c['proposal_kind']}): {one_line(c.get('proposal_text', ''), 200)}")
+    for ev in c.get("events") or []:
+        move = f" {ev['from_state']} -> {ev['to_state']}" if ev.get("to_state") else ""
+        why = f": {one_line(ev['why'], 80)}" if ev.get("why") else ""
+        lines.append(f"  {ago(ev.get('at')):<8} {ev['kind']}{move} by {clean(ev['who'])}{why}")
+    return lines
+
+
 def format_merged(report: dict[str, Any], *, color: bool) -> list[str]:
     """`mifal merged`: the latest merged tickets, newest first."""
     lines = []

@@ -132,3 +132,7 @@ Global settings, key `challenger` (`GET` and `PUT /api/settings`, like the board
 | `owner_cards_open_max` | 3 |
 
 The toggle `mifal-1204-challenger` is in `FEATURES` (`server/src/mifal/features.py`), Off by default (`docs/toggles.md`).
+
+## Where it is stored
+
+The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not) and `challenge_counters` (`dropped_missing_evidence`). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
