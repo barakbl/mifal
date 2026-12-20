@@ -41,6 +41,7 @@ export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
   librarian: ['done'],
   orchestrator: ['done'],
   manager: ['done'],
+  challenger: ['done'],
 }
 
 /** phase 5: reasoning effort (Agent SDK EffortLevel); null = not passed (model default) */

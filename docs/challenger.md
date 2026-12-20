@@ -79,7 +79,22 @@ One weekly cap in dollars (`weekly_cap_usd`, 25). A look costs at most $1 (`look
 
 ## Code checks the evidence
 
-A challenge whose references do not exist is dropped and counted.
+A challenge whose references do not exist is dropped and counted. (Built, #1208: `challenges.open_challenge` checks every `run`, `step`, `finding` and `note` reference before a card opens.)
+
+## Looks
+
+A look is a paid, read-only call of the `challenger` role (`runtime/challenger_look.py`, seed `agents/agent-challenger.md`, tools Read, Grep and Glob, the model and effort from the settings). Behind the toggle `mifal-1204-challenger`: off, nothing runs and the route answers 404 `feature_off`.
+
+- **Input:** for a run, its scorecard and the paths of its files; for notes (`look_notes`, code only for now), the notes and their brain impact numbers. The brief is saved in `.mifal/runtime/challenger/briefs/`.
+- **Output:** `what_happened`, a `title` that is a question, the `claim`, the `kind` (a catalogue id), `evidence` (`type`, `ref`, `fact`), the proposal, the `trade` and the `ugly` line.
+- **The check:** the evidence goes through `open_challenge` before a card opens. A look with a reference that does not exist is dropped and counted (`GET /challenges/dropped`); its cost is still booked, the model was paid. An invalid answer opens nothing and is not retried, to stay inside the cap. A usage limit gives the hold back.
+- **A look makes a card at once** (`force_card`): the card rule (3 cases or $10) is for free rules; a look is paid, deliberate evidence. It joins the open card of the same kind and subject.
+- **The cap:** each look reserves `look_max_usd` from the weekly budget and books its real cost, never above it. At the cap the look is refused (429 `budget_cap`), the agent is not called, and a card the look was asked on gets a `look_refused` event with the `error: ... next: ...` line.
+- **Never on a run in flight:** a run that is not `succeeded`, `failed` or `cancelled` is refused (409 `error: run T/S has not finished. next: ask again when it ends`); an unknown run is 404. Nothing is reserved.
+- **The weekly pass** (`weekly_pass`, the engine loop `mifal-challenger`, checked hourly) looks at the costliest flagged runs of the last 30 days, once per ISO week, until the remaining budget is below `look_max_usd`. Flagged: the run did work again (rework cost above 0) and it failed or the rework share is 0.25 or more. A run that already has a card, a join or a drop is skipped.
+- **The API:** `POST /api/repos/{repo}/challenges/look` with `{"run": "12/1"}` or `{"challenge_id": 4}` ("Look closer": the first `run` evidence of the card; 422 if it has none). It answers `outcome` (`card`, `joined`, `note`, `dropped`, `failed`), `challenge_id`, `reason`, `cost_usd` and `what_happened`.
+- **Stored:** the look of a run is the setting `challenger_look:<ticket>/<seq>` (`at`, `outcome`, `challenge_id`, `cost_usd`); the pass week is `challenger_pass_week`. A look also adds a `look` event to its card.
+- **Fake agent:** the `challenger` role answers a valid look (`scripts/dev.sh --fake` costs nothing). `[fake:look-missing-step]` in the prompt cites a step that does not exist; `[fake:look-bad-title]` answers an invalid title.
 
 ## The catalogue
 
