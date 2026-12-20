@@ -183,15 +183,18 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
   const element = (c: PinClick) => ({
     selector: c.selector, text: c.text ?? '', label: c.label, screen: params.screen, state: params.state, viewport, theme,
   })
-  const ask = (text: string) => {
+  const ask = (text: string, from?: string) => {
     if (!picked) return
     const el = element(picked.click)
-    send.mutate({ text, element: el }, { onSuccess: () => { setPicked(null); setTab('chat'); setOpenChat((n) => n + 1); if (phone) setSheet(true) } })
+    send.mutate({ text, element: el, ...(from ? { bring_from: { option: from } } : {}) }, { onSuccess: () => { setPicked(null); setTab('chat'); setOpenChat((n) => n + 1); if (phone) setSheet(true) } })
   }
-  const request = (text: string) => {
+  const request = (text: string, from?: string) => {
     if (!picked) return
     const c = picked.click
-    addPin.mutate({ selector: c.selector, rx: c.rx, ry: c.ry, text, screen: params.screen, state: params.state, viewport }, {
+    addPin.mutate({
+      selector: c.selector, rx: c.rx, ry: c.ry, text, screen: params.screen, state: params.state, viewport,
+      ...(from ? { bring_from: { option: from } } : {}),
+    }, {
       onSuccess: (pin) => { setPicked(null); setTab('changes'); if (phone) setSheet(true); setFocusId(pin.id); toast.success('Added to the changes list') },
     })
   }
@@ -379,7 +382,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
       {picked && (
         <InspectorBox
           click={picked.click} frame={picked.rect} docked={phone} busy={addPin.isPending || send.isPending} canRequest={editable}
-          onAsk={ask} onRequest={request} onClose={() => setPicked(null)}
+          bringChoices={bring} onAsk={ask} onRequest={request} onClose={() => setPicked(null)}
         />
       )}
     </div>

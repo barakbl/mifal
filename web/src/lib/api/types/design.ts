@@ -202,7 +202,11 @@ export interface ChatElement {
   viewport: '360' | 'desktop'; theme: 'light' | 'dark'
 }
 /** A change the chat agent proposes: one editable line with "Add to changes". `added` is the id of the item the click made. */
-export interface ChatSuggestion { text: string; screen: string; state: string; selector?: string | null; added?: string | null }
+export interface ChatSuggestion {
+  text: string; screen: string; state: string; selector?: string | null; added?: string | null
+  /** the message asked to bring an idea over: the change "Add to changes" makes keeps it for Apply */
+  bring_from?: BringFrom | null
+}
 export interface ChatMessage {
   id: string; role: 'user' | 'assistant'; text: string; at: string; applied_in: string | null; bring_from?: BringFrom | null
   element?: ChatElement | null; suggestions?: ChatSuggestion[]
@@ -318,82 +322,4 @@ export interface DesignProfileState {
   error: string | null
   recognisable: boolean
   cost_usd: number
-}
-
-// -- finish: split editor, docs PR, tickets (design_finish.py) ------------------------------------------------
-export interface SplitScreen { screen: string; state: string }
-export type FlowKind = 'navigate' | 'open' | 'back' | 'queue'
-/** One transition of the demo (`flows.json`): clicking `from.element` on `from` leads to `to`. */
-export interface Flow {
-  id: string
-  from: { screen: string; state: string; element: { selector: string; label: string } }
-  to: { screen: string; state: string }
-  kind: FlowKind
-  /** the scan was not sure: the owner confirms it */
-  ambiguous: boolean
-  note: string
-}
-export type RequirementKind = 'screen' | 'state' | 'constraint' | 'data' | 'flow' | 'carry'
-/** One item of the brief (`spec.json`): every requirement belongs to exactly one ticket. */
-export interface Requirement {
-  id: string
-  text: string
-  kind: RequirementKind
-  screen: string | null
-  state: string | null
-  source: string
-  ticket: string | null
-  verify: 'screenshot' | 'e2e' | 'unit' | 'manual'
-}
-export interface SplitDraft {
-  key: string
-  title: string
-  body: string
-  blocked_by: string[]
-  screens: SplitScreen[]
-  workflow: string | null
-  start: boolean
-  /** the ids of the transitions this ticket wires */
-  flows: string[]
-  /** the ids of the requirements this ticket owns */
-  requirements: string[]
-}
-export interface SplitProposal {
-  tickets: SplitDraft[]
-  umbrella_title: string
-  /** `docs/design/<issue>-<slug>/` */
-  design_path: string
-  has_ui: boolean
-  /** the files the docs PR would add, relative to `design_path` */
-  files: string[]
-  /** the one-ticket fallback: the agent failed or the budget is used up */
-  fallback: boolean
-  paused: boolean
-  workflows: string[]
-  default_workflow: string | null
-  no_spec_review?: string[]
-  /** the demo's screen -> screen transitions (empty for a design of one screen) */
-  flows: Flow[]
-  flows_note: string
-  /** every item of the brief with an id (`spec.json`) */
-  requirements: Requirement[]; warnings?: string[]; restated?: import('./restated').Restated[]; version?: string | null // #1150 warnings: repairs; #1155 restated criteria
-}
-export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[]; requirements: string[] }
-export interface FinishRequest {
-  option: string
-  version?: string | null
-  tickets: FinishTicket[]
-  umbrella_title?: string | null
-  docs_pr: boolean
-}
-export interface FinishRef { number: number; url: string }
-export interface FinishResultItem { key: string; number: number | null; url: string; started: boolean; error: string | null; warning: string | null }
-export interface FinishResult {
-  pr: FinishRef | null
-  items: FinishResultItem[]
-  umbrella: FinishRef | null
-  umbrella_error: string | null
-  notes_written: number
-  closed: boolean
-  errors: string[]
 }

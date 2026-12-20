@@ -1074,6 +1074,9 @@ class DesignBuilder:
             suggestion = sugg[ref.index]
             if suggestion.get("added"):
                 raise SuggestionAdded("that suggestion is already on the changes list")
+            src = suggestion.get("bring_from")
+            if bring is None and isinstance(src, dict):  # the message asked to bring an idea over: the item keeps it
+                bring = self._validate_bring(design, option, BringFrom.model_validate(src))
         chat = req.source == "chat"
         pin = Pin(
             id=f"p{dc.next_number(data)}", selector=req.selector, rx=req.rx, ry=req.ry, status="proposed" if chat else "approved",
@@ -1152,6 +1155,8 @@ class DesignBuilder:
         redact = project_redactor(self.project)
         about = ""
         shot: Path | None = None
+        # a bring-over: the agent reads the other option's version (read only) to see what the person means
+        ref_dir = self._version_dir(design, bring.option, str(bring.version)) if bring is not None else None
         if element is not None:
             message["element"] = {**element.model_dump(), "text": redact.text(element.text), "label": redact.text(element.label)}
             shot = self._element_shot(design, option, version, element)
@@ -1162,6 +1167,11 @@ class DesignBuilder:
             )
             if shot is not None:
                 about += f" Read this screenshot of it first: {shot.resolve()}"
+        if bring is not None and ref_dir is not None:
+            about += (
+                f"\nThe person wants to bring an idea over from option {bring.option} ({bring.version}). Its files are in "
+                f"{ref_dir.resolve()} (read only): look there for what they mean, and say in each suggestion what to take from it."
+            )
         messages.append(message)
         ds.write_json(file, messages)
         convo = "\n".join(f"{'Person' if m['role'] == 'user' else 'You'}: {m['text']}" for m in messages[-12:])
@@ -1186,7 +1196,7 @@ class DesignBuilder:
             done, result = await self.studio.execute_job(
                 number, record.seq, job, jdir, role="researcher", agent_file=None, cwd=vdir, tools=list(READ_ONLY_TOOLS),
                 system_prompt="", prompt=prompt, max_turns=turns, timeout_s=timeout, effort="low", output_schema=CHAT_SCHEMA,
-                read_dirs=[shot.parent] if shot is not None else None,
+                read_dirs=[d for d in (shot.parent if shot is not None else None, ref_dir) if d is not None] or None,
             )
         finally:
             _ACTIVE.discard(key)
@@ -1198,6 +1208,8 @@ class DesignBuilder:
             {**s, "text": redact.text(s["text"])[:1000]} for s in suggestions
             if s["text"] and (not s.get("selector") or parse_selector(s["selector"]) is not None)
         ][:5]
+        if bring is not None:  # "Add to changes" on one of them brings the same option over at Apply
+            checked = [{**s, "bring_from": bring.model_dump()} for s in checked]
         if checked:
             reply_msg["suggestions"] = checked
         messages.append(reply_msg)
