@@ -39,7 +39,7 @@ _MEANING_STOP = frozenset(
 )
 #: a requirement is about the split itself (the build order, how Finish divides the design), not about the product
 _SPLIT_TEXT = re.compile(
-    r"\b(build tickets?|ticket order|build order|order of (the )?(build )?tickets|the split|split (the|this) design|at finish)\b", re.I,
+    r"\b(build tickets? order|ticket order|build order|order of (the )?(build )?tickets|split (the|this) design)\b", re.I,
 )
 #: a screen named this far into a text (characters) is mentioned in passing, not its subject
 SUBJECT_WITHIN = 40
@@ -74,7 +74,9 @@ def out_of_scope_lines(body: str) -> list[str]:
 
 
 def is_split_text(text: str) -> bool:
-    return bool(_SPLIT_TEXT.search(text))
+    """The text is about the split: its phrase opens the text (a passing mention of Finish or the split is not enough)."""
+    m = _SPLIT_TEXT.search(text)
+    return m is not None and m.start() <= SUBJECT_WITHIN
 
 
 def screen_subject(text: str, names: list[str]) -> str | None:

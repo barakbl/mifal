@@ -430,3 +430,15 @@ def test_a_split_requirement_is_recorded_as_checked_and_owned_by_no_ticket():
     assert len(lines) == 1 and lines[0].startswith(f"- [{ids[R90]}]") and "holds" in lines[0] and "t1, t2" in lines[0]
     with pytest.raises(df.BadRequirements):
         df.check_requirements(reqs, [_ft("t1", "x", [ids[R90]])])
+
+
+def test_a_product_requirement_that_mentions_finish_or_the_split_in_passing_is_not_a_split_check():
+    texts = [
+        "Move to Triage is available at Finish.",
+        "Move to Triage: the dialog shows the build ticket the idea became, after the split.",
+        "The Surprise me page shows a link back to the design, and the build order it came from.",
+    ]
+    reqs = sp.build_requirements(_split_brief(), [], texts)
+    mine = [r for r in reqs if r.text in texts]
+    assert len(mine) == 3 and not any(r.split_check for r in mine)
+    assert sp.is_split_text(R90)
