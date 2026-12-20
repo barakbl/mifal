@@ -1,0 +1,134 @@
+# The Challenger
+
+The contract of the Challenger (#1204; design #1197). The other sub-tickets of #1204 build storage, rules, the agent and the screens on it. Toggle: `mifal-1204-challenger` (Off by default). Closest relatives: the board manager (`docs/manager.md`) and the brain (`docs/brain.md`).
+
+## What it is
+
+The Challenger is an agent that judges finished work and raises *challenges*: questions with evidence and a proposal.
+
+- It judges only after a run ends, never a run in flight (that stays with the manager and the umbrella inspector).
+- It never writes brain notes.
+- It never files tickets by itself: it drafts them, and the owner creates them with one click.
+- It never changes its own budget or limits.
+- It never edits another agent's prompt.
+- It never answers a product question.
+
+## The challenge record
+
+| Field | Meaning |
+|---|---|
+| id | the challenge's id |
+| repo | the repo it is about |
+| target | `brain`, `run`, `setup` or `owner` |
+| kind | an id from the catalogue below |
+| title | always a question |
+| claim | what the Challenger says is wrong or unproven |
+| evidence | a list of references (a run `ticket/seq`, a step id, a finding id, a note id), each with the counted fact |
+| evidence level | `1` seen in the data, `2` shown by a fact check, `3` proven by replay (reserved for later) |
+| proposal | `ticket_draft`, `setting_change`, `own_action` or none, with its text |
+| trade | for a setting change: what gets cheaper and what may get worse |
+| ugly | one or two lines on how the challenge itself may be wrong |
+| cost today | an amount and its unit, e.g. "$31 a week", "1 extra round in 4 runs" |
+| state | see States |
+| outcome | set when the state is `closed` |
+| linked ticket | the ticket the owner created from a draft |
+| linked fact checks | the fact checks written for it |
+| created, updated | times |
+
+## States
+
+`new`, `testing`, `your_call`, `applied`, `closed`. The outcome of `closed` is `worked`, `did_not_work`, `dismissed` or `not_proven`.
+
+Allowed transitions (all others are refused; nothing leaves `closed`, a pattern that comes back is a new challenge):
+
+| from | to |
+|---|---|
+| `new` | `testing`, `your_call`, `closed` |
+| `testing` | `your_call`, `closed` |
+| `your_call` | `applied`, `closed` |
+| `applied` | `closed` |
+
+`applied` closes as `worked` or `did_not_work`. `dismissed` needs a reason (see Owner cards). `not_proven` is for a challenge whose test did not prove it.
+
+## The card rule
+
+A card needs 3 cases in 30 days, or one case that cost $10 or more. One bad run alone gets a note on its scorecard, not a card.
+
+## Owner cards
+
+- Only patterns, never one case.
+- At most 3 open at once (`owner_cards_open_max`); the rest wait in line.
+- The owner must answer.
+- Dismiss needs a reason, which is kept as a *ruling*.
+- The Challenger reads the rulings before it raises anything, and does not raise the same pattern again unless its cases doubled.
+
+## Its own actions
+
+It may: retire a note, turn a note's filler off or on, queue a note for a rewrite, and write and run fact checks. Each has Undo and is reported. At most 5 a week (`own_actions_per_week`), and only with evidence level 2 or more (for the filler: the #1192 rule, `docs/brain.md`).
+
+## Budget
+
+One weekly cap in dollars (`weekly_cap_usd`, 25). A look costs at most $1 (`look_max_usd`). At the cap, paid work stops until the next week and free work goes on.
+
+## Code checks the evidence
+
+A challenge whose references do not exist is dropped and counted.
+
+## The catalogue
+
+| id | The question | Seen in (free) |
+|---|---|---|
+| B1 | Can the cause be fixed so the note is not needed? | note kind environment or test-howto; the same environment problem logged again; restated 3 times in 30 days |
+| B2 | Is this note still true? | the code it cites changed; its fact check flipped |
+| B3 | Does this note have any effect? | brain impact: the failure is as common with the note as without |
+| B4 | Does this note mislead? | brain impact: the failure happens while the note is in the prompt |
+| B5 | Should this note be an instruction instead? | delivered in most prompts |
+| B6 | Should this note be a lint rule, a test or a doctor check? | the note forbids something and the mistake still happens |
+| B7 | Do these two notes say the same thing? | text match |
+| B8 | Why does this note not reach the prompt? | brain impact: missed delivery |
+| B9 | Why is there no fix for this repeated failure? | the same failure text in 3 runs, no note, no fix |
+| B10 | How much of each prompt is brain, and how much had a reason to be there? | brain bytes per prompt, filler share |
+| B11 | Was this note merged without approval checked? | environment, test-howto and flaky-test notes merge without approval |
+| R1 | Did these runs really pass? (green but wasteful) | scorecard: rework share, rounds, cost |
+| R2 | Was the plan fixed downstream? | Coder departures from the plan, a second Planner step |
+| R3 | Was this review round a false alarm? | every serious finding of the round ended not confirmed |
+| R4 | Why was this finding raised again? | finding outcome raised_again |
+| R5 | Why was this PR delivered with serious findings open? | finding outcome open_at_delivery |
+| R6 | Why did this run fail, and has it failed this way before? | error reason, failed step, the same failure text earlier |
+| R7 | Is this limit too low, or the tickets too big? | limit.hit events |
+| R8 | Did this run pass only because someone stepped in? | manager events, inspector notes, owner reruns |
+| R9 | Was this umbrella split into the wrong tickets? | inspector journal and notes |
+| R10 | Why did this ticket need three runs or more? | run seq, the reason for each rerun |
+| R11 | Does this check ever fail, and when it does, is it noise? | check results per target |
+| R12 | Why was this run cancelled? | run status, who cancelled |
+| S1 | Why is this reviewer in every run? | findings by severity per reviewer |
+| S2 | What does this reviewer catch that no other does, and how often is it wrong? | finding outcomes, cost per kept finding |
+| S3 | Is this agent on the right model? | cost and rounds by model |
+| S4 | How does the new model do on old tickets? | a new model id in the settings |
+| S5 | Is this effort level right for this role? | cost by effort |
+| S6 | Does any agent use this part of its prompt? | brief section sizes per step |
+| S7 | Does this workflow step ever change the result? | step results over time |
+| S8 | Is this limit or cap hit often? | limit events |
+| S9 | Do the manager's actions help? | the manager's ledger, outcome by kind |
+| O1 | Do skipped Planner questions come back as serious findings? | answers left empty; what happened later |
+| O2 | Do tickets without acceptance criteria cost a review round? | the ticket text; the scorecard |
+| O3 | Why are approved notes retired soon after? | brain history |
+| O4 | Do manual retries fail the same way again? | who started each rerun |
+| O5 | Do agreed manager suggestions fail, or dismissed ones turn out right? | the manager's ledger |
+| O6 | Was the autonomy level or priority right for this ticket? | triage data; the scorecard |
+| O7 | Does this setting ever matter? | limit events |
+
+## Settings and toggle
+
+Global settings, key `challenger` (`GET` and `PUT /api/settings`, like the board manager's `manager`). Amounts are not negative, and `look_max_usd` is not above `weekly_cap_usd`; a bad value is refused with `error: ... next: ...`.
+
+| Setting | Default |
+|---|---|
+| `weekly_cap_usd` | 25 |
+| `look_max_usd` | 1 |
+| `model` | `claude-opus-5-5` |
+| `effort` | `high` |
+| `own_actions_per_week` | 5 |
+| `owner_cards_open_max` | 3 |
+
+The toggle `mifal-1204-challenger` is in `FEATURES` (`server/src/mifal/features.py`), Off by default (`docs/toggles.md`).

@@ -72,6 +72,10 @@ The brain is a local, Obsidian-style vault of notes about the repos: what earlie
 
 - `mifal brain search "<words>" --repo ID` searches the notes. `mifal brain path` prints the vault folder.
 
+## The Challenger
+
+The Challenger is an agent that judges finished work, never a run in flight. It raises *challenges*: a question, the evidence, and a proposal (a ticket draft, a setting change or one of its own small actions). It never writes brain notes and never files tickets by itself; the owner creates a drafted ticket with one click. It is behind the toggle `mifal-1204-challenger` (Off by default), and its budget is `challenger` in the global settings (`weekly_cap_usd`, `look_max_usd`, `own_actions_per_week`, `owner_cards_open_max`). The contract is `docs/challenger.md`.
+
 ## Toggles and the safety net
 
 Feature toggles switch a new behaviour per repo, so a change can ship dark and be tried first. They are set on the UI's Toggles page, not from the CLI. The safety net checks that a change is covered by tests; it is set up per repo in the UI.

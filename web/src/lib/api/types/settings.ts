@@ -59,9 +59,21 @@ export interface ManagerOverrides {
   report_misses?: boolean | null
 }
 
+/** The Challenger's global budget and limits (docs/challenger.md). */
+export interface ChallengerSettings {
+  weekly_cap_usd: number
+  look_max_usd: number
+  model: string
+  effort: Effort
+  own_actions_per_week: number
+  owner_cards_open_max: number
+}
+
 export interface GlobalSettings {
   /** the board manager's defaults for every repo (off by default) */
   manager: ManagerDefaults
+  /** the Challenger's budget and limits (behind the mifal-1204-challenger toggle) */
+  challenger: ChallengerSettings
   poll_interval_s: number
   /** cap on concurrently running runs across every repo */
   max_concurrent_total: number

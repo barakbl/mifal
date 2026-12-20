@@ -200,6 +200,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     node_name: v.node_name.trim(),
     auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
     manager: managerFromGlobalForm(v, base.manager),
+    challenger: base.challenger, // no form fields yet; keep what is saved
   }
 }
 

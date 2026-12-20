@@ -171,7 +171,7 @@ from .publish import (
 from .settings import (
     ChatServiceStatus, ChatSettings, ChatStatus, DEFAULT_AUTO_TAKE_AUTHORS,
     DEFAULT_MANAGER_CAP_USD, DEFAULT_MANAGER_ESCALATION_MODEL, DEFAULT_MANAGER_MAX_AUTO, DEFAULT_MANAGER_MODEL, DEFAULT_MANAGER_REVIEW_MODEL,
-    DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, ManagerEffort, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, WebAccessSettings, WebAddedHost, Weekday,
+    DEFAULT_MANAGER_STUCK_FACTOR, DEFAULT_MANAGER_SWEEP_S, ManagerLevel, ManagerEffort, DEFAULT_REPO_MAX_CONCURRENT, DEFAULT_TEST_MAP_GLOBAL_FILES, DEFAULT_CHALLENGER_LOOK_MAX_USD, DEFAULT_CHALLENGER_MODEL, DEFAULT_CHALLENGER_OWNER_CARDS, DEFAULT_CHALLENGER_OWN_ACTIONS, DEFAULT_CHALLENGER_WEEKLY_CAP_USD, ChallengerSettings, EffectiveManager, GlobalSettings, ManagerDefaults, ManagerSettings, PHASE2_DEFAULTS, RepoSettings, RepoSettingsView, WebAccessSettings, WebAddedHost, Weekday,
     RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, UpdateCommit, UpdateState,
 )
 from .skills import (
@@ -300,7 +300,7 @@ __all__ = [
     "REPO_ID_PATTERN", "REPO_ID_RE", "RESEARCH_DEFAULT_MODEL", "ROLE_OUTCOMES", "RepairFix",
     "CheckStatus", "FindingCheck", "FindingCheckAnswer", "FindingsCheckGroup", "FindingsCheckOutput", "FindingsCheckReport",
     "RepairOutput", "RepairRecord", "ReplacedPr", "RepoConflict", "RepoCounts", "RepoId",
-    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "DesignPublishRequest", "PublishedDemo", "PublishedList", "UnpublishResult", "PublishCreated", "PublishItem", "PublishList", "PublishFilesRequest", "PublishMode", "PublishSettings", "PublishSettingsView", "PublishReportRequest", "PublishState", "PublishUploadFile", "PublishUploadRequest", "PublishZipRequest", "RELATIVE_PATH_PATTERN", "ShotsInfo", "check_relative_path", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
+    "RepoList", "RepoProfile", "CoverageNotice", "PartCommand", "PartKind", "PartResult", "PartSource", "PendingCheckUpdate", "RepoProfileView", "DEFAULT_CHALLENGER_LOOK_MAX_USD", "DEFAULT_CHALLENGER_MODEL", "DEFAULT_CHALLENGER_OWNER_CARDS", "DEFAULT_CHALLENGER_OWN_ACTIONS", "DEFAULT_CHALLENGER_WEEKLY_CAP_USD", "ChallengerSettings", "EffectiveManager", "ManagerDefaults", "ManagerCatalogEntry", "ManagerSettings", "RepoSettings", "RepoSettingsView", "DesignPublishRequest", "PublishedDemo", "PublishedList", "UnpublishResult", "PublishCreated", "PublishItem", "PublishList", "PublishFilesRequest", "PublishMode", "PublishSettings", "PublishSettingsView", "PublishReportRequest", "PublishState", "PublishUploadFile", "PublishUploadRequest", "PublishZipRequest", "RELATIVE_PATH_PATTERN", "ShotsInfo", "check_relative_path", "WebAccessSettings", "WebAddedHost", "Weekday", "RepoState",
     "RepoSummary", "ResearchAgentRecord", "ResearchFinding", "ResearchItem", "ResearchNode",
     "ResearchSource", "RetroLearning", "RetroOutput", "RetroRecord", "RetryAction", "RetryRequest",
     "WebAnswerRequest", "WebAnswerResult", "WebChoice", "WebChoiceKind", "WebHostRequest", "WebRequestStatus", "WebRunState", "WebReviewState",

@@ -45,6 +45,7 @@ FEATURES: list[Feature] = [
     Feature("mifal-167-umbrellas", "Umbrella issues: Tracking state, ticked checklists, automatic close", 167, 170),
     Feature("mifal-255-test-map-selection", "Run only the server test files the test map selects for a change", 255),
     Feature("mifal-260-brain-pack", "Brain prompt section: a scoped pack of notes in place of the hub and the menu", 260),
+    Feature("mifal-1204-challenger", "The Challenger: an agent that doubts finished work and raises challenges", 1204),
 ]
 
 #: the settings these toggles replaced (setting key -> toggle name); `migrate_settings` moves them once
