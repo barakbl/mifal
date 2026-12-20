@@ -143,3 +143,32 @@ The toggle `mifal-1204-challenger` is in `FEATURES` (`server/src/mifal/features.
 ## Where it is stored
 
 The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
+
+## Scorecard rules
+
+A **scorecard** is a small JSON record of one finished run, built by code with no model (`server/src/mifal/runtime/scorecard.py`) from the run's files and the repo DB. It says how much of the run was doing work again and where that started. It is the base of every run challenge. It is never built for a run in flight: a run that parks at a review is not finished.
+
+**Fields.** `result` (status, error reason); `plan` (Planner steps, questions asked and who settled each: `owner`, `coder_decides`, `skipped`, `manager`; Coder departures from the plan); `code` (Coder steps, turns, limits hit, failed checks by target, repairs, flake reruns); `review` (rounds, serious findings, which are blocking and should-fix, by reviewer, each ending `fixed`, `not_confirmed`, `raised_again`, `open_at_delivery` or `not_reached`); `merge` (CI reruns, conflict rounds); `help` (manager actions in the run's time window, inspector notes, owner reruns and send-backs from `started_by`); `money` (cost by role, the brain's bytes per prompt).
+
+**Rework.** Every step beyond the first attempt of its node: a second Planner step, each Coder step after the first, each review round after the first, each check run after the first, and every repair. `rework.share` is the rework cost divided by the run cost (0 when the run cost nothing). For a ticket, every run after its first (`seq` above 1) counts fully as rework (`rework.ticket_prior_runs` says how many came before).
+
+**Clean pass.** The run merged, is the ticket's first run, and has one Planner step, one Coder step, one review round, no failed check and no help (a count of `unknown` counts as none).
+
+**Where the rework started** (`rework_origin`). The first rule that matches, in this order:
+
+1. `ticket`: the run is not the ticket's first, or a step was re-run because the ticket changed or overlapped another.
+2. `limit`: the run or a step ended on a limit (an error reason starting `limit:`).
+3. `environment`: a step failed for an environment cause, or a repair ran.
+4. `review_false_alarm`: a review round whose serious findings all ended `not_confirmed`.
+5. `plan`: the Planner ran again, a step carries a re-run reason, or the Coder departed from a decision.
+6. `code`: anything else that was done again.
+
+A run with no rework gets `null`, unless it ended on a limit or an environment cause (those two name where a failure started).
+
+**Unknown.** A source that is missing gives `"unknown"` for the fields it feeds and never an error. A run from before #1206 has no `started_by` (owner reruns are `unknown`) and no step `rerun` (the reason of a repeated Planner step is `unknown`).
+
+**Storage.** The `scorecards` table of the repo DB holds `ticket`, `seq`, `version`, the JSON and the built time. A card is rebuilt when its row is missing or `version` differs from the builder's `VERSION` (bump it when a rule changes). Building twice gives the same JSON; the run files stay the truth.
+
+**When.** A runtime side job builds it when a run finishes (once: a row at the current version is not built again), and a one-time backfill at start builds the finished runs of the last 30 days (at most 500). `GET /api/repos/{repo}/scorecards/{ticket}/{seq}` returns one card; `GET /api/repos/{repo}/scorecards?since=&until=&limit=` lists the cards of runs that finished in a time range (default 30 days).
+
+**Toggle.** All of it is behind `mifal-1204-challenger`: Off, no job runs, the list is empty and a single card is 404.
