@@ -2174,8 +2174,7 @@ class RunExecutor:
             return list(dict.fromkeys([*issue_paths, *stat_names]))
         if role == "reviewer" or (role == "coder" and fix_round and stat_names):
             return stat_names
-        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
-        plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        plan = self._latest_plan()
         return list(plan.files) if plan is not None and plan.files else issue_paths
 
     def _failure_notes(self, command: str, tail: str) -> list[tuple[str, str]]:
@@ -2883,8 +2882,7 @@ class RunExecutor:
             return
         try:
             name_status = await asyncio.to_thread(git.changed_name_status, self.worktree, base)
-            planners = [s for s in r.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
-            plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+            plan = self._latest_plan()
             coders = [s for s in r.steps if s.role == "coder" and s.node_type == "agent"]
             latest = max((s for s in coders if s.commit), key=lambda s: s.index, default=None)
             file_steps: dict[str, str] = {}
@@ -3058,7 +3056,7 @@ class RunExecutor:
                     inspector.notes_for_ticket, env.engine, env.index, self.paths, int(r.ticket))
             if wants_api_inventory(issue_text):  # #739: left out when the issue names neither
                 plan_ctx["api_inventory"] = await asyncio.to_thread(self._api_inventory_text)
-        brief = build_brief(BriefContext(
+        brief_ctx = BriefContext(
             project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             issue_change=self._step_change.pop(step.id, ""), findings=findings, feedback=self._feedback_brief(),
@@ -3073,8 +3071,10 @@ class RunExecutor:
                 stubs_mod.orphaned_for_run(self.env.engine, r.ticket, r.seq),
             ) if role == "reviewer" else "",
             web_section=web_access_mod.brief_section(role, web, self.paths.step_dir(r.ticket, r.seq, step.id)),
+            carried_plan=self._carried_plan() if role in ("coder", "reviewer") else None,
             **plan_ctx, **brain_ctx,
-        ))
+        )
+        brief = build_brief(brief_ctx)
         reviewer = role == "reviewer"
         schema = VERDICT_SCHEMA if reviewer else planner_schema(options, max_research) if planner and options else None
         extra: dict[str, Any] = {}
@@ -3104,6 +3104,24 @@ class RunExecutor:
         if reviewer:
             verdict: VerdictOutput = parsed
             if spec_review.is_spec_agent(node.agent):  # #606: the runtime keeps the table honest (missing rows and shots)
+                body = self._issue.body if self._issue is not None else ""
+                absent = spec_review.missing_ids(verdict, body)
+                if absent:  # #1161: a table that leaves requirements out is the reviewer's to complete, once
+                    self._event("info", f"{step.node_name}: asked again for {len(absent)} missing rows", step=step.id)
+                    try:
+                        _, again = await self._call_agent(
+                            step, brief=build_brief(replace(brief_ctx, missing_rows=absent)), role=role, meta=meta,
+                            cwd=self.worktree, schema=schema, parse=parse, tools=tools,
+                            disallowed=denied_tools_for(role, allow_curl=curl, web=web),
+                            brain_shown=None, **extra,
+                        )
+                    except RunFailure as exc:  # the second ask failed: the rows stay missing and `enforce` reports them
+                        if exc.reason != "invalid_output":
+                            raise
+                        self._event("warning", f"{step.node_name}: the second ask failed: {exc}", step=step.id)
+                        again = None
+                    if again is not None:
+                        verdict = spec_review.merge_rows(verdict, again, absent, body)
                 verdict = spec_review.enforce(
                     verdict, self._issue.body if self._issue is not None else "",
                     spec_review.built_shots(self.run_dir), self._latest_plan_md(),
@@ -3302,8 +3320,43 @@ class RunExecutor:
         return list(plan.contracts) if plan is not None else []
 
     def _latest_plan(self) -> PlannerOutput | None:
-        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
-        return self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        """The latest successful plan: this run's own, else the one of the earlier run a send-back continues."""
+        src = self._plan_source()
+        return self._planner_output(src[1], src[0]) if src is not None else None
+
+    _carried_src: Any = "unset"
+
+    def _plan_source(self) -> tuple[int, StepRecord] | None:
+        """(run seq, step) of the latest successful Planner step. A run with its own Planner step uses it; a run
+        without one (a send-back run starts at the Coder) takes the newest earlier run of the ticket on the same
+        branch that has one (#1161)."""
+        own = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
+        if own:
+            return self.record.seq, max(own, key=lambda s: s.index)
+        if self._carried_src != "unset":
+            return self._carried_src
+        found: tuple[int, StepRecord] | None = None
+        for seq in sorted((q for q in self.paths.list_seqs(self.record.ticket) if q < self.record.seq), reverse=True):
+            try:
+                earlier = self.env.index.load(self.record.ticket, seq)
+            except (OSError, ValueError):
+                continue
+            if earlier.branch != self.record.branch:
+                continue
+            planners = [s for s in earlier.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
+            if planners:
+                found = (seq, max(planners, key=lambda s: s.index))
+                break
+        self._carried_src = found
+        return found
+
+    def _carried_plan(self) -> tuple[int, str] | None:
+        """(source run seq, plan text) when the plan comes from an earlier run, else None."""
+        src = self._plan_source()
+        if src is None or src[0] == self.record.seq:
+            return None
+        plan = self._planner_output(src[1], src[0])
+        return (src[0], plan.plan_md) if plan is not None and plan.plan_md.strip() else None
 
     def _flag_plan_gaps(self, step: StepRecord, plan: PlannerOutput) -> PlannerOutput:
         """A design ticket's plan must list an e2e test per owned transition (#531) and a screenshot test per owned
@@ -3373,8 +3426,7 @@ class RunExecutor:
     def _plan_context(self, role: str) -> dict[str, Any]:
         """BriefContext fields from the plan (issue #120): the form's toggle override for the planner, the latest
         plan's toggle and migration flag for the Coder and the reviewers."""
-        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
-        plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        plan = self._latest_plan()
         if role == "planner":
             return {
                 "toggle_mode": toggle_mode(self._issue_labels()), "decisions": plan.decisions if plan else [],
@@ -3412,15 +3464,14 @@ class RunExecutor:
 
     def _latest_plan_md(self) -> str:
         """The latest successful plan's Markdown ("" when there is none)."""
-        planners = [s for s in self.record.steps if s.role == "planner" and s.node_type == "agent" and s.status == "succeeded"]
-        plan = self._planner_output(max(planners, key=lambda s: s.index)) if planners else None
+        plan = self._latest_plan()
         return plan.plan_md if plan is not None else ""
 
-    def _planner_output(self, step: StepRecord | None) -> PlannerOutput | None:
+    def _planner_output(self, step: StepRecord | None, seq: int | None = None) -> PlannerOutput | None:
         if step is None or not step.files.planner:
             return None
         try:
-            raw = (self.paths.step_dir(self.record.ticket, self.record.seq, step.id) / step.files.planner).read_text(
+            raw = (self.paths.step_dir(self.record.ticket, self.record.seq if seq is None else seq, step.id) / step.files.planner).read_text(
                 encoding="utf-8"
             )
             return PlannerOutput.model_validate_json(raw)
