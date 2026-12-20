@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import disk, ticket_questions
+from .. import disk, features, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -508,6 +508,7 @@ class Runtime:
                     asyncio.create_task(self._disk_loop()),
                     asyncio.create_task(self._leftover_loop(), name="mifal-leftovers"),
                     asyncio.create_task(self._manager_loop(), name="mifal-manager"),
+                    asyncio.create_task(self._scorecard_backfill(), name="mifal-scorecard-backfill"),  # one-time
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:
@@ -2015,6 +2016,7 @@ class Runtime:
         if integration.integrated_umbrellas(self.engine):  # run as one: the next phase may be due
             self._spawn_side_job(integration.advance_all(self))
         self._score_premortem(key[0])
+        self._build_scorecard(key)
         self._wake.set()
         self._run_finished.set()
         self.bus.runtime()
@@ -2032,6 +2034,40 @@ class Runtime:
             return
         if has_risks:
             self._spawn_side_job(self._score_premortem_job(number))
+
+    def _build_scorecard(self, key: tuple[str, int]) -> None:
+        """A run ended (#1207): build its scorecard in the background. `_run_done` also fires when a run parks, so only a
+        finished run is built; with the Challenger off nothing starts. A failure is logged: it never fails a run."""
+        try:
+            if not features.is_on("mifal-1204-challenger", self.project.home):
+                return
+            record = self.index.load(key[0], key[1])
+        except (OSError, ValueError, SQLAlchemyError) as exc:
+            log.debug("no scorecard for %s/%s: %s", key[0], key[1], exc)
+            return
+        if is_finished(record.status):
+            self._spawn_side_job(self._scorecard_job(key))
+
+    async def _scorecard_job(self, key: tuple[str, int]) -> None:
+        from . import scorecard
+
+        try:
+            await asyncio.to_thread(scorecard.ensure, self.paths, self.engine, key[0], key[1])
+        except Exception:  # noqa: BLE001 - the run is over; losing a scorecard must not fail anything
+            log.exception("could not build the scorecard of %s/%s", key[0], key[1])
+
+    async def _scorecard_backfill(self) -> None:
+        """The scorecards of the last 30 days, once per repo (see scorecard.backfill); nothing when the Challenger is off."""
+        from . import scorecard
+
+        if not features.is_on("mifal-1204-challenger", self.project.home):
+            return
+        try:
+            await asyncio.to_thread(scorecard.backfill, self.paths, self.engine, datetime.now(timezone.utc))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a background job; the next start retries
+            log.exception("scorecard backfill failed")
 
     async def _score_premortem_job(self, number: int) -> None:
         from .. import premortem_score

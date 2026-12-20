@@ -228,6 +228,8 @@ from .workflow import (
     WorkflowNode, WorkflowTemplateInfo, WorkflowType, WorkflowVersion, WorkflowVersionInfo,
 )
 
+from .scorecard import ScorecardList, ScorecardOut  # noqa: F401
+
 __all__ = [
     "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "Ruling",
     "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",
@@ -343,5 +345,5 @@ __all__ = [
     "WorkflowChatRequest", "WorkflowChatResponse", "WorkflowColor", "WorkflowCounts",
     "WorkflowDetail", "WorkflowEdge", "WorkflowGraph", "WorkflowIcon", "WorkflowId", "WorkflowMeta",
     "WorkflowNode", "WorkflowSummary", "WorkflowTemplateInfo", "WorkflowType", "WorkflowVersion",
-    "WorkflowVersionInfo", "pr_url_from_issue",
+    "WorkflowVersionInfo", "pr_url_from_issue", "ScorecardList", "ScorecardOut",
 ]

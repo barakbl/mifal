@@ -999,6 +999,21 @@ class IdeaChatMessageRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class ScorecardRow(SQLModel, table=True):
+    """The scorecard of one finished run (#1207, docs/challenger.md): built by `runtime/scorecard.py`, rebuilt when the
+    row is missing or `version` differs from the builder's. The run files stay the truth."""
+
+    __tablename__ = "scorecards"
+    __table_args__ = (UniqueConstraint("ticket", "seq", name="uq_scorecards_run"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    ticket: str = Field(index=True)
+    seq: int
+    version: int = 1
+    data_json: str = "{}"
+    built_at: datetime = Field(default_factory=utcnow)
+
+
 REPO_TABLES = [
     SuggestionRow.__table__, DeploymentRow.__table__, ManagerProblemRow.__table__, ManagerEventRow.__table__,
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
@@ -1009,7 +1024,7 @@ REPO_TABLES = [
     IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__, IdeaFileRow.__table__, IdeaLinkRow.__table__,
     IdeaAiRunRow.__table__, IdeaReviewRow.__table__, IdeaChatMessageRow.__table__,
     ChallengeRow.__table__, ChallengeCaseRow.__table__, ChallengeEventRow.__table__, RulingRow.__table__,
-    ChallengeCounterRow.__table__, ChallengeSpendRow.__table__,
+    ChallengeCounterRow.__table__, ChallengeSpendRow.__table__, ScorecardRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [
