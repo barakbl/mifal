@@ -573,6 +573,8 @@ class SplitDraft(BaseModel):
     flows: list[str] = Field(default_factory=list, max_length=200)
     #: the ids of the requirements of `spec.json` this ticket owns (every requirement belongs to exactly one ticket)
     requirements: list[str] = Field(default_factory=list, max_length=1000)
+    #: owns requirements but no screen (a store, a runner, an agent, an API): the screen and layout checks skip it
+    backend: bool = False
 
 
 class SplitProposal(BaseModel):
@@ -615,13 +617,14 @@ class FinishTicket(BaseModel):
     start: bool = False
     flows: list[str] = Field(default_factory=list, max_length=200)
     requirements: list[str] = Field(default_factory=list, max_length=1000)
+    backend: bool = False
 
 
 class FinishRequest(BaseModel):
     option: str = Field("a", max_length=32)
     #: the version the person looked at; refused (`not_latest`) when a newer one exists
     version: str | None = Field(None, max_length=8)
-    tickets: list[FinishTicket] = Field(min_length=1, max_length=12)
+    tickets: list[FinishTicket] = Field(min_length=1, max_length=20)  # = design_finish.MAX_TICKETS
     umbrella_title: str | None = Field(None, max_length=200)
     #: open the docs PR (the no-UI path offers it: the brief is kept only when asked)
     docs_pr: bool = True

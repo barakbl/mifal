@@ -58,7 +58,8 @@ SPLIT_HEADER = "# Design split"
 SPLIT_MODEL = "claude-sonnet-5-5"
 #: (max turns, timeout s, cost cap USD)
 SPLIT_LIMITS = (10, 300, 0.5)
-MAX_TICKETS = 6
+#: the most tickets one Finish keeps (`FinishRequest.tickets` allows the same)
+MAX_TICKETS = 20
 MAX_DOCS_BYTES = 25 * 1024 * 1024
 FINISH_JSON = "finish.json"
 SPLIT_JSON = "split.json"
@@ -99,9 +100,11 @@ SPLIT_SCHEMA: dict[str, Any] = {
                 "out_of_scope": {"type": "array", "items": {"type": "string"}},
                 "blocked_by": {"type": "array", "items": {"type": "string"}},
                 "requirements": {"type": "array", "items": {"type": "string"}},
+                "backend": {"type": "boolean"},
             },
             "required": ["key", "title", "goal"],
         }},
+        "notes": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["tickets"],
 }
@@ -187,6 +190,8 @@ def slugify(text: str) -> str:
 
 @dataclass
 class _Ctx:
+    #: the "At Finish" / "Build tickets" section of the design issue (guidance for the split)
+    issue_split: str = field(default="", init=False)
     record: Any
     design: Path
     brief_md: str
@@ -347,11 +352,26 @@ def restated_message(items: list[Restated]) -> str:
     return f"{shown}{more}. Drop the criterion, or reopen the finding."
 
 
+_SPLIT_HEADING = re.compile(r"^(#{1,6})[ \t]+(?:at finish|build tickets)\b.*$", re.I | re.M)
+
+
+def finish_section(issue_body: str) -> str:
+    """The text under the first heading named `At Finish` or `Build tickets` (any level, any case) of the design issue,
+    up to the next heading of the same or a higher level; empty when there is none."""
+    m = _SPLIT_HEADING.search(issue_body or "")
+    if m is None:
+        return ""
+    level = len(m.group(1))
+    rest = issue_body[m.end():]
+    nxt = re.search(rf"^#{{1,{level}}}[ \t]+\S", rest, re.M)
+    return (rest[: nxt.start()] if nxt else rest).strip()
+
+
 def ticket_body(
     *, goal: str, acceptance: list[str], screens: list[SplitScreen], out_of_scope: list[str], decided: list[str],
     design_path: str, shots: list[dict[str, Any]], has_ui: bool, carry: list[str] | None = None,
     overrides: dict[str, str] | None = None, layout: list[dict[str, Any]] | None = None,
-    brief_has_states: bool | None = None,
+    brief_has_states: bool | None = None, backend: bool = False,
 ) -> str:
     """The body of one ticket (the marker line is added when it is created). `carry`: review findings that were not
     rejected but left for implementation: they are acceptance criteria and listed apart from what was decided.
@@ -366,7 +386,9 @@ def ticket_body(
     out = ["## Goal", "", goal.strip() or "See the design brief.", ""]
     if acceptance:
         out += ["## Acceptance criteria", "", *[f"- {a.strip()}" for a in acceptance if a.strip()], ""]
-    if has_ui:
+    if backend:
+        out += ["Backend: no screen.", ""]
+    elif has_ui:
         out += ["## Screens and states", ""]
         by: dict[tuple[str, str], dict[str, str]] = {}
         for s in shots:
@@ -516,6 +538,8 @@ def check_layout(tickets: list[Any], screen_names: list[str]) -> None:
     coder; the message names each offender."""
     problems: list[str] = []
     for t in tickets:
+        if getattr(t, "backend", False):
+            continue
         names = owned_screens(t.body, screen_names)
         if not names:
             continue
@@ -539,7 +563,7 @@ def check_layout(tickets: list[Any], screen_names: list[str]) -> None:
 
 
 def _no_states_message(tickets: list[Any]) -> str | None:
-    bad = [t.key for t in tickets if not _state_lines(t.body)]
+    bad = [t.key for t in tickets if not getattr(t, "backend", False) and not _state_lines(t.body)]
     if not bad:
         return None
     return "; ".join(f'ticket {k!r} has no state line under "## Screens and states"' for k in bad)
@@ -707,6 +731,9 @@ def check_split(tickets: list[Any]) -> None:
         for k in t.blocked_by:
             if k not in keys or k == t.key:
                 raise BadSplit(f"ticket {t.key!r} has a bad blocked-by link {k!r}")
+    for t in tickets:
+        if getattr(t, "backend", False) and (t.flows or _state_lines(t.body)):
+            raise BadSplit(f"ticket {t.key!r} is a backend ticket: it lists no screen and wires no transition")
     probe = [SplitDraft(key=t.key, title="x", blocked_by=list(t.blocked_by)) for t in tickets]
     if sum(len(d.blocked_by) for d in _acyclic(probe)) != sum(len(t.blocked_by) for t in tickets):
         raise BadSplit("the blocked-by links form a cycle")
@@ -717,7 +744,8 @@ def default_owners(drafts: list[SplitDraft], flows: list[Flow]) -> None:
     for d in drafts:
         d.flows = []
     for f in flows:
-        owner = next((d for d in drafts if any(s.screen == f.from_.screen for s in d.screens)), drafts[0] if drafts else None)
+        ui = [d for d in drafts if not d.backend] or drafts
+        owner = next((d for d in ui if any(s.screen == f.from_.screen for s in d.screens)), ui[0] if ui else None)
         if owner is not None:
             owner.flows.append(f.id)
 
@@ -792,6 +820,8 @@ def render_flows(drafts: list[SplitDraft], flows: list[Flow]) -> None:
     if not flows:  # a design of one screen: nothing changes
         return
     for d in drafts:
+        if d.backend:
+            continue
         d.body = apply_flows(d.body, [f for f in flows if f.id in d.flows])
 
 
@@ -972,6 +1002,11 @@ class DesignFinisher:
                 extra = []
         else:
             extra = []
+        if not gate:  # the design issue's own list of build tickets guides the proposal
+            try:
+                c.issue_split = finish_section(self.studio._issue_body(number))
+            except Exception:  # noqa: BLE001 - the proposal works without it
+                log.warning("design split: the issue body could not be read", exc_info=True)
         c.carry = [*dict.fromkeys([*section_items(c.brief_md, CARRY_HEADING), *extra])]
         if gate and not has_ui and unanswered(c.brief_md):
             n = len(unanswered(c.brief_md))
@@ -1170,6 +1205,16 @@ class DesignFinisher:
                 )
         return [f"- {name}: " + ", ".join(f"{vp} {path}" for vp, path in files.items()) for name, files in by.items()]
 
+    @staticmethod
+    def _issue_split_lines(c: _Ctx) -> list[str]:
+        if not c.issue_split.strip():
+            return []
+        return [
+            "## The design issue's own split (guidance)", "", c.issue_split.strip(), "",
+            "Follow this list, one ticket per item, unless the screens say otherwise. Mark an item without a screen "
+            "`backend`. If you differ (merge, split, drop or add an item), say so in `notes`, one line each.", "",
+        ]
+
     def _split_prompt(self, c: _Ctx) -> str:
         known: list[str] = []
         for s in c.brief.screens:
@@ -1179,8 +1224,10 @@ class DesignFinisher:
         return "\n".join([
             SPLIT_HEADER, "",
             f"Split the design of #{c.number} into development tickets. One ticket when the work is one coherent change; "
-            f"several (at most {MAX_TICKETS}) when it has parts that can be built and merged separately. A ticket that needs "
-            "another one first lists its key in `blocked_by`.", "",
+            f"several (at most {MAX_TICKETS}) when it has parts that can be built and merged separately. Size each ticket "
+            "for one run (one coder session): split a ticket that would own more than about 10 requirements or several "
+            "independent parts. A ticket that needs another one first lists its key in `blocked_by`.", "",
+            *self._issue_split_lines(c),
             "## Screens", "", *(known or ["(none: no UI)"]), "",
             "## Screenshots (relative to the design folder)", "", *(self._shot_lines(c) or ["(none)"]), "",
             "## Brief (approved)", "", c.brief_md.strip(), "",
@@ -1203,10 +1250,12 @@ class DesignFinisher:
             "- mifal gives a requirement to the ticket that owns the one screen it is about. In `requirements`, list the ids of "
             "the rest that you own (one that names no screen, several, or a screen only in passing): read each one and check it "
             "against your `out_of_scope`; a requirement about how the design is split (the build order) belongs to no ticket.",
+            "- A ticket with no screen (a store, a runner, an agent, an API) sets `backend: true` and lists no `screens` "
+            "and no `layout`; it lists its requirement ids in `requirements`.",
             "- Name in a criterion only the requirements your ticket owns.",
             "- Items under `Carry into implementation` are open review findings: the tickets address them (mifal adds them "
             "to the acceptance criteria itself).",
-            "- Reply with the structured result: `tickets`.",
+            "- Reply with the structured result: `tickets` (and `notes` when you differ from the design issue's own split).",
         ])
 
     def _drafts_from(self, c: _Ctx, structured: Any, warnings: list[str] | None = None) -> list[SplitDraft]:
@@ -1217,6 +1266,10 @@ class DesignFinisher:
         if not isinstance(structured, dict) or not isinstance(structured.get("tickets"), list):
             return []
         parsed: list[tuple[str, str, dict[str, Any], list[SplitScreen], list[dict[str, Any]]]] = []
+        if len(structured["tickets"]) > MAX_TICKETS:
+            warnings.append(f"{len(structured['tickets']) - MAX_TICKETS} tickets cut (at most {MAX_TICKETS})")
+        if isinstance(structured.get("notes"), list):
+            warnings.extend(f"differs from the issue's split: {' '.join(str(n).split())[:300]}" for n in structured["notes"] if str(n).strip())
         for i, raw in enumerate(structured["tickets"][:MAX_TICKETS], 1):
             if not isinstance(raw, dict) or not str(raw.get("title", "")).strip():
                 continue
@@ -1226,13 +1279,15 @@ class DesignFinisher:
             entries = [
                 SplitScreen(screen=str(s.get("screen", ""))[:200], state=str(s.get("state", ""))[:200])
                 for s in raw.get("screens", []) if isinstance(s, dict) and str(s.get("screen", "")).strip()
-            ] if isinstance(raw.get("screens"), list) else []
+            ] if isinstance(raw.get("screens"), list) and raw.get("backend") is not True else []
             screens, notes = normalize_screens(c.brief.screens, entries)
             warnings.extend(f"{key}: {n}" for n in notes)
             layout = [e for e in raw.get("layout", []) if isinstance(e, dict)] if isinstance(raw.get("layout"), list) else []
             parsed.append((key, " ".join(str(raw["title"]).split())[:200], raw, screens, layout))
         if c.has_ui:
-            warnings.extend(assign_unowned(c.brief.screens, [(p[0], p[3]) for p in parsed]))
+            warnings.extend(assign_unowned(
+                c.brief.screens, [(p[0], p[3]) for p in parsed if p[2].get("backend") is not True],
+            ))
         has_states = any(s.states for s in c.brief.screens)
         if c.has_ui and c.shots:
             have = {(str(x.get("screen", "")), str(x.get("state", ""))) for x in c.shots if x.get("theme") == "light"}
@@ -1257,12 +1312,13 @@ class DesignFinisher:
                 v = raw.get(name)
                 return [str(x) for x in v if str(x).strip()] if isinstance(v, list) else []
 
+            backend = raw.get("backend") is True
             drafts.append(SplitDraft(
-                key=key, title=title, screens=screens,
+                key=key, title=title, screens=screens, backend=backend,
                 body=ticket_body(
                     goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
                     out_of_scope=strs("out_of_scope"), decided=decided.get(key, []), design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui,
-                    carry=c.carry, overrides=c.overrides, layout=layout, brief_has_states=has_states,
+                    carry=c.carry, overrides=c.overrides, layout=layout, brief_has_states=has_states, backend=backend,
                 ),
                 blocked_by=strs("blocked_by"), workflow=self.default_workflow,
             ))

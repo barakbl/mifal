@@ -553,8 +553,21 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
 
 - **The ticket bodies and the docs PR use the approved screenshots** of each screen (`approvals.json`: the files of the version
   it was approved on, `screenshots/index.json` rewritten to match), not the latest version's.
+- **The design issue's own split is guidance.** When the design issue has a heading `At Finish` or `Build tickets` (any
+  level, any case), its text up to the next heading of the same or a higher level goes into the split prompt: the proposal
+  follows that list, one ticket per item, unless the screens say otherwise. Every difference (merged, split, dropped or
+  added item) comes back as `differs from the issue's split: ...` in the proposal's `warnings`. Without such a section
+  nothing changes.
+- **Up to 20 tickets**, sized for one run: the prompt asks to split a ticket that would own more than about 10
+  requirements or several independent parts. More than 20 are cut (with a warning); `FinishRequest` refuses more than 20.
+- **Backend tickets** (`backend: true`) own requirements but no screen: a store, a runner, an agent, an API. They list no
+  screens, get no `## Screens and states` or `## Layout` section, wire no transition (`default_owners` and the flow map
+  never give them one; a backend ticket that lists a screen or a transition is a 422 `bad_split`), and `check_layout` and
+  `check_states` skip them. A UI ticket with no state line is still refused (422 `bad_split`).
+- **Add ticket** in the split editor: title, body, workflow, blocked-by and a Backend checkbox. The new ticket is checked
+  like the others (blocked-by links, cycles, states and layout for a UI ticket) and created with its blocked-by links.
 - **Split proposal** `POST /issues/{n}/design/split/propose`: a short read-only studio job (kind `split`, Sonnet, at most
-  6 tickets, $0.50) drafts one ticket or several (with blocked-by between them) from the brief, the screens and the decided
+  20 tickets, $0.50) drafts one ticket or several (with blocked-by between them) from the brief, the screens and the decided
   points. If it fails or the budget is used up the answer is one ticket made from the brief (`fallback`, `paused`): the flow
   never stops. Ticket bodies are built on the server: goal, acceptance criteria, the screens and states with screenshot
   links (a state that has no screenshot but an override reason reads `no screenshot: <reason>`; a state with neither is not
@@ -604,7 +617,7 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   earlier one), marked `- From: T3 (same screen)` under its `###` line. A ticket's own entry always wins; with no source
   the `TODO` lines stay and `check_layout` refuses them.
 - **Split editor**: the person edits titles, bodies, order and blocked-by links, and per ticket the workflow (default: the
-  repo's first active `dev` workflow) and "Start now".
+  repo's first active `dev` workflow) and "Start now".  Add ticket and the Backend checkbox are described above.
 - **Flow map** (`design_flows.py`): Finish splits a design by screen, so the clicks *between* screens belonged to no ticket
   (#499: the list never linked to the detail). The proposal now carries `flows`, the transitions of the demo, and the docs
   PR adds them as `docs/design/<ref>/flows.json`: a list of `{id, from: {screen, state, element: {selector, label}},

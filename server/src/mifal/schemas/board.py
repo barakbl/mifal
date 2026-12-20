@@ -341,9 +341,9 @@ class NewTask(BaseModel):
     key: str = Field(min_length=1, max_length=64)
     title: str = Field(min_length=1, max_length=MAX_NEW_ISSUE_TITLE)
     body: str = Field("", max_length=MAX_NEW_ISSUE_BODY)
-    blocked_by: list[str] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+    blocked_by: list[str] = Field(default_factory=list, max_length=20)
     #: existing issues that block it (a design's tickets are blocked by the design issue)
-    blocked_by_issues: list[int] = Field(default_factory=list, max_length=MAX_BATCH_TASKS)
+    blocked_by_issues: list[int] = Field(default_factory=list, max_length=21)
     #: per-task overrides of the request's `workflow` / `start`
     workflow: WorkflowId | None = None
     start: bool | None = None
