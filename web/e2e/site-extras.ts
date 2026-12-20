@@ -259,6 +259,33 @@ async function ok(d: Demo, method: string, url: string, data?: unknown): Promise
 }
 const getJson = async <T,>(d: Demo, url: string): Promise<T> => (await ok(d, 'GET', url)) as T
 
+/** The Ideas board: one-line ideas from every channel, a few grown into briefs, one already a ticket. */
+const IDEAS: { text: string; source: string; detail?: string; tags: string[]; maturity?: string; status?: string; brief?: string; ticket?: number }[] = [
+  { text: 'Share an orbit with a read-only link', source: 'telegram', detail: 'voice note', tags: ['ui'] },
+  { text: 'Weekly email digest of the orbits that changed', source: 'cli', tags: ['email'] },
+  { text: 'Offline mode for the phone view', source: 'header', tags: ['ui', 'mobile'] },
+  { text: 'Undo for bulk delete', source: 'run', detail: 'run #4 · reviewer finding', tags: ['ui'], maturity: 'shaping', status: 'needs_you',
+    brief: '## Problem\n\nA bulk delete cannot be taken back.\n\n## Open questions\n\n- How long does the undo window stay open?\n' },
+  { text: 'Import orbits from a CSV file', source: 'claude', detail: 'export work', tags: ['import'], maturity: 'shaping',
+    brief: '## Problem\n\nTeams keep their orbits in spreadsheets and type them in again.\n' },
+  { text: 'Saved filters on the orbit list', source: 'page', tags: ['ui'], maturity: 'ready',
+    brief: '## Problem\n\nPeople rebuild the same filter every morning.\n\n## Shape of a solution\n\nName a filter, pin it above the list.\n' },
+  { text: 'A public status page for the API', source: 'surprise', tags: ['api'], maturity: 'ready',
+    brief: '## Problem\n\nUsers ask in chat whether the API is down.\n' },
+  { text: 'Keyboard shortcuts for the grid', source: 'telegram', tags: ['accessibility'], maturity: 'in_work', ticket: 11,
+    brief: '## Problem\n\nThe grid needs a mouse.\n' },
+]
+
+async function seedIdeas(d: Demo) {
+  for (const i of IDEAS) {
+    const { idea } = (await ok(d, 'POST', '/ideas', { text: i.text, tags: i.tags, source_kind: i.source, source_detail: i.detail ?? '' })) as { idea: { id: number } }
+    if (i.brief) await ok(d, 'PUT', `/ideas/${idea.id}/brief`, { text: i.brief })
+    if (i.maturity || i.status || i.ticket) {
+      await ok(d, 'PATCH', `/ideas/${idea.id}`, { maturity: i.maturity, status: i.status, ...(i.ticket ? { ticket_number: i.ticket } : {}) })
+    }
+  }
+}
+
 function addIssue(d: Demo, number: number, title: string, body: string, labels: string[], author: string) {
   const file = path.join(d.repoDir, '.mifal', 'runtime', 'fake-github.json')
   const s = JSON.parse(fs.readFileSync(file, 'utf-8')) as { issues: { number: number }[] }
@@ -314,6 +341,8 @@ export async function setupExtras(d: Demo): Promise<{ daily: number }> {
     return problems.some((p) => p.ticket === FAILING_ISSUE && p.state === 'waiting_owner')
   }, 120_000)
 
+  await seedIdeas(d)
+
   // the daily: every agent with work reports, then the summary and the action items
   const daily = (await ok(d, 'POST', '/dailies', { user_id: 'maya-demo', name: 'maya' })) as { id: number }
   await d.until('the daily to finish', async () => (await getJson<{ status: string }>(d, `/dailies/${daily.id}`)).status === 'done', 120_000)
@@ -359,6 +388,13 @@ const SHOTS: Record<string, Shot> = {
     const second = await page.getByTestId('manager-options').nth(1).locator('xpath=ancestor::li[1]').boundingBox().catch(() => null)
     await save(page, 'manager', scheme, second ? { x: 0, y: 0, width: 1440, height: Math.min(900, Math.ceil(second.y + second.height + 5)) } : undefined)
     await page.unrouteAll({ behavior: 'ignoreErrors' })
+  },
+  // the Ideas board, grouped by maturity
+  async ideas(page, d, scheme, _daily, save, settle) {
+    await page.goto(`${d.base}/r/${d.repo}/ideas`)
+    await page.getByTestId('idea-card').nth(IDEAS.length - 1).waitFor({ state: 'visible', timeout: 30_000 })
+    await settle(page)
+    await save(page, 'ideas', scheme)
   },
   // the finished daily
   async daily(page, d, scheme, dailyId, save, settle) {

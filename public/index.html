@@ -33,6 +33,7 @@
       <symbol id="i-brain" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/><path d="M7 8.5h1.5M15.5 8.5H17M7 12h1.5M15.5 12H17"/></symbol>
       <symbol id="i-repos" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.5h8.5A1.5 1.5 0 0 1 21 10v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z"/></symbol>
       <symbol id="i-dash" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+      <symbol id="i-idea" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3z"/></symbol>
       <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.8 7L4 20.5 5.4 16A8 8 0 1 1 21 12z"/></symbol>
       <symbol id="i-skills" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol>
       <symbol id="i-prod" viewBox="0 0 24 24"><path d="M12 3c3.5 2 5.5 5.5 5 10l-2.5 2.5h-5L7 13c-.5-4.5 1.5-8 5-10z"/><circle cx="12" cy="9.5" r="1.5"/><path d="M9.5 18.5L8 21.5M14.5 18.5l1.5 3"/></symbol>
@@ -365,6 +366,7 @@
         <p class="kicker">Features</p>
         <h2 id="features-h">Everything between the issue and the merge</h2>
         <ul class="features">
+        <li><span class="ico" aria-hidden="true"><svg><use href="#i-idea"/></svg></span><h3>Ideas</h3><p>Future, optional work gets its own board. Save an idea in one line from Telegram, the terminal (<code>mifal idea add</code>) or the UI, before you forget it. Grow it into a brief when it matters, then move it to Triage. Surprise me asks AI to suggest features worth building, each with its risk and its good, bad and ugly.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-graph"/></svg></span><h3>Workflows as graphs</h3><p>Draw how an issue flows: steps, outcomes and loops. The editor autosaves a draft, and every publish is an immutable version. Runs keep the version they started on.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-agent"/></svg></span><h3>Real agents, honest checks</h3><p>Claude agents plan, code and review in their own git worktree. Check scripts (tests, lint, typecheck) pass or fail without opinion, and the outcome routes the issue.</p></li>
         <li><span class="ico" aria-hidden="true"><svg><use href="#i-board"/></svg></span><h3>A board per workflow</h3><p>Drag an issue from Backlog to Ready and it is claimed by that workflow. Click a card for the timeline, traces, diffs and verdicts.</p></li>
@@ -480,6 +482,17 @@
             <figcaption><strong>The dashboard</strong>Runs, success rate and cost across all your repos, on a timeline.</figcaption>
           </figure>
         </li>
+        <li class="slide" data-title="Ideas" aria-roledescription="slide" aria-label="Ideas">
+          <figure>
+            <a class="shot" href="img/ideas-light.png" data-title="Ideas">
+              <picture>
+                <source srcset="img/ideas-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="img/ideas-light.png" alt="The Ideas board: the capture box and Surprise me above four columns, Spark, Shaping, Ready and In work, holding eight ideas captured from Telegram, the CLI, Claude, a run and Surprise me" width="1440" height="900" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><strong>Ideas</strong>One-line ideas from Telegram, the terminal and the UI, grouped by how far they have grown. Surprise me asks AI for more.</figcaption>
+          </figure>
+        </li>
         <li class="slide" data-title="Triage" aria-roledescription="slide" aria-label="Triage">
           <figure>
             <a class="shot" href="img/triage-light.png" data-title="Triage">
@@ -571,7 +584,7 @@
         </ul>
         <div class="carousel-nav" hidden>
           <button class="btn carousel-prev" type="button" aria-label="Show the previous screenshot">‹</button>
-          <span class="count" aria-live="polite">1 / 13</span>
+          <span class="count" aria-live="polite">1 / 14</span>
           <button class="btn carousel-next" type="button" aria-label="Show the next screenshot">›</button>
         </div>
         </div>
