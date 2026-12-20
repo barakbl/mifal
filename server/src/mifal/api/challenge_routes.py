@@ -9,12 +9,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import challenge_budget, challenges
+from .. import challenge_budget, challenges, regression
 from ..runtime import challenger_look
 from ..home import load_global_settings
 from ..db import ChallengeRow, RulingRow
 from ..schemas import (
-    Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, Ruling,
+    Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
 )
 from .deps import ApiError, ctx_of, resolve_ctx
 from .manager_routes import person_of
@@ -97,6 +97,52 @@ def dropped(request: Request) -> ChallengeDropped:
     """How many challenges were dropped because a reference of their evidence does not exist."""
     _gate(request)
     return ChallengeDropped(dropped=challenges.dropped_count(ctx_of(request).engine))
+
+
+@router.get("/regressions/{number}", response_model=Regression)
+def regression_of(number: int, request: Request) -> Regression:
+    """#1215: the merged ticket that caused bug `number`: the answer so far, the candidates (free), the guess, why the
+    guess is missing (the weekly cap) and the events. 404 for an unknown ticket."""
+    _gate(request)
+    ctx = ctx_of(request)
+    ports = ctx.runtime.ports if ctx.runtime is not None else None
+    try:
+        return Regression.model_validate(regression.view(ctx.engine, ports, number, _now()))
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/regressions/{number}/confirm", response_model=RegressionAnswer)
+def regression_confirm(number: int, request: Request) -> RegressionAnswer:
+    """The owner takes the guess as the cause. 409 when there is no guess."""
+    _gate(request)
+    ctx = ctx_of(request)
+    try:
+        return RegressionAnswer.model_validate(regression.confirm(ctx.engine, number, _now(), person_of(request), ctx.bus))
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/regressions/{number}/change", response_model=RegressionAnswer)
+def regression_change(number: int, body: RegressionChangeRequest, request: Request) -> RegressionAnswer:
+    """The owner names another ticket as the cause. 422 unless it is a candidate or a closed ticket of the repo."""
+    _gate(request)
+    ctx = ctx_of(request)
+    try:
+        return RegressionAnswer.model_validate(regression.change(ctx.engine, number, body.ticket, _now(), person_of(request), ctx.bus))
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/regressions/{number}/not-regression", response_model=RegressionAnswer)
+def regression_none(number: int, request: Request) -> RegressionAnswer:
+    """The owner says no merged ticket caused it (`caused_by` 0)."""
+    _gate(request)
+    ctx = ctx_of(request)
+    try:
+        return RegressionAnswer.model_validate(regression.not_regression(ctx.engine, number, _now(), person_of(request), ctx.bus))
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
 
 
 @router.post("/look", response_model=ChallengeLookResult)

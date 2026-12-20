@@ -132,6 +132,40 @@ and the "Will save" line is part of it. Saving disables the controls; a failure 
 a Retry, and keeps the draft. Shortcuts: `1`-`9` pick, `Enter` saves or continues, `S` skips, `Esc` goes back to the triage list; a
 phone shows the equivalent hint. The list and Recently triaged screens are separate.
 
+## Bugs found after merge
+
+Behind the toggle `mifal-1204-challenger` (the Challenger, [challenger.md](challenger.md)): off, nothing runs and nothing is
+shown. When a ticket is triaged with the label `bug` (one it already had or one added in the triage), mifal guesses which
+merged ticket caused it. An outside measure of quality: the clean pass rate can rise because reviewers go soft, a bug found
+after merge cannot. Code: `server/src/mifal/regression.py`.
+
+- **Candidates (free).** The files and lines named in the bug's title and body (`path:12`, `path:12-14`, a stack frame
+  `File "x.py", line 12` or `at x.ts:12:3`; only paths that exist at HEAD) -> the commits that last changed those lines
+  (`git blame`), or that touched a file named with no line -> only those of the last 30 days -> their PR (`(#N)` in the
+  subject) -> the ticket (the PR's branch `mifal/issue-T`, else its `Closes #T`). Each candidate has the ticket, PR, commit,
+  files and the reason. Newest first, at most 8, one per ticket, never the bug itself.
+- **The guess.** One Haiku call (role `regression_guess`, at most $0.05) picks the likeliest candidate and says why in one
+  line. It is paid from the Challenger budget (kind `guess`, `docs/challenger.md` "Budget"): at the weekly cap no agent is
+  called and only the candidates are stored, with the cap message in `blocked`. A failed call releases its hold. An answer
+  that is not one of the candidates is dropped.
+- **The owner** confirms the guess, changes it to another (closed) ticket, or says "not a regression". The answer is
+  `caused_by` on the issue (`0` = not a regression) with `caused_by_source` `owner`, and an event.
+- **Automatic, no person** (`caused_by_source` `auto`): a revert commit on the base that names a PR (`Revert "... (#N)"`,
+  made by a mifal PR of ticket B) stores N's ticket as the cause of B; a red main (`base_red`) stores the ticket of the PR
+  whose merge commit is the red one as the cause of the "main is red" ticket. An `auto` value never replaces an `owner`
+  one; the owner replaces an `auto` one.
+
+| Route (under `/api/repos/{repo}/challenges/regressions/{number}`) | |
+|---|---|
+| `GET` | `number`, `caused_by`, `source`, `candidates`, `guess`, `blocked`, `computed_at`, `events`. Candidates are computed (free) when none are stored. |
+| `POST /confirm` | Take the guess. 409 when there is none. |
+| `POST /change` | `{ticket}`: another ticket. 422 unless it is a candidate or a closed ticket of the repo. |
+| `POST /not-regression` | `caused_by` 0. |
+
+Storage: nullable columns `caused_by` and `caused_by_source` on `issues` (`ensure_columns`), tables `regressions`
+(candidates, guess, `blocked`) and `caused_by_events` (`guessed`, `confirmed`, `changed`, `not_regression`, `auto`).
+Refusals are `error: ... next: ...` lines; with the toggle off the routes answer 404 `feature_off`.
+
 ## Events
 
 `triage_new` (`number`, `title`, tagged with `repo`) for each ticket that arrives: the in-app notification. `triage`

@@ -740,6 +740,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _Base(text="", structured=_orchestrator_default(req))
     if req.role == "triager":
         return _Base(text="", structured=_triager_default(req))
+    if req.role == "regression_guess":
+        return _Base(text="", structured=_regression_default(req))
     if req.role == "inspector":
         return _Base(text="", structured=_inspector_default(req))
     if req.role == "challenger":
@@ -821,6 +823,15 @@ def _inspector_default(req: AgentRequest) -> dict[str, Any]:
     if not out["notes"] and not out["actions"]:
         out["not_acted"] = [{"what": "the events", "why": "Fake: no evidence names a sibling."}]
     return out
+
+
+def _regression_default(req: AgentRequest) -> dict[str, Any]:
+    """#1215, the guess of the ticket that caused a bug: the `[fake:cause=<ticket>]` marker in the bug text, else the
+    first candidate listed (`- ticket #N: ...`)."""
+    marked = re.search(r"\[fake:cause=(\d+)\]", req.prompt)
+    first = re.search(r"^- ticket #(\d+):", req.prompt, re.MULTILINE)
+    ticket = int(marked.group(1)) if marked else int(first.group(1)) if first else 0
+    return {"ticket": ticket, "why": f"Fake: the bug names code that #{ticket} changed."}
 
 
 def _triager_default(req: AgentRequest) -> dict[str, Any]:
