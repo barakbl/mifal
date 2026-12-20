@@ -2,6 +2,7 @@ import { Hint } from '@/components/hint'
 import { CircleCheckIcon, MessageSquareWarningIcon } from 'lucide-react'
 import type { Finding, FindingOutcome, FindingSeverity, SpecRow, SpecVerdict, VerdictOutput } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { SaveAsIdeaButton } from '@/features/ideas/SaveAsIdeaButton'
 
 export const SEVERITY: Record<FindingSeverity, { label: string; text: string; card: string; dot: string }> = {
   blocking: { label: 'Blocking', text: 'text-status-fail-text', card: 'border-status-fail/30 bg-status-fail/5', dot: 'bg-status-fail' },
@@ -68,7 +69,7 @@ export const OUTCOME: Record<FindingOutcome, { label: string; title: string; cls
   not_confirmed: { label: 'Not confirmed', title: 'The checker read the code and did not find this problem; it was not sent to the Coder', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
 }
 
-function FindingCard({ f }: { f: Finding }) {
+function FindingCard({ f, ticket }: { f: Finding; ticket?: string }) {
   const s = SEVERITY[f.severity]
   return (
     <li data-testid="finding" className={cn('rounded-lg border p-3', s.card)}>
@@ -117,6 +118,7 @@ function FindingCard({ f }: { f: Finding }) {
           {f.evidence.map((x, i) => <code key={i} className="mr-2 font-mono break-all text-foreground/80">{x}</code>)}
         </p>
       )}
+      {ticket && <SaveAsIdeaButton className="mt-1.5 -ml-2" text={f.fix ? `${f.summary}\n\n${f.fix}` : f.summary} detail={`run #${ticket} · reviewer finding`} />}
     </li>
   )
 }
@@ -177,7 +179,7 @@ export function SpecCoverage({ rows }: { rows: SpecRow[] }) {
   )
 }
 
-export function VerdictView({ verdict }: { verdict: VerdictOutput }) {
+export function VerdictView({ verdict, ticket }: { verdict: VerdictOutput; ticket?: string }) {
   const counts = countBySeverity(verdict.findings)
   const filesRead = verdict.files_read ?? []
   const claims = verdict.claims_checked ?? []
@@ -198,7 +200,7 @@ export function VerdictView({ verdict }: { verdict: VerdictOutput }) {
             <span className="font-normal text-muted-foreground">{counts[k]}</span>
           </h4>
           <ul className="space-y-2">
-            {verdict.findings.filter((f) => f.severity === k).map((f, i) => <FindingCard key={i} f={f} />)}
+            {verdict.findings.filter((f) => f.severity === k).map((f, i) => <FindingCard key={i} f={f} ticket={ticket} />)}
           </ul>
         </section>
       ))}

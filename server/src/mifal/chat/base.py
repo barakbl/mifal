@@ -17,6 +17,10 @@ class IncomingMessage:
     text: str
     callback: str | None = None  # the data of a tapped button (then `text` is empty)
     message_id: int | None = None  # the message the tapped button sits on
+    media: str | None = None  # "voice" or "photo" (then `text` is the caption, maybe empty)
+    file_id: str | None = None  # the service's id of the media, for `ChatService.download`
+    duration: int | None = None  # seconds of a voice message
+    file_size: int | None = None  # bytes, when the service says
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,10 @@ class ChatService(ABC):
 
     @abstractmethod
     async def send(self, chat_id: str, text: str) -> None: ...
+
+    async def download(self, file_id: str, max_bytes: int) -> tuple[bytes, str]:
+        """The bytes and MIME type of a file the person sent. Services without media raise."""
+        raise NotImplementedError(f"{self.name} cannot download files")
 
     async def send_typing(self, chat_id: str) -> None:
         """Show a typing indicator while a slow answer is prepared. Services without one do nothing."""

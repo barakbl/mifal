@@ -72,6 +72,7 @@ See [skills.md](skills.md#telegram).
 | `/status` | per active workflow: tasks per column, plus the failed and running ones |
 | `/status <n>` | the latest run of issue `n`: status, current step, error, PR |
 | `/new <title>` | create an issue and start it in the first active workflow; extra lines become the description |
+| `/idea <text>` | save an idea (source Telegram); `/idea` alone, or the 💡 Idea button, saves your next text, voice message or photo (a voice message or photo alone is always saved) |
 | `/retry <n> [scratch]` | retry a failed or cancelled task; resumes by default, `scratch` starts over |
 | `/start`, `/menu` | the main menu of buttons |
 | `/help` | usage |

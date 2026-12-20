@@ -45,6 +45,13 @@ describe('IdeaDetailPage', () => {
     expect(screen.getByTestId('idea-cost')).toHaveTextContent('$0.00')
   })
 
+  it('shows a run source with its ticket linked and what it means', async () => {
+    show({ source_kind: 'run', source_detail: 'run #118 · reviewer finding' })
+    const banner = await screen.findByTestId('idea-source')
+    expect(banner).toHaveTextContent('Captured from A run · run #118 · reviewer finding')
+    expect(banner).toHaveTextContent('Saved from run #118 with Save as idea. The text is kept as written.')
+  })
+
   it('suggests Ready and only the click confirms it', async () => {
     m.patchIdea.mockResolvedValue(makeIdea(7))
     show({ maturity: 'shaping', ready_suggested: true, brief: BRIEF, brief_versions: 1 })

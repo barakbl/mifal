@@ -105,8 +105,7 @@ def create_idea(body: NewIdea, request: Request) -> IdeaCreated:
         raise ApiError(422, "write something first: an idea needs at least one word", "blank_text")
     with Session(ctx_of(request).engine) as s:
         # tags given by the caller are kept as they are; without any, the suggestions are stored (and shown, to toggle)
-        suggested = ideas.suggest_tags(body.text) if body.tags is None else []
-        row = ideas.create_idea(s, body.text, body.tags if body.tags is not None else suggested, body.source_kind, body.source_detail)
+        row, suggested = ideas.capture(s, body.text, body.source_kind, body.source_detail, body.tags)
         return IdeaCreated(idea=_view(row, ideas.notes_of(s, row.id or 0)), suggested_tags=suggested)
 
 

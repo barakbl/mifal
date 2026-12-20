@@ -1477,19 +1477,25 @@ def _idea_line(idea: dict[str, Any]) -> str:
 
 
 @idea_app.command("add")
-@doc(changes="the running server: stores a new idea in the repo's database (never on GitHub)", needs="mifal serve running, a registered repo", output="one text line; --json: {schema, ok, idea{id,title,maturity,status,tags[],notes[]}, suggested_tags[]}", example="mifal idea add \"let the board show a dark mode\" --tag ui", exit="0 ok, 2 bad usage (empty text), 3 mifal serve not reachable, 4 no such repo")
+@doc(changes="the running server: stores a new idea in the repo's database (never on GitHub)", needs="mifal serve running, a registered repo", output="one text line; --json: {schema, ok, idea{id,title,maturity,status,tags[],notes[]}, suggested_tags[]}", example="mifal idea add \"let the board show a dark mode\" --tag ui", exit="0 ok, 2 bad usage (empty text, unknown --source), 3 mifal serve not reachable, 4 no such repo")
 def idea_add(
     text: Annotated[str, typer.Argument(help="The idea, as you would write it in a note. The first line becomes the title.")],
     tag: Annotated[Optional[list[str]], typer.Option("--tag", "-t", help="A tag (free text, repeat for more). Without any, tags are suggested.")] = None,
+    source: Annotated[str, typer.Option("--source", help="Where it came from: cli (default) or claude (a Claude Code session).")] = "cli",
+    detail: Annotated[str, typer.Option("--detail", help="A few words on the origin, shown on the idea (e.g. the session topic).")] = "",
     dry_run: DryRunOpt = False,
     as_json: JsonOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
     home: HomeOpt = None,
 ) -> None:
-    """Capture an idea. Spark maturity, source "cli"."""
+    """Capture an idea. Spark maturity, source "cli" (or "claude" with --source claude)."""
     _idea_text(text)
-    body: dict[str, Any] = {"text": text, "source_kind": "cli"}
+    if source not in ("cli", "claude"):
+        fail(f"unknown source '{source}'", "use --source cli or --source claude", EXIT_USAGE, code="usage")
+    body: dict[str, Any] = {"text": text, "source_kind": source}
+    if detail.strip():
+        body["source_detail"] = detail.strip()
     if tag:
         body["tags"] = tag
     client = _issue_client(repo, url, home)

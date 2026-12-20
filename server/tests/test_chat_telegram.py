@@ -438,3 +438,36 @@ def test_editing_a_notification_reports_other_errors():
 
     with pytest.raises(TelegramError):
         asyncio.run(TelegramService("tok", transport=transport).edit_notification("7", "41", "x"))
+
+
+def test_voice_and_photo_updates_carry_their_media_and_empty_ones_are_ignored():
+    seen: list[IncomingMessage] = []
+
+    async def handler(m):
+        seen.append(m)
+
+    async def go():
+        svc = TelegramService("tok", transport=Fake([]))
+        svc._handler = handler
+        who = {"from": {"id": 7}, "chat": {"id": 7}}
+        await svc._dispatch({"update_id": 1, "message": {**who, "voice": {"file_id": "v1", "duration": 12, "file_size": 99}}})
+        await svc._dispatch({"update_id": 2, "message": {**who, "caption": "cap", "photo": [
+            {"file_id": "small", "width": 90, "height": 60}, {"file_id": "big", "width": 1280, "height": 960}]}})
+        await svc._dispatch({"update_id": 3, "message": {**who, "photo": []}})
+        await svc._dispatch({"update_id": 4, "message": {**who, "sticker": {}}})
+
+    asyncio.run(go())
+    assert [(m.media, m.file_id, m.duration, m.file_size, m.text) for m in seen] == [
+        ("voice", "v1", 12, 99, ""), ("photo", "big", None, None, "cap")]
+
+
+def test_download_asks_get_file_and_refuses_a_file_over_the_limit():
+    class T(Fake):
+        def __call__(self, method, params, timeout):
+            self.calls.append((method, dict(params)))
+            return {"file_path": "photos/a.jpg", "file_size": 500}
+
+    svc = TelegramService("tok", transport=T([]))
+    with pytest.raises(TelegramError, match="too large"):
+        asyncio.run(svc.download("f1", 100))
+    assert svc._transport.calls == [("getFile", {"file_id": "f1"})]

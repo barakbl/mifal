@@ -145,6 +145,13 @@ describe('VerdictView', () => {
     expect(screen.getByText(/Reject malformed cursors/)).toBeInTheDocument()
     expect(screen.getByText('src/api/comments.py:41')).toBeInTheDocument()
   })
+  it('offers "Save as idea" on each finding only when the run is known', () => {
+    const { unmount } = renderWithProviders(<VerdictView verdict={verdict} />)
+    expect(screen.queryByTestId('save-as-idea')).toBeNull()
+    unmount()
+    renderWithProviders(<VerdictView verdict={verdict} ticket="42" />)
+    expect(screen.getAllByTestId('save-as-idea')).toHaveLength(verdict.findings.length)
+  })
   it('shows why a finding was not confirmed, and what the checker looked at', () => {
     const f = { ...verdict.findings[0], check: { status: 'not_confirmed' as const, reason: 'The guard exists', looked_at: ['a.py', 'b.py'] } }
     const g = { ...verdict.findings[1], check: { status: 'not_confirmed' as const, reason: ' ', looked_at: [] } }

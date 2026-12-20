@@ -55,6 +55,7 @@ export interface NewIdea {
   text: string
   tags?: string[]
   source_kind?: IdeaSource
+  source_detail?: string
 }
 
 export interface IdeaCreated {

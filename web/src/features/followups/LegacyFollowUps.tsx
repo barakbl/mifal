@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { SaveAsIdeaButton } from '@/features/ideas/SaveAsIdeaButton'
 import { LoadError, PageHeader } from '@/features/settings/layout'
 import { NewFeatureNotice } from './NewFeatureNotice'
 import type { FollowUp } from '@/lib/api/types'
@@ -47,6 +48,7 @@ function Item({ item, busy, locked, onTicket, onClose }: { item: FollowUp; busy:
         <Hint text="Close without creating a ticket" focusable={false}><Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={locked} onClick={onClose} aria-label="Close without a ticket">
           <XIcon /> Close
         </Button></Hint>
+        <SaveAsIdeaButton text={item.detail ? `${item.summary}\n\n${item.detail}` : item.summary} detail={`run #${item.run_ticket} · follow-up`} />
       </div>
     </li>
   )

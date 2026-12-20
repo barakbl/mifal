@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import type { FollowUp } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { repoPath } from '@/lib/repo'
+import { SaveAsIdeaButton } from '@/features/ideas/SaveAsIdeaButton'
 
 export const IMPACT_STYLE: Record<string, string> = {
   high: 'bg-destructive/10 text-destructive dark:bg-destructive/20',
@@ -122,6 +123,7 @@ function Card({ item, repo, selected, locked, showTicket, onSelect, onClose, onC
           <Hint text="Close without creating a ticket" focusable={false} className="max-sm:flex-1"><Button type="button" size="sm" variant="outline" className="max-md:h-11 max-sm:w-full" disabled={locked} onClick={() => onClose(item)} aria-label={`Close: ${item.summary}`}>
             <XIcon /> Close
           </Button></Hint>
+          <SaveAsIdeaButton text={item.detail ? `${item.summary}\n\n${item.detail}` : item.summary} detail={`run #${item.run_ticket} · follow-up`} className="max-sm:flex-1" />
         </div>
       </div>
     </li>
