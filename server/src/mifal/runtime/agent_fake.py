@@ -255,6 +255,9 @@ def _matches(match: dict[str, Any], req: AgentRequest) -> bool:
         elif key == "attempt":
             if req.attempt != int(want):
                 return False
+        elif key == "prompt_has":  # #1161: the second Spec ask (`## Missing rows`) can fail on its own
+            if str(want) not in req.prompt:
+                return False
         elif key == "model":  # the manager's Sonnet and Opus calls tell the two apart
             if req.model != want:
                 return False
@@ -809,6 +812,12 @@ def _spec_verdict(prompt: str, base: VerdictOutput) -> VerdictOutput:
 
     items = spec_items(prompt)
     rows = [SpecRow(requirement=key, verdict="met", evidence=["README.md:1"], why="Done in the change.") for key, _ in items]
+    # #1161: `[fake:spec-omit:R3]` leaves R3 out of the first table (the second ask, `## Missing rows`, has it);
+    # `[fake:spec-omit-always:R3]` leaves it out every time
+    omit = re.findall(r"\[fake:spec-omit:([^\]\s]+)\]", prompt) if "## Missing rows" not in prompt else []
+    omit += re.findall(r"\[fake:spec-omit-always:([^\]\s]+)\]", prompt)
+    if omit:
+        rows = [row for row in rows if row.requirement not in omit]
     if rows and "[fake:spec-missing]" in prompt:
         rows[0] = SpecRow(requirement=rows[0].requirement, verdict="missing", why="Nothing in the change does this.")
         return base.model_copy(update={

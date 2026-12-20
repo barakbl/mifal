@@ -225,6 +225,30 @@ def _tied(f: Finding, row: SpecRow, key: str | None) -> bool:
     return (key is not None and _id_in(f.summary, key)) or row.requirement.strip().lower()[:40] in text
 
 
+def missing_ids(v: VerdictOutput, body: str) -> list[str]:
+    """#1161: the requirement ids the verdict's table has no row for (the ones `enforce` would report as no verdict)."""
+    known = [r.id for r in parse_requirements(body)]
+    have = {k for k in (_row_key(row, known) for row in v.spec) if k is not None}
+    return [k for k in known if k not in have]
+
+
+def merge_rows(v: VerdictOutput, extra: VerdictOutput, wanted: list[str], body: str) -> VerdictOutput:
+    """#1161: `v` plus the rows (and findings) of the second answer `extra` for the ids in `wanted`; any other row is ignored."""
+    known = [r.id for r in parse_requirements(body)]
+    want = set(wanted)
+    rows = list(v.spec)
+    seen: set[str] = set()
+    added: list[SpecRow] = []
+    for row in extra.spec:
+        k = _row_key(row, known)
+        if k in want and k not in seen:
+            seen.add(k)
+            added.append(row)
+    if not added:
+        return v
+    return v.model_copy(update={"spec": [*rows, *added], "findings": [*v.findings, *(f for f in extra.findings if f not in v.findings)]})
+
+
 def enforce(
     v: VerdictOutput, body: str, shots: list[dict[str, Any]], plan_md: str, shots_state: dict[str, Any] | None = None,
     waived: bool = False, layout_gap: bool = False,

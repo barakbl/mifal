@@ -133,6 +133,10 @@ class BriefContext:
     ticket_questions: list[Any] = field(default_factory=list)
     #: #1061: the latest plan's Markdown, for the Spec review's layout check
     plan_md: str = ""
+    #: #1161: (run seq, plan text) of the plan a send-back run carries over from the earlier run it continues
+    carried_plan: tuple[int, str] | None = None
+    #: #1161 (Spec review): the requirement ids the first table left out; the brief asks for those rows only
+    missing_rows: list[str] = field(default_factory=list)
     #: issue #624: the repo's current API and conventions (rendered inventory) for the planner; the plan's contract fragments
     #: (`ContractFragment`s) for the Coder and the reviewers
     api_inventory: str = ""
@@ -434,6 +438,30 @@ def _ticket_questions_section(ctx: BriefContext) -> str:
             "its `id` as written here, 2 to 4 `options` and your `recommended` choice. Do not decide them yourself:", *asked,
         ]
     return "\n".join(lines)
+
+
+def _carried_plan_section(ctx: BriefContext) -> str:
+    """#1161: the plan of the earlier run a send-back run continues (this run has no Planner step). "" otherwise."""
+    if ctx.carried_plan is None or ctx.role not in ("coder", "reviewer"):
+        return ""
+    seq, text = ctx.carried_plan
+    return "\n".join([
+        "## Plan (from run %d)" % seq, "",
+        f"This run starts at the Coder, so it has no plan of its own. This is the plan of run {seq}, which it continues.",
+        "", _cap(text, _PLAN_CAP),
+    ])
+
+
+def _missing_rows_section(ctx: BriefContext) -> str:
+    """#1161: the second ask of the Spec review: only the rows the first table left out."""
+    if not ctx.missing_rows:
+        return ""
+    return "\n".join([
+        "## Missing rows", "",
+        "Your table has no row for: " + ", ".join(ctx.missing_rows) + ".",
+        "Give one row for each of these requirements, and only these. Keep the same verdict word, evidence and why "
+        "fields. Findings are not needed unless a requirement is not met.",
+    ])
 
 
 def _decisions_section(ctx: BriefContext) -> str:
@@ -1569,6 +1597,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("cleanup", "Cleanup", "runtime", _cleanup_section(ctx)),
             ("migration", "Migration", "runtime", _migration_section(ctx)),
             ("agent_friendly", "Agent-friendly", "runtime", _agent_friendly_section(ctx)),
+            ("carried_plan", "Plan of the earlier run", "runtime", _carried_plan_section(ctx)),
             ("decisions", "Decisions", "runtime", _decisions_section(ctx)),
             ("ticket_questions", "Open questions in the ticket", "runtime", _ticket_questions_section(ctx)),
             ("contract", "Contract", "runtime", _contract_section(ctx)),
@@ -1577,6 +1606,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("stubs", "Stubs", "runtime", ctx.stubs.strip()),
             ("design", "Design", "runtime", _design_section(ctx)),
             ("phone", "Phone audit", "runtime", _phone_section(ctx)),
+            ("missing_rows", "Missing rows", "runtime", _missing_rows_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),
         ]
         shared_t = [("diff", "Diff under review", "git diff", change)]
@@ -1593,6 +1623,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("cleanup", "Cleanup", "runtime", _cleanup_section(ctx)),
             ("migration", "Migration", "runtime", _migration_section(ctx)),
             ("agent_friendly", "Agent-friendly", "runtime", _agent_friendly_section(ctx)),
+            ("carried_plan", "Plan of the earlier run", "runtime", _carried_plan_section(ctx)),
             ("decisions", "Decisions", "runtime", _decisions_section(ctx)),
             ("ticket_questions", "Open questions in the ticket", "runtime", _ticket_questions_section(ctx)),
             ("contract", "Contract", "runtime", _contract_section(ctx)),
