@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session, select
 
 from .config import Project
-from .db import Check
+from .db import Check, utcnow
 from .schemas import CheckDetail, CheckSummary
 from .util import iso
 
@@ -35,7 +36,13 @@ def scan_checks(project: Project, session: Session) -> list[Check]:
     for path in sorted(on_disk):
         row = rows.get(path)
         if row is None:
-            session.add(Check(path=path, missing=False))
+            # Another session may insert the same path after our read: let the
+            # database skip the duplicate instead of failing on checks.path.
+            session.execute(
+                insert(Check)
+                .values(path=path, missing=False, created_at=utcnow())
+                .on_conflict_do_nothing(index_elements=["path"])
+            )
         elif row.missing:
             row.missing = False
             session.add(row)
