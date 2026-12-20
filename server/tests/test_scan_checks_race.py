@@ -111,3 +111,17 @@ def test_vanished_and_returned_files_still_flip_missing(project: Project, engine
         (project.checks_dir / "race-a.sh").write_text("exit 0\n", encoding="utf-8")
         rows = {c.path: c for c in scan_checks(project, s)}
         assert rows["race-a.sh"].missing is False
+
+
+def test_skill_session_start_twice_replaces_the_row(mifal_home):
+    """`skill_session.start` is one atomic statement: starting again for the same user never hits the unique key."""
+    from mifal.chat import skill_session
+    from mifal.db import ChatSessionRow
+    from mifal.home import home_engine, open_home
+
+    home = open_home()
+    for skill in ("a", "b"):
+        skill_session.start(home, skill_session.SkillSession(service="telegram", user_id="7", skill_id=skill, skill_version=1, repo="r"))
+    with Session(home_engine(home)) as s:
+        rows = s.exec(select(ChatSessionRow)).all()
+    assert [r.skill_id for r in rows] == ["b"]

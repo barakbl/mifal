@@ -15,6 +15,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from pydantic import BaseModel, Field, ValidationError
 from sqlmodel import Session, col, delete, select
 
@@ -165,15 +166,15 @@ def take_expired(home: Home, service: str, user_id: str) -> bool:
 
 def start(home: Home, session: SkillSession) -> None:
     """Stores a new session; one that exists for the user is replaced."""
+    # One atomic statement: a second `start` for the same user (or a racing one) replaces the row instead of failing on
+    # the (service, user_id) unique constraint, which a find-delete-insert would.
+    stmt = sqlite_insert(ChatSessionRow).values(
+        service=session.service, user_id=session.user_id, skill_id=session.skill_id,
+        skill_version=session.skill_version, repo=session.repo, issue=session.issue, run_seq=session.run_seq,
+        messages="[]", questions="[]", draft="", created_at=utcnow(), last_active_at=utcnow(),
+    ).prefix_with("OR REPLACE")
     with Session(home_engine(home)) as s:
-        old = _find(s, session.service, session.user_id)
-        if old is not None:
-            s.delete(old)
-            s.flush()
-        s.add(ChatSessionRow(
-            service=session.service, user_id=session.user_id, skill_id=session.skill_id,
-            skill_version=session.skill_version, repo=session.repo, issue=session.issue, run_seq=session.run_seq,
-        ))
+        s.exec(stmt)  # type: ignore[call-overload]
         s.commit()
 
 
