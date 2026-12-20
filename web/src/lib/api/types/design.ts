@@ -356,7 +356,7 @@ export interface SplitDraft {
   /** the ids of the transitions this ticket wires */
   flows: string[]
   /** the ids of the requirements this ticket owns */
-  requirements: string[]
+  requirements: string[]; backend?: boolean // backend: no screen, the screen and layout checks skip it
 }
 export interface SplitProposal {
   tickets: SplitDraft[]
@@ -378,7 +378,7 @@ export interface SplitProposal {
   /** every item of the brief with an id (`spec.json`) */
   requirements: Requirement[]; warnings?: string[]; restated?: import('./restated').Restated[]; version?: string | null // #1150 warnings: repairs; #1155 restated criteria
 }
-export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[]; requirements: string[] }
+export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[]; requirements: string[]; backend?: boolean }
 export interface FinishRequest {
   option: string
   version?: string | null

@@ -8,7 +8,7 @@ import type {
   BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, Requirement, ReviewState, SplitDraft, SplitProposal, StudioState,
 } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
-import { buildFinishRequest, buildingOrder, moved, pairFlows, requirementProblems, swapPair, wouldCycle } from './FinishDialog'
+import { buildFinishRequest, buildingOrder, freeKey, moved, pairFlows, requirementProblems, swapPair, wouldCycle } from './FinishDialog'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
@@ -93,12 +93,17 @@ describe('split helpers', () => {
     expect(moved(['a', 'b', 'c'], 2, -1)).toEqual(['a', 'c', 'b'])
     expect(moved(['a', 'b'], 0, -1)).toEqual(['a', 'b'])
   })
+  it('picks the first unused key', () => {
+    expect(freeKey([draft('t1'), draft('t3')])).toBe('t4')
+  })
+
   it('names the umbrella only for several tickets', () => {
     expect(buildFinishRequest('a', [draft('t1')], true, 'U').umbrella_title).toBeNull()
     const req = buildFinishRequest('a', [draft('t1'), draft('t2')], false, ' U ')
     expect(req.umbrella_title).toBe('U')
     expect(req.docs_pr).toBe(false)
-    expect(req.tickets[0]).toEqual({ key: 't1', title: 'Ticket t1', body: 'Body t1', blocked_by: [], workflow: 'default', start: false, flows: [], requirements: [] })
+    expect(req.tickets[0]).toEqual({ key: 't1', title: 'Ticket t1', body: 'Body t1', blocked_by: [], workflow: 'default', start: false, flows: [], requirements: [], backend: false })
+    expect(buildFinishRequest('a', [draft('t1', { backend: true })], true, '').tickets[0].backend).toBe(true)
   })
 })
 
@@ -213,6 +218,35 @@ describe('the finish dialog', () => {
       expect(sent).toContain(criterion)
       expect(screen.getByTestId('finish-create')).toBeEnabled()
     })
+  })
+
+  it('adds a ticket with a blocked-by link and the backend mark, and stops at 20 (#1221)', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    await user.click(await screen.findByTestId('split-add'))
+    expect(screen.getByTestId('split-add-confirm')).toBeDisabled() // a title first
+    await user.type(screen.getByTestId('split-add-title'), 'Challenge store')
+    await user.type(screen.getByTestId('split-add-body'), 'The store')
+    await user.click(screen.getByTestId('split-add-backend'))
+    await user.click(screen.getByTestId('split-add-block-t1'))
+    await user.click(screen.getByTestId('split-add-confirm'))
+    expect(screen.getByTestId('split-ticket-t3')).toBeInTheDocument()
+    expect(screen.getByTestId('split-backend-t3')).toBeChecked()
+    expect(screen.getByTestId('split-block-t3-t1')).toBeChecked()
+    await user.click(screen.getByTestId('finish-create'))
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    const added = m.finishDesign.mock.calls[0][2].tickets[2]
+    expect(added).toMatchObject({ key: 't3', title: 'Challenge store', body: 'The store', blocked_by: ['t1'], backend: true, flows: [], requirements: [] })
+  })
+
+  it('disables Add ticket at 20 tickets (#1221)', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ tickets: Array.from({ length: 20 }, (_, i) => draft(`t${i + 1}`)) }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('split-add')).toBeDisabled()
+    expect(screen.getByTestId('split-add-full')).toBeInTheDocument()
   })
 
   it('asks the agent when nothing is saved for this version (#1150)', async () => {

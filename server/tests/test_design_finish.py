@@ -1275,3 +1275,141 @@ def test_screen_names_match_ignoring_case_and_spaces():
 def test_layout_of_ignores_the_from_line():
     body = "## Layout\n\n### The brief\n- From: T3 (same screen)\n- Surface (design decision): page\n- Desktop: a\n- Phone (360): b\n"
     assert df.layout_of(body) == {"the brief": {"surface": "page", "desktop": "a", "phone": "b"}}
+
+
+# -- big designs, backend tickets, the issue's own split (#1221) ---------------------------------------------
+
+EIGHT = "\n".join(f"- Build ticket {i}" for i in range(1, 9))
+
+
+def _issue_body(h, n: int, body: str) -> None:
+    h.gh._issue(h.gh._state, n).body = body
+
+
+@pytest.mark.parametrize("heading", ["## At Finish", "### Build tickets"])
+def test_the_issues_own_split_guides_the_proposal_and_a_difference_is_a_warning(tmp_path, heading):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF + "\n## Open questions\n- [fake:differ]\n")
+        _issue_body(h, n, f"Intro\n\n{heading}\n\n{EIGHT}\n\n## Out of scope\n\n- Not this\n")
+        studio._bodies.clear()
+        prop = await fin.propose(n)
+        assert len(prop.tickets) == 8 and not prop.fallback
+        assert [t.backend for t in prop.tickets] == [False] + [True] * 7
+        assert all(not t.screens and "## Screens and states" not in t.body for t in prop.tickets[1:])
+        assert "differs from the issue's split: merged two items" in prop.warnings
+        job = next(j for j in h.record(n).studio_jobs if j.kind == "split")
+        prompt = (design_of(h, n) / job.prompt_file).read_text()
+        assert "own split (guidance)" in prompt and "- Build ticket 8" in prompt and "Not this" not in prompt
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_without_a_section_in_the_issue_the_prompt_has_no_guidance(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        _issue_body(h, n, "Just a description")
+        studio._bodies.clear()
+        await fin.propose(n)
+        job = next(j for j in h.record(n).studio_jobs if j.kind == "split")
+        assert "(guidance)" not in (design_of(h, n) / job.prompt_file).read_text()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_finish_section():
+    assert df.finish_section("") == "" and df.finish_section("# Title\n\ntext") == ""
+    assert df.finish_section("# A\n\n## At Finish\n\n- one\n- two\n\n## Next\n\nx") == "- one\n- two"
+    assert df.finish_section("### build tickets\n- a\n#### Sub\n- b\n### Other\n- c") == "- a\n#### Sub\n- b"
+    assert df.finish_section("## At Finish\n- last") == "- last"
+
+
+def test_more_than_six_tickets_are_kept_up_to_twenty_and_the_rest_cut_with_a_warning(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        c = fin._ctx(n, "a", None, gate=False)
+        for count, kept in ((7, 7), (20, 20), (21, 20)):
+            warnings: list[str] = []
+            drafts = fin._drafts_from(c, {"tickets": [{"title": f"T{i}", "goal": "g", "backend": True} for i in range(count)]}, warnings)
+            assert len(drafts) == kept
+            assert (f"1 tickets cut (at most {df.MAX_TICKETS})" in warnings) == (count > kept)
+        await h.rt.stop()
+
+    run(main())
+    assert df.MAX_TICKETS == 20
+    tickets = [FinishTicket(key=f"t{i}", title="T") for i in range(21)]
+    FinishRequest(tickets=tickets[:20])
+    with pytest.raises(ValueError):
+        FinishRequest(tickets=tickets)
+
+
+def _drafts_for(fin, n):
+    c = fin._ctx(n, "a", None, gate=False)
+    return fin, c
+
+
+def test_a_backend_ticket_with_no_screen_passes_finish_and_a_ui_ticket_without_a_state_line_is_still_refused(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        ui = prop.tickets[0]
+        back = FinishTicket(key="t2", title="Store", body="## Goal\n\nA store.\n\nBackend: no screen.", backend=True)
+        calls = Calls(h.gh)
+        req = FinishRequest(tickets=[FinishTicket(key="t1", title="UI", body=ui.body), back])
+        done = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        assert done.closed
+        await h.rt.stop()
+
+        h, studio, rv, fin, n = await ready(tmp_path / "bad")
+        bare = FinishTicket(key="t2", title="Bare", body="## Goal\n\nNo state lines.")
+        req = FinishRequest(tickets=[FinishTicket(key="t1", title="UI", body=ui.body), bare])
+        with pytest.raises(df.BadSplit) as err:
+            await fin.finish(n, req, create_tickets=Calls(h.gh), end_run=h.rt.finish_design)
+        assert "'t2' has no state line" in str(err.value)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_backend_ticket_lists_no_screen_and_wires_no_transition():
+    ok = FinishTicket(key="t1", title="X", body="Backend: no screen.", backend=True)
+    df.check_split([ok])
+    df.check_states([ok])
+    df.check_layout([ok], ["Main screen"])
+    for bad in (
+        ok.model_copy(update={"body": "## Screens and states\n\n- Main screen: x"}),
+        ok.model_copy(update={"flows": ["f1"]}),
+    ):
+        with pytest.raises(df.BadSplit):
+            df.check_split([bad])
+
+
+def test_default_owners_never_give_a_transition_to_a_backend_ticket():
+    from mifal.schemas import SplitDraft, SplitScreen
+
+    drafts = [
+        SplitDraft(key="t1", title="Store", backend=True),
+        SplitDraft(key="t2", title="UI", screens=[SplitScreen(screen="A", state="")]),
+    ]
+    flows = [_flow("f1", "A", "B"), _flow("f2", "Z", "A")]
+    df.default_owners(drafts, flows)
+    assert drafts[0].flows == [] and drafts[1].flows == ["f1", "f2"]
+    df.order_by_flows(drafts, flows)
+    assert drafts[0].blocked_by == []
+
+
+def test_a_ticket_added_in_the_editor_is_created_with_its_blocked_by_links(tmp_path):
+    async def main():
+        h, studio, rv, fin, n = await ready(tmp_path)
+        prop = await fin.propose(n)
+        extra = FinishTicket(key="t2", title="Runner", body="Backend: no screen.", backend=True, blocked_by=["t1"])
+        req = FinishRequest(tickets=[FinishTicket(key="t1", title="UI", body=prop.tickets[0].body), extra])
+        calls = Calls(h.gh)
+        done = await fin.finish(n, req, create_tickets=calls, end_run=h.rt.finish_design)
+        assert done.closed
+        made = {t.key: t for call in calls.calls for t in call[0]}
+        assert made["t2"].blocked_by == ["t1"] and n in made["t2"].blocked_by_issues
+        await h.rt.stop()
+
+    run(main())

@@ -5,7 +5,7 @@
 // elapsed seconds, in a live region. While creating, the dialog can NOT be closed (Escape, outside click, the X and Cancel are
 // all off) and says why: closing mid-way could leave it half done. The server reports no steps yet; a step list is a follow-up.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowDownIcon, ArrowUpIcon, CircleAlertIcon, ExternalLinkIcon, Loader2Icon, Trash2Icon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, CircleAlertIcon, ExternalLinkIcon, Loader2Icon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useNow } from '@/lib/format-run'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -86,11 +86,22 @@ export function moved<T>(items: T[], index: number, delta: number): T[] {
   return out
 }
 
+/** the most tickets one Finish keeps (`MAX_TICKETS` on the server) */
+export const MAX_TICKETS = 20
+
+/** the first `t{n}` key no ticket has */
+export function freeKey(tickets: SplitDraft[]): string {
+  const used = new Set(tickets.map((t) => t.key))
+  let n = tickets.length + 1
+  while (used.has(`t${n}`)) n += 1
+  return `t${n}`
+}
+
 export function buildFinishRequest(option: string, tickets: SplitDraft[], docsPr: boolean, umbrellaTitle: string): FinishRequest {
   return {
     option, docs_pr: docsPr, umbrella_title: tickets.length > 1 ? umbrellaTitle.trim() || null : null,
     tickets: tickets.map((t) => ({
-      key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start, flows: t.flows, requirements: t.requirements,
+      key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start, flows: t.flows, requirements: t.requirements, backend: t.backend ?? false,
     })),
   }
 }
@@ -193,7 +204,14 @@ function TicketCard({ t, index, all, workflows, waits, flowCount, onChange, onBl
         aria-label={`Body of ticket ${index + 1}`} data-testid={`split-body-${t.key}`} value={t.body} rows={8}
         onChange={(e) => onChange({ body: e.target.value })} className="font-mono text-xs"
       />
-      {flowCount > 0 && (
+      <label className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
+        <input
+          type="checkbox" checked={t.backend ?? false} data-testid={`split-backend-${t.key}`}
+          onChange={(e) => onChange({ backend: e.target.checked, ...(e.target.checked ? { screens: [], flows: [] } : {}) })}
+        />
+        <span>Backend: owns requirements but no screen</span>
+      </label>
+      {flowCount > 0 && !t.backend && (
         <p className="text-xs text-muted-foreground" data-testid={`split-flows-count-${t.key}`}>
           Wires {t.flows.length} {t.flows.length === 1 ? 'transition' : 'transitions'}; its Flows section is written again on Create.
         </p>
@@ -239,6 +257,81 @@ function TicketCard({ t, index, all, workflows, waits, flowCount, onChange, onBl
             Waits for the docs PR to merge, then starts.
           </p>
         )}
+      </div>
+    </section>
+  )
+}
+
+function AddTicket({ tickets, workflows, defaultWorkflow, onAdd }: {
+  tickets: SplitDraft[]; workflows: string[]; defaultWorkflow: string | null; onAdd: (t: SplitDraft) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
+  const [workflow, setWorkflow] = useState(defaultWorkflow ?? workflows[0] ?? '')
+  const [backend, setBackend] = useState(false)
+  const [blockers, setBlockers] = useState<string[]>([])
+  const full = tickets.length >= MAX_TICKETS
+  const reset = () => { setOpen(false); setTitle(''); setBody(''); setBackend(false); setBlockers([]) }
+  if (!open) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" className="max-md:h-11" disabled={full} data-testid="split-add" onClick={() => setOpen(true)}>
+          <PlusIcon /> Add ticket
+        </Button>
+        {full && <p className="text-xs text-muted-foreground" data-testid="split-add-full">A design has at most {MAX_TICKETS} tickets.</p>}
+      </div>
+    )
+  }
+  return (
+    <section aria-label="Add ticket" data-testid="split-add-form" className="space-y-3 rounded-xl border border-dashed bg-card p-3.5">
+      <Input aria-label="Title of the new ticket" data-testid="split-add-title" value={title} maxLength={200} placeholder="Title" onChange={(e) => setTitle(e.target.value)} className="max-md:h-11" />
+      <Textarea aria-label="Body of the new ticket" data-testid="split-add-body" value={body} rows={5} placeholder="Body" onChange={(e) => setBody(e.target.value)} className="font-mono text-xs" />
+      {workflows.length > 0 && (
+        <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+          Workflow
+          <select className={selectClass} value={workflow} data-testid="split-add-workflow" onChange={(e) => setWorkflow(e.target.value)}>
+            {workflows.map((w) => <option key={w} value={w}>{w}</option>)}
+          </select>
+        </label>
+      )}
+      <label className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
+        <input type="checkbox" checked={backend} data-testid="split-add-backend" onChange={(e) => setBackend(e.target.checked)} />
+        <span>Backend: owns requirements but no screen</span>
+      </label>
+      {!backend && (
+        <p className="text-xs text-muted-foreground">A ticket with a screen needs a `## Screens and states` section with a state line, or Finish refuses it.</p>
+      )}
+      {tickets.length > 0 && (
+        <fieldset className="space-y-1.5">
+          <legend className="text-xs font-medium text-muted-foreground">Blocked by</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {tickets.map((o, i) => (
+              <label key={o.key} className="flex min-h-6 items-center gap-2 text-sm max-md:min-h-11">
+                <input
+                  type="checkbox" checked={blockers.includes(o.key)} data-testid={`split-add-block-${o.key}`}
+                  onChange={(e) => setBlockers((b) => (e.target.checked ? [...b, o.key] : b.filter((k) => k !== o.key)))}
+                />
+                <span>#{i + 1} {o.title || 'Untitled'}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" size="sm" className="max-md:h-11" onClick={reset}>Cancel</Button>
+        <Button
+          type="button" size="sm" className="max-md:h-11" disabled={!title.trim()} data-testid="split-add-confirm"
+          onClick={() => {
+            onAdd({
+              key: freeKey(tickets), title: title.trim(), body, blocked_by: blockers, screens: [], workflow: workflow || null, start: false,
+              flows: [], requirements: [], backend,
+            })
+            reset()
+          }}
+        >
+          Add
+        </Button>
       </div>
     </section>
   )
@@ -497,7 +590,9 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
     const rest = all.filter((t) => t.key !== key).map((t) => ({ ...t, blocked_by: t.blocked_by.filter((k) => k !== key) }))
     // the transitions of a removed ticket go to the first one left (never twice)
     if (gone && rest.length) {
-      rest[0] = { ...rest[0], flows: [...new Set([...rest[0].flows, ...gone.flows])], requirements: [...new Set([...rest[0].requirements, ...gone.requirements])] }
+      const f = Math.max(0, rest.findIndex((t) => !t.backend)) // a backend ticket wires no transition
+      rest[0] = { ...rest[0], requirements: [...new Set([...rest[0].requirements, ...gone.requirements])] }
+      rest[f] = { ...rest[f], flows: [...new Set([...rest[f].flows, ...gone.flows])] }
     }
     return rest
   })
@@ -587,6 +682,10 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
                 onMove={(d) => setTickets((all) => moved(all, i, d))} onRemove={tickets.length > 1 ? () => remove(t.key) : null}
               />
             ))}
+            <AddTicket
+              tickets={tickets} workflows={proposal.workflows} defaultWorkflow={proposal.default_workflow}
+              onAdd={(t) => setTickets((all) => (all.length >= MAX_TICKETS ? all : [...all, t]))}
+            />
             {tickets.some((t) => t.blocked_by.length > 0) && <OrderPanel tickets={tickets} flows={flowList} onSwap={swapOrder} />}
             {flowList.length > 0 && <FlowsPanel flows={flowList} note={proposal.flows_note} tickets={tickets} onToggle={toggleFlow} />}
             {reqList.length > 0 && <RequirementsPanel requirements={reqList} tickets={tickets} onMove={moveRequirement} />}

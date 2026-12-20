@@ -518,6 +518,21 @@ def _design_default(req: AgentRequest) -> _Base | None:
                 "key": "t2", "title": f"Polish {brief.title}", "goal": "Polish it", "acceptance": [], "screens": [],
                 "out_of_scope": [], "blocked_by": ["t1"],
             })
+        # the design issue's own split (`## The design issue's own split (guidance)`): one ticket per list item, the
+        # first one with the screens, the others backend; `[fake:differ]` adds a note
+        guide = prompt.split("## The design issue's own split (guidance)", 1)
+        if len(guide) == 2:
+            items = re.findall(r"^\s*(?:[-*]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.+)$", guide[1].split("\n## ", 1)[0], re.M)
+            if items:
+                tickets = [
+                    {**tickets[0], "key": "t1", "title": items[0][:200]},
+                    *[
+                        {"key": f"t{i}", "title": it[:200], "goal": it, "acceptance": [], "backend": True, "out_of_scope": [], "blocked_by": ["t1"]}
+                        for i, it in enumerate(items[1:], 2)
+                    ],
+                ]
+                notes = ["merged two items"] if "[fake:differ]" in prompt else []
+                return _Base(text="Split the design.", structured={"tickets": tickets, "notes": notes})
         return _Base(text="Split the design.", structured={"tickets": tickets})
     if prompt.startswith("# Design feedback"):
         return _feedback_default(prompt)
