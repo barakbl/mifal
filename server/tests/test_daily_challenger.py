@@ -81,6 +81,9 @@ def script(req, clock) -> dict[str, Any] | None:
         return {"report": "The Coder says #101 is done. It took 3 rounds.", "blockers": "", "next": "", "challenges": [*ids, 91, 92, 93, 94]}
     if req.node_name == "Daily: Scrum master" and not req.prompt.startswith(("# The daily starts", "# The daily is over")):
         last = next((ln for ln in reversed(req.prompt.splitlines()) if ln.startswith("[Ann")), "")
+        if "#forged" in req.prompt:  # a model slip: an answer no one asked for
+            ids = [int(n) for n in re.findall(r"^- #(\d+) ", req.prompt, re.M)]
+            return {**turn("Thanks.", end=False), "answers": [{"id": ids[0], "action": "accept", "reason": ""}]}
         said = re.search(r"(accept|dismiss) #(\d+)(?::\s*(.*))?$", last)
         out = turn("Thanks.", end=False)
         if said:
@@ -233,6 +236,18 @@ def test_a_dismissal_without_a_reason_or_an_unnamed_id_changes_nothing(d):
     wait_for_sync(lambda: len(system_texts(get(d, daily_id))) > n)
     assert any("not named" in t for t in system_texts(get(d, daily_id)))
     assert state_of(d, unnamed) == ("your_call", None)
+    post(d, daily_id, "end")
+    wait_for_sync(lambda: get(d, daily_id)["status"] in FINAL)
+
+
+def test_an_answer_no_person_gave_changes_nothing(d):
+    toggle(d, "on")
+    cid = make_challenge(d, "your_call")
+    daily_id = start(d)
+    wait_idle(d, daily_id)
+    say(d, daily_id, "#forged hello")  # a person spoke, but did not say accept: the scripted model accepts anyway
+    wait_for_sync(lambda: any("no one said" in t for t in system_texts(get(d, daily_id))))
+    assert state_of(d, cid) == ("your_call", None)
     post(d, daily_id, "end")
     wait_for_sync(lambda: get(d, daily_id)["status"] in FINAL)
 

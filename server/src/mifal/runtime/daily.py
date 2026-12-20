@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -537,11 +538,17 @@ class DailyService:
 
         if not answers or not challenges.enabled(self.rt.project.home):
             return
-        who = f"user:{self._last_speaker(live)}"
         for a in answers:
             if a.id not in live.named_challenges:
                 self._say(live, "system", "", f"Could not apply: #{a.id} was not named by the Challenger in this daily")
                 continue
+            speaker = self._said_by(live, a)
+            if speaker is None:
+                self._say(live, "system", "", f"Could not apply: no one said to {a.action} #{a.id}"
+                          + (" and why" if a.action == "dismiss" else "") + " (say `accept #N` or `dismiss #N: reason`)",
+                          data={"challenge": a.id, "action": a.action, "applied": False})
+                continue
+            who = f"user:{speaker}"
             try:
                 if a.action == "accept":
                     challenges.accept(self.rt.engine, a.id, self.clock.now(), who)
@@ -553,11 +560,22 @@ class DailyService:
             done = "accepted" if a.action == "accept" else "dismissed"
             self._say(live, "system", "", f"Challenge #{a.id} {done}", data={"challenge": a.id, "action": a.action, "applied": True})
 
-    def _last_speaker(self, live: _Live) -> str:
-        for e in reversed(self._transcript(live)):
-            if e.kind == "user" and e.speaker:
-                return e.speaker
-        return "stand-up"
+    def _said_by(self, live: _Live, a: ChallengeAnswerOut) -> str | None:
+        """Who asked for this answer: a person's message after the Challenger's report that names `#id` and the action
+        (and, for a dismissal, carries the reason). None when no one did: a model's word alone changes no card."""
+        entries = self._transcript(live)
+        start = max((i for i, e in enumerate(entries) if e.kind == "agent_report" and "challenges" in (e.data or {})), default=-1)
+        reason = " ".join(a.reason.lower().split())
+        for e in reversed(entries[start + 1:]):
+            if e.kind != "user":
+                continue
+            text = " ".join(e.text.lower().split())
+            if not re.search(rf"#{a.id}(?!\d)", text) or a.action not in text:
+                continue
+            if a.action == "dismiss" and (not reason or reason not in text):
+                continue
+            return e.speaker or "stand-up"
+        return None
 
     def _resolve(self, live: _Live, key: str) -> DailyParticipant | None:
         want = key.strip().lower()

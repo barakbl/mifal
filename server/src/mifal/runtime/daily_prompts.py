@@ -138,7 +138,8 @@ def turn_brief(
         lines += [
             "Challenges the Challenger named in this daily:", *(f"- #{n} {untrusted(cut(t, 120))}" for n, t in named),
             "When a person said to accept one, or to dismiss one and why, put it in `answers` (`id`, `action` accept or "
-            "dismiss, `reason` for a dismissal). Leave `answers` empty otherwise; never decide for them.", "",
+            "dismiss, `reason` for a dismissal). Only repeat what a person wrote in the transcript; leave `answers` empty "
+            "otherwise and never decide for them.", "",
         ]
     lines += [
         "Reply briefly. Ask a participant (by its key) only when a real question is open. Set `end` when every report is in "
