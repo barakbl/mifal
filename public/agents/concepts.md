@@ -26,6 +26,10 @@ A ticket is a GitHub issue. A run is one pass of a ticket through the active wor
 - `mifal issue watch <n>` prints one line per change until the run ends (exit 0 succeeded, 1 failed or cancelled).
 - `mifal issue retry <n> --mode resume|scratch` retries (resume is refused after `retries_exhausted`: use `mifal issue send-back <n> --note TEXT` for one more round on the open PR). `mifal issue cancel <n>` cancels.
 
+## Ideas
+
+An idea is a one-line note that can grow into a brief and then a ticket. Ideas belong to one repo, live in its mifal database and local files (never on GitHub), and show on the Ideas page next to Knowledge and Follow-ups. Each has a maturity (spark, shaping, ready, in work, closed), a status (active, needs you, parked), free-text tags (the starter set is ui, feature, architecture, app, infra, bug, research; tags are suggested on save), a source and notes. Notes are kept as written and can be added at any time. `mifal idea add "..."` captures one, `mifal idea list --q words` searches titles, notes, briefs and tags, `mifal idea note ID "..."` adds a note.
+
 ## Triage
 
 New tickets wait for triage: a person (or you, when asked) sends each to a board with a priority and labels. A stored suggestion is kept for each ticket. Triage can be undone while the undo window is open.

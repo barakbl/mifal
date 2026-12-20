@@ -100,6 +100,8 @@ class FakeBoardClient:
             return {"settings": {"mode": "site", "dir": "public"}, "effective_mode": "site", "reason": None}
         if path == "/publish":
             return {"publishes": [{"id": "p1", "target": "demos/a", "issue": 5, "state": "live", "url": None, "remove": False, "created_at": "t"}]}
+        if path.startswith("/ideas"):
+            return {"ideas": [{"id": 4, "title": "Dark mode", "maturity": "spark", "tags": ["ui"]}], "starter_tags": ["ui"]}
         raise AssertionError(path)
 
     def get_global(self, path: str) -> Any:
@@ -109,6 +111,14 @@ class FakeBoardClient:
     def post(self, path: str, body: Any = None) -> Any:
         if path in ("/publish", "/publish/upload"):
             return {"id": "p1", "issue": 5, "target": body["target"], "url": None}
+        if path == "/ideas":
+            if body["text"] == "missing":
+                raise ic.ApiError(422, "write something first")
+            return {"idea": {"id": 4, "title": body["text"], "maturity": "spark", "tags": body.get("tags", [])}, "suggested_tags": []}
+        if path.startswith("/ideas/"):
+            if path.startswith("/ideas/99/"):
+                raise ic.ApiError(404, "no idea #99")
+            return {"id": 4, "title": "Dark mode", "maturity": "spark", "tags": [], "notes": [{"text": "a"}, {"text": body["text"]}]}
         if path == "/triage/apply":
             return {"applied": body["numbers"][:1], "skipped": [{"number": n, "reason": "no suggestion"} for n in body["numbers"][1:]]}
         return {"ticket": "12", "seq": 2, "status": "running"}
@@ -216,6 +226,9 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "retry", "12"], {"ok": True}),
         (["issue", "send-back", "12", "--note", "fix the join"], {"ok": True}),
         (["issue", "accept-design", "12", "--reason", "fine", "--yes"], {"ok": True, "ticket": 12}),
+        (["idea", "add", "dark mode", "--tag", "ui"], {"ok": True, "idea": {"id": 4, "tags": ["ui"]}}),
+        (["idea", "list"], {"ideas": [{"id": 4}]}),
+        (["idea", "note", "4", "also phone"], {"ok": True, "idea": {"id": 4}}),
         (["board", "list"], {"workflows": [{"meta": {"id": "default"}}]}),
         (["board", "show"], {"cards": [{"number": 3}]}),
         (["triage", "list"], {"items": [{"number": 7}]}),
@@ -254,11 +267,11 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
-        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "board", "triage", "tailscale", "publish"} else argv[0])
+        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "tailscale", "publish"} else argv[0])
     assert {"doctor", "report time", "version"} <= ran
     # every command is covered: a new command without a case here fails this list
     commands = set(all_commands()) - EXEMPT
-    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "board", "triage", "tailscale", "publish"} else 1]) for argv, _ in _cases(local, vault)}
+    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "tailscale", "publish"} else 1]) for argv, _ in _cases(local, vault)}
     assert commands <= covered | {"issue watch", "smoke"}, sorted(commands - covered)
 
 
@@ -349,7 +362,7 @@ class DownClient(FakeBoardClient):
     latest_run = lambda self, number: self.get("")  # noqa: E731
 
 
-@pytest.mark.parametrize("argv", [["issue", "status", "12"], ["board", "list"], ["triage", "list"], ["triage", "undo", "7", "--yes"], ["merged"], ["issue", "cancel", "12", "--yes"]])
+@pytest.mark.parametrize("argv", [["issue", "status", "12"], ["board", "list"], ["triage", "list"], ["triage", "undo", "7", "--yes"], ["merged"], ["issue", "cancel", "12", "--yes"], ["idea", "add", "x"], ["idea", "list"], ["idea", "note", "4", "x"]])
 def test_server_down_is_server_unreachable_with_next_mifal_serve(monkeypatch, argv):
     client = DownClient()
     monkeypatch.setattr(cli, "_issue_client", lambda repo, url, home: client)
@@ -438,3 +451,17 @@ def test_exempt_commands_have_no_json_option():
         result = runner.invoke(app, [*path.split(), "--json"])
         assert result.exit_code == 2, path
     assert cli_json.EXEMPT.keys() >= EXEMPT
+
+
+def test_idea_errors_and_dry_run(fake_client):
+    assert_error(runner.invoke(app, ["idea", "add", "   ", "--json"]), "usage", 2)
+    assert_error(runner.invoke(app, ["idea", "add", "missing", "--json"]), "usage", 2, "mifal idea add --help")
+    assert_error(runner.invoke(app, ["idea", "note", "99", "later", "--json"]), "not_found", 4, "mifal idea list")
+    posted: list[str] = []
+    fake_client.base = ""
+    fake_client._url = lambda path: path
+    fake_client.post = lambda path, body=None: posted.append(path)  # noqa: E731
+    for argv in (["idea", "add", "x"], ["idea", "note", "4", "x"]):
+        result = runner.invoke(app, [*argv, "--dry-run"])
+        assert result.exit_code == 0, (result.stdout, result.stderr)
+    assert posted == []

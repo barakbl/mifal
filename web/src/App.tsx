@@ -39,6 +39,7 @@ const RunPage = lazy(() => import('@/features/runs/RunPage'))
 const OverviewPage = lazy(() => import('@/features/overview/OverviewPage'))
 const RepoSettingsPage = lazy(() => import('@/features/settings/RepoSettingsPage'))
 const FollowUpsPage = lazy(() => import('@/features/followups/FollowUpsPage'))
+const IdeasPage = lazy(() => import('@/features/ideas/IdeasPage'))
 const DailyPage = lazy(() => import('@/features/daily/DailyPage'))
 const DeployPage = lazy(() => import('@/features/deploy/DeployPage'))
 const DeploymentPage = lazy(() => import('@/features/deploy/DeploymentPage'))
@@ -161,6 +162,10 @@ const router = createBrowserRouter([
           {
             path: 'follow-ups',
             element: <Suspense fallback={<PageFallback label="Loading follow-ups" />}><FollowUpsPage /></Suspense>,
+          },
+          {
+            path: 'ideas',
+            element: <Suspense fallback={<PageFallback label="Loading ideas" />}><IdeasPage /></Suspense>,
           },
           {
             path: 'manager',

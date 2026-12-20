@@ -63,6 +63,9 @@ app.add_typer(brain_app, name="brain")
 issue_app = AgentTyper(help="Watch and drive the run behind a board card (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(issue_app, name="issue")
 
+idea_app = AgentTyper(help="Capture and list ideas of a repo (talks to a running `mifal serve`; nothing goes to GitHub).", no_args_is_help=True)
+app.add_typer(idea_app, name="idea")
+
 report_app = AgentTyper(help="Reports on how the factory spends its time.", no_args_is_help=True)
 app.add_typer(report_app, name="report")
 
@@ -1441,6 +1444,116 @@ def _print_json(data: Any, key: str = "items") -> None:
 
 def _summary_doc(summary: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "ticket": summary.get("ticket"), "seq": summary.get("seq"), "status": summary.get("status")}
+
+
+# -- mifal idea ----------------------------------------------------------------------------------
+
+IdeaArg = Annotated[int, typer.Argument(metavar="ID", help="Idea number (see `mifal idea list`).")]
+
+
+def _idea_text(text: str) -> str:
+    if not text.strip():
+        fail("an idea needs some text", "mifal idea add \"your idea\"", EXIT_USAGE, code="usage")
+    return text
+
+
+def _idea_call(fn, idea_id: int | None = None):
+    """`_issue_call`, but a missing idea says so (and points at `mifal idea list`)."""
+    from . import issue_client as ic
+
+    try:
+        return fn()
+    except ic.ApiError as e:
+        if e.status == 404 and idea_id is not None:
+            fail(f"no idea #{idea_id}: {e.detail}", "mifal idea list", EXIT_NOT_FOUND)
+        if e.status == 422:
+            fail(f"the server refused the text: {e.detail}", "mifal idea add --help", EXIT_USAGE, code="usage")
+        raise
+
+
+def _idea_line(idea: dict[str, Any]) -> str:
+    tags = " ".join(f"#{t}" for t in idea.get("tags", []))
+    return f"#{idea['id']} [{idea['maturity']}] {idea['title']}" + (f"  {tags}" if tags else "")
+
+
+@idea_app.command("add")
+@doc(changes="the running server: stores a new idea in the repo's database (never on GitHub)", needs="mifal serve running, a registered repo", output="one text line; --json: {schema, ok, idea{id,title,maturity,status,tags[],notes[]}, suggested_tags[]}", example="mifal idea add \"let the board show a dark mode\" --tag ui", exit="0 ok, 2 bad usage (empty text), 3 mifal serve not reachable, 4 no such repo")
+def idea_add(
+    text: Annotated[str, typer.Argument(help="The idea, as you would write it in a note. The first line becomes the title.")],
+    tag: Annotated[Optional[list[str]], typer.Option("--tag", "-t", help="A tag (free text, repeat for more). Without any, tags are suggested.")] = None,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Capture an idea. Spark maturity, source "cli"."""
+    _idea_text(text)
+    body: dict[str, Any] = {"text": text, "source_kind": "cli"}
+    if tag:
+        body["tags"] = tag
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, "/ideas", "add an idea", body)
+    created = _issue_call(lambda: _idea_call(lambda: client.post("/ideas", body)))
+    if as_json:
+        cli_json.emit({"ok": True, **created})
+        return
+    typer.echo(f"Saved idea {_idea_line(created['idea'])}")
+
+
+@idea_app.command("list")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: {schema, ideas[{id,title,maturity,status,tags[],source_kind,notes[],...}], starter_tags[]}", example="mifal idea list --q dark --tag ui", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
+def idea_list(
+    q: Annotated[str, typer.Option("--q", help="Free-text search over titles, notes, briefs and tags (every word must match).")] = "",
+    maturity: Annotated[Optional[str], typer.Option("--maturity", help="spark, shaping, ready, in_work or closed.")] = None,
+    tag: Annotated[Optional[list[str]], typer.Option("--tag", "-t", help="Only ideas with this tag (repeat for more).")] = None,
+    closed: Annotated[bool, typer.Option("--closed", help="Include closed ideas.")] = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """List the ideas of the repo, newest first (closed ones only with --closed)."""
+    from urllib.parse import urlencode
+
+    params: list[tuple[str, str]] = [("q", q)] if q else []
+    if maturity:
+        params.append(("maturity", maturity))
+    params += [("tag", t) for t in tag or []]
+    if closed:
+        params.append(("include_closed", "true"))
+    client = _issue_client(repo, url, home)
+    listing = _issue_call(lambda: client.get("/ideas" + (f"?{urlencode(params)}" if params else "")))
+    if as_json:
+        _print_json(listing, "ideas")
+        return
+    ideas = listing["ideas"]
+    _print_lines([_idea_line(i) for i in ideas] or ["No ideas."])
+
+
+@idea_app.command("note")
+@doc(changes="the running server: adds a note to an idea (notes are kept as written, never edited)", needs="mifal serve running, an existing idea", output="one text line; --json: {schema, ok, idea{id,title,notes[]}}", example="mifal idea note 7 \"also works on the phone\"", exit="0 ok, 2 bad usage (empty text), 3 mifal serve not reachable, 4 no such repo or idea")
+def idea_note(
+    number: IdeaArg,
+    text: Annotated[str, typer.Argument(help="The note.")],
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Add a note to an idea."""
+    _idea_text(text)
+    body = {"text": text, "via": "cli"}
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/ideas/{number}/notes", f"add a note to idea #{number}", body)
+    idea = _issue_call(lambda: _idea_call(lambda: client.post(f"/ideas/{number}/notes", body), number))
+    if as_json:
+        cli_json.emit({"ok": True, "idea": idea})
+        return
+    typer.echo(f"Added note {len(idea['notes'])} to idea #{number}")
 
 
 @board_app.command("list")

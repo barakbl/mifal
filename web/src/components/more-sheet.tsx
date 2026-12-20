@@ -3,7 +3,8 @@ import { Link } from 'react-router'
 import { isNavActive, moreSections, NavBadge, TogglesDot, type NavDestination } from '@/components/app-nav'
 import { MoreDot, useMoreDot } from '@/components/more-menu'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
-import { EllipsisIcon } from 'lucide-react'
+import { EllipsisIcon, SearchIcon } from 'lucide-react'
+import { useCommandStore } from '@/app/commands'
 import { cn } from '@/lib/utils'
 
 /**
@@ -37,6 +38,18 @@ export function MoreSheet({ items, pathname, tabClass, activeClass }: { items: N
           <SheetDescription className="sr-only">Other places in mifal</SheetDescription>
         </SheetHeader>
         <nav aria-label="More" className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pb-3">
+          <button
+            type="button"
+            data-testid="sheet-search"
+            onClick={() => {
+              setOpen(false)
+              useCommandStore.getState().setOpen(true)
+            }}
+            className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-sm font-medium text-foreground/80 outline-none transition-colors active:bg-muted focus-visible:bg-muted"
+          >
+            <SearchIcon className="size-5 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">Search</span>
+          </button>
           {moreSections(items).map((section, i) => (
             <div key={section.group ?? 'main'} role="group" aria-label={section.label ?? undefined} className={cn(i > 0 && 'mt-1 border-t pt-1')}>
               {section.label && <p className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">{section.label}</p>}

@@ -20,6 +20,7 @@ import type {
   DailyPreview,
   CleanupTicket, FeaturesView, FeatureToggle, HistoryEntry, MachineIpResult, TestersView, Tester, ToggleState, ToggleView, TogglesView,
   DesignPublishResult, PublishedList,
+  Idea, IdeaCreated, IdeaList, IdeaPatch, NewIdea,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
 } from './types'
 
@@ -214,6 +215,11 @@ export const api = {
   closeFollowUps: (repo: string, ids: number[]) => req<FollowUp[]>('POST', r(repo, '/follow-ups/close'), { ids }),
   ticketFromFollowUps: (repo: string, body: FollowUpsTicketRequest) => req<CreatedIssue>('POST', r(repo, '/follow-ups/ticket'), body),
   checkFixedFollowUps: (repo: string, ids: number[]) => req<FixedFollowUp[]>('POST', r(repo, '/follow-ups/check-fixed'), { ids }),
+  listIdeas: (repo: string) => req<IdeaList>('GET', r(repo, '/ideas?include_closed=true')),
+  createIdea: (repo: string, body: NewIdea) => req<IdeaCreated>('POST', r(repo, '/ideas'), body),
+  addIdeaNote: (repo: string, id: number, text: string) => req<Idea>('POST', r(repo, `/ideas/${id}/notes`), { text }),
+  patchIdea: (repo: string, id: number, body: IdeaPatch) => req<Idea>('PATCH', r(repo, `/ideas/${id}`), body),
+  deleteIdea: (repo: string, id: number) => req<void>('DELETE', r(repo, `/ideas/${id}`)),
   followUpsChat: (repo: string, body: FollowUpsChatRequest) => req<FollowUpsChatResponse>('POST', r(repo, '/follow-ups/chat'), body),
   linkFollowUps: (repo: string, body: LinkFollowUpsRequest) => req<FollowUp[]>('POST', r(repo, '/follow-ups/link'), body),
   createIssue: (repo: string, body: CreateIssueRequest) => req<CreatedIssue>('POST', r(repo, '/issues'), body),
@@ -868,6 +874,7 @@ export const qk = {
   flakyTests: (repo: string) => ['repo', repo, 'flaky-tests'] as const,
   testTime: (repo: string) => ['repo', repo, 'test-time'] as const,
   followUps: (repo: string) => ['repo', repo, 'follow-ups'] as const,
+  ideas: (repo: string) => ['repo', repo, 'ideas'] as const,
   followUpTriage: (repo: string) => ['repo', repo, 'follow-ups', 'triage'] as const,
   logs: (repo: string, p: object = {}) => ['repo', repo, 'logs', p] as const,
   knowledge: (repo: string) => ['repo', repo, 'knowledge'] as const,

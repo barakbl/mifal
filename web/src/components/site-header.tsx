@@ -1,12 +1,14 @@
 import { MessagesSquareIcon, SearchIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router'
 import { useCommandStore } from '@/app/commands'
+import { useLastRepo } from '@/components/app-nav'
 import { AppNav } from '@/components/header-nav'
 import { Logo, LogoMark } from '@/components/logo'
 import { RepoSwitcher } from '@/components/repo-switcher'
 import { RuntimePill } from '@/components/runtime-pill'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
+import { QuickAddButton } from '@/features/ideas/QuickAddDialog'
 import { Kbd } from '@/components/ui/kbd'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import { repoPath, useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
@@ -14,7 +16,7 @@ import { cn } from '@/lib/utils'
 
 /**
  * One width rule on every page (as wide as the board), and one row that never wraps: the nav takes the leftover width
- * and moves links into More when short, the repo switcher keeps a minimum width, the runtime pill shortens its text,
+ * and moves links into More when short, the repo switcher shrinks and truncates its name on a phone, the search icon is hidden on a phone (the More sheet's Search item opens the palette), the runtime pill shortens its text,
  * and the search box is an icon below xl.
  */
 export function SiteHeader() {
@@ -24,16 +26,24 @@ export function SiteHeader() {
   const repoOk = current?.state === 'ok'
   const slug = current?.github ?? current?.name ?? repo
   const { pathname } = useLocation()
+  // the logo opens the Ideas page: of this repo, or of the last one while outside a repo (none yet: all repos)
+  const lastRepo = useLastRepo()
+  const ideasRepo = repo ?? lastRepo
   const dailyPath = repo ? repoPath(repo, '/daily') : null
   const onDaily = dailyPath != null && (pathname === dailyPath || pathname.startsWith(`${dailyPath}/`))
   return (
     <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-14 max-w-[100rem] flex-nowrap items-center gap-2 px-4 sm:px-6">
-        <Link to="/" aria-label="mifal: all repos" className="-ml-1 shrink-0 rounded-md px-1 py-2 outline-offset-2">
+        <Link
+          to={ideasRepo ? repoPath(ideasRepo, '/ideas') : '/'}
+          data-action="nav"
+          aria-label={ideasRepo ? 'mifal: Ideas' : 'mifal: all repos'}
+          className="-ml-1 shrink-0 rounded-md px-1 py-2 outline-offset-2"
+        >
           <Logo className="max-md:hidden" />
           <LogoMark className="md:hidden" />
         </Link>
-        <RepoSwitcher className="max-w-[min(60vw,18rem)] md:ml-1 md:min-w-[9rem]" />
+        <RepoSwitcher className="max-w-[min(60vw,18rem)] max-md:min-w-0 md:ml-1 md:min-w-[9rem]" />
         {repo && repoOk && (
           <Link
             id="crumb-repo"
@@ -52,7 +62,7 @@ export function SiteHeader() {
         )}
         <AppNav className="ml-3 max-md:hidden" />
         <div className="min-w-0 flex-1 md:hidden" />
-        {repo && repoOk && <RuntimePill />}
+        {repo && repoOk && <div className="shrink-0 max-md:hidden"><RuntimePill /></div>}
         <Button
           variant="outline"
           data-testid="command-palette-trigger"
@@ -70,10 +80,11 @@ export function SiteHeader() {
           size="icon"
           aria-label="Open command palette"
           onClick={() => setOpen(true)}
-          className="shrink-0 xl:hidden"
+          className="shrink-0 max-md:hidden xl:hidden"
         >
           <SearchIcon className="size-4" />
         </Button>
+        {repo && repoOk && <QuickAddButton />}
         <ThemeToggle />
       </div>
     </header>

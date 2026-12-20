@@ -236,6 +236,15 @@
       ]
     },
     {
+      "pattern": "/r/:repo/ideas",
+      "url": "/r/alpha/ideas",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/ideas/"
+      ]
+    },
+    {
       "pattern": "/r/:repo/manager",
       "url": "/r/alpha/manager",
       "area": "rest",

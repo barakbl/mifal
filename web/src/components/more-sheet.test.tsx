@@ -5,6 +5,7 @@ import { makeAttention, makeItem } from '@/features/inbox/fixtures'
 import { makeList, makeRepo, renderApp } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import { featuresOn } from '@/test/features'
+import { useCommandStore } from '@/app/commands'
 import { tabBarNav } from './app-nav'
 import { MobileTabBar } from './mobile-tab-bar'
 import { MoreSheet } from './more-sheet'
@@ -27,13 +28,25 @@ describe('MoreSheet', () => {
   const sheetItems = tabBarNav('widgets').sheet!
   const mount = (path: string) => renderApp(<MoreSheet items={sheetItems} pathname={path} tabClass="tab" activeClass="on" />, { path, route: '*' })
 
-  it('opens from the More tab with Repos, Daily, Knowledge and Follow-ups first and the "All repos" group last', async () => {
+  it('opens from the More tab with Repos, Daily, Knowledge, Follow-ups and Ideas first and the "All repos" group last', async () => {
     const user = userEvent.setup()
     mount('/r/widgets')
     await user.click(screen.getByTestId('tab-more'))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(['Repos', 'Daily', 'Knowledge', 'Follow-ups', 'Workflows', 'Logs', 'Manager', 'Deploy', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
+    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(['Repos', 'Daily', 'Knowledge', 'Follow-ups', 'Ideas', 'Workflows', 'Logs', 'Manager', 'Deploy', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
     expect(within(dialog).getByText('All repos')).toBeInTheDocument()
+  })
+
+  it('has a Search item that closes the sheet and opens the command palette', async () => {
+    const user = userEvent.setup()
+    useCommandStore.getState().setOpen(false)
+    mount('/r/widgets')
+    await user.click(screen.getByTestId('tab-more'))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Search' }))
+    expect(useCommandStore.getState().open).toBe(true)
+    await waitFor(() => expect(screen.queryByTestId('more-sheet')).toBeNull())
+    useCommandStore.getState().setOpen(false)
   })
 
   it('shows a dot on the More tab when an item inside has a count, and none otherwise', async () => {

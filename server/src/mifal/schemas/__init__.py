@@ -184,6 +184,9 @@ from .skills import (
     SkillUsageReport, SkillVersionView, SkillView, UpdateSkillRequest,
 )
 from .screens import ScreenRequest, ScreenStateShots, ScreenStatus, ScreenStatusName, ScreensState
+from .ideas import (
+    AddNote, IdeaCreated, IdeaList, IdeaMaturity, IdeaNote, IdeaPatch, IdeaSource, IdeaStatus, IdeaView, MAX_IDEA_TEXT, NewIdea,
+)
 from .spec import AnswerItem, SaveAnswersRequest, Requirement, RequirementKind, Verify
 from .design_feedback import FeedbackRefineRequest, ReviewComment, ReviewImport, ReviewViewport
 from .studio_trace import JobStep, JobStepKind, JobTraceCounts, JobTracePage
@@ -211,6 +214,7 @@ from .workflow import (
 )
 
 __all__ = [
+    "AddNote", "IdeaCreated", "IdeaList", "IdeaMaturity", "IdeaNote", "IdeaPatch", "IdeaSource", "IdeaStatus", "IdeaView", "MAX_IDEA_TEXT", "NewIdea",
     "AddJob", "AddJobList", "AddJobRequest", "AddJobStep", "AddOptions", "GitHubOwners", "GitHubRepoItem", "GitHubRepoList",
     "IgnoreRequest", "IgnoreResult", "JobKind", "JobStatus", "JobStepId", "JobStepStatus", "NameFree", "ParsedRef", "ParseRefRequest",
     "ReviewFile", "ReviewRequest", "ReviewResult",
