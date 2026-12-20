@@ -261,3 +261,11 @@ def test_the_videos_stream_from_the_media_site_with_local_posters() -> None:
         assert words in idea.group(1), f"the idea-to-page caption lost {words!r}"
     for words in ("CLI and UI", "agent-first", "scripts", "--json"):
         assert words in cli.group(1), f"the CLI + UI caption lost {words!r}"
+    # the title shows under the video; the long text sits behind a native "More" control
+    for caption in (idea, cli):
+        body = caption.group(1)
+        title_end = body.index("</strong>")
+        details = re.search(r'<details class="more"><summary>More</summary><div class="more-text">(.*?)</div></details>', body, re.S)
+        assert details, "the long text is not behind <details class=\"more\">"
+        assert details.start() > title_end, "the title must sit outside the details"
+        assert len(details.group(1)) > 100
