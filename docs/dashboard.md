@@ -148,6 +148,31 @@ Groups are exclusive, in this order: `tip_opus_ran_sonnet` ("tip opus, ran sonne
 
 A run where the owner changed the Coder's model or effort (issue #832, `model_changes` in `run.json`) is listed even without a tip and goes to a first group, `owner_chose` ("owner chose"); its row shows the owner's setting and whether it followed the tip.
 
+## Challenger numbers (`GET /api/dashboard/challenger`, issue #1214)
+
+Five numbers that say how good the system really is, for the Challenger section ([challenger.md](challenger.md)). Its own
+endpoint, like the Context panel. Query: `from`, `to`, `tz` (as the dashboard), `repo` (repeatable; none = all repos) and
+`bucket=week|day` (a week starts on Monday, in `tz`). The answer has a scope `all` and one per selected repo; each has
+`current` (the window), `previous` (the window of equal length before it) and a `series` with one point per bucket.
+Built from the stored scorecards (#1207), the run rows and each step's `brain.json`; no model runs. While the toggle
+`mifal-1204-challenger` is off the route answers 404 `feature_off` and computes nothing.
+
+A merged ticket counts in the period its PR merged (once per ticket).
+
+- `clean_pass_rate` (the lead number): merged tickets whose merging run was a clean pass / merged tickets.
+- `rework_share`: rework cost / total cost over every run of the merged tickets (a rerun counts as full rework). 0 when
+  nothing was spent.
+- `cost_per_ticket_usd`: the cost of every run of a merged ticket (also the runs outside the period, explore excluded)
+  / merged tickets.
+- `brain`: `notes` (notes in the vault; for all repos each distinct vault once), `mean_bytes_per_prompt` (mean brain
+  bytes of the step prompts of the finished runs in the period) and `reasoned_share` (injected notes with the reason
+  `failure` or `paths` / injected notes). None when there is no data.
+- `needed_help_share`: finished runs in the period with a manager action, an inspector note or an owner rerun / finished
+  runs. An unknown count is no help.
+
+`state` is `not_enough_data` when a period has fewer than 10 merged tickets (`min_tickets`): the five values are then
+None and `merged_tickets` still says how many there are. It holds per period, per scope and per bucket.
+
 ## Needs you
 
 The dashboard has no "Needs you" list any more. The Failures panel starts with one line: the count of the attention list

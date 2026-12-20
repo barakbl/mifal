@@ -6,6 +6,7 @@ One module per feature; import every name from `mifal.schemas`, not the submodul
 from .design_settings import DesignSettings, DesignSettingsPatch
 from .design_publish import DesignPublishRequest, PublishedDemo, PublishedList, UnpublishResult
 from .dashboard_tips import DashTipGroup, DashTipRun
+from .challenger_numbers import ChallengerBrain, ChallengerNumbers, ChallengerPeriod, ChallengerPoint, ChallengerScope
 from .agents import (
     AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, CoderTip, EnvVarNote, ExplorerOutput, Finding,
     KnowledgeDestination, LEARNING_KINDS, LEARNING_TRIGGERS, NO_SECOND_RUN_KINDS, LearningDraft, LearningKind, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
@@ -231,6 +232,7 @@ from .workflow import (
 from .scorecard import ScorecardList, ScorecardOut  # noqa: F401
 
 __all__ = [
+    "ChallengerBrain", "ChallengerNumbers", "ChallengerPeriod", "ChallengerPoint", "ChallengerScope",
     "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "ChallengeLookRequest", "ChallengeLookResult", "ChallengerLook", "LookEvidence", "Regression", "RegressionAnswer", "RegressionCandidate", "RegressionChangeRequest", "RegressionEvent", "RegressionGuess", "Ruling",
     "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",
     "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",

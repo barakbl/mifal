@@ -17,6 +17,7 @@ from .. import doctor as doctor_mod
 from .. import home as home_mod
 from .. import hub as hub_mod
 from .. import templates as templates_mod
+from .. import challenger_numbers as challenger_numbers_mod
 from .. import dashboard as dashboard_mod
 from .. import time_report as time_report_mod
 from .. import features
@@ -25,6 +26,7 @@ from .. import skills as skills_mod
 from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
 from ..schemas import (
+    ChallengerNumbers,
     TimeReport,
     ApplySkillUpdateRequest,
     CheckSkillUpdatesRequest,
@@ -124,6 +126,32 @@ def get_dashboard(
     except dashboard_mod.DashboardError as exc:
         raise HTTPException(422, str(exc)) from exc
     return dashboard_mod.build_dashboard(get_hub(request), query)
+
+
+@router.get("/dashboard/challenger", response_model_by_alias=True)
+def get_challenger_numbers(
+    request: Request,
+    from_: Annotated[str | None, Query(alias="from")] = None,
+    to: str | None = None,
+    repo: Annotated[list[str] | None, Query()] = None,
+    tz: str | None = None,
+    bucket: str = "week",
+) -> ChallengerNumbers:
+    """The five Challenger numbers per repo and for all repos, this period against the previous one (#1214). 404
+    `feature_off` while `mifal-1204-challenger` is off; 422 on a bad window, time zone or bucket."""
+    hub = get_hub(request)
+    if not features.is_on(challenger_numbers_mod.TOGGLE, hub.home):
+        raise ApiError(
+            404, f"error: the Challenger is off. next: turn on {challenger_numbers_mod.TOGGLE} on the Toggles page",
+            "feature_off",
+        )
+    if bucket not in ("week", "day"):
+        raise HTTPException(422, "`bucket` must be week or day")
+    try:
+        query = dashboard_mod.make_query(from_, to, tz, repo or [], [], None, None, None, None)
+    except dashboard_mod.DashboardError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return challenger_numbers_mod.build(hub, query, bucket)
 
 
 @router.get("/attention")
