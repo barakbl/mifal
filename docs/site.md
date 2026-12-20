@@ -60,7 +60,7 @@ throwaway home with a demo repo (`acme/orbit`, invented tickets and authors), br
 with Playwright (`web/e2e/site-shots.ts`). It never touches `~/.mifal` or `.sandbox*`, and it refuses to save a shot
 whose page text contains the home folder, the user name or `/Users/`. The merge-line shot draws a rewritten board response over the real board, since fake mode runs no real merge
 stage. The second set (`site-extras.ts`) is set up after the first is saved: a brain vault with invented notes and
-usage records, a design ticket with two options built, a ticket whose Coder fails so the board manager proposes what
+usage records, the Ideas board (eight invented ideas from every capture channel, some grown into briefs, one In work), a design ticket with two options built, a ticket whose Coder fails so the board manager proposes what
 to do (scripted in the fake agent), and a daily. Drawn over mocked answers in the browser: the two studio demos (the
 fake designer writes a bare page), the daily's texts (the fake agents say one fixed sentence), the inbox (the failed run's proposal first, and one of the three identical "PR waits for review" ones), the Triage page (fake mode stores no board suggestions), the
 Toggles page (its API proxies to a live service) and the safety net (a real net needs real coverage tools). The
