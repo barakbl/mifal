@@ -158,19 +158,18 @@ def test_analytics_is_cookieless_and_only_on_the_published_site() -> None:
     js = (PUBLIC / "analytics.js").read_text(encoding="utf-8")
     assert "analytics.js" in page().scripts
     gate = js.index("location.hostname")
-    consent = js.index("gtag('consent', 'default'")
-    config = js.index("gtag('config'")
-    load = js.index("googletagmanager.com/gtag/js")
-    assert gate < consent < config < load, "the host check, then consent denied, then config, then load gtag.js"
-    default = js[consent : js.index("\n", consent)]
-    for kind in ("analytics_storage", "ad_storage", "ad_user_data", "ad_personalization"):
-        assert f"{kind}: 'denied'" in default, f"consent default must deny {kind}"
-    assert "'granted'" not in js and "'update'" not in js, "consent is never granted: there is no banner"
-    assert re.search(r"const ID = 'G-[A-Z0-9]+'", js)
+    load = js.index("gc.zgo.at/count.js")
+    assert gate < load, "the host check comes before GoatCounter is loaded"
+    code = re.search(r"const CODE = '([a-z0-9-]+)'", js)
+    assert code, "a GoatCounter site code"
+    assert "https://${CODE}.goatcounter.com/count" in js
+    for gone in ("googletagmanager", "gtag(", "G-SB7Z6G0GP7"):
+        assert gone not in js, f"Google Analytics is gone: {gone}"
     for other in PUBLIC.glob("*.js"):
         if other.name != "analytics.js":
-            assert "googletagmanager" not in other.read_text(encoding="utf-8"), f"{other.name} loads analytics"
-    assert "Google Analytics, without cookies" in INDEX.read_text(encoding="utf-8")
+            text = other.read_text(encoding="utf-8")
+            assert "goatcounter" not in text and "googletagmanager" not in text, f"{other.name} loads analytics"
+    assert "GoatCounter, without cookies" in INDEX.read_text(encoding="utf-8")
 
 
 def test_every_image_has_alt_text_and_a_size() -> None:
