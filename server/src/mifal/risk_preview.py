@@ -101,7 +101,7 @@ def build(
             source = "missing"
         level = risk_diff.max_level(planner.level if planner else "high", diff.level if diff else None)
         if row.workflow_id not in levels_by_board:
-            levels_by_board[row.workflow_id] = dict(mm.get_rules(engine, row.workflow_id or "default").levels)
+            levels_by_board[row.workflow_id] = dict(mm.get_rules(engine, row.workflow_id or "default", None, mm.global_defaults(project)).levels)
         items.append(RiskPreviewItem(
             number=row.issue_number or 0, pr=row.pr_number, title=title, merged_at=row.pr_merged_at,
             planner_level=planner.level if planner else None, diff_level=diff.level if diff else None,

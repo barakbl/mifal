@@ -15,7 +15,7 @@ from typing import Annotated, Any, NoReturn, Optional
 import typer
 
 from .runtime.states import is_stopped
-from . import __version__, cli_json, cli_safe, self_update, service, tailscale as ts_mod
+from . import __version__, cli_json, merge_defaults, cli_safe, self_update, service, tailscale as ts_mod
 from .app import BIND_HOST_ENV
 from .config import DEFAULT_PORT
 from .cli_help import (
@@ -32,7 +32,7 @@ from .cli_help import (
 from .cli_safe import DryRunOpt, YesOpt, confirm, dry_run_report, fail, parse_error_line
 from .home import HOME_ENV, Home, load_global_settings, open_home, save_global_settings
 from .hub import Hub, RepoConflictError, RepoInvalid, RepoNotFound
-from .schemas import AddJobRequest, AddRepoRequest, UpdateRepoRequest
+from .schemas import AddJobRequest, AddRepoRequest, GlobalSettings, UpdateRepoRequest
 
 app = AgentTyper(
     help="mifal: a factory that builds and manages AI workflows.",
@@ -647,10 +647,12 @@ async def _repo_add(home: Home, req: AddRepoRequest, dry_run: bool = False) -> i
                 "repo": _repo_row(repo),
                 "notes": list(result.notes),
                 "explore_run": {"ticket": run_.ticket, "seq": run_.seq} if run_ is not None else None,
+                "merge_defaults": merge_defaults.summary_line(load_global_settings(home)),
             })
             return 0
         typer.echo(f"Added repo {repo.id} ({repo.name}) at {repo.path}" + (f" [{repo.github}]" if repo.github else " [no GitHub remote]"))
         _print_notes(result.notes)
+        typer.echo(merge_defaults.summary_line(load_global_settings(home)))
         if result.explore_run is not None:
             run_ = result.explore_run
             typer.echo(f"Explore run {run_.ticket}/{run_.seq} is queued; it continues in the next `mifal serve` or `mifal run --repo {repo.id}`.")
@@ -744,7 +746,7 @@ async def _repo_add_job(home: Home, req: AddJobRequest, dry_run: bool = False) -
 @doc(
     changes="local files: seeds <repo>/.mifal/ and the registry; queues an explorer agent run unless --no-explore. --create makes a GitHub repo from the folder (git init, gh repo create, first push); --clone clones one into it",
     needs="a git repo, or for --create/--clone an authenticated gh (gh auth login) and network",
-    output="text lines; --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null}; with --create/--clone: {schema, ok, kind, folder, github, repo{id,name,github,path}, steps[{id,status,error}], status}",
+    output="text lines, the last says what auto-merge applies to the new repo's boards (it does not ask; change it with `mifal merge defaults`); --json: {schema, ok, repo{id,name,github,path}, notes[], explore_run{ticket,seq}|null, merge_defaults}; with --create/--clone: {schema, ok, kind, folder, github, repo{id,name,github,path}, steps[{id,status,error}], status}",
     example="mifal repo add . --no-explore  |  mifal repo add ~/dev/idea --create --owner me --dry-run  |  mifal repo add ~/dev/x --clone me/x",
     exit="0 ok (also when already added), 1 cannot add or a step failed (run it again to resume), 2 bad usage, 4 not found, 5 refused (already added, inside another repo, folder not empty)",
 )
@@ -2297,3 +2299,70 @@ def tailscale_disallow(login: Annotated[str, typer.Argument(help="Tailscale logi
         return
     save_global_settings(h, settings.model_copy(update={"tailscale_allowed_logins": [x for x in settings.tailscale_allowed_logins if x.lower() != login]}))
     typer.echo(f"{login} is no longer allowed (restart the server to apply: `mifal service restart`)")
+
+
+# -- mifal merge -------------------------------------------------------------------------------------
+
+merge_app = AgentTyper(help="The merge defaults every new board starts with (who and what may auto-merge).", no_args_is_help=True)
+app.add_typer(merge_app, name="merge")
+
+
+def _merge_defaults_doc(settings: Any) -> dict[str, Any]:
+    return {
+        "merge_manager": settings.merge_manager,
+        "auto": merge_defaults.effective_auto(settings),
+        "authors": list(settings.merge_default_authors),
+        "configured": not merge_defaults.never_set(settings),
+        "summary": merge_defaults.summary_line(settings),
+    }
+
+
+@merge_app.command("defaults")
+@doc(
+    changes="local files: the global settings (the merge switch, the default risk levels and trusted authors). A board that saved its own merge rules keeps them. Needs no running server",
+    needs="nothing; with no flags it only prints",
+    output="one text line; --json: {schema, ok, merge_manager, auto[low|medium|high], authors[], configured, summary, changed, would[]}",
+    example="mifal merge defaults  |  mifal merge defaults --on --auto low,medium --author yoav  |  mifal merge defaults --off --dry-run",
+    exit="0 ok, 2 bad usage (unknown --auto value or login)",
+)
+def merge_defaults_cmd(
+    on: Annotated[Optional[bool], typer.Option("--on/--off", help="Turn the merge manager on or off (off by default).")] = None,
+    auto: Annotated[Optional[str], typer.Option("--auto", help=f"Risk levels that merge by themselves on a new board: {merge_defaults.AUTO_HELP}.")] = None,
+    author: Annotated[Optional[list[str]], typer.Option("--author", help="GitHub login whose tickets may auto-merge (repeat it). With none saved: the account mifal runs as. Replaces the saved list.")] = None,
+    dry_run: DryRunOpt = False,
+    home: HomeOpt = None,
+) -> None:
+    """Show or set who and what may auto-merge on every new board (a board's own rules win)."""
+    h = _open_home(home)
+    settings = load_global_settings(h)
+    update: dict[str, Any] = {}
+    would: list[str] = []
+    if on is not None and on != settings.merge_manager:
+        update["merge_manager"] = on
+        would.append(f"turn the merge manager {'on' if on else 'off'}")
+    if auto is not None:
+        try:
+            levels = merge_defaults.parse_auto(auto)
+        except merge_defaults.BadAuto as e:
+            fail(str(e), f"mifal merge defaults --auto {merge_defaults.AUTO_HELP.replace(' ', '')}", EXIT_USAGE)
+        if levels != merge_defaults.effective_auto(settings) or settings.merge_default_auto is None:
+            update["merge_default_auto"] = levels
+            would.append(f"auto-merge {merge_defaults.levels_text(levels)} on new boards")
+    if author is not None:
+        logins = [x.strip() for x in author if x.strip()]
+        try:
+            checked = GlobalSettings.model_validate({"merge_default_authors": logins})
+        except ValueError:
+            fail(f"invalid GitHub login in {', '.join(logins)}", "pass GitHub logins such as yoav", EXIT_USAGE)
+        if checked.merge_default_authors != settings.merge_default_authors:
+            update["merge_default_authors"] = checked.merge_default_authors
+            would.append(f"trust {', '.join(checked.merge_default_authors) or 'the GitHub account mifal runs as'} for auto-merge")
+    if dry_run and (on is not None or auto is not None or author is not None):
+        dry_run_report(would or ["change nothing: these defaults are saved already"])
+        return
+    if update:
+        settings = save_global_settings(h, settings.model_copy(update=update))
+    if cli_json.active():
+        cli_json.emit({"ok": True, **_merge_defaults_doc(settings), "changed": bool(update), "would": []})
+        return
+    typer.echo(merge_defaults.summary_line(settings))

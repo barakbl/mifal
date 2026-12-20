@@ -1,20 +1,49 @@
 #!/usr/bin/env bash
 # Install mifal from this clone: builds the web UI, syncs the server, and puts a `mifal` command on PATH.
+# Then asks once who and what may auto-merge, and saves the answer as the default for every new board.
 #
 #   scripts/install.sh
+#   scripts/install.sh --auto-merge low,medium  # no question: low | low,medium | all | off
+#   scripts/install.sh --reconfigure            # ask about auto-merge again
 #   MIFAL_BIN_DIR=~/bin scripts/install.sh      # default bin dir: ~/.local/bin
 #
-# Idempotent. Never touches ~/.mifal (your repo registry and settings).
+# Idempotent. It writes to ~/.mifal (your repo registry and settings) only for the auto-merge defaults, through
+# `mifal merge defaults`, and only when it asks or gets --auto-merge:
+#   - it asks only when stdin is a terminal and the defaults were never set (--reconfigure asks again);
+#   - without a terminal and without --auto-merge it changes nothing and prints the command to run.
+# Test hooks: MIFAL_INSTALL_SKIP_BUILD=1 (no build, no uv sync), MIFAL_INSTALL_TTY_FORCE=1 (stdin counts as a
+# terminal), MIFAL_GH (the gh command), MIFAL_INSTALL_MIFAL (the mifal command used for the defaults).
 set -euo pipefail
 . "$(dirname "$0")/_lib.sh"
 
-need uv; need npm
+AUTO_MERGE=""
+RECONFIGURE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --auto-merge)
+      [ $# -ge 2 ] || die "--auto-merge needs a value: low | low,medium | all | off"
+      AUTO_MERGE="$2"; shift 2 ;;
+    --auto-merge=*) AUTO_MERGE="${1#--auto-merge=}"; shift ;;
+    --reconfigure) RECONFIGURE=1; shift ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1 (try --help)" ;;
+  esac
+done
+case "$AUTO_MERGE" in
+  ""|low|low,medium|all|off) ;;
+  *) die "--auto-merge must be low, low,medium, all or off (got: $AUTO_MERGE)" ;;
+esac
+
+SKIP_BUILD="${MIFAL_INSTALL_SKIP_BUILD:-}"
+if [ -z "$SKIP_BUILD" ]; then need uv; need npm; fi
 BIN_DIR="${MIFAL_BIN_DIR:-$HOME/.local/bin}"
 
-"$REPO_ROOT/scripts/build.sh"
+if [ -z "$SKIP_BUILD" ]; then
+  "$REPO_ROOT/scripts/build.sh"
 
-log "installing server dependencies"
-(cd "$REPO_ROOT/server" && uv sync --quiet)
+  log "installing server dependencies"
+  (cd "$REPO_ROOT/server" && uv sync --quiet)
+fi
 
 mkdir -p "$BIN_DIR"
 WRAPPER="$BIN_DIR/mifal"
@@ -29,8 +58,62 @@ WRAPPER_EOF
 chmod +x "$WRAPPER"
 ok "installed $WRAPPER"
 
+# ---- auto-merge defaults ------------------------------------------------------------------------
+
+MIFAL_CMD="${MIFAL_INSTALL_MIFAL:-$WRAPPER}"
+GH_CMD="${MIFAL_GH:-gh}"
+
+# True when nobody has answered yet (`mifal merge defaults --json` says "configured": false).
+defaults_unset() {
+  local doc
+  doc="$("$MIFAL_CMD" merge defaults --json 2>/dev/null)" || return 0
+  ! printf '%s' "$doc" | grep -Eq '"configured": *true'
+}
+
+save_defaults() { # <low|low,medium|all|off> <login or empty>
+  local choice="$1" login="$2" args=()
+  if [ "$choice" = off ]; then args=(--off --auto low,medium); else args=(--on --auto "$choice"); fi
+  [ -n "$login" ] && args+=(--author "$login")
+  "$MIFAL_CMD" merge defaults "${args[@]}" || die "could not save the auto-merge defaults; run: mifal merge defaults ${args[*]}"
+  ok "saved the auto-merge defaults for every new board"
+}
+
+auto_merge_setup() {
+  local login="" choice="$AUTO_MERGE" is_tty=0
+  if [ -t 0 ] || [ -n "${MIFAL_INSTALL_TTY_FORCE:-}" ]; then is_tty=1; fi
+  if [ -z "$choice" ] && [ "$RECONFIGURE" -eq 0 ] && ! defaults_unset; then return 0; fi
+  login="$("$GH_CMD" api user -q .login 2>/dev/null || true)"
+  if [ -z "$choice" ] && [ "$is_tty" -eq 0 ]; then
+    printf '\n  Auto-merge is not set. To set it, run:\n    %smifal merge defaults --on --auto low,medium%s%s\n' \
+      "$C_BOLD" "${login:+ --author $login}" "$C_RESET"
+    return 0
+  fi
+  if [ -z "$choice" ]; then
+    printf '\n'
+    if [ -n "$login" ]; then log "you are signed in to GitHub as $login"; else warn "could not read your GitHub login (gh api user)"; fi
+    printf '  Auto-merge: your own tickets merge by themselves once the checks and reviews pass.\n'
+    printf '  Pull requests of other authors, and higher risk, wait for a Mark reviewed click.\n'
+    local answer=""
+    printf '  Turn on auto-merge? [Y/n] '
+    read -r answer || answer=""
+    case "$answer" in
+      n|N|no|No|NO) choice=off ;;
+      *)
+        printf '  Up to which level?  1) low   2) low and medium (default)   3) all\n  Choice [2] '
+        read -r answer || answer=""
+        case "$answer" in
+          1|low) choice=low ;;
+          3|all) choice=all ;;
+          *) choice=low,medium ;;
+        esac ;;
+    esac
+  fi
+  save_defaults "$choice" "$login"
+}
+
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) warn "$BIN_DIR is not on your PATH; add it, e.g.  export PATH=\"$BIN_DIR:\$PATH\"" ;;
 esac
+auto_merge_setup
 printf '\n  Next:\n    %smifal repo add ~/dev/my-project%s\n    %smifal serve --open%s\n\n' "$C_BOLD" "$C_RESET" "$C_BOLD" "$C_RESET"

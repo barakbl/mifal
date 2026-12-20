@@ -47,7 +47,7 @@ from .github.undraft import undraft
 from .runtime.paths import RuntimePaths
 from .runtime.runindex import RunIndex, append_event, now_iso
 from .runtime.ports import GhCheck, GhPr, GitHub, GitHubError
-from .schemas import DiffFile, DiffRisk, MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord, ReplacedPr, Risk, RiskRules
+from .schemas import DiffFile, DiffRisk, MergeDefaults, MergeOutcome, MergeRules, MergeRunResult, MergeStageRecord, ReplacedPr, Risk, RiskRules
 from .settings import get_setting, load_settings, set_setting
 
 if TYPE_CHECKING:
@@ -213,26 +213,36 @@ def viewer_login(gh: GitHub | None) -> str | None:
         return None
 
 
-def get_rules(engine: Engine, workflow_id: str, viewer: str | None = None) -> MergeRules:
-    """The board's saved rules over the defaults. `auto_authors` that were never saved default to `viewer` (the
-    account mifal runs as): out of the box only your own issues auto-merge."""
+def global_defaults(project: Project) -> MergeDefaults:
+    """The levels and authors a board with no saved rules starts with (`mifal merge defaults`)."""
+    settings = load_global_settings(project.home)
+    return MergeDefaults(auto=settings.merge_default_auto, authors=settings.merge_default_authors)
+
+
+def get_rules(
+    engine: Engine, workflow_id: str, viewer: str | None = None, defaults: MergeDefaults | None = None
+) -> MergeRules:
+    """The board's saved rules over the defaults. `defaults` (the global ones) fill what the board never saved: the
+    levels when it saved no rules, the `auto_authors` when it saved none. Authors with no global default are `viewer`
+    (the account mifal runs as): out of the box only your own issues auto-merge."""
     raw = get_setting(engine, rules_key(workflow_id))
-    default_authors = [viewer] if viewer else []
+    defaults = defaults or MergeDefaults()
+    default_authors = list(defaults.authors) or ([viewer] if viewer else [])
     if isinstance(raw, dict):
         try:
             parsed = MergeRules.model_validate(raw)
-            update: dict[str, Any] = {"levels": {**MergeRules().levels, **parsed.levels}}
+            update: dict[str, Any] = {"levels": {**defaults.levels(), **parsed.levels}}
             if "auto_authors" not in raw:
                 update["auto_authors"] = default_authors
             return parsed.model_copy(update=update)
         except ValueError:
             log.warning("merge: invalid stored rules for %s, using defaults", workflow_id)
-    return MergeRules(auto_authors=default_authors)
+    return MergeRules(levels=defaults.levels(), auto_authors=default_authors)
 
 
-def set_rules(engine: Engine, workflow_id: str, rules: MergeRules) -> MergeRules:
+def set_rules(engine: Engine, workflow_id: str, rules: MergeRules, defaults: MergeDefaults | None = None) -> MergeRules:
     """A body without `auto_authors` keeps whatever list the board has (saved, or the default)."""
-    complete = rules.model_copy(update={"levels": {**MergeRules().levels, **rules.levels}})
+    complete = rules.model_copy(update={"levels": {**(defaults or MergeDefaults()).levels(), **rules.levels}})
     data = complete.model_dump(mode="json")
     if "auto_authors" not in rules.model_fields_set:
         old = get_setting(engine, rules_key(workflow_id))
@@ -241,7 +251,7 @@ def set_rules(engine: Engine, workflow_id: str, rules: MergeRules) -> MergeRules
         else:
             data.pop("auto_authors")
     set_setting(engine, rules_key(workflow_id), data)
-    return get_rules(engine, workflow_id)
+    return get_rules(engine, workflow_id, None, defaults)
 
 
 # ---- review marks --------------------------------------------------------------------------------
@@ -1053,7 +1063,7 @@ def run(
         raise MergeBusy("a merge run is already in progress")
     try:
         board = board_mod.build_board(project, engine, runtime, workflow_id)
-        rules = get_rules(engine, workflow_id, viewer_login(hub))
+        rules = get_rules(engine, workflow_id, viewer_login(hub), global_defaults(project))
         from . import base_health  # imports this module
 
         red = base_health.paused(hub, engine, rules)  # one read per run; also refreshes the board's snapshot

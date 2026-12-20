@@ -279,6 +279,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["tailscale", "off"], {"ok": True}),
         (["tailscale", "allow", "a@x.com"], {"ok": True}),
         (["tailscale", "disallow", "a@x.com"], {"ok": True}),
+        (["merge", "defaults"], {"ok": True, "merge_manager": False, "auto": ["low"], "authors": [], "changed": False}),
     ]
 
 
@@ -301,11 +302,11 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
-        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "tailscale", "publish"} else argv[0])
+        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "tailscale", "publish", "merge"} else argv[0])
     assert {"doctor", "report time", "version"} <= ran
     # every command is covered: a new command without a case here fails this list
     commands = set(all_commands()) - EXEMPT
-    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "tailscale", "publish"} else 1]) for argv, _ in _cases(local, vault)}
+    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "tailscale", "publish", "merge"} else 1]) for argv, _ in _cases(local, vault)}
     assert commands <= covered | {"issue watch", "smoke"}, sorted(commands - covered)
 
 

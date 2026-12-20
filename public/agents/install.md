@@ -26,7 +26,7 @@ Rules:
 
 1. If `~/dev/mifal` exists, ask the person whether to use it (and `git pull` it) or to pick another folder. Do not overwrite it.
 2. Otherwise run `git clone https://github.com/barakbl/mifal ~/dev/mifal`.
-3. Run `cd ~/dev/mifal && scripts/install.sh`. It builds the web UI, syncs the server and writes a `mifal` command to `~/.local/bin`. It does not touch `~/.mifal`.
+3. Run `cd ~/dev/mifal && scripts/install.sh`. It builds the web UI, syncs the server and writes a `mifal` command to `~/.local/bin`. It asks nothing here when you run it without a terminal, and it writes to `~/.mifal` only for the auto-merge defaults of step 4.
 4. Make sure `~/.local/bin` is on PATH: run `command -v mifal`. If nothing prints, run `export PATH="$HOME/.local/bin:$PATH"` for this session, and tell the person to add that line to their shell profile.
 
 ## 3. Verify
@@ -34,24 +34,38 @@ Rules:
 Run `mifal doctor --json`. The output is `{schema, ok, checks[{id, ok, detail, fix, fix_needs_person, docs}]}`. It exits 1 when a check failed.
 
 - For each check that is not ok, read `fix`. If `fix_needs_person` is false, run it. If it is true (a login, `sudo`), hand it over. `fix` is `null` when there is no command: read `detail`.
-- The `server` check fails until step 5 has run, and `path` until `~/.local/bin` is on PATH: expect both here.
+- The `server` check fails until step 6 has run, and `path` until `~/.local/bin` is on PATH: expect both here.
 - Run `mifal doctor --json` again. Repeat until `ok` is true, or until the only failures need a person.
-- The `repo` and `workflow` checks are about a registered repo. They can fail before step 4; run `mifal doctor --repo <id> --json` after it.
+- The `repo` and `workflow` checks are about a registered repo. They can fail before step 5; run `mifal doctor --repo <id> --json` after it.
 - `docs` links to the check's section in [troubleshooting](troubleshooting.md), for example [gh_auth](troubleshooting.md#gh_auth).
 
-## 4. Register the repo you are working in
+## 4. Ask who and what may auto-merge
+
+mifal's merge manager is off until someone turns it on. Ask the person once, here in chat. Explain it in two lines:
+
+- Their own tickets (their GitHub login, read with `gh api user -q .login`: tell them which) merge by themselves once the checks and reviews pass.
+- PRs of other authors, and tickets of higher risk, wait for a Mark reviewed click.
+
+Then ask: "Turn on auto-merge? Up to which level: low, low and medium (recommended), or all?" Run what they answer:
+
+- `scripts/install.sh --auto-merge low|low,medium|all|off` in the clone (it builds again, which is fast, and saves the answer), or
+- `mifal merge defaults --on --auto low,medium --author <login>` (`--off` for no; add `--dry-run` to preview).
+
+It is saved as the default for every new board; a board's own Merge settings still win. `mifal merge defaults` prints what applies. If the person does not answer, change nothing.
+
+## 5. Register the repo you are working in
 
 Ask the person first: "Register `<path>` with mifal? This queues the explorer, a real agent run that costs money. I can skip it with `--no-explore`."
 
 Only after they agree, run `mifal repo add <path>` (the top level of the git repo). Add `--no-explore` if they want to skip the explorer. Run it with `--dry-run` first if the person wants to see what it does.
 
-## 5. Start the server
+## 6. Start the server
 
 1. Start `mifal serve` in the background, with its output in a log file. For example `nohup mifal serve > ~/mifal-serve.log 2>&1 &`.
 2. Poll `http://127.0.0.1:4995/api/health` with a plain GET until it answers (give it about a minute). If it never does, read the log and see [troubleshooting](troubleshooting.md#server-unreachable).
 3. Give the person the URL: http://127.0.0.1:4995 (or the one `mifal serve` printed, if the port is different).
 
-## 6. Offer, do not do
+## 7. Offer, do not do
 
 Tell the person these exist, say what each gives, and run one only if they say yes:
 
@@ -61,11 +75,12 @@ Tell the person these exist, say what each gives, and run one only if they say y
   - `/plugin install mifal@mifal` lets Claude read a board, watch a run, answer its User review questions, approve, cancel or retry.
   - `/plugin install mifal-brain@mifal` gives Claude a briefing from mifal's brain (a local knowledge vault) at session start.
 
-## 7. Report
+## 8. Report
 
 Tell the person:
 
 - what you installed and where (`~/dev/mifal`, the `mifal` command, the repo you registered or not),
 - the URL,
+- what auto-merge was set to (who, and up to which level), or that it was left off,
 - anything left for them (a login, a PATH line),
 - what they may want next: open the UI and triage a first issue (see [concepts](concepts.md#triage)), or run `mifal triage list`.

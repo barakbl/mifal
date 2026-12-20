@@ -58,6 +58,10 @@ A run can stop at a User review step and wait for a person. The kinds are `quest
 
 After the work steps, a ticket's PR goes through the merge stages. The board draws a line before them, so you can tell work in progress from work that waits to merge. `mifal issue status <n>` shows the PR URL. `mifal merged` lists the latest merged tickets and how long each took.
 
+### Auto-merge defaults
+
+The merge manager is off until someone turns it on. The install asks once (`scripts/install.sh`, or the install guide in chat) who and what may auto-merge, and saves the answer as the default for every new board: the installer's own GitHub login, and low and medium risk (the recommendation). Your own tickets merge once the checks and reviews pass; PRs of other authors, and higher risk, wait for a Mark reviewed click. `mifal merge defaults` shows or changes it with no server running, and `mifal repo add` prints what applies to the new repo. A board that saved its own merge rules (its Merge settings) keeps them; the defaults only fill what a board never saved. With no author saved, the default is the GitHub account mifal runs as, known after the first sync.
+
 ## Umbrellas
 
 An umbrella is a ticket that groups child tickets (for example a design that is split into parts). A design umbrella can be accepted as it is: `mifal issue accept-design <n>`, which needs a person.

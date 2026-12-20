@@ -584,6 +584,23 @@ Merging a sub-PR waits for green CI, so the repo's `pull_request` workflows must
   merge call also sends the head as `sha`, so GitHub refuses (HTTP 409, reported the same way) if the head moves during
   the merge. Runs from before this field have no `verified_sha` and merge as before.
 
+## Global defaults for new boards (#1187)
+
+Who and what may auto-merge is asked once, at install (`scripts/install.sh`, or the install guide in chat), and saved
+in the global settings (`merge_manager`, `merge_default_auto`, `merge_default_authors` in `~/.mifal/mifal.db`).
+`mifal merge defaults [--on|--off] [--auto low|low,medium|all|none] [--author LOGIN ...] [--dry-run] [--json]`
+reads and writes them with no running server; with no flags it prints what applies. The recommended answer is low
+and medium risk, and only the installer's own tickets (their `gh` login).
+
+- `merge_manager.get_rules` uses `merge_default_auto` for the levels of a board that saved no rules (never set: low
+  `auto`, medium and high `review`). A board's saved rules win, level by level.
+- It uses `merge_default_authors` for `auto_authors` the board never saved. With none set, the default is the cached
+  GitHub account mifal runs as, as before. Saved global authors also apply before the first GitHub sync, when that
+  account is not known yet.
+- The Merge settings of a board (UI or `PUT /workflows/{id}/merge-rules`) save rules of their own for that board; after
+  that, changing the global defaults does not change it. The global switch (`merge_manager`) is not per board.
+- `mifal repo add` prints one line with what applies to the new repo's boards. It does not ask.
+
 ## Where the merge state lives
 
 The merge state is in the repo database, in tables keyed by ticket, run and commit (`server/src/mifal/merge_store.py`

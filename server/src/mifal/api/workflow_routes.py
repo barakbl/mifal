@@ -442,7 +442,7 @@ def get_merge_rules(workflow_id: WorkflowParam, request: Request) -> MergeRules:
     ctx = ctx_of(request)
     ctx.workflows.meta(workflow_id)  # 404
     gh = ctx.runtime.ports.github if ctx.runtime is not None else None
-    return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
+    return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh), merge_manager.global_defaults(ctx.project))
 
 
 @router.get("/workflows/{workflow_id}/merge-rules/check-names")
@@ -465,10 +465,10 @@ def get_merge_check_names(workflow_id: WorkflowParam, request: Request) -> Merge
 def put_merge_rules(workflow_id: WorkflowParam, body: MergeRules, request: Request) -> MergeRules:
     ctx = ctx_of(request)
     ctx.workflows.meta(workflow_id)  # 404
-    merge_manager.set_rules(ctx.engine, workflow_id, body)
+    merge_manager.set_rules(ctx.engine, workflow_id, body, merge_manager.global_defaults(ctx.project))
     merge_tests_default.refresh(ctx.project, ctx.engine)  # required checks make the default "In GitHub CI only"
     gh = ctx.runtime.ports.github if ctx.runtime is not None else None
-    return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh))
+    return merge_manager.get_rules(ctx.engine, workflow_id, merge_manager.viewer_login(gh), merge_manager.global_defaults(ctx.project))
 
 
 @router.get("/risk-rules")

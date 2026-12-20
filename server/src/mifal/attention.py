@@ -56,6 +56,7 @@ class MergeView:
         self.states = mm.merge_states(ctx.engine) if self.on else {}
         self.stages = mm.stage_records(ctx.engine) if self.on else {}
         self.viewer = mm.cached_viewer(ctx.engine)  # the account mifal runs as; None until the sync has read it
+        self.defaults = mm.global_defaults(ctx.project)
         self._rules: dict[str | None, MergeRules] = {}
         self.risk_mode = mm.get_risk_rules(ctx.engine).mode  # enforce: the merge rules use the stricter level
 
@@ -63,7 +64,7 @@ class MergeView:
         """The board's rules. `auto_authors` that were never saved default to the GitHub account mifal runs as (cached
         by the sync): with no cached account nobody is trusted, so the PR waits for the owner."""
         if workflow_id not in self._rules:
-            self._rules[workflow_id] = mm.get_rules(self.engine, workflow_id or "", self.viewer)
+            self._rules[workflow_id] = mm.get_rules(self.engine, workflow_id or "", self.viewer, self.defaults)
         return self._rules[workflow_id]
 
     def stage(self, number: int, run_seq: int) -> tuple[str | None, dict[str, Any] | None]:
