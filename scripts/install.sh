@@ -72,7 +72,7 @@ defaults_unset() {
 
 save_defaults() { # <low|low,medium|all|off> <login or empty>
   local choice="$1" login="$2" args=()
-  if [ "$choice" = off ]; then args=(--off --auto low,medium); else args=(--on --auto "$choice"); fi
+  if [ "$choice" = off ]; then args=(--off --auto "low,medium"); else args=(--on --auto "$choice"); fi
   [ -n "$login" ] && args+=(--author "$login")
   "$MIFAL_CMD" merge defaults "${args[@]}" || die "could not save the auto-merge defaults; run: mifal merge defaults ${args[*]}"
   ok "saved the auto-merge defaults for every new board"
