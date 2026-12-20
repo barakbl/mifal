@@ -745,6 +745,11 @@ class Syncer:
         # stubs that wait on a ticket whose PR merged (issue #532); idempotent, an unresolved one is retried next pass
         from . import stubs as stubs_mod
 
+        merged = [p for p in prs if p.state == "merged"]
+        if merged:  # #1215: a revert commit on the base names the PR whose ticket caused the bug it fixes
+            from .. import regression
+
+            await regression.scan_reverts(self.rt, merged[0].base, self.rt.triage_clock())
         merged_numbers = {int(m.group(1)) for p in prs if p.state == "merged" and (m := _BRANCH_RE.match(p.head))}
         for number in sorted(merged_numbers):
             await stubs_mod.on_merged(self.rt, gh, number)
