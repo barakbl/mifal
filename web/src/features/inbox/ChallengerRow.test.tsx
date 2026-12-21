@@ -56,7 +56,7 @@ describe('Challenger items of the Inbox', () => {
     expect(r).toHaveTextContent('Dismiss with a reason and it becomes a ruling.')
     expect(within(r).getByTestId('inbox-action')).toHaveTextContent('See the cases')
     expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger?open=141')
-    expect(within(r).queryByTestId('challenger-dismiss')).toBeNull()
+    expect(within(r).getByTestId('challenger-dismiss')).toBeInTheDocument()
   })
 
   it('retired note: the quoted title, the reason, Undo with its date; Undo puts the note back', async () => {

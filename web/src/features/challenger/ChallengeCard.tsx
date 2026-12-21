@@ -1,4 +1,5 @@
 import { CheckCircle2Icon, CircleDashedIcon, FlaskConicalIcon, HourglassIcon, PlayCircleIcon, Undo2Icon, UserRoundIcon, XCircleIcon } from 'lucide-react'
+import { useSearchParams } from 'react-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { Challenge } from '@/lib/api/types'
@@ -81,11 +82,17 @@ function Effect({ c }: { c: Challenge }) {
 /** One challenge, on the board or in the ranked list: the doubt as a question, the facts, and its own "ugly" line. */
 export function ChallengeCard({ c }: { c: Challenge }) {
   const owner = c.target === 'owner'
+  // `?open=<id>` (the Inbox, the daily and the dashboard link here): scroll to this card and mark it.
+  const [params] = useSearchParams()
+  const opened = params.get('open') === String(c.id)
   return (
     <article
       data-testid={`challenge-${c.id}`}
       data-state={c.state}
-      className={cn('grid min-w-0 gap-2.5 rounded-xl border bg-card p-3.5 shadow-[var(--shadow-card)]', owner && 'border-primary/30')}
+      data-opened={opened || undefined}
+      ref={opened ? (el) => el?.scrollIntoView?.({ block: 'center' }) : undefined}
+      tabIndex={opened ? -1 : undefined}
+      className={cn('grid min-w-0 gap-2.5 rounded-xl border bg-card p-3.5 shadow-[var(--shadow-card)]', owner && 'border-primary/30', opened && 'ring-2 ring-primary')}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge variant={owner ? 'default' : 'secondary'} data-testid="card-target">{owner ? 'About you' : TARGET_LABEL[c.target]}</Badge>

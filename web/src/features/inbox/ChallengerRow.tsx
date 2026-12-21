@@ -150,7 +150,7 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
               <Button size="sm" className={btn} nativeButton={false} render={<Link to={open} data-testid="inbox-action" />}>
                 {ch.look === 'owner' ? 'See the cases' : 'Read and decide'}
               </Button>
-              {ch.look === 'your_call' && <Button type="button" size="sm" variant="outline" className={btn} data-testid="challenger-dismiss" onClick={() => setDismissing(true)}>Dismiss…</Button>}
+              {(ch.look === 'your_call' || ch.look === 'owner') && <Button type="button" size="sm" variant="outline" className={btn} data-testid="challenger-dismiss" onClick={() => setDismissing(true)}>Dismiss…</Button>}
             </div>
           )}
         </>
