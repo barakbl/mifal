@@ -77,3 +77,53 @@ def test_one_ui_ux_reviewer_gets_the_shots_once(tmp_path):
         assert [(c[0], c[1]) for c in shooter.calls] == [("before", ["/r/:repo"]), ("after", ["/r/:repo"])]
 
     asyncio.run(main())
+
+
+def test_a_ui_reviewer_reads_its_runs_shots_and_the_count_is_recorded(tmp_path, caplog):
+    import logging
+
+    async def main():
+        h = Harness(tmp_path)
+        after = h.paths.run_dir("1", 1) / "phone-audit" / "after" / "board"
+        ok, refused = after / "r-repo-360-light.png", after / "r-repo-390-light.png"
+        h.agents._rules[:0] = [
+            {"match": {"role": "coder"}, "edits": EDITS},
+            {"match": {"node": "UI review"}, "tool_calls": [
+                {"tool": "Read", "input": {"file_path": str(ok)}, "output": "image"},
+                {"tool": "Read", "input": {"file_path": str(refused)},
+                 "output": f"Read path '{refused}' is outside the working directory; only files in the repository are accessible."},
+            ]},
+        ]
+        seen = []
+        inner = h.agents.run
+
+        async def run_(req, on_trace):
+            seen.append(req)
+            return await inner(req, on_trace)
+
+        h.agents.run = run_
+        h.ports.phone_shooter = FakeShooter(ROUTES["routes"])
+        await h.rt.start()
+        n = h.issue()
+        assert n == 1
+        with caplog.at_level(logging.WARNING, logger="mifal.runtime"):
+            await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        ui = next(s for s in rec.steps if s.node_name == "UI review")
+        data = json.loads((h.paths.step_dir(str(n), 1, ui.id) / "phone-opened.json").read_text())
+        assert (data["opened"], data["refused"]) == (1, 1) and data["listed"] >= 2
+        assert data["refused_paths"] == [str(refused.resolve())]
+        assert any(r.levelno == logging.WARNING and "1 refused" in r.getMessage() for r in caplog.records)
+        assert any(e["type"] == "warning" and "could not be opened" in e["message"] for e in h.events(n))
+        before, after_dir = ((h.paths.run_dir(str(n), 1) / "phone-audit" / d).resolve() for d in ("before", "after"))
+        audit = before.parent
+        for req in seen:
+            dirs = [d.resolve() for d in req.read_dirs]
+            if req.node_name in ("UI review", "UX review"):
+                assert before in dirs and after_dir in dirs and audit not in dirs
+            else:
+                assert before not in dirs and after_dir not in dirs
+        await h.rt.stop()
+
+    asyncio.run(main())

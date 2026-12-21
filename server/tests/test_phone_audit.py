@@ -269,3 +269,71 @@ def test_the_cli_passes_out_sizes_and_themes(tmp_path, monkeypatch):
     monkeypatch.setattr(phone_audit, "run_audit", run_audit)
     res = CliRunner().invoke(app, ["phone-audit", "--web-dir", str(web), "--no-open", "--route", "/r/:repo", "--out", str(tmp_path / "o"), "--sizes", "360,390", "--themes", "light"])
     assert res.exit_code == 0 and got["sizes"] == ["360", "390"] and got["themes"] == ["light"] and got["out"] == (tmp_path / "o").resolve()
+
+
+def _shots(tmp_path: Path) -> tuple[Path, Path]:
+    root = _root(tmp_path)
+    run_dir = tmp_path / "run"
+    for phase in ("before", "after"):
+        d = run_dir / "phone-audit" / phase / "board"
+        d.mkdir(parents=True)
+        (d / "r-repo-360-light.png").write_bytes(b"x")
+    return root, run_dir
+
+
+def test_the_brief_asks_to_open_the_after_images_only_when_there_are_shots(tmp_path):
+    root, run_dir = _shots(tmp_path)
+    text = phone_audit.reviewer_section(root, run_dir, DIFF, "agent-ui.md", "reviewer")
+    assert 'Open the "after" images' in text and "name in your summary which ones you opened" in text
+    assert "cannot be opened, say so in the summary" in text
+    none = phone_audit.reviewer_section(root, tmp_path / "empty", DIFF, "agent-ui.md", "reviewer")
+    assert "Open the" not in none and "no phone screenshots" in none
+    assert phone_audit.reviewer_section(root, run_dir, "diff --git a/server/x.py b/server/x.py\n", "agent-ui.md", "reviewer") == ""
+    assert len(phone_audit.listed_shots(root, run_dir, DIFF)) == 2
+
+
+def test_opened_counts_one_opened_one_refused(tmp_path):
+    run_dir = tmp_path / "run"
+    ok = run_dir / "phone-audit" / "after" / "board" / "a.png"
+    bad = run_dir / "phone-audit" / "before" / "board" / "a.png"
+    ok.parent.mkdir(parents=True)
+    ok.write_bytes(b"x")
+    rows = [
+        {"kind": "tool_use", "tool": "Read", "tool_use_id": "1", "input": {"file_path": str(ok)}},
+        {"kind": "tool_result", "tool_use_id": "1", "text": "image"},
+        {"kind": "tool_use", "tool": "Read", "tool_use_id": "2", "input": {"file_path": str(bad)}},
+        {"kind": "tool_result", "tool_use_id": "2", "text": "outside the working directory", "is_error": True},
+        {"kind": "tool_use", "tool": "Bash", "tool_use_id": "3", "input": {"command": str(ok)}},
+        {"kind": "tool_use", "tool": "Read", "tool_use_id": "4", "input": {"file_path": str(tmp_path / "x.png")}},
+        {"kind": "tool_result", "tool_use_id": "4", "text": "outside the working directory"},
+    ]
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
+    assert phone_audit.opened_counts(trace, run_dir) == (1, 1, [str(bad.resolve())])
+    assert phone_audit.opened_counts(tmp_path / "missing.jsonl", run_dir) == (0, 0, [])
+
+
+def test_executor_gives_the_ui_reviewers_only_their_runs_phone_folders(tmp_path):
+    from mifal.runtime.executor import RunExecutor as Executor
+    from mifal.runtime.agent_sdk import path_denial
+
+    run_dir = tmp_path / "runs" / "6"
+    other = tmp_path / "runs" / "7"
+    cwd = tmp_path / "wt"
+    cwd.mkdir()
+    for d in (run_dir, other):
+        (d / "phone-audit" / "after" / "settings").mkdir(parents=True)
+        (d / "phone-audit" / "before" / "settings").mkdir(parents=True)
+        (d / "phone-audit" / "state.json").write_text("{}")
+        (d / "run.json").write_text("{}")
+    (run_dir / "steps" / "other").mkdir(parents=True)
+    stub = SimpleNamespace(run_dir=run_dir, _read_dirs=lambda: [])
+    for name in phone_audit.UI_REVIEWERS:
+        dirs = Executor._step_read_dirs(stub, SimpleNamespace(agent=f"agents/{name}"))
+        for side in ("before", "after"):
+            assert path_denial("Read", {"file_path": str(run_dir / "phone-audit" / side / "settings" / "x.jpg")}, cwd, dirs) is None
+        for denied in (run_dir / "run.json", run_dir / "steps" / "other" / "x", run_dir / "phone-audit" / "state.json",
+                       other / "phone-audit" / "after" / "settings" / "x.jpg"):
+            assert path_denial("Read", {"file_path": str(denied)}, cwd, dirs) is not None, denied
+    code = Executor._step_read_dirs(stub, SimpleNamespace(agent="agents/agent-code.md"))
+    assert path_denial("Read", {"file_path": str(run_dir / "phone-audit" / "after" / "settings" / "x.jpg")}, cwd, code) is not None
