@@ -11,7 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain_index, challenge_budget, challenge_effects, challenger_actions, challenger_followthrough, challenger_texts, challenges, regression
+from .. import challenge_budget, challenge_effects, challenger_actions, challenger_followthrough, challenger_texts, challenges, regression
 from ..runtime import challenger_look, challenger_requests
 from ..home import load_global_settings
 from ..db import ChallengeFollowupRow, ChallengeRow, RulingRow
