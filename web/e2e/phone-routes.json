@@ -254,6 +254,24 @@
       ]
     },
     {
+      "pattern": "/r/:repo/challenger",
+      "url": "/r/alpha/challenger",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/challenger/"
+      ]
+    },
+    {
+      "pattern": "/r/:repo/challenger/budget",
+      "url": "/r/alpha/challenger/budget",
+      "area": "rest",
+      "tabBar": true,
+      "featureDirs": [
+        "web/src/features/challenger/"
+      ]
+    },
+    {
       "pattern": "/r/:repo/manager",
       "url": "/r/alpha/manager",
       "area": "rest",

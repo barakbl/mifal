@@ -1,6 +1,7 @@
 // Form models for the global defaults and the per-repo overrides (docs/multirepo.md §3).
 // Values are the strings the inputs hold; for overrides an empty string means "inherit" (null).
 import { EFFORTS, type Effort, type GlobalSettings, type PublishSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride, type WebAccessSettings } from '@/lib/api/types'
+import { challengerFromForm, toChallengerForm, validateChallenger } from './challengerForm'
 import { managerFromGlobalForm, managerFromRepoForm, toManagerForm, validateManager } from './managerForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
 
@@ -155,6 +156,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     node_name: g.node_name ?? '',
     auto_take_authors: (g.auto_take_authors ?? []).join(', '),
     ...toManagerForm(g.manager, 'global'),
+    ...toChallengerForm(g.challenger),
   }
   for (const k of LIMIT_KEYS) v[k] = toDisplay(SPECS[k], g.limits[k])
   return v
@@ -171,6 +173,7 @@ export function validateGlobal(v: FormValues): FormErrors {
   if (v.port.trim() === '' || !Number.isInteger(port) || port < 1 || port > 65535) e.port = 'A port between 1 and 65535.'
   if (!/^([a-z0-9][a-z0-9._-]{0,62})?$/.test(v.node_name.trim())) e.node_name = 'Lowercase letters, digits, dots, dashes and underscores, such as barakbl-laptop.'
   Object.assign(e, validateManager(v, 'global'))
+  Object.assign(e, validateChallenger(v))
   return Object.fromEntries(Object.entries(e).filter(([, x]) => x))
 }
 
@@ -200,7 +203,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     node_name: v.node_name.trim(),
     auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
     manager: managerFromGlobalForm(v, base.manager),
-    challenger: base.challenger, // no form fields yet; keep what is saved
+    challenger: challengerFromForm(v, base.challenger),
   }
 }
 

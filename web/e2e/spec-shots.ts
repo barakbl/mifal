@@ -12,9 +12,17 @@ interface Shot { requirement: string; screen: string; state: string; viewport: s
 
 function record(shot: Shot) {
   const index = path.join(SHOTS, 'index.json')
-  const cur = fs.existsSync(index) ? (JSON.parse(fs.readFileSync(index, 'utf8')) as { shots: Shot[] }) : { shots: [] }
+  let cur: { shots: Shot[] } = { shots: [] }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(index, 'utf8')) as { shots?: unknown }
+    if (Array.isArray(parsed.shots)) cur = { shots: parsed.shots as Shot[] }
+  } catch {
+    // missing or unparsable (a half-written file): start again from an empty list
+  }
   cur.shots = [...cur.shots.filter((s) => s.file !== shot.file || s.requirement !== shot.requirement), shot]
-  fs.writeFileSync(index, JSON.stringify(cur, null, 1))
+  const tmp = `${index}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(cur, null, 1))
+  fs.renameSync(tmp, index)
 }
 
 /** One screenshot per viewport and theme; `ready` runs after each resize and must wait for what the shot shows. */

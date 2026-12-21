@@ -23,7 +23,7 @@ import type {
   AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
   SurpriseEstimate, SurpriseRound, SurpriseTaken,
-  ScorecardOut, Regression, RegressionAnswer, ChallengeBudgetMeter, RunChallenge,
+  ScorecardOut, Regression, RegressionAnswer, ChallengeBudgetMeter, Challenge, ChallengeBudget, ChallengeDropped, ChallengeLastLook, RunChallenge,
 } from './types'
 
 export class HttpError extends Error {
@@ -730,6 +730,16 @@ export const api = {
   postDailyMessage: (repo: string, id: number, user: { user_id: string; name: string }, text: string) =>
     req<unknown>('POST', r(repo, `/dailies/${id}/messages`), { ...user, text }),
   // ---- feature toggles across services (docs/toggles.md); tokens stay on the server
+  /** the Challenger (docs/challenger.md): 404 `feature_off` while the toggle is off */
+  getChallenges: (repo: string, f: { target?: string; state?: string } = {}) => {
+    const q = new URLSearchParams(Object.entries(f).filter((e): e is [string, string] => Boolean(e[1])))
+    return req<Challenge[]>('GET', r(repo, `/challenges${q.size ? `?${q}` : ''}`))
+  },
+  getChallengeBudgetFull: (repo: string) => req<ChallengeBudget>('GET', r(repo, '/challenges/budget')),
+  /** Take an applied change back (#1217/#1219): reverses an own action first; 404 nothing applied, 409 undone already or the note changed since */
+  undoChallenge: (repo: string, id: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/undo`)),
+  getChallengeLastLook: (repo: string) => req<ChallengeLastLook | null>('GET', r(repo, '/challenges/last-look')),
+  getChallengeDropped: (repo: string) => req<ChallengeDropped>('GET', r(repo, '/challenges/dropped')),
   getToggles: () => req<TogglesView>('GET', '/api/toggles'),
   setToggle: (repo: string, name: string, body: { state?: ToggleState; description?: string }) =>
     req<ToggleView>('PUT', `/api/toggles/${enc(repo)}/${enc(name)}`, body),
@@ -879,6 +889,10 @@ export const qk = {
   prodVerify: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'prod-verify'] as const,
   mergeCheckNames: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules', 'check-names'] as const,
   mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
+  challenges: (repo: string, f: object = {}) => ['repo', repo, 'challenges', f] as const,
+  challengeBudgetFull: (repo: string) => ['repo', repo, 'challenges', 'budget'] as const,
+  challengeLastLook: (repo: string) => ['repo', repo, 'challenges', 'last-look'] as const,
+  challengeDropped: (repo: string) => ['repo', repo, 'challenges', 'dropped'] as const,
   managerCatalog: ['manager', 'catalog'] as const,
   managerStatus: (repo: string) => ['repo', repo, 'manager', 'status'] as const,
   managerEvents: (repo: string) => ['repo', repo, 'manager', 'events'] as const,

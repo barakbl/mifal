@@ -28,12 +28,12 @@ describe('MoreSheet', () => {
   const sheetItems = tabBarNav('widgets').sheet!
   const mount = (path: string) => renderApp(<MoreSheet items={sheetItems} pathname={path} tabClass="tab" activeClass="on" />, { path, route: '*' })
 
-  it('opens from the More tab with Repos, Daily, Knowledge, Follow-ups and Ideas first and the "All repos" group last', async () => {
+  it('opens from the More tab with Repos, Daily, Knowledge, Follow-ups, Ideas and Challenger first and the "All repos" group last', async () => {
     const user = userEvent.setup()
     mount('/r/widgets')
     await user.click(screen.getByTestId('tab-more'))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(['Repos', 'Daily', 'Knowledge', 'Follow-ups', 'Ideas', 'Workflows', 'Logs', 'Manager', 'Deploy', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
+    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(['Repos', 'Daily', 'Knowledge', 'Follow-ups', 'Ideas', 'Challenger', 'Workflows', 'Logs', 'Manager', 'Deploy', 'Repo settings', 'Toggles', 'Skills', 'Global settings'])
     expect(within(dialog).getByText('All repos')).toBeInTheDocument()
   })
 

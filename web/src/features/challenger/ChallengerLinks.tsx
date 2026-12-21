@@ -6,8 +6,7 @@ import { cn } from '@/lib/utils'
 
 const LINK = 'inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-brand underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0'
 
-// These links only wire the way to pages other tickets own (the Challenger page, the Daily recap, the Settings
-// section, the budget): until a page ships, the router's not-found shows there. Stubs waiting on #1201.
+// Links into the Challenger page, the Daily recap and the Settings section; every target is a real route.
 export function OpenBoardLink({ repo, className }: { repo: string; className?: string }) {
   return <Link to={repoPath(repo, '/challenger')} data-action="nav" className={cn(LINK, className)}>Open the board</Link>
 }

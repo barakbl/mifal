@@ -13,13 +13,13 @@ import re
 import tempfile
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from .. import challenge_budget as budget
 from .. import challenges
@@ -27,6 +27,7 @@ from ..agents import load_agent_meta, strip_frontmatter
 from ..db import SettingRow
 from ..home import load_global_settings
 from ..schemas import ChallengeLookResult, ChallengerLook, TraceEntry
+from .. import profile
 from . import roles, scorecard
 from .ports import AgentRequest, AgentResult
 
@@ -86,8 +87,43 @@ def _set(rt: Runtime, key: str, value: Any) -> None:
         s.commit()
 
 
-def _record(rt: Runtime, ref: str, now: datetime, outcome: str, challenge_id: int | None, cost: float) -> None:
-    _set(rt, LOOK_KEY + ref, {"at": now.isoformat(), "outcome": outcome, "challenge_id": challenge_id, "cost_usd": cost})
+REASON_MAX = 300
+
+
+def _record(
+    rt: Runtime, ref: str, now: datetime, outcome: str, challenge_id: int | None, cost: float, reason: str = "",
+) -> None:
+    """Save the outcome of a look at a run. The reason is redacted like the other texts and capped."""
+    saved = profile.redact_text(rt.project, reason)[:REASON_MAX] if reason else ""
+    _set(rt, LOOK_KEY + ref, {
+        "at": now.isoformat(), "outcome": outcome, "challenge_id": challenge_id, "cost_usd": cost, "reason": saved,
+    })
+
+
+def last_look(rt: Runtime) -> dict[str, Any] | None:
+    """The newest saved look of any run (`run`, `at`, `outcome`, `reason`, `cost_usd`), or None when none was saved."""
+    best: tuple[datetime, str, dict[str, Any]] | None = None
+    with Session(rt.engine) as s:
+        rows = s.exec(select(SettingRow).where(SettingRow.key.startswith(LOOK_KEY))).all()
+    for row in rows:
+        try:
+            data = json.loads(row.value_json)
+            at = datetime.fromisoformat(data["at"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        if best is None or (at, row.key) > (best[0], best[1]):
+            best = (at, row.key, data)
+    if best is None:
+        return None
+    _, key, data = best
+    return {
+        "run": key[len(LOOK_KEY):], "at": str(data["at"]), "outcome": str(data.get("outcome", "")),
+        "reason": str(data.get("reason") or ""), "cost_usd": float(data.get("cost_usd") or 0.0),
+    }
 
 
 # ---- the brief -----------------------------------------------------------------------------------
@@ -263,7 +299,7 @@ async def look(rt: Runtime, run: str, now: datetime | None = None, challenge_id:
         _record(rt, ref, now, "refused", challenge_id, 0.0)
         log.info("challenger: look at %s refused: %s", ref, exc.message)
         raise
-    _record(rt, ref, now, result.outcome, result.challenge_id, result.cost_usd)
+    _record(rt, ref, now, result.outcome, result.challenge_id, result.cost_usd, result.reason)
     return result
 
 

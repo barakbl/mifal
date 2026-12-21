@@ -114,6 +114,15 @@ class ChallengeDropped(BaseModel):
     dropped: int
 
 
+class ChallengeLastLook(BaseModel):
+    """The newest saved look at a run; `reason` is set for a failed look."""
+    run: str
+    at: str
+    outcome: str
+    reason: str = ""
+    cost_usd: float = 0.0
+
+
 class ChallengeBudgetBlocked(BaseModel):
     reason: str  # budget_cap
     message: str  # the `error: ... next: ...` line
@@ -131,6 +140,16 @@ class ChallengeBudgetWeek(BaseModel):
     spent_usd: float
 
 
+class ChallengeBudgetLedgerRow(BaseModel):
+    at: str
+    kind: str
+    status: str  # reserved | booked
+    billing: str  # api | subscription
+    amount_usd: float
+    challenge_id: int | None = None
+    title: str = ""
+
+
 class ChallengeBudget(BaseModel):
     """`GET /challenges/budget` (#1212): this week's meter and the past weeks."""
 
@@ -146,6 +165,7 @@ class ChallengeBudget(BaseModel):
     by_billing: dict[str, float]
     blocked: ChallengeBudgetBlocked | None = None
     weeks: list[ChallengeBudgetWeek]  # 8, oldest first, this week last
+    ledger: list[ChallengeBudgetLedgerRow] = Field(default_factory=list)  # this week's lines, newest first
 
 
 class ChallengeMarker(BaseModel):

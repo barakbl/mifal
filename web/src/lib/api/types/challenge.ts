@@ -1,0 +1,111 @@
+// The Challenger's challenges, budget and dropped count (docs/challenger.md): /api/repos/{repo}/challenges
+
+export type ChallengeTarget = 'brain' | 'run' | 'setup' | 'owner'
+export type ChallengeState = 'new' | 'testing' | 'your_call' | 'applied' | 'closed'
+export type ChallengeOutcome = 'worked' | 'did_not_work' | 'dismissed' | 'not_proven'
+export type ChallengeProposalKind = 'ticket_draft' | 'setting_change' | 'own_action' | 'none'
+
+export interface ChallengeEvidence {
+  type: string // run | step | finding | note
+  ref: string
+  fact: string
+}
+
+/** #1219: what an applied change should improve, and by when it is judged. */
+export interface ChallengeEffect {
+  text: string
+  metric: string
+  direction: string
+  size: number
+  window_days: number
+  applied_at: string
+  due_at: string
+  status: string // pending | worked | did_not_work
+}
+
+export interface Challenge {
+  id: number
+  target: ChallengeTarget
+  kind: string
+  subject: string
+  pattern_key: string
+  /** always a question */
+  title: string
+  claim: string
+  evidence: ChallengeEvidence[]
+  /** 1 seen in the data, 2 shown by a fact check, 3 proven by replay (reserved) */
+  evidence_level: number
+  proposal_kind: ChallengeProposalKind
+  proposal_text: string
+  trade: string
+  /** how the challenge itself may be wrong */
+  ugly: string
+  cost_amount: number | null
+  cost_unit: string
+  state: ChallengeState
+  outcome: ChallengeOutcome | null
+  linked_ticket: number | null
+  linked_fact_checks: string[]
+  created_at: string
+  updated_at: string
+  effect?: ChallengeEffect | null
+}
+
+export interface ChallengeBudgetBlocked {
+  reason: string // budget_cap
+  message: string // the `error: ... next: ...` line
+}
+
+export interface ChallengeBudgetChallenge {
+  challenge_id: number | null
+  title: string
+  spent_usd: number
+}
+
+export interface ChallengeBudgetWeek {
+  week: string
+  starts_at: string
+  spent_usd: number
+}
+
+export interface ChallengeBudgetLedgerRow {
+  at: string
+  kind: string
+  status: string // reserved | booked
+  billing: string // api | subscription
+  amount_usd: number
+  challenge_id: number | null
+  title: string
+}
+
+/** `GET /challenges/budget`: this week's meter and the past weeks. */
+export interface ChallengeBudget {
+  week: string
+  week_starts_at: string
+  resets_at: string
+  cap_usd: number
+  spent_usd: number
+  reserved_usd: number
+  remaining_usd: number
+  by_kind: Record<string, number>
+  by_challenge: ChallengeBudgetChallenge[]
+  by_billing: Record<string, number>
+  blocked: ChallengeBudgetBlocked | null
+  /** 8 weeks, oldest first, this week last */
+  weeks: ChallengeBudgetWeek[]
+  /** this week's ledger lines, newest first */
+  ledger: ChallengeBudgetLedgerRow[]
+}
+
+/** The newest saved look at a run (`GET /challenges/last-look`); `reason` is set for a failed look. */
+export interface ChallengeLastLook {
+  run: string
+  at: string
+  outcome: string
+  reason: string
+  cost_usd: number
+}
+
+export interface ChallengeDropped {
+  dropped: number
+}

@@ -10,6 +10,7 @@ const PAGES: [string, string][] = [
   ['Knowledge', rp('/knowledge')],
   ['Follow-ups', rp('/follow-ups')],
   ['Ideas', rp('/ideas')],
+  ['Challenger', rp('/challenger')],
   ['Logs', rp('/logs')],
   ['Workflows', rp('/workflows')],
   ['Settings', rp('/settings')],
