@@ -21,6 +21,7 @@ from .brain import Vault
 from .db import ChallengeEffectRow, ChallengeFollowupRow, ChallengeRow, EnvOccurrence, EnvProblemTicket, FactCheckRow, RunRow
 from .home import load_global_settings
 from .runtime.paths import RuntimePaths
+from .runtime.states import ACTIVE
 
 log = logging.getLogger("mifal.challenger_followthrough")
 
@@ -159,18 +160,32 @@ def link_env(
 
 
 def _mark_merged(s: Session, row: ChallengeFollowupRow, now: datetime) -> None:
-    """Record the merge and ask for the check to run again (the caller commits). The real cost of the ticket is stored with
-    its card, next to the estimate kept on the click (#1289)."""
+    """Record the merge and ask for the check to run again (the caller commits)."""
     row.merged_at = _iso(now)
     s.add(row)
-    card = s.get(ChallengeRow, row.challenge_id) if row.challenge_id else None
-    if card is not None and card.real_cost_usd is None:
-        card.real_cost_usd = sum(float(c or 0.0) for c in s.exec(select(RunRow.cost_usd).where(RunRow.ticket == str(row.ticket))).all())
-        s.add(card)
     check = _check_in(s, row)
     if check is not None:
         check.due_at = _iso(now)
         s.add(check)
+
+
+def store_real_costs(engine: Engine) -> list[int]:
+    """#1289: for every linked card without a real cost, whose ticket is closed (a run's PR merged or was closed) and has no
+    run still going, store the sum of all the ticket's runs next to the estimate. The first value stays. Returns the tickets."""
+    stored: list[int] = []
+    with Session(engine) as s:
+        for row in s.exec(select(ChallengeFollowupRow).where(col(ChallengeFollowupRow.challenge_id).is_not(None))).all():
+            card = s.get(ChallengeRow, row.challenge_id)
+            if card is None or card.real_cost_usd is not None:
+                continue
+            runs = s.exec(select(RunRow.status, RunRow.pr_state, RunRow.cost_usd).where(RunRow.ticket == str(row.ticket))).all()
+            if not runs or any(st in ACTIVE for st, _, _ in runs) or not any(pr in ("merged", "closed") for _, pr, _ in runs):
+                continue
+            card.real_cost_usd = sum(float(c or 0.0) for _, _, c in runs)
+            s.add(card)
+            stored.append(row.ticket)
+        s.commit()
+    return stored
 
 
 def catch_up(engine: Engine, now: datetime, home: Any = None) -> list[int]:
@@ -333,6 +348,10 @@ def settle(
             catch_up(engine, now, home)
         except Exception as exc:  # noqa: BLE001 - the next pass tries again
             log.warning("follow-through: could not look up merged tickets: %s", exc)
+        try:
+            store_real_costs(engine)
+        except Exception as exc:  # noqa: BLE001 - the next pass tries again
+            log.warning("follow-through: could not store the real cost of closed tickets: %s", exc)
         with Session(engine) as s:
             tickets = [r.ticket for r in s.exec(select(ChallengeFollowupRow).where(
                 ChallengeFollowupRow.merged_at != None, ChallengeFollowupRow.settled_at == None,  # noqa: E711 - SQL IS NULL

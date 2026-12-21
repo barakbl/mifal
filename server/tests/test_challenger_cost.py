@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from api_helpers import R, ctx_of
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 from test_api_integration import live  # noqa: F401  (fixture)
 
 from mifal import challenger_cost as cc
@@ -124,7 +124,7 @@ def test_a_ticket_card_with_few_tickets_does_not_estimate(engine):
 def test_a_rewrite_says_the_median_or_that_it_cannot(engine):
     c = card(proposal_kind="own_action", action="queue_rewrite")
     assert cc.text_for(c, est_of(engine, rewrite={"median": 0.2, "low": 0.1, "high": 0.3, "n": 6})) == "About $0.20, when the librarian rewrites it."
-    assert cc.text_for(c, cc.Estimates(engine, NOW)) == cc.NOT_ENOUGH  # the cost of a rewrite is not recorded
+    assert cc.text_for(c, cc.Estimates(engine, NOW)) == cc.REWRITE_UNRECORDED  # the cost of a rewrite is not recorded
 
 
 @pytest.mark.parametrize("action", ["retire_note", "filler_on", "filler_off"])
@@ -185,10 +185,17 @@ def test_the_merge_of_the_linked_ticket_stores_the_real_cost(engine):
     cid = seed_card(engine, linked_ticket=1300)
     ch.accept(engine, cid, NOW, "owner", None, cc.stamp(cc.Estimates(engine, NOW).ticket(), NOW))
     run(engine, 1300, 1.5, seq=1, status="failed")
-    run(engine, 1300, 2.6, seq=2)
+    run(engine, 1300, 2.6, seq=2, status="running")
     ft.link(engine, NOW, ticket=1300, note_id="", source="card", challenge_id=cid, home=home)
-    assert ch.get_challenge(engine, cid).real_cost_usd is None  # not closed yet
     assert ft.on_merged(engine, 1300, NOW, home) is True
+    ft.store_real_costs(engine)
+    assert ch.get_challenge(engine, cid).real_cost_usd is None  # merged, but a run is still going: not closed
+    with Session(engine) as s:
+        r = s.exec(select(RunRow).where(RunRow.ticket == "1300", RunRow.seq == 2)).one()
+        r.status, r.pr_state = "succeeded", "merged"
+        s.add(r)
+        s.commit()
+    assert ft.store_real_costs(engine) == [1300]
     row = ch.get_challenge(engine, cid)
     assert row.real_cost_usd == pytest.approx(4.1)
     assert cc.view(row, cc.Estimates(engine, NOW))["summary"] == "Estimated about $3, it cost $4.10."
@@ -277,3 +284,23 @@ def test_the_budget_route_carries_the_line_only_from_five_cards(live: TestClient
     assert live.get(f"{R}/challenges/budget").json()["cost_estimates"] is None
     with_both(ctx.engine, 1)
     assert live.get(f"{R}/challenges/budget").json()["cost_estimates"]["cards"] == 5
+
+
+def test_a_ticket_closed_without_a_merge_stores_the_real_cost(engine):
+    home = Home(home_dir())
+    features.set_feature(home, ch.TOGGLE, "on", by="test")
+    cid = seed_card(engine, linked_ticket=1301)
+    run(engine, 1301, 2.0, seq=1, status="failed")
+    run(engine, 1301, 1.0, seq=2, status="cancelled")
+    ft.link(engine, NOW, ticket=1301, note_id="", source="card", challenge_id=cid, home=home)
+    assert ft.store_real_costs(engine) == []  # open: no PR closed yet
+    with Session(engine) as s:
+        r = s.exec(select(RunRow).where(RunRow.ticket == "1301", RunRow.seq == 2)).one()
+        r.pr_state = "closed"
+        s.add(r)
+        s.commit()
+    assert ft.store_real_costs(engine) == [1301]
+    assert ch.get_challenge(engine, cid).real_cost_usd == pytest.approx(3.0)
+    run(engine, 1301, 9.0, seq=3)  # a later run does not change the stored value
+    assert ft.store_real_costs(engine) == []
+    assert ch.get_challenge(engine, cid).real_cost_usd == pytest.approx(3.0)

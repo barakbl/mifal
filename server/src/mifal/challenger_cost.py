@@ -18,11 +18,11 @@ from .db import ChallengeRow, RunRow
 
 WINDOW_DAYS = 30
 MIN_TICKETS = 10  # fewer finished tickets than this and nothing is estimated
-MIN_REWRITES = 5
 MIN_CARDS = 5  # the Budget line needs this many cards with both numbers
 OPEN_STATES = ("new", "testing", "your_call")
 FREE_ACTIONS = ("retire_note", "filler_on", "filler_off")
 NOT_ENOUGH = "Not enough finished tickets here to estimate."
+REWRITE_UNRECORDED = "The cost of a rewrite is not recorded yet."
 FREE = "Free."
 SETTING = "Free to change. It may change what later runs cost."
 _DONE_KINDS = ("issue", "feedback")
@@ -123,7 +123,7 @@ def text_for(row: ChallengeRow, est: Estimates) -> str | None:
         if row.action == "queue_rewrite":
             e = est.rewrite()
             if e is None:
-                return NOT_ENOUGH
+                return REWRITE_UNRECORDED
             return f"About {money(e['median'])}, when the librarian rewrites it."
         return None
     if kind == "setting_change":
