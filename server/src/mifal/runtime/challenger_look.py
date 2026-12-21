@@ -24,7 +24,7 @@ from sqlmodel import Session, select
 from .. import challenge_budget as budget
 from .. import challenges
 from ..agents import load_agent_meta, strip_frontmatter
-from ..db import SettingRow
+from ..db import RunRow, SettingRow
 from ..home import load_global_settings
 from ..schemas import ChallengeLookResult, ChallengerLook, TraceEntry
 from .. import profile
@@ -288,8 +288,11 @@ def _owner_focus(question: str, subject: str) -> str:
 
 def _unreadable(rt: Runtime, ticket: str, seq: int) -> str:
     """Why the run's folder or `run.json` cannot be read, or "" when both can."""
-    if not rt.paths.run_dir(ticket, seq).is_dir():
-        return "the run folder is missing"
+    try:
+        if not rt.paths.run_dir(ticket, seq).is_dir():
+            return "the run folder is missing"
+    except OSError as exc:
+        return f"the run folder: {exc.strerror or type(exc).__name__}"
     try:
         with open(rt.paths.run_json(ticket, seq), "rb") as fh:
             fh.read(1)
@@ -313,7 +316,13 @@ async def look(
         raise challenges.refusal(422, f"{run!r} is not a run", "use ticket/seq, e.g. 12/1")
     ticket, seq = parsed
     ref = f"{ticket}/{seq}"
-    if not rt.paths.run_json(ticket, seq).is_file():
+    with Session(rt.engine) as s:
+        indexed = s.exec(select(RunRow).where(RunRow.ticket == ticket, RunRow.seq == seq)).first() is not None
+    try:
+        on_disk = rt.paths.run_dir(ticket, seq).exists()
+    except OSError:  # a folder that cannot even be listed is a known run that cannot be read
+        on_disk = True
+    if not indexed and not on_disk:
         raise challenges.refusal(404, f"there is no run {ref}", "mifal runs list")
     unreadable = _unreadable(rt, ticket, seq)
     if unreadable:

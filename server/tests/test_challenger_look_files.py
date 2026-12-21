@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import stat
 from pathlib import Path
 
 import pytest
 from test_challenger_look import LATER, counted, go, make, seed_run, spend
 
+from mifal.challenges import ChallengeError
 from mifal.runtime import challenger_look as cl
 from mifal.runtime.agent_sdk import build_options, is_secret_name
 from mifal.runtime.ports import AgentRequest
@@ -138,9 +140,42 @@ def test_a_run_whose_files_cannot_be_read_fails_before_any_call(tmp_path):
     assert cl.look_record(h.rt, ref)["outcome"] == "failed"
 
 
-def test_a_run_folder_that_is_a_file_cannot_be_read(tmp_path):
+def _fails_unread(h, spy, ref):
+    res = go(cl.look(h.rt, ref, LATER))
+    assert res.outcome == "failed" and "cannot be read" in res.reason and ref in res.reason
+    assert spy.calls == [] and spend(h.engine) == []
+
+
+def test_a_known_run_without_run_json_fails_before_any_call(tmp_path):
     h = make(tmp_path)
+    spy = counted(h)
     ref = seed_run(h.paths, h.engine, "7", 2.0)
-    assert cl._unreadable(h.rt, "7", 3) == "the run folder is missing"  # noqa: SLF001
-    assert cl._unreadable(h.rt, "7", 2) == ""  # noqa: SLF001
-    assert ref
+    h.paths.run_json("7", 2).unlink()
+    _fails_unread(h, spy, ref)
+
+
+def test_a_known_run_without_its_folder_fails_before_any_call(tmp_path):
+    h = make(tmp_path)
+    spy = counted(h)
+    ref = seed_run(h.paths, h.engine, "7", 2.0)
+    shutil.rmtree(h.paths.run_dir("7", 2))
+    _fails_unread(h, spy, ref)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_run_folder_with_no_access_fails_before_any_call(tmp_path):
+    h = make(tmp_path)
+    spy = counted(h)
+    ref = seed_run(h.paths, h.engine, "7", 2.0)
+    run = h.paths.run_dir("7", 2)
+    run.chmod(0)
+    try:
+        _fails_unread(h, spy, ref)
+    finally:
+        run.chmod(stat.S_IRWXU)
+
+
+def test_a_run_nobody_knows_is_still_a_404(tmp_path):
+    h = make(tmp_path)
+    with pytest.raises(ChallengeError):
+        go(cl.look(h.rt, "7/9", LATER))
