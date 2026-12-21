@@ -369,6 +369,7 @@ def open_measured(
             except ValueError:
                 before = {}
             if not measure_grew(before if isinstance(before, dict) else {}, draft.measure):
+                s.commit()  # the step back above stays
                 return OpenResult("note", "dismissed: nothing changed since", newest.id)
         case = ChallengeCaseRow(
             kind=draft.kind, subject=draft.subject, target=draft.target, run_ref=draft.run_ref or f"measure:{draft.kind}",

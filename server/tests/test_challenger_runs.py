@@ -435,10 +435,37 @@ def test_s1_says_what_to_change_with_its_numbers(paths, engine, home):
     assert "`paths`" in card.proposal_text and card.trade.strip()
 
 
-def test_no_setting_change_of_a_rule_is_drafted_without_a_text():
-    hits = {"limit:turns": [{"ticket": "1", "seq": i} for i in range(1, 9)]}
-    drafts = cr._limit_drafts([{"ticket": "1", "seq": i, "result": {"error_reason": "limit:turns"}} for i in range(1, 9)], "w")
-    assert any(d.kind == "S8" for d in drafts), hits
-    for d in drafts:
-        if d.proposal_kind == "setting_change":
-            assert d.proposal_text.strip() and d.trade.strip()
+def test_no_setting_change_of_a_rule_is_drafted_without_a_text(paths, engine, home, monkeypatch):
+    """The weekly pass over a window that fires S1, S2, S8 and S9: every draft that proposes a setting change has a text
+    and a trade (a later rule that forgets one fails here)."""
+    got = _drafts(monkeypatch)
+    _limit_runs(paths, engine, cr.LIMIT_MIN_HITS)
+    _checked_runs(paths, engine, cr.S1_MIN_RUNS)
+    seed(paths, engine, record(ticket="900", steps=[step(1, "coder", "Coder"), step(2, "reviewer", "Spec review", cost_usd=3.0)]))
+    finding(engine, "900", 1, "Spec review", "not_confirmed", n=3)
+    finding(engine, "900", 1, "Spec review", "fixed", n=7, file="a.py")
+    with Session(engine) as s:
+        for outcome in ("worked",) * 5 + ("failed",) * 5:
+            s.add(SuggestionRow(at=_at(10), kind="retry", outcome=outcome, role="manager"))
+        s.commit()
+    cr.weekly(paths, engine, CLOCK, home)
+    changes = [d for d in got if d.proposal_kind == "setting_change"]
+    assert {d.kind for d in changes} >= {"S1", "S2", "S8", "S9"}
+    for d in changes:
+        assert d.proposal_text.strip() and d.trade.strip(), d.kind
+
+
+def test_a_pass_that_opens_nothing_still_gives_back_the_place_of_a_queued_note(paths, engine, home):
+    from mifal.db import BrainRecheck
+
+    note = "repos/acme/app/gotchas/n1"
+    with Session(engine) as s:
+        s.add(ChallengeRow(
+            target="brain", kind="B1", subject="n1", pattern_key="B1:n1", title="Why?", state="your_call", source="rule",
+            proposal_kind="own_action", action="queue_rewrite", action_note=note, created_at=_at(0), updated_at=_at(0),
+        ))
+        s.add(BrainRecheck(note_id=note))
+        s.commit()
+    cr.weekly(paths, engine, CLOCK, home)  # no run, no draft
+    with Session(engine) as s:
+        assert s.exec(select(ChallengeRow)).one().state == "new"

@@ -318,6 +318,10 @@ def after_scorecard(
 
 def _open_all(engine: Engine, paths: RuntimePaths, drafts: list[ChallengeDraft], now: datetime, home: Any) -> int:
     opened = 0
+    try:  # a pass that opens nothing still gives back the place of a card whose note is queued (#1279)
+        challenges.step_back_queued(engine, now)
+    except Exception as exc:  # noqa: BLE001 - the drafts below do not depend on it
+        log.warning("challenger: waiting cards could not step back: %s", exc)
     for d in drafts:
         try:
             if _open(engine, paths, d, now, home) is not None:

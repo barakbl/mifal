@@ -344,6 +344,10 @@ def run(
     if not challenges.enabled(home):
         return []
     now = _aware(now)
+    try:  # a pass that opens nothing still gives back the place of a card whose note is queued (#1279)
+        challenges.step_back_queued(engine, now)
+    except Exception as exc:  # noqa: BLE001 - the rules below do not depend on it
+        log.warning("challenger brain rules: waiting cards could not step back: %s", exc)
     try:
         cands = brain_index.pack_candidates(vault, repo)
         notes = brain_index.list_notes(vault, repo)

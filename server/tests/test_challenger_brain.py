@@ -447,3 +447,17 @@ def test_a_failing_challenger_pass_does_not_stop_the_recheck(engine, paths, vaul
     monkeypatch.setattr(cb, "run", boom)
     started = asyncio.run(rt.maybe_brain())
     assert "recheck" in started and (R, "recheck") in calls
+
+
+def test_a_brain_pass_with_no_draft_steps_a_waiting_card_back_when_its_note_is_queued(engine, paths, vault, home) -> None:
+    note = "repos/acme/app/gotchas/gone"
+    with Session(engine) as s:
+        s.add(ChallengeRow(
+            target="brain", kind="B1", subject="gone", pattern_key="B1:gone", title="Why?", state="your_call", source="rule",
+            proposal_kind="own_action", action="queue_rewrite", action_note=note, created_at=ago(days=1), updated_at=ago(days=1),
+        ))
+        s.add(BrainRecheck(note_id=note))
+        s.commit()
+    assert go(engine, paths, vault, home) == []
+    with Session(engine) as s:
+        assert s.exec(select(ChallengeRow)).one().state == "new"
