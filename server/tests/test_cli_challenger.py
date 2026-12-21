@@ -66,6 +66,19 @@ def test_accept_and_dismiss_post(fake):
     assert fake.calls == [("POST", "/challenges/7/accept", None), ("POST", "/challenges/7/dismiss", {"reason": "already decided"})]
 
 
+def test_show_prints_the_expected_effect_and_undo_posts(fake):
+    eff = {"text": "the rework share down 15% within 14 days", "status": "pending", "due_at": "2020-01-15T00:00:00+00:00"}
+    orig = fake.get
+    fake.get = lambda path: {**orig(path), "effect": eff} if path.startswith("/challenges/") else orig(path)
+    out = runner.invoke(app, ["challenger", "show", "7"])
+    assert "expected: the rework share down 15% within 14 days - pending, due 2020-01-15" in out.stdout
+    out = runner.invoke(app, ["challenger", "undo", "7"])
+    assert out.exit_code == 0 and "Marked challenge #7 as undone" in out.stdout
+    assert fake.calls[-1] == ("POST", "/challenges/7/undo", None)
+    assert runner.invoke(app, ["challenger", "undo", "7", "--dry-run"]).exit_code == 0
+    assert fake.calls[-1] == ("POST", "/challenges/7/undo", None)  # the dry run called nothing more
+
+
 def test_dismiss_without_a_reason_is_a_usage_error_and_posts_nothing(fake):
     out = runner.invoke(app, ["challenger", "dismiss", "7"])
     assert out.exit_code == 2

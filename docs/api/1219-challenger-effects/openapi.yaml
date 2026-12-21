@@ -1,0 +1,95 @@
+openapi: 3.0.3
+info:
+  title: Challenger effects (#1219)
+  version: "1"
+  description: The expected effect of an applied challenge, the markers, the Undo and the Challenger's own score. All routes answer 404 `reason feature_off` while the toggle `mifal-1204-challenger` is off.
+paths:
+  /api/repos/{repo}/challenges/markers:
+    get:
+      summary: Applied challenges with their date and title, oldest first
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 3650, default: 90}}
+      responses:
+        "200":
+          description: markers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ChallengeMarker"}
+        "404": {description: feature_off}
+  /api/repos/{repo}/challenges/score:
+    get:
+      summary: The Challenger's own score
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 365, default: 30}}
+      responses:
+        "200":
+          description: score
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ChallengerScore"}
+        "404": {description: feature_off}
+  /api/repos/{repo}/challenges/{challenge_id}/undo:
+    post:
+      summary: Take an applied change back (records the Undo and scores it)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: challenge_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": {description: the challenge, with its effect}
+        "404": {description: feature_off, or nothing was applied}
+        "409": {description: already undone}
+components:
+  schemas:
+    ChallengeEffect:
+      description: The `effect` of a challenge (list, one, accept, undo). Null until it is applied.
+      type: object
+      properties:
+        text: {type: string}
+        metric: {type: string, enum: [rework_share, cost_per_ticket_usd, cases]}
+        direction: {type: string, enum: [down, up]}
+        size: {type: number}
+        window_days: {type: integer}
+        applied_at: {type: string}
+        due_at: {type: string}
+        status: {type: string, enum: [pending, worked, did_not_work]}
+        baseline: {type: number, nullable: true}
+        baseline_n: {type: integer}
+        result: {type: number, nullable: true}
+        result_n: {type: integer}
+        checked_at: {type: string, nullable: true}
+        undo_offered_at: {type: string, nullable: true}
+        undone_at: {type: string, nullable: true}
+    ChallengeMarker:
+      type: object
+      properties:
+        challenge_id: {type: integer}
+        kind: {type: string}
+        title: {type: string}
+        applied_at: {type: string}
+        status: {type: string}
+        outcome: {type: string, nullable: true}
+        metric: {type: string}
+        direction: {type: string}
+        undone: {type: boolean}
+    ChallengerScore:
+      type: object
+      properties:
+        days: {type: integer}
+        opened: {type: integer}
+        proven: {type: integer}
+        not_proven: {type: integer}
+        accepted: {type: integer}
+        dismissed: {type: integer}
+        own_actions: {type: integer}
+        undone: {type: integer}
+        hit_rate:
+          type: object
+          properties:
+            n: {type: integer}
+            k: {type: integer}
+            rate: {type: number, nullable: true}
+            few: {type: boolean}

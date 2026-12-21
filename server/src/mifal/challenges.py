@@ -16,9 +16,9 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from . import features
+from . import challenge_ledger, features
 from .db import (
-    ChallengeCaseRow, ChallengeCounterRow, ChallengeEventRow, ChallengeRow, FindingRow, RulingRow,
+    ChallengeCaseRow, ChallengeCounterRow, ChallengeEffectRow, ChallengeEventRow, ChallengeRow, FindingRow, RulingRow,
 )
 from .runtime.paths import RuntimePaths
 
@@ -273,6 +273,7 @@ def open_challenge(
         card.evidence_json = json.dumps(merged, ensure_ascii=False)
         _event(s, card.id or 0, now, "opened", who, draft.claim or draft.title, to_state="new",
                data={"cases": len(cases)})
+        challenge_ledger.opened(s, card, now)
         s.commit()
         return OpenResult("card", challenge_id=card.id, case_id=case.id)
 
@@ -311,6 +312,8 @@ def _move(
     row.outcome = outcome if to == "closed" else None
     row.updated_at = _iso(now)
     s.add(row)
+    if to == "closed" and outcome is not None:
+        challenge_ledger.settle(s, row, outcome, now, why.strip())
     _event(s, row.id or 0, now, "state", who, why.strip(), from_state=before, to_state=to,
            data={"outcome": outcome} if outcome else None)
 
@@ -327,14 +330,29 @@ def transition(
         return row
 
 
-def accept(engine: Engine, challenge_id: int, now: datetime, who: str) -> ChallengeRow:
-    """The owner takes the proposal: `your_call` -> `applied`. Any other state is refused."""
+def close_in(s: Session, row: ChallengeRow, outcome: str, now: datetime, who: str, why: str = "") -> None:
+    """Close an applied challenge as `worked` or `did_not_work` inside the caller's session (#1219): the effect sweep
+    writes its own row in the same transaction. The caller commits."""
+    _move(s, row, "closed", now, who, why, outcome)
+
+
+def accept(
+    engine: Engine, challenge_id: int, now: datetime, who: str, effect: ChallengeEffectRow | None = None,
+) -> ChallengeRow:
+    """The owner takes the proposal: `your_call` -> `applied`. Any other state is refused. `effect` (#1219) is the
+    expected effect with its baseline; it is stored in the same transaction as the move."""
     with Session(engine) as s:
         row = _get(s, challenge_id)
         if row.state != "your_call":
             raise refusal(409, f"challenge {row.id} is {row.state}, only a challenge in your_call can be accepted",
                           f"mifal challenger show {row.id}")
         _move(s, row, "applied", now, who, "accepted", None)
+        if effect is not None:
+            effect.challenge_id = row.id or 0
+            s.add(effect)
+        challenge_ledger.applied(
+            s, row, now, who, window_days=effect.window_days if effect else None,
+            direction=effect.direction if effect else None)
         s.commit()
         s.refresh(row)
         return row

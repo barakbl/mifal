@@ -2755,11 +2755,16 @@ class Runtime:
         started: list[str] = []
         try:
             env = self._exec_env()
+            marker = self.paths.root / BRAIN_MARKER
+            if challenges.enabled() and brain.claim(marker, "challenger-effects:daily", BRAIN_SWEEP_S):
+                try:  # did the applied changes help? (#1219) A plain function: it needs no vault and no model
+                    await asyncio.to_thread(self._sweep_effects, datetime.now(timezone.utc))
+                except Exception as exc:  # noqa: BLE001 - logged; the upkeep goes on
+                    log.warning("challenger effects sweep failed: %s", exc)
             repo = await asyncio.to_thread(librarian.repo_name, env)
             if repo is None:
                 return []
             vault = librarian.vault_of(env)
-            marker = self.paths.root / BRAIN_MARKER
             prof = repo_profile.load_profile(self.project)
             # a repo whose brain holds no merged note yet has nothing to lint
             has_notes = await asyncio.to_thread(vault.has_notes, repo)
@@ -2797,6 +2802,16 @@ class Runtime:
         except Exception as exc:  # noqa: BLE001 - best effort; the next profile check tries again
             log.info("brain upkeep failed: %s", exc)
         return started
+
+    def _sweep_effects(self, now: datetime) -> list[int]:
+        """Settle the applied Challenger changes whose window ended (#1219): the same numbers as the dashboard."""
+        from types import SimpleNamespace
+
+        from .. import challenge_effects
+
+        ctx = SimpleNamespace(project=self.project, engine=self.engine)
+        return challenge_effects.sweep(
+            self.engine, lambda metric, kind, lo, hi: challenge_effects.measure(ctx, metric, kind, lo, hi), now)
 
     def _exec_env(self) -> ExecEnv:
         return ExecEnv(

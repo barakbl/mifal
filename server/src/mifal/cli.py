@@ -2079,6 +2079,21 @@ def challenger_accept(number: ChallengeArg, dry_run: DryRunOpt = False, repo: Is
     typer.echo(f"Accepted challenge #{number}: {row['state']}.")
 
 
+@challenger_app.command("undo")
+@doc(changes="the running server: records that an applied change was taken back (an event and the score); it does not reverse the change itself (#1217)", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id}", example="mifal challenger undo 7", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (already undone, or the Challenger is off)")
+def challenger_undo(number: ChallengeArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Mark an applied change as undone (the offer after "did not work"). Undo the change itself by hand until #1217."""
+    _refuse_for_agents("challenger undo")
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/challenges/{number}/undo", f"mark challenge #{number} as undone")
+    _challenger(lambda: client.post(f"/challenges/{number}/undo"))
+    if cli_json.active():
+        cli_json.emit({"ok": True, "id": number})
+        return
+    typer.echo(f"Marked challenge #{number} as undone. The change itself is not reversed: undo it by hand.")
+
+
 @challenger_app.command("dismiss")
 @doc(changes="the running server: closes the challenge as dismissed; an owner card also makes a ruling", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, state, outcome}", example='mifal challenger dismiss 7 --reason "already decided"', exit="0 ok, 2 bad usage (no --reason), 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (already closed, or the Challenger is off)")
 def challenger_dismiss(
