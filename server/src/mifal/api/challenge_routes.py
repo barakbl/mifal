@@ -11,7 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import brain_index, challenge_budget, challenge_effects, challenger_actions, challenger_followthrough, challenger_texts, challenges, regression
+from .. import challenge_budget, challenge_effects, challenger_actions, challenger_followthrough, challenger_texts, challenges, regression
 from ..runtime import challenger_look, challenger_requests
 from ..home import load_global_settings
 from ..db import ChallengeFollowupRow, ChallengeRow, RulingRow
@@ -42,13 +42,14 @@ def _refused(exc: challenges.ChallengeError) -> ApiError:
 def _titles(ctx, rows: list[ChallengeRow]) -> dict[str, str]:
     """The titles of the notes that cards name (#1281), read once for a request and only when a card needs one. A broken or
     missing index gives `{}`: the text then uses the note's id as a plain title, never a path."""
-    if not any(challenger_texts.names_a_note(r) and challenger_texts.is_rule_card(r) for r in rows):
+    if not any(challenger_texts.names_a_note(r) for r in rows):
         return {}
     repo = brain_routes.repo_name(ctx)
     try:
-        return {n.id: n.title for n in brain_index.list_notes(brain_routes.vault_of(ctx), repo) if n.title}
-    except Exception:  # noqa: BLE001 - the texts do not depend on the index
+        vault = brain_routes.vault_of(ctx)
+    except Exception:  # noqa: BLE001 - the texts do not depend on the vault
         return {}
+    return challenger_texts.note_titles(vault, repo)
 
 
 def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None, titles: dict[str, str] | None = None) -> dict:
@@ -57,7 +58,7 @@ def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None, ti
         "linked_note": follow.note_id or None if follow is not None else None,
         "followup": {"ticket": follow.ticket, "merged_at": follow.merged_at, "result": follow.result} if follow is not None else None,
         "id": row.id, "target": row.target, "kind": row.kind, "subject": row.subject, "pattern_key": row.pattern_key,
-        "title": row.title, "claim": row.claim, "evidence": json.loads(row.evidence_json or "[]"),
+        "title": challenger_texts.shown_title(row, titles), "claim": row.claim, "evidence": json.loads(row.evidence_json or "[]"),
         "evidence_level": row.evidence_level, "proposal_kind": row.proposal_kind, "proposal_text": row.proposal_text,
         "action": row.action, "action_note": row.action_note, "trade": row.trade, "ugly": row.ugly, "cost_amount": row.cost_amount, "cost_unit": row.cost_unit,
         "state": row.state, "outcome": row.outcome, "linked_ticket": row.linked_ticket,

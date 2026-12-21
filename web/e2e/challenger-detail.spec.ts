@@ -206,12 +206,27 @@ test.describe('Errors and edges', () => {
     await stub(page, { card: SETTING_DETAIL })
     await page.route('**/api/repos/alpha/challenges/*/accept', (route) => { accepted += 1; return route.fulfill({ json: SETTING_DETAIL }) })
     await open(page, 141)
-    await expect(page.getByTestId('trade')).toContainText('Fewer round trips')
+    await expect(page.getByTestId('cost-trade')).toContainText('Fewer round trips')
     await expect(page.getByTestId('accept')).toHaveText('I changed it')
     await expect(page.getByTestId('settings-link')).toBeVisible()
     await expect(page.getByTestId('setting-note')).toContainText("mifal doesn't change it for you")
     expect(accepted).toBe(0)
   })
+
+  // #1288: a look card without its own texts shows no What you get, and its trade is under What it costs
+  for (const [name, size] of [['phone', { width: 390, height: 844 }], ['desktop', { width: 1440, height: 900 }]] as const) {
+    test(`R75 a look card without its own texts shows What it costs, not What you get, on a ${name}`, async ({ page }) => {
+      await page.setViewportSize(size)
+      await stub(page, { card: { ...DRAFT_DETAIL, plain: { ...DRAFT_DETAIL.plain, gain: '' }, trade: 'It relies on the check being right.' } })
+      await open(page, 145)
+      await expect(page.getByTestId('plain-summary')).toBeVisible()
+      await expect(page.getByTestId('plain-risk')).toBeVisible()
+      await expect(page.getByTestId('plain-gain')).toHaveCount(0)
+      await expect(page.getByTestId('plain-texts')).not.toContainText('What you get')
+      await expect(page.getByTestId('cost')).toContainText('What it costs')
+      await expect(page.getByTestId('cost-trade')).toContainText('It relies on the check being right.')
+    })
+  }
 
   // #1276: a card with a draft is `your_call` the moment the server makes it, so its button is there
   for (const [name, size] of [['phone', { width: 390, height: 844 }], ['desktop', { width: 1440, height: 900 }]] as const) {

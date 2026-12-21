@@ -2,7 +2,8 @@
 
 Code only, no model. A card of a rule gets its texts from its kind, the numbers it stored (`measure_json`, the evidence) and the
 numbers in its stored claim, so a card made before this existed has them too. A card of a look has the look's own three fields
-(`plain_json`); a card of an older look shows its `claim`, `trade` and `ugly` under the labels. A text is for a reader who does not
+(`plain_json`); a card of an older look shows its `claim` and `ugly` shortened to whole sentences as In short and The risk, and has
+no What you get: its `trade` is a cost and the drawer shows it as What it costs (#1288). A text is for a reader who does not
 know mifal's code: no paths, ids or step names, and a note is named by its title."""
 
 from __future__ import annotations
@@ -303,20 +304,87 @@ def stored_of(row: Any) -> dict[str, str]:
     return {k: _clip(data[k]) for k in FIELDS if isinstance(data, dict) and _ok(data.get(k))}
 
 
+SHORT_MAX = 220  # a stand-in text (claim, ugly) is cut to whole sentences within this
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[\"'“‘(\[]?[A-Z0-9])")
+_ABBREV = re.compile(r"(?:\b(?:e\.g|i\.e|vs|etc|approx|cf|no|mr|mrs|dr)\.)$", re.I)
+
+
+def _sentences(text: str) -> list[str]:
+    """Split at `. ` / `! ` / `? ` followed by a capital or a digit; a dot inside a token (`board.py`, `$1.5`) or after an
+    abbreviation (`e.g.`) does not end a sentence."""
+    out: list[str] = []
+    start = 0
+    for m in _SENTENCE_END.finditer(text):
+        head = text[start:m.start()]
+        if _ABBREV.search(head):
+            continue
+        out.append(head)
+        start = m.end()
+    out.append(text[start:])
+    return [x for x in out if x]
+
+
+def shorten(text: str, limit: int = SHORT_MAX) -> str:
+    """The first sentence, and the second when both fit in `limit`; one sentence that is longer is cut at a word with `…`."""
+    text = _clip(text)
+    if len(text) <= limit:
+        return text
+    sentences = _sentences(text)
+    first = sentences[0]
+    if len(first) > limit:
+        room = first[: limit - 1]
+        if not first[limit - 1].isspace():
+            cut = room.rfind(" ")
+            room = room[:cut] if cut > 0 else room
+        return room.rstrip(" ,;:-") + "…"
+    if len(sentences) > 1 and len(first) + 1 + len(sentences[1]) <= limit:
+        return f"{first} {sentences[1]}"
+    return first
+
+
 def from_look(row: Any) -> dict[str, str]:
-    """A look card: the look's own fields; a missing or too long one stands in as the claim, the trade or the ugly line."""
+    """A look card: the look's own fields. A missing or too long In short / The risk stands in as the claim / the ugly line,
+    shortened. What you get is the look's own text or empty: `trade` is a cost, shown as What it costs (#1288)."""
     own = stored_of(row)
-    fallback = {
-        "summary": _clip(row.claim or row.title or ""),
-        "gain": _clip(row.trade or ""),
-        "risk": _clip(row.ugly or ""),
-    }
+    fallback = {"summary": _clip(row.claim or row.title or ""), "risk": _clip(row.ugly or "")}
     default = {
         "summary": "The look did not say what it found.",
-        "gain": "The look did not say what you get.",
         "risk": "The look did not say how it may be wrong. Read the evidence before you decide.",
     }
-    return {k: own.get(k) or fallback[k] or default[k] for k in FIELDS}
+    out = {k: own.get(k) or shorten(fallback[k]) or default[k] for k in ("summary", "risk")}
+    return {"summary": out["summary"], "gain": own.get("gain", ""), "risk": out["risk"]}
+
+
+_TITLES = {  # the wording of the creators in runtime/challenger_brain.py, with the note named by its title
+    "B3": 'Does the note "{t}" change anything?',
+    "B4": 'Does the note "{t}" mislead?',
+    "B5": 'Should the note "{t}" go everywhere?',
+    "B8": 'Why does the note "{t}" not arrive?',
+}
+
+
+def shown_title(row: Any, titles: dict[str, str] | None) -> str:
+    """The title of a card as shown (#1288): a brain card names its note by the note's title, not its file name. A note that
+    is not in the index keeps the stored title. Nothing that finds a card reads this: `pattern_key` is kind and subject."""
+    pattern = _TITLES.get(_kind_of(row))
+    title = (titles or {}).get(row.subject or "")
+    if pattern is None or not title:
+        return row.title
+    t = " ".join(title.split())
+    t = t if len(t) <= TITLE_CUT else t[: TITLE_CUT - 1].rstrip() + "…"
+    return pattern.format(t=t)
+
+
+def note_titles(vault: Any, repo: str | None) -> dict[str, str]:
+    """`{note id: title}` of a repo's notes; `{}` when the index cannot be read (the stored title then shows)."""
+    if vault is None:
+        return {}
+    from . import brain_index
+
+    try:
+        return {n.id: n.title for n in brain_index.list_notes(vault, repo) if n.title}
+    except Exception:  # noqa: BLE001 - the texts do not depend on the index
+        return {}
 
 
 def plain_of(row: Any, titles: dict[str, str] | None = None) -> dict[str, str]:

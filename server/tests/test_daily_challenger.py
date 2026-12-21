@@ -276,3 +276,16 @@ def test_the_digest_carries_the_line_and_sends_with_nothing_else(d):
 
     (event,) = store.events_of(d.ctx.engine, kinds=["digest"])
     assert event.text == "Challenger: 1 new, 1 proven and waiting for you, $0.00 of $25 used"
+
+
+def test_the_packet_names_a_brain_card_by_its_note_title(monkeypatch):
+    note = "repos/o/r/gotchas/merging-main-can-trip-states-guard-test"
+    card = ChallengeRow(id=3, target="brain", kind="B3", subject=note, state="your_call", evidence_json="[]",
+                        title="Does merging-main-can-trip-states-guard-test change anything?")
+    monkeypatch.setattr(daily_facts, "_open_challenges", lambda rt: [card])
+    monkeypatch.setattr(daily_facts, "_finished", lambda rt, recap: [])
+    monkeypatch.setattr(daily_facts, "_note_titles", lambda rt: {note: "Merging main can trip test_states_guard"})
+    monkeypatch.setattr(daily_facts, "project_redactor", lambda project: SimpleNamespace(text=lambda t: t))
+    packet = daily_facts.challenger_packet(SimpleNamespace(project=None), None)
+    assert 'Does the note "Merging main can trip test_states_guard" change anything?' in packet
+    assert "merging-main-can-trip" not in packet

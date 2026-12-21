@@ -80,7 +80,7 @@ export const STATE_LABEL: Record<ChallengeState, string> = { new: 'New', testing
 export function draftOf(c: Pick<Challenge, 'id' | 'proposal_text' | 'trade'>): { title: string; body: string } {
   const first = c.proposal_text.split(/(?<=[.!?])\s|\n/)[0]?.trim() || `Challenge ch-${c.id}`
   const title = first.length > 90 ? `${first.slice(0, 89)}…` : first
-  const body = [c.proposal_text, c.trade && `You get: ${c.trade}`, `From Challenger card ch-${String(c.id).padStart(4, '0')}.`].filter(Boolean).join('\n\n')
+  const body = [c.proposal_text, c.trade && `It costs: ${c.trade}`, `From Challenger card ch-${String(c.id).padStart(4, '0')}.`].filter(Boolean).join('\n\n')
   return { title, body }
 }
 

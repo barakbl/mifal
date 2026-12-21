@@ -47,7 +47,7 @@ class ChallengePlain(BaseModel):
     """#1281: the three plain texts of a card, always filled, at most 2 short sentences each (docs/challenger.md "Plain texts")."""
 
     summary: str  # In short: what was found and what is proposed
-    gain: str  # What you get: what is better after the change
+    gain: str = ""  # What you get: what is better after the change; empty for a look card without its own text (#1288)
     risk: str  # The risk: what can go wrong, and how sure this is
 
 
