@@ -275,6 +275,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["challenger", "show", "7"], {"id": 7, "state": "your_call"}),
         (["challenger", "accept", "7"], {"ok": True, "id": 7, "state": "applied"}),
         (["challenger", "dismiss", "7", "--reason", "no"], {"ok": True, "id": 7, "outcome": "dismissed"}),
+        (["challenger", "undo", "7"], {"ok": True, "id": 7}),
         (["triage", "list"], {"items": [{"number": 7}]}),
         (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
         (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),

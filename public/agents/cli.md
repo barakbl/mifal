@@ -54,6 +54,7 @@ commands:
   challenger list      List the Challenger's challenges, newest first.
   challenger show      Show one challenge with its evidence and everything that happened to it.
   challenger accept    Accept the proposal of a challenge that waits for your call.
+  challenger undo      Mark an applied change as undone (the offer after "did not work").
   challenger dismiss   Dismiss a challenge with a reason.
   service install      Write the launchd agent and load it (safe to run again).
   service uninstall    Stop the agent and remove its plist.
@@ -1022,6 +1023,26 @@ exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challeng
 changes: the running server: a challenge in your_call becomes applied
 needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
 example: mifal challenger accept 7
+```
+
+## mifal challenger undo
+
+```text
+mifal challenger undo ID [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Mark an applied change as undone (the offer after "did not work").
+args:
+  ID  int, required  Challenge id (see `mifal challenger list`).
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, id}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (already undone, or the Challenger is off)
+changes: the running server: records that an applied change was taken back (an event and the score); it does not reverse the change itself (#1217)
+needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
+example: mifal challenger undo 7
 ```
 
 ## mifal challenger dismiss

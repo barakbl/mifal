@@ -141,7 +141,18 @@ def format_challenges(rows: list[dict[str, Any]], *, color: bool) -> list[str]:
     for c in rows:
         state = style(c["state"], "yellow" if c["state"] == "your_call" else "gray", color=color)
         lines.append(f"{style('#' + str(c['id']), 'blue', color=color)} {c['kind']:<4} {c['target']:<6} {state:<9} {one_line(c['title'], 60)}  {ago(c.get('created_at'))}")
+        lines.extend(_effect_lines(c.get("effect")))
     return lines or ["No challenges."]
+
+
+def _effect_lines(eff: dict[str, Any] | None) -> list[str]:
+    """The expected effect of an applied change (#1219): what should improve, by when, and where it stands."""
+    if not eff:
+        return []
+    line = f"  expected: {clean(eff.get('text'))} - {eff.get('status')}, due {str(eff.get('due_at') or '')[:10]}"
+    if eff.get("result") is not None and eff.get("baseline") is not None:
+        line += f" ({eff['baseline']:g} -> {eff['result']:g})"
+    return [line]
 
 
 def format_challenge(c: dict[str, Any], *, color: bool) -> list[str]:
@@ -154,6 +165,7 @@ def format_challenge(c: dict[str, Any], *, color: bool) -> list[str]:
         lines.append(f"  claim: {one_line(c['claim'], 200)}")
     for e in c.get("evidence") or []:
         lines.append(f"  evidence: {e.get('type')} {clean(e.get('ref'))}" + (f" - {one_line(e['fact'], 100)}" if e.get("fact") else ""))
+    lines.extend(_effect_lines(c.get("effect")))
     if c.get("proposal_kind") not in (None, "none"):
         lines.append(f"  proposal ({c['proposal_kind']}): {one_line(c.get('proposal_text', ''), 200)}")
     for ev in c.get("events") or []:

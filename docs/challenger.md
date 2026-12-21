@@ -176,6 +176,25 @@ Global settings, key `challenger` (`GET` and `PUT /api/settings`, like the board
 
 The toggle `mifal-1204-challenger` is in `FEATURES` (`server/src/mifal/features.py`), Off by default (`docs/toggles.md`).
 
+## Did it help? (#1219)
+
+A change is not done when it is applied. On accept (`your_call` -> `applied`) code stores the **expected effect** in `challenge_effects`: the number, the direction, the size and the window in days, with the baseline (the number over the window before). Code picks it per kind, not the agent (`EXPECTED` in `server/src/mifal/challenge_effects.py`):
+
+| Kind | Number | Direction, size, window |
+|---|---|---|
+| R1 | the rework share of merged tickets (#1214) | down 15%, 14 days |
+| S1 | the cost per merged ticket (#1214; the scorecards keep no review cost, so v1 uses this one) | down 15%, 14 days |
+| any other | the cases of that kind (`challenge_cases`) | down 50%, 14 days |
+
+The number is repo-wide in v1 (no filter by kind of ticket). The card shows the sentence (`effect.text`, e.g. "the rework share down 15% within 14 days").
+
+A daily sweep (the brain upkeep of the runtime, behind the toggle) settles every effect whose window has ended: the number over `[applied, applied + window)` against the baseline. It closes the challenge `worked` (reached the direction and size) or `did_not_work`. Under 10 merged tickets in a period (#1214) there is no data: the effect stays `pending` and the next sweep looks again; nothing is guessed. A change that did not work is offered for **Undo**: an Inbox item "Did not work: ... Undo?" until `POST /challenges/{id}/undo`, which records the Undo, an event and the score. Reversing an own action itself is #1217.
+
+- **Markers:** `GET /api/repos/{repo}/challenges/markers?days=90` lists applied challenges (`challenge_id`, `kind`, `title`, `applied_at`, `status`, `outcome`, `metric`, `direction`, `undone`), oldest first, for the lines on the dashboard graphs.
+- **Its own score:** `GET /challenges/score?days=30` (also `GET /manager/scoreboard?role=challenger`): `opened`, `proven` (reached the owner's call), `not_proven`, `accepted`, `dismissed`, `own_actions`, `undone`, and `hit_rate` (applied changes that worked, of those settled; `few: true` under 5). Every challenge has one row in the `suggestions` ledger with role `challenger` (`problem_key` `challenge:<id>`, `expect_within_min`, `expect_sign`, outcome `worked` / `failed` / `undone` / `dismissed` / `expired`); the manager's own scoreboard and the owner pattern O5 read role `manager` only, so the Challenger's misses never count against the manager. A change that worked and was undone later keeps `worked`.
+
+With the toggle off nothing is stored, nothing runs and the routes answer 404 `feature_off`.
+
 ## Where it is stored
 
 The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger), `regressions` and `caused_by_events` (the guessed cause of a bug, `docs/triage.md` "Bugs found after merge", routes `/challenges/regressions/{number}`). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
