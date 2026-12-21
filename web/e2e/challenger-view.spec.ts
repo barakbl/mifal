@@ -194,8 +194,7 @@ test.describe('Bugs found after merge on Triage', () => {
 
 // Flows: each starts on the run page with the budget at the cap. The target pages belong to sibling tickets, so the
 // assertion is the route they are wired to.
-// Stub: R83 (/challenger page), R86 (/challenger/budget page) and R85 (Settings #challenger section) land in sibling
-// tickets (#1201); until then the URL is asserted and the landmark of the target page is not.
+// The landmark of the board and budget pages is not asserted yet (#1253); the Settings section is.
 test.describe('Challenger links', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop flow')
   const start = async (page: Page) => { await stubRun(page, makeScorecard()); await openRun(page) }
@@ -216,7 +215,9 @@ test.describe('Challenger links', () => {
   test('The cap is a setting opens Settings at the Challenger section', async ({ page }) => {
     await start(page)
     await page.getByTestId('challenger-footer').locator('a[data-action="nav"]', { hasText: 'The cap is a setting' }).click()
-    await expect(page).toHaveURL(/\/r\/alpha\/settings#challenger$/)
+    await expect(page).toHaveURL(/\/settings#challenger$/)
+    await expect(page.locator('#challenger')).toBeVisible()
+    await expect(page.getByTestId('settings-challenger-switch')).toBeVisible()
   })
 
   test('This week of $ at Paid work stopped near the cap Resets opens Budget', async ({ page }) => {

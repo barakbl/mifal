@@ -93,7 +93,7 @@ describe('Challenger view panel', () => {
     expect(meter).toHaveTextContent('This week $20 of $20')
     expect(meter).toHaveTextContent('Paid work stopped')
     expect(meter).toHaveAttribute('href', '/r/test/challenger/budget')
-    expect(screen.getByRole('link', { name: 'The cap is a setting' })).toHaveAttribute('href', '/r/test/settings#challenger')
+    expect(screen.getByRole('link', { name: 'The cap is a setting' })).toHaveAttribute('href', '/settings#challenger')
   })
 
   it('renders nothing and asks for nothing while the toggle is off, or the run is not finished', async () => {
