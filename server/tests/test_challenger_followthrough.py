@@ -426,3 +426,52 @@ def test_a_flipped_check_with_a_missing_note_does_not_close_as_worked(engine, pa
     assert settle(engine, paths, vault, home, at(3)) == [{"ticket": TICKET, "result": "error"}]
     assert ch.get_challenge(engine, cid).state == "your_call"
     assert not events(engine, ca.KIND)
+
+
+# ---- a card without a note (#1267) -------------------------------------------------------------------
+
+
+def _run_card(ctx, subject: str = "run-1") -> int:
+    paths = RuntimePaths(ctx.project)
+    paths.step_dir("5", 1, "02").mkdir(parents=True, exist_ok=True)
+    d = ch.ChallengeDraft(target="run", kind="R1", subject=subject, title="Why did this step fail twice?",
+                          evidence=[{"type": "run", "ref": "5/1", "fact": "x"}, {"type": "step", "ref": "5/1/02", "fact": "y"}])
+    cid = ch.open_challenge(ctx.engine, paths, d, NOW, home=ctx.project.home,
+                            note_exists=lambda _n: True, force_card=True).challenge_id
+    assert cid is not None
+    ch.transition(ctx.engine, cid, "your_call", NOW, who="rule")
+    return cid
+
+
+def test_api_ticket_from_a_card_without_a_note(live: TestClient) -> None:  # noqa: F811
+    _live_note(live)  # turns the Challenger on
+    ctx = ctx_of(live)
+    cid = _run_card(ctx)
+    c = f"{R}/challenges"
+    r = live.post(f"{c}/{cid}/ticket", json={"ticket": TICKET})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["state"] == "applied" and body["linked_ticket"] == TICKET and not body["linked_note"]
+    assert body["effect"]["status"] == "pending" and body["effect"]["due_at"]
+    again = live.post(f"{c}/{cid}/ticket", json={"ticket": TICKET})  # the same card, same ticket: as before
+    assert again.status_code == 200
+    other = _run_card(ctx, "run-2")
+    assert live.post(f"{c}/{other}/ticket", json={"ticket": TICKET}).status_code == 409
+    ch.transition(ctx.engine, cid, "closed", NOW, who="owner", outcome="did_not_work")
+    assert live.post(f"{c}/{cid}/ticket", json={"ticket": TICKET + 1}).status_code == 409
+
+
+def test_the_merge_of_a_ticket_without_a_note_retires_nothing_and_fails_nothing(engine, paths, vault, home):
+    paths.run_dir("5", 1).mkdir(parents=True, exist_ok=True)
+    d = ch.ChallengeDraft(target="run", kind="R1", subject="run-1", title="Why did this step fail twice?",
+                          evidence=[{"type": "run", "ref": "5/1", "fact": "x"}])
+    cid = ch.open_challenge(engine, paths, d, NOW, home=home, note_exists=lambda _n: True, force_card=True).challenge_id
+    ch.transition(engine, cid, "your_call", NOW, who="rule")
+    ch.accept(engine, cid, NOW, "owner")
+    ft.link(engine, NOW, ticket=TICKET, note_id="", source="card", challenge_id=cid, home=home)
+    ft.on_merged(engine, TICKET, at(1), home)
+    assert settle(engine, paths, vault, home, at(2)) == [{"ticket": TICKET, "result": "no_note"}]
+    assert followup(engine).settled_at is not None
+    assert ch.get_challenge(engine, cid).state == "applied"
+    assert not events(engine, ca.KIND)
+    assert (vault.path / f"{WARNS}.md").is_file()

@@ -17,7 +17,7 @@ const TICKET = '1200'
 const json = (body: unknown, status = 200) => (route: Route) => route.fulfill({ status, json: body })
 
 const FEATURES = { new: [], toggles: [{ name: 'mifal-1204-challenger', description: 'The Challenger', state: 'on', ticket: 1204, pr: null, created_at: '2026-12-01T10:00:00+00:00', changed_at: '2026-12-01T10:00:00+00:00', changed_by: 'ui', declared: true, cleanup: false }] }
-const BUDGET = { week: '2026-W52', week_starts_at: '2026-12-21T00:00:00+00:00', resets_at: '2026-12-28T00:00:00+00:00', cap_usd: 20, spent_usd: 20, reserved_usd: 0, remaining_usd: 0, by_kind: {}, by_challenge: [], by_billing: {}, blocked: { reason: 'budget_cap', message: 'error: cap reached. next: raise it' }, weeks: [] }
+const BUDGET = { week: '2026-W52', week_starts_at: '2026-12-21T00:00:00+00:00', resets_at: '2026-12-28T00:00:00+00:00', cap_usd: 20, spent_usd: 20, reserved_usd: 0, remaining_usd: 0, by_kind: {}, by_challenge: [], by_billing: {}, blocked: { reason: 'budget_cap', message: 'error: cap reached. next: raise it' }, weeks: [], ledger: [] }
 
 function record(shot: { requirement: string; screen: string; state: string; viewport: string; theme: string; file: string }) {
   const index = path.join(SHOTS, 'index.json')

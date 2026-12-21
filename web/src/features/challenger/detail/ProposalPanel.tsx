@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import type { ChallengeDetail } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { Banner } from '../Banners'
-import { cardRef, draftOf, hasNote } from '../lib'
+import { cardRef, draftOf } from '../lib'
 
 const H = 'text-xs font-semibold tracking-wide text-muted-foreground uppercase'
 
@@ -32,7 +32,6 @@ export function ProposalPanel({ c, repo, ticketError, creating, onRetry }: {
           <p className="text-sm font-semibold">{draft.title}</p>
           <pre className="rounded-md bg-muted px-3 py-2 font-sans text-sm whitespace-pre-wrap">{draft.body}</pre>
           <p className="text-xs text-muted-foreground">The ticket is not filed until you click Create ticket. The Challenger never files one itself.</p>
-          {!hasNote(c) && <p className="text-xs text-destructive" data-testid="no-note">This card names no note, so a ticket cannot be linked to it. Nothing can be created from here.</p>}
         </div>
       )}
       {c.proposal_kind === 'setting_change' && (

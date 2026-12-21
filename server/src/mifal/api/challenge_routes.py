@@ -315,7 +315,7 @@ def undo(challenge_id: int, request: Request) -> Challenge:
 
 @router.post("/{challenge_id}/ticket", response_model=Challenge)
 def ticket(challenge_id: int, body: ChallengeTicketRequest, request: Request) -> Challenge:
-    """#1218: the owner created a ticket from this card. Links card, ticket, note and fact check; a card in `your_call` moves
+    """#1218: the owner created a ticket from this card. Links card, ticket and, when the card names one, its note and fact check (a link without a note retires nothing); a card in `your_call` moves
     to `applied`. When the ticket's PR merges its fact check runs. 404 unknown; 409 closed; 422 a bad ticket number."""
     _gate(request)
     ctx = ctx_of(request)
@@ -327,10 +327,6 @@ def ticket(challenge_id: int, body: ChallengeTicketRequest, request: Request) ->
             note = card.subject
         else:
             note = next((e["ref"] for e in json.loads(card.evidence_json or "[]") if e.get("type") == "note"), "")
-        if not note:
-            raise challenges.refusal(
-                422, "this card has no note to retire", "create the ticket from a card that names a note",
-            )
         linked = challenger_followthrough.link(
             ctx.engine, _now(), ticket=body.ticket, note_id=note, source="card", challenge_id=challenge_id,
             home=ctx.project.home,

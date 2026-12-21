@@ -362,6 +362,9 @@ def _settle_one(
             result = card0.outcome or "closed"
             _finish(engine, ticket, now, result)
             return result
+    if not row.note_id and row.merged_at is not None:  # a link without a note: nothing to retire, nothing failed
+        _finish(engine, ticket, now, "no_note")
+        return "no_note"
     merged = _when(row.merged_at)
     ran = _when(check.last_at) if check is not None else None
     if check is None or merged is None or ran is None or ran < merged:

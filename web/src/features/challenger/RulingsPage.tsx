@@ -11,12 +11,12 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import type { Challenge, Ruling } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { ChallengerTabs } from './ChallengerTabs'
-import { isFeatureOff, useChallenges, useRevokeRuling, useRulings } from './hooks'
+import { isFeatureOff, useChallenges, useDismissChallenge, useRevokeRuling, useRulings } from './hooks'
 import { cardRef, dayLabel, raisedAgain } from './lib'
 
 const rulingRef = (id: number) => `ru-${String(id).padStart(2, '0')}`
 
-function Row({ r, again, onRevoke, revoking }: { r: Ruling; again: Challenge | undefined; onRevoke: () => void; revoking: boolean }) {
+function Row({ r, again, onRevoke, revoking, onKeep, keeping }: { r: Ruling; again: Challenge | undefined; onRevoke: () => void; revoking: boolean; onKeep: () => void; keeping: boolean }) {
   const repo = useRepoId()
   const revoked = r.revoked_at != null
   return (
@@ -36,6 +36,11 @@ function Row({ r, again, onRevoke, revoking }: { r: Ruling; again: Challenge | u
             Raised again: cases doubled · <Link to={repoPath(repo, `/challenger/${again.id}`)} className="underline">{cardRef(again.id)}</Link>
           </Badge>
         )}
+        {again && !revoked && (
+          <Button type="button" variant="outline" size="sm" onClick={onKeep} disabled={keeping} data-testid="ruling-keep" className="max-md:h-11 max-md:w-full">
+            Keep the ruling
+          </Button>
+        )}
         {revoked ? <span className="text-xs text-muted-foreground" data-testid="ruling-revoked">Revoked {dayLabel(r.revoked_at as string)}</span> : (
           <Button type="button" variant="ghost" size="sm" onClick={onRevoke} disabled={revoking} data-testid="ruling-revoke" className="text-destructive hover:text-destructive max-md:h-11 max-md:w-full">
             Revoke
@@ -54,6 +59,7 @@ export default function RulingsPage() {
   const q = useRulings(repo, showRevoked)
   const owner = useChallenges(repo, 'owner')
   const revoke = useRevokeRuling(repo)
+  const dismiss = useDismissChallenge(repo)
   const off = q.isError && isFeatureOff(q.error)
   const list = q.data ?? []
   return (
@@ -82,7 +88,8 @@ export default function RulingsPage() {
                 </div>
               ) : (
                 <ul className="grid gap-3" data-testid="rulings-list">
-                  {list.map((r) => <Row key={r.id} r={r} again={raisedAgain(r, owner.data ?? [])} revoking={revoke.isPending}
+                  {list.map((r) => <Row key={r.id} r={r} again={raisedAgain(r, owner.data ?? [])} revoking={revoke.isPending} keeping={dismiss.isPending}
+                    onKeep={() => { const a = raisedAgain(r, owner.data ?? []); if (a) dismiss.mutate({ id: a.id, reason: r.reason }, { onSuccess: () => toast.success(`${cardRef(a.id)} dismissed, the ruling stands`), onError: (e) => toast.error('Could not dismiss the card', { description: e.message }) }) }}
                     onRevoke={() => revoke.mutate(r.id, { onSuccess: () => toast.success(`${rulingRef(r.id)} revoked`), onError: (e) => toast.error('Could not revoke', { description: e.message }) })} />)}
                 </ul>
               )}

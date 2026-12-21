@@ -1,15 +1,17 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import { ChallengeThis } from './ChallengeThis'
+import { resetLooks } from './lookStore'
 import { BUDGET_UNDER } from './fixtures'
 
-vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), challengeLook: vi.fn(), getChallengeBudgetFull: vi.fn(), listRuns: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), challengeLook: vi.fn(), getChallengeBudgetFull: vi.fn(), getGlobalSettings: vi.fn(), listRuns: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -21,6 +23,8 @@ const page = (mobile = false) => {
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetLooks()
+  m.getGlobalSettings.mockResolvedValue({ challenger: { look_max_usd: 1 } })
   m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
   m.getChallengeBudgetFull.mockResolvedValue(BUDGET_UNDER)
   m.listRuns.mockResolvedValue([])
@@ -67,5 +71,46 @@ describe('ChallengeThis', () => {
     page()
     await waitFor(() => expect(m.getChallengeBudgetFull).toHaveBeenCalled())
     await waitFor(() => expect(screen.queryByTestId('challenge-this')).toBeNull())
+  })
+
+  it('says the price of the settings', async () => {
+    m.getGlobalSettings.mockResolvedValue({ challenger: { look_max_usd: 2 } })
+    page()
+    await userEvent.click(await screen.findByTestId('challenge-this'))
+    await waitFor(() => expect(screen.getByTestId('ct-cost')).toHaveTextContent('A look costs at most $2.00'))
+  })
+
+  const closeWhileLooking = async () => {
+    page()
+    await userEvent.click(await screen.findByTestId('challenge-this'))
+    await userEvent.click(await screen.findByTestId('ct-start'))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('challenge-this-dialog')).toBeNull())
+    expect(toast.info).toHaveBeenCalledTimes(1)
+  }
+
+  it('still shows the card that was made after the dialog was closed while the look ran', async () => {
+    let done: (v: unknown) => void = () => {}
+    m.challengeLook.mockReturnValue(new Promise((res) => { done = res }))
+    await closeWhileLooking()
+    done({ outcome: 'card', challenge_id: 151, reason: '' })
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Card ch-0151 made', expect.objectContaining({ action: expect.anything() })))
+    expect(m.challengeLook).toHaveBeenCalledTimes(1)
+  })
+
+  it('still shows a failed look after the dialog was closed', async () => {
+    let done: (v: unknown) => void = () => {}
+    m.challengeLook.mockReturnValue(new Promise((_res, rej) => { done = rej }))
+    await closeWhileLooking()
+    done(new HttpError(429, 'error: the weekly cap is reached. next: raise it'))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('the weekly cap is reached'), expect.anything()))
+  })
+
+  it('shows a dropped look as a toast when the dialog is gone', async () => {
+    let done: (v: unknown) => void = () => {}
+    m.challengeLook.mockReturnValue(new Promise((res) => { done = res }))
+    await closeWhileLooking()
+    done({ outcome: 'dropped', challenge_id: null, reason: 'The evidence pointed at nothing.' })
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('The evidence pointed at nothing.', expect.anything()))
   })
 })

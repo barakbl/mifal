@@ -27,7 +27,7 @@ export function ChallengerSeat({ ids }: { ids: number[] }) {
         <ol className="flex list-decimal flex-col gap-2.5 pl-5">
           {named.map((c) => (
             <li key={c.id} data-testid={`seat-challenge-${c.id}`}>
-              <Link to={`${repoPath(repo, '/challenger')}?open=${c.id}`} className="font-medium underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">{c.title}</Link>
+              <Link to={repoPath(repo, `/challenger/${c.id}`)} className="font-medium underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">{c.title}</Link>
               <span className="mt-1 flex flex-wrap items-center gap-1.5">
                 <EvidenceChip level={c.evidence_level} count={c.evidence.length} />
                 <CostChip amount={c.cost_amount} unit={c.cost_unit} />
