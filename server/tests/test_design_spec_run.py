@@ -189,7 +189,8 @@ def test_the_walks_app_gets_the_same_isolation_and_never_the_address_of_the_serv
     monkeypatch.setattr(da, "_wait_up", up)
     monkeypatch.setattr(da, "_walk_app", walked)
     asyncio.run(da._playwright_walker(ctx))
-    assert "MIFAL_HOME" not in seen.read_text()
+    homes = [ln for ln in seen.read_text().splitlines() if ln.startswith("MIFAL_HOME=")]
+    assert len(homes) == 1 and homes[0] != f"MIFAL_HOME={tmp_path / 'service-home'}" and "service-home" not in homes[0]
     refused = asyncio.run(da._playwright_walker(da.Ctx([], [], tmp_path, tmp_path, "true", "http://127.0.0.1:8765", tmp_path)))
     assert refused.status == "unavailable" and "running mifal" in refused.note
 
@@ -412,3 +413,30 @@ def test_a_timed_out_run_could_not_run(tmp_path):
     assert result.state == "could_not_run" and "longer than 5 s" in result.reason
     assert os.environ.get("MIFAL_SPEC_SHOTS_DIR") is None
 
+
+
+def test_a_timed_out_run_keeps_what_it_printed(tmp_path):
+    root = tmp_path / "wt"
+    (root / "web" / "e2e").mkdir(parents=True)
+    (root / "web" / "playwright.config.ts").write_text("")
+
+    def hung_install(cmd, cwd, env, timeout=None):
+        raise subprocess.TimeoutExpired(cmd, timeout, output=b"npm http fetch GET stuck")
+
+    dsr.RUNNER, dsr.INSTALLER = FakeRunner(), hung_install
+    result = dsr.run_specs(root, ["web/e2e/s.spec.ts"], tmp_path / "shots", 5)
+    assert result.state == "could_not_run" and "stuck" in result.output_tail
+    (root / "web" / "node_modules").mkdir()
+
+    def hung(cmd, cwd, env, timeout=None):
+        raise subprocess.TimeoutExpired(cmd, timeout, output="line 1\nwaiting for the server")
+
+    dsr.RUNNER = hung
+    result = dsr.run_specs(root, ["web/e2e/s.spec.ts"], tmp_path / "shots", 5)
+    assert result.state == "could_not_run" and "waiting for the server" in result.output_tail
+
+
+def test_run_captured_returns_the_output_printed_before_a_timeout(tmp_path):
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        dsr.run_captured(["sh", "-c", "echo hello-before-hang; exec sleep 30"], tmp_path, dict(os.environ), timeout=1)
+    assert b"hello-before-hang" in caught.value.output

@@ -59,6 +59,10 @@ def run_captured(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float 
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            _kill_group(proc)
+            sink.seek(0)  # what it printed before the hang is the clue: keep it on the exception
+            raise subprocess.TimeoutExpired(cmd, timeout, output=sink.read()) from exc
         except BaseException:
             _kill_group(proc)
             raise
@@ -69,6 +73,11 @@ def run_captured(cmd: list[str], cwd: Path, env: dict[str, str], timeout: float 
 #: the seams of the tests
 RUNNER: Callable[..., Ran] = run_captured
 INSTALLER: Callable[..., Ran] = run_captured
+
+
+def _out(exc: subprocess.TimeoutExpired) -> str:
+    out = exc.output
+    return out.decode("utf-8", "replace") if isinstance(out, bytes) else (out or "")
 
 
 def tail(text: str) -> str:
@@ -176,8 +185,8 @@ def run_specs(root: Path, specs: list[str], shots: Path, timeout_s: float) -> Sp
         if not (cwd / "node_modules").is_dir():
             try:
                 install = INSTALLER(["npm", "ci"], cwd=cwd, env=env, timeout=WEB_INSTALL_TIMEOUT_S)
-            except subprocess.TimeoutExpired:
-                return _could_not(f"`npm ci` took longer than {int(WEB_INSTALL_TIMEOUT_S)} s", specs=specs)
+            except subprocess.TimeoutExpired as exc:
+                return _could_not(f"`npm ci` took longer than {int(WEB_INSTALL_TIMEOUT_S)} s", _out(exc), specs)
             except OSError as exc:
                 return _could_not(f"`npm ci` could not start: {exc}", specs=specs)
             if install.code != 0:
@@ -187,8 +196,8 @@ def run_specs(root: Path, specs: list[str], shots: Path, timeout_s: float) -> Sp
         cmd = ["npx", "--no-install", "playwright", "test", *rel, "--reporter=line,json"]
         try:
             ran = RUNNER(cmd, cwd=cwd, env=env, timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            return _could_not(f"the screenshot tests took longer than {int(timeout_s)} s", specs=specs)
+        except subprocess.TimeoutExpired as exc:
+            return _could_not(f"the screenshot tests took longer than {int(timeout_s)} s", _out(exc), specs)
         except OSError as exc:
             return _could_not(f"the screenshot tests could not start: {exc}", specs=specs)
         failed = _failed_files(report)

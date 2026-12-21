@@ -841,6 +841,9 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
     scratch = Path(tempfile.mkdtemp(prefix="mifal-design-walk-"))
     try:
         env = design_spec_run.isolated_env(scratch)
+        home = scratch / "home"  # a home of its own: never the registry of the running service
+        home.mkdir()
+        env["MIFAL_HOME"] = str(home)
         log_file = (scratch / "app.log").open("wb")
     except OSError as exc:
         shutil.rmtree(scratch, ignore_errors=True)
