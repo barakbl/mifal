@@ -55,9 +55,19 @@ One more move exists, for the follow-through only: `applied` -> `your_call` when
 
 `applied` closes as `worked` or `did_not_work`. `dismissed` needs a reason (see Owner cards). `not_proven` is for a challenge whose test did not prove it.
 
+**A card with a proposal waits (#1276).** A card made with a `proposal_kind` other than `none` goes to `your_call` at once, with a `state` event (`new` -> `your_call`, who = the maker). This holds for cards of rules, of looks and of the owner patterns that carry a proposal. A card without a proposal stays `new`. "Look closer" on a card without a proposal: when the look proposes something, the card takes it (`proposal_kind`, text, trade, ugly) and goes to `your_call`; a proposal that is already there is never replaced. A fact check that waits for approval or is running does not hold a card back: the card lists it in `linked_fact_checks`.
+
+**At most 3 cards of rules wait per target.** `challenges.RULE_WAIT_MAX = 3` cards with `source = rule` in `your_call` per target (`brain`, `run`, `setup`). The others stay `new` and move up when one leaves `your_call` (answered, dismissed), the ones with the most cases first, then the oldest. Owner cards keep their own limit (`owner_cards_open_max`); cards of paid looks (`source = look`) and over-limit own-action cards are not counted and never wait. `source` (`rule | look | owner`) is stored on the card; a look that gives a proposal to a rule card makes it a `look` card.
+
 ## The card rule
 
 A card needs 3 cases in 30 days, or one case that cost $10 or more. One bad run alone gets a note on its scorecard, not a card.
+
+**A case is something that happened, not a day that passed (#1276).** The same kind, subject and run is never counted twice (`challenges.open_once`, also used by the run rules): B1 (restated and environment), B3, B4 and B8 make one case per run that shows the finding. Four daily passes on unchanged data give the cases of one pass; a new run that shows the finding adds exactly one. Cases of a card the owner dismissed stay with it, so a dismissed card comes back only with 3 new runs after the dismissal.
+
+**Measured rules (B5, B7, B10)** measure many steps or two texts, so one measurement is enough for a card (`challenges.open_measured`; its run_ref is `measure:<kind>:<subject>`). While that card is open a later pass updates its claim, title, evidence and `measure_json` and adds no case. After a dismissal a new card comes back only when a note's text changed (a hash of the text), or its share (B5) or size in bytes (B7, B10) is at least 1.5 times what it was when the card was last updated. B11 stays a note: one case of B1 per note (`run_ref` = `note:<id>`), never a card on its own.
+
+**One note, at most one waiting card from the rules.** When several rules match one note, the first in the order B4, B3, B8, B1, B7, B5 makes the card and the others are added to it as evidence (an `evidence_added` event, no case). B10 names no note and is not merged. A card that is already open for the note keeps the card: a later rule only adds evidence to it.
 
 ## Owner cards
 
@@ -77,7 +87,8 @@ It may: retire a note, turn a note's filler off or on, queue a note for a rewrit
 - **Retire** goes through the vault's own path: the move waits in the pending worktree (`retired_by: challenger`, reason `Challenger: <why>`), then `approve(keep_rest=True)` merges only that note. It is refused (409) while a librarian run holds the vault. **Filler off/on** uses the #1192 rule: *off* is refused (409, not counted) for a note that is already off, *on* for one that is not off. An explicit off is the table `brain_filler_off`; it holds until a later "on". **Queue a rewrite** adds a re-check row with the reason `challenger` (409 when the note already waits).
 - **Reported.** Each action is one `own_action` challenge event (`who: challenger`, `data`: `action`, `note`, `title`, `why`, `undo`), an Inbox notice (kind `challenger_action`, "The Challenger retired a note: <title>", for 7 days or until undone) and a count for the daily line (`data.action`).
 - **Undo** writes an `own_action_undone` event (the action's event is never edited) and moves the retired note back, restores the filler rows, or drops the queued row. 409 with the reason when the note changed since: a retired note edited or moved, its old path taken, a filler row changed, the note edited, or the librarian already took the rewrite. An undo does not give the week's count back.
-- **Limit.** `own_actions_per_week` (5) per ISO week (Monday 00:00 UTC). Past it nothing changes: the action becomes a card in `your_call` (`proposal_kind: own_action`, an `own_action_over_limit` event); accepting that card does not run the action. A card that already carries a ticket draft or a setting change, or is closed, is never overwritten: a separate `own_action` card is opened, and the result's `moved` says whether it reached `your_call`. One action runs at a time (a lock around the count, the change and the event), so two requests cannot both take the 5th slot.
+- **Limit.** `own_actions_per_week` (5) per ISO week (Monday 00:00 UTC). Past it nothing changes: the action becomes a card in `your_call` (`proposal_kind: own_action`, an `own_action_over_limit` event); accepting it runs the action (see "Do it"). A card that already carries a ticket draft or a setting change, or is closed, is never overwritten: a separate `own_action` card is opened, and the result's `moved` says whether it reached `your_call`. One action runs at a time (a lock around the count, the change and the event), so two requests cannot both take the 5th slot.
+- **"Do it" (#1276).** A card stores its action and note as fields (`action`, `action_note`), not only as text; a look whose `own_action` names no known action or no existing note is stored as a `ticket_draft`. For an `own_action` card in `your_call` the button is "Do it", with the action in words ("Queue the note for a rewrite"). `POST /challenges/{id}/accept` runs the action first, under one lock (so a double click runs it once: the second click finds the card `applied`, 409), then moves the card to `applied` with its Undo. The owner's yes replaces evidence level 2, and the event carries `by_owner: true`: it does not count against `own_actions_per_week`. When the action is refused (409, the note already waits, the librarian runs), nothing is written, the card stays in `your_call` and the page shows the reason. Nothing is written to the brain before the click. A `setting_change` card has the button "I changed it" and a link to Settings: mifal does not change a setting for the owner; accepting only moves the card.
 - **Undo for #1219.** `challenger_actions.undo` is the reversal behind #1219's Undo. It uses the action's own `own_action` event (its `data.undo` record: blob sha and filler/re-check rows) as the effect record; no separate #1219 effect record exists on this branch.
 - API: `POST /challenges/actions`, `GET /challenges/actions`, `POST /challenges/actions/{event}/undo`. The Undo buttons on screens are #1202 and #1203.
 - **Two Undo routes.** `POST /challenges/actions/{event}/undo` reverses one own action (the low-level route). `POST /challenges/{id}/undo` (#1219) is the card's Undo, the one screens call: it first reverses every not-yet-undone own action taken for that card through `challenger_actions.undo`, refusing with the same 409 (and recording nothing) when the note changed since, then records the Undo, the event and the score. A card whose change was not an own action only records, as before.
@@ -177,10 +188,25 @@ A look is a paid, read-only call of the `challenger` role (`runtime/challenger_l
 `runtime/challenger_brain.py` runs once a day (the marker `challenger-brain:daily`), only with the toggle on, and calls no
 model. B1: a note of kind environment or test-howto whose problem was logged 2 or more times in 14 days after the note was
 written, or any note restated 3 times in 30 days; a note that already has an "Agents keep re-learning" item gets no
-challenge. B11: a note of kind environment, test-howto or flaky-test written in the last day opens a B1 check. B3 (2 or more fix rounds that had the note, fixed no more often than the fix rounds of failures no note warns about), B4
+challenge. B11: a note of kind environment, test-howto or flaky-test written in the last day adds one case of B1 for that note (once per note; it never makes a card alone). B3 (2 or more fix rounds that had the note, fixed no more often than the fix rounds of failures no note warns about), B4
 (2 failures with the note in the prompt in 30 days), B8 (2 missed deliveries in 30 days). B5: delivered
 in 40% or more of at least 5 steps in 7 days. B7: two notes with 80% or more of their words in common. B10: more than 6000
 bytes of brain per prompt and under half the notes in it with a reason (`failure` or `paths`).
+
+**Proposals that can be done (#1276).** The rules write them in code (`runtime/challenger_proposals.py`), not a model:
+
+| Rule | Proposal |
+|---|---|
+| B1 | `ticket_draft`: fix the cause, with the note, the runs and the failure text. When an open "Fix the cause" ticket exists already (`env_problems.ticket_number`): no second draft, `proposal_kind none`, the card's `linked_ticket` is that ticket |
+| B3, B4, B8, B5 | `own_action` `queue_rewrite` of the note, with the reason (B8: the paths or failure text it lacks; B5: narrow it) |
+| B7 | `own_action` `queue_rewrite` of the shorter note, naming the other one |
+| B10 | `ticket_draft`: lower the filler, with the measured bytes and reason share |
+| R3, R4, R5 | `ticket_draft`: tune the reviewer's agent file in `.mifal/agents/` |
+| R6 | `ticket_draft` when a first-cause step exists, else `none` |
+| R1, R7, R10, R11, R12 | `none`: the claim names nothing in the repo that can be changed |
+| S1, S2, S8, S9 | `setting_change` |
+
+A ticket draft has a title line (one sentence, at most 90 characters, so the form's `draftOf` takes it as the title), `Problem:` with its numbers, `Runs:` and `Done when:`.
 
 The measured librarian triggers ("failure with the note", "missed delivery") have their own daily slot (`measured:daily`) in
 `maybe_brain`, so a repo whose re-check queue is empty still queues the first note. Like the rules, it runs only with the toggle on.

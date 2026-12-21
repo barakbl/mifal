@@ -775,7 +775,8 @@ def _challenger_default(req: AgentRequest) -> dict[str, Any]:
     """Issue #1213, a look of the Challenger: one valid challenge whose evidence is the run (`Run: T/S` in the brief) and
     its first step (the line "step `T/S/id`"), or the first note of a notes brief. `[fake:look-missing-step]` cites a step that
     does not exist (the look is dropped); `[fake:look-bad-title]` answers a title that is not a question (invalid). `[fake:look-fact-check]` adds a fact check,
-    `[fake:look-bad-fact-check]` one that `fact_checks.create` refuses (#1265)."""
+    `[fake:look-bad-fact-check]` one that `fact_checks.create` refuses (#1265). `[fake:look-ticket-draft]` proposes a ticket and
+    `[fake:look-own-action=<action>:<note>]` an own action (#1276)."""
     prompt = req.prompt
     run = re.search(r"^Run: (\d+/\d+)$", prompt, re.MULTILINE)
     step = re.search(r"step `(\d+/\d+/[^`]+)`", prompt)
@@ -798,12 +799,19 @@ def _challenger_default(req: AgentRequest) -> dict[str, Any]:
         }
     elif "[fake:look-bad-fact-check]" in prompt:  # `fact_checks.create` refuses it: the card stays
         fact_check = {"script": "true", "timeout_s": 600, "proves": "A timeout that is too long."}
+    proposal: dict[str, Any] = {"proposal_kind": "none", "proposal_text": ""}
+    if "[fake:look-ticket-draft]" in prompt:  # #1276: a look that proposes a ticket
+        proposal = {"proposal_kind": "ticket_draft", "proposal_text": "Fix the rework in this run\n\nProblem: part of the run was done again.\n\nDone when: it is not."}
+    own = re.search(r"\[fake:look-own-action=(\S+?):([^\]\s]+)\]", prompt)
+    if own is not None:  # an own action: `<action>:<note id>`; an unknown action or note is stored as a ticket_draft
+        proposal = {"proposal_kind": "own_action", "proposal_text": "Queue the note for a rewrite.", "own_action": own.group(1), "own_action_note": own.group(2)}
     return {
+        **proposal,
         "fact_check": fact_check,
         "what_happened": "Fake look: the run passed and cost more than it needed to.",
         "title": "Did this run pass?" if "[fake:look-bad-title]" not in prompt else "This is not a question",
         "claim": "Fake claim: part of the run was done again.", "kind": kind, "evidence": evidence,
-        "proposal_kind": "none", "proposal_text": "", "trade": "Fake trade: a look costs a little.",
+        "trade": "Fake trade: a look costs a little.",
         "ugly": "Fake ugly line: the rework may have been needed.",
     }
 

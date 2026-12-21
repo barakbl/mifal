@@ -2085,9 +2085,9 @@ def challenger_show(number: ChallengeArg, as_json: JsonOpt = False, repo: IssueR
 
 
 @challenger_app.command("accept")
-@doc(changes="the running server: a challenge in your_call becomes applied", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, state}", example="mifal challenger accept 7", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, or the Challenger is off)")
+@doc(changes="the running server: a challenge in your_call becomes applied; a card that proposes an own action runs it first (queues the note for a rewrite, retires it, or switches its filler), as your yes", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, state}", example="mifal challenger accept 7", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, the action was refused and the card stays in your_call, or the Challenger is off)")
 def challenger_accept(number: ChallengeArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
-    """Accept the proposal of a challenge that waits for your call."""
+    """Accept the proposal of a challenge that waits for your call. An own action is run first; when it is refused the card stays."""
     _refuse_for_agents("challenger accept")
     client = _issue_client(repo, url, home)
     if dry_run:

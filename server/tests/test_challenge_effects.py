@@ -32,7 +32,7 @@ def card(client, kind="R1", subject="web", state="your_call", proposal="setting_
                           proposal_kind=proposal, evidence=[{"type": "run", "ref": "5/1", "fact": "x"}])
     r = ch.open_challenge(c.engine, ch.RuntimePaths(c.project), d, at, home=c.project.home)
     assert r.outcome == "card"
-    if state:
+    if state and ch.get_challenge(c.engine, r.challenge_id).state != state:  # a card with a proposal waits at once
         ch.transition(c.engine, r.challenge_id, state, at, who="challenger")
     return r.challenge_id
 
@@ -186,10 +186,10 @@ def test_markers_list_applied_challenges(client, on):
 
 def test_the_score_and_the_hit_rate_match_a_fixture(client, on):
     engine = ctx_of(client).engine
-    ids = [card(client, subject=f"s{i}", state=None) for i in range(6)]
-    own = card(client, subject="own", state=None, proposal="own_action")  # 7th
-    for i in ids[:4] + [own]:
-        ch.transition(engine, i, "your_call", NOW, who="challenger")  # 5 proven
+    ids = [card(client, subject=f"s{i}", state=None, proposal="none") for i in range(6)]
+    own = card(client, subject="own", state=None, proposal="own_action")  # 7th: a proposal waits in your_call at once
+    for i in ids[:4]:
+        ch.transition(engine, i, "your_call", NOW, who="challenger")  # 5 proven with the own card
     ch.transition(engine, ids[4], "closed", NOW, who="challenger", outcome="not_proven")
     ch.transition(engine, ids[5], "closed", NOW, who="challenger", outcome="not_proven")
     ch.dismiss(engine, ids[3], NOW, "owner", "no")

@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import type { ChallengeDetail } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { Banner } from '../Banners'
-import { cardRef, draftOf } from '../lib'
+import { ACTION_WORDS, cardRef, draftOf } from '../lib'
 
 const H = 'text-xs font-semibold tracking-wide text-muted-foreground uppercase'
 
@@ -41,13 +41,18 @@ export function ProposalPanel({ c, repo, ticketError, creating, onRetry }: {
             <dt className="text-muted-foreground">Proposed</dt><dd>{c.proposal_text}</dd>
           </dl>
           {c.trade && <p className="rounded-md bg-muted/60 px-3 py-2 text-sm" data-testid="trade"><span className="font-medium">You get:</span> {c.trade}</p>}
-          <p className="text-xs text-muted-foreground">Setup changes are always your decision. Nothing changes until you apply it.</p>
+          <p className="text-xs text-muted-foreground" data-testid="setting-note">
+            Setup changes are always your decision. mifal doesn&apos;t change it for you: change it in{' '}
+            <Link to={repoPath(repo, '/settings')} className="font-medium text-brand underline-offset-2 hover:underline" data-testid="settings-link">Settings</Link>,
+            then click I changed it.
+          </p>
         </div>
       )}
       {c.proposal_kind === 'own_action' && (
         <div className="grid gap-1 text-sm" data-testid="own-action">
+          {c.action && c.state === 'your_call' && <p className="font-medium" data-testid="action-words">{ACTION_WORDS[c.action] ?? c.action}</p>}
           <p>{c.proposal_text}</p>
-          {c.linked_note && <code className="font-mono text-xs break-all text-muted-foreground">{c.linked_note}</code>}
+          {(c.action_note || c.linked_note) && <code className="font-mono text-xs break-all text-muted-foreground">{c.action_note || c.linked_note}</code>}
         </div>
       )}
       {c.proposal_kind === 'none' && c.proposal_text && <p className="text-sm">{c.proposal_text}</p>}

@@ -1042,8 +1042,8 @@ options:
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
 output: one text line; --json: {schema, ok, id, state}
-exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, or the Challenger is off)
-changes: the running server: a challenge in your_call becomes applied
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, the action was refused and the card stays in your_call, or the Challenger is off)
+changes: the running server: a challenge in your_call becomes applied; a card that proposes an own action runs it first (queues the note for a rewrite, retires it, or switches its filler), as your yes
 needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
 example: mifal challenger accept 7
 ```

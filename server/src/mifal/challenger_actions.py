@@ -135,9 +135,13 @@ def _week_events(engine: Engine, now: datetime, kind: str = KIND) -> list[Challe
     return [r for r in rows if (at := _when(r.at)) is not None and start <= at < end]
 
 
+def _by_owner(row: ChallengeEventRow) -> bool:
+    return _data(row).get("by_owner") is True
+
+
 def week_count(engine: Engine, now: datetime) -> int:
-    """Actions taken this week (an undo gives nothing back)."""
-    return len(_week_events(engine, now))
+    """Actions the Challenger took itself this week (an undo gives nothing back). The owner's "Do it" is not counted."""
+    return len([r for r in _week_events(engine, now) if not _by_owner(r)])
 
 
 def open_actions_of(engine: Engine, challenge_id: int) -> list[int]:
@@ -188,10 +192,11 @@ def _title(vault: Vault, rel: str) -> str:
 
 def take(
     engine: Engine, paths: RuntimePaths, vault: Vault, repo: str, home: Any, action: str, note_id: str, why: str,
-    now: datetime, challenge_id: int | None = None,
+    now: datetime, challenge_id: int | None = None, by_owner: bool = False,
 ) -> dict[str, Any]:
     """Do one action, or (past the weekly limit) turn it into a card. `{taken, event, card, ...}`. ChallengerOff while the
-    toggle is off; ChallengeError 404 / 409 / 422 for a refusal, with nothing written."""
+    toggle is off; ChallengeError 404 / 409 / 422 for a refusal, with nothing written. `by_owner` (#1276): the owner clicked
+    "Do it" on the card: the owner's yes replaces evidence level 2, and the action is not counted against the weekly limit."""
     if not challenges.enabled(home):
         raise ChallengerOff(challenges.TOGGLE)
     if action not in ACTIONS:
@@ -201,21 +206,22 @@ def take(
     rel = _note_path(vault, repo, note_id)
     note_id = rel.removesuffix(".md")
     lvl = level(engine, note_id, challenge_id)
-    if lvl < MIN_LEVEL:
+    if lvl < MIN_LEVEL and not by_owner:
         raise refusal(422, f"{note_id} has evidence level {lvl}, an own action needs level {MIN_LEVEL}",
                       "ask the owner with a card, or add a fact check that flips")
     _check_useful(engine, vault, repo, action, note_id, now)
     limit = load_global_settings(home).challenger.own_actions_per_week
     title = _title(vault, rel)
     with _TAKE_LOCK:
-        if week_count(engine, now) >= limit:
+        if not by_owner and week_count(engine, now) >= limit:
             return _as_card(engine, paths, action, note_id, title, why, lvl, now, challenge_id, limit)
         undo = _perform(engine, vault, action, rel, note_id, why, now)
         undo["blob"] = _blob(vault, undo.get("retired", rel))
-        data = {"action": action, "note": note_id, "title": title, "repo": repo, "why": why, "undo": undo}
+        data = {"action": action, "note": note_id, "title": title, "repo": repo, "why": why, "undo": undo,
+                **({"by_owner": True} if by_owner else {})}
         with Session(engine) as s:
             ev = ChallengeEventRow(
-                challenge_id=challenge_id or 0, at=challenges._iso(now), kind=KIND, who="challenger",  # noqa: SLF001
+                challenge_id=challenge_id or 0, at=challenges._iso(now), kind=KIND, who="owner" if by_owner else "challenger",  # noqa: SLF001
                 why=why[:300], data_json=json.dumps(data, ensure_ascii=False),
             )
             s.add(ev)
@@ -302,6 +308,7 @@ def _as_card(
             # a card that already carries another proposal (or is closed) is never overwritten: a separate card is opened
             if row.state != "closed" and row.proposal_kind in ("none", KIND):
                 row.proposal_kind, row.proposal_text, row.updated_at = KIND, text, challenges._iso(now)  # noqa: SLF001
+                row.action, row.action_note = action, note_id
                 s.add(row)
                 s.commit()
                 card = challenge_id
@@ -309,7 +316,7 @@ def _as_card(
         draft = challenges.ChallengeDraft(
             target="brain", kind=KIND, subject=f"{action}:{note_id}", title=f"The Challenger would like to: {VERBS[action]}",
             claim=why, evidence=[{"type": "note", "ref": note_id, "fact": why[:200]}], evidence_level=lvl,
-            proposal_kind=KIND, proposal_text=text,
+            proposal_kind=KIND, proposal_text=text, action=action, action_note=note_id,
         )
         res = challenges.open_challenge(
             engine, paths, draft, now, who="challenger", home=paths.project.home, note_exists=lambda _n: True, force_card=True,
@@ -427,8 +434,8 @@ def list_actions(engine: Engine, home: Any, now: datetime, days: int | None = No
     """This week's actions, newest first, with the count (this week's) and the limit. `days` lists the actions of the last
     `days` days instead (the Knowledge page's "retired by the Challenger")."""
     undone = _undone_ids(engine)
-    rows = _week_events(engine, now)
-    shown = rows
+    rows = [r for r in _week_events(engine, now) if not _by_owner(r)]
+    shown = _week_events(engine, now)
     if days is not None:
         since = now - timedelta(days=days)
         with Session(engine) as s:

@@ -86,12 +86,24 @@ export function draftOf(c: Pick<Challenge, 'id' | 'proposal_text' | 'trade'>): {
 
 export const cardRef = (id: number): string => `ch-${String(id).padStart(4, '0')}`
 
-/** The primary action's label, by what the card proposes. An own action is already done: no Accept. */
-export function acceptLabel(c: Pick<Challenge, 'proposal_kind'>): string | null {
+/** The own actions a card can carry, in words for the owner. */
+export const ACTION_WORDS: Record<string, string> = {
+  retire_note: 'Retire the note',
+  filler_off: "Turn the note's filler off",
+  filler_on: "Turn the note's filler on",
+  queue_rewrite: 'Queue the note for a rewrite',
+}
+
+/**
+ * The primary button's label, by what the card proposes. An own action in `your_call` is run by "Do it" (the card says what in
+ * words); a setting is changed by the owner, so the button only says it was done. An own action with no `action` (an older
+ * card) has no button.
+ */
+export function acceptLabel(c: Pick<Challenge, 'proposal_kind' | 'action'>): string | null {
   switch (c.proposal_kind) {
     case 'ticket_draft': return 'Create ticket'
-    case 'setting_change': return 'Apply setting'
-    case 'own_action': return null
+    case 'setting_change': return 'I changed it'
+    case 'own_action': return c.action ? 'Do it' : null
     default: return 'Accept'
   }
 }

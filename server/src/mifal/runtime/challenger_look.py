@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
@@ -29,7 +30,7 @@ from ..home import load_global_settings
 from ..settings import load_settings
 from ..schemas import ChallengeLookResult, ChallengerLook, LookRequest, TraceEntry
 from .. import profile
-from . import challenger_requests, roles, scorecard, states
+from . import challenger_requests, librarian, roles, scorecard, states
 from .ports import AgentRequest, AgentResult
 
 if TYPE_CHECKING:
@@ -262,14 +263,48 @@ async def _call(rt: Runtime, brief: str, ticket: str, max_usd: float, open_dirs:
         return _Called(None, cost, f"invalid look ({where}): {first.get('msg', 'does not match the schema')}")
 
 
-def _draft(look: ChallengerLook, subject: str, run_ref: str, default_target: str, cost: float) -> challenges.ChallengeDraft:
+def proposal_of(look: ChallengerLook, note_exists: Callable[[str], bool]) -> tuple[str, str, str]:
+    """(proposal_kind, action, note) of a look. An `own_action` that names no known action or no existing note is stored as
+    a `ticket_draft` (#1276): the owner can still act on it."""
+    from .. import challenger_actions  # lazy: it imports the runtime package
+
+    kind = look.proposal_kind if look.proposal_kind in challenges.PROPOSALS else "none"
+    if kind != "own_action":
+        return kind, "", ""
+    note = look.own_action_note.strip().removesuffix(".md")
+    if look.own_action in challenger_actions.ACTIONS and note and note_exists(note):
+        return kind, look.own_action, note
+    return "ticket_draft", "", ""
+
+
+def _draft(
+    look: ChallengerLook, subject: str, run_ref: str, default_target: str, cost: float,
+    note_exists: Callable[[str], bool] = lambda _id: False,
+) -> challenges.ChallengeDraft:
     kind = look.kind if _KIND_RE.match(look.kind) else ("B1" if default_target == "brain" else "R1")
+    proposal, action, action_note = proposal_of(look, note_exists)
     return challenges.ChallengeDraft(
         target=_TARGETS[kind[0]], kind=kind, subject=subject, title=look.title, claim=look.claim,
         evidence=[e.model_dump() for e in look.evidence], run_ref=run_ref, cost_usd=cost, evidence_level=2,
-        proposal_kind=look.proposal_kind if look.proposal_kind in challenges.PROPOSALS else "none",
-        proposal_text=look.proposal_text, trade=look.trade, ugly=look.ugly,
+        proposal_kind=proposal, proposal_text=look.proposal_text, trade=look.trade, ugly=look.ugly,
+        action=action, action_note=action_note,
     )
+
+
+def _known_notes(rt: Runtime) -> Callable[[str], bool]:
+    """Whether a note of this repo's brain exists (for the own action of a look); False for all when there is no brain."""
+    try:
+        from .. import brain, brain_index
+
+        repo = librarian.repo_name(rt._exec_env())  # noqa: SLF001
+        if not repo:
+            return lambda _id: False
+        vault = brain.Vault(brain.brain_dir(load_settings(rt.project).brain_dir))
+        ids = {n["id"] for n in brain_index.pack_candidates(vault, repo)}
+        return ids.__contains__
+    except Exception as exc:  # noqa: BLE001 - a look works without the brain
+        log.info("challenger: the notes of the brain could not be listed: %s", exc)
+        return lambda _id: False
 
 
 def _store_fact_check(rt: Runtime, look: ChallengerLook, challenge_id: int, now: datetime) -> None:
@@ -332,7 +367,7 @@ async def _paid_look(
     if called.look is None:
         log.warning("challenger: no valid look of %s: %s", subject, called.error)
         return ChallengeLookResult(outcome="failed", reason=f"error: {called.error}. next: ask again", cost_usd=cost)
-    draft = _draft(called.look, subject, run_ref, target, cost)
+    draft = _draft(called.look, subject, run_ref, target, cost, _known_notes(rt))
     card_id = second.card_id if second is not None else None
     card = challenges.get_challenge(rt.engine, card_id) if card_id is not None else None
     if card is not None:  # a second look joins the card it came from, whatever kind the model named
@@ -344,13 +379,21 @@ async def _paid_look(
             rt.engine, rt.paths, draft, now, who=WHO, home=home, note_exists=note_exists, force_card=True,
         )
     shown_on = card_id if card_id is not None else opened.challenge_id
+    if second is None and draft.proposal_kind != "none":
+        # "Look closer" on a card without a proposal (or a look that joined one): the look's proposal becomes the card's and
+        # it waits for the owner; a proposal that is already there stays
+        for adopter in {challenge_id, opened.challenge_id} - {None}:
+            challenges.adopt_proposal(
+                rt.engine, adopter, now, WHO, kind=draft.proposal_kind, text=draft.proposal_text, trade=draft.trade,
+                ugly=draft.ugly, action=draft.action, action_note=draft.action_note,
+            )
     if shown_on is not None:
         challenges.add_event(
             rt.engine, shown_on, now, "look", WHO, called.look.what_happened,
             {"cost_usd": cost, "model": cfg.model, "subject": subject, **({"second": True} if second is not None else {})},
         )
     if second is not None and card_id is not None and opened.outcome != "dropped":
-        challenger_requests.update_card(rt.engine, card_id, now, called.look)
+        challenger_requests.update_card(rt.engine, card_id, now, called.look, draft)
     if opened.challenge_id is not None:
         _store_fact_check(rt, called.look, opened.challenge_id, now)
     stored = 0

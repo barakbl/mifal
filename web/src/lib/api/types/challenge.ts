@@ -40,6 +40,10 @@ export interface Challenge {
   evidence_level: number
   proposal_kind: ChallengeProposalKind
   proposal_text: string
+  /** an own action of an `own_action` proposal (retire_note, filler_off, filler_on, queue_rewrite), or empty */
+  action?: string
+  /** the note the action is for, or empty */
+  action_note?: string
   trade: string
   /** how the challenge itself may be wrong */
   ugly: string

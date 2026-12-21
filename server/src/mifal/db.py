@@ -803,6 +803,13 @@ class ChallengeRow(SQLModel, table=True):
     linked_fact_checks_json: str = "[]"
     created_at: str = ""
     updated_at: str = ""
+    #: who made the card (#1276): rule | look | owner ("" for a card of an older version); only `rule` cards wait in a queue
+    source: str = ""
+    #: an `own_action` proposal as fields, not only text: one of `challenger_actions.ACTIONS` and the note it is for
+    action: str = ""
+    action_note: str = ""
+    #: what a measured rule (B5, B7, B10) saw when it made or last updated the card: text hash, share, bytes
+    measure_json: str = "{}"
 
 
 class ChallengeEffectRow(SQLModel, table=True):
