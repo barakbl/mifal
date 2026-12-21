@@ -134,3 +134,14 @@ Code: `web/src/features/attention/`. All of it reads the one `GET /api/attention
 **Limits.** There is no service worker and no push: **a mifal tab must be open** (any page, any repo) for a notification to
 be raised, and the browser may throttle a tab it put to sleep. Without a tab, Telegram (#241) is the way to hear about it.
 No sounds and no quiet hours.
+
+## Many requests at once, and a restart (#1275)
+
+`GET /api/attention` (per `repo`) and `GET /api/repos` share their calculation: at most one runs per key. Requests that
+arrive while it runs share **one** next calculation, which starts when the running one ends, so nobody gets a result
+that was read before their own change. An error reaches everyone who waited for it and is not kept. There is no cache
+by time (`shared_calc.py`; `refresh_attention` uses the same two).
+
+After a start the repos do their first GitHub sync two at a time (`runtime/first_sync.py`): a repo with a run to resume
+goes first, "Sync now" never waits, and a slow or failing sync gives its place back after 60 s. When all first syncs are
+done the log has one line, `first syncs done in N.Ns since the start (M repos)`.

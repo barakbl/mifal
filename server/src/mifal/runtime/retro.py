@@ -370,7 +370,7 @@ def _gated_parts(gated: learning_gate.Gated) -> list[str]:
 
 def run_digest(
     record: RunRecord, run_dir: Path, learnings: list[Any], vault: Path | None = None,
-    gated: learning_gate.Gated | None = None,
+    gated: learning_gate.Gated | None = None, brain_use_lines: list[str] | None = None,
 ) -> str:
     """The raw digest of a run (docs/brain.md §3): steps, check failures, repairs, review summaries, learnings.
     With `gated` (toggle `mifal-153-brain-evidence`) only the learnings that cleared the bar are listed, each with
@@ -391,7 +391,7 @@ def run_digest(
         parts.append("## Review answers\n" + "\n".join(reviews))
     if learn:
         parts.append("## Learnings the agents wrote down\n" + "\n\n".join(learn))
-    use = _brain_use_lines(record, run_dir, vault)
+    use = brain_use_lines if brain_use_lines is not None else _brain_use_lines(record, run_dir, vault)
     if use:
         parts.append("## Brain use\n" + "\n".join(use))
     depth = _review_depth_lines(record)
@@ -407,14 +407,14 @@ def run_digest(
 
 def write_run_digest(
     executor: RunExecutor, learnings: list[Any], redactor: Redactor, *, wake: bool = True,
-    gated: learning_gate.Gated | None = None,
+    gated: learning_gate.Gated | None = None, brain_use_lines: list[str] | None = None,
 ) -> None:
     """Write the run's raw digest into the brain (redacted) and, with `wake`, wake the librarian. Never raises."""
     r, env = executor.record, executor.env
     try:
         repo = librarian.repo_name(env)
         vault = librarian.vault_of(env)
-        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings, vault.path, gated)
+        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings, vault.path, gated, brain_use_lines)
         vault.write_raw(
             "run", f"{r.ticket} {r.issue.title if r.issue else r.kind}", body, repo=repo, redactor=redactor,
             stem=f"{(r.finished_at or utc_now_iso())[:10]}-{brain.repo_slug(repo or 'repo')}-{r.ticket}-{r.seq}",
@@ -604,8 +604,13 @@ async def _retro_body(executor: RunExecutor, state: dict[str, bool]) -> None:
             again = parse_retro(second.structured) if second is not None and second.status == "ok" else None
             if again is not None:
                 result, learnings = second, again.learnings[:MAX_LEARNINGS]
-    gated = _gate(executor, vault, repo, result.structured, learnings) if gating and repo else None
-    write_run_digest(executor, learnings, redactor, gated=gated)
+    # #1275: the vault's files and the evidence read the disk: off the event loop, in the same order as before
+    gated = await asyncio.to_thread(_gate, executor, vault, repo, result.structured, learnings) if gating and repo else None
+    try:
+        use = await asyncio.to_thread(_brain_use_lines, r, paths.run_dir(r.ticket, r.seq), vault.path)
+    except Exception:  # noqa: BLE001 - the digest reads it again and reports a failure itself
+        use = None
+    write_run_digest(executor, learnings, redactor, gated=gated, brain_use_lines=use)
     state["digested"] = True
     listing = (
         "\n".join(f"- {q.learning.title} ({q.learning.destination}, {q.trigger}, {q.runs} run(s))" for q in gated.qualified)

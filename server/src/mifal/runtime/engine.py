@@ -145,6 +145,7 @@ from .runindex import (
     summarize,
 )
 from .slots import RunSlots
+from .first_sync import FirstSyncGate
 from .usage_limit import UsageLimit
 from .stack import Stacker, open_blockers, stackable_blocker
 from .status_comment import StatusComment
@@ -268,6 +269,9 @@ class Runtime:
         self.repo_key = repo_id or str(project.root)
         #: #398: the account's Claude usage limit, shared with the other repos of a hub (a private one when standalone)
         self.usage_limit = usage_limit or UsageLimit()
+        #: #1275: set by the hub; None means the first sync is not held back
+        self.first_sync_gate: FirstSyncGate | None = None
+        self._resumed_at_start = False
         self._unsubscribe_slots: Any = None
         self._unsubscribe_limit: Any = None
         self.paths = RuntimePaths(project)
@@ -492,7 +496,7 @@ class Runtime:
                     self.bus.board()
                 await asyncio.to_thread(self.index.reindex)
                 await self._reap_leftovers("the last server left")  # #487: before recovery resumes any run
-                recover_interrupted(self.paths, self.index)
+                self._resumed_at_start = bool(recover_interrupted(self.paths, self.index))
                 self.daily.interrupt_leftovers()  # a daily the last server left open is over
                 self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
                 if not self._loops_on:
@@ -500,6 +504,8 @@ class Runtime:
                     self.bus.runtime()
                     self.bus.board()
                     return
+                if self.first_sync_gate is not None:
+                    self.first_sync_gate.expect(self.repo_key)
                 self._loops = [
                     asyncio.create_task(self._sync_loop()),
                     asyncio.create_task(self._scheduler_loop()),
@@ -566,6 +572,8 @@ class Runtime:
         if self._unsubscribe_limit is not None:
             self._unsubscribe_limit()
             self._unsubscribe_limit = None
+        if self.first_sync_gate is not None:
+            self.first_sync_gate.forget(self.repo_key)
         tasks = [*self._loops, *self._run_tasks.values()]
         in_flight = list(self._executors.values())  # `_run_done` empties the dict as the tasks finish
         for t in tasks:
@@ -1091,9 +1099,15 @@ class Runtime:
                 return
 
     async def _sync_loop(self) -> None:
+        first = True
         while True:
             started = self.idle_clock()
-            await self.sync_now(polled=True)
+            if first and self.first_sync_gate is not None:  # #1275: two repos at a time; "Sync now" never waits
+                async with self.first_sync_gate.place(self.repo_key, self._resumed_at_start):
+                    await self.sync_now(polled=True)
+            else:
+                await self.sync_now(polled=True)
+            first = False
             await self._nap(started, self.poll_delay, self._sync_kick)
 
     # ---- merge manager ----------------------------------------------------------------------

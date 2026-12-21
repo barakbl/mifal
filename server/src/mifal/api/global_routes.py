@@ -174,20 +174,20 @@ def get_challenger_own(
 
 
 @router.get("/attention")
-def get_attention(request: Request, repo: str | None = None) -> AttentionList:
+async def get_attention(request: Request, repo: str | None = None) -> AttentionList:
     """Everything that waits for the owner, across all repos (docs/attention.md). No GitHub call."""
     hub = get_hub(request)
     if repo is not None:
         hub.state(repo)  # RepoNotFound -> 404 like every repo route
-    return hub.attention(repo)
+    return await hub.attention_shared(repo)
 
 
 # -- registry ------------------------------------------------------------------------------------
 
 
 @router.get("/repos")
-def list_repos(request: Request) -> RepoList:
-    return get_hub(request).summaries()
+async def list_repos(request: Request) -> RepoList:
+    return await get_hub(request).summaries_shared()
 
 
 @router.post("/repos", status_code=201)
