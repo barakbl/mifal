@@ -2840,6 +2840,27 @@ class Runtime:
                 log.info("fact checks run: %s", ran)
         except Exception as exc:  # noqa: BLE001 - best effort; the next upkeep pass tries again
             log.info("fact checks failed: %s", exc)
+        try:  # the follow-through of #1218: a fix ticket's merge settles its note and card once its check has run
+            await asyncio.to_thread(self._settle_followthroughs)
+        except Exception as exc:  # noqa: BLE001 - best effort; the next upkeep pass tries again
+            log.info("follow-through failed: %s", exc)
+
+    def _settle_followthroughs(self) -> None:
+        from .. import challenger_followthrough
+        from . import librarian
+
+        env = self._exec_env()
+        repo = librarian.repo_name(env)
+        if not repo:
+            return
+        vault = librarian.vault_of(env)
+        if not vault.path.is_dir():
+            return
+        settled = challenger_followthrough.settle(
+            self.engine, self.paths, vault, repo, self.project.home, datetime.now(timezone.utc),
+        )
+        if settled:
+            log.info("follow-through settled: %s", settled)
 
     def _sweep_effects(self, now: datetime) -> list[int]:
         """Settle the applied Challenger changes whose window ended (#1219): the same numbers as the dashboard."""

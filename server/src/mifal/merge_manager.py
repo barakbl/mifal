@@ -747,6 +747,9 @@ def _decide(
         from . import fact_checks  # queue the fact checks that name a file it changed (#1216); never raises
 
         fact_checks.on_merged(project, engine, gh, merged_pr)
+        from . import challenger_followthrough  # a "fix the cause" ticket merged: its fact check runs next (#1218); never raises
+
+        challenger_followthrough.on_merged(engine, number, datetime.now(timezone.utc), project.home)
     done = out("merged", f"Merged with {rules.method}.")
     done.checks = accepted
     return done, True

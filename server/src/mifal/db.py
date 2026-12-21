@@ -955,6 +955,24 @@ class FactCheckRow(SQLModel, table=True):
     created_at: str = ""
 
 
+class ChallengeFollowupRow(SQLModel, table=True):
+    """A 'fix the cause' ticket linked to its note and its fact check (#1218, docs/challenger.md, "Follow-through")."""
+
+    __tablename__ = "challenge_followups"
+
+    ticket: int = Field(primary_key=True)
+    note_id: str = Field(default="", index=True)
+    challenge_id: int | None = Field(default=None, index=True)  # null for an environment or re-learning ticket with no card
+    fact_check_id: int | None = None  # null: the newest check of the note, else the card's own
+    source: str = "card"  # card | env | relearn
+    linked_at: str = ""
+    merged_at: str | None = None  # the ticket's PR merged
+    settled_at: str | None = None  # the check ran after the merge and the outcome was applied: never again
+    result: str | None = None  # retired | already_retired | not_fixed | over_limit | error
+    tries: int = 0  # runs of the check that ended in an error or a timeout (a run counts once)
+    tried_at: str | None = None  # `last_at` of the check run that was counted last
+
+
 class FactCheckRunRow(SQLModel, table=True):
     """One run of a fact check."""
 
@@ -1131,7 +1149,7 @@ REPO_TABLES = [
     ChallengeRow.__table__, ChallengeCaseRow.__table__, ChallengeEventRow.__table__, RulingRow.__table__,
     ChallengeCounterRow.__table__, ChallengeSpendRow.__table__, ChallengeEffectRow.__table__, ScorecardRow.__table__,
     RegressionRow.__table__, CausedByEventRow.__table__,
-    FactCheckRow.__table__, FactCheckRunRow.__table__,
+    FactCheckRow.__table__, FactCheckRunRow.__table__, ChallengeFollowupRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

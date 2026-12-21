@@ -11,6 +11,14 @@ class ChallengeEvidence(BaseModel):
     fact: str = ""
 
 
+class ChallengeFollowup(BaseModel):
+    """#1218: the ticket that fixes the cause, and where its follow-through stands."""
+
+    ticket: int
+    merged_at: str | None = None
+    result: str | None = None  # retired | already_retired | not_fixed | over_limit | error
+
+
 class ChallengeEffect(BaseModel):
     """#1219: what an applied change should improve, by when, and how it ended."""
 
@@ -51,6 +59,8 @@ class Challenge(BaseModel):
     outcome: str | None = None
     linked_ticket: int | None = None
     linked_fact_checks: list[str] = Field(default_factory=list)
+    linked_note: str | None = None
+    followup: ChallengeFollowup | None = None
     created_at: str
     updated_at: str
     effect: ChallengeEffect | None = None
@@ -77,6 +87,10 @@ class ChallengeCase(BaseModel):
 class ChallengeDetail(Challenge):
     events: list[ChallengeEvent] = Field(default_factory=list)
     cases: list[ChallengeCase] = Field(default_factory=list)
+
+
+class ChallengeTicketRequest(BaseModel):
+    ticket: int  # the ticket the owner created from the card (the store refuses a number below 1 with `error: ... next: ...`)
 
 
 class ChallengeDismissRequest(BaseModel):

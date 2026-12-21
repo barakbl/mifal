@@ -22,7 +22,7 @@ from sqlmodel import Session, col, select
 
 from . import challenge_ledger, challenges
 from .challenger_numbers import _gather, _period
-from .db import ChallengeCaseRow, ChallengeEffectRow, ChallengeEventRow, ChallengeRow, SuggestionRow
+from .db import ChallengeCaseRow, ChallengeEffectRow, ChallengeEventRow, ChallengeFollowupRow, ChallengeRow, SuggestionRow
 
 log = logging.getLogger("mifal.challenge_effects")
 
@@ -127,6 +127,11 @@ def _settle(engine: Engine, effect_id: int, measure_fn: Measure, now: datetime) 
         eff = s.get(ChallengeEffectRow, effect_id)
         row = s.get(ChallengeRow, eff.challenge_id) if eff is not None else None
         if eff is None or row is None or eff.status != "pending":
+            return False
+        if s.exec(select(ChallengeFollowupRow).where(  # a fix ticket is still open: the follow-through decides (#1218)
+                ChallengeFollowupRow.challenge_id == eff.challenge_id, col(ChallengeFollowupRow.settled_at).is_(None))).first():
+            return False
+        if row.state != "applied":  # closed some other way (e.g. by the follow-through): nothing left to measure
             return False
         applied, due = _dt(eff.applied_at), _dt(eff.due_at)
         if eff.baseline is None:  # not enough data on apply: look again, the past may have filled in

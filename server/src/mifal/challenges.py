@@ -290,11 +290,12 @@ def _get(s: Session, challenge_id: int) -> ChallengeRow:
 
 def _move(
     s: Session, row: ChallengeRow, to: str, now: datetime, who: str, why: str, outcome: str | None,
+    *, send_back: bool = False,
 ) -> None:
-    """The only writer of `state`."""
+    """The only writer of `state`. `send_back` (the follow-through of #1218 only) also allows `applied` -> `your_call`."""
     if to not in STATES:
         raise refusal(422, f"{to!r} is not a state", f"use one of {', '.join(STATES)}")
-    if to not in ALLOWED[row.state]:
+    if to not in ALLOWED[row.state] and not (send_back and row.state == "applied" and to == "your_call"):
         allowed = ", ".join(sorted(ALLOWED[row.state])) or "none: a closed challenge never reopens"
         raise refusal(409, f"challenge {row.id} cannot go from {row.state} to {to}", f"allowed from {row.state}: {allowed}")
     if to == "closed":
@@ -330,6 +331,20 @@ def transition(
         return row
 
 
+def send_back(engine: Engine, challenge_id: int, now: datetime, *, who: str, why: str) -> ChallengeRow:
+    """The one way back (#1218): an `applied` card whose fix did not work waits for the owner again, in `your_call`."""
+    with Session(engine) as s:
+        row = _get(s, challenge_id)
+        _move(s, row, "your_call", now, who, why, None, send_back=True)
+        old = s.exec(select(ChallengeEffectRow).where(ChallengeEffectRow.challenge_id == challenge_id)).first()
+        if old is not None and old.status == "pending":  # the old expectation ends: a second accept sets a new one
+            old.status = "ended"
+            s.add(old)
+        s.commit()
+        s.refresh(row)
+        return row
+
+
 def close_in(s: Session, row: ChallengeRow, outcome: str, now: datetime, who: str, why: str = "") -> None:
     """Close an applied challenge as `worked` or `did_not_work` inside the caller's session (#1219): the effect sweep
     writes its own row in the same transaction. The caller commits."""
@@ -349,7 +364,15 @@ def accept(
         _move(s, row, "applied", now, who, "accepted", None)
         if effect is not None:
             effect.challenge_id = row.id or 0
-            s.add(effect)
+            old = s.exec(select(ChallengeEffectRow).where(ChallengeEffectRow.challenge_id == effect.challenge_id)).first()
+            if old is not None:  # a card sent back and accepted again: one row per card, the newest expectation
+                for f in ("metric", "direction", "size", "window_days", "baseline", "baseline_n", "applied_at", "due_at", "text"):
+                    setattr(old, f, getattr(effect, f))
+                old.status, old.result, old.result_n, old.checked_at = "pending", None, 0, None
+                old.undo_offered_at = old.undone_at = old.undone_by = None
+                s.add(old)
+            else:
+                s.add(effect)
         challenge_ledger.applied(
             s, row, now, who, window_days=effect.window_days if effect else None,
             direction=effect.direction if effect else None)

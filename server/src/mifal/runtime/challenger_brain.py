@@ -308,6 +308,12 @@ def run(
         itemed = _itemed(engine, vault, repo, now)
     except Exception as exc:  # noqa: BLE001
         log.warning("challenger brain rules: re-learning items unreadable: %s", exc)
+    try:  # the open "Fix the cause:" environment tickets get linked to their notes (#1218)
+        from .. import challenger_followthrough
+
+        challenger_followthrough.link_env(engine, now, notes, bodies, home=home)
+    except Exception as exc:  # noqa: BLE001 - the rules below do not need the links
+        log.warning("challenger brain rules: env tickets could not be linked: %s", exc)
     rules: list[Callable[[], list[ChallengeDraft]]] = [
         lambda: _impact_drafts(engine, root, vault, repo, known, now),
         lambda: _everywhere_drafts(steps, known),
