@@ -311,3 +311,10 @@ def test_the_checks_a_merge_queued_go_first(engine, git, paths, home):
         run(engine, git, paths, home, i)
     fc.mark_files_changed(engine, ["z.py"], at(8), home=home)
     assert fc.run_due(engine, git, paths, "main", at(8), home=home, limit=2) == [ids[4], ids[0]]
+
+
+def test_a_script_whose_output_closes_before_it_exits_keeps_its_exit_code(engine, git, paths, home):
+    """The pipe reaches EOF while the process is still alive: the group must not be killed before it exits (-9, `error`)."""
+    script = "exec >&-; i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; exit 3"
+    row = run(engine, git, paths, home, make(engine, script, expect_exit=3))
+    assert row.last_result == "holds", f"{row.last_result}: {row.last_output}"
