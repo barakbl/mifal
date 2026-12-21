@@ -48,6 +48,9 @@ def _write_if_absent(path: Path, text: str, executable: bool = False) -> bool:
 #: sha256 of every earlier shipped version of a seed agent prompt that was edited later (#606). A repo's copy that
 #: still equals one of them was never edited by a person: it is replaced by the current seed. Any other file is left alone.
 OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
+    "agent-challenger.md": frozenset({  # #1264: a look may ask the owner for a web page or more budget
+        "2918e60a1d7e4b496a7daec72862581117df6ef1695e83570b2948d960d0fe7d",
+    }),
     "agent-ui.md": frozenset({
         "a3cffc51f1dcec8b1dabe65d1d82cc66c5648fc1f4be02d8dfda974c7077b195", "4faa117205af13423db682d6e0e300c9000b425cb044de44b8296847a19d4cb3",
         "4f4730555ea1bc8e9ec7bca0933ddb08ec9daee7c5f39709adba3c5d1bbb9d80", "7803e15f47916eef339a505f0536768f5cca04352954f2632c2ede00ecd77a39",
@@ -84,6 +87,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
 
 
 _SEED_UPDATE_NOTES = {
+    "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain",
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
     "agent-coder.md": "the Coder commits the API contract", "agent-reviewer.md": "the reviewer checks the API contract",

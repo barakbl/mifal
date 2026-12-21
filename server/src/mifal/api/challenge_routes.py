@@ -270,7 +270,15 @@ def one(challenge_id: int, request: Request) -> ChallengeDetail:
              for c in challenges.cases_of(engine, challenge_id)]
     return ChallengeDetail.model_validate(
         {**_full(engine, row, ctx_of(request).project.home), "events": events, "cases": cases,
-         "requests": challenger_requests.requests_of(engine, challenge_id)})
+         "requests": challenger_requests.requests_of(engine, challenge_id),
+         "second_look_pending": challenger_requests.second_pending(engine, challenge_id)})
+
+
+def _refuse_agent(request: Request) -> None:
+    """Only a person answers. The CLI marks a call made inside a mifal agent (`MIFAL_AGENT=1`) with this header; a caller that
+    leaves it out cannot be told apart from a person (the same as accept and dismiss, docs/challenger.md)."""
+    if request.headers.get("x-mifal-agent") == "1":
+        raise ApiError(403, "error: a mifal agent cannot answer a request. next: ask the person to answer it", "agent_refused")
 
 
 @router.post("/{challenge_id}/requests/{request_id}/answer", response_model=ChallengeRequestAnswered)
@@ -279,12 +287,30 @@ async def answer_request(challenge_id: int, request_id: int, body: ChallengeRequ
     the last open request is answered, and when at least one was allowed, one second look runs and updates the card; when
     all were denied nothing runs. 404 unknown; 429 the weekly cap is used up (the card says so)."""
     _gate(request)
+    _refuse_agent(request)
     ctx = ctx_of(request)
     if ctx.runtime is None:
         raise ApiError(503, "error: the runtime is disabled. next: start mifal serve with the runtime on", "runtime_off")
     try:
         return await challenger_requests.answer(
             ctx.runtime, challenge_id, request_id, body.answer == "allow", person_of(request), ctx.runtime.manager_clock())
+    except challenge_budget.BudgetRefused as exc:
+        raise ApiError(429, exc.message, challenge_budget.BLOCKED) from exc
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{challenge_id}/second-look", response_model=ChallengeLookResult)
+async def retry_second_look(challenge_id: int, request: Request) -> ChallengeLookResult:
+    """#1264: run the second look again when the first try was refused (the weekly cap) or failed; the requests stay allowed.
+    409 when a request is still open, nothing was allowed or the look ran already; 429 the cap is used up."""
+    _gate(request)
+    _refuse_agent(request)
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        raise ApiError(503, "error: the runtime is disabled. next: start mifal serve with the runtime on", "runtime_off")
+    try:
+        return await challenger_requests.retry_second(ctx.runtime, challenge_id, person_of(request), ctx.runtime.manager_clock())
     except challenge_budget.BudgetRefused as exc:
         raise ApiError(429, exc.message, challenge_budget.BLOCKED) from exc
     except challenges.ChallengeError as exc:

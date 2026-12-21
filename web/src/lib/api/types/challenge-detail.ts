@@ -59,6 +59,8 @@ export interface ChallengeDetail extends Challenge {
   events: ChallengeEvent[]
   cases: ChallengeCase[]
   requests?: ChallengeRequest[]
+  /** all answered, something allowed, and no second look made a card: it can be run again (#1264) */
+  second_look_pending?: boolean
 }
 
 export interface Ruling {

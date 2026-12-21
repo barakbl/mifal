@@ -133,6 +133,17 @@ export function useAnswerRequest(repo: string) {
   })
 }
 
+export function useRetrySecondLook(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.retryChallengeSecondLook(repo, id),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: all(repo) })
+      void qc.invalidateQueries({ queryKey: qk.attention })
+    },
+  })
+}
+
 export function useLook(repo: string) {
   const qc = useQueryClient()
   return useMutation({

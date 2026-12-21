@@ -7,6 +7,7 @@ lines (`format_status`), previous run + current run -> lines (`diff_lines`), so 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -108,6 +109,8 @@ class Client:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Accept", "application/json")
+        if os.environ.get("MIFAL_AGENT") == "1":
+            req.add_header("X-Mifal-Agent", "1")  # the server refuses the owner-only routes of the Challenger
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:

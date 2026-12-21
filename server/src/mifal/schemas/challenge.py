@@ -90,6 +90,7 @@ class ChallengeDetail(Challenge):
     events: list[ChallengeEvent] = Field(default_factory=list)
     cases: list[ChallengeCase] = Field(default_factory=list)
     requests: list[ChallengeRequestOut] = Field(default_factory=list)  # #1264: what the look asked the owner for
+    second_look_pending: bool = False  # #1264: all answered, something allowed, no second look made a card: it can be run again
 
 
 class ChallengeTicketRequest(BaseModel):

@@ -7,6 +7,7 @@ the allowed budget. The second look's own requests are ignored. Everything is be
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -198,9 +199,48 @@ def _run_of(card: ChallengeRow) -> str | None:
     return next((e["ref"] for e in json.loads(card.evidence_json or "[]") if e.get("type") == "run"), None)
 
 
+def second_pending(engine: Any, challenge_id: int) -> bool:
+    """True when the owner allowed something and the second look did not run (it was refused or failed): `retry_second` can."""
+    with Session(engine) as s:
+        if s.get(SettingRow, SECOND_KEY + str(challenge_id)) is not None:
+            return False
+    rows = requests_of(engine, challenge_id)
+    return bool(rows) and not any(r.state == "open" for r in rows) and any(r.state == "allowed" for r in rows)
+
+
+def _release_second(engine: Any, challenge_id: int) -> None:
+    """Give the marker back after a second look that did not happen, so the owner can ask for it again."""
+    with Session(engine) as s:
+        row = s.get(SettingRow, SECOND_KEY + str(challenge_id))
+        if row is not None:
+            s.delete(row)
+            s.commit()
+
+
+async def _run_second(rt: Runtime, challenge_id: int, who: str, now: datetime) -> ChallengeLookResult | None:
+    """Run the second look once the marker is claimed. A refusal, an error or a look that did not make a card releases the
+    marker: the requests stay allowed and `retry_second` can run it again."""
+    allowed = [r for r in requests_of(rt.engine, challenge_id) if r.state == "allowed"]
+    try:
+        out = await second_look(rt, challenge_id, allowed, who, now)
+    except BaseException:
+        _release_second(rt.engine, challenge_id)
+        raise
+    if out.outcome == "failed":
+        _release_second(rt.engine, challenge_id)
+    return out
+
+
+async def _shielded_second(rt: Runtime, challenge_id: int, who: str, now: datetime) -> ChallengeLookResult | None:
+    """The look belongs to the runtime, not to the HTTP request: a dropped connection does not cancel it."""
+    task = asyncio.ensure_future(_run_second(rt, challenge_id, who, now))
+    return await asyncio.shield(task)
+
+
 async def answer(rt: Runtime, challenge_id: int, request_id: int, allow: bool, who: str, now: datetime) -> ChallengeRequestAnswered:
     """The owner allows or denies one request. Raises `ChallengeError` (404 unknown, 409 answered already), `ChallengerOff`
-    and, from the second look, `BudgetRefused` (the card says so; the requests stay allowed)."""
+    and, from the second look, `BudgetRefused` (the card says so; the requests stay allowed and `retry_second` runs the look
+    again)."""
     engine = rt.engine
     if not challenges.enabled(rt.project.home):
         raise challenges.ChallengerOff(challenges.TOGGLE)
@@ -212,9 +252,28 @@ async def answer(rt: Runtime, challenge_id: int, request_id: int, allow: bool, w
     allowed = [r for r in requests_of(engine, challenge_id) if r.state == "allowed"]
     if not allowed or not _claim_second(engine, challenge_id, now):
         return result
-    result.second_look = await second_look(rt, challenge_id, allowed, who, now)
+    result.second_look = await _shielded_second(rt, challenge_id, who, now)
     result.request = next((r for r in requests_of(engine, challenge_id) if r.id == request_id), done)
     return result
+
+
+async def retry_second(rt: Runtime, challenge_id: int, who: str, now: datetime) -> ChallengeLookResult:
+    """Run the second look again after one that was refused or failed. 409 when a request is still open, nothing was
+    allowed, or the second look already ran."""
+    engine = rt.engine
+    if not challenges.enabled(rt.project.home):
+        raise challenges.ChallengerOff(challenges.TOGGLE)
+    challenges.get_challenge(engine, challenge_id)
+    nxt = f"mifal challenger show {challenge_id}"
+    if open_count(engine, challenge_id):
+        raise challenges.refusal(409, f"challenge {challenge_id} still has open requests", nxt)
+    if not any(r.state == "allowed" for r in requests_of(engine, challenge_id)):
+        raise challenges.refusal(409, f"challenge {challenge_id} has no allowed request", nxt)
+    if not _claim_second(engine, challenge_id, now):
+        raise challenges.refusal(409, f"the second look of challenge {challenge_id} ran already", nxt)
+    out = await _shielded_second(rt, challenge_id, who, now)
+    assert out is not None
+    return out
 
 
 async def second_look(rt: Runtime, challenge_id: int, allowed: list[ChallengeRequestOut], who: str, now: datetime) -> ChallengeLookResult:

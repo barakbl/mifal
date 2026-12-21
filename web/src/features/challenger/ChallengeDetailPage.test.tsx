@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listRepos: vi.fn(), getChallenge: vi.fn(), getFactCheck: vi.fn(), runFactCheck: vi.fn(), acceptChallenge: vi.fn(), dismissChallenge: vi.fn(),
-      linkChallengeTicket: vi.fn(), createIssue: vi.fn(), challengeLook: vi.fn(), undoChallenge: vi.fn(), getChallengeBudgetFull: vi.fn(), answerChallengeRequest: vi.fn(),
+      linkChallengeTicket: vi.fn(), createIssue: vi.fn(), challengeLook: vi.fn(), undoChallenge: vi.fn(), getChallengeBudgetFull: vi.fn(), answerChallengeRequest: vi.fn(), retryChallengeSecondLook: vi.fn(),
     },
   }
 })
@@ -231,6 +231,20 @@ describe('ChallengeDetailPage', () => {
     expect(within(rows[0]).getByTestId('request-reason')).toHaveTextContent('not text (image/png)')
     expect(within(rows[1]).getByTestId('request-answered')).toHaveTextContent('owner')
     expect(screen.queryByTestId('request-allow')).toBeNull()
+  })
+
+  it('the buttons say which request they answer', async () => {
+    page(REQUESTS_DETAIL)
+    const rows = await screen.findAllByTestId('request')
+    expect(within(rows[0]).getByTestId('request-allow')).toHaveAccessibleName(`Allow reading ${LONG_URL}`)
+    expect(within(rows[1]).getByTestId('request-deny')).toHaveAccessibleName('Deny up to $3.00 for the next look')
+  })
+
+  it('a second look that did not run can be run again, and the page says what is going on while it runs', async () => {
+    m.retryChallengeSecondLook.mockResolvedValue({ outcome: 'joined', challenge_id: 1, reason: '' })
+    page({ ...REQUESTS_ANSWERED, second_look_pending: true })
+    await userEvent.click(await screen.findByTestId('request-retry-button'))
+    await waitFor(() => expect(m.retryChallengeSecondLook).toHaveBeenCalledWith('widgets', REQUESTS_ANSWERED.id))
   })
 
   it('a card with no requests has no panel', async () => {

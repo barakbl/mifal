@@ -766,6 +766,8 @@ export const api = {
   /** Allow or deny one request of a look (#1264). 409 answered already; 429 the second look hit the weekly cap. */
   answerChallengeRequest: (repo: string, id: number, requestId: number, answer: 'allow' | 'deny') =>
     req<ChallengeRequestAnswered>('POST', r(repo, `/challenges/${id}/requests/${requestId}/answer`), { answer }),
+  /** Run the second look again after one that was refused or failed (#1264). */
+  retryChallengeSecondLook: (repo: string, id: number) => req<ChallengeLookResult>('POST', r(repo, `/challenges/${id}/second-look`)),
   challengeLook: (repo: string, body: ChallengeLookRequest) => req<ChallengeLookResult>('POST', r(repo, '/challenges/look'), body),
   getRulings: (repo: string, all = false) => req<Ruling[]>('GET', r(repo, `/challenges/rulings${all ? '?all=true' : ''}`)),
   revokeRuling: (repo: string, id: number) => req<Ruling>('POST', r(repo, `/challenges/rulings/${id}/revoke`)),

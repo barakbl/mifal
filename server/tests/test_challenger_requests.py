@@ -252,6 +252,42 @@ def test_at_the_weekly_cap_the_second_look_is_refused_and_the_card_says_so(tmp_p
     assert states(h, cid) == [("budget", "allowed")]
 
 
+def test_a_refused_second_look_can_be_run_again_once_the_cap_allows_it(tmp_path, monkeypatch):
+    from mifal.home import save_global_settings
+
+    h = make(tmp_path, cap=1.0, look_max=0.5)
+    web(monkeypatch)
+    spy, _ref, first = first_look(h, [{"kind": "budget", "amount_usd": 2, "why": "w"}])
+    cid = first.challenge_id
+    assert not cr.second_pending(h.engine, cid)
+    with pytest.raises(cb.BudgetRefused):
+        answer(h, cid, 1, True)
+    assert cr.second_pending(h.engine, cid) and states(h, cid) == [("budget", "allowed")]
+    settings = load_global_settings(h.project.home)
+    settings.challenger.weekly_cap_usd = 25.0
+    save_global_settings(h.project.home, settings)
+    out = go(cr.retry_second(h.rt, cid, "owner", LATER))
+    assert out.outcome == "joined" and len(spy.calls) == 2 and not cr.second_pending(h.engine, cid)
+    with pytest.raises(ch.ChallengeError) as again:
+        go(cr.retry_second(h.rt, cid, "owner", LATER))
+    assert again.value.status == 409 and len(spy.calls) == 2
+
+
+def test_retrying_is_refused_while_a_request_is_open_or_nothing_was_allowed(tmp_path, monkeypatch):
+    h = make(tmp_path)
+    web(monkeypatch)
+    _spy, _ref, first = first_look(h)
+    cid = first.challenge_id
+    with pytest.raises(ch.ChallengeError) as open_:
+        go(cr.retry_second(h.rt, cid, "owner", LATER))
+    assert open_.value.status == 409
+    answer(h, cid, 1, False)
+    answer(h, cid, 2, False)
+    with pytest.raises(ch.ChallengeError) as none:
+        go(cr.retry_second(h.rt, cid, "owner", LATER))
+    assert none.value.status == 409
+
+
 def test_a_closed_card_keeps_the_look_and_opens_nothing_new(tmp_path, monkeypatch):
     h = make(tmp_path)
     web(monkeypatch)
@@ -294,6 +330,18 @@ def test_the_routes_answer_once_and_show_the_whole_url(api, monkeypatch):
     assert last["second_look"]["outcome"] == "joined" and last["open_requests"] == 0
     assert client.post(f"{C}/{cid}/requests/9/answer", json={"answer": "allow"}).status_code == 404
     assert client.post(f"{C}/{cid}/requests/1/answer", json={"answer": "maybe"}).status_code == 422
+
+
+def test_a_call_marked_as_a_mifal_agent_is_refused_by_the_routes(api):
+    client, c = api
+    features.set_feature(c.project.home, ch.TOGGLE, "on")
+    spy = Asking(c.runtime.ports.agents, ASK)
+    c.runtime.ports.agents = spy
+    agent = {"X-Mifal-Agent": "1"}
+    for path, body in ((f"{C}/1/requests/1/answer", {"answer": "allow"}), (f"{C}/1/second-look", None)):
+        r = client.post(path, json=body, headers=agent) if body else client.post(path, headers=agent)
+        assert r.status_code == 403 and r.json()["reason"] == "agent_refused" and "next:" in r.json()["detail"]
+    assert spy.calls == []
 
 
 def test_the_routes_are_404_feature_off_and_nothing_runs(api):
