@@ -193,6 +193,43 @@ def test_a_failed_agent_opens_nothing(tmp_path, status, error):
     assert [r.status for r in spend(h.engine)] == ["released" if status == "usage_limited" else "booked"]
 
 
+def _failing(h: Harness, error: str) -> None:
+    class Failing:
+        async def run(self, req, on_trace):
+            return AgentResult(status="error", error=error, cost_usd=0.0)
+
+    h.ports.agents = Failing()
+
+
+def test_a_failed_look_saves_its_reason_redacted_and_capped(tmp_path):
+    h = make(tmp_path)
+    ref = seed_run(h.paths, h.engine, "7", 2.0)
+    _failing(h, "boom ghp_" + "a" * 36 + " " + "x" * 600)
+    assert go(cl.look(h.rt, ref, LATER)).outcome == "failed"
+    rec = cl.look_record(h.rt, ref)
+    assert rec is not None and rec["outcome"] == "failed"
+    assert rec["reason"].startswith("error: boom")
+    assert "ghp_" + "a" * 36 not in rec["reason"]
+    assert len(rec["reason"]) <= cl.REASON_MAX
+
+
+def test_last_look_shows_failed_then_the_good_one(tmp_path):
+    h = make(tmp_path)
+    assert cl.last_look(h.rt) is None
+    first = seed_run(h.paths, h.engine, "7", 2.0)
+    second = seed_run(h.paths, h.engine, "8", 2.0)
+    good_agents = h.ports.agents
+    _failing(h, "the model timed out")
+    go(cl.look(h.rt, first, LATER))
+    last = cl.last_look(h.rt)
+    assert last is not None and (last["run"], last["outcome"]) == (first, "failed")
+    assert "the model timed out" in last["reason"]
+    h.ports.agents = good_agents
+    go(cl.look(h.rt, second, LATER + timedelta(minutes=5)))
+    last = cl.last_look(h.rt)
+    assert last is not None and (last["run"], last["outcome"]) == (second, "card")
+
+
 # ---- refusals ------------------------------------------------------------------------------------
 
 
@@ -350,3 +387,14 @@ def test_the_route_answers_429_at_the_cap(api):
     cb.reserve(c.engine, "other", 1.0, 1.0, NOW + timedelta(hours=1), kind="other", home=c.project.home)
     r = client.post(f"{C}/look", json={"run": seed_run(paths, c.engine, "7", 2.0)})
     assert r.status_code == 429 and r.json()["reason"] == "budget_cap" and r.json()["detail"].startswith("error: ")
+
+
+def test_the_last_look_route(api):
+    client, c = api
+    assert client.get(f"{C}/last-look").status_code == 404  # off
+    features.set_feature(c.project.home, ch.TOGGLE, "on")
+    assert client.get(f"{C}/last-look").json() is None
+    ref = seed_run(RuntimePaths(c.project), c.engine, "7", 2.0)
+    assert client.post(f"{C}/look", json={"run": ref}).status_code == 200
+    body = client.get(f"{C}/last-look").json()
+    assert body["run"] == ref and body["outcome"] == "card" and body["reason"] == ""

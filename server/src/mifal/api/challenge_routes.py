@@ -15,7 +15,7 @@ from ..runtime import challenger_look
 from ..home import load_global_settings
 from ..db import ChallengeFollowupRow, ChallengeRow, RulingRow
 from ..schemas import (
-    ChallengeActionRequest, ChallengeActionResult, ChallengeActions, ChallengeUndoResult, Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, ChallengeMarker, ChallengeTicketRequest, ChallengerScore, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
+    ChallengeActionRequest, ChallengeActionResult, ChallengeActions, ChallengeUndoResult, Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLastLook, ChallengeLookRequest, ChallengeLookResult, ChallengeMarker, ChallengeTicketRequest, ChallengerScore, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
 )
 from .deps import ApiError, ctx_of, resolve_ctx
 from ..runtime.paths import RuntimePaths
@@ -124,6 +124,17 @@ def dropped(request: Request) -> ChallengeDropped:
     """How many challenges were dropped because a reference of their evidence does not exist."""
     _gate(request)
     return ChallengeDropped(dropped=challenges.dropped_count(ctx_of(request).engine))
+
+
+@router.get("/last-look", response_model=ChallengeLastLook | None)
+def last_look(request: Request) -> ChallengeLastLook | None:
+    """The newest saved look at a run (run, time, outcome, reason, cost), or null when no look was ever saved."""
+    _gate(request)
+    ctx = ctx_of(request)
+    if ctx.runtime is None:
+        return None
+    found = challenger_look.last_look(ctx.runtime)
+    return ChallengeLastLook.model_validate(found) if found else None
 
 
 @router.get("/regressions/{number}", response_model=Regression)

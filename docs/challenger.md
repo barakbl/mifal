@@ -275,6 +275,10 @@ A run with no rework gets `null`, unless it ended on a limit or an environment c
 
 **Toggle.** All of it is behind `mifal-1204-challenger`: Off, no job runs, the list is empty and a single card is 404.
 
+## The Challenger page
+
+`/r/<repo>/challenger` (a tab next to Ideas; `web/src/features/challenger/`). The header carries the budget meter (this week's spend against the cap, in three states: under, near from 80%, at the cap; it always says that paid work stops at the cap while free work goes on) and one line of numbers (open, waiting for you, proven this month). Filter chips Brain, Runs, Setup and You narrow the cards; the board shows columns by state (desktop default), the list is ranked by cost today (phone default). A card is the doubt as a question, the counted facts, the evidence level (`Data`, `Fact check`), its cost today, the proposal, the `ugly` line and a state footer; an applied own action shows Undo (`POST /challenges/{id}/undo`, which reverses the action first; a refusal such as "the note changed since" shows on the card), and an applied change shows its expected effect and about the day it is judged (`effect.due_at` and `effect.text` from the challenge). The meter opens `/r/<repo>/challenger/budget` (spend by kind and by challenge, this week's ledger from `ledger` in `/challenges/budget`, the past weeks). Banners: the cap is reached (`budget.blocked`), challenges were dropped for missing evidence (`/challenges/dropped`), and a failed look (shown when the newest saved look, `GET /challenges/last-look`, has the outcome `failed`; a later good look removes it). The page reads `GET /challenges`, `/challenges/budget`, `/challenges/dropped` and `/challenges/last-look`; while the toggle is off the API answers `404 feature_off` and the page offers to turn it on. The Challenger section of Global settings has the toggle (saved at once) and the cap, look maximum, model, effort and limits (saved with the form).
+
 ## Run page and Triage (#1200)
 
 Both are web only and read what the server already stores; neither calls a model. Behind `mifal-1204-challenger`: off, nothing renders and no request is sent.

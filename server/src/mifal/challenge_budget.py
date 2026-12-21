@@ -173,6 +173,9 @@ def history(engine: Engine, now: datetime, weeks: int = WEEKS) -> list[dict[str,
     return out
 
 
+LEDGER_LIMIT = 100
+
+
 def status(engine: Engine, cap_usd: float, now: datetime) -> dict[str, Any]:
     """The meter: the cap, this week's spend by kind, challenge and billing, why paid work is blocked, the history."""
     key = week_key(now)
@@ -203,4 +206,9 @@ def status(engine: Engine, cap_usd: float, now: datetime) -> dict[str, Any]:
         ],
         "by_billing": {k: round(v, 6) for k, v in by_billing.items()},
         "blocked": blocked, "weeks": history(engine, now),
+        "ledger": [
+            {"at": r.at, "kind": r.kind, "status": r.status, "billing": r.billing, "amount_usd": round(r.amount, 6),
+             "challenge_id": r.challenge_id, "title": titles.get(r.challenge_id, "") if r.challenge_id is not None else ""}
+            for r in sorted(rows, key=lambda r: (r.at, r.id or 0), reverse=True)[:LEDGER_LIMIT]
+        ],
     }

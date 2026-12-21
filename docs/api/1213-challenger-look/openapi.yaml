@@ -37,3 +37,25 @@ paths:
         '409': {description: 'error: run has not finished. next: ask again when it ends'}
         '422': {description: 'error: ... next: ... (card has no run evidence, bad body)'}
         '429': {description: 'error: the Challenger weekly cap is used up. next: ... (code budget_cap)'}
+  /api/repos/{repo}/challenges/last-look:
+    get:
+      summary: The newest saved look at a run (a failed look shows its reason on the Challenger page)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The newest look, or null when none was saved
+          content:
+            application/json:
+              schema:
+                type: [object, 'null']
+                required: [run, at, outcome]
+                properties:
+                  run: {type: string, description: ticket/seq}
+                  at: {type: string}
+                  outcome: {type: string, enum: [card, joined, note, dropped, failed, refused]}
+                  reason: {type: string}
+                  cost_usd: {type: number}
+              examples:
+                failed: {value: {run: '12/1', at: '2026-12-20T10:00:00+00:00', outcome: failed, reason: 'error: the model timed out', cost_usd: 0.31}}
+        '404': {description: 'error: ... next: ... (feature_off)'}

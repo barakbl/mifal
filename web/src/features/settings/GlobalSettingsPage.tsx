@@ -25,6 +25,7 @@ import {
   fromGlobalForm, isDirty, LIMIT_KEYS, SPECS, toGlobalForm, validateGlobal, type FormValues,
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
+import { ChallengerSection } from './ChallengerSection'
 import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, TextRow } from './rows'
 import { ManagerAutoWarning } from './ManagerAutoWarning'
 import { ManagerSection } from './ManagerSection'
@@ -38,6 +39,7 @@ const SECTIONS = [
   { id: 'types', label: 'Workflow types' },
   { id: 'defaults', label: 'Defaults' },
   { id: 'manager', label: 'Board manager' },
+  { id: 'challenger', label: 'Challenger' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'chat', label: 'Chat' },
   { id: 'health', label: 'Machine health' },
@@ -220,6 +222,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal serve listens on. Applies after a restart." />
           </SectionCard>
           <ManagerSection scope="global" values={values} set={set} errors={errors} />
+          <ChallengerSection values={values} set={set} errors={errors} />
           <NotificationsSection />
           <ChatSection values={values} set={set} />
           <DoctorPanel id="health" title="Machine health" description="What mifal needs on this machine, whatever the repo." queryKey={qk.machineDoctor} queryFn={api.getMachineDoctor} />

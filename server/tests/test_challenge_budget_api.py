@@ -27,7 +27,7 @@ def test_the_budget_shape_and_types(client, on):
     body = client.get(URL).json()
     assert set(body) == {
         "week", "week_starts_at", "resets_at", "cap_usd", "spent_usd", "reserved_usd", "remaining_usd", "by_kind",
-        "by_challenge", "by_billing", "blocked", "weeks",
+        "by_challenge", "by_billing", "blocked", "weeks", "ledger",
     }
     assert body["week"] == "2026-W51" and body["cap_usd"] == 25.0 and body["spent_usd"] == 0
     assert body["remaining_usd"] == 25.0 and body["blocked"] is None
@@ -51,6 +51,11 @@ def test_spend_by_kind_and_challenge_and_the_readable_block_at_the_cap(client, o
     assert body["blocked"]["reason"] == "budget_cap"
     assert body["blocked"]["message"].startswith("error: ") and "next:" in body["blocked"]["message"]
     assert body["weeks"][-1]["spent_usd"] == 25.0
+    ledger = body["ledger"]
+    assert len(ledger) == 2
+    assert {(r["kind"], r["status"], r["amount_usd"], r["challenge_id"]) for r in ledger} == {
+        ("look", "booked", 0.5, 3), ("guess", "reserved", 24.5, None)}
+    assert set(ledger[0]) == {"at", "kind", "status", "billing", "amount_usd", "challenge_id", "title"}
 
 
 def test_the_budget_is_404_feature_off_when_the_toggle_is_off(client):
