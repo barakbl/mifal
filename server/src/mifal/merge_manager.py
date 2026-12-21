@@ -744,6 +744,9 @@ def _decide(
         from . import brain_recheck  # queue the brain notes this merge touches (docs/brain.md §13); never raises
 
         brain_recheck.on_merged(project, engine, gh, merged_pr)
+        from . import fact_checks  # queue the fact checks that name a file it changed (#1216); never raises
+
+        fact_checks.on_merged(project, engine, gh, merged_pr)
     done = out("merged", f"Merged with {rules.method}.")
     done.checks = accepted
     return done, True

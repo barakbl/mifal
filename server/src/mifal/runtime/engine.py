@@ -2778,6 +2778,7 @@ class Runtime:
                     log.warning("challenger effects sweep failed: %s", exc)
             repo = await asyncio.to_thread(librarian.repo_name, env)
             if repo is None:
+                await self._fact_checks_due()
                 return []
             vault = librarian.vault_of(env)
             prof = repo_profile.load_profile(self.project)
@@ -2816,7 +2817,28 @@ class Runtime:
                     log.info("brain re-check scheduling failed: %s", exc)
         except Exception as exc:  # noqa: BLE001 - best effort; the next profile check tries again
             log.info("brain upkeep failed: %s", exc)
+        due = getattr(self, "_fact_checks_due", None)  # a stand-in runtime in a test may not have it
+        if due is not None:
+            await due()
         return started
+
+    async def _fact_checks_due(self) -> None:
+        """The Challenger's fact checks (#1216): the weekly pass and the checks a merge queued. Off with the toggle."""
+        from .. import challenges, fact_checks
+
+        git = self.ports.git
+        if git is None or not challenges.enabled(self.project.home):
+            return
+        try:
+            base = await asyncio.to_thread(fact_checks.resolve_base, self.project, self.ports.github)
+            ran = await asyncio.to_thread(
+                fact_checks.run_due, self.engine, git, self.paths, base, datetime.now(timezone.utc), home=self.project.home,
+                hold=fact_checks.hold_from_thread(self._git_lock, asyncio.get_running_loop()),
+            )
+            if ran:
+                log.info("fact checks run: %s", ran)
+        except Exception as exc:  # noqa: BLE001 - best effort; the next upkeep pass tries again
+            log.info("fact checks failed: %s", exc)
 
     def _sweep_effects(self, now: datetime) -> list[int]:
         """Settle the applied Challenger changes whose window ended (#1219): the same numbers as the dashboard."""

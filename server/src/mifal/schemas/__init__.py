@@ -37,6 +37,7 @@ from .triage import (
 from .challenge import (
     Challenge, ChallengeBudget, ChallengeBudgetBlocked, ChallengeBudgetChallenge, ChallengeBudgetWeek, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEffect, ChallengeEvent, ChallengeEvidence, ChallengeLookRequest, ChallengeLookResult, ChallengeMarker, ChallengerLook, ChallengerScore, ChallengerScoreRate, LookEvidence, Regression, RegressionAnswer, RegressionCandidate, RegressionChangeRequest, RegressionEvent, RegressionGuess, Ruling,
 )
+from .fact_check import FactCheck, FactCheckCreateRequest, FactCheckDetail, FactCheckRun
 from .attention import (
     AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption, AttentionPromotion,
 )
@@ -232,6 +233,7 @@ from .workflow import (
 from .scorecard import ScorecardList, ScorecardOut  # noqa: F401
 
 __all__ = [
+    "FactCheck", "FactCheckCreateRequest", "FactCheckDetail", "FactCheckRun",
     "ChallengerBrain", "ChallengerNumbers", "ChallengerPeriod", "ChallengerPoint", "ChallengerScope",
     "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEffect", "ChallengeEvent", "ChallengeEvidence", "ChallengeLookRequest", "ChallengeLookResult", "ChallengeMarker", "ChallengerLook", "ChallengerScore", "ChallengerScoreRate", "LookEvidence", "Regression", "RegressionAnswer", "RegressionCandidate", "RegressionChangeRequest", "RegressionEvent", "RegressionGuess", "Ruling",
     "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",

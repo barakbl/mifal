@@ -922,6 +922,42 @@ class ChallengeCounterRow(SQLModel, table=True):
     value: int = 0
 
 
+class FactCheckRow(SQLModel, table=True):
+    """A fact check (docs/challenger.md, "Fact checks"): a script with an expected result that shows a claim is true."""
+
+    __tablename__ = "fact_checks"
+
+    id: int | None = Field(default=None, primary_key=True)
+    subject_kind: str = Field(default="note", index=True)  # note | challenge
+    subject: str = Field(default="", index=True)  # a note id or a challenge id
+    script: str = ""
+    expect_exit: int = 0
+    expect_contains: str = ""  # a text the output must contain ("" = no demand)
+    timeout_s: int = 30  # at most 60
+    author: str = "challenger"  # challenger | owner
+    last_result: str | None = None  # holds | flipped | error | timeout
+    last_at: str | None = None
+    last_output: str = ""  # the tail of the output
+    files_json: str = "[]"  # the repo files the check names: a merge that changes one runs it again
+    due_at: str | None = None  # set by a merge that changed a named file: the next upkeep pass runs it
+    created_at: str = ""
+
+
+class FactCheckRunRow(SQLModel, table=True):
+    """One run of a fact check."""
+
+    __tablename__ = "fact_check_runs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    fact_check_id: int = Field(index=True)
+    at: str = ""
+    result: str = ""  # holds | flipped | error | timeout
+    exit_code: int | None = None
+    duration_ms: int = 0
+    output_tail: str = ""
+    commit: str = ""  # origin/<base> when it ran
+
+
 class DeploymentRow(SQLModel, table=True):
     """A commit that was deployed (Deploy manager, docs/prod.md). The newest row is "the last deployed commit"; the
     first row is the `baseline` one: the commit that was live when the table was created."""
@@ -1083,6 +1119,7 @@ REPO_TABLES = [
     ChallengeRow.__table__, ChallengeCaseRow.__table__, ChallengeEventRow.__table__, RulingRow.__table__,
     ChallengeCounterRow.__table__, ChallengeSpendRow.__table__, ChallengeEffectRow.__table__, ScorecardRow.__table__,
     RegressionRow.__table__, CausedByEventRow.__table__,
+    FactCheckRow.__table__, FactCheckRunRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

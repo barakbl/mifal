@@ -176,6 +176,27 @@ Global settings, key `challenger` (`GET` and `PUT /api/settings`, like the board
 
 The toggle `mifal-1204-challenger` is in `FEATURES` (`server/src/mifal/features.py`), Off by default (`docs/toggles.md`).
 
+## Fact checks
+
+A claim that can be run again. A fact check is a short script with an expected result that shows a claim is true. The brain re-check (`docs/brain.md`) ignores commands and run ids because it cannot run them; a fact check can.
+
+**The record** (`fact_checks`, one row per check; `fact_check_runs`, one per run): the subject (a note id or a challenge id), the script (at most 8,000 characters), the expected result (an exit code, 0 by default, and optionally a text the output must contain), a timeout of 1 to 60 seconds, who wrote it (`challenger` or `owner`), the last result, its time, the tail of the output (4,000 characters) and the files it names. A script can write at most 1 MB of output (more ends it with `error`; only the output is capped, not the files it writes); `expect_contains` is matched against the last 64 KB of the output.
+
+**Results.** `holds`: the exit code and the text match. `flipped`: they do not. `error`: the copy could not be made, the script could not start, a command was not found (127, 126), a signal killed it, or the exit code is above 128 and is not the expected one (a command inside the script killed by a signal makes bash exit with 128+N: that is not a changed claim). `timeout`: it ran past its limit. A **flip** is a move from `holds` to `flipped`, compared with the last run that was `holds` or `flipped` (a `timeout` or `error` in between hides nothing): it writes a `fact_check_flipped` event on the challenge (when the subject is one), and calls the hooks in `fact_checks.on_flip`, which the brain rules and the own actions subscribe to. A check that was never `holds` raises no flip.
+
+**The runner** (`server/src/mifal/fact_checks.py`):
+- a throwaway copy of `origin/<base>` (`git clone --shared --no-checkout`, a detached checkout of the commit, `origin` removed), never the owner's checkout and not a worktree: a worktree shares refs, config and the remote with the owner's repo, the copy has its own, so `git branch`, `git config` or `git push` in a script reach nothing. It is removed every time. The fetch and the copy run under the runtime's git lock;
+- an environment built from scratch: `PATH`, `LANG`, `HOME` and `TMPDIR` (the copy), `CI=1`. No token, no secret, nothing from `env_allow`;
+- its own process group: killed at the timeout, and once more after every run; a child that started its own session (`setsid`) is found by the `MIFAL_RUN=fact-check/<id>` marker in the environment and reaped (`runtime/leftovers.py`);
+- the output is read through a pipe by mifal, which kills the group past the cap;
+- one check at a time in the process, and at most 3 per upkeep pass (the ones a merge queued first, then the oldest; the rest wait for the next pass); a request while one runs is refused with 409.
+
+**When.** Right after it is written; every 7 days; and after a PR merges that changes a file the check names (a file or a folder of it): the merge only marks the check due and the next upkeep pass (`Runtime.maybe_brain`) runs it, so a merge never waits for a script.
+
+**API.** `/api/repos/{repo}/fact-checks`: `GET` (list, `?subject=`), `POST` (store and run), `GET /{id}` (the check with its last 20 runs), `POST /{id}/run` (run again). No CLI command. With the toggle off the routes answer 404 `feature_off`, nothing runs and nothing is queued.
+
+**The risk.** The scripts are written by an agent. They run with no secrets, in a copy, with a timeout, one at a time. What this does not stop: the script runs as the user who runs mifal, so it can read any file that user can (login files in the home folder, other repositories, the brain), it can use the network and run any program on the machine. The copy only keeps it from changing the owner's repository through git; nothing stops it from writing elsewhere with the user's rights. The owner sees every script and can run or ignore it.
+
 ## Did it help? (#1219)
 
 A change is not done when it is applied. On accept (`your_call` -> `applied`) code stores the **expected effect** in `challenge_effects`: the number, the direction, the size and the window in days, with the baseline (the number over the window before). Code picks it per kind, not the agent (`EXPECTED` in `server/src/mifal/challenge_effects.py`):
@@ -197,7 +218,7 @@ With the toggle off nothing is stored, nothing runs and the routes answer 404 `f
 
 ## Where it is stored
 
-The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger), `regressions` and `caused_by_events` (the guessed cause of a bug, `docs/triage.md` "Bugs found after merge", routes `/challenges/regressions/{number}`). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
+The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger), `regressions` and `caused_by_events` (the guessed cause of a bug, `docs/triage.md` "Bugs found after merge", routes `/challenges/regressions/{number}`), `fact_checks` and `fact_check_runs` (see Fact checks). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
 
 ## Scorecard rules
 
