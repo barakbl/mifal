@@ -210,3 +210,23 @@ A run with no rework gets `null`, unless it ended on a limit or an environment c
 **Toggle.** All of it is behind `mifal-1204-challenger`: Off, no job runs, the list is empty and a single card is 404.
 
 The five numbers of the dashboard (clean pass rate, rework share, cost per merged ticket, brain weight, runs that needed help) are described in [dashboard.md](dashboard.md) "Challenger numbers".
+
+## Owner patterns (O1 to O7)
+
+Built by `runtime/challenger_owner.py` (rules, code only) and `runtime/challenger_cards.py` (rulings, cap, queue). The side job that builds scorecards also runs `challenger_cards.sweep`; with the toggle `mifal-1204-challenger` off, `sweep` returns at once and writes nothing.
+
+A rule raises a pattern only with at least 3 cases in the last 30 days. One card lists the cases with links, the text is counts and averages, and the title is a question. A pattern's key is stable (`O6:autonomy=1`), so rulings are per key.
+
+| Rule | A case is |
+|---|---|
+| O1 | a run with a Planner question the owner skipped, that then had a second plan or a serious finding that was not a false alarm |
+| O2 | a ticket with no acceptance criteria (a heading `Acceptance criteria` / `Done when`, or 2 checkboxes) that took more than one review round; the text compares with the average of tickets that had criteria |
+| O3 | a note retired within 30 days of its approval (its first commit on the vault's main branch) |
+| O4 | an owner retry, resume or send-back that failed the same way (reason and step) as the run before; a run with no `started_by` is skipped |
+| O5 | a suggestion the owner agreed to that failed, or a dismissed one whose problem came back later |
+| O6 | per autonomy level and per triage priority: a ticket given that value that had rework or no clean pass |
+| O7 | per limit: a run that hit it. "A setting that never mattered" is not built: there is no case to count for something that did not happen |
+
+**Rulings** (the `rulings` table, written when an owner card is dismissed): a pattern with a ruling is not raised again unless its cases are at least double those at the ruling. The newest ruling of a key wins; a revoked ruling (`revoked_at` set) stops counting.
+
+**No flood.** An owner card is a row of `challenges` with `target = owner`, so the Inbox, accept and dismiss (which writes the ruling) work on it. At most `challenger.owner_cards_open_max` owner cards are unanswered (`new`, `testing`, `your_call`); `applied` and `closed` are answered and free a slot. A new pattern waits in line, as a case with no card (`run_ref = queued`), and the oldest one becomes a card when a slot frees. A pattern with an open card refreshes it (its cases are replaced). A pattern whose last card was answered without a dismissal (accepted or applied) within 30 days is not raised again unless its cases grew. A queued pattern that stops being a pattern leaves the line.
