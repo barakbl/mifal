@@ -417,7 +417,9 @@ file; the editor's inspector shows it for reviewers) is `every` (every change) o
 means `panel` for Code and Security and `every` for the rest. To pin a repo's Code or Security review, set `run_on:
 every` on the node. A ticket label `review:<name>` (`ui`, `ux`, `docs`, `code`, `security`) always runs that reviewer.
 The panel name comes from the agent file (`agent-reviewer.md` is Code, `agent-security*`, `agent-docs*`, `agent-ui*`,
-`agent-ux*`); other reviewers always run. The list of non-runtime globs is built in; a repo cannot change it yet.
+`agent-ux*`); other reviewers always run. One reviewer can do both the UI and the UX review: `agent-ui-ux.md` is the panel
+`ui-ux`. It is kept on a site change like UI and UX, skipped like them on a small docs or test change, and both
+`review:ui` and `review:ux` make it run (`review:ui-ux` too). It gets the phone shots like the other two. The list of non-runtime globs is built in; a repo cannot change it yet.
 
 **Docs.** The Coder does not edit `README.md` or `docs/`; the release workflow updates them. The
 `dev` template's Docs review (`agent-docs.md`) only flags docs the diff itself edits or breaks. It only comments:

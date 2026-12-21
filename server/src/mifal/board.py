@@ -559,11 +559,23 @@ def _retarget_note(note: dict[str, Any] | None, run: Any) -> str | None:
     return str(note["detail"]) if note.get("detail") else None
 
 
+def _review_reason(detail: dict[str, Any] | None, run: Any, pr: int | None) -> str | None:
+    """Why the PR waits for a review: the stored text of the latest merge outcome, while it is the card's own run and PR."""
+    if not detail or detail.get("outcome") != "needs_review" or run is None:
+        return None
+    if detail.get("run_seq") != run.seq or detail.get("pr") != (pr or 0):
+        return None
+    return str(detail["detail"]) if detail.get("detail") else None
+
+
 def _merge_detail(
     stage: dict[str, Any] | None, state: str | None, line_text: str | None = None, retarget_note: str | None = None,
+    review_reason: str | None = None,
 ) -> str | None:
     """The merge stage's latest line, while it runs or after it failed: what the card shows next to its badge. A PR
     waiting in the merge line shows its place."""
+    if state == "needs_review":
+        return review_reason
     if state == "train":
         return line_text or "waiting in the merge line"
     if state == "conflict" and retarget_note:
@@ -709,7 +721,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
             del latest[n]  # held after that run (a retry moved to Backlog): the old failure does not decide the column
 
     from .merge_manager import (  # it imports this module
-        enabled, line_view, mark_matches_run, merge_states, retarget_conflicts, review_marks, stage_records,
+        enabled, line_view, mark_matches_run, merge_states, outcome_details, retarget_conflicts, review_marks, stage_records,
         turn_history,
     )
 
@@ -719,6 +731,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     merge_on = enabled(project)  # off: no marks or merge badges, whatever an earlier merge run left
     marks = review_marks(engine) if merge_on else {}
     merge_state = merge_states(engine) if merge_on else {}
+    outcome_texts = outcome_details(engine) if merge_on else {}
     stages = stage_records(engine) if merge_on else {}
     retargets = retarget_conflicts(engine) if merge_on else {}
     line = line_view(engine, runtime) if merge_on else {}
@@ -867,7 +880,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 merge_detail=hold_text or _merge_detail(
                     card_stage, card_state,
                     _line_text(line.get(issue.number), run_stack, _stack_base_merged(run_stack, latest)),
-                    _retarget_note(retargets.get(issue.number), run_stack)),
+                    _retarget_note(retargets.get(issue.number), run_stack),
+                    _review_reason(outcome_texts.get(issue.number), run_stack, row.pr_number if row else None)),
                 **(_merge_line_fields(card_stage, line.get(issue.number), line_paused,
                                       bool(card_stage) and runtime_active(issue.number),
                                       _verify_phase(vrecord, verify_turns, issue.number)) if mine else {}),

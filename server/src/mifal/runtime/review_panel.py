@@ -14,7 +14,8 @@ SMALL_LINES = 300  # changed lines (added + deleted) below which a change is "sm
 
 #: agent file name prefix -> panel name; any other agent is not part of the panel (always runs)
 _PANEL_FILES = (
-    ("agent-security", "security"), ("agent-docs", "docs"), ("agent-ui", "ui"), ("agent-ux", "ux"),
+    ("agent-security", "security"), ("agent-docs", "docs"), ("agent-ui-ux", "ui-ux"), ("agent-ui", "ui"),
+    ("agent-ux", "ux"),
     ("agent-reviewer", "code"),
 )
 #: reviewers that follow the panel rule unless the node says `run_on: every`
@@ -112,12 +113,13 @@ def decide(
     effective = run_on or ("panel" if panel in PANEL_BY_DEFAULT else "every")
     if panel is None or effective == "every":
         return PanelDecision(True)
-    if any(label.strip().lower() == f"review:{panel}" for label in labels):
+    names = {panel, *panel.split("-")} if panel == "ui-ux" else {panel}  # one reviewer for both: review:ui or review:ux
+    if any(label.strip().lower() in {f"review:{n}" for n in names} for label in labels):
         return PanelDecision(True)
     if stat is None or risk is None or not is_small_low_risk(stat, diff, risk, non_runtime):
         return PanelDecision(True)
     site = any(_match(name, SITE) for name, _, _ in stat)
-    wanted = {"ui", "ux", "docs"} if site else {"docs", "code"}
+    wanted = {"ui", "ux", "ui-ux", "docs"} if site else {"docs", "code"}
     if panel in wanted:
         return PanelDecision(True)
     return PanelDecision(False, f"small low-risk site change: {panel} review not needed" if site

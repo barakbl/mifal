@@ -85,6 +85,8 @@ describe('PhoneShotsView', () => {
   it('is for the UI and UX reviewers only', () => {
     expect(isPhoneReviewer({ role: 'reviewer', agent: 'agents/agent-ui.md' })).toBe(true)
     expect(isPhoneReviewer({ role: 'reviewer', agent: 'agent-ux.md' })).toBe(true)
+    expect(isPhoneReviewer({ role: 'reviewer', agent: 'agents/agent-ui-ux.md' })).toBe(true)
+    expect(isPhoneReviewer({ role: 'reviewer', agent: 'agent-security.md' })).toBe(false)
     expect(isPhoneReviewer({ role: 'reviewer', agent: 'agent-code.md' })).toBe(false)
     expect(isPhoneReviewer({ role: 'coder', agent: 'agent-ui.md' })).toBe(false)
   })

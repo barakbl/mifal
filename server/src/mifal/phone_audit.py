@@ -23,7 +23,8 @@ from .schemas.phone import PhoneRouteShots, PhoneShotPair, PhoneShots, PhoneStat
 
 ROUTES_FILE = Path("web") / "e2e" / "phone-routes.json"
 REPORT_DIR = Path("web") / "e2e" / "__phone__"
-UI_REVIEWERS = ("agent-ui.md", "agent-ux.md")
+#: the reviewers that get the phone audit (the web list `PHONE_REVIEWERS` in PhoneShots.tsx mirrors it)
+UI_REVIEWERS = ("agent-ui.md", "agent-ux.md", "agent-ui-ux.md")
 SHOT_SIZES = ("360", "390")
 THEMES = ("light", "dark")
 MAX_SHOTS = 24

@@ -37,6 +37,9 @@ def test_only_ui_and_ux_reviewers_get_the_section(tmp_path):
     run_dir = tmp_path / "run"
     assert phone_audit.reviewer_section(root, run_dir, DIFF, "agents/agent-ui.md", "reviewer").startswith("## Phone audit")
     assert phone_audit.reviewer_section(root, run_dir, DIFF, "agents/agent-ux.md", "reviewer")
+    assert phone_audit.reviewer_section(root, run_dir, DIFF, "agents/agent-ui-ux.md", "reviewer") == \
+        phone_audit.reviewer_section(root, run_dir, DIFF, "agents/agent-ui.md", "reviewer")
+    assert phone_audit.reviewer_section(root, run_dir, DIFF, "agents/agent-reviewer.md", "reviewer") == ""
     assert phone_audit.reviewer_section(root, run_dir, DIFF, "agents/agent-code.md", "reviewer") == ""
     assert phone_audit.reviewer_section(root, run_dir, DIFF, "agents/agent-ui.md", "coder") == ""
 
