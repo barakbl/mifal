@@ -110,6 +110,8 @@ def format_board(board: dict[str, Any], *, color: bool, column: str | None = Non
             run = card.get("run") or {}
             note = style(f"  [{run['status']}]", "gray", color=color) if run.get("status") else ""
             lines.append(f"  {style('#' + str(card['number']), 'blue', color=color)} {one_line(card['title'])}{note}")
+            if card.get("merge_state") == "needs_review" and card.get("merge_detail"):
+                lines.append(style(f"      {one_line(card['merge_detail'], 100)}", "gray", color=color))
         if not mine:
             lines.append(style("  (empty)", "gray", color=color))
     return lines or [f"No column matches {column!r}."]

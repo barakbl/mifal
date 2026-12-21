@@ -65,6 +65,20 @@ def test_the_board_card_says_the_merge_is_held(live, merge_on):
     assert card["merge_held"] is True and card["merge_detail"] == "Waiting for your approval of 1 high-risk decision"
 
 
+def test_a_hold_keeps_its_own_text_over_a_stored_reason(live, merge_on):
+    from test_merge_manager import board_card
+
+    from mifal import merge_store
+    from mifal.schemas import MergeOutcome
+
+    pr = seed_decisions(live, 404, ["high"])
+    outcome_of(live, 404)
+    merge_store.remember_outcomes(
+        ctx_of(live).engine, [MergeOutcome(number=404, pr=pr, outcome="needs_review", detail="review before merging")]
+    )
+    assert board_card(live, 404)["merge_detail"] == "Waiting for your approval of 1 high-risk decision"
+
+
 def test_one_decision_is_singular(live, merge_on):
     seed_decisions(live, 401, ["high"])
     assert outcome_of(live, 401)["detail"] == "Waiting for your approval of 1 high-risk decision"
