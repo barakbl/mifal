@@ -112,7 +112,12 @@ def _refresh_seed_agents(project: Project) -> list[str]:
         except OSError:
             continue
         if h in old and h != hashlib.sha256(new.encode()).hexdigest():
-            atomic_write(path, new)
+            try:
+                atomic_write(path, new)
+            except OSError:
+                # keep going: the files already replaced must still be reported
+                log.exception("could not refresh the built-in agent %s", name)
+                continue
             names.append(name)
     return names
 

@@ -560,6 +560,7 @@ class Hub:
 
     async def _close(self, repo_id: str) -> None:
         ctx = self._contexts.pop(repo_id, None)
+        self.agents_updated.pop(repo_id, None)
         if ctx is None:
             return
         if ctx.runtime is not None:

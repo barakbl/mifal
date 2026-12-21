@@ -100,16 +100,37 @@ def test_an_edited_file_and_a_custom_file_stay_byte_for_byte(tmp_path, home, old
 def test_a_write_error_is_logged_and_the_runtime_still_starts(tmp_path, home, old_versions, monkeypatch, caplog):  # noqa: F811
     agents = _set_up_repo(home, tmp_path)
 
-    def boom(path, text):
+    def boom(project):
         raise OSError("disk full")
 
-    monkeypatch.setattr(initialize, "atomic_write", boom)
+    monkeypatch.setattr("mifal.hub.refreshed_seed_agent_names", boom)
     seen: list[dict[str, str]] = []
     with caplog.at_level(logging.ERROR, logger="mifal"):
         items = _run(_open(home, seen))
     assert len(seen) == 1 and items == []
     assert any("could not refresh the built-in agents" in r.getMessage() for r in caplog.records)
     assert (agents / "agent-planner.md").read_text() == _old("agent-planner.md")
+
+
+def test_one_failing_write_still_reports_the_files_already_replaced(tmp_path, home, old_versions, monkeypatch, caplog):  # noqa: F811
+    agents = _set_up_repo(home, tmp_path)
+    real = initialize.atomic_write
+    calls: list[str] = []
+
+    def second_fails(path, text):
+        calls.append(path.name)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(initialize, "atomic_write", second_fails)
+    seen: list[dict[str, str]] = []
+    with caplog.at_level(logging.ERROR, logger="mifal"):
+        items = _run(_open(home, seen))
+    assert len(seen) == 1 and len(calls) == 3
+    assert any("could not refresh the built-in agent " in r.getMessage() for r in caplog.records)
+    assert len(items) == 1 and items[0].summary.startswith("Updated 2 built-in agents: ")
+    assert sum((agents / n).read_text() == _old(n) for n in REFRESHED) == 1
 
 
 def test_get_agent_says_when_an_edited_built_in_has_a_newer_version(tmp_path, home, old_versions):  # noqa: F811
