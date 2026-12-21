@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 import { CapBanner, DroppedBanner, LookFailedBanner } from './Banners'
 import { BudgetMeter } from './BudgetMeter'
 import { ChallengeCard } from './ChallengeCard'
+import { ChallengerTabs } from './ChallengerTabs'
 import { isFeatureOff, useChallengeBudget, useChallengeDropped, useChallengeLastLook, useChallenges } from './hooks'
 import { byColumn, COLUMN_LABEL, COLUMNS, headerNumbers, rankByCost, TARGET_LABEL, TARGETS } from './lib'
 
@@ -116,6 +117,7 @@ export default function ChallengerPage() {
         <PageHeader title="Challenger" description="Doubts finished work and shows what should change. It never touches a run in flight.">
           {budget.data && <BudgetMeter repo={repo} budget={budget.data} />}
         </PageHeader>
+        <div className="-mt-3 mb-5"><ChallengerTabs repo={repo} current="board" /></div>
         {all.isPending ? (
           <Skeleton className="h-64 w-full rounded-xl" data-testid="challenger-loading" aria-label="Loading challenges" />
         ) : off ? (

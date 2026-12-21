@@ -23,7 +23,7 @@ import type {
   AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
   SurpriseEstimate, SurpriseRound, SurpriseTaken,
-  ScorecardOut, ChallengerNumbers, ChallengerOwn, ChallengeMarker, ChallengeActions, ChallengeUndoResult, FactCheck, Regression, RegressionAnswer, ChallengeBudgetMeter, Challenge, ChallengeBudget, ChallengeDropped, ChallengeLastLook, RunChallenge,
+  ScorecardOut, ChallengerNumbers, ChallengerOwn, ChallengeMarker, ChallengeActions, ChallengeUndoResult, FactCheck, Regression, RegressionAnswer, ChallengeBudgetMeter, Challenge, ChallengeBudget, ChallengeDetail, ChallengeLookRequest, ChallengeLookResult, FactCheckDetail, Ruling, ChallengeDropped, ChallengeLastLook, RunChallenge,
 } from './types'
 
 export class HttpError extends Error {
@@ -760,6 +760,15 @@ export const api = {
   /** Take an applied change back (#1217/#1219): reverses an own action first; 404 nothing applied, 409 undone already or the note changed since */
   undoChallenge: (repo: string, id: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/undo`)),
   getChallengeLastLook: (repo: string) => req<ChallengeLastLook | null>('GET', r(repo, '/challenges/last-look')),
+  getChallenge: (repo: string, id: number) => req<ChallengeDetail>('GET', r(repo, `/challenges/${id}`)),
+  acceptChallenge: (repo: string, id: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/accept`)),
+  dismissChallenge: (repo: string, id: number, reason: string) => req<Challenge>('POST', r(repo, `/challenges/${id}/dismiss`), { reason }),
+  linkChallengeTicket: (repo: string, id: number, ticket: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/ticket`), { ticket }),
+  challengeLook: (repo: string, body: ChallengeLookRequest) => req<ChallengeLookResult>('POST', r(repo, '/challenges/look'), body),
+  getRulings: (repo: string, all = false) => req<Ruling[]>('GET', r(repo, `/challenges/rulings${all ? '?all=true' : ''}`)),
+  revokeRuling: (repo: string, id: number) => req<Ruling>('POST', r(repo, `/challenges/rulings/${id}/revoke`)),
+  getFactCheck: (repo: string, id: number) => req<FactCheckDetail>('GET', r(repo, `/fact-checks/${id}`)),
+  runFactCheck: (repo: string, id: number) => req<FactCheckDetail>('POST', r(repo, `/fact-checks/${id}/run`)),
   getChallengeDropped: (repo: string) => req<ChallengeDropped>('GET', r(repo, '/challenges/dropped')),
   getToggles: () => req<TogglesView>('GET', '/api/toggles'),
   setToggle: (repo: string, name: string, body: { state?: ToggleState; description?: string }) =>
@@ -918,6 +927,9 @@ export const qk = {
   challenges: (repo: string, f: object = {}) => ['repo', repo, 'challenges', f] as const,
   challengeBudgetFull: (repo: string) => ['repo', repo, 'challenges', 'budget'] as const,
   challengeLastLook: (repo: string) => ['repo', repo, 'challenges', 'last-look'] as const,
+  challenge: (repo: string, id: number) => ['repo', repo, 'challenges', 'one', id] as const,
+  rulings: (repo: string, all: boolean) => ['repo', repo, 'challenges', 'rulings', all] as const,
+  factCheck: (repo: string, id: number) => ['repo', repo, 'fact-checks', id] as const,
   challengeDropped: (repo: string) => ['repo', repo, 'challenges', 'dropped'] as const,
   managerCatalog: ['manager', 'catalog'] as const,
   managerStatus: (repo: string) => ['repo', repo, 'manager', 'status'] as const,

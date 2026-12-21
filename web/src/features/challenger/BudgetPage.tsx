@@ -2,6 +2,7 @@ import { ArrowLeftIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { SiteHeader } from '@/components/site-header'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ChallengerTabs } from './ChallengerTabs'
 import { LoadError, PageHeader } from '@/features/settings/layout'
 import { usePageTitle } from '@/hooks/use-page-title'
 import type { ChallengeBudget } from '@/lib/api/types'
@@ -121,6 +122,7 @@ export default function BudgetPage() {
           <ArrowLeftIcon className="size-4" aria-hidden /> Challenger
         </Link>
         <PageHeader title="Budget" description="What the Challenger's paid work cost this week, against the cap you set." />
+        <div className="-mt-3 mb-5"><ChallengerTabs repo={repo} current="budget" /></div>
         {q.isPending ? (
           <Skeleton className="h-64 w-full rounded-xl" aria-label="Loading the budget" />
         ) : q.isError ? (

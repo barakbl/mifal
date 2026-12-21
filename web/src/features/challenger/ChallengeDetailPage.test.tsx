@@ -1,0 +1,172 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
+import { api, HttpError } from '@/lib/api/client'
+import ChallengeDetailPage from './ChallengeDetailPage'
+import { APPLIED_DETAIL, check, DRAFT_DETAIL, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
+import { BUDGET_UNDER } from './fixtures'
+
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return {
+    ...mod,
+    api: {
+      listRepos: vi.fn(), getChallenge: vi.fn(), getFactCheck: vi.fn(), runFactCheck: vi.fn(), acceptChallenge: vi.fn(), dismissChallenge: vi.fn(),
+      linkChallengeTicket: vi.fn(), createIssue: vi.fn(), challengeLook: vi.fn(), undoChallenge: vi.fn(), getChallengeBudgetFull: vi.fn(),
+    },
+  }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+function page(card = DRAFT_DETAIL) {
+  stubMatchMedia(false)
+  m.getChallenge.mockResolvedValue(card)
+  return renderApp(<ChallengeDetailPage />, { path: `/r/widgets/challenger/${card.id}`, route: '/r/:repo/challenger/:id' })
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+  m.getChallengeBudgetFull.mockResolvedValue(BUDGET_UNDER)
+  m.getFactCheck.mockResolvedValue(FC_HOLDS)
+})
+
+describe('ChallengeDetailPage', () => {
+  it.each([
+    [FC_HOLDS, 'holds', 'The fact check holds'],
+    [FC_FLIPPED, 'flipped', 'flipped'],
+    [FC_ERROR, 'error', 'could not run'],
+    [FC_TIMEOUT, 'timeout', 'timed out'],
+  ])('shows a fact check that %#', async (fc, state, text) => {
+    m.getFactCheck.mockResolvedValue(fc)
+    page({ ...REVIEW_DETAIL, state: 'your_call' })
+    const box = await screen.findByTestId('fact-check')
+    await waitFor(() => expect(box).toHaveAttribute('data-state', state))
+    expect(screen.getByTestId('fact-check-title')).toHaveTextContent(text)
+    expect(screen.getByTestId('fact-check-script')).toHaveTextContent('MERGE_CHECK_TIMEOUT_S')
+    if (state === 'error' || state === 'timeout') expect(screen.getByTestId('fact-check-banner')).toBeInTheDocument()
+  })
+
+  it('shows a running fact check while the card is testing', async () => {
+    page(TESTING_DETAIL)
+    expect(await screen.findByTestId('fact-check-title')).toHaveTextContent('is running')
+  })
+
+  it('runs the fact check again', async () => {
+    m.getFactCheck.mockResolvedValue(FC_ERROR)
+    m.runFactCheck.mockResolvedValue(FC_HOLDS)
+    page({ ...REVIEW_DETAIL })
+    await userEvent.click(await screen.findByTestId('fact-check-run'))
+    expect(m.runFactCheck).toHaveBeenCalledWith('widgets', 7)
+    await waitFor(() => expect(screen.getByTestId('fact-check')).toHaveAttribute('data-state', 'holds'))
+  })
+
+  it('shows the ticket draft in full and files nothing until the click', async () => {
+    page()
+    expect(await screen.findByTestId('ticket-draft')).toHaveTextContent('Done when the plan of a web ticket names a type file')
+    expect(m.createIssue).not.toHaveBeenCalled()
+    m.createIssue.mockResolvedValue({ number: 1301, url: '', started: false, workflow: null })
+    m.linkChallengeTicket.mockResolvedValue(DRAFT_DETAIL)
+    await userEvent.click(screen.getByTestId('accept'))
+    expect(screen.getByTestId('accept')).toHaveTextContent('Create ticket')
+    await waitFor(() => expect(m.linkChallengeTicket).toHaveBeenCalledWith('widgets', 145, 1301))
+    expect(m.createIssue).toHaveBeenCalledTimes(1)
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ start: false })
+  })
+
+  it('keeps the draft when GitHub fails and retries without filing twice', async () => {
+    page()
+    m.createIssue.mockRejectedValueOnce(new HttpError(502, 'error: GitHub said no. next: retry')).mockResolvedValue({ number: 1301, url: '', started: false, workflow: null })
+    m.linkChallengeTicket.mockRejectedValueOnce(new HttpError(500, 'error: link failed. next: retry')).mockResolvedValue(DRAFT_DETAIL)
+    await userEvent.click(await screen.findByTestId('accept'))
+    expect(await screen.findByTestId('ticket-error-banner')).toHaveTextContent('GitHub said no')
+    expect(screen.getByTestId('ticket-draft')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('ticket-retry'))
+    expect(await screen.findByTestId('ticket-error-banner')).toHaveTextContent('link failed')
+    await userEvent.click(screen.getByTestId('ticket-retry'))
+    await waitFor(() => expect(screen.queryByTestId('ticket-error-banner')).toBeNull())
+    expect(m.createIssue).toHaveBeenCalledTimes(2) // one failed, one made #1301; the link retry reuses it
+    expect(m.linkChallengeTicket).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses an empty dismiss reason without a request', async () => {
+    page()
+    await userEvent.click(await screen.findByTestId('dismiss-open'))
+    await userEvent.click(screen.getByTestId('dismiss-submit'))
+    expect(screen.getByTestId('dismiss-error')).toHaveTextContent('a dismissal needs a reason')
+    await userEvent.type(screen.getByTestId('dismiss-reason'), '   ')
+    await userEvent.click(screen.getByTestId('dismiss-submit'))
+    expect(m.dismissChallenge).not.toHaveBeenCalled()
+  })
+
+  it('sends a dismissal with its reason, and shows a server refusal', async () => {
+    m.dismissChallenge.mockRejectedValue(new HttpError(422, 'error: a dismissal needs a reason. next: say why'))
+    page(SETTING_DETAIL)
+    await userEvent.click(await screen.findByTestId('dismiss-open'))
+    expect(screen.getByTestId('dismiss-form')).toHaveTextContent('Kept as a ruling')
+    await userEvent.type(screen.getByTestId('dismiss-reason'), 'already decided')
+    await userEvent.click(screen.getByTestId('dismiss-submit'))
+    expect(m.dismissChallenge).toHaveBeenCalledWith('widgets', 141, 'already decided')
+    expect(await screen.findByTestId('dismiss-error')).toHaveTextContent('a dismissal needs a reason')
+  })
+
+  it('shows the trade of a setting change and applies it only on Accept', async () => {
+    m.acceptChallenge.mockResolvedValue(SETTING_DETAIL)
+    page(SETTING_DETAIL)
+    expect(await screen.findByTestId('trade')).toHaveTextContent('Fewer round trips')
+    expect(m.acceptChallenge).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByTestId('accept'))
+    expect(screen.getByTestId('accept')).toHaveTextContent('Apply setting')
+    expect(m.acceptChallenge).toHaveBeenCalledWith('widgets', 141)
+  })
+
+  it('has no Accept on an own action that is already done, only Undo', async () => {
+    page(NOTE_DONE_DETAIL)
+    expect(await screen.findByTestId('undo-row')).toHaveTextContent('Done by Challenger · Undo until 27 Dec')
+    expect(screen.queryByTestId('accept')).toBeNull()
+  })
+
+  it('shows the changed-note banner when Undo is refused, and no Undo is retried', async () => {
+    m.undoChallenge.mockRejectedValue(new HttpError(409, 'error: the note changed since. next: edit it by hand'))
+    page(NOTE_DONE_DETAIL)
+    await userEvent.click(await screen.findByTestId('undo'))
+    expect(await screen.findByTestId('undo-refused-banner')).toHaveTextContent('the note changed since')
+  })
+
+  it('shows the undone state', async () => {
+    page(UNDONE_DETAIL)
+    expect(await screen.findByTestId('undone')).toHaveTextContent('Undone')
+    expect(screen.queryByTestId('actions-bar')).toBeNull()
+    expect(screen.queryByTestId('follow-through')).toBeNull()
+  })
+
+  it('shows the follow-through of an applied card', async () => {
+    page(APPLIED_DETAIL)
+    const box = await screen.findByTestId('follow-through')
+    expect(within(box).getByTestId('ft-effect')).toHaveTextContent('the cost per merged ticket down 15% within 14 days')
+    expect(within(box).getByTestId('ft-due')).toHaveTextContent('29 Dec')
+    expect(within(box).getByTestId('ft-standing')).toHaveTextContent('Waiting for the data')
+    expect(within(box).getByTestId('ft-outcome')).toHaveTextContent('Not decided yet')
+  })
+
+  it('looks closer on the card', async () => {
+    m.challengeLook.mockResolvedValue({ outcome: 'joined', challenge_id: 145, reason: '' })
+    page()
+    await userEvent.click(await screen.findByTestId('look-closer'))
+    expect(m.challengeLook).toHaveBeenCalledWith('widgets', { challenge_id: 145 })
+  })
+
+  it('shows a load error with a retry', async () => {
+    stubMatchMedia(false)
+    m.getChallenge.mockRejectedValue(new HttpError(404, 'error: no challenge 9. next: open one from the board'))
+    renderApp(<ChallengeDetailPage />, { path: '/r/widgets/challenger/9', route: '/r/:repo/challenger/:id' })
+    expect(await screen.findByText(/no challenge 9/)).toBeInTheDocument()
+  })
+
+  it('check() builds a check without a result', () => {
+    expect(check(null).last_at).toBeNull()
+  })
+})

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { ChallengeTarget } from '@/lib/api/types'
+import type { ChallengeLookRequest, ChallengeTarget } from '@/lib/api/types'
 
 /** The API answers 404 `feature_off` while the toggle is off; that is a state of the page, not an error. */
 export const isFeatureOff = (e: unknown): boolean =>
@@ -58,5 +59,84 @@ export function useUndoChallenge(repo: string) {
   return useMutation({
     mutationFn: (id: number) => api.undoChallenge(repo, id),
     onSettled: () => { void qc.invalidateQueries({ queryKey: ['repo', repo, 'challenges'] }) },
+  })
+}
+
+const all = (repo: string) => ['repo', repo, 'challenges'] as const
+
+/** One card in full. Polls every 5 s while a look or a fact check can still change it (`testing`). */
+export function useChallenge(repo: string, id: number) {
+  return useQuery({
+    queryKey: qk.challenge(repo, id), queryFn: () => api.getChallenge(repo, id), retry,
+    refetchInterval: (q) => (q.state.data?.state === 'testing' ? 5_000 : false),
+  })
+}
+
+export function useFactCheck(repo: string, id: number | null) {
+  return useQuery({
+    queryKey: qk.factCheck(repo, id ?? 0), queryFn: () => api.getFactCheck(repo, id as number), enabled: id != null, retry,
+  })
+}
+
+export function useRunFactCheck(repo: string, id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.runFactCheck(repo, id),
+    onSuccess: (d) => { qc.setQueryData(qk.factCheck(repo, id), d) },
+  })
+}
+
+export function useAcceptChallenge(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.acceptChallenge(repo, id),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: all(repo) }) },
+  })
+}
+
+export function useDismissChallenge(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { id: number; reason: string }) => api.dismissChallenge(repo, v.id, v.reason),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: all(repo) }) },
+  })
+}
+
+/** The one click that files a ticket: create the issue, then link it to the card. Nothing calls this on its own. */
+export function useCreateTicketFromDraft(repo: string) {
+  const qc = useQueryClient()
+  const made = useRef(new Map<number, number>()) // card -> issue made but not linked yet: a Retry must not file it twice
+  return useMutation({
+    mutationFn: async (v: { id: number; title: string; body: string }) => {
+      let number = made.current.get(v.id)
+      if (number == null) {
+        number = (await api.createIssue(repo, { title: v.title, body: v.body, start: false })).number
+        made.current.set(v.id, number)
+      }
+      await api.linkChallengeTicket(repo, v.id, number)
+      made.current.delete(v.id)
+      return { number }
+    },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: all(repo) }) },
+  })
+}
+
+export function useLook(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: ChallengeLookRequest) => api.challengeLook(repo, body),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: all(repo) }) },
+  })
+}
+
+export function useRulings(repo: string, withRevoked: boolean) {
+  return useQuery({ queryKey: qk.rulings(repo, withRevoked), queryFn: () => api.getRulings(repo, withRevoked), retry })
+}
+
+export function useRevokeRuling(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.revokeRuling(repo, id),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: all(repo) }) },
   })
 }

@@ -1,10 +1,11 @@
 import { CheckCircle2Icon, CircleDashedIcon, FlaskConicalIcon, HourglassIcon, PlayCircleIcon, Undo2Icon, UserRoundIcon, XCircleIcon } from 'lucide-react'
 import { useSearchParams } from 'react-router'
+import { Link } from 'react-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { Challenge } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { useRepoId } from '@/lib/repo'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { useUndoChallenge } from './hooks'
 import { costLabel, dayLabel, doneByChallenger, EVIDENCE_LABEL, OUTCOME_LABEL, TARGET_LABEL } from './lib'
 
@@ -81,6 +82,7 @@ function Effect({ c }: { c: Challenge }) {
 
 /** One challenge, on the board or in the ranked list: the doubt as a question, the facts, and its own "ugly" line. */
 export function ChallengeCard({ c }: { c: Challenge }) {
+  const repo = useRepoId()
   const owner = c.target === 'owner'
   // `?open=<id>` (the Inbox, the daily and the dashboard link here): scroll to this card and mark it.
   const [params] = useSearchParams()
@@ -99,7 +101,9 @@ export function ChallengeCard({ c }: { c: Challenge }) {
         <Badge variant="outline" data-testid="card-evidence">{EVIDENCE_LABEL[c.evidence_level] ?? `Level ${c.evidence_level}`}</Badge>
         <span className="ml-auto text-xs font-medium tabular-nums text-foreground" data-testid="card-cost">{costLabel(c)}</span>
       </div>
-      <h3 className="text-sm leading-snug font-semibold text-balance" data-testid="card-title">{c.title}</h3>
+      <h3 className="text-sm leading-snug font-semibold text-balance" data-testid="card-title">
+        <Link to={repoPath(repo, `/challenger/${c.id}`)} className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{c.title}</Link>
+      </h3>
       {c.evidence.length > 0 && (
         <ul className="grid gap-0.5 text-xs text-muted-foreground" data-testid="card-facts">
           {c.evidence.slice(0, 3).map((e, i) => <li key={`${e.type}:${e.ref}:${i}`}>{e.fact || `${e.type} ${e.ref}`}</li>)}

@@ -22,6 +22,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { ChallengeThis } from '@/features/challenger/ChallengeThis'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -353,6 +354,9 @@ export function RunHeader({
           <a href={r.pr.url} target="_blank" rel="noreferrer" data-testid="open-pr" className={buttonVariants({ size: 'sm' })}>
             <GitPullRequestIcon />Open PR #{r.pr.number}<ExternalLinkIcon />
           </a>
+        )}
+        {r.finished_at != null && (
+          <ChallengeThis repo={repo} className="max-md:h-11" target={{ subject: `Run ${r.ticket}/${r.seq}`, run: `${r.ticket}/${r.seq}`, title: 'Challenge this run', suggestion: `Why did run ${r.ticket}/${r.seq} cost what it did?` }} />
         )}
         {r.issue?.url && (
           <a href={r.issue.url} target="_blank" rel="noreferrer" className={buttonVariants({ variant: 'outline', size: 'sm' })}>

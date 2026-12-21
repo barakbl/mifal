@@ -48,6 +48,8 @@ const LogsPage = lazy(() => import('@/features/logs/LogsPage'))
 const DailyStartPage = lazy(() => import('@/features/daily/DailyStartPage'))
 const DailyLivePage = lazy(() => import('@/features/daily/DailyLivePage'))
 const ChallengerPage = lazy(() => import('@/features/challenger/ChallengerPage'))
+const ChallengeDetailPage = lazy(() => import('@/features/challenger/ChallengeDetailPage'))
+const RulingsPage = lazy(() => import('@/features/challenger/RulingsPage'))
 const ChallengerBudgetPage = lazy(() => import('@/features/challenger/BudgetPage'))
 const ManagerPage = lazy(() => import('@/features/manager/ManagerPage'))
 const KnowledgePage = lazy(() => import('@/features/knowledge/KnowledgePage'))
@@ -181,6 +183,14 @@ const router = createBrowserRouter([
           {
             path: 'challenger/budget',
             element: <Suspense fallback={<PageFallback label="Loading budget" />}><ChallengerBudgetPage /></Suspense>,
+          },
+          {
+            path: 'challenger/rulings',
+            element: <Suspense fallback={<PageFallback label="Loading rulings" />}><RulingsPage /></Suspense>,
+          },
+          {
+            path: 'challenger/:id',
+            element: <Suspense fallback={<PageFallback label="Loading challenge" />}><ChallengeDetailPage /></Suspense>,
           },
           {
             path: 'manager',

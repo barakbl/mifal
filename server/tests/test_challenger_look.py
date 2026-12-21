@@ -357,6 +357,21 @@ def test_the_route_looks_at_a_run_and_at_a_card(api):
     assert client.get(f"{C}/{body['challenge_id']}").json()["events"][1]["kind"] == "look"
 
 
+def test_the_route_takes_the_owners_question_and_subject(api):
+    client, c = api
+    features.set_feature(c.project.home, ch.TOGGLE, "on")
+    ref = seed_run(RuntimePaths(c.project), c.engine, "7", 2.0)
+    r = client.post(f"{C}/look", json={"run": ref, "question": "Why did review loop twice?", "subject": "reviewers"})
+    assert r.status_code == 200 and r.json()["outcome"] == "card"
+    assert client.post(f"{C}/look", json={"question": "x"}).status_code == 422  # still one of run / challenge_id
+
+
+def test_the_owners_doubt_goes_into_the_brief():
+    assert cl._owner_focus("", "") == ""
+    text = cl._owner_focus(" Why? ", "note a")
+    assert "Why?" in text and "note a" in text
+
+
 def test_the_route_refuses_with_error_lines(api):
     client, c = api
     features.set_feature(c.project.home, ch.TOGGLE, "on")

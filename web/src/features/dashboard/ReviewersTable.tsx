@@ -1,4 +1,5 @@
 import { Hint } from '@/components/hint'
+import { ChallengeThis } from '@/features/challenger/ChallengeThis'
 import type { DashReviewer } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
@@ -44,7 +45,10 @@ export function ReviewersTable({ reviewers }: Props) {
             <tbody>
               {reviewers.map((r) => (
                 <tr key={r.node_name} data-testid="reviewer-row" className="border-b last:border-0">
-                  <th scope="row" className={cn(cell, sticky, 'max-w-40 truncate text-left font-medium')} title={r.node_name}>{r.node_name}</th>
+                  <th scope="row" className={cn(cell, sticky, 'max-w-40 text-left font-medium')}>
+                    <span className="block truncate" title={r.node_name}>{r.node_name}</span>
+                    <ChallengeThis className="mt-1" target={{ subject: `Reviewer ${r.node_name}`, title: 'Challenge this reviewer', suggestion: `Does the reviewer ${r.node_name} earn what it costs?` }} />
+                  </th>
                   <td className={cell} data-testid="reviewer-sessions">{r.sessions}</td>
                   <td className={cell} data-testid="reviewer-cost">{formatCost(r.cost_usd)}</td>
                   <td className={cell} data-testid="reviewer-findings">

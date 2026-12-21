@@ -21,6 +21,9 @@ export interface ChallengeEffect {
   applied_at: string
   due_at: string
   status: string // pending | worked | did_not_work
+  baseline?: number | null
+  result?: number | null
+  undone_at?: string | null
 }
 
 export interface Challenge {

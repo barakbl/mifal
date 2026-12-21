@@ -5,7 +5,7 @@ import type { ChallengeBudget } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { dayLabel, usd } from './lib'
 
-function Banner({ tone, icon, testId, children }: { tone: 'info' | 'warn'; icon: ReactNode; testId: string; children: ReactNode }) {
+export function Banner({ tone, icon, testId, children }: { tone: 'info' | 'warn'; icon: ReactNode; testId: string; children: ReactNode }) {
   return (
     <div
       role={tone === 'warn' ? 'alert' : 'status'}
