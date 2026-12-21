@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { ChallengeDetail } from '@/lib/api/types'
-import { acceptLabel, dayLabel, doneByChallenger, hasNote } from '../lib'
+import { acceptLabel, dayLabel, doneByChallenger } from '../lib'
 
 export const EMPTY_REASON = 'error: a dismissal needs a reason. next: say why, e.g. "already decided"'
 
@@ -22,7 +22,7 @@ export function ActionsBar({ c, busy, dismissError, onAccept, onDismiss, onLook,
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [refused, setRefused] = useState(false)
-  const label = c.proposal_kind === 'ticket_draft' && !hasNote(c) ? null : acceptLabel(c)
+  const label = acceptLabel(c)
   const canAct = c.state === 'your_call' || c.state === 'new' || c.state === 'testing'
   const canUndo = c.state === 'applied' && (c.proposal_kind === 'own_action' || Boolean(c.effect))
   const error = refused ? EMPTY_REASON : dismissError

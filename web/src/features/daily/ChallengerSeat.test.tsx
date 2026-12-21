@@ -34,7 +34,7 @@ describe('ChallengerSeat', () => {
   it('names at most three challenges as links with an evidence and a cost chip, then says nothing else', async () => {
     renderWithProviders(<ChallengerSeat ids={[YOUR_CALL_CARD.id, OWNER_CARD.id, NEW_CARD.id]} />)
     const first = await screen.findByTestId(`seat-challenge-${YOUR_CALL_CARD.id}`)
-    expect(within(first).getByRole('link')).toHaveAttribute('href', `/r/test/challenger?open=${YOUR_CALL_CARD.id}`)
+    expect(within(first).getByRole('link')).toHaveAttribute('href', `/r/test/challenger/${YOUR_CALL_CARD.id}`)
     expect(within(first).getByTestId('chip-evidence')).toHaveTextContent('Data')
     expect(within(first).getByTestId('chip-cost')).toHaveAttribute('data-basis', 'measured')
     expect(screen.getAllByTestId(/^seat-challenge-/)).toHaveLength(3)

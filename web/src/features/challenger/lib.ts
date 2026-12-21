@@ -84,10 +84,6 @@ export function draftOf(c: Pick<Challenge, 'id' | 'proposal_text' | 'trade'>): {
   return { title, body }
 }
 
-/** The server files a ticket draft against a note: the brain B1 card's subject, or the first note evidence (else 422). */
-export const hasNote = (c: Pick<Challenge, 'target' | 'kind' | 'subject' | 'evidence'>): boolean =>
-  (c.target === 'brain' && c.kind === 'B1' && Boolean(c.subject)) || c.evidence.some((e) => e.type === 'note' && Boolean(e.ref))
-
 export const cardRef = (id: number): string => `ch-${String(id).padStart(4, '0')}`
 
 /** The primary action's label, by what the card proposes. An own action is already done: no Accept. */

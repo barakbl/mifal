@@ -10,7 +10,7 @@ vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getRulings: vi.fn(), revokeRuling: vi.fn(), getChallenges: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getRulings: vi.fn(), revokeRuling: vi.fn(), dismissChallenge: vi.fn(), getChallenges: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -55,6 +55,22 @@ describe('RulingsPage', () => {
     m.getChallenges.mockResolvedValue([RAISED_AGAIN_CARD])
     page()
     expect(await screen.findByTestId('ruling-again')).toHaveTextContent('Raised again: cases doubled · ch-0160')
+  })
+
+  it('keeps the ruling: dismisses the new card with the reason of the ruling', async () => {
+    m.getRulings.mockResolvedValue([RULING(7)])
+    m.getChallenges.mockResolvedValue([RAISED_AGAIN_CARD])
+    m.dismissChallenge.mockResolvedValue(RAISED_AGAIN_CARD)
+    page()
+    await userEvent.click(await screen.findByTestId('ruling-keep'))
+    await waitFor(() => expect(m.dismissChallenge).toHaveBeenCalledWith('widgets', RAISED_AGAIN_CARD.id, RULING(7).reason))
+  })
+
+  it('offers no Keep the ruling when the pattern was not raised again', async () => {
+    m.getRulings.mockResolvedValue([RULING(7)])
+    page()
+    await screen.findByTestId('ruling-revoke')
+    expect(screen.queryByTestId('ruling-keep')).toBeNull()
   })
 
   it('does not mark a pattern whose cases have not doubled', async () => {

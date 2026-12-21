@@ -166,11 +166,11 @@ describe('ChallengeDetailPage', () => {
     expect(await screen.findByText(/no challenge 9/)).toBeInTheDocument()
   })
 
-  it('offers no Create ticket when the card names no note, and says why', async () => {
+  it('offers Create ticket on a card with a draft but no note (a run card), and names no missing note anywhere', async () => {
     page({ ...DRAFT_DETAIL, evidence: DRAFT_DETAIL.evidence.filter((e) => e.type !== 'note') })
-    expect(await screen.findByTestId('no-note')).toBeInTheDocument()
-    expect(screen.queryByTestId('accept')).toBeNull()
-    expect(m.createIssue).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('accept')).toHaveTextContent('Create ticket')
+    expect(screen.queryByTestId('no-note')).toBeNull()
+    expect(screen.queryByText(/names no note/)).toBeNull()
   })
 
   it('a note outcome of the look is not reported as added to the card', async () => {

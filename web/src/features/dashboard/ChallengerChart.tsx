@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { ChallengeMarker, ChallengerPoint } from '@/lib/api/types'
 
 const H = 176
-const PAD = { l: 34, r: 12, t: 14, b: 22 }
+const dateLabel = (t: number): string => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const PAD = { l: 34, r: 12, t: 14, b: 28 }
 
 /** The clean pass rate per bucket as a line, with a dashed line and a diamond where a change from a challenge was applied. */
 /** The width of the box the chart sits in, so the drawing fills it at its own scale (text stays readable on a phone). */
@@ -36,6 +37,8 @@ export function ChallengerChart({ series, markers, from, to }: { series: Challen
   const ticks: number[] = []
   for (let v = lo; v <= hi; v += 10) ticks.push(v)
   const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)} ${y(p.v).toFixed(1)}`).join(' ')
+  const stamps = points.map((p) => p.t)
+  const dates = stamps.length === 0 ? [] : [...new Set([stamps[0], stamps[Math.floor((stamps.length - 1) / 2)], stamps[stamps.length - 1]])].map((t) => ({ t, x: x(t) }))
   const applied = markers.filter((m) => !m.undone).map((m) => ({ m, t: new Date(m.applied_at).getTime() })).filter(({ t }) => t >= from && t <= to)
   return (
     <div ref={box} className="w-full">
@@ -48,6 +51,9 @@ export function ChallengerChart({ series, markers, from, to }: { series: Challen
           <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} className="stroke-border" strokeWidth="1" />
           <text x={PAD.l - 6} y={y(v) + 3} textAnchor="end" className="fill-muted-foreground text-[10px]">{v}%</text>
         </g>
+      ))}
+      {dates.map((d, i) => (
+        <text key={d.t} x={d.x} y={H - 6} textAnchor={dates.length === 1 ? 'middle' : i === 0 ? 'start' : i === dates.length - 1 ? 'end' : 'middle'} className="fill-muted-foreground text-[10px]" data-testid="challenger-date">{dateLabel(d.t)}</text>
       ))}
       {line && <path d={line} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />}
       {points.map((p) => <circle key={p.t} cx={x(p.t)} cy={y(p.v)} r="3" fill="currentColor" />)}
