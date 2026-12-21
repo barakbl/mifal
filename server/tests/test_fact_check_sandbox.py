@@ -232,5 +232,6 @@ def test_the_script_writes_only_inside_its_copy(engine, repo, paths, home, tmp_p
     outside = Path(repo) / "outside.txt"  # the owner's checkout: not in the sandbox (a /tmp path would be a private tmpfs there)
     script = f"echo x > {outside} 2>/dev/null && echo LEAK; echo y > inside.txt && echo WROTE; echo DONE"
     row = run(engine, repo, paths, home, make(engine, script, expect_contains="DONE"))
-    assert row.last_result == "holds" and "WROTE" in row.last_output and "LEAK" not in row.last_output, row.last_output
+    # bwrap may let the write land in its private tmpfs (the parent dir exists there), so judge by the real disk
+    assert row.last_result == "holds" and "WROTE" in row.last_output, row.last_output
     assert not outside.exists()
