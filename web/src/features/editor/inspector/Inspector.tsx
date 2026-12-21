@@ -314,6 +314,11 @@ function AgentFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { 
       <p className="-mt-3 text-xs text-muted-foreground">
         {selected?.model ? `Empty model uses ${selected.model}.` : 'Empty model uses the agent’s default.'} Default effort comes from the agent file, then the Settings default.
       </p>
+      {detail.data?.newer_builtin && (
+        <p data-testid="agent-newer-builtin" className="-mt-3 text-xs text-muted-foreground">
+          You edited this file. A newer built-in version exists.
+        </p>
+      )}
       <PathsField value={node.paths ?? null} onChange={(paths) => patch({ paths })} id={`${idPrefix}-paths`} resetKey={node.id} />
       {role === 'planner' && (
         <p data-testid="planner-help" className="rounded-lg border border-node-agent/25 bg-node-agent/6 p-2.5 text-xs leading-relaxed">

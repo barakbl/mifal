@@ -99,10 +99,9 @@ _SEED_UPDATE_NOTES = {
 }
 
 
-def refresh_seed_agents(project: Project) -> list[str]:
-    """Replace `agents/agent-ui.md`, `agent-ux.md` and `agent-planner.md` with the current seed when the file is an
-    unedited earlier seed (the design comparison moved to the Spec review, #606; the Planner's decisions, #621). A file a person edited is never touched."""
-    notes: list[str] = []
+def _refresh_seed_agents(project: Project) -> list[str]:
+    """Replace every agent file that is an unedited earlier seed with the current seed. Returns the file names replaced."""
+    names: list[str] = []
     current = dict(_seed_files("agents"))
     for name, old in OLD_AGENT_SEED_HASHES.items():
         path, new = project.agents_dir / name, current.get(name)
@@ -113,10 +112,29 @@ def refresh_seed_agents(project: Project) -> list[str]:
         except OSError:
             continue
         if h in old and h != hashlib.sha256(new.encode()).hexdigest():
-            atomic_write(path, new)
-            why = _SEED_UPDATE_NOTES.get(name, "the Spec review compares with the design")
-            notes.append(f"Updated agents/{name} ({why})")
-    return notes
+            try:
+                atomic_write(path, new)
+            except OSError:
+                # keep going: the files already replaced must still be reported
+                log.exception("could not refresh the built-in agent %s", name)
+                continue
+            names.append(name)
+    return names
+
+
+def refreshed_seed_agent_names(project: Project) -> list[str]:
+    """The same refresh as `refresh_seed_agents`, for when a repo is opened (#1287): returns the file names replaced.
+    Only a file whose hash is in `OLD_AGENT_SEED_HASHES` is replaced; any other file is the owner's and is never touched."""
+    return _refresh_seed_agents(project)
+
+
+def refresh_seed_agents(project: Project) -> list[str]:
+    """Replace `agents/agent-ui.md`, `agent-ux.md` and `agent-planner.md` with the current seed when the file is an
+    unedited earlier seed (the design comparison moved to the Spec review, #606; the Planner's decisions, #621). A file a person edited is never touched."""
+    return [
+        f"Updated agents/{name} ({_SEED_UPDATE_NOTES.get(name, 'the Spec review compares with the design')})"
+        for name in _refresh_seed_agents(project)
+    ]
 
 
 GITIGNORE = """\

@@ -119,6 +119,14 @@ runtime's own priority order). `slots.subscribe(fn)` wakes waiting runtimes on r
    display name, relocate (new path must be a git top level whose GitHub remote equals the stored one, or
    anything when none was stored), reorder (`position` is the target index in the list; the others shift).
 
+**The agents' files at open (#1287).** Every time a repo is opened, before its runtime starts, mifal writes a built-in agent
+the repo lacks (`write_missing_seed_agents`) and replaces a file that still equals an earlier shipped version
+(`refresh_seed_agents`; the hash is in `OLD_AGENT_SEED_HASHES`). Any other file is the owner's and is never touched. Each
+replaced file is logged, and the Inbox shows one item per repo and start ("Updated 4 built-in agents: Challenger, Planner, ...";
+it stays until the next start; nothing when nothing changed). A failure is logged and never keeps the runtime from starting.
+An edited built-in file has `newer_builtin` in `GET .../agents/{file}`, and the editor's inspector says "You edited this file.
+A newer built-in version exists." There is no automatic merge.
+
 ## 6. HTTP API
 
 Global:

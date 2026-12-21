@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,7 +88,18 @@ def get_agent(project: Project, file: str) -> AgentDetail | None:
     if not path.is_file():
         return None
     text = path.read_text(encoding="utf-8", errors="replace")
-    return AgentDetail(**_summary(path.name, text).model_dump(), content=text)
+    return AgentDetail(**_summary(path.name, text).model_dump(), content=text, newer_builtin=_edited_builtin(path.name, text))
+
+
+def _edited_builtin(file: str, text: str) -> bool:
+    """True when a built-in agent of this file name exists and the file is neither the current seed nor an unedited earlier one."""
+    from .initialize import OLD_AGENT_SEED_HASHES, _seed_files
+
+    current = dict(_seed_files("agents")).get(file)
+    if current is None:
+        return False
+    h = hashlib.sha256(text.encode()).hexdigest()
+    return h != hashlib.sha256(current.encode()).hexdigest() and h not in OLD_AGENT_SEED_HASHES.get(file, frozenset())
 
 
 def strip_frontmatter(text: str) -> str:
