@@ -398,6 +398,14 @@ def test_api_ticket_links_the_card_and_shows_the_follow_up(live: TestClient) -> 
     shown = live.get(f"{c}/{cid}").json()
     assert shown["linked_ticket"] == TICKET and shown["followup"]["ticket"] == TICKET
     assert live.post(f"{c}/{cid}/ticket", json={"ticket": 0}).status_code == 422
+    d2 = ch.ChallengeDraft(target="brain", kind="B1", subject=f"{nid}-2", title="Why again?",
+                           evidence=[{"type": "note", "ref": f"{nid}-2", "fact": "x"}])
+    other = ch.open_challenge(ctx.engine, RuntimePaths(ctx.project), d2, NOW, home=ctx.project.home,
+                              note_exists=lambda _n: True, force_card=True).challenge_id
+    ch.transition(ctx.engine, other, "your_call", NOW, who="rule")
+    taken = live.post(f"{c}/{other}/ticket", json={"ticket": TICKET})  # the ticket belongs to the first card
+    assert taken.status_code == 409 and f"mifal challenger show {cid}" in taken.json()["detail"]
+    assert live.get(f"{c}/{other}").json()["state"] == "your_call"
     assert live.post(f"{c}/9999/ticket", json={"ticket": TICKET}).status_code == 404
     ch.transition(ctx.engine, cid, "closed", NOW, who="owner", outcome="did_not_work")
     closed = live.post(f"{c}/{cid}/ticket", json={"ticket": TICKET})

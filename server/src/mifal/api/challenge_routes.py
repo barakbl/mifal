@@ -319,10 +319,15 @@ def ticket(challenge_id: int, body: ChallengeTicketRequest, request: Request) ->
             raise challenges.refusal(
                 422, "this card has no note to retire", "create the ticket from a card that names a note",
             )
-        challenger_followthrough.link(
+        linked = challenger_followthrough.link(
             ctx.engine, _now(), ticket=body.ticket, note_id=note, source="card", challenge_id=challenge_id,
             home=ctx.project.home,
         )
+        if linked is not None and linked.challenge_id != challenge_id:  # a link never changes hands: nothing would settle this card
+            raise challenges.refusal(
+                409, f"ticket #{body.ticket} is already linked to challenge {linked.challenge_id}",
+                f"mifal challenger show {linked.challenge_id}",
+            )
         if card.state == "your_call":  # the same effect as the accept route, so the card has its deadline and its Undo
             now = _now()
             effect = challenge_effects.new_effect(card, now, challenge_effects.baseline_of(ctx, card, now))
