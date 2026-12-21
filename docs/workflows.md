@@ -572,13 +572,16 @@ A run can no longer use up its review rounds on findings its Coder cannot fix. F
 2. **A gap in the plan is caught at the Planner step.** When the plan of a design ticket has no `## Layout` section
    or names no screenshot spec for a `verify: screenshot` requirement, mifal asks the Planner once more, naming what
    is missing, before any code is written (`run.json` `plan_gap_asked`). Once only: when the gap is still there the run
-   goes on with the warning and the `## Plan gaps` section.
+   goes on with the warning and the `## Plan gaps` section; a warning names the missing `## Layout` (also in a send-back
+   run). A send-back (`feedback`) run that started at the Planner because of a gap (point 3) gets the same second
+   question once: when its new plan still has a gap, the Planner runs once more before the Coder, naming it
+   (`run.json` `plan_gap_rechecked`).
 3. **Each finding goes to whoever can fix it.** A join with plan findings (`[Layout]`, no screenshot spec) and code
    findings runs the Planner first; the Coder then gets the remaining findings and is never given a plan finding as
    something to fix. A send-back (`feedback`) run has no Planner step of its own: a plan finding runs the workflow's
    Planner node, with the plan the run continues (#1161) as "the plan to correct". A send-back whose continued plan
    already has a Layout gap starts at the Planner, once. The retry limits of the join's edges still count.
-4. **A round that changes nothing asks the owner.** The Coder got blocking findings that **Check findings confirmed**,
+4. **A round that changes nothing asks the owner**, in `issue` and in `feedback` runs. The Coder got blocking findings that **Check findings confirmed**,
    committed nothing and declared no stub for them (an open stub with that `requirement` covers its findings): the
    code is the same, so the reviews would say the same, and mifal does not run them again. It holds the run with a
    User review, kind `no_change` ("Nothing changed?"), that lists the findings and the Coder's own reason. Answers:
@@ -998,8 +1001,12 @@ publish/activate a version, migration fixture.
 A stand-in that waits on another ticket ("until #N lands") is declared by the Coder in the `stubs` list of its
 `mifal-handoff` block: `{file, line, waits_on, what}`. mifal keeps each stub (`StubRow`), shows the open ones of an
 umbrella's sub-tickets in a `## Open stubs` block of the umbrella body, and keeps that umbrella open while one is open.
-When the PR of `waits_on` (`mifal/issue-N`) merges, the stub's owner ticket gets a small `feedback` run ("<what>, now
-that #N merged"), or, if it is closed, a follow-up ticket claimed for the same workflow. The reviewer's brief lists the
+When the PR of `waits_on` (`mifal/issue-N`) merges, the stub's owner ticket gets one small `feedback` run ("<what>, now
+that #N merged"). The open rows of one owner that wait on it are taken together, whichever run declared them: a text
+declared twice is listed once, different texts are all listed, and every row becomes `resolved` naming that run. When
+the owner is busy all its rows stay open and one run takes them on a later pass; rows that wait on other tickets are not
+touched. If the owner is closed or has no open PR, each stub gets its own follow-up ticket, claimed for the same
+workflow. The reviewer's brief lists the
 declared stubs, and a comment or code that says "until #N", "when … lands", "placeholder" or "TODO(#N)" with no
 matching stub is a `should_fix`.
 
@@ -1007,11 +1014,16 @@ matching stub is a `should_fix`.
 orphaned: why). A stub becomes `orphaned` when the ticket it waits on can no longer merge:
 
 - *When declared*: right after the Coder's step, `waits_on` is checked against GitHub. A number that does not exist, is
-  the run's own ticket, or is already closed is orphaned at once, and the reviewer's brief lists it as ORPHANED so the
+  the run's own ticket, its own umbrella ("#N is the umbrella of #M"), or is already closed is orphaned at once, and the reviewer's brief lists it as ORPHANED so the
   Coder fixes the stand-in or the number in the same run. A GitHub failure leaves the stub open for the sync pass.
 - *On each sync pass*: for an open stub whose ticket is closed without a merged `mifal/issue-N` PR, mifal asks GitHub
   whether a merged PR (on any branch) closed it. If so the stub is resolved as merged (same path as above); if not it is
   orphaned with the reason ("#N was closed as not planned"). A ticket that does not exist is orphaned too.
+
+- *A stand-in cannot wait on its own umbrella* (it would keep that umbrella open for ever): a stub whose `waits_on` is the
+  parent of its owner ticket is orphaned with "#N is the umbrella of #M", when declared and on the sync pass for rows
+  that are open already. Re-pointing an orphaned stub to its own umbrella is refused with the same reason. A sibling
+  sub-ticket, or an umbrella that is not the owner's, is fine.
 
 An orphaned stub is an attention item (kind `stub`, one notification, on the owner ticket) with three actions:
 **Turn into a ticket** (the same follow-up ticket as above, Backlog on the owner's board, triage skipped, with the reason
