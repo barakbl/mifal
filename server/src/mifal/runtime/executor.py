@@ -2327,11 +2327,34 @@ class RunExecutor:
 
     def _step_read_dirs(self, step: Any, agent: Any = None) -> list[Path]:
         """`_read_dirs()`, plus the run's `spec-shots` folder for the Spec review step itself (#1255): it opens the built
-        screenshots there. Only that folder, and nothing else of the run folder."""
+        screenshots there. Only that folder, and nothing else of the run folder. The UI and UX reviewers get the run's
+        `phone-audit/before` and `phone-audit/after` the same way (#1284), not `phone-audit/` itself."""
         dirs = self._read_dirs()
         if agent is None and spec_review.is_spec_agent(step.agent):
             dirs.append((self.run_dir / spec_review.SHOTS_DIR).resolve())
+        elif agent is None and phone_audit_mod.is_ui_reviewer(step.agent):
+            dirs += [(self.run_dir / "phone-audit" / side).resolve() for side in ("before", "after")]
         return dirs
+
+    async def _record_phone_opened(self, step: Any, diff: str, step_dir: Path) -> None:
+        """#1284: how many of the listed phone screenshots the UI/UX reviewer opened and how many Read refused, to
+        `phone-opened.json`; a warning when one was refused. Never raises, never fails the review."""
+        try:
+            listed = await asyncio.to_thread(phone_audit_mod.listed_shots, self.worktree, self.run_dir, diff)
+            if not listed:
+                return
+            opened, refused, refused_paths = await asyncio.to_thread(
+                phone_audit_mod.opened_counts, step_dir / TRACE_JSONL, self.run_dir,
+            )
+            data = {"listed": len(listed), "opened": opened, "refused": refused, "refused_paths": refused_paths}
+            await asyncio.to_thread((step_dir / "phone-opened.json").write_text, json.dumps(data, indent=2) + "\n", "utf-8")
+            msg = f"Phone audit: opened {opened} of {len(listed)} screenshots, {refused} refused"
+            self._event("info", msg, step=step.id)
+            if refused:
+                log.warning("%s (%s)", msg, ", ".join(refused_paths[:3]))
+                self._event("warning", f"{step.node_name}: {refused} phone screenshot(s) could not be opened", step=step.id)
+        except Exception:  # noqa: BLE001
+            log.exception("phone-opened count failed for step %s", getattr(step, "id", "?"))
 
     def _brain_repo(self) -> str | None:
         try:
@@ -3371,6 +3394,8 @@ class RunExecutor:
         )
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         outcome: Outcome = "done"
+        if reviewer and review_diff and phone_audit_mod.is_ui_reviewer(node.agent):
+            await self._record_phone_opened(step, review_diff, step_dir)
         if reviewer:
             verdict: VerdictOutput = parsed
             if spec_review.is_spec_agent(node.agent):  # #606: the runtime keeps the table honest (missing rows and shots)

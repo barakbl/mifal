@@ -59,6 +59,13 @@ The UI and UX reviewers' brief (`agent-ui.md`, `agent-ux.md` and the combined `a
 section says so in one line and names `mifal phone-audit --route <pattern>`; the reviewer then says that the layout was not checked in a
 browser.
 
+**Reading the images (#1284).** The step of a UI or UX reviewer may read `<run>/phone-audit/before` and `<run>/phone-audit/after` of its own
+run, the same way the Spec review reads `spec-shots` (#1255): only these two folders, not `phone-audit/` itself, the rest of the run
+folder or another run. The Code review gets neither. The section tells the reviewer to open the "after" images of the pages the diff
+changes before it judges the layout, to name in its summary which ones it opened, and to say so when one cannot be opened. mifal counts
+the Read calls on the two folders in the step's trace and writes `phone-opened.json` in the step folder (`listed`, `opened`, `refused`,
+`refused_paths`), with an info event; a refused image also logs a warning and adds a warning event. A review is never failed for it.
+
 **Who makes the shots (#750).** The engine does, right before it builds the brief of a UI or UX reviewer (`runtime/phone_shots.py`,
 `ensure_shots`; one run at a time per run, so the two reviewers share one pass):
 

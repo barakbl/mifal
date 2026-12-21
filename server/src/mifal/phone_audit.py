@@ -73,6 +73,60 @@ def is_ui_reviewer(agent: str | None) -> bool:
     return bool(agent) and Path(str(agent)).name in UI_REVIEWERS
 
 
+def listed_shots(root: Path, run_dir: Path, diff: str) -> list[Path]:
+    """The screenshot files the reviewers' `## Phone audit` section lists (before and after) for the routes the diff touches."""
+    touched = touched_routes(load_routes(root), changed_paths(diff))
+    audit = run_dir / "phone-audit"
+    out: list[Path] = []
+    for r in touched:
+        for size in SHOT_SIZES:
+            for theme in THEMES:
+                stem = shot_stem(r, size, theme)
+                for side in ("before", "after"):
+                    f = shot_file(audit / side, stem)
+                    if f:
+                        out.append(f)
+    return out
+
+
+def opened_counts(trace: Path, run_dir: Path) -> tuple[int, int, list[str]]:
+    """(opened, refused, refused paths) for the Read calls on `<run>/phone-audit/before|after` in a step's trace (#1284).
+    Distinct paths: a path refused and then opened counts as opened. Never raises."""
+    audit = run_dir / "phone-audit"
+    roots = [(audit / "before").resolve(), (audit / "after").resolve()]
+    uses: dict[str, str] = {}
+    try:
+        lines = trace.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0, 0, []
+    ok: set[str] = set()
+    bad: set[str] = set()
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict):
+            continue
+        if e.get("kind") == "tool_use" and e.get("tool") == "Read" and isinstance(e.get("input"), dict):
+            raw = e["input"].get("file_path")
+            if isinstance(raw, str) and e.get("tool_use_id"):
+                try:
+                    path = Path(raw).resolve()
+                except (OSError, RuntimeError):
+                    continue
+                if any(path.is_relative_to(d) for d in roots):
+                    uses[str(e["tool_use_id"])] = str(path)
+        elif e.get("kind") == "tool_result" and str(e.get("tool_use_id")) in uses:
+            path = uses[str(e["tool_use_id"])]
+            if e.get("is_error") or "outside the working directory" in str(e.get("text") or ""):
+                bad.add(path)
+            else:
+                ok.add(path)
+    refused = sorted(bad - ok)
+    return len(ok), len(refused), refused
+
+
 def reviewer_section(root: Path, run_dir: Path, diff: str, agent: str | None, role: str) -> str:
     """`## Phone audit` for the UI and UX reviewers: the contact-sheet images of the routes the diff touches, before
     (`<run>/phone-audit/before/`) and after (`.../after/`), at 360 and 390 px, light and dark. "" for any other role
@@ -106,7 +160,11 @@ def reviewer_section(root: Path, run_dir: Path, diff: str, agent: str | None, ro
     mine = {r["pattern"] for r in touched}
     found = [v for v in state.violations if v.split(" | ", 1)[0] in mine][:MAX_VIOLATIONS]
     bad = "\n\nThe audit's violations on these pages (after the change):\n" + "\n".join(f"- {v}" for v in found) if found else ""
-    text = head + "Open the images with the Read tool and check the layout at 360 and 390 px in both themes:\n\n" + "\n".join(shown) + more + bad + skipped
+    text = head + (
+        "Open the \"after\" images of the pages this diff changes with the Read tool before you judge the layout "
+        "(360 and 390 px, both themes), and name in your summary which ones you opened. "
+        "If an image cannot be opened, say so in the summary.\n\n"
+    ) + "\n".join(shown) + more + bad + skipped
     data = text.encode("utf-8")
     return text if len(data) <= 8 * 1024 else data[: 8 * 1024].decode("utf-8", errors="ignore") + "\n… (truncated)"
 
