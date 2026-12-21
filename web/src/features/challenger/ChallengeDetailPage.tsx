@@ -12,8 +12,9 @@ import { Banner, CapBanner } from './Banners'
 import { ActionsBar } from './detail/ActionsBar'
 import { FactCheckPanel } from './detail/FactCheckPanel'
 import { FollowThrough } from './detail/FollowThrough'
+import { RequestsPanel } from './detail/RequestsPanel'
 import { ProposalPanel } from './detail/ProposalPanel'
-import { useAcceptChallenge, useChallenge, useChallengeBudget, useCreateTicketFromDraft, useDismissChallenge, useFactCheck, useLook, useRunFactCheck, useUndoChallenge } from './hooks'
+import { useAcceptChallenge, useAnswerRequest, useChallenge, useChallengeBudget, useCreateTicketFromDraft, useDismissChallenge, useFactCheck, useLook, useRetrySecondLook, useRunFactCheck, useUndoChallenge } from './hooks'
 import { cardRef, costLabel, dayLabel, draftOf, EVIDENCE_LABEL, factCheckId, STATE_LABEL, TARGET_LABEL, wasUndone } from './lib'
 
 const H = 'text-xs font-semibold tracking-wide text-muted-foreground uppercase'
@@ -33,6 +34,8 @@ export default function ChallengeDetailPage() {
   const dismiss = useDismissChallenge(repo)
   const ticket = useCreateTicketFromDraft(repo)
   const look = useLook(repo)
+  const answer = useAnswerRequest(repo)
+  const retry = useRetrySecondLook(repo)
   const undo = useUndoChallenge(repo)
   const budget = useChallengeBudget(repo, c != null)
 
@@ -111,7 +114,7 @@ export default function ChallengeDetailPage() {
           )}
         </div>
 
-        <div className="grid min-w-0 content-start gap-5" aria-live="polite">
+        <div className={`grid min-w-0 content-start gap-5${(c.requests ?? []).some((q) => q.state === 'open') ? ' max-lg:order-first' : ''}`} aria-live="polite">
           {budget.data && <CapBanner budget={budget.data} settingsTo="/settings#challenger" />}
           {undoRefused && (
             <Banner tone="warn" icon={<TriangleAlertIcon />} testId="undo-refused-banner">
@@ -122,6 +125,14 @@ export default function ChallengeDetailPage() {
           {undo.isError && !undoRefused && <p role="alert" className="text-sm text-destructive" data-testid="undo-error">{msg(undo.error)}</p>}
           {accept.isError && <p role="alert" className="text-sm text-destructive" data-testid="accept-error">{msg(accept.error)}</p>}
           {lookError && !(look.error instanceof HttpError && look.error.status === 429) && <p role="alert" className="text-sm text-destructive" data-testid="look-error">{lookError}</p>}
+          {(c.requests?.length ?? 0) > 0 && (
+            <RequestsPanel
+              requests={c.requests ?? []} busy={answer.isPending || retry.isPending} error={answer.isError ? msg(answer.error) : retry.isError ? msg(retry.error) : null}
+              canRetry={c.second_look_pending === true} retrying={retry.isPending} onRetry={() => retry.mutate(c.id)}
+              answering={answer.isPending ? answer.variables?.requestId ?? null : null}
+              onAnswer={(requestId, a) => answer.mutate({ id: c.id, requestId, answer: a })}
+            />
+          )}
           {undone ? (
             <div className="grid gap-1 rounded-xl border bg-muted/40 p-4 text-sm" data-testid="undone">
               <p className="font-semibold">Undone</p>

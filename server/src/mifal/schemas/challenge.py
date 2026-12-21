@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .challenge_request import ChallengeRequestOut
+
 
 class ChallengeEvidence(BaseModel):
     type: str  # run | step | finding | note
@@ -87,6 +89,8 @@ class ChallengeCase(BaseModel):
 class ChallengeDetail(Challenge):
     events: list[ChallengeEvent] = Field(default_factory=list)
     cases: list[ChallengeCase] = Field(default_factory=list)
+    requests: list[ChallengeRequestOut] = Field(default_factory=list)  # #1264: what the look asked the owner for
+    second_look_pending: bool = False  # #1264: all answered, something allowed, no second look made a card: it can be run again
 
 
 class ChallengeTicketRequest(BaseModel):
@@ -304,6 +308,15 @@ class ChallengeLookResult(BaseModel):
     reason: str = ""
     cost_usd: float = 0.0
     what_happened: str = ""
+    requests: int = 0  # #1264: how many requests the look stored as open on its card
+
+
+class ChallengeRequestAnswered(BaseModel):
+    """#1264: the answered request, how many are still open, and the second look it started (when it was the last one)."""
+
+    request: ChallengeRequestOut
+    open_requests: int = 0
+    second_look: ChallengeLookResult | None = None
 
 
 class ChallengeActionRequest(BaseModel):

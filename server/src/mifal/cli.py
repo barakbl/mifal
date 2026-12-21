@@ -2119,6 +2119,40 @@ def challenger_dismiss(
     typer.echo(f"Dismissed challenge #{number}.")
 
 
+RequestArg = Annotated[int, typer.Argument(metavar="REQUEST", help="Request id (see `mifal challenger show ID`).")]
+
+
+def _answer_request(number: int, request_id: int, allow: bool, dry_run: bool, repo: str | None, url: str | None, home: str | None) -> None:
+    verb = "allow" if allow else "deny"
+    _refuse_for_agents(f"challenger {verb}")
+    client = _issue_client(repo, url, home)
+    path = f"/challenges/{number}/requests/{request_id}/answer"
+    body = {"answer": verb}
+    if dry_run:
+        return _would_post(client, path, f"{verb} request {request_id} of challenge #{number}", body)
+    out = _challenger(lambda: client.post(path, body))
+    if cli_json.active():
+        cli_json.emit({"ok": True, "id": number, "request": request_id, "state": out["request"]["state"], "open_requests": out["open_requests"], "second_look": (out.get("second_look") or {}).get("outcome")})
+        return
+    second = out.get("second_look")
+    tail = f" A second look ran: {second['outcome']}." if second else (f" {out['open_requests']} still open." if out["open_requests"] else "")
+    typer.echo(f"Request {request_id} of challenge #{number}: {out['request']['state']}.{tail}")
+
+
+@challenger_app.command("allow")
+@doc(changes="the running server: allows one request of a look (a web page or more budget); after the last open request is answered, one second look runs on the same run and updates the card, and it costs money", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, request, state, open_requests, second_look}", example="mifal challenger allow 7 2", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, challenge or request, 5 refused (answered already, the weekly cap is used up, or the Challenger is off)")
+def challenger_allow(number: ChallengeArg, request_id: RequestArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Allow one thing a look asked for (one web page, or more budget for the second look)."""
+    _answer_request(number, request_id, True, dry_run, repo, url, home)
+
+
+@challenger_app.command("deny")
+@doc(changes="the running server: denies one request of a look; when all requests of the card are denied nothing runs", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, request, state, open_requests, second_look}", example="mifal challenger deny 7 2", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, challenge or request, 5 refused (answered already, or the Challenger is off)")
+def challenger_deny(number: ChallengeArg, request_id: RequestArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Deny one thing a look asked for."""
+    _answer_request(number, request_id, False, dry_run, repo, url, home)
+
+
 @app.command("merged")
 @doc(changes="nothing (read-only)", needs="mifal serve running", output="text lines; --json: {schema, tickets[{ticket,title,url,merged_at,...}]}", example="mifal merged --last 5 --repo owner-name", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
 def merged(

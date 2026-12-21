@@ -26,9 +26,10 @@ from .. import challenges
 from ..agents import load_agent_meta, strip_frontmatter
 from ..db import RunRow, SettingRow
 from ..home import load_global_settings
-from ..schemas import ChallengeLookResult, ChallengerLook, TraceEntry
+from ..settings import load_settings
+from ..schemas import ChallengeLookResult, ChallengerLook, LookRequest, TraceEntry
 from .. import profile
-from . import roles, scorecard
+from . import challenger_requests, roles, scorecard, states
 from .ports import AgentRequest, AgentResult
 
 if TYPE_CHECKING:
@@ -143,7 +144,25 @@ def _save_brief(rt: Runtime, name: str, brief: str) -> Path:
     return path
 
 
-def build_run_brief(rt: Runtime, ticket: str, seq: int, card: dict[str, Any]) -> str:
+def earlier_runs(rt: Runtime, ticket: str, seq: int) -> list[tuple[int, Path]]:
+    """#1264: the finished runs of the same ticket with a lower `seq` whose folder exists, oldest first. Other tickets never."""
+    with Session(rt.engine) as s:
+        rows = s.exec(select(RunRow).where(RunRow.ticket == ticket, RunRow.seq < seq)).all()
+        seqs = sorted(r.seq for r in rows if r.status in states.FINISHED)
+    out: list[tuple[int, Path]] = []
+    for n in seqs:
+        try:
+            folder = rt.paths.run_dir(ticket, n)
+            if folder.is_dir():
+                out.append((n, folder))
+        except OSError:
+            continue
+    return out
+
+
+def build_run_brief(
+    rt: Runtime, ticket: str, seq: int, card: dict[str, Any], earlier: list[tuple[int, Path]] | None = None,
+) -> str:
     """The scorecard and the paths of the run's files. The agent opens what it needs; it gets no run text inline."""
     paths = rt.paths
     run_dir = paths.run_dir(ticket, seq)
@@ -160,6 +179,9 @@ def build_run_brief(rt: Runtime, ticket: str, seq: int, card: dict[str, Any]) ->
         for step in sorted(p for p in steps.iterdir() if p.is_dir()):
             have = [f for f in _STEP_FILES if (step / f).is_file()]
             lines.append(f"- step `{ticket}/{seq}/{step.name}`: `{step}`" + (f" ({', '.join(have)})" if have else ""))
+    if earlier:
+        lines += ["", "## Earlier runs of this ticket (you may read these folders too; no other run)", ""]
+        lines += [f"- run `{ticket}/{n}`: `{folder}`" for n, folder in earlier]
     return "\n".join(lines) + "\n"
 
 
@@ -181,18 +203,43 @@ class _Called:
     cost: float
     error: str | None
     usage_limited: bool = False
+    requests: list[LookRequest] | None = None  # #1264: the valid ones; a bad one was dropped with a log line
+
+
+def _brain_access(rt: Runtime) -> tuple[str, list[Path]]:
+    """#1264: the brain section and read folders, read-only, as the other chats get them; ("", []) with no brain."""
+    from ..run_chat import _brain_for_chat  # lazy: run_chat imports a lot
+
+    try:
+        return _brain_for_chat(load_settings(rt.project), "")
+    except Exception as exc:  # noqa: BLE001 - a look works without the brain
+        log.warning("challenger: no brain for the look: %s", exc)
+        return "", []
+
+
+def build_request(rt: Runtime, brief: str, ticket: str, max_usd: float, step_dir: Path, open_dirs: list[Path] | None = None) -> AgentRequest:
+    """The request of one look: the run's folders (and the earlier runs of the ticket) open, no secret file, the brain read
+    only through its one search command, no web tool."""
+    prompt, meta = system_prompt(rt)
+    settings = load_global_settings(rt.project.home).challenger
+    tools = roles.tools_for("challenger", meta)
+    brain_text, brain_dirs = _brain_access(rt)
+    bash_only = ""
+    if brain_text:
+        tools = [*tools, roles.brain_search_tool()]
+        brief = brief + "\n## The brain (read only)\n\n" + brain_text + "\n"
+        bash_only = roles.brain_search_prefix()
+    return AgentRequest(
+        step_dir=step_dir, cwd=rt.project.root, role="challenger", agent_file=AGENT_FILE, node_name="Challenger look",
+        system_prompt=prompt, prompt=brief, model=settings.model, tools=tools, max_turns=MAX_TURNS, timeout_s=TIMEOUT_S,
+        max_budget_usd=max_usd, output_schema=output_schema(), ticket=ticket, effort=settings.effort,
+        open_dirs=list(open_dirs or []), deny_secrets=True, read_dirs=brain_dirs, bash_only=bash_only,
+    )
 
 
 async def _call(rt: Runtime, brief: str, ticket: str, max_usd: float, open_dirs: list[Path] | None = None) -> _Called:
-    prompt, meta = system_prompt(rt)
-    settings = load_global_settings(rt.project.home).challenger
     with tempfile.TemporaryDirectory(prefix="mifal-challenger-") as tmp:
-        req = AgentRequest(
-            step_dir=Path(tmp), cwd=rt.project.root, role="challenger", agent_file=AGENT_FILE, node_name="Challenger look",
-            system_prompt=prompt, prompt=brief, model=settings.model, tools=roles.tools_for("challenger", meta),
-            max_turns=MAX_TURNS, timeout_s=TIMEOUT_S, max_budget_usd=max_usd, output_schema=output_schema(),
-            ticket=ticket, effort=settings.effort, open_dirs=list(open_dirs or []), deny_secrets=True,
-        )
+        req = build_request(rt, brief, ticket, max_usd, Path(tmp), open_dirs)
 
         def sink(_entry: TraceEntry) -> None:  # the trace of a look is not kept; the card has the numbers
             return None
@@ -205,8 +252,10 @@ async def _call(rt: Runtime, brief: str, ticket: str, max_usd: float, open_dirs:
         return _Called(None, cost, result.error or f"the agent ended with status {result.status}")
     if not isinstance(result.structured, dict):
         return _Called(None, cost, "the Challenger returned no structured result")
+    raw = dict(result.structured)
+    asked = challenger_requests.parse_requests(raw.pop("requests", None), ticket)  # a bad request never drops the card
     try:
-        return _Called(ChallengerLook.model_validate(result.structured), cost, None)
+        return _Called(ChallengerLook.model_validate(raw), cost, None, requests=asked)
     except ValidationError as exc:
         first = exc.errors()[0] if exc.errors() else {}
         where = ".".join(str(p) for p in first.get("loc", ()))
@@ -226,45 +275,63 @@ def _draft(look: ChallengerLook, subject: str, run_ref: str, default_target: str
 async def _paid_look(
     rt: Runtime, *, subject: str, run_ref: str, brief_name: str, brief: str, ticket: str, now: datetime,
     challenge_id: int | None, target: str, note_exists: Any = lambda _id: False,
-    open_dirs: list[Path] | None = None,
+    open_dirs: list[Path] | None = None, second: challenger_requests.Second | None = None,
 ) -> ChallengeLookResult:
-    """Reserve, call, book, then open the challenge (the evidence is checked there)."""
+    """Reserve, call, book, then open the challenge (the evidence is checked there). A second look (#1264) has its own
+    maximum (the allowed budget), ignores the requests it makes and updates the card it came from."""
     home = rt.project.home
     cfg = load_global_settings(home).challenger
+    max_usd = second.max_usd if second is not None and second.max_usd else cfg.look_max_usd
     job = f"look:{subject}:{now.isoformat()}:{uuid.uuid4().hex[:8]}"  # two looks of one run are two jobs
     try:
         budget.reserve(
-            rt.engine, job, cfg.look_max_usd, cfg.weekly_cap_usd, now, kind="look", challenge_id=challenge_id, home=home)
+            rt.engine, job, max_usd, cfg.weekly_cap_usd, now, kind="look", challenge_id=challenge_id, home=home)
     except budget.BudgetRefused as exc:
         if challenge_id is not None:
             challenges.add_event(rt.engine, challenge_id, now, "look_refused", WHO, exc.message, {"reason": exc.reason})
         raise
     _save_brief(rt, brief_name, brief)
     try:
-        called = await _call(rt, brief, ticket, cfg.look_max_usd, open_dirs)
+        called = await _call(rt, brief, ticket, max_usd, open_dirs)
     except BaseException:  # noqa: BLE001 - a cancelled or crashed call holds nothing
         budget.release(rt.engine, job, home)
         raise
     if called.usage_limited:
         budget.release(rt.engine, job, home)
         return ChallengeLookResult(outcome="failed", reason=f"error: the agent hit its usage limit. next: ask again later ({called.error})")
-    booked = budget.book(rt.engine, job, min(called.cost, cfg.look_max_usd), now, challenge_id=challenge_id, home=home)
+    booked = budget.book(rt.engine, job, min(called.cost, max_usd), now, challenge_id=challenge_id, home=home)
     cost = booked.amount
     if called.look is None:
         log.warning("challenger: no valid look of %s: %s", subject, called.error)
         return ChallengeLookResult(outcome="failed", reason=f"error: {called.error}. next: ask again", cost_usd=cost)
-    opened = challenges.open_challenge(
-        rt.engine, rt.paths, _draft(called.look, subject, run_ref, target, cost), now, who=WHO, home=home,
-        note_exists=note_exists, force_card=True,
-    )
-    if opened.challenge_id is not None:
-        challenges.add_event(
-            rt.engine, opened.challenge_id, now, "look", WHO, called.look.what_happened,
-            {"cost_usd": cost, "model": cfg.model, "subject": subject},
+    draft = _draft(called.look, subject, run_ref, target, cost)
+    card_id = second.card_id if second is not None else None
+    card = challenges.get_challenge(rt.engine, card_id) if card_id is not None else None
+    if card is not None:  # a second look joins the card it came from, whatever kind the model named
+        draft.target, draft.kind, draft.subject = card.target, card.kind, card.subject
+    if card is not None and card.state == "closed":  # the owner closed it meanwhile: nothing new opens, the card keeps the look
+        opened = challenges.OpenResult("joined", "the card was closed", card_id)
+    else:
+        opened = challenges.open_challenge(
+            rt.engine, rt.paths, draft, now, who=WHO, home=home, note_exists=note_exists, force_card=True,
         )
+    shown_on = card_id if card_id is not None else opened.challenge_id
+    if shown_on is not None:
+        challenges.add_event(
+            rt.engine, shown_on, now, "look", WHO, called.look.what_happened,
+            {"cost_usd": cost, "model": cfg.model, "subject": subject, **({"second": True} if second is not None else {})},
+        )
+    if second is not None and card_id is not None and opened.outcome != "dropped":
+        challenger_requests.update_card(rt.engine, card_id, now, called.look)
+    stored = 0
+    if second is None and opened.challenge_id is not None and called.requests:
+        if run_ref:
+            stored = challenger_requests.store(rt.engine, opened.challenge_id, called.requests, now)
+        else:
+            log.warning("challenger: the requests of a look at %s are dropped: only a run can be looked at again", subject)
     return ChallengeLookResult(
-        outcome=opened.outcome, challenge_id=opened.challenge_id, reason=opened.reason, cost_usd=cost,
-        what_happened=called.look.what_happened,
+        outcome=opened.outcome, challenge_id=shown_on if second is not None else opened.challenge_id, reason=opened.reason,
+        cost_usd=cost, what_happened=called.look.what_happened, requests=stored,
     )
 
 
@@ -303,6 +370,7 @@ def _unreadable(rt: Runtime, ticket: str, seq: int) -> str:
 
 async def look(
     rt: Runtime, run: str, now: datetime | None = None, challenge_id: int | None = None, question: str = "", subject: str = "",
+    second: challenger_requests.Second | None = None,
 ) -> ChallengeLookResult:
     """A paid look at one finished run. Raises `ChallengerOff` (toggle off), `ChallengeError` (404 unknown run, 409 not
     finished, 422 bad ref) and `BudgetRefused` (429 at the cap; the card, when asked on one, gets a `look_refused` event).
@@ -334,11 +402,15 @@ async def look(
     if row is None:
         raise challenges.refusal(409, f"run {ref} has not finished", "ask again when it ends")
     card = json.loads(row.data_json)
+    earlier = earlier_runs(rt, ticket, seq)
+    brief = build_run_brief(rt, ticket, seq, card, earlier) + _owner_focus(question, subject)
+    if second is not None:
+        brief += challenger_requests.second_brief(second, challenges.get_challenge(rt.engine, second.card_id), _untrusted)
     try:
         result = await _paid_look(
-            rt, subject=ref, run_ref=ref, brief_name=f"{ticket}-{seq}", brief=build_run_brief(rt, ticket, seq, card) + _owner_focus(question, subject),
+            rt, subject=ref, run_ref=ref, brief_name=f"{ticket}-{seq}", brief=brief,
             ticket=ticket, now=now, challenge_id=challenge_id, target="run",
-            open_dirs=[rt.paths.run_dir(ticket, seq)],
+            open_dirs=[rt.paths.run_dir(ticket, seq), *(folder for _n, folder in earlier)], second=second,
         )
     except budget.BudgetRefused as exc:
         _record(rt, ref, now, "refused", challenge_id, 0.0)

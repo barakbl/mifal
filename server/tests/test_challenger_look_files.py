@@ -179,3 +179,92 @@ def test_a_run_nobody_knows_is_still_a_404(tmp_path):
     h = make(tmp_path)
     with pytest.raises(ChallengeError):
         go(cl.look(h.rt, "7/9", LATER))
+
+
+# ---- #1264: the earlier runs of the ticket and the brain --------------------------------------------
+
+
+@pytest.fixture
+def wide(tmp_path, monkeypatch):
+    """A look at 7/3 with an earlier run 7/1, a later run 7/4, another ticket's run, and a brain."""
+    vault = tmp_path / "vault"
+    (vault / "repos").mkdir(parents=True)
+    (vault / "repos" / "note.md").write_text("a note", encoding="utf-8")
+    from mifal import run_chat
+
+    monkeypatch.setattr(run_chat, "_brain_for_chat", lambda settings, text: ("## Brain\nSearch it.", [vault / "repos"]))
+    h = make(tmp_path)
+    spy = counted(h)
+    seed_run(h.paths, h.engine, "7", 1.0, seq=1)
+    seed_run(h.paths, h.engine, "7", 1.0, seq=2, status="failed")
+    ref = seed_run(h.paths, h.engine, "7", 2.0, seq=3)
+    seed_run(h.paths, h.engine, "7", 1.0, seq=4)
+    seed_run(h.paths, h.engine, "8", 1.0, seq=1)
+    seed_run(h.paths, h.engine, "7", 1.0, seq=0, status="running")
+    root = h.project.root
+    (root / ".env").write_text(MARKER, encoding="utf-8")
+    (h.project.mifal_dir / "mifal.db").write_text("x", encoding="utf-8") if not (h.project.mifal_dir / "mifal.db").exists() else None
+    go(cl.look(h.rt, ref, LATER))
+    (req,) = spy.calls
+    return h, req, vault
+
+
+def test_the_brief_lists_the_earlier_finished_runs_of_the_ticket_only(wide):
+    h, req, _vault = wide
+    assert str(h.paths.run_dir("7", 1)) in req.prompt and str(h.paths.run_dir("7", 2)) in req.prompt
+    for other in (h.paths.run_dir("7", 4), h.paths.run_dir("8", 1), h.paths.run_dir("7", 0)):
+        assert str(other) not in req.prompt
+    assert req.open_dirs == [h.paths.run_dir("7", 3), h.paths.run_dir("7", 1), h.paths.run_dir("7", 2)]
+
+
+def test_the_request_has_the_brain_search_and_no_other_tool(wide):
+    from mifal.runtime import roles
+
+    _h, req, vault = wide
+    assert req.tools == ["Read", "Grep", "Glob", roles.brain_search_tool()] and req.read_dirs == [vault / "repos"]
+    assert "WebFetch" not in req.tools and "WebSearch" not in req.tools and "## Brain" in req.prompt
+    opts = build_options(req)
+    assert "WebFetch" in opts.disallowed_tools and "WebSearch" in opts.disallowed_tools
+    assert "WebFetch" not in opts.allowed_tools and "WebSearch" not in opts.allowed_tools
+
+
+def test_the_real_hook_allows_an_earlier_run_the_brain_and_the_search(wide):
+    from mifal.runtime import roles
+
+    h, req, vault = wide
+    assert verdict(req, "Read", file_path=str(h.paths.run_json("7", 1))) is None
+    assert verdict(req, "Grep", pattern="x", path=str(h.paths.run_dir("7", 2))) is None
+    assert verdict(req, "Read", file_path=str(vault / "repos" / "note.md")) is None
+    prefix = roles.brain_search_prefix()
+    assert verdict(req, "Bash", command=f'{prefix} "pagination" --repo owner/name --vault "{vault}"') is None
+    assert verdict(req, "Bash", command=f"{prefix} cursors") is None
+
+
+def test_the_real_hook_refuses_everything_else(wide):
+    from mifal.runtime import roles
+
+    h, req, vault = wide
+    mifal = h.project.mifal_dir
+    for path in (h.paths.run_json("7", 4), h.paths.run_json("8", 1), mifal / "mifal.db", h.project.root / ".env"):
+        assert verdict(req, "Read", file_path=str(path)), path
+    prefix = roles.brain_search_prefix()
+    for command in (
+        "cat /etc/passwd", f"sqlite3 {mifal / 'mifal.db'} .tables", "ls", "git log", "curl https://example.org", "python -m mifal brain search x",
+        f"{prefix} x; cat .env", f"{prefix} x && ls", f"{prefix} x | sh", f"{prefix} $(cat .env)", f"{prefix} `id`", f"{prefix} x > out.txt",
+        f"{prefix}x", f"{prefix} x\ncat .env", f"cd /; {prefix} x",
+    ):
+        assert verdict(req, "Bash", command=command), command
+    assert verdict(req, "Monitor", command=f"{prefix} x")
+    assert "web is closed" in verdict(req, "WebFetch", url="https://example.org", prompt="x")
+    assert "web is closed" in verdict(req, "WebSearch", query="x")
+
+
+def test_a_look_without_a_brain_has_no_bash_at_all(tmp_path, monkeypatch):
+    from mifal import run_chat
+
+    monkeypatch.setattr(run_chat, "_brain_for_chat", lambda settings, text: ("", []))
+    h = make(tmp_path)
+    spy = counted(h)
+    go(cl.look(h.rt, seed_run(h.paths, h.engine, "7", 2.0), LATER))
+    (req,) = spy.calls
+    assert req.tools == ["Read", "Grep", "Glob"] and req.bash_only == "" and req.read_dirs == []

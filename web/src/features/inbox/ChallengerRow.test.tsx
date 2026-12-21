@@ -19,6 +19,18 @@ const row = (item: Parameters<typeof InboxRow>[0]['item']) => renderWithProvider
 beforeEach(() => vi.resetAllMocks())
 
 describe('Challenger items of the Inbox', () => {
+  it('a look that asks: the count, and the action opens the page of the card', () => {
+    const base = inboxYourCall(NOW)
+    row({ ...base, id: 'r145', link: '/r/alpha/challenger/145', challenger: { ...base.challenger!, look: 'requests', request_count: 2 } })
+    const r = screen.getByTestId('inbox-row')
+    expect(r).toHaveAttribute('data-look', 'requests')
+    expect(within(r).getByTestId('inbox-kind')).toHaveTextContent('The Challenger asks')
+    expect(within(r).getByTestId('inbox-requests')).toHaveTextContent('2 requests wait')
+    expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger/145')
+    expect(within(r).getByTestId('inbox-action')).toHaveTextContent('Open the card')
+    expect(within(r).queryByTestId('challenger-dismiss')).toBeNull()
+  })
+
   it('your call: the question, the claim, the chips, and Read and decide opens the card', () => {
     row(inboxYourCall(NOW))
     const r = screen.getByTestId('inbox-row')

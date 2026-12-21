@@ -668,6 +668,9 @@ class AgentRequest:
     #: ban on secret files (`.env*`, `*.pem`, `*.key`, ssh keys) for those tools. Off for every other agent.
     open_dirs: list[Path] = field(default_factory=list)
     deny_secrets: bool = False
+    #: #1264: the only shell command the request may run: it must start with this text (the brain search) and hold no shell
+    #: syntax. Set, it also closes `WebFetch` and `WebSearch`. Empty for every other agent.
+    bash_only: str = ""
     #: #612: PNG files attached to the prompt as images (a studio review gets the changed screens' shots this way)
     images: list[Path] = field(default_factory=list)
     #: phase 5: reasoning effort (None = not passed); denied tools (None = roles.DENIED_TOOLS)

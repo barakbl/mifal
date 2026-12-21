@@ -170,6 +170,9 @@ def format_challenge(c: dict[str, Any], *, color: bool) -> list[str]:
     lines.extend(_effect_lines(c.get("effect")))
     if c.get("proposal_kind") not in (None, "none"):
         lines.append(f"  proposal ({c['proposal_kind']}): {one_line(c.get('proposal_text', ''), 200)}")
+    for r in c.get("requests") or []:  # #1264: what the look asked the owner for (the whole URL, never shortened)
+        what = clean(r.get("url", "")) if r.get("kind") == "web_page" else f"${float(r.get('amount_usd') or 0):.2f} more budget"
+        lines.append(f"  request {r['id']} ({r['state']}): {what} - {one_line(r.get('why', ''), 100)}")
     for ev in c.get("events") or []:
         move = f" {ev['from_state']} -> {ev['to_state']}" if ev.get("to_state") else ""
         why = f": {one_line(ev['why'], 80)}" if ev.get("why") else ""

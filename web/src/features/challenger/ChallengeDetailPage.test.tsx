@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import ChallengeDetailPage from './ChallengeDetailPage'
-import { APPLIED_DETAIL, check, DRAFT_DETAIL, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
+import { APPLIED_DETAIL, check, DRAFT_DETAIL, LONG_URL, REQUESTS_ANSWERED, REQUESTS_DETAIL, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
 import { BUDGET_UNDER } from './fixtures'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listRepos: vi.fn(), getChallenge: vi.fn(), getFactCheck: vi.fn(), runFactCheck: vi.fn(), acceptChallenge: vi.fn(), dismissChallenge: vi.fn(),
-      linkChallengeTicket: vi.fn(), createIssue: vi.fn(), challengeLook: vi.fn(), undoChallenge: vi.fn(), getChallengeBudgetFull: vi.fn(),
+      linkChallengeTicket: vi.fn(), createIssue: vi.fn(), challengeLook: vi.fn(), undoChallenge: vi.fn(), getChallengeBudgetFull: vi.fn(), answerChallengeRequest: vi.fn(), retryChallengeSecondLook: vi.fn(),
     },
   }
 })
@@ -191,6 +191,66 @@ describe('ChallengeDetailPage', () => {
     expect(screen.getByTestId('look-closer')).toBeInTheDocument()
     expect(screen.queryByTestId('undo')).toBeNull()
     expect(screen.queryByTestId('retire-note')).toBeNull()
+  })
+
+  it('shows the whole URL of a request as plain text, never a link, and the amount of a budget request', async () => {
+    page(REQUESTS_DETAIL)
+    const url = await screen.findByTestId('request-url')
+    expect(url).toHaveTextContent(LONG_URL)
+    expect(url.textContent).toBe(LONG_URL)
+    expect(url.closest('a')).toBeNull()
+    expect(within(screen.getByTestId('requests')).queryAllByRole('link')).toHaveLength(0)
+    expect(screen.getByTestId('request-amount')).toHaveTextContent('$3.00')
+    expect(screen.getAllByTestId('request-why')).toHaveLength(2)
+    expect(screen.getAllByTestId('request-allow')).toHaveLength(2)
+    expect(screen.getAllByTestId('request-deny')).toHaveLength(2)
+  })
+
+  it('Allow and Deny send the answer of that request and read the card again', async () => {
+    m.answerChallengeRequest.mockResolvedValue({ request: REQUESTS_DETAIL.requests![0], open_requests: 1, second_look: null })
+    page(REQUESTS_DETAIL)
+    const rows = await screen.findAllByTestId('request')
+    await userEvent.click(within(rows[0]).getByTestId('request-allow'))
+    await waitFor(() => expect(m.answerChallengeRequest).toHaveBeenCalledWith('widgets', REQUESTS_DETAIL.id, 1, 'allow'))
+    await userEvent.click(within(rows[1]).getByTestId('request-deny'))
+    await waitFor(() => expect(m.answerChallengeRequest).toHaveBeenLastCalledWith('widgets', REQUESTS_DETAIL.id, 2, 'deny'))
+    await waitFor(() => expect(m.getChallenge.mock.calls.length).toBeGreaterThan(1))
+  })
+
+  it('a refusal of the answer shows on the card', async () => {
+    m.answerChallengeRequest.mockRejectedValue(new HttpError(409, 'error: request 1 was answered already. next: x', {}))
+    page(REQUESTS_DETAIL)
+    await userEvent.click((await screen.findAllByTestId('request-allow'))[0])
+    expect(await screen.findByTestId('request-error')).toHaveTextContent('answered already')
+  })
+
+  it('answered requests show their state, who answered and why a page failed, with no buttons', async () => {
+    page(REQUESTS_ANSWERED)
+    const rows = await screen.findAllByTestId('request')
+    expect(rows.map((r) => r.getAttribute('data-state'))).toEqual(['failed', 'allowed'])
+    expect(within(rows[0]).getByTestId('request-reason')).toHaveTextContent('not text (image/png)')
+    expect(within(rows[1]).getByTestId('request-answered')).toHaveTextContent('owner')
+    expect(screen.queryByTestId('request-allow')).toBeNull()
+  })
+
+  it('the buttons say which request they answer', async () => {
+    page(REQUESTS_DETAIL)
+    const rows = await screen.findAllByTestId('request')
+    expect(within(rows[0]).getByTestId('request-allow')).toHaveAccessibleName(`Allow reading ${LONG_URL}`)
+    expect(within(rows[1]).getByTestId('request-deny')).toHaveAccessibleName('Deny up to $3.00 for the next look')
+  })
+
+  it('a second look that did not run can be run again, and the page says what is going on while it runs', async () => {
+    m.retryChallengeSecondLook.mockResolvedValue({ outcome: 'joined', challenge_id: 1, reason: '' })
+    page({ ...REQUESTS_ANSWERED, second_look_pending: true })
+    await userEvent.click(await screen.findByTestId('request-retry-button'))
+    await waitFor(() => expect(m.retryChallengeSecondLook).toHaveBeenCalledWith('widgets', REQUESTS_ANSWERED.id))
+  })
+
+  it('a card with no requests has no panel', async () => {
+    page()
+    await screen.findByTestId('detail-header')
+    expect(screen.queryByTestId('requests')).toBeNull()
   })
 
   it('check() builds a check without a result', () => {

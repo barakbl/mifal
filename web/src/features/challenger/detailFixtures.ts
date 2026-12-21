@@ -39,3 +39,18 @@ export const RULING = (id: number, extra: Partial<Ruling> = {}): Ruling => ({
 })
 export const RULINGS: Ruling[] = [RULING(7), RULING(6, { subject: 'Reviewers you add late', reason: 'I want a second pair of eyes on web changes.', challenge_id: 118, case_count: 4, created_at: '2026-11-28T09:00:00Z' })]
 export const RAISED_AGAIN_CARD: Challenge = { ...OWNER_CARD, id: 160, pattern_key: 'p-7', evidence: Array.from({ length: 6 }, (_, i) => ({ type: 'run', ref: `${200 + i}/1`, fact: '2 review rounds' })) }
+
+// #1264: a look that asks the owner for a web page and for more budget
+export const LONG_URL = 'https://docs.example.org/guide/pagination/cursors-and-offsets?version=2026&section=how-to-page-through-a-long-list-of-results#the-cursor-rule'
+export const REQUESTS_DETAIL = detail(YOUR_CALL_CARD, {
+  requests: [
+    { id: 1, challenge_id: YOUR_CALL_CARD.id, kind: 'web_page', url: LONG_URL, amount_usd: null, why: 'The run cites this guide and the facts do not say which rule applies.', state: 'open', reason: '', answered_by: null, answered_at: null, created_at: '2026-12-20T12:00:00Z' },
+    { id: 2, challenge_id: YOUR_CALL_CARD.id, kind: 'budget', url: '', amount_usd: 3, why: 'The run is long; the usual limit of a look is too small to read it all.', state: 'open', reason: '', answered_by: null, answered_at: null, created_at: '2026-12-20T12:00:00Z' },
+  ],
+})
+export const REQUESTS_ANSWERED = detail(YOUR_CALL_CARD, {
+  requests: [
+    { ...REQUESTS_DETAIL.requests![0], state: 'failed', reason: 'error: the page is not text (image/png). next: ask for a text page', answered_by: 'owner', answered_at: '2026-12-20T12:05:00Z' },
+    { ...REQUESTS_DETAIL.requests![1], state: 'allowed', answered_by: 'owner', answered_at: '2026-12-20T12:05:00Z' },
+  ],
+})

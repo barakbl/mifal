@@ -115,3 +115,42 @@ def test_a_mifal_agent_cannot_decide(fake, monkeypatch):
     monkeypatch.setenv("MIFAL_AGENT", "1")
     out = runner.invoke(app, ["challenger", "dismiss", "7", "--reason", "x"])
     assert out.exit_code == 5 and fake.calls == []
+
+
+# ---- #1264: allow and deny a request of a look ------------------------------------------------------
+
+
+def _answered(fake, state, open_requests=0, second=None):
+    fake.post = lambda path, body=None: (fake.calls.append(("POST", path, body)) or {
+        "request": {"id": 2, "state": state}, "open_requests": open_requests, "second_look": second})
+
+
+def test_allow_and_deny_post_the_answer(fake):
+    _answered(fake, "allowed", second={"outcome": "joined"})
+    out = runner.invoke(app, ["challenger", "allow", "7", "2"])
+    assert out.exit_code == 0 and "allowed" in out.stdout and "second look ran: joined" in out.stdout
+    _answered(fake, "denied", open_requests=1)
+    out = runner.invoke(app, ["challenger", "deny", "7", "2"])
+    assert out.exit_code == 0 and "denied" in out.stdout and "1 still open" in out.stdout
+    assert [c[:2] for c in fake.calls if c[0] == "POST"] == [("POST", "/challenges/7/requests/2/answer")] * 2
+    assert [c[2] for c in fake.calls if c[0] == "POST"] == [{"answer": "allow"}, {"answer": "deny"}]
+
+
+def test_allow_dry_run_posts_nothing(fake):
+    out = runner.invoke(app, ["challenger", "allow", "7", "2", "--dry-run"])
+    assert out.exit_code == 0 and "allow request 2 of challenge #7" in out.stdout and fake.calls == []
+
+
+@pytest.mark.parametrize("verb", ["allow", "deny"])
+def test_a_mifal_agent_cannot_answer_a_request(fake, monkeypatch, verb):
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    out = runner.invoke(app, ["challenger", verb, "7", "2"])
+    assert out.exit_code == 5 and "agent" in out.stderr and fake.calls == []
+
+
+def test_show_prints_the_whole_url_of_a_request(fake):
+    orig = fake.get
+    url = "https://docs.example.org/a/very/long/path/" + "x" * 150
+    fake.get = lambda path: {**orig(path), "requests": [{"id": 2, "kind": "web_page", "url": url, "state": "open", "why": "cited"}]}
+    out = runner.invoke(app, ["challenger", "show", "7"])
+    assert f"request 2 (open): {url} - cited" in out.stdout
