@@ -1,19 +1,16 @@
-"""#1275: the measurement of the cause. Counts calculations for a burst of page loads (several repos), without and
-with the shared calculation, and the first syncs that run together without and with the gate. No clock."""
+"""#1275: the measurement of the cause. Counts, on a real hub with several repos, the attention builds for a burst of page
+loads without and with the shared calculation, and the first syncs that run together without and with the gate. No clock.
+Result: without sharing every request builds the whole list (PAGES builds); with it at most 2. Not measured here: what
+makes `engine._schedule` slow (out of scope; the next restart's "first syncs done" log line is the comparison)."""
 
 from __future__ import annotations
 
 import asyncio
 
 from mifal.runtime.first_sync import FirstSyncGate
-from mifal.shared_calc import SharedCalc
 
 REPOS = 8
 PAGES = 12  # open pages that reload when the server is back
-
-
-async def _inline(fn):
-    return await fn()
 
 
 class Calc:
@@ -32,18 +29,38 @@ class Calc:
         return self.calls
 
 
-def test_a_burst_of_page_loads_calculates_once_not_once_per_page():
-    async def main():
-        plain = Calc()
-        await asyncio.gather(*(plain() for _ in range(PAGES * 2)))  # `/api/repos` + `/api/attention` per page, as before
-        assert (plain.calls, plain.peak) == (PAGES * 2, PAGES * 2)  # every request calculated, all at once
+def test_a_burst_of_page_loads_calculates_once_not_once_per_page(client, tmp_path, monkeypatch):
+    """The real hub with REPOS registered repos: how often the attention list is built for a burst of reloading pages.
+    Before (`hub.summaries` per request) every request builds it; after (`summaries_shared`) at most twice."""
+    from api_helpers import add_repo_dir
 
-        shared, calc = Calc(), SharedCalc(_inline)
-        await asyncio.gather(*(calc.get("repos", shared) for _ in range(PAGES)))
-        assert shared.peak == 1  # never two together
-        assert shared.calls <= 2  # the running one and one shared next one
+    from mifal import attention as attention_mod
 
-    asyncio.run(main())
+    hub = client.app.state.hub
+    for i in range(REPOS):
+        add_repo_dir(client, tmp_path / f"repo{i}", f"r{i}")
+    builds: list[int] = []
+    real = attention_mod.build
+
+    def spy(*a, **kw):
+        builds.append(1)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(attention_mod, "build", spy)
+
+    async def before():
+        # what each request did before: its own calculation in a thread, all at once
+        await asyncio.gather(*(asyncio.to_thread(hub.summaries) for _ in range(PAGES)))
+
+    async def after():
+        results = await asyncio.gather(*(hub.summaries_shared() for _ in range(PAGES)))
+        assert all(len(r.repos) == len(results[0].repos) for r in results)
+
+    client.portal.call(before)
+    assert len(builds) == PAGES  # the cause: every page load calculated the whole list again
+    builds.clear()
+    client.portal.call(after)
+    assert 1 <= len(builds) <= 2  # the running one and one shared next one
 
 
 def test_first_syncs_of_all_repos_do_not_run_together_with_the_gate():
