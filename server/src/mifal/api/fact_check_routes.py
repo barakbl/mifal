@@ -58,6 +58,7 @@ async def _run(request: Request, check_id: int) -> FactCheckRow:
         return await asyncio.to_thread(
             fact_checks.run_check, ctx.engine, git, RuntimePaths(ctx.project), base, check_id, _now(),
             home=ctx.project.home, wait=False,
+            hold=fact_checks.hold_from_thread(ctx.runtime.git_lock, asyncio.get_running_loop()) if ctx.runtime is not None else None,
         )
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc

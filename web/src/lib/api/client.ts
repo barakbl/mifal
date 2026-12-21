@@ -23,6 +23,7 @@ import type {
   AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
   SurpriseEstimate, SurpriseRound, SurpriseTaken,
+  ScorecardOut, Regression, RegressionAnswer, ChallengeBudgetMeter, RunChallenge,
 } from './types'
 
 export class HttpError extends Error {
@@ -553,6 +554,23 @@ export const api = {
     req<FinishResult>('POST', r(repo, `/issues/${n}/design/finish`), body),
   listRuns: (repo: string, ticket?: string) =>
     req<RunSummary[]>('GET', r(repo, ticket ? `/runs?ticket=${enc(ticket)}` : '/runs')),
+  /** The stored scorecard of a finished run (#1207); `null` = not scored (404: a run from before the Challenger, or the toggle is off). */
+  getScorecard: async (repo: string, ticket: string, seq: number): Promise<ScorecardOut | null> => {
+    try {
+      return await req<ScorecardOut>('GET', r(repo, `/scorecards/${enc(ticket)}/${seq}`))
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return null
+      throw e
+    }
+  },
+  /** The challenges raised about runs (newest first); the panel picks the ones whose run is this one. */
+  getRunChallenges: (repo: string) => req<RunChallenge[]>('GET', r(repo, '/challenges?target=run')),
+  getChallengeBudget: (repo: string) => req<ChallengeBudgetMeter>('GET', r(repo, '/challenges/budget')),
+  /** #1215: the guessed cause of bug `n`, the candidates and the answers so far. */
+  getRegression: (repo: string, n: number) => req<Regression>('GET', r(repo, `/challenges/regressions/${n}`)),
+  regressionConfirm: (repo: string, n: number) => req<RegressionAnswer>('POST', r(repo, `/challenges/regressions/${n}/confirm`)),
+  regressionChange: (repo: string, n: number, ticket: number) => req<RegressionAnswer>('POST', r(repo, `/challenges/regressions/${n}/change`), { ticket }),
+  regressionNone: (repo: string, n: number) => req<RegressionAnswer>('POST', r(repo, `/challenges/regressions/${n}/not-regression`)),
   getRun: (repo: string, ticket: string, seq: number) => req<RunDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}`)),
   getRunEvents: (repo: string, ticket: string, seq: number) =>
     req<RunEvent[]>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/events`)),
@@ -893,6 +911,10 @@ export const qk = {
   runsAll: (repo: string) => ['repo', repo, 'runs'] as const,
   runs: (repo: string, ticket?: string) => ['repo', repo, 'runs', ticket ?? '*'] as const,
   run: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq] as const,
+  scorecard: (repo: string, ticket: string, seq: number) => ['repo', repo, 'scorecard', ticket, seq] as const,
+  runChallenges: (repo: string) => ['repo', repo, 'challenges', 'run'] as const,
+  challengeBudget: (repo: string) => ['repo', repo, 'challenges', 'budget'] as const,
+  regression: (repo: string, n: number) => ['repo', repo, 'regression', n] as const,
   inspector: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'inspector'] as const,
   runEvents: (repo: string, ticket: string, seq: number) => ['repo', repo, 'run', ticket, seq, 'events'] as const,
   step: (repo: string, ticket: string, seq: number, step: string) =>

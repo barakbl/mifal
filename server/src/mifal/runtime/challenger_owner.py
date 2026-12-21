@@ -332,7 +332,7 @@ def load(paths: RuntimePaths, engine: Engine, now: datetime, vault_dir: Path | N
         for t in s.exec(select(TriageRow)).all():
             if t.priority:
                 data.priority[str(t.number)] = t.priority
-        data.suggestions = list(s.exec(select(SuggestionRow)).all())
+        data.suggestions = list(s.exec(select(SuggestionRow).where(SuggestionRow.role == "manager")).all())
     for r in data.runs:
         r.url = data.urls.get(r.ticket, "")
     data.notes = _retired_notes(vault_dir)

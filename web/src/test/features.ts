@@ -4,7 +4,7 @@ import type { FeaturesView } from '@/lib/api/types'
 export function featuresOn(...on: string[]): FeaturesView {
   const names = [
     'mifal-139-skill-buttons', 'mifal-140-telegram-skills', 'mifal-141-skill-updates', 'mifal-153-brain-evidence',
-    'mifal-156-followups-grouped', 'mifal-157-followups-chat', 'mifal-167-umbrellas',
+    'mifal-156-followups-grouped', 'mifal-157-followups-chat', 'mifal-167-umbrellas', 'mifal-1204-challenger',
   ]
   const at = '2026-11-01T10:00:00+00:00'
   return {

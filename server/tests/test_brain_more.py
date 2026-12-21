@@ -135,3 +135,21 @@ def test_search_cli_respects_the_repo_scope(vault: Vault) -> None:
     assert f"{a}.md" in res.output and f"{b}.md" not in res.output
     assert "index.db" not in res.output
     assert {h.id for h in brain_index.search(vault, "zebra")} >= {a, b}
+
+
+def test_effects_sweep_runs_for_a_repo_with_no_brain_name(vault: Vault, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1219: the sweep needs no vault and no model, so a repo with no librarian name still settles its effects."""
+    rt, calls = make_runtime(tmp_path, vault, monkeypatch)
+    monkeypatch.setattr(librarian, "repo_name", lambda _env: None)
+    monkeypatch.setattr(engine_mod.challenges, "enabled", lambda *a, **k: True)
+    swept: list[object] = []
+    rt._sweep_effects = swept.append
+    assert asyncio.run(rt.maybe_brain()) == [] and len(swept) == 1
+    assert asyncio.run(rt.maybe_brain()) == [] and len(swept) == 1  # claimed for the day
+    assert calls == []
+    monkeypatch.setattr(engine_mod.challenges, "enabled", lambda *a, **k: False)
+    marker = tmp_path / "rt" / engine_mod.BRAIN_MARKER
+    data = json.loads(marker.read_text(encoding="utf-8"))
+    data["challenger-effects:daily"] -= 25 * 3600
+    marker.write_text(json.dumps(data), encoding="utf-8")
+    assert asyncio.run(rt.maybe_brain()) == [] and len(swept) == 1  # toggle off: nothing runs

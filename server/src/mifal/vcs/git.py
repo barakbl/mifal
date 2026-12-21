@@ -75,6 +75,11 @@ class GitCli:
         self.count = 0  # the `git` processes this instance started (docs/phase2.md §5)
         self.counts: Counter[str] = Counter()  # the same, by git subcommand
 
+    @property
+    def root(self) -> Path:
+        """The checkout this adapter works in."""
+        return self._root
+
     # ------------------------------------------------------------------ transport
 
     def _run(self, args: list[str], cwd: Path | None = None, check: bool = True,

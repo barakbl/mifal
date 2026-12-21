@@ -4,24 +4,30 @@ run again whenever asked.
 No FastAPI and no clock of its own: every writer takes `now`. Everything is behind the toggle `mifal-1204-challenger`
 (`run_check`, `run_due` and `on_merged` do nothing and write nothing while it is off).
 
-The script is written by an agent, so the runner gives it no secret and no way to touch the owner's checkout: a
-throwaway detached worktree at `origin/<base>`, an environment built from scratch (no token, nothing from `env_allow`),
-its own process group killed at the timeout and once more after the run to reap leftovers, one check at a time, and the
-worktree removed whatever happens."""
+The script is written by an agent, so the runner gives it no secret and no way to change the owner's repository: a
+throwaway copy of `origin/<base>` (`git clone --shared --no-checkout`, a detached checkout, no remote: its own refs and
+config), an environment built from scratch (no token, nothing from `env_allow`), its own process group killed at the
+timeout, and once more after the run, with the processes that left the group found by their marker
+(`runtime/leftovers.py`). One check at a time, and the copy is removed whatever happens. What it does not stop: the
+script runs as the owner's user, so it can read any file that user can (login files in the home folder too), and it can
+use the network."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import os
-import resource
+import select as _select
 import shutil
 import signal
 import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -33,6 +39,7 @@ from sqlmodel import Session, col, select
 from . import challenges
 from .challenges import ChallengeError, refusal
 from .db import ChallengeRow, FactCheckRow, FactCheckRunRow, utcnow
+from .runtime import leftovers
 from .runtime.paths import RuntimePaths
 
 log = logging.getLogger("mifal.fact_checks")
@@ -43,12 +50,17 @@ AUTHORS = ("challenger", "owner")
 MAX_TIMEOUT_S = 60
 MAX_SCRIPT = 8000
 OUTPUT_TAIL = 4000
-#: a script may write at most this much to its output file (RLIMIT_FSIZE); past it the script gets SIGXFSZ -> `error`
+#: a script may write at most this much to its output; the parent reads the pipe and kills the group past it -> `error`
 MAX_OUTPUT_BYTES = 1 << 20
 #: how much of the end of the output is read back and matched against `expect_contains` (more than OUTPUT_TAIL)
 OUTPUT_WINDOW = 64 * 1024
 WEEK = timedelta(days=7)
 HISTORY = 20
+#: at most this many checks run in one `run_due` pass (the pass is awaited by the hub's profile loop)
+MAX_PER_PASS = 3
+#: the `MIFAL_RUN` marker of a script's processes (runtime/leftovers.py)
+LEFTOVER_RUN = "fact-check"
+HoldFactory = Callable[[], AbstractContextManager[None]]
 
 #: one check at a time, in the whole process
 _LOCK = threading.Lock()
@@ -162,16 +174,6 @@ def _kill_group(pgid: int) -> None:
         pass
 
 
-def _limit_output() -> None:
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES))
-
-
-def _read_end(path: Path) -> str:
-    with path.open("rb") as f:
-        f.seek(max(0, path.stat().st_size - OUTPUT_WINDOW))
-        return f.read().decode("utf-8", "replace")
-
-
 def _tail(text: str) -> str:
     return text[-OUTPUT_TAIL:]
 
@@ -180,91 +182,175 @@ def _matches(check: FactCheckRow, code: int, output: str) -> bool:
     return code == check.expect_exit and (not check.expect_contains or check.expect_contains in output)
 
 
-def _execute(git: Any, paths: RuntimePaths, base: str, check: FactCheckRow, timeout_s: float) -> RawResult:
-    """One run in a throwaway worktree at `origin/<base>`. The worktree and the output file are gone afterwards."""
+def hold_from_thread(lock: Any, loop: asyncio.AbstractEventLoop) -> Callable[[], AbstractContextManager[None]]:
+    """A context manager for a worker thread that takes the runtime's (asyncio) git lock on its event loop."""
+
+    @contextlib.contextmanager
+    def hold() -> Iterator[None]:
+        asyncio.run_coroutine_threadsafe(lock.acquire(), loop).result()
+        try:
+            yield
+        finally:
+            loop.call_soon_threadsafe(lock.release)
+
+    return hold
+
+
+def _git(args: list[str], cwd: Path) -> None:
+    proc = subprocess.run(
+        ["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120, check=False,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"`git {' '.join(args)}` failed: {(proc.stderr or proc.stdout).strip()[-300:]}")
+
+
+def _make_copy(source: Path, dest: Path, commit: str) -> None:
+    """A copy with its own refs and config and no remote (a worktree would share all three with the owner's repo): objects
+    are shared read-only through `alternates`, the commit is checked out detached and `origin` is removed."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _git(["clone", "--shared", "--no-checkout", "--quiet", str(source), str(dest)], dest.parent)
+    _git(["checkout", "--quiet", "--detach", commit], dest)
+    _git(["remote", "remove", "origin"], dest)
+
+
+def _collect(proc: subprocess.Popen[bytes], deadline: float) -> tuple[bytes, str]:
+    """Read the output through the pipe, keeping the last OUTPUT_WINDOW bytes. Returns (output, how it ended): `exit`,
+    `timeout` or `overflow` (more than MAX_OUTPUT_BYTES: the caller kills the group). The pipe is read here, in the parent,
+    so only the output is capped, never the files the script writes."""
+    assert proc.stdout is not None
+    fd = proc.stdout.fileno()
+    buf, total, eof = bytearray(), 0, False
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return bytes(buf), "timeout"
+        ready, _, _ = _select.select([fd], [], [], min(remaining, 0.2))
+        if ready:
+            chunk = os.read(fd, 65536)
+            if chunk:
+                buf += chunk
+                total += len(chunk)
+                del buf[:-OUTPUT_WINDOW]
+                if total > MAX_OUTPUT_BYTES:
+                    return bytes(buf), "overflow"
+                continue
+            eof = True
+        if eof or proc.poll() is not None:
+            if not eof:  # the script ended but a background child may hold the pipe: take what is there, no more
+                while _select.select([fd], [], [], 0)[0]:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    total += len(chunk)
+                    del buf[:-OUTPUT_WINDOW]
+                    if total > MAX_OUTPUT_BYTES:
+                        return bytes(buf), "overflow"
+            return bytes(buf), "exit"
+
+
+def _execute(
+    git: Any, paths: RuntimePaths, base: str, check: FactCheckRow, timeout_s: float, *, hold: HoldFactory | None = None,
+) -> RawResult:
+    """One run in a throwaway copy of `origin/<base>`. The copy is gone afterwards and so is everything the script left."""
     started = time.monotonic()
     name = f"{check.id}-{uuid.uuid4().hex[:8]}"
-    wt = paths.root / "fact-checks" / name
-    out_file = paths.root / "fact-checks" / f"{name}.out"
+    copy = paths.root / "fact-checks" / name
     ref = f"origin/{base}"
     commit = ""
     pgid: int | None = None
+    marker = leftovers.marker_env(LEFTOVER_RUN, check.id or 0, name, paths.project.root)
 
     def done(result: str, code: int | None = None, output: str = "") -> RawResult:
         return RawResult(result, code, _tail(output), commit, int((time.monotonic() - started) * 1000))
 
     try:
         try:
-            git.fetch(base)
-        except Exception as exc:  # noqa: BLE001 - best effort: the last fetched origin/<base> is still a fair copy
-            log.info("fact check %s: could not fetch %s: %s", check.id, base, exc)
-        try:
-            commit = git.rev_parse(ref)
-            git.ensure_detached_worktree(wt, ref)
+            with hold() if hold else contextlib.nullcontext():  # the fetch and the copy touch the shared repository
+                try:
+                    git.fetch(base)
+                except Exception as exc:  # noqa: BLE001 - best effort: the last fetched origin/<base> is still a fair copy
+                    log.info("fact check %s: could not fetch %s: %s", check.id, base, exc)
+                commit = git.rev_parse(ref)
+                _make_copy(getattr(git, "root", None) or paths.project.root, copy, commit)
         except Exception as exc:  # noqa: BLE001 - reported as the result
             return done("error", output=f"could not make a copy of {ref}: {exc}")
-        out_file.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with out_file.open("wb") as sink:
-                proc = subprocess.Popen(
-                    ["bash", "-c", check.script], cwd=wt, env=minimal_env(wt), stdin=subprocess.DEVNULL,
-                    stdout=sink, stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=_limit_output,
-                )
+            proc = subprocess.Popen(
+                ["bash", "-c", check.script], cwd=copy, env={**minimal_env(copy), **marker}, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+            )
         except (OSError, subprocess.SubprocessError) as exc:
             return done("error", output=f"could not start the script: {exc}")
         pgid = proc.pid
         try:
-            code = proc.wait(timeout=timeout_s)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            code, timed_out = None, True
-        _kill_group(pgid)  # at the timeout the script; after a normal end its leftovers
-        if timed_out:
-            proc.wait()
-        text = _read_end(out_file)
-        if timed_out:
+            data, how = _collect(proc, time.monotonic() + timeout_s)
+            _kill_group(pgid)  # at the timeout or the overflow the script; after a normal end its leftovers
+            try:
+                code = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:  # cannot happen after SIGKILL of the group; do not hang if it does
+                code = None
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        text = data.decode("utf-8", "replace")
+        if how == "timeout":
             return done("timeout", None, text)
-        if code is not None and (code < 0 or (code in (126, 127) and code != check.expect_exit)):
-            return done("error", code, text)  # killed by a signal or the shell could not run a command
+        if how == "overflow":
+            return done("error", code, text + f"\n[output past {MAX_OUTPUT_BYTES} bytes: the script was stopped]")
+        if code is None or code < 0 or (code > 128 and code != check.expect_exit) or (
+            code in (126, 127) and code != check.expect_exit
+        ):
+            return done("error", code, text)  # killed by a signal, or the shell could not run a command
         return done("holds" if _matches(check, code, text) else "flipped", code, text)
     finally:
         if pgid is not None:
             _kill_group(pgid)
+        # a child that started its own session left the group: it still carries the marker in its environment
         try:
-            git.remove_worktree(wt)
-        except Exception:  # noqa: BLE001 - the rmtree below is the fallback; the result must not be lost
-            log.warning("fact check %s: could not remove the worktree %s", check.id, wt, exc_info=True)
-        shutil.rmtree(wt, ignore_errors=True)
-        out_file.unlink(missing_ok=True)
+            leftovers.reap(f"{LEFTOVER_RUN}/{check.id or 0}", name, paths.project.root, grace_s=1.0)
+        except Exception:  # noqa: BLE001 - the result must not be lost
+            log.warning("fact check %s: could not reap leftovers", check.id, exc_info=True)
+        shutil.rmtree(copy, ignore_errors=True)
 
 
 def run_check(
     engine: Engine, git: Any, paths: RuntimePaths, base: str, check_id: int, now: datetime, *, home: Any = None,
-    wait: bool = True, timeout_override_s: float | None = None,
+    wait: bool = True, timeout_override_s: float | None = None, hold: HoldFactory | None = None,
     execute: Callable[..., RawResult] = _execute,
 ) -> FactCheckRow:
     """Run one check, store the result and its history row, and raise the flip event. Blocking: call it in a thread.
-    `wait=False` refuses with 409 when another check is running. `ChallengerOff` while the toggle is off."""
+    `wait=False` refuses with 409 when another check is running. `hold` takes the runtime's git lock around the fetch and
+    the copy. `ChallengerOff` while the toggle is off."""
     if not challenges.enabled(home):
         raise challenges.ChallengerOff(challenges.TOGGLE)
-    row = get(engine, check_id)
+    get(engine, check_id)
     if not _LOCK.acquire(blocking=wait):
         raise refusal(409, "another fact check is running", "try again when it finishes")
     try:
+        row = get(engine, check_id)  # read under the lock: a merge that queues it from here on is not lost
+        due_seen = row.due_at
         limit = timeout_override_s if timeout_override_s is not None else min(row.timeout_s, MAX_TIMEOUT_S)
-        raw = execute(git, paths, base, row, limit)
+        raw = execute(git, paths, base, row, limit, hold=hold)
     finally:
         _LOCK.release()
-    return _record(engine, check_id, raw, now)
+    return _record(engine, check_id, raw, now, due_seen)
 
 
-def _record(engine: Engine, check_id: int, raw: RawResult, now: datetime) -> FactCheckRow:
+def _record(engine: Engine, check_id: int, raw: RawResult, now: datetime, due_seen: str | None = None) -> FactCheckRow:
     with Session(engine) as s:
         row = s.get(FactCheckRow, check_id)
         if row is None:  # deleted while it ran
             raise refusal(404, f"the fact check {check_id} does not exist", "list the checks and use one of its ids")
-        before = row.last_result
-        row.last_result, row.last_at, row.last_output, row.due_at = raw.result, _iso(now), raw.output, None
+        # the last run that said something about the claim: a `timeout` or `error` in between is not a verdict
+        before = s.exec(
+            select(FactCheckRunRow.result).where(FactCheckRunRow.fact_check_id == check_id)
+            .where(col(FactCheckRunRow.result).in_(("holds", "flipped"))).order_by(col(FactCheckRunRow.id).desc()).limit(1)
+        ).first()
+        row.last_result, row.last_at, row.last_output = raw.result, _iso(now), raw.output
+        if row.due_at == due_seen:  # a merge that marked it due while it ran keeps its mark
+            row.due_at = None
         s.add(row)
         s.add(FactCheckRunRow(
             fact_check_id=check_id, at=_iso(now), result=raw.result, exit_code=raw.exit_code,
@@ -298,18 +384,19 @@ def is_due(row: FactCheckRow, now: datetime) -> bool:
 
 def run_due(
     engine: Engine, git: Any, paths: RuntimePaths, base: str, now: datetime, *, home: Any = None,
-    execute: Callable[..., RawResult] = _execute,
+    hold: HoldFactory | None = None, limit: int = MAX_PER_PASS, execute: Callable[..., RawResult] = _execute,
 ) -> list[int]:
-    """The weekly pass and the merge trigger: run every check that is due, one at a time. Blocking: call it in a thread.
+    """The weekly pass and the merge trigger: run every check that is due, one at a time, at most `limit` per pass (the ones
+    queued by a merge first, then the oldest; the rest wait for the next pass). Blocking: call it in a thread.
     Nothing happens while the toggle is off."""
     if not challenges.enabled(home):
         return []
     ran: list[int] = []
-    for row in sorted(list_checks(engine), key=lambda r: r.id or 0):
-        if not is_due(row, now):
-            continue
+    due = [r for r in list_checks(engine) if is_due(r, now)]
+    due.sort(key=lambda r: (not r.due_at, r.last_at or "", r.id or 0))
+    for row in due[:limit]:
         try:
-            run_check(engine, git, paths, base, row.id or 0, now, home=home, execute=execute)
+            run_check(engine, git, paths, base, row.id or 0, now, home=home, hold=hold, execute=execute)
             ran.append(row.id or 0)
         except ChallengeError as exc:
             log.info("fact check %s not run: %s", row.id, exc.message)

@@ -182,3 +182,21 @@ export function useRunContext(ticket: string, seq: number, enabled = true) {
     staleTime: 30_000,
   })
 }
+
+/** The stored scorecard of a finished run (#1207); `null` data = not scored. Off while the Challenger toggle is off. */
+export function useScorecard(ticket: string, seq: number, enabled: boolean) {
+  const repo = useRepoId()
+  return useQuery({
+    enabled,
+    queryKey: qk.scorecard(repo, ticket, seq),
+    queryFn: () => api.getScorecard(repo, ticket, seq),
+    staleTime: 60_000,
+    retry: false,
+  })
+}
+
+/** The challenges raised about runs, for the "after a look" line. */
+export function useRunChallenges(enabled: boolean) {
+  const repo = useRepoId()
+  return useQuery({ enabled, queryKey: qk.runChallenges(repo), queryFn: () => api.getRunChallenges(repo), staleTime: 30_000, retry: false })
+}

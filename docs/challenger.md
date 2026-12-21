@@ -180,21 +180,41 @@ The toggle `mifal-1204-challenger` is in `FEATURES` (`server/src/mifal/features.
 
 A claim that can be run again. A fact check is a short script with an expected result that shows a claim is true. The brain re-check (`docs/brain.md`) ignores commands and run ids because it cannot run them; a fact check can.
 
-**The record** (`fact_checks`, one row per check; `fact_check_runs`, one per run): the subject (a note id or a challenge id), the script (at most 8,000 characters), the expected result (an exit code, 0 by default, and optionally a text the output must contain), a timeout of 1 to 60 seconds, who wrote it (`challenger` or `owner`), the last result, its time, the tail of the output (4,000 characters) and the files it names. A script can write at most 1 MB of output (more ends it with `error`); `expect_contains` is matched against the last 64 KB of the output.
+**The record** (`fact_checks`, one row per check; `fact_check_runs`, one per run): the subject (a note id or a challenge id), the script (at most 8,000 characters), the expected result (an exit code, 0 by default, and optionally a text the output must contain), a timeout of 1 to 60 seconds, who wrote it (`challenger` or `owner`), the last result, its time, the tail of the output (4,000 characters) and the files it names. A script can write at most 1 MB of output (more ends it with `error`; only the output is capped, not the files it writes); `expect_contains` is matched against the last 64 KB of the output.
 
-**Results.** `holds`: the exit code and the text match. `flipped`: they do not. `error`: the copy could not be made, the script could not start, a command was not found (127, 126) or a signal killed it. `timeout`: it ran past its limit. A **flip** is a move from `holds` to `flipped`: it writes a `fact_check_flipped` event on the challenge (when the subject is one), and calls the hooks in `fact_checks.on_flip`, which the brain rules and the own actions subscribe to. A check that was never `holds` raises no flip.
+**Results.** `holds`: the exit code and the text match. `flipped`: they do not. `error`: the copy could not be made, the script could not start, a command was not found (127, 126), a signal killed it, or the exit code is above 128 and is not the expected one (a command inside the script killed by a signal makes bash exit with 128+N: that is not a changed claim). `timeout`: it ran past its limit. A **flip** is a move from `holds` to `flipped`, compared with the last run that was `holds` or `flipped` (a `timeout` or `error` in between hides nothing): it writes a `fact_check_flipped` event on the challenge (when the subject is one), and calls the hooks in `fact_checks.on_flip`, which the brain rules and the own actions subscribe to. A check that was never `holds` raises no flip.
 
 **The runner** (`server/src/mifal/fact_checks.py`):
-- a detached throwaway worktree at `origin/<base>`, never the owner's checkout; it is removed every time, with the output file;
+- a throwaway copy of `origin/<base>` (`git clone --shared --no-checkout`, a detached checkout of the commit, `origin` removed), never the owner's checkout and not a worktree: a worktree shares refs, config and the remote with the owner's repo, the copy has its own, so `git branch`, `git config` or `git push` in a script reach nothing. It is removed every time. The fetch and the copy run under the runtime's git lock;
 - an environment built from scratch: `PATH`, `LANG`, `HOME` and `TMPDIR` (the copy), `CI=1`. No token, no secret, nothing from `env_allow`;
-- its own process group: killed at the timeout, and once more after every run so a background child does not outlive it;
-- one check at a time in the process; a request while one runs is refused with 409.
+- its own process group: killed at the timeout, and once more after every run; a child that started its own session (`setsid`) is found by the `MIFAL_RUN=fact-check/<id>` marker in the environment and reaped (`runtime/leftovers.py`);
+- the output is read through a pipe by mifal, which kills the group past the cap;
+- one check at a time in the process, and at most 3 per upkeep pass (the ones a merge queued first, then the oldest; the rest wait for the next pass); a request while one runs is refused with 409.
 
 **When.** Right after it is written; every 7 days; and after a PR merges that changes a file the check names (a file or a folder of it): the merge only marks the check due and the next upkeep pass (`Runtime.maybe_brain`) runs it, so a merge never waits for a script.
 
 **API.** `/api/repos/{repo}/fact-checks`: `GET` (list, `?subject=`), `POST` (store and run), `GET /{id}` (the check with its last 20 runs), `POST /{id}/run` (run again). No CLI command. With the toggle off the routes answer 404 `feature_off`, nothing runs and nothing is queued.
 
-**The risk.** The scripts are written by an agent. They run with no secrets, in a copy, with a timeout, one at a time. What this does not stop: a script can read the files of the copy, and it can use the network and run any program on the machine as the user who runs mifal. The owner sees every script and can run or ignore it.
+**The risk.** The scripts are written by an agent. They run with no secrets, in a copy, with a timeout, one at a time. What this does not stop: the script runs as the user who runs mifal, so it can read any file that user can (login files in the home folder, other repositories, the brain), it can use the network and run any program on the machine. The copy only keeps it from changing the owner's repository through git; nothing stops it from writing elsewhere with the user's rights. The owner sees every script and can run or ignore it.
+
+## Did it help? (#1219)
+
+A change is not done when it is applied. On accept (`your_call` -> `applied`) code stores the **expected effect** in `challenge_effects`: the number, the direction, the size and the window in days, with the baseline (the number over the window before). Code picks it per kind, not the agent (`EXPECTED` in `server/src/mifal/challenge_effects.py`):
+
+| Kind | Number | Direction, size, window |
+|---|---|---|
+| R1 | the rework share of merged tickets (#1214) | down 15%, 14 days |
+| S1 | the cost per merged ticket (#1214; the scorecards keep no review cost, so v1 uses this one) | down 15%, 14 days |
+| any other | the cases of that kind (`challenge_cases`) | down 50%, 14 days |
+
+The number is repo-wide in v1 (no filter by kind of ticket). The card shows the sentence (`effect.text`, e.g. "the rework share down 15% within 14 days").
+
+A daily sweep (the brain upkeep of the runtime, behind the toggle) settles every effect whose window has ended: the number over `[applied, applied + window)` against the baseline. It closes the challenge `worked` (reached the direction and size) or `did_not_work`. Under 10 merged tickets in a period (#1214) there is no data: the effect stays `pending` and the next sweep looks again; nothing is guessed. A change that did not work is offered for **Undo**: an Inbox item "Did not work: ... Undo?" until `POST /challenges/{id}/undo`, which records the Undo, an event and the score. Reversing an own action itself is #1217.
+
+- **Markers:** `GET /api/repos/{repo}/challenges/markers?days=90` lists applied challenges (`challenge_id`, `kind`, `title`, `applied_at`, `status`, `outcome`, `metric`, `direction`, `undone`), oldest first, for the lines on the dashboard graphs.
+- **Its own score:** `GET /challenges/score?days=30` (also `GET /manager/scoreboard?role=challenger`): `opened`, `proven` (reached the owner's call), `not_proven`, `accepted`, `dismissed`, `own_actions`, `undone`, and `hit_rate` (applied changes that worked, of those settled; `few: true` under 5). Every challenge has one row in the `suggestions` ledger with role `challenger` (`problem_key` `challenge:<id>`, `expect_within_min`, `expect_sign`, outcome `worked` / `failed` / `undone` / `dismissed` / `expired`); the manager's own scoreboard and the owner pattern O5 read role `manager` only, so the Challenger's misses never count against the manager. A change that worked and was undone later keeps `worked`.
+
+With the toggle off nothing is stored, nothing runs and the routes answer 404 `feature_off`.
 
 ## Where it is stored
 
@@ -228,6 +248,56 @@ A run with no rework gets `null`, unless it ended on a limit or an environment c
 **When.** A runtime side job builds it when a run finishes (once: a row at the current version is not built again), and a one-time backfill at start builds the finished runs of the last 30 days (at most 500). `GET /api/repos/{repo}/scorecards/{ticket}/{seq}` returns one card; `GET /api/repos/{repo}/scorecards?since=&until=&limit=` lists the cards of runs that finished in a time range (default 30 days).
 
 **Toggle.** All of it is behind `mifal-1204-challenger`: Off, no job runs, the list is empty and a single card is 404.
+
+## Run page and Triage (#1200)
+
+Both are web only and read what the server already stores; neither calls a model. Behind `mifal-1204-challenger`: off, nothing renders and no request is sent.
+
+**Challenger's view** (run page, under the run header, finished runs only). It shows the stored scorecard of `GET /scorecards/{ticket}/{seq}`: the verdict (Clean pass, Passed with rework with its rework share, Failed with the class, the first cause and how many earlier runs the ticket had), then plan rounds with the questions and who settled them, code rounds, failed checks, review rounds with the serious findings by outcome, who helped, cost by role and where the rework started. A card the server has none for (404: a run from before the Challenger) reads "Not scored: this run is from before the Challenger". A field the scorecard marks `unknown` reads "unknown". When a challenge of target `run` has this run in its evidence, a line names it ("after a look"). The footer carries **Open the board** (`/r/<repo>/challenger`), **Recap** (`/r/<repo>/daily`) and the weekly meter (`This week $X of $Y`, links to `/challenger/budget`; at the cap it adds "Paid work stopped" and **The cap is a setting**, `/settings#challenger`).
+
+**Bugs found after merge** (Triage). Tickets labelled `bug` are listed above the normal list, each with the guess of `GET /challenges/regressions/{n}` and three answers: **Confirm** (`/confirm`), **Change** (an inline picker of the candidates, or another ticket number, `/change`) and **Not a regression** (`/not-regression`). The answer shows as "Confirmed #N", "Changed to #N" or "Not a regression" with who and when. When the weekly cap refused the guess the `error: ... next: ...` line shows and there is no Confirm.
+
+## Run and setup rules
+
+Code only, no model (`server/src/mifal/runtime/challenger_runs.py`). A rule that hits opens a case through `open_challenge` (a note, a joined card, or a new card by the card rule). Each card gets its cost today, a title that is a question, and an "ugly" line written by the rule (S2: "Not confirmed may also mean the Coder argued its way out."). Everything is behind `mifal-1204-challenger`: Off, nothing runs.
+
+**When.** After each scorecard is built, for that run's ticket (R1, R3, R4, R5, R6, R10, R12). A weekly pass over the last 30 days, at most once per ISO week (setting key `challenger_runs_last_week`, such as `2026-W52`), also runs once at start after the scorecard backfill (R7, R11, S1, S2, S8, S9). One case per (kind, subject, run): a rebuilt scorecard or a repeated pass adds no second case. Weekly cases use the run ref `week:<ISO week>`.
+
+| Rule | Case when | Subject |
+|---|---|---|
+| R1 | the run passed and `rework.share` is at least `R1_REWORK_SHARE`, or its cost is at least `R1_COST_MULT` times the median cost of passed runs in the window (needs `R1_MIN_PASSED` of them) | the rework origin, or `none` |
+| R3 | a review round whose serious findings all ended `not_confirmed` | the reviewer |
+| R4 | a serious finding ended `raised_again` | the reviewer |
+| R5 | the run passed with a serious finding `open_at_delivery` | the reviewer |
+| R6 | the run failed: the case names the error reason, the first failed step, and whether an earlier run failed with the same text (numbers and ids ignored) | the error reason |
+| R7 | the same `limit:*` reason ended `LIMIT_MIN_HITS` runs or more in the window | the limit |
+| R10 | the run is the ticket's `R10_MIN_RUNS`th or later (not for `explore` runs: their ticket id is not a ticket number) | `multi_run` |
+| R11 | a check ran `R11_MIN_RUNS` times and never failed, or failed `R11_MIN_NOISE_FAILS` times for a flake or the environment; the card's cost today is the number of runs in 30 days (the case costs $0) | the check |
+| R12 | the run was cancelled; the case says who (`kind:actor` from `cancelled_by`, else `unknown`) | who cancelled |
+| S1 | a reviewer was in `S1_MIN_RUNS` runs and never blocked (no blocking finding, no request-changes verdict) | the reviewer |
+| S2 | a reviewer raised `S2_MIN_SERIOUS` serious findings and `S2_NOT_CONFIRMED_SHARE` of them or more ended not confirmed; the case says how many only it raised (no other reviewer named the same file in that run), the not-confirmed share and the cost per kept finding (fixed or ticketed) | the reviewer |
+| S8 | the same data as R7, about the setting | the limit |
+| S9 | a manager suggestion kind (rows with role `manager` only, not the Challenger's) with `S9_MIN_ACTIONS` scored actions and `S9_FAILED_SHARE` of them or more failed; the card's cost today is the number of scored actions in 30 days (the case costs $0) | the kind |
+
+R rules target `run`; S rules target `setup`.
+
+**Thresholds** (constants at the top of `challenger_runs.py`, all of them):
+
+| Constant | Value |
+|---|---|
+| `WINDOW_DAYS` | 30 |
+| `R1_REWORK_SHARE` | 0.40 |
+| `R1_COST_MULT` | 2.0 |
+| `R1_MIN_PASSED` | 5 |
+| `R10_MIN_RUNS` | 3 |
+| `LIMIT_MIN_HITS` (R7, S8) | 3 |
+| `R11_MIN_RUNS` | 20 |
+| `R11_MIN_NOISE_FAILS` | 3 |
+| `S1_MIN_RUNS` | 20 |
+| `S2_MIN_SERIOUS` | 10 |
+| `S2_NOT_CONFIRMED_SHARE` | 0.25 |
+| `S9_MIN_ACTIONS` | 10 |
+| `S9_FAILED_SHARE` | 0.5 |
 
 The five numbers of the dashboard (clean pass rate, rework share, cost per merged ticket, brain weight, runs that needed help) are described in [dashboard.md](dashboard.md) "Challenger numbers".
 

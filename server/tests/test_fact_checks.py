@@ -4,7 +4,9 @@ bounds the wait with the kill, it never asserts on elapsed time."""
 
 from __future__ import annotations
 
+import contextlib
 import os
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +18,7 @@ from sqlmodel import Session, select
 from mifal import challenges as ch
 from mifal import fact_checks as fc
 from mifal import features
+from mifal.runtime import leftovers
 from mifal.config import Project
 from mifal.db import ChallengeEventRow, FactCheckRow, create_tables, make_engine
 from mifal.home import Home, home_dir
@@ -224,3 +227,85 @@ def test_with_the_toggle_off_nothing_runs_and_nothing_is_written(engine, git, pa
     assert fc.mark_files_changed(engine, ["x"], NOW, home=off) == []
     assert fc.get(engine, cid).last_result is None and fc.history(engine, cid) == []
     assert len(worktrees(repo)) == 1
+
+
+def test_a_file_the_script_writes_is_not_limited_only_its_output_is(engine, git, paths, home):
+    big = "dd if=/dev/zero of=big bs=1048576 count=2 2>/dev/null && ls -l big"
+    assert run(engine, git, paths, home, make(engine, big)).last_result == "holds"
+
+
+def test_an_exit_code_above_128_that_is_not_expected_is_an_error_not_a_flip(engine, git, paths, home):
+    assert run(engine, git, paths, home, make(engine, "exit 137")).last_result == "error"
+    assert run(engine, git, paths, home, make(engine, "exit 130", expect_exit=130)).last_result == "holds"
+    assert run(engine, git, paths, home, make(engine, "exit 2")).last_result == "flipped"
+
+
+def test_a_flip_after_a_timeout_or_an_error_is_still_a_flip(engine, git, paths, home, repo):
+    seen: list[int] = []
+    fc.on_flip.append(lambda r: seen.append(r.id or 0))
+    try:
+        cid = make(engine, "grep -q alpha fact.txt")
+        assert run(engine, git, paths, home, cid).last_result == "holds"
+        run(engine, git, paths, home, cid, at(1), execute=lambda *a, **k: fc.RawResult("timeout"))
+        run(engine, git, paths, home, cid, at(2), execute=lambda *a, **k: fc.RawResult("error"))
+        (repo / "fact.txt").write_text("beta\n")
+        sh("git", "commit", "-am", "change", cwd=repo)
+        sh("git", "push", "origin", "main", cwd=repo)
+        assert run(engine, git, paths, home, cid, at(3)).last_result == "flipped"
+    finally:
+        fc.on_flip.clear()
+    assert seen == [cid]
+
+
+def test_the_script_cannot_change_the_owners_repo_or_push(engine, git, paths, home, repo):
+    config_before = (repo / ".git" / "config").read_text()
+    script = "git branch x; git config user.name y; git remote | wc -l; git push origin HEAD:refs/heads/z; git rev-parse --git-dir"
+    row = run(engine, git, paths, home, make(engine, script))
+    assert row.last_result in ("holds", "flipped")
+    assert "x" not in sh("git", "branch", "--list", "x", cwd=repo)
+    assert (repo / ".git" / "config").read_text() == config_before
+    assert sh("git", "ls-remote", "--heads", "origin", "z", cwd=repo).strip() == ""
+    assert len(worktrees(repo)) == 1 and not list((paths.root / "fact-checks").iterdir())
+
+
+def test_a_child_in_its_own_session_is_reaped_by_its_marker(engine, git, paths, home, tmp_path, monkeypatch):
+    monkeypatch.setattr(leftovers, "list_processes", leftovers.read_processes)
+    pidfile = tmp_path / "pid"
+    py = (f"import os,time;os.setsid();open({str(pidfile)!r},'w').write(str(os.getpid()));time.sleep(120)")
+    script = f"{sys.executable} -c \"{py}\" & while [ ! -s {pidfile} ]; do :; done"
+    assert run(engine, git, paths, home, make(engine, script), timeout_override_s=20.0).last_result == "holds"
+    assert_gone(int(pidfile.read_text()))
+
+
+def test_a_merge_that_marks_the_check_while_it_runs_is_not_lost(engine, git, paths, home):
+    cid = make(engine, files=["a.py"])
+
+    def slow(git_, paths_, base, check, timeout, **kw):
+        fc.mark_files_changed(engine, ["a.py"], at(1), home=home)  # the merge lands while the script runs
+        return fc.RawResult("holds", 0)
+
+    assert run(engine, git, paths, home, cid, execute=slow).due_at == at(1).isoformat()
+    assert run(engine, git, paths, home, cid).due_at is None
+
+
+def test_run_due_runs_a_few_per_pass_under_the_git_hold(engine, git, paths, home):
+    ids = [make(engine) for _ in range(5)]
+    held: list[str] = []
+
+    @contextlib.contextmanager
+    def hold():
+        held.append("in")
+        yield
+        held.append("out")
+
+    ran = fc.run_due(engine, git, paths, "main", NOW, home=home, hold=hold)
+    assert ran == ids[:3] and held == ["in", "out"] * 3
+    assert fc.run_due(engine, git, paths, "main", NOW, home=home, hold=hold) == ids[3:]
+
+
+def test_the_checks_a_merge_queued_go_first(engine, git, paths, home):
+    ids = [make(engine, files=["z.py"] if i == 4 else []) for i in range(5)]
+    for i in ids:
+        run(engine, git, paths, home, i)
+    fc.mark_files_changed(engine, ["z.py"], at(8), home=home)
+    assert fc.run_due(engine, git, paths, "main", at(8), home=home, limit=2) == [ids[4], ids[0]]

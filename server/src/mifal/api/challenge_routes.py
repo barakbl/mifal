@@ -4,17 +4,17 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import challenge_budget, challenges, regression
+from .. import challenge_budget, challenge_effects, challenges, regression
 from ..runtime import challenger_look
 from ..home import load_global_settings
 from ..db import ChallengeRow, RulingRow
 from ..schemas import (
-    Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
+    Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, ChallengeMarker, ChallengerScore, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
 )
 from .deps import ApiError, ctx_of, resolve_ctx
 from .manager_routes import person_of
@@ -47,6 +47,11 @@ def _challenge(row: ChallengeRow) -> dict:
     }
 
 
+def _full(engine, row: ChallengeRow) -> dict:
+    """The card, with its expected effect when it was applied (#1219)."""
+    return {**_challenge(row), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0))}
+
+
 def _ruling(row: RulingRow) -> Ruling:
     return Ruling.model_validate(row, from_attributes=True)
 
@@ -59,7 +64,8 @@ def list_(request: Request, target: str | None = None, state: str | None = None)
         rows = challenges.list_challenges(ctx_of(request).engine, target, state)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    return [Challenge.model_validate(_challenge(r)) for r in rows]
+    engine = ctx_of(request).engine
+    return [Challenge.model_validate(_full(engine, r)) for r in rows]
 
 
 # the fixed paths come before `/{challenge_id}`
@@ -90,6 +96,21 @@ def budget(request: Request) -> ChallengeBudget:
     ctx = ctx_of(request)
     cap = load_global_settings(ctx.project.home).challenger.weekly_cap_usd
     return ChallengeBudget.model_validate(challenge_budget.status(ctx.engine, cap, _now()))
+
+
+@router.get("/markers", response_model=list[ChallengeMarker])
+def markers(request: Request, days: Annotated[int, Query(ge=1, le=3650)] = 90) -> list[ChallengeMarker]:
+    """Applied challenges with their date and title, oldest first: the lines on the dashboard graphs (#1219)."""
+    _gate(request)
+    since = _now() - timedelta(days=days)
+    return [ChallengeMarker.model_validate(m) for m in challenge_effects.markers(ctx_of(request).engine, since)]
+
+
+@router.get("/score", response_model=ChallengerScore)
+def score(request: Request, days: Annotated[int, Query(ge=1, le=365)] = 30) -> ChallengerScore:
+    """The Challenger's own record: opened, proven, not proven, accepted, dismissed, own actions, undone and the hit rate."""
+    _gate(request)
+    return ChallengerScore.model_validate(challenge_effects.score(ctx_of(request).engine, days, _now()))
 
 
 @router.get("/dropped", response_model=ChallengeDropped)
@@ -188,18 +209,38 @@ def one(challenge_id: int, request: Request) -> ChallengeDetail:
     ]
     cases = [ChallengeCase(id=c.id or 0, run_ref=c.run_ref, cost_usd=c.cost_usd, at=c.at)
              for c in challenges.cases_of(engine, challenge_id)]
-    return ChallengeDetail.model_validate({**_challenge(row), "events": events, "cases": cases})
+    return ChallengeDetail.model_validate({**_full(engine, row), "events": events, "cases": cases})
 
 
 @router.post("/{challenge_id}/accept", response_model=Challenge)
 def accept(challenge_id: int, request: Request) -> Challenge:
     """Take the proposal: `your_call` -> `applied`. 404 unknown; 409 in any other state."""
     _gate(request)
+    ctx = ctx_of(request)
+    now = _now()
     try:
-        row = challenges.accept(ctx_of(request).engine, challenge_id, _now(), person_of(request))
+        card = challenges.get_challenge(ctx.engine, challenge_id)
+        effect = None
+        if card.state == "your_call":  # any other state is refused by `accept`
+            effect = challenge_effects.new_effect(card, now, challenge_effects.baseline_of(ctx, card, now))
+        row = challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    return Challenge.model_validate(_challenge(row))
+    return Challenge.model_validate(_full(ctx.engine, row))
+
+
+@router.post("/{challenge_id}/undo", response_model=Challenge)
+def undo(challenge_id: int, request: Request) -> Challenge:
+    """Take an applied change back: records the Undo, takes the Inbox offer away and scores it. 404 when nothing was
+    applied; 409 when already undone."""
+    _gate(request)
+    engine = ctx_of(request).engine
+    try:
+        challenge_effects.undo(engine, challenge_id, _now(), person_of(request))
+        row = challenges.get_challenge(engine, challenge_id)
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    return Challenge.model_validate(_full(engine, row))
 
 
 @router.post("/{challenge_id}/dismiss", response_model=Challenge)
@@ -210,4 +251,4 @@ def dismiss(challenge_id: int, body: ChallengeDismissRequest, request: Request) 
         row = challenges.dismiss(ctx_of(request).engine, challenge_id, _now(), person_of(request), body.reason)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    return Challenge.model_validate(_challenge(row))
+    return Challenge.model_validate(_full(ctx_of(request).engine, row))
