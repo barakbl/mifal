@@ -91,6 +91,20 @@ def test_pairs_are_capped_at_forty_images_and_light_comes_first() -> None:
     assert all(p["theme"] == "light" for p in pairs[:20]) and all(p["theme"] == "light" for p in pairs)  # 24 light pairs fit first
 
 
+def test_screens_with_colons_in_their_names_pair_a_design_and_a_built_shot_each() -> None:
+    from mifal.runtime import layout_spec
+
+    names = [("Challenge card", "Closed: worked / did not work"), ("Settings: Challenger section", "on"),
+             ("Settings: Challenger section", "off"), ("Challenge detail", "applied: expected effect, deadline")]
+    body = "## Screens and states\n\n" + "\n".join(
+        f"- {s} · {st}: [360](docs/design/x/screenshots/360-light/{i}.png)" for i, (s, st) in enumerate(names)) + "\n"
+    owned = layout_spec.owned_screens(body)
+    shots = lambda kind: [{"screen": o["screen"], "state": o["state"], "viewport": "360", "theme": "light", "path": Path(f"/{kind}/{i}.png")}
+                          for i, o in enumerate(owned)]
+    pairs = spec_review.pair_shots(shots("d"), shots("b"))
+    assert len(pairs) == 4 and all(p["design"] is not None and p["built"] is not None for p in pairs)
+
+
 def test_enforce_adds_a_missing_row_and_a_blocking_finding_for_a_requirement_without_a_verdict() -> None:
     body = body_of(("R1", "e2e"), ("R2", "e2e"))
     out = spec_review.enforce(verdict(met("R1")), body, [], "")
