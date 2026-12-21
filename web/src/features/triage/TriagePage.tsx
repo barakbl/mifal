@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import { CloseDialog } from './CloseDialog'
 import { AUTONOMY_LEVELS, autonomyLabel } from '@/features/autonomy/lib'
 import { useApplyTriage, useCloseTickets, useRepoName, useTriage, useUndoBatches, type AppliedBatch, type ApplyOutcome } from './hooks'
+import { BugsAfterMerge } from './BugsAfterMerge'
 import { TriageRow } from './TriageRow'
 import { TriageShell } from './TriageShell'
 import { TriageSkeleton } from './TriageSkeleton'
@@ -237,6 +238,7 @@ export default function TriagePage() {
       <>
         {stale && <ListError message={(q.error as Error).message} fetching={q.isFetching} onRetry={() => void q.refetch()} stale />}
         <Filters filters={filters} onChange={setFilters} disabled={stale} />
+        <BugsAfterMerge items={items} now={now} repoName={repoName} />
         <Button data-testid="start-triage" className="mb-4 h-11 w-full sm:h-9 sm:w-auto" disabled={stale || items.length === 0} onClick={() => open(items)}>
           <ListChecksIcon aria-hidden />{partial(items) ? `Triage ${partial(items)} one by one` : isFiltered(filters) ? `Triage ${items.length} filtered one by one` : `Triage all ${items.length} one by one`}
         </Button>
