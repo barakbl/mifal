@@ -314,7 +314,7 @@ def _card_review(record: RunRecord, project: Project | None = None) -> CardRevie
     return CardReview(
         step_id=step.id, node_name=step.node_name, kind=rev.kind, since=step.started_at or record.started_at,
         questions=len(rev.questions), answered=rev.answered_at is not None, comment_url=url,
-        reasons=list(rev.reasons),
+        reasons=list(rev.reasons), coder_says=rev.coder_says,
         nothing_fixed=rev.nothing_fixed,
         net_first=_net_first_reason(record) if rev.kind == "questions" else None,
     )

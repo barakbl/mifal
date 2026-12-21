@@ -110,6 +110,16 @@ describe('the run page', () => {
     expect(block.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('a declared stub says which requirement it leaves, who declared it and what it waits for (#1243)', async () => {
+    setup({
+      ...BLOCK,
+      rounds: [{ round: 1, step: '03-coder', deviations: [], unsure: [], stubs: [{ file: 'web/src/ChallengeCard.tsx', line: 37, waits_on: 1217, what: 'enable the Undo button', requirement: 'R11' }] }],
+    })
+    const group = await screen.findByTestId('wtl-stubs')
+    expect(group).toHaveTextContent('waits on #1217: enable the Undo button')
+    expect(group).toHaveTextContent('requirement R11, declared by the Coder')
+  })
+
   it('shows no block for an old record', async () => {
     setup(undefined)
     await screen.findByTestId('run-view')

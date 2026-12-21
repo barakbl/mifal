@@ -8,3 +8,14 @@ class ShotsWaiver(BaseModel):
     by: str  # "@login", "ui", "manager" or "cli"
     why: str
     at: str
+
+
+class AcceptedFinding(BaseModel):
+    """#1243: a blocking finding a person accepted ("nothing changed?" review): it no longer blocks."""
+
+    by: str
+    why: str
+    at: str
+    file: str | None = None
+    line: int | None = None
+    summary: str

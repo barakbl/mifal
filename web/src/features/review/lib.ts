@@ -14,6 +14,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   net: 'Safety net',
   not_done: 'Not done?',
   screenshots: 'Screenshots?',
+  no_change: 'Nothing changed?',
   web_access: 'Web access',
 }
 
@@ -45,6 +46,18 @@ export const SCREENSHOTS_CHOICES = [
   { value: 'retry', label: 'Retry', hint: 'Install what is missing first. Run tests runs again and takes the shots.' },
   { value: 'accept', label: 'Accept without screenshots', hint: 'Deliver without them. Say why in the note; it is logged.' },
 ] as const
+
+/** The answers of a "nothing changed" review (#1243): accept needs a note, which is logged with the person's name. */
+export const NO_CHANGE_CHOICES = [
+  { value: 'accept', label: 'Accept these findings', hint: 'They stop blocking and the reviews run. Say why in the note; it is logged with your name.' },
+  { value: 'again', label: 'Ask the Coder again', hint: 'One more Coder round. Your note goes to it.' },
+  { value: 'ticket_changed', label: 'The ticket changed', hint: 'You edited the ticket. The reviews run again and read the new text.' },
+  { value: 'stop', label: 'Stop', hint: 'The run ends as failed with the findings left. Send back works on it.' },
+] as const
+
+export function noChangeLabel(value: string | undefined): string | null {
+  return NO_CHANGE_CHOICES.find((c) => c.value === value)?.label ?? null
+}
 
 export function screenshotsLabel(value: string | undefined): string | null {
   return SCREENSHOTS_CHOICES.find((c) => c.value === value)?.label ?? null
@@ -133,7 +146,7 @@ export function canSkip(kind: ReviewKind, items: { id: string }[] | undefined): 
 export function hasContent(kind: ReviewKind, draft: ReviewDraft, items?: { id: string }[]): boolean {
   if (canSkip(kind, items)) return true
   if (kind === 'environment' || kind === 'web_access') return true // an empty answer means "retry"; web access: the choices are the answer
-  if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done' || kind === 'screenshots') return !!draft.answers[0]?.trim() // one of the three choices
+  if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done' || kind === 'screenshots' || kind === 'no_change') return !!draft.answers[0]?.trim() // one of the three choices
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
 }
 

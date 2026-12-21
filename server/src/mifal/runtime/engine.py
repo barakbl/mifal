@@ -130,6 +130,7 @@ from .requests import (
     write_request,
 )
 from .issue_watch import overlap_choice_read, ticket_changed_choice_read, with_read_as
+from . import no_change as no_change_mod
 from .not_done import not_done_choice
 from .runindex import (
     _iso_dt,
@@ -3166,6 +3167,9 @@ class Runtime:
         if (step.review.kind == "screenshots" and source != "github" and not note
                 and spec_shots.screenshots_choice(answers[0] if answers else "") == "accept"):
             raise ValueError("Say why you accept it without screenshots")  # #1059: the waiver is logged with its why
+        if (step.review.kind == "no_change" and source == "ui" and not note
+                and no_change_mod.no_change_choice(answers[0] if answers else "") == "accept"):
+            raise ValueError("Say why you accept the findings")  # #1243: the acceptance is logged with its why
         if self._external is not None:
             write_request(
                 self.paths, "answer", number=number, payload=req.model_dump(), source=source, author=author
@@ -3181,6 +3185,8 @@ class Runtime:
             if review.kind == "screenshots":
                 choice = spec_shots.screenshots_choice(answers[0] if answers else "")
                 answers = ["retry" if source == "github" else choice]  # accepting is never a GitHub reply
+            if review.kind == "no_change":  # accepting or stopping is never a GitHub reply or the manager's
+                answers = [no_change_mod.pick(answers[0] if answers else "", source)]
             if review.kind == "not_done":  # a GitHub reply is free text: map it to one of the choices
                 answers = [self._not_done_pick(answers, source)]
             elif review.kind == "ticket_changed":  # a GitHub reply is free text: map it to one of the three choices

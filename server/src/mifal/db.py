@@ -279,6 +279,7 @@ class StubRow(SQLModel, table=True):
     line: int | None = None
     waits_on: int = Field(index=True)
     what: str = ""
+    requirement: str = ""  # #1243: the requirement of the ticket the stand-in leaves unmet ("R11")
     status: str = "open"  # open | resolving | resolved | orphaned | dropped
     #: why it is orphaned, then how it was resolved: "feedback run <ticket>/<seq>" or "follow-up #N", and the issue number of a follow-up
     resolution: str = ""

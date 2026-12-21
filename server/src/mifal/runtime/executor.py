@@ -39,6 +39,7 @@ from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, FollowUp, IssueRow
 from ..schemas import (
+    AcceptedFinding,
     ShotsWaiver,
     SETUP_TARGET,
     Activation,
@@ -132,7 +133,7 @@ from .baseline import BASELINE_TICKET
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
-from . import layout_spec, origin, spec_review, spec_shots
+from . import layout_spec, no_change as no_change_mod, origin, spec_review, spec_shots
 from ..schemas.run_origin import RerunReason, RunActor, StepRerun
 from . import web_access as web_access_mod
 from . import web_requests as web_req
@@ -914,6 +915,7 @@ class RunExecutor:
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
             self._warn_without_spec_review()
+            self._plan_first_for_feedback()
             self._prefetch_baselines()
             await self._reverify()
             await self._apply_labels(on_start(trigger_label(self.workflow), final_label(self.workflow)))
@@ -1007,6 +1009,9 @@ class RunExecutor:
                 continue
             if review.kind == "screenshots":  # accept without screenshots, or run the tests again
                 self._answer_screenshots(step, review)
+                continue
+            if review.kind == "no_change":  # accept the findings, one more Coder round, the ticket changed, or stop
+                await self._answer_no_change(step, review)
                 continue
             if review.kind == "not_done":  # merge anyway, or back to the Coder / the Planner with the note
                 await self._answer_not_done(step, review)
@@ -1195,6 +1200,7 @@ class RunExecutor:
         held = await self._held_for_criteria(acts, change)
         held += await self._held_for_overlap([a for a in acts if not any(a is h for h in held)])
         held += await self._held_for_screenshots([a for a in acts if not any(a is h for h in held)])
+        held += await self._held_for_no_change([a for a in acts if not any(a is h for h in held)])
         held += await self._held_for_not_done([a for a in acts if not any(a is h for h in held)])
         if held:
             acts = [a for a in acts if not any(a is h for h in held)]
@@ -1373,6 +1379,119 @@ class RunExecutor:
                 r.frontier.extend(review.held)
             else:
                 r.frontier.append(Activation(node_id=tests.node_id, parents=[step.id]))
+        self._save()
+
+    # ---- a Coder round that changed nothing (#1243) -----------------------------------------------
+
+    def _round_join(self, coder: StepRecord) -> StepRecord | None:
+        """The failed join whose findings this Coder round answered (directly, or through the Planner that fixed the plan)."""
+        by_id = {s.id: s for s in self.record.steps}
+        parent = by_id.get(coder.parents[0]) if len(coder.parents) == 1 else None
+        if parent is not None and parent.role == "planner" and parent.node_type == "agent" and len(parent.parents) == 1:
+            parent = by_id.get(parent.parents[0])
+        if parent is None or parent.node_type != "join" or parent.outcome != "fail":
+            return None
+        return parent
+
+    def _no_change_findings(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
+        """The blocking findings of the round's join that the Check step confirmed, that are about the code, and that
+        no open stub of this run declared for their requirement."""
+        join = self._round_join(coder)
+        if join is None:
+            return []
+        declared = set(self._declared_stubs())
+        out = []
+        for g in self._join_groups(join):
+            f = g.finding
+            if f.severity != "blocking" or spec_review.is_plan_finding(f) or f.check is None or f.check.status != "confirmed":
+                continue
+            if any(spec_review._id_in(f.summary.lower(), rid) for rid in declared):  # the Coder declared a stub for it
+                continue
+            out.append(g)
+        return out
+
+    async def _held_for_no_change(self, acts: list[Activation]) -> list[Activation]:
+        """A Coder round that changed nothing after blocking findings the Check step confirmed, and declared no stub for
+        them: the code is the same, so the reviews would say the same. Hold what follows the Coder and ask (User review).
+        Unconfirmed or unclear findings, a commit, or a round whose only change is a stub: the reviews run as usual."""
+        r = self.record
+        if r.kind != "issue" or self.graph is None or not acts:
+            return []
+        by_id = {s.id: s for s in r.steps}
+        coder = next((c for a in acts if len(a.parents) == 1 and (c := by_id.get(a.parents[0])) is not None
+                      and c.role == "coder" and c.node_type == "agent"), None)
+        if coder is None or coder.status != "succeeded" or coder.commit:
+            return []
+        if any(s.review is not None and s.review.kind == "no_change" and s.review.source_step == coder.id for s in r.steps):
+            return []  # asked about this round already: the answer decides, it is not asked again
+        held = [a for a in acts if a.parents == [coder.id]]
+        groups = self._no_change_findings(coder)
+        if not groups:
+            return []
+        reasons = [
+            f"{g.finding.summary.strip()}" + (f" ({g.finding.file}{f':{g.finding.line}' if g.finding.line else ''})" if g.finding.file else "")
+            for g in groups
+        ]
+        said = coder.summary or ""
+        if coder.handoff is not None:
+            said = " ".join(x for x in [said, *coder.handoff.deviations, *coder.handoff.unsure] if x)
+        redact = project_redactor(self.env.project).text
+        step = self._new_step(
+            Activation(node_id=held[0].node_id, parents=list(held[0].parents)), ("review", "Nothing changed?", None, None)
+        )
+        review = StepReview(
+            kind="no_change", reasons=[redact(x) for x in reasons], coder_says=redact(said)[:1000], source_step=coder.id,
+            held=[a.model_copy() for a in held],
+        )
+        self._event("info", f"{coder.node_name} changed nothing for {len(reasons)} confirmed blocking finding(s): asking", step=step.id)
+        await self._wait_for_answer(step, review, render_review_md(review, None))
+        return held
+
+    async def _answer_no_change(self, step: StepRecord, review: StepReview) -> None:
+        """accept: the findings no longer block (logged with the name and the reason), the held steps go on; again: one
+        more Coder round with the note; ticket_changed: the held steps go on and read the new ticket; stop: the run fails."""
+        r = self.record
+        answer = no_change_mod.no_change_choice(review.answers[0] if review.answers else "")
+        note = review.note.strip()
+        coder = next((s for s in r.steps if s.id == review.source_step), None)
+        groups = self._no_change_findings(coder) if coder is not None else []
+        if answer == "stop":
+            # `retries_exhausted`: the run ends failed with its findings left, which is what "Send back" reads
+            raise RunFailure(
+                "retries_exhausted",
+                "Stopped by the person: the Coder changed nothing for the confirmed findings" + (f" ({note})" if note else ""), step.id,
+            )
+        if answer == "accept" and not note and review.answer_source != "github":
+            answer = "again"  # a reason is required; the engine refuses the answer, this is the safety net
+        if answer == "accept":
+            who = f"@{review.answered_by}" if review.answered_by else "manager" if review.answer_source == "manager" else "ui"
+            for g in groups:
+                r.accepted_findings.append(AcceptedFinding(
+                    by=who, why=note, at=now_iso(), file=g.finding.file, line=g.finding.line, summary=g.finding.summary,
+                ))
+            self._event("info", f"Accepted {len(groups)} finding(s) by {who}: {note}", step=step.id)
+            r.frontier.extend(review.held)
+        elif answer == "ticket_changed":
+            self._issue_checked_at = None  # read the ticket now
+            change = await self._issue_gate()
+            if self._issue is not None:
+                self._coder_issue, self._coder_criteria = self._issue, criteria_of(self._issue.body)
+            for act in review.held:
+                if change and (node := self._agent_node(act)) is not None:
+                    self._node_change[node.id] = change
+            r.frontier.extend(review.held)
+        else:  # again
+            join = self._round_join(coder) if coder is not None else None
+            if coder is None or join is None:
+                r.frontier.extend(review.held)
+            else:
+                lines = "\n".join(f"- {x}" for x in review.reasons)
+                self._node_change[coder.node_id] = (
+                    "Your last round changed nothing for these blocking findings, and the check confirmed them. A person "
+                    "asks you to try again" + (f" and says:\n\n{note}\n\n" if note else ":\n\n")
+                    + "The findings:\n" + lines
+                )
+                r.frontier.append(Activation(node_id=coder.node_id, parents=[join.id]))
         self._save()
 
     # ---- a run that fixed nothing (issue #710) -----------------------------------------------
@@ -1781,6 +1900,8 @@ class RunExecutor:
         if r.kind == "review" and isinstance(self.graph.nodes.get(step.node_id), JoinNode):
             self._finished = True  # the join's verdict ends a rerun: no coder, no End step
             return
+        if outcome == "done" and step.role == "planner" and step.node_type == "agent" and self._ask_for_plan_gaps(step):
+            return
         edges = [e for e in self.graph.out[step.node_id] if e.outcome == outcome]
         if r.kind == "review":  # reviewers reach their join; nothing else is followed
             edges = [e for e in edges if isinstance(self.graph.nodes.get(e.target), JoinNode)]
@@ -1807,17 +1928,16 @@ class RunExecutor:
                     "retries_exhausted",
                     f"{step.node_name} {what} {taken} times; limit is {e.max_retries} retries", step.id,
                 )
-        if outcome == "fail" and step.node_type == "join" and self._plan_findings_only(step):
-            planner = next((s for s in sorted(r.steps, key=lambda s: s.index, reverse=True)
-                            if s.role == "planner" and s.node_type == "agent"), None)
-            if planner is not None:  # #1059: no spec is planned for a screenshot requirement: the Planner fixes the plan
-                self._node_why[planner.node_id] = "review_findings"
-                self._node_change[planner.node_id] = (
+        if outcome == "fail" and step.node_type == "join" and r.kind != "review":
+            plan_findings, _code = spec_review.split_findings(self._join_findings(step))
+            planner_node = self._planner_node_id() if plan_findings else None
+            if planner_node is not None:  # #1059, #1243: the Planner fixes the plan first; the Coder then gets the rest
+                self._node_why[planner_node] = "review_findings"
+                self._node_change[planner_node] = (
                     "The Spec review found gaps in the plan: a screenshot requirement it names no Playwright spec for, "
                     "a design ticket's plan with no `## Layout` section, or a `## Layout` that differs from the design's shots. Fix each (plan a screenshot spec; write the "
-                    "layout from the shots):\n" + "\n".join(
-                        f"- {f.summary}" for f in self._join_findings(step) if f.severity == "blocking"))
-                r.frontier.append(Activation(node_id=planner.node_id, parents=[step.id]))
+                    "layout from the shots):\n" + "\n".join(f"- {f.summary}" for f in plan_findings))
+                r.frontier.append(Activation(node_id=planner_node, parents=[step.id]))
                 self._save()
                 return
         group = f"{step.id}:{outcome}" if len(edges) > 1 else None
@@ -1828,9 +1948,91 @@ class RunExecutor:
             if e.label:
                 await self._apply_labels(lambda held, label=e.label: on_edge(held, label))  # type: ignore[misc]
 
-    def _plan_findings_only(self, join: StepRecord) -> bool:
-        """The join's blocking findings all say the plan names no screenshot spec (`spec_review.PLANNER_MARK`)."""
-        return spec_review.planner_findings(self._join_findings(join))
+    def _planner_node_id(self) -> str | None:
+        """#1243: the node that fixes a plan: this run's latest Planner step, else (a send-back run has none) the
+        workflow's own Planner node."""
+        own = next((s for s in sorted(self.record.steps, key=lambda s: s.index, reverse=True)
+                    if s.role == "planner" and s.node_type == "agent"), None)
+        if own is not None:
+            return own.node_id
+        if self.graph is None:
+            return None
+        return next((n.id for n in self.graph.workflow.nodes if isinstance(n, AgentNode) and self._role_of(n) == "planner"), None)
+
+    def _declared_stubs(self) -> dict[str, int]:
+        """#1243: requirement id (lower case) -> the open ticket a stub the Coder declared for it waits on. A stub that
+        waits on the ticket's own umbrella does not count."""
+        r = self.record
+        umbrella = integration.parent_of(self.env.engine, int(r.ticket)) if r.ticket.isdigit() else None
+        return stubs_mod.open_requirements(self.env.engine, r.ticket, r.seq, umbrella)
+
+    def _without_plan_findings(self, reason: str | None, findings: list[Finding]) -> tuple[str | None, list[Finding]]:
+        """#1243: the Coder is never given a plan finding as something to fix: only the Planner can."""
+        plan, rest = spec_review.split_findings(findings)
+        if not plan:
+            return reason, findings
+        if reason and reason.startswith("Reviewers requested changes"):
+            blocking = sum(1 for f in rest if f.severity == "blocking")
+            reason = f"Reviewers requested changes ({blocking} blocking, {len(rest) - blocking} should fix)"
+        return reason, rest
+
+    def _plan_gap_lines(self, plan_md: str) -> list[str]:
+        """#1243: what a design ticket's plan lacks before any code is written (the Layout, a screenshot spec)."""
+        from .design_state import DESIGN_MARKER_RE
+
+        body = self._issue.body if self._issue is not None else ""
+        lines: list[str] = []
+        if layout_spec.has_layout_gap(plan_md, body):
+            lines.append("The plan has no `## Layout` section for this design ticket: write it from the design's shots.")
+        if DESIGN_MARKER_RE.search(body or "") is not None:
+            lines += [
+                f"The plan names no screenshot spec for {q.id} ({q.text[:80]}), a `verify: screenshot` requirement: plan one."
+                for q in spec_review.plan_gaps(plan_md, spec_review.parse_requirements(body))
+            ]
+        return lines
+
+    def _ask_for_plan_gaps(self, step: StepRecord) -> bool:
+        """#1243: the Planner's plan of a design ticket has a gap (no `## Layout`, or no screenshot spec for a
+        `verify: screenshot` requirement): ask the Planner once more, naming it, before any code is written. Once per
+        run: when the gap is still there the run goes on with the warning and the `## Plan gaps` section."""
+        r = self.record
+        if r.kind != "issue" or r.plan_gap_asked:
+            return False
+        plan = self._planner_output(step)
+        gaps = self._plan_gap_lines(plan.plan_md) if plan is not None else []
+        if not gaps:
+            return False
+        r.plan_gap_asked = True
+        self._event("warning", f"{step.node_name}: the plan has gaps ({len(gaps)}); asking the Planner once more", step=step.id)
+        self._node_why[step.node_id] = "review_findings"
+        self._node_change[step.node_id] = (
+            "Your plan has a gap that would only show in the Spec review, after all the code is written. Fix it and "
+            "return the whole plan:\n" + "\n".join(f"- {x}" for x in gaps)
+        )
+        r.frontier.append(Activation(node_id=step.node_id, parents=[step.id]))
+        self._save()
+        return True
+
+    def _plan_first_for_feedback(self) -> None:
+        """#1243: a send-back run continues the plan of an earlier run. When that plan has a Layout gap, the Planner
+        fixes it before the Coder starts, so the run does not spend a round finding out."""
+        r = self.record
+        if r.kind != "feedback" or r.plan_gap_asked or r.steps or r.feedback is None or r.feedback.kind == "conflict":
+            return
+        carried = self._carried_plan()
+        if carried is None or not layout_spec.has_layout_gap(carried[1], self._issue.body if self._issue is not None else ""):
+            return
+        planner = self._planner_node_id()
+        if planner is None:
+            return
+        r.plan_gap_asked = True
+        self._node_why[planner] = "review_findings"
+        self._node_change[planner] = (
+            "The plan this run continues has no `## Layout` section for this design ticket. Fix the plan: write the "
+            "layout from the design's shots, and keep the rest of the plan as it is."
+        )
+        r.frontier = [Activation(node_id=planner)]
+        self._event("warning", "The plan this run continues has no Layout: the Planner fixes it before the Coder starts")
 
     def _soft_fix_applies(self, step: StepRecord, outcome: Outcome) -> bool:
         """A failed join whose findings are should-fix only, on a join that keeps the review loop lean."""
@@ -3056,6 +3258,7 @@ class RunExecutor:
         reason, findings = self._upstream(step)
         if role == "coder":
             reason, findings = self._with_open_findings(step, reason, findings)
+            reason, findings = self._without_plan_findings(reason, findings)
         planner = role == "planner"
         options, research_left, max_research = self._planner_options(node) if planner else (None, 0, 10)
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
@@ -3110,7 +3313,7 @@ class RunExecutor:
                 stubs_mod.orphaned_for_run(self.env.engine, r.ticket, r.seq),
             ) if role == "reviewer" else "",
             web_section=web_access_mod.brief_section(role, web, self.paths.step_dir(r.ticket, r.seq, step.id)),
-            carried_plan=self._carried_plan() if role in ("coder", "reviewer") else None,
+            carried_plan=self._carried_plan() if role in ("coder", "reviewer", "planner") else None,
             **plan_ctx, **brain_ctx,
         )
         brief = build_brief(brief_ctx)
@@ -3166,7 +3369,12 @@ class RunExecutor:
                     spec_review.built_shots(self.run_dir), self._latest_plan_md(),
                     spec_shots.read_status(self.run_dir, spec_review.SHOTS_DIR), waived=r.shots_waived is not None,
                     layout_gap=layout_spec.has_layout_gap(self._latest_plan_md(), self._issue.body if self._issue is not None else ""),
+                    declared=self._declared_stubs(),
                 )
+            if (spec_review.is_spec_agent(node.agent) and verdict.verdict == "request_changes"
+                    and any(row.stub is not None for row in verdict.spec)
+                    and not any(f.severity in ("blocking", "should_fix") for f in verdict.findings)):
+                verdict = verdict.model_copy(update={"verdict": "approve"})  # #1243: the stubs were all it asked for
             verdict = verdict.model_copy(update={"verdict": _effective_verdict(verdict)})
             step.verdict = verdict.verdict
             step.findings = _finding_counts(verdict)
@@ -4979,6 +5187,8 @@ class RunExecutor:
         blocking = [g for g in groups if g.finding.severity == "blocking"]
         if isinstance(node, JoinNode) and node.check_blocking_findings and blocking:
             await self._check_findings(step, step_dir, groups)
+        if self._mark_accepted(groups):
+            finding_merge.save(step_dir, groups)
         self._record_findings()
         dismissed = [g for g in groups if not finding_merge.is_active(g)]
         left = [g for g in groups if finding_merge.is_active(g) and g.finding.severity != "nice_to_have"]
@@ -4988,6 +5198,19 @@ class RunExecutor:
         if dismissed and not left and not any(s.status == "failed" for s in arrived):
             return "pass"
         return "fail"
+
+    def _mark_accepted(self, groups: list[finding_merge.MergedFinding]) -> bool:
+        """#1243: a blocking finding a person accepted in a "Nothing changed?" review no longer blocks: its check says so."""
+        changed = False
+        for g in groups:
+            if g.finding.severity != "blocking":
+                continue
+            for a in self.record.accepted_findings:
+                if finding_merge.same_problem(g.finding, Finding(severity="blocking", summary=a.summary, file=a.file, line=a.line)):
+                    g.finding.check = FindingCheck(status="not_confirmed", reason=f"Accepted by {a.by}: {a.why}")
+                    changed = True
+                    break
+        return changed
 
     async def _check_findings(
         self, join: StepRecord, join_dir: Path, groups: list[finding_merge.MergedFinding],

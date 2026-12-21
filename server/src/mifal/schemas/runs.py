@@ -20,7 +20,7 @@ from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.r
 from .verify_sandbox import SandboxStage
 from .web import WebRunState, WebReviewState
 from .settings import RuntimeLimits
-from .shots import ShotsWaiver
+from .shots import AcceptedFinding, ShotsWaiver
 from .stack import ReplacedPr, RunStack, StackHold
 from .studio import STUDIO_DEFAULT_BUDGET_USD, StudioJob
 from .workflow import CheckKind, Outcome, StepNodeType, WorkflowGraph, _map_factory_name
@@ -154,6 +154,7 @@ class StepReview(WebReviewState):
     overlaps: list[Overlap] = Field(default_factory=list)
     nothing_fixed: bool = False  # kind not_done (#740): signals 3-4 fired ("nothing was fixed"), not only 1-2 ("may be missing")
     reasons: list[str] = Field(default_factory=list)  # kind not_done (#710): why the run looks unfinished; `held` = the End
+    coder_says: str = ""  # kind no_change (#1243): the Coder's own reason for changing nothing
     #: link to the review comment on GitHub ("Reply on GitHub instead"); computed when served, never stored
     comment_url: str | None = None
 
@@ -468,6 +469,8 @@ class RunRecord(WebRunState, RunOriginFields):
     overlap_answered: list[int] = Field(default_factory=list)
     not_done: str = ""  # #710: "hold" while the not-done review waits (the PR says Refs), "waived" after Merge anyway
     shots_waived: ShotsWaiver | None = None  # #1059: a person accepted the design ticket without screenshots
+    accepted_findings: list[AcceptedFinding] = Field(default_factory=list)  # #1243: accepted in a "Nothing changed?" review
+    plan_gap_asked: bool = False  # #1243: the Planner was asked once more for a plan gap
     #: the branch this run reset held an open PR; the old head is kept at `replaced.ref`
     #: (filled by the start of the run, completed by the delivery when the push replaced the PR head)
     replaced: ReplacedPr | None = None

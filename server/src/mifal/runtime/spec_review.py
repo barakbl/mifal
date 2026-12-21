@@ -186,11 +186,21 @@ def stub_ref(plan_md: str, rid: str) -> str | None:
     return None
 
 
+def is_plan_finding(f: Finding) -> bool:
+    """#1243: a finding about the plan (no screenshot spec planned, no `## Layout`): only the Planner can fix it."""
+    return PLANNER_MARK in f.summary or LAYOUT_MARK in f.summary or f.summary.lstrip().startswith("[Layout]")
+
+
 def planner_findings(findings: list[Finding]) -> bool:
     """#1059: every blocking finding is about a plan without a screenshot spec, or a plan layout (`[Layout]`), so the Planner fixes it, not the Coder."""
     blocking = [f for f in findings if f.severity == "blocking"]
-    return bool(blocking) and all(PLANNER_MARK in f.summary or LAYOUT_MARK in f.summary or f.summary.lstrip().startswith("[Layout]")
-                                  for f in blocking)
+    return bool(blocking) and all(is_plan_finding(f) for f in blocking)
+
+
+def split_findings(findings: list[Finding]) -> tuple[list[Finding], list[Finding]]:
+    """#1243: (the blocking plan findings, every other finding): the Planner fixes the first, the Coder the second."""
+    plan = [f for f in findings if f.severity == "blocking" and is_plan_finding(f)]
+    return plan, [f for f in findings if not (f.severity == "blocking" and is_plan_finding(f))]
 
 
 def exempt_finding(f: Finding) -> bool:
@@ -252,13 +262,15 @@ def merge_rows(v: VerdictOutput, extra: VerdictOutput, wanted: list[str], body: 
 def enforce(
     v: VerdictOutput, body: str, shots: list[dict[str, Any]], plan_md: str, shots_state: dict[str, Any] | None = None,
     waived: bool = False, layout_gap: bool = False,
+    declared: dict[str, int] | None = None,
 ) -> VerdictOutput:
     """The reviewer's verdict with the runtime's rules applied (see the module doc). The verdict word is left to
     the caller's `_effective_verdict`: it is `request_changes` when a blocking or should-fix finding exists.
     `shots_state` is `spec_shots.read_status` (None: no step ran the screenshot tests). `waived`: a person accepted the
     ticket without screenshots (#1059). By the reason there is no shot: `no_specs` blocks and goes to the Planner,
     `failed` / `error` block and go to the Coder, `no_runner` / `no_chromium` need the person (`cant_verify`, exempt)
-    until `waived`. `layout_gap` (#1061): a design ticket's plan has no `## Layout` section: one blocking finding for the Planner."""
+    until `waived`. `declared` (#1243): requirement id (lower case) -> the open ticket a stub the Coder declared waits on; it counts like a
+    `Stub:` line of the plan. `layout_gap` (#1061): a design ticket's plan has no `## Layout` section: one blocking finding for the Planner."""
     reqs = parse_requirements(body)
     known = [r.id for r in reqs]
     rows = list(v.spec)
@@ -281,6 +293,8 @@ def enforce(
     for r in reqs:
         i = by_key[r.id]
         ref = stub_ref(plan_md, r.id)
+        if ref is None and declared and r.id.lower() in declared:
+            ref = f"#{declared[r.id.lower()]}"
         if ref is not None:  # #953: a declared stub never blocks, whatever the reviewer wrote
             if rows[i].verdict != "met":
                 label = f"Declared stub ({ref})" if ref else "Declared stub"

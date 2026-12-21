@@ -442,9 +442,15 @@ def _ticket_questions_section(ctx: BriefContext) -> str:
 
 def _carried_plan_section(ctx: BriefContext) -> str:
     """#1161: the plan of the earlier run a send-back run continues (this run has no Planner step). "" otherwise."""
-    if ctx.carried_plan is None or ctx.role not in ("coder", "reviewer"):
+    if ctx.carried_plan is None or ctx.role not in ("coder", "reviewer", "planner"):
         return ""
     seq, text = ctx.carried_plan
+    if ctx.role == "planner":  # #1243: a send-back run's Planner fixes the plan it continues
+        return "\n".join([
+            "## Plan (from run %d)" % seq, "",
+            f"This is the plan to correct: the plan of run {seq}, which this run continues. Return the whole corrected plan.",
+            "", _cap(text, _PLAN_CAP),
+        ])
     return "\n".join([
         "## Plan (from run %d)" % seq, "",
         f"This run starts at the Coder, so it has no plan of its own. This is the plan of run {seq}, which it continues.",
@@ -558,7 +564,9 @@ HANDOFF_REQUEST = (
     "If you leave a stand-in in the code that depends on another ticket's work (a placeholder, a temporary route, a "
     "comment like \"until #N lands\"), declare it in a `stubs` list of the same block, one entry per stand-in: "
     '`{"file": "web/src/lib/repo.ts", "line": 12, "waits_on": 504, "what": "switch triageExitPath to the list route"}`. '
-    "`waits_on` is the issue number. mifal re-queues the work when that ticket merges, and the reviewer flags a "
+    "`waits_on` is the issue number. When the stand-in leaves a requirement of this ticket unmet, add "
+    '`"requirement": "R11"` (the requirement\'s id): the Spec review then counts it as a declared stub, and the pull '
+    "request says so. mifal re-queues the work when that ticket merges, and the reviewer flags a "
     "stand-in that is not declared.\n\n"
     "If you had to depart from one of the plan's fixed decisions, add `\"decision_changes\": [{\"id\": \"d1\", "
     "\"new_choice\": \"what you did instead\", \"why\": \"one line\"}]` to the same block.\n\n"

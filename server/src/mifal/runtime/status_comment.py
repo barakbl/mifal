@@ -197,6 +197,7 @@ _REVIEW_HEADINGS = {
     "overlap": "another ticket already does part of this one",
     "not_done": "it looks like nothing was fixed",
     "screenshots": "the design screenshots could not be taken",
+    "no_change": "the Coder changed nothing for the review findings",
     "studio": "mifal is designing this feature in the studio",
     "net": "mifal is building the safety net",
     "web_access": "an agent asks to read a web host",

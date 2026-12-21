@@ -557,6 +557,39 @@ bullets under `## Acceptance criteria`.
   board's workflow, with an "Add Spec review" button (`POST /design/workflows/<id>/spec-review`): it publishes a new version with
   the node wired from Run tests `pass` into the join, as in the template, and activates it when the old version was active.
 
+## The review loop: findings the Coder can't fix (issue #1243)
+
+A run can no longer use up its review rounds on findings its Coder cannot fix. Four rules:
+
+1. **A stub the Coder declared counts in the Spec review.** A `stubs` entry of the Coder's handover may carry
+   `"requirement": "R11"` (the brief of the Coder asks for it when the stand-in leaves a requirement of the ticket
+   unmet). `spec_review.enforce` then treats that requirement like one the plan declared with a `Stub:` line:
+   `cant_verify`, "Declared stub (#1217)", never blocking. It counts only while the stub is **open** (a number that
+   does not exist, is closed or is the run's own ticket is orphaned, `stubs.validate_declared`), when `waits_on` is not
+   the ticket's own umbrella and when the stub names a requirement. Otherwise the requirement blocks as before. It is
+   not a silent skip: the pull request text and the run page's "Where to look" list the requirement, the ticket it
+   waits for and that the Coder declared it.
+2. **A gap in the plan is caught at the Planner step.** When the plan of a design ticket has no `## Layout` section
+   or names no screenshot spec for a `verify: screenshot` requirement, mifal asks the Planner once more, naming what
+   is missing, before any code is written (`run.json` `plan_gap_asked`). Once only: when the gap is still there the run
+   goes on with the warning and the `## Plan gaps` section.
+3. **Each finding goes to whoever can fix it.** A join with plan findings (`[Layout]`, no screenshot spec) and code
+   findings runs the Planner first; the Coder then gets the remaining findings and is never given a plan finding as
+   something to fix. A send-back (`feedback`) run has no Planner step of its own: a plan finding runs the workflow's
+   Planner node, with the plan the run continues (#1161) as "the plan to correct". A send-back whose continued plan
+   already has a Layout gap starts at the Planner, once. The retry limits of the join's edges still count.
+4. **A round that changes nothing asks the owner.** The Coder got blocking findings that **Check findings confirmed**,
+   committed nothing and declared no stub for them (an open stub with that `requirement` covers its findings): the
+   code is the same, so the reviews would say the same, and mifal does not run them again. It holds the run with a
+   User review, kind `no_change` ("Nothing changed?"), that lists the findings and the Coder's own reason. Answers:
+   **accept** (a reason is required; logged with the name as an event and in `run.json` `accepted_findings`; those
+   findings no longer block and the run goes on to the reviews and the End), **again** (one more Coder round with the
+   owner's note), **ticket changed** (the owner edited the ticket: the reviews run again and read the new text) and
+   **stop** (the run ends as failed with the findings left, so Send back works on it). Accepting and stopping come
+   only from the mifal UI (`mifal issue answer <n> -a accept --note "why"`); a GitHub reply or the manager means
+   **again**. The manager may suggest an answer, never accept for the owner. When the findings were not confirmed or
+   are unclear, or the round committed or only added a valid stub, the reviews run as before.
+
 ## Dependencies (task waits for other tasks)
 An issue can wait for others using GitHub's own **"blocked by"** relationship (issue page → Relationships → "Mark as
 blocked by"). There is no body syntax and nothing is stored only in mifal. The Create task tabs (`POST /issues/batch`) write this relationship through `GitHub.add_blocked_by`; `FakeGitHub.add_blocked_by` does the same in fake mode.
