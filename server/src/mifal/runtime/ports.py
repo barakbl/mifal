@@ -664,6 +664,10 @@ class AgentRequest:
     env: dict[str, str] = field(default_factory=dict)
     #: phase 6: extra read-only roots for Read/Grep/Glob (Claude Code memory dir, Claude Code temp dirs)
     read_dirs: list[Path] = field(default_factory=list)
+    #: #1263: folders inside `.mifal/` that Read/Glob/Grep may open for this request (the Challenger's one run), and a
+    #: ban on secret files (`.env*`, `*.pem`, `*.key`, ssh keys) for those tools. Off for every other agent.
+    open_dirs: list[Path] = field(default_factory=list)
+    deny_secrets: bool = False
     #: #612: PNG files attached to the prompt as images (a studio review gets the changed screens' shots this way)
     images: list[Path] = field(default_factory=list)
     #: phase 5: reasoning effort (None = not passed); denied tools (None = roles.DENIED_TOOLS)
