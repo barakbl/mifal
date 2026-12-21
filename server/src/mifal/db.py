@@ -564,6 +564,17 @@ class BrainFillerOverride(SQLModel, table=True):
     on_at: datetime = Field(default_factory=utcnow)
 
 
+class BrainFillerOff(SQLModel, table=True):
+    """The Challenger turned a note's filler use off by hand (#1217, docs/brain.md §12). It holds while it is newer than
+    the note's `brain_filler_override` row; a later "on" wins."""
+
+    __tablename__ = "brain_filler_off"
+
+    note_id: str = Field(primary_key=True)
+    off_at: datetime = Field(default_factory=utcnow)
+    by: str = "challenger"
+
+
 class BrainRecheck(SQLModel, table=True):
     """A brain note waiting to be re-checked against the code (docs/brain.md §13). One open row (`done_at` empty) per
     note: a later merge adds its files to it. Rows stay after the answer, so a note is queued once for a reason."""
@@ -572,7 +583,7 @@ class BrainRecheck(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     note_id: str = Field(index=True)  # vault-relative path without `.md`
-    reason: str = "paths"  # paths | evidence | command | no-evidence | manual | failure-with-note | missed-delivery
+    reason: str = "paths"  # paths | evidence | command | no-evidence | manual | failure-with-note | missed-delivery | challenger
     pr: int | None = None  # the merged PR that queued it
     files: str = "[]"  # JSON list: the files of the PR(s) that matched
     queued_at: datetime = Field(default_factory=utcnow)
@@ -1086,7 +1097,7 @@ REPO_TABLES = [
     MergeMarkRow.__table__, MergeStageRow.__table__, MergeOutcomeRow.__table__, CiRecoveryRow.__table__,
     MergeNoticeRow.__table__, DailyRow.__table__, DailyEntryRow.__table__,
     Check.__table__, CheckRun.__table__, IssueRow.__table__, TriageRow.__table__, RunRow.__table__, SettingRow.__table__,
-    HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__, BrainFillerOverride.__table__,
+    HandledReview.__table__, StubRow.__table__, FollowUp.__table__, FindingRow.__table__, FlakyTest.__table__, BrainNoteUse.__table__, BrainRecheck.__table__, BrainFillerOverride.__table__, BrainFillerOff.__table__,
     PremortemRiskRow.__table__, EnvOccurrence.__table__, EnvProblemTicket.__table__, TestFileTime.__table__, TestCaseTime.__table__,
     IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__, IdeaFileRow.__table__, IdeaLinkRow.__table__,
     IdeaAiRunRow.__table__, IdeaReviewRow.__table__, IdeaChatMessageRow.__table__,

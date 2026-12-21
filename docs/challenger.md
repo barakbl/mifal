@@ -66,6 +66,15 @@ A card needs 3 cases in 30 days, or one case that cost $10 or more. One bad run 
 
 It may: retire a note, turn a note's filler off or on, queue a note for a rewrite, and write and run fact checks. Each has Undo and is reported. At most 5 a week (`own_actions_per_week`), and only with evidence level 2 or more (for the filler: the #1192 rule, `docs/brain.md`).
 
+**Built (#1217, `challenger_actions.py`).** Four actions: `retire_note`, `filler_off`, `filler_on`, `queue_rewrite`.
+
+- **Evidence.** Level 2 is a fact check of the note whose last result is `flipped`, or a card of level 2 (`challenge_id`). Below it: 422 `error: ... next: ...`, nothing written. No action is taken on level 1. (A finished experiment is not a kind of evidence yet.)
+- **Retire** goes through the vault's own path: the move waits in the pending worktree (`retired_by: challenger`, reason `Challenger: <why>`), then `approve(keep_rest=True)` merges only that note. It is refused (409) while a librarian run holds the vault. **Filler off/on** uses the #1192 rule: *off* is refused (409, not counted) for a note that is already off, *on* for one that is not off. An explicit off is the table `brain_filler_off`; it holds until a later "on". **Queue a rewrite** adds a re-check row with the reason `challenger` (409 when the note already waits).
+- **Reported.** Each action is one `own_action` challenge event (`who: challenger`, `data`: `action`, `note`, `title`, `why`, `undo`), an Inbox notice (kind `challenger_action`, "The Challenger retired a note: <title>", for 7 days or until undone) and a count for the daily line (`data.action`).
+- **Undo** writes an `own_action_undone` event (the action's event is never edited) and moves the retired note back, restores the filler rows, or drops the queued row. 409 with the reason when the note changed since: a retired note edited or moved, its old path taken, a filler row changed, the note edited, or the librarian already took the rewrite. An undo does not give the week's count back.
+- **Limit.** `own_actions_per_week` (5) per ISO week (Monday 00:00 UTC). Past it nothing changes: the action becomes a card in `your_call` (`proposal_kind: own_action`, an `own_action_over_limit` event); accepting that card does not run the action.
+- API: `POST /challenges/actions`, `GET /challenges/actions`, `POST /challenges/actions/{event}/undo`. The Undo buttons on screens are #1202 and #1203.
+
 ## In the daily (#1220)
 
 Behind the toggle `mifal-1204-challenger`: off, nothing runs and nothing is shown.

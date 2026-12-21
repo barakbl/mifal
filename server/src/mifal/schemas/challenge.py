@@ -212,3 +212,46 @@ class ChallengeLookResult(BaseModel):
     reason: str = ""
     cost_usd: float = 0.0
     what_happened: str = ""
+
+
+class ChallengeActionRequest(BaseModel):
+    """#1217: one own action of the Challenger. `note` is a note id (`repos/<owner>/<repo>/gotchas/x`)."""
+
+    action: str  # retire_note | filler_off | filler_on | queue_rewrite
+    note: str
+    why: str
+    challenge_id: int | None = None
+
+
+class ChallengeActionResult(BaseModel):
+    taken: bool  # false: past the weekly limit, `card` carries the action instead
+    event: int | None = None
+    card: int | None = None
+    action: str
+    note: str
+    message: str = ""
+
+
+class ChallengeAction(BaseModel):
+    id: int
+    at: str
+    action: str
+    note: str
+    title: str = ""
+    why: str = ""
+    challenge_id: int | None = None
+    undone: bool = False
+    undoable: bool = True
+
+
+class ChallengeActions(BaseModel):
+    count: int  # taken this week
+    limit: int  # own_actions_per_week
+    actions: list[ChallengeAction] = Field(default_factory=list)
+
+
+class ChallengeUndoResult(BaseModel):
+    undone: bool
+    event: int
+    action: str
+    note: str

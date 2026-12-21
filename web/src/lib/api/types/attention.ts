@@ -1,9 +1,9 @@
 // Attention list (#238, docs/attention.md): everything that waits for the owner
 export type AttentionKind =
-  | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit' | 'manager' | 'brain_recurring' | 'stub' | 'web_access' | 'umbrella_stuck' | 'challenge'
+  | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit' | 'manager' | 'brain_recurring' | 'stub' | 'web_access' | 'umbrella_stuck' | 'challenge' | 'challenger_action'
 export type AttentionAction =
   | 'answer' | 'fix_environment' | 'retry_merge' | 'retry_run' | 'mark_reviewed' | 'approve_brain' | 'fix_deploy'
-  | 'fix_setup' | 'rerun_base' | 'check_machine' | 'open_board' | 'wait' | 'manager_apply' | 'stub_orphaned' | 'allow_host' | 'review_challenge'
+  | 'fix_setup' | 'rerun_base' | 'check_machine' | 'open_board' | 'wait' | 'manager_apply' | 'stub_orphaned' | 'allow_host' | 'review_challenge' | 'undo_challenger_action'
 
 /** One button of a `manager` item: a suggestion of the board manager (an index into its decision's options) */
 export interface AttentionOption {
