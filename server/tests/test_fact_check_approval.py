@@ -58,7 +58,7 @@ def test_checks_stored_before_the_ticket_follow_their_author(client, on):
 
 
 def test_a_waiting_check_is_not_run_by_anything(client, on):
-    engine, ctx = ctx_of(client), ctx_of(client)
+    ctx = ctx_of(client)
     row = fc.create(ctx.engine, NOW, subject_kind="note", subject="repos/a/b/n", script="true", author="challenger", files=["a.py"])
     calls = []
 
