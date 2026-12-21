@@ -124,17 +124,87 @@ def _is_prod_path(resolved: Path) -> bool:
     return any(a == ".mifal" and b in ("prod", "sandbox") for a, b in zip(parts, parts[1:]))
 
 
+_SECRET_OPEN_SUFFIXES = (".example", ".sample", ".template")
+_SECRET_SUFFIXES = (".pem", ".key")
+_SECRET_NAMES = frozenset({"id_rsa", "id_ed25519"})
+_SECRET_WALK_PRUNE = frozenset({".git", "node_modules", ".venv", "__pycache__"})
+_SECRET_WALK_MAX = 20000
+
+
+def is_secret_name(name: str) -> bool:
+    """#1263: `.env`, `.env.*` (not `.example`, `.sample`, `.template`), `*.pem`, `*.key`, `id_rsa`, `id_ed25519`."""
+    n = name.lower()
+    if n == ".env":
+        return True
+    if n.startswith(".env."):
+        return not n.endswith(_SECRET_OPEN_SUFFIXES)
+    return n in _SECRET_NAMES or n.endswith(_SECRET_SUFFIXES)
+
+
+def _secret_under(folder: Path, open_dirs: Sequence[Path]) -> Path | None:
+    """The first secret file under `folder` (bounded walk), or None."""
+    seen = 0
+    inside_open = _under(folder, open_dirs)
+    for base, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d not in _SECRET_WALK_PRUNE and (d != ".mifal" or inside_open)]
+        for f in files:
+            seen += 1
+            if is_secret_name(f):
+                return Path(base) / f
+        seen += len(dirs)
+        if seen > _SECRET_WALK_MAX:
+            return folder  # too big to prove it holds no secret: refuse
+    return None
+
+
+def _secret_denial(
+    tool_name: str, tool_input: dict[str, Any], root: Path, open_dirs: Sequence[Path],
+) -> str | None:
+    """Reason to deny a Read, Glob or Grep that would show a secret file's name or content, else None."""
+    hint = "it is a secret file; the Challenger may not read it"
+    targets = [str(tool_input[k]) for k in _PATH_KEYS if tool_input.get(k)]
+    for raw in targets:
+        p = Path(os.path.expanduser(raw))
+        joined = p if p.is_absolute() else root / p
+        if is_secret_name(joined.name) or is_secret_name(joined.resolve().name):
+            return f"{tool_name} path {raw!r}: {hint}."
+    if tool_name == "Read":
+        return None
+    for key in ("pattern", "glob"):
+        value = tool_input.get(key)
+        if isinstance(value, str) and (tool_name == "Glob" or key == "glob"):
+            for part in re.split(r"[/{},]", value):
+                if is_secret_name(part.strip()):
+                    return f"{tool_name} {key} {value!r}: {hint}."
+    for raw in targets or ["."]:
+        p = Path(os.path.expanduser(raw))
+        resolved = (p if p.is_absolute() else root / p).resolve()
+        if resolved.is_dir() and _secret_under(resolved, open_dirs) is not None:
+            return (
+                f"{tool_name} path {raw!r}: a secret file (.env, *.pem, *.key, id_rsa) is under this folder, so it "
+                "is not searched; name a narrower folder or file."
+            )
+    return None
+
+
 def path_denial(
     tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
-    allow_write: Path | None = None,
+    allow_write: Path | None = None, open_dirs: Sequence[Path] = (), deny_secrets: bool = False,
 ) -> str | None:
     """Reason to deny a file tool call, or None when it stays inside `cwd` and out of `.mifal/`.
 
     Read-only tools (Read, Glob, Grep) may also read anywhere under `read_dirs`. With `allow_write` (the planner's
     plan.md), `Write`, `Edit` and `Read` may touch exactly that file, and no file-changing tool may touch any other
     file, inside the worktree or out: the planner plans, it never edits the repository. `Read` is allowed so a retry
-    can overwrite the plan (Claude Code refuses to overwrite a file the session has not read)."""
+    can overwrite the plan (Claude Code refuses to overwrite a file the session has not read).
+
+    `open_dirs` (#1263) are folders inside `.mifal/` that Read, Glob and Grep may open for this request only (the
+    Challenger's one run); `read_dirs` never opens `.mifal/`. `deny_secrets` refuses secret files (`is_secret_name`)."""
     root = cwd.resolve()
+    if deny_secrets and tool_name in _READ_ONLY_PATH_TOOLS:
+        reason = _secret_denial(tool_name, tool_input, root, [d.resolve() for d in open_dirs])
+        if reason:
+            return reason
     allowed = allow_write.resolve() if allow_write is not None else None
     candidates = [str(tool_input[k]) for k in _PATH_KEYS if tool_input.get(k)]
     pattern = tool_input.get("pattern")
@@ -157,6 +227,8 @@ def path_denial(
                 continue
             return f"{tool_name} path {raw!r} is outside the working directory; only files in the repository are accessible."
         if ".mifal" in rel.parts:
+            if tool_name in _READ_ONLY_PATH_TOOLS and _under(resolved, open_dirs):
+                continue
             return f"{tool_name} path {raw!r} is inside .mifal/, which is managed by the runtime."
     return None
 
@@ -623,12 +695,12 @@ def image_denial(tool_name: str, tool_input: dict[str, Any], cwd: Path, scratch:
 def tool_denial(
     tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
     allow_write: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
-    shell_cwd: Path | None = None,
+    shell_cwd: Path | None = None, open_dirs: Sequence[Path] = (), deny_secrets: bool = False,
 ) -> str | None:
     if tool_name in _SHELL_TOOLS:
         return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir, web, shell_cwd)
     if tool_name in _PATH_TOOLS:
-        return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write) or image_denial(
+        return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write, open_dirs, deny_secrets) or image_denial(
             tool_name, tool_input, cwd, scratch_dir(curl_dir) if curl_dir is not None else None,
         )
     if tool_name == "WebFetch" and web is not None:
@@ -672,6 +744,7 @@ def _deny(reason: str) -> dict[str, Any]:
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
     web: WebAccess | None = None, asker: Any = None, nonomatch: bool = True,
+    open_dirs: Sequence[Path] = (), deny_secrets: bool = False,
 ) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
 
@@ -685,7 +758,9 @@ def make_pre_tool_use_hook(
     def denial(name: str, tool_input: Any, live: WebAccess | None) -> tuple[str | None, Path]:
         if name in _SHELL_TOOLS:
             return bash_check(str(tool_input.get("command", "")), cwd, curl_dir, live, shell["cwd"])
-        return tool_denial(name, tool_input, cwd, read_dirs, allow_write, curl_dir, live), shell["cwd"]
+        return tool_denial(
+            name, tool_input, cwd, read_dirs, allow_write, curl_dir, live, None, open_dirs, deny_secrets,
+        ), shell["cwd"]
 
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         name = str(input_data.get("tool_name", ""))
@@ -960,7 +1035,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools)], timeout=_hook_timeout(req))]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets)], timeout=_hook_timeout(req))]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
         **extra,

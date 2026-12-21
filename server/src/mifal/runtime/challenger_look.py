@@ -24,7 +24,7 @@ from sqlmodel import Session, select
 from .. import challenge_budget as budget
 from .. import challenges
 from ..agents import load_agent_meta, strip_frontmatter
-from ..db import SettingRow
+from ..db import RunRow, SettingRow
 from ..home import load_global_settings
 from ..schemas import ChallengeLookResult, ChallengerLook, TraceEntry
 from .. import profile
@@ -183,7 +183,7 @@ class _Called:
     usage_limited: bool = False
 
 
-async def _call(rt: Runtime, brief: str, ticket: str, max_usd: float) -> _Called:
+async def _call(rt: Runtime, brief: str, ticket: str, max_usd: float, open_dirs: list[Path] | None = None) -> _Called:
     prompt, meta = system_prompt(rt)
     settings = load_global_settings(rt.project.home).challenger
     with tempfile.TemporaryDirectory(prefix="mifal-challenger-") as tmp:
@@ -191,7 +191,7 @@ async def _call(rt: Runtime, brief: str, ticket: str, max_usd: float) -> _Called
             step_dir=Path(tmp), cwd=rt.project.root, role="challenger", agent_file=AGENT_FILE, node_name="Challenger look",
             system_prompt=prompt, prompt=brief, model=settings.model, tools=roles.tools_for("challenger", meta),
             max_turns=MAX_TURNS, timeout_s=TIMEOUT_S, max_budget_usd=max_usd, output_schema=output_schema(),
-            ticket=ticket, effort=settings.effort,
+            ticket=ticket, effort=settings.effort, open_dirs=list(open_dirs or []), deny_secrets=True,
         )
 
         def sink(_entry: TraceEntry) -> None:  # the trace of a look is not kept; the card has the numbers
@@ -226,6 +226,7 @@ def _draft(look: ChallengerLook, subject: str, run_ref: str, default_target: str
 async def _paid_look(
     rt: Runtime, *, subject: str, run_ref: str, brief_name: str, brief: str, ticket: str, now: datetime,
     challenge_id: int | None, target: str, note_exists: Any = lambda _id: False,
+    open_dirs: list[Path] | None = None,
 ) -> ChallengeLookResult:
     """Reserve, call, book, then open the challenge (the evidence is checked there)."""
     home = rt.project.home
@@ -240,7 +241,7 @@ async def _paid_look(
         raise
     _save_brief(rt, brief_name, brief)
     try:
-        called = await _call(rt, brief, ticket, cfg.look_max_usd)
+        called = await _call(rt, brief, ticket, cfg.look_max_usd, open_dirs)
     except BaseException:  # noqa: BLE001 - a cancelled or crashed call holds nothing
         budget.release(rt.engine, job, home)
         raise
@@ -285,6 +286,21 @@ def _owner_focus(question: str, subject: str) -> str:
     return "\n".join(lines)
 
 
+def _unreadable(rt: Runtime, ticket: str, seq: int) -> str:
+    """Why the run's folder or `run.json` cannot be read, or "" when both can."""
+    try:
+        if not rt.paths.run_dir(ticket, seq).is_dir():
+            return "the run folder is missing"
+    except OSError as exc:
+        return f"the run folder: {exc.strerror or type(exc).__name__}"
+    try:
+        with open(rt.paths.run_json(ticket, seq), "rb") as fh:
+            fh.read(1)
+    except OSError as exc:
+        return f"run.json: {exc.strerror or type(exc).__name__}"
+    return ""
+
+
 async def look(
     rt: Runtime, run: str, now: datetime | None = None, challenge_id: int | None = None, question: str = "", subject: str = "",
 ) -> ChallengeLookResult:
@@ -300,8 +316,20 @@ async def look(
         raise challenges.refusal(422, f"{run!r} is not a run", "use ticket/seq, e.g. 12/1")
     ticket, seq = parsed
     ref = f"{ticket}/{seq}"
-    if not rt.paths.run_json(ticket, seq).is_file():
+    with Session(rt.engine) as s:
+        indexed = s.exec(select(RunRow).where(RunRow.ticket == ticket, RunRow.seq == seq)).first() is not None
+    try:
+        on_disk = rt.paths.run_dir(ticket, seq).exists()
+    except OSError:  # a folder that cannot even be listed is a known run that cannot be read
+        on_disk = True
+    if not indexed and not on_disk:
         raise challenges.refusal(404, f"there is no run {ref}", "mifal runs list")
+    unreadable = _unreadable(rt, ticket, seq)
+    if unreadable:
+        reason = f"error: the files of run {ref} cannot be read ({unreadable}). next: check the run folder, then ask again"
+        log.warning("challenger: %s", reason)
+        _record(rt, ref, now, "failed", challenge_id, 0.0, reason)
+        return ChallengeLookResult(outcome="failed", reason=reason)
     row = scorecard.ensure(rt.paths, rt.engine, ticket, seq)
     if row is None:
         raise challenges.refusal(409, f"run {ref} has not finished", "ask again when it ends")
@@ -310,6 +338,7 @@ async def look(
         result = await _paid_look(
             rt, subject=ref, run_ref=ref, brief_name=f"{ticket}-{seq}", brief=build_run_brief(rt, ticket, seq, card) + _owner_focus(question, subject),
             ticket=ticket, now=now, challenge_id=challenge_id, target="run",
+            open_dirs=[rt.paths.run_dir(ticket, seq)],
         )
     except budget.BudgetRefused as exc:
         _record(rt, ref, now, "refused", challenge_id, 0.0)
