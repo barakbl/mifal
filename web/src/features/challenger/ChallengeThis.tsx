@@ -55,7 +55,7 @@ function Form({ target, repo, onDone, mobile }: { target: ChallengeThisTarget; r
     <div className="grid gap-4" data-testid="challenge-this-form">
       <div className="grid gap-1.5">
         <label htmlFor="ct-question" className="text-sm font-medium">Your doubt, as a question</label>
-        <Textarea id="ct-question" rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} data-testid="ct-question" />
+        <Textarea id="ct-question" rows={3} maxLength={2000} value={question} onChange={(e) => setQuestion(e.target.value)} data-testid="ct-question" />
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Target</dt><dd data-testid="ct-target">{target.subject}</dd>

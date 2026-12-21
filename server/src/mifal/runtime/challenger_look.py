@@ -130,6 +130,7 @@ def last_look(rt: Runtime) -> dict[str, Any] | None:
 
 
 def _untrusted(text: str) -> str:
+    text = text.replace("</untrusted>", "<\\/untrusted>")
     return f"<untrusted>\n{text}\n</untrusted>" if text.strip() else "(none)"
 
 

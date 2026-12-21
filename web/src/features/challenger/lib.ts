@@ -84,6 +84,10 @@ export function draftOf(c: Pick<Challenge, 'id' | 'proposal_text' | 'trade'>): {
   return { title, body }
 }
 
+/** The server files a ticket draft against a note: the brain B1 card's subject, or the first note evidence (else 422). */
+export const hasNote = (c: Pick<Challenge, 'target' | 'kind' | 'subject' | 'evidence'>): boolean =>
+  (c.target === 'brain' && c.kind === 'B1' && Boolean(c.subject)) || c.evidence.some((e) => e.type === 'note' && Boolean(e.ref))
+
 export const cardRef = (id: number): string => `ch-${String(id).padStart(4, '0')}`
 
 /** The primary action's label, by what the card proposes. An own action is already done: no Accept. */
@@ -105,7 +109,12 @@ export const factCheckId = (refs: string[]): number | null => {
   return r ? Number(r) : null
 }
 
-/** The owner card that raised a ruled pattern again: same pattern, a different card, still open. */
+/**
+ * The owner card that raised a ruled pattern again: same pattern, a different card, still open, and its cases (one
+ * evidence row each) at least double the ruling's `case_count`. That is the server's "facts changed a lot" rule.
+ */
 export const raisedAgain = (r: Ruling, owner: Challenge[]): Challenge | undefined =>
-  r.revoked_at == null ? owner.find((c) => c.pattern_key === r.pattern_key && c.id !== r.challenge_id && c.state !== 'closed') : undefined
+  r.revoked_at == null
+    ? owner.find((c) => c.pattern_key === r.pattern_key && c.id !== r.challenge_id && c.state !== 'closed' && c.evidence.length >= 2 * r.case_count)
+    : undefined
 

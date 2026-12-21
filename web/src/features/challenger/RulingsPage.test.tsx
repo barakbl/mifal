@@ -57,6 +57,14 @@ describe('RulingsPage', () => {
     expect(await screen.findByTestId('ruling-again')).toHaveTextContent('Raised again: cases doubled · ch-0160')
   })
 
+  it('does not mark a pattern whose cases have not doubled', async () => {
+    m.getRulings.mockResolvedValue([RULING(7)])
+    m.getChallenges.mockResolvedValue([{ ...RAISED_AGAIN_CARD, evidence: RAISED_AGAIN_CARD.evidence.slice(0, 5) }])
+    page()
+    await screen.findByTestId('ruling-revoke')
+    expect(screen.queryByTestId('ruling-again')).toBeNull()
+  })
+
   it('asks for revoked rulings on request and shows them as revoked', async () => {
     m.getRulings.mockResolvedValueOnce([RULING(7)]).mockResolvedValue([RULING(7), RULING(5, { revoked_at: '2026-12-10T09:00:00Z' })])
     page()

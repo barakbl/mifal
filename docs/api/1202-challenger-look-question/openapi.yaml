@@ -27,4 +27,6 @@ paths:
                   outcome: {type: string}
                   challenge_id: {type: integer, nullable: true}
                   reason: {type: string}
+                  cost_usd: {type: number, default: 0}
+                  what_happened: {type: string, default: ''}
               example: {outcome: card, challenge_id: 150, reason: ''}

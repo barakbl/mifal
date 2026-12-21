@@ -166,6 +166,31 @@ describe('ChallengeDetailPage', () => {
     expect(await screen.findByText(/no challenge 9/)).toBeInTheDocument()
   })
 
+  it('offers no Create ticket when the card names no note, and says why', async () => {
+    page({ ...DRAFT_DETAIL, evidence: DRAFT_DETAIL.evidence.filter((e) => e.type !== 'note') })
+    expect(await screen.findByTestId('no-note')).toBeInTheDocument()
+    expect(screen.queryByTestId('accept')).toBeNull()
+    expect(m.createIssue).not.toHaveBeenCalled()
+  })
+
+  it('a note outcome of the look is not reported as added to the card', async () => {
+    m.challengeLook.mockResolvedValue({ outcome: 'note', challenge_id: null, reason: '' })
+    page()
+    await userEvent.click(await screen.findByTestId('look-closer'))
+    await waitFor(() => expect(m.challengeLook).toHaveBeenCalled())
+    const { toast } = await import('sonner')
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith('The look wrote a note, no change to this card')
+  })
+
+  it.each(['code', 'setting'] as const)('an owner card to %s offers only Accept, Dismiss and Look closer', async () => {
+    page({ ...SETTING_DETAIL, target: 'owner' })
+    await screen.findByTestId('actions-bar')
+    expect(screen.getByTestId('dismiss-open')).toBeInTheDocument()
+    expect(screen.queryByTestId('undo')).toBeNull()
+    expect(screen.queryByTestId('retire-note')).toBeNull()
+  })
+
   it('check() builds a check without a result', () => {
     expect(check(null).last_at).toBeNull()
   })

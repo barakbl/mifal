@@ -56,7 +56,11 @@ export default function ChallengeDetailPage() {
   const onAccept = () => (draft ? create() : accept.mutate(c.id))
   const doLook = () =>
     look.mutate({ challenge_id: c.id }, {
-      onSuccess: (r) => (r.outcome === 'failed' || r.outcome === 'dropped' ? toast.error('The look found nothing to change', { description: r.reason || undefined }) : toast.success('The look was added to the card')),
+      onSuccess: (r) => {
+        if (r.outcome === 'failed' || r.outcome === 'dropped') toast.error('The look found nothing to change', { description: r.reason || undefined })
+        else if (r.outcome === 'note') toast('The look wrote a note, no change to this card')
+        else toast.success('The look was added to the card')
+      },
     })
   const undoRefused = undo.error instanceof HttpError && undo.error.status === 409
   const lookError = look.isError ? msg(look.error) : null

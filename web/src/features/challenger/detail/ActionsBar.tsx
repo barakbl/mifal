@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { ChallengeDetail } from '@/lib/api/types'
-import { acceptLabel, dayLabel, doneByChallenger } from '../lib'
+import { acceptLabel, dayLabel, doneByChallenger, hasNote } from '../lib'
 
 export const EMPTY_REASON = 'error: a dismissal needs a reason. next: say why, e.g. "already decided"'
 
@@ -22,7 +22,7 @@ export function ActionsBar({ c, busy, dismissError, onAccept, onDismiss, onLook,
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [refused, setRefused] = useState(false)
-  const label = acceptLabel(c)
+  const label = c.proposal_kind === 'ticket_draft' && !hasNote(c) ? null : acceptLabel(c)
   const canAct = c.state === 'your_call' || c.state === 'new' || c.state === 'testing'
   const canUndo = c.state === 'applied' && (c.proposal_kind === 'own_action' || Boolean(c.effect))
   const error = refused ? EMPTY_REASON : dismissError
@@ -35,7 +35,7 @@ export function ActionsBar({ c, busy, dismissError, onAccept, onDismiss, onLook,
   return (
     <div
       data-testid="actions-bar"
-      className="grid gap-3 max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-30 max-lg:border-t max-lg:bg-background max-lg:p-3 max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] max-lg:shadow-[0_-4px_12px_rgb(0_0_0/0.06)]"
+      className="grid gap-3 max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-30 max-lg:border-t max-lg:bg-background max-lg:max-h-[70dvh] max-lg:overflow-y-auto max-lg:p-3 max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] max-lg:shadow-[0_-4px_12px_rgb(0_0_0/0.06)]"
     >
       {open && canAct && (
         <div className="grid gap-2 rounded-xl border bg-card p-3 max-lg:order-first" data-testid="dismiss-form">
