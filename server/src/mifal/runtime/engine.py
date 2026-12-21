@@ -2255,6 +2255,8 @@ class Runtime:
             await self.close_failed(req.number, CloseFailedRequest.model_validate(req.payload or {}))
         elif req.action == "accept_design" and req.number is not None:
             await self.accept_design(req.number, AcceptDesignRequest.model_validate(req.payload or {}))
+        elif req.action == "recheck_design" and req.number is not None:
+            await self.recheck_design(req.number)
         elif req.action == "approve_deploy" and req.number is not None:
             seq = (req.payload or {}).get("seq")
             await self.approve_deploy(req.number, seq if isinstance(seq, int) else None)
@@ -3458,6 +3460,19 @@ class Runtime:
         if client is None:
             raise GitHubNotConfigured()
         await design_acceptance.accept_as_is(self, client, number, req.reason)
+
+    async def recheck_design(self, number: int) -> int:
+        """Run the design acceptance of a design umbrella again, open or closed (#1268). Returns its round.
+        `ValueError` when there is nothing to check or a check is running."""
+        from .. import design_acceptance
+
+        if self._external is not None:
+            write_request(self.paths, "recheck_design", number=number)
+            return design_acceptance.next_round(self, number)
+        client = self.ports.github
+        if client is None:
+            raise GitHubNotConfigured()
+        return await design_acceptance.recheck(self, client, number)
 
     async def close_failed(self, number: int, req: CloseFailedRequest) -> None:
         """Close a failed (or cancelled) task: log the optional reason, close the GitHub issue and delete every local

@@ -201,6 +201,7 @@ ISSUE_DRY = [
     ["issue", "cancel", "12"],
     ["issue", "retry", "12", "--mode", "scratch"],
     ["issue", "accept-design", "12", "--reason", "fine"],
+    ["issue", "check-design", "12"],
     ["triage", "set", "7", "--board", "default", "-p", "high"],
     ["triage", "apply", "7", "8"],
     ["triage", "undo", "7"],

@@ -131,6 +131,22 @@ def built_shots(run_dir: Path) -> list[dict[str, Any]]:
     return out
 
 
+def design_shots(root: Path) -> tuple[list[dict[str, Any]], str]:
+    """The screenshots of a design folder (`<root>/screenshots/index.json`), each with its `path`, and a note: "" or why
+    there are none (the folder is not here). One copy: the Spec review brief and the design acceptance both read it."""
+    try:
+        index = json.loads((root / "screenshots" / "index.json").read_text(encoding="utf-8"))
+        shots = [x for x in index.get("shots", []) if isinstance(x, dict)] if isinstance(index, dict) else []
+        out = []
+        for x in shots:
+            path = root / "screenshots" / f"{x.get('viewport')}-{x.get('theme')}" / str(x.get("file"))
+            if path.is_file():
+                out.append({**x, "path": path})
+        return out, ""
+    except (OSError, ValueError):
+        return [], "Its folder is not in this worktree (the docs may not be merged yet): there are no design screenshots to compare with. "
+
+
 def _priority(viewport: str, theme: str) -> int:
     """360 px and desktop in light first; dark and anything else after."""
     return 0 if theme == "light" and viewport in ("360", "desktop") else 1

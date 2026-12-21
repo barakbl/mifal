@@ -40,6 +40,7 @@ SWITCHES = {
     "merge_failed": "notify_merge_failed", "needs_review": "notify_needs_review",
     "base_red": "notify_base_red", "usage_limit": "notify_usage_limit",
     "web_access": "notify_question",  # #713: an agent asks for a host: it waits for an answer like a question
+    "design_check": "notify_run_failed",  # an umbrella closed without its design check (#1268): the owner decides
     "umbrella_stuck": "notify_run_failed",  # a stuck umbrella final stage needs the owner like a failed run
     "challenge": "notify_run_failed",  # a Challenger card (#1208) is a decision for the owner
     "stub": "notify_run_failed",  # an orphaned stub (#651) needs a decision like a failed run
@@ -57,9 +58,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "umbrella_stuck": "🧱", "challenge": "🤔"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "umbrella_stuck": "🧱", "design_check": "🎨", "challenge": "🤔"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "umbrella_stuck": "Umbrella stuck", "challenge": "Challenge"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "umbrella_stuck": "Umbrella stuck", "design_check": "Design check missing", "challenge": "Challenge"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 

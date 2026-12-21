@@ -11,7 +11,7 @@ from sqlmodel import Session
 
 from mifal import attention as attention_mod
 from mifal import merge_manager as mm
-from mifal.db import IssueRow
+from mifal.db import IssueRow, SettingRow
 from mifal.github.fake import FakeGitHub
 from mifal.hub import Hub
 from mifal.prod import releases_path
@@ -225,6 +225,26 @@ def test_a_stuck_umbrella_is_an_item_linking_the_run_page(client, ctx):
     assert item["issue_number"] == 34 and item["link"] == "/r/test/runs/34/1" and "tests red" in item["summary"]
     integration.save_state(ctx.engine, 34, {"mode": integration.INTEGRATED, "phase": "done"})
     assert items(client, "umbrella_stuck") == []
+
+
+def test_a_design_check_that_could_not_run_is_one_item_until_a_check_runs(client, ctx):
+    def save(data: dict) -> None:
+        with Session(ctx.engine) as s:
+            s.merge(SettingRow(key="design_acceptance:40", value_json=json.dumps(data)))
+            s.commit()
+
+    issue(ctx, 40)
+    save({"status": "unavailable", "round": 1, "note": "`npm ci` failed (exit 1)", "inbox": True})
+    [item] = items(client, "design_check")
+    assert item["issue_number"] == 40 and item["action"] == "open_board"
+    assert "closed without its design check" in item["summary"] and "`npm ci` failed" in item["summary"]
+    assert "mifal issue check-design 40" in item["summary"]
+    assert len(items(client, "design_check")) == 1
+    save({"status": "unavailable", "round": 1, "note": "no tests, no command", "inbox": False})  # a comment only
+    assert items(client, "design_check") == []
+    save({"status": "unavailable", "round": 1, "note": "x", "inbox": True})
+    save({"status": "passed", "round": 2})  # the check ran again
+    assert items(client, "design_check") == []
 
 
 def test_merge_failed_item_and_gone_when_merged(client, ctx, monkeypatch):

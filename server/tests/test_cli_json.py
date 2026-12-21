@@ -257,6 +257,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "retry", "12"], {"ok": True}),
         (["issue", "send-back", "12", "--note", "fix the join"], {"ok": True}),
         (["issue", "accept-design", "12", "--reason", "fine", "--yes"], {"ok": True, "ticket": 12}),
+        (["issue", "check-design", "12"], {"ok": True, "ticket": 12}),
         (["idea", "add", "dark mode", "--tag", "ui"], {"ok": True, "idea": {"id": 4, "tags": ["ui"]}}),
         (["idea", "list"], {"ideas": [{"id": 4}]}),
         (["idea", "note", "4", "also phone"], {"ok": True, "idea": {"id": 4}}),

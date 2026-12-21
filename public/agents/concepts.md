@@ -64,7 +64,7 @@ The merge manager is off until someone turns it on. The install asks once (`scri
 
 ## Umbrellas
 
-An umbrella is a ticket that groups child tickets (for example a design that is split into parts). A design umbrella can be accepted as it is: `mifal issue accept-design <n>`, which needs a person.
+An umbrella is a ticket that groups child tickets (for example a design that is split into parts). A design umbrella can be accepted as it is: `mifal issue accept-design <n>`, which needs a person. Its design check (the repo's own screenshot tests compared with the design) can be run again on an open or a closed umbrella with `mifal issue check-design <n>`; a closed umbrella stays closed, and a failed check makes one fix ticket. A check that could not run is an Inbox item (`design_check`) with the reason.
 
 ## The brain
 

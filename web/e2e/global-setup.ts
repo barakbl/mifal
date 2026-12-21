@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 // A run's phone shots (PHONE_AUDIT_PORT / PHONE_AUDIT_ROOT, docs/phone-audit.md) must not collide with the e2e suite or another run
 export const E2E_PORT = Number(process.env.PHONE_AUDIT_PORT ?? 8790)
 /** The fake toggle service (server/tests/fake_toggle_service.py) beta's prod config points at (toggles.spec.ts). */
-export const E2E_TOGGLES_PORT = 8791
+export const E2E_TOGGLES_PORT = Number(process.env.E2E_TOGGLES_PORT ?? 8791)
 export const E2E_TOGGLES_DB = path.join(os.tmpdir(), 'mifal-e2e-toggles.db')
 /** Must match ADMIN_TOKEN in server/tests/fake_toggle_service.py; reaches the server through its environment only. */
 export const E2E_TOGGLES_TOKEN = 'fake-admin-token-0123456789abcdef'

@@ -799,3 +799,16 @@ def test_design_acceptance_screenshots_refuse_other_files(api, rt, engine, proje
     _acceptance_state(project, rt, engine)
     for bad in ("notes.txt", "missing.png", "..%2F..%2F..%2F..%2F..%2Foutside.png", "360-light", "%2Fetc%2Fpasswd"):
         assert api.get(f"{R}/issues/7/design-acceptance/screenshots/{bad}").status_code == 404, bad
+
+
+def test_recheck_design_route_answers_202_with_the_round_and_409_for_a_refusal(api, rt):
+    from mifal.runtime.ports import GitHubError
+
+    ok = api.post(f"{R}/issues/12/design-acceptance/recheck")
+    assert ok.status_code == 202 and ok.json() == {"ok": True, "ticket": 12, "round": 2}
+    rt.errors["recheck_design"] = ValueError("the design check of #12 is already running")
+    busy = api.post(f"{R}/issues/12/design-acceptance/recheck")
+    assert busy.status_code == 409 and "already running" in busy.json()["detail"]
+    rt.errors["recheck_design"] = GitHubError("issue #99 not found")
+    assert api.post(f"{R}/issues/99/design-acceptance/recheck").status_code == 404
+    assert [c for c in rt.calls if c[0] == "recheck_design"] == [("recheck_design", 12)] * 2 + [("recheck_design", 99)]

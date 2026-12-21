@@ -34,6 +34,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   stub: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
   web_access: { icon: GlobeIcon, cls: 'text-status-warn-text' },
   umbrella_stuck: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
+  design_check: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
   challenge: { icon: CircleHelpIcon, cls: 'text-brand' },
   challenger_action: { icon: CircleHelpIcon, cls: 'text-brand' },
 }

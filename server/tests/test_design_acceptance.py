@@ -54,8 +54,12 @@ def publish_design(h: Harness, files: dict[str, str]) -> None:
     _sh("git", "push", "-q", "origin", "main", cwd=other)
 
 
-def make(tmp_path, flows_file: str = "flows_499.json", design: bool = True) -> Harness:
-    h = Harness(tmp_path, defaults={})
+WALK_SETTINGS = {"acceptance_command": "fake-app", "acceptance_url": "http://127.0.0.1:59999"}
+
+
+def make(tmp_path, flows_file: str = "flows_499.json", design: bool = True, walk: bool = True) -> Harness:
+    """`walk`: the repo sets an `acceptance_command` and `acceptance_url` (the walk only runs then)."""
+    h = Harness(tmp_path, defaults={}, runtime_settings=WALK_SETTINGS if walk else {})
     object.__setattr__(h.project, "home", open_home().root)
     set_features(open_home(), umbrellas=True)
     if design:  # on origin/main only: the working copy does not have it
@@ -82,7 +86,7 @@ def walker(broken: set[str], seen: list | None = None):
 
 
 def reviewer(findings: list[da.Finding]):
-    async def review(rt, walk, design, out, max_cost):
+    async def review(rt, pairs, design, out, max_cost):
         return findings
 
     return review
@@ -450,7 +454,7 @@ def test_an_accept_as_is_made_during_the_check_is_not_overwritten_and_opens_no_t
         da.WALKER = walker({"f1"})
         accepted = []
 
-        async def review(rt, walk, design, out, max_cost):
+        async def review(rt, pairs, design, out, max_cost):
             if not accepted:  # the owner accepts as is while the check reviews
                 accepted.append(1)
                 await da.accept_as_is(rt, h.gh, _u[0], "the owner takes it")

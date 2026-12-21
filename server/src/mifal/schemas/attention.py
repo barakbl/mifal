@@ -9,7 +9,7 @@ from .model_override import ModelEffort
 
 AttentionKind = Literal[
     "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit",
-    "manager", "stub", "web_access", "umbrella_stuck", "brain_recurring", "challenge",
+    "manager", "stub", "web_access", "umbrella_stuck", "brain_recurring", "challenge", "design_check",
     "challenger_action",  # #1217: the Challenger did something itself; Undo is the action
 ]
 AttentionAction = Literal[
