@@ -56,7 +56,7 @@ class AttentionChallenger(BaseModel):
     """#1203: what the Inbox needs to draw a Challenger item without a second request (`kind` challenge or challenger_action)."""
 
     #: `your_call` a proven card, `owner` a card about the owner, `did_not_work` a change to take back, `retired_note` a note it retired, `requests` a look that asks for a web page or budget (#1264)
-    look: Literal["your_call", "owner", "did_not_work", "retired_note", "requests"]
+    look: Literal["your_call", "owner", "did_not_work", "retired_note", "requests", "fact_check_approval"]
     challenge_id: int | None = None
     #: the own-action event of a `retired_note`: what `POST /challenges/actions/{id}/undo` takes
     action_id: int | None = None

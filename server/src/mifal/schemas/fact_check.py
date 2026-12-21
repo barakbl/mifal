@@ -20,6 +20,11 @@ class FactCheck(BaseModel):
     files: list[str] = Field(default_factory=list)
     due_at: str | None = None
     created_at: str
+    #: #1265: `waiting` until the owner allows this script, `denied` never runs, `approved` runs
+    approval: str = "approved"
+    proves: str = ""  # one sentence: what the script shows
+    answered_by: str | None = None
+    answered_at: str | None = None
 
 
 class FactCheckRun(BaseModel):
@@ -45,3 +50,4 @@ class FactCheckCreateRequest(BaseModel):
     timeout_s: int = 30
     author: str = "owner"
     files: list[str] = Field(default_factory=list)
+    proves: str = ""

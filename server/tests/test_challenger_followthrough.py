@@ -75,7 +75,7 @@ def card(engine, paths, home, note=WARNS) -> int:
 
 
 def make_check(engine, note=WARNS, result="holds", when=None) -> int:
-    row = fc.create(engine, NOW, subject_kind="note", subject=note, script="grep -q x f")
+    row = fc.create(engine, NOW, subject_kind="note", subject=note, script="grep -q x f", author="owner")
     fc._record(engine, row.id, fc.RawResult(result), when or NOW)  # noqa: SLF001
     return row.id or 0
 

@@ -78,11 +78,17 @@ export interface FactCheck {
   last_at: string | null
   last_output: string
   created_at: string
+  /** waiting: the owner has not allowed the script yet, it never runs; denied: it never runs (#1265) */
+  approval: 'approved' | 'waiting' | 'denied'
+  /** one sentence: what the script shows */
+  proves: string
+  answered_by: string | null
+  answered_at: string | null
 }
 
 /** The Inbox draws a Challenger item from this (`AttentionItem.challenger`). */
 export interface AttentionChallenger {
-  look: 'your_call' | 'owner' | 'did_not_work' | 'retired_note' | 'requests'
+  look: 'your_call' | 'owner' | 'did_not_work' | 'retired_note' | 'requests' | 'fact_check_approval'
   challenge_id: number | null
   action_id: number | null
   target: string

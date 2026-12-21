@@ -9,13 +9,15 @@ throwaway copy of `origin/<base>` (`git clone --shared --no-checkout`, a detache
 config), an environment built from scratch (no token, nothing from `env_allow`), its own process group killed at the
 timeout, and once more after the run, with the processes that left the group found by their marker
 (`runtime/leftovers.py`). One check at a time, and the copy is removed whatever happens. What it does not stop: the
-script runs as the owner's user, so it can read any file that user can (login files in the home folder too), and it can
-use the network."""
+script is isolated (#1265, `fact_check_sandbox.py`): no network, no reading of the home folder, mifal's data or the owner's
+checkout, writing only in its copy; without isolation it does not run (result `error`). A script written by the Challenger
+or an agent also waits for the owner's approval before its first run (`approval`)."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -36,7 +38,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from . import challenges
+from . import challenges, fact_check_sandbox
 from .challenges import ChallengeError, refusal
 from .db import ChallengeRow, FactCheckRow, FactCheckRunRow, utcnow
 from .runtime import leftovers
@@ -47,6 +49,7 @@ log = logging.getLogger("mifal.fact_checks")
 RESULTS = ("holds", "flipped", "error", "timeout")
 SUBJECT_KINDS = ("note", "challenge")
 AUTHORS = ("challenger", "owner")
+APPROVALS = ("approved", "waiting", "denied")
 MAX_TIMEOUT_S = 60
 MAX_SCRIPT = 8000
 OUTPUT_TAIL = 4000
@@ -101,8 +104,10 @@ def _clean_files(files: list[str]) -> list[str]:
 def create(
     engine: Engine, now: datetime, *, subject_kind: str, subject: str, script: str, expect_exit: int = 0,
     expect_contains: str = "", timeout_s: int = 30, author: str = "challenger", files: list[str] | None = None,
+    proves: str = "", by_person: bool = True,
 ) -> FactCheckRow:
-    """Store a check (it does not run it: the caller runs it right away with `run_check`)."""
+    """Store a check (it does not run it: the caller runs it right away with `run_check`). A check of the owner made by a
+    person is approved; every other waits for the owner's answer (`by_person=False`: an agent made it, whatever `author`)."""
     if subject_kind not in SUBJECT_KINDS:
         raise refusal(422, f"unknown subject kind {subject_kind!r}", f"use one of {', '.join(SUBJECT_KINDS)}")
     if author not in AUTHORS:
@@ -123,10 +128,57 @@ def create(
     row = FactCheckRow(
         subject_kind=subject_kind, subject=subject.strip(), script=script, expect_exit=expect_exit,
         expect_contains=expect_contains, timeout_s=timeout_s, author=author,
-        files_json=json.dumps(clean), created_at=_iso(now),
+        files_json=json.dumps(clean), created_at=_iso(now), proves=proves.strip()[:300],
     )
+    if author == "owner" and by_person:
+        row.approval, row.approved_hash = "approved", script_hash(script)
+    else:
+        row.approval = "waiting"
     with Session(engine) as s:
         s.add(row)
+        s.commit()
+        s.refresh(row)
+    return row
+
+
+def script_hash(script: str) -> str:
+    return hashlib.sha256(script.encode("utf-8")).hexdigest()
+
+
+def effective_approval(row: FactCheckRow) -> str:
+    """`approved`, `waiting` or `denied`. A check stored before #1265 has none: the owner's runs, the Challenger's waits.
+    An answer is for exactly one script: a check whose script changed since waits again."""
+    state = row.approval
+    if state not in APPROVALS:
+        return "approved" if row.author == "owner" else "waiting"
+    if row.approved_hash and row.approved_hash != script_hash(row.script):
+        return "waiting"
+    return state
+
+
+def is_approved(row: FactCheckRow) -> bool:
+    return effective_approval(row) == "approved"
+
+
+def answer(engine: Engine, check_id: int, allow: bool, who: str, now: datetime, *, home: Any = None) -> FactCheckRow:
+    """The owner's answer to a waiting check. 409 when it is not waiting. Writes a challenge event for a card's check."""
+    if not challenges.enabled(home):
+        raise challenges.ChallengerOff(challenges.TOGGLE)
+    with Session(engine) as s:
+        row = s.get(FactCheckRow, check_id)
+        if row is None:
+            raise refusal(404, f"the fact check {check_id} does not exist", "list the checks and use one of its ids")
+        state = effective_approval(row)
+        if state != "waiting":
+            raise refusal(409, f"the fact check {check_id} is already {state}", "it cannot be answered twice")
+        row.approval, row.approved_hash = "approved" if allow else "denied", script_hash(row.script)
+        row.answered_by, row.answered_at = who, _iso(now)
+        s.add(row)
+        if row.subject_kind == "challenge" and row.subject.isdigit() and s.get(ChallengeRow, int(row.subject)) is not None:
+            challenges._event(
+                s, int(row.subject), now, "fact_check_allowed" if allow else "fact_check_denied", who,
+                f"fact check {check_id} {'allowed' if allow else 'denied'}", data={"fact_check_id": check_id},
+            )
         s.commit()
         s.refresh(row)
     return row
@@ -163,7 +215,7 @@ def minimal_env(home: Path) -> dict[str, str]:
     return {
         "PATH": os.environ.get("PATH") or "/usr/bin:/bin:/usr/local/bin",
         "LANG": os.environ.get("LANG") or "C.UTF-8",
-        "HOME": str(home), "TMPDIR": str(home), "CI": "1",
+        "HOME": str(home), "TMPDIR": str(home), "XDG_CACHE_HOME": str(home / ".cache"), "CI": "1",
     }
 
 
@@ -270,6 +322,9 @@ def _execute(
     def done(result: str, code: int | None = None, output: str = "") -> RawResult:
         return RawResult(result, code, _tail(output), commit, int((time.monotonic() - started) * 1000))
 
+    isolation = fact_check_sandbox.check()
+    if not isolation.ok or isolation.isolation is None:  # the script is never started without isolation
+        return done("error", output=fact_check_sandbox.refusal_text(isolation))
     try:
         try:
             with hold() if hold else contextlib.nullcontext():  # the fetch and the copy touch the shared repository
@@ -282,8 +337,14 @@ def _execute(
         except Exception as exc:  # noqa: BLE001 - reported as the result
             return done("error", output=f"could not make a copy of {ref}: {exc}")
         try:
+            from .home import home_dir
+
+            private = fact_check_sandbox.private_roots(
+                Path.home(), home_dir(), paths.project.root, getattr(git, "root", None) or "",
+            )
+            argv = fact_check_sandbox.wrap(isolation.isolation, ["bash", "-c", check.script], copy, private)
             proc = subprocess.Popen(
-                ["bash", "-c", check.script], cwd=copy, env={**minimal_env(copy), **marker}, stdin=subprocess.DEVNULL,
+                argv, cwd=fact_check_sandbox.real(copy), env={**minimal_env(copy), **marker}, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
             )
         except (OSError, subprocess.SubprocessError) as exc:
@@ -335,6 +396,10 @@ def run_check(
         raise refusal(409, "another fact check is running", "try again when it finishes")
     try:
         row = get(engine, check_id)  # read under the lock: a merge that queues it from here on is not lost
+        state = effective_approval(row)
+        if state != "approved":
+            raise refusal(409, f"the fact check {check_id} is {state} and does not run",
+                          "the owner allows it on the card's page first" if state == "waiting" else "a denied check never runs")
         due_seen = row.due_at
         limit = timeout_override_s if timeout_override_s is not None else min(row.timeout_s, MAX_TIMEOUT_S)
         raw = execute(git, paths, base, row, limit, hold=hold)
@@ -381,7 +446,9 @@ def _record(engine: Engine, check_id: int, raw: RawResult, now: datetime, due_se
 
 
 def is_due(row: FactCheckRow, now: datetime) -> bool:
-    """A merge asked for it, it never ran, or its last run is a week old."""
+    """A merge asked for it, it never ran, or its last run is a week old. Never while it waits or is denied."""
+    if not is_approved(row):
+        return False
     if row.due_at or not row.last_at:
         return True
     return now - datetime.fromisoformat(row.last_at) >= WEEK
@@ -435,7 +502,7 @@ def mark_files_changed(engine: Engine, changed: list[str], now: datetime, *, hom
     hit: list[int] = []
     with Session(engine) as s:
         for row in s.exec(select(FactCheckRow)).all():
-            if any(_names(e, c) for e in files_of(row) for c in changed):
+            if is_approved(row) and any(_names(e, c) for e in files_of(row) for c in changed):
                 row.due_at = _iso(now)
                 s.add(row)
                 hit.append(row.id or 0)

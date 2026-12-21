@@ -14,7 +14,7 @@ import { FactCheckPanel } from './detail/FactCheckPanel'
 import { FollowThrough } from './detail/FollowThrough'
 import { RequestsPanel } from './detail/RequestsPanel'
 import { ProposalPanel } from './detail/ProposalPanel'
-import { useAcceptChallenge, useAnswerRequest, useChallenge, useChallengeBudget, useCreateTicketFromDraft, useDismissChallenge, useFactCheck, useLook, useRetrySecondLook, useRunFactCheck, useUndoChallenge } from './hooks'
+import { useAcceptChallenge, useAnswerFactCheck, useAnswerRequest, useChallenge, useChallengeBudget, useCreateTicketFromDraft, useDismissChallenge, useFactCheck, useLook, useRetrySecondLook, useRunFactCheck, useUndoChallenge } from './hooks'
 import { cardRef, costLabel, dayLabel, draftOf, EVIDENCE_LABEL, factCheckId, STATE_LABEL, TARGET_LABEL, wasUndone } from './lib'
 
 const H = 'text-xs font-semibold tracking-wide text-muted-foreground uppercase'
@@ -30,6 +30,7 @@ export default function ChallengeDetailPage() {
   const checkId = c ? factCheckId(c.linked_fact_checks) : null
   const check = useFactCheck(repo, checkId)
   const runCheck = useRunFactCheck(repo, checkId ?? 0)
+  const answerCheck = useAnswerFactCheck(repo, checkId ?? 0)
   const accept = useAcceptChallenge(repo)
   const dismiss = useDismissChallenge(repo)
   const ticket = useCreateTicketFromDraft(repo)
@@ -67,7 +68,8 @@ export default function ChallengeDetailPage() {
     })
   const undoRefused = undo.error instanceof HttpError && undo.error.status === 409
   const lookError = look.isError ? msg(look.error) : null
-  const running = (c.state === 'testing' && Boolean(checkId)) || runCheck.isPending
+  const checkApproved = (check.data?.approval ?? 'approved') === 'approved'
+  const running = (c.state === 'testing' && Boolean(checkId) && checkApproved) || runCheck.isPending || answerCheck.isPending
   const evidence = c.evidence
   const checkNow = check.data ?? null
   const fcChip = checkNow?.last_result ?? (running ? 'running' : null)
@@ -104,7 +106,8 @@ export default function ChallengeDetailPage() {
           </section>
           <FactCheckPanel
             check={checkNow} running={running} linkedText={checkId == null ? c.linked_fact_checks[0] : undefined}
-            runError={runCheck.isError ? msg(runCheck.error) : null} onRun={() => runCheck.mutate()}
+            runError={runCheck.isError ? msg(runCheck.error) : answerCheck.isError ? msg(answerCheck.error) : null} onRun={() => runCheck.mutate()}
+            onAnswer={(allow) => answerCheck.mutate(allow)} answering={answerCheck.isPending}
           />
           {c.ugly && (
             <section aria-labelledby="ug-h" className="grid gap-2" data-testid="ugly">

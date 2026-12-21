@@ -15,6 +15,17 @@ from mifal.home import Home, home_dir
 F = f"{R}/fact-checks"
 
 
+@pytest.fixture(autouse=True)
+def isolation(monkeypatch):
+    """Where this system has no sandbox these tests run the scripts as they are: the isolation has its own tests
+    (test_fact_check_sandbox.py)."""
+    from mifal import fact_check_sandbox as sbx
+
+    if not sbx.check().ok:
+        monkeypatch.setattr(sbx, "check", lambda **_k: sbx.Status(True, "fake", "", None, sbx.Isolation("fake", "")))
+        monkeypatch.setattr(sbx, "wrap", lambda _iso, argv, *_a, **_k: list(argv))
+
+
 @pytest.fixture
 def on(client, monkeypatch):
     monkeypatch.setattr(fc, "resolve_base", lambda _project, _gh: "main")  # the fixture repo's branch, whatever the fake GitHub says

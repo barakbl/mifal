@@ -22,9 +22,9 @@ from pydantic import ValidationError
 from sqlmodel import Session, select
 
 from .. import challenge_budget as budget
-from .. import challenges
+from .. import challenges, fact_checks
 from ..agents import load_agent_meta, strip_frontmatter
-from ..db import RunRow, SettingRow
+from ..db import ChallengeRow, RunRow, SettingRow
 from ..home import load_global_settings
 from ..settings import load_settings
 from ..schemas import ChallengeLookResult, ChallengerLook, LookRequest, TraceEntry
@@ -272,6 +272,34 @@ def _draft(look: ChallengerLook, subject: str, run_ref: str, default_target: str
     )
 
 
+def _store_fact_check(rt: Runtime, look: ChallengerLook, challenge_id: int, now: datetime) -> None:
+    """#1265: the look's fact check is stored for its card and waits for the owner (it never runs here). A bad one is
+    dropped with a line in the log: the card stays."""
+    fc = look.fact_check
+    if fc is None:
+        return
+    try:
+        row = fact_checks.create(
+            rt.engine, now, subject_kind="challenge", subject=str(challenge_id), script=fc.script, expect_exit=fc.expect_exit,
+            expect_contains=fc.expect_contains, timeout_s=fc.timeout_s, author="challenger", files=fc.files,
+            proves=fc.proves, by_person=False,
+        )
+    except challenges.ChallengeError as exc:
+        log.warning("challenger: dropped the fact check of challenge %s: %s", challenge_id, exc.message)
+        return
+    with Session(rt.engine) as db:  # the card's page finds its check through this link
+        card = db.get(ChallengeRow, challenge_id)
+        if card is not None:
+            linked = json.loads(card.linked_fact_checks_json or "[]")
+            card.linked_fact_checks_json = json.dumps([*linked, str(row.id)])
+            db.add(card)
+            db.commit()
+    challenges.add_event(
+        rt.engine, challenge_id, now, "fact_check_written", WHO, fc.proves or "a fact check waits for approval",
+        {"fact_check_id": row.id},
+    )
+
+
 async def _paid_look(
     rt: Runtime, *, subject: str, run_ref: str, brief_name: str, brief: str, ticket: str, now: datetime,
     challenge_id: int | None, target: str, note_exists: Any = lambda _id: False,
@@ -323,6 +351,8 @@ async def _paid_look(
         )
     if second is not None and card_id is not None and opened.outcome != "dropped":
         challenger_requests.update_card(rt.engine, card_id, now, called.look)
+    if opened.challenge_id is not None:
+        _store_fact_check(rt, called.look, opened.challenge_id, now)
     stored = 0
     if second is None and opened.challenge_id is not None and called.requests:
         if run_ref:

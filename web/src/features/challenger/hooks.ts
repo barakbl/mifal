@@ -86,6 +86,19 @@ export function useRunFactCheck(repo: string, id: number) {
   })
 }
 
+/** The owner's answer to a waiting fact check: Allow and run, or Deny. */
+export function useAnswerFactCheck(repo: string, id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (allow: boolean) => (allow ? api.approveFactCheck(repo, id) : api.denyFactCheck(repo, id)),
+    onSuccess: (d) => { qc.setQueryData(qk.factCheck(repo, id), d) },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: all(repo) })
+      void qc.invalidateQueries({ queryKey: qk.attention })
+    },
+  })
+}
+
 export function useAcceptChallenge(repo: string) {
   const qc = useQueryClient()
   return useMutation({

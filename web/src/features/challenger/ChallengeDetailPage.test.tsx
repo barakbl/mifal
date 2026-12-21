@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import ChallengeDetailPage from './ChallengeDetailPage'
-import { APPLIED_DETAIL, check, DRAFT_DETAIL, LONG_URL, REQUESTS_ANSWERED, REQUESTS_DETAIL, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
+import { APPLIED_DETAIL, check, DRAFT_DETAIL, LONG_URL, REQUESTS_ANSWERED, REQUESTS_DETAIL, FC_DENIED, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, FC_WAITING, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
 import { BUDGET_UNDER } from './fixtures'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
@@ -14,7 +14,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getChallenge: vi.fn(), getFactCheck: vi.fn(), runFactCheck: vi.fn(), acceptChallenge: vi.fn(), dismissChallenge: vi.fn(),
+      listRepos: vi.fn(), getChallenge: vi.fn(), getFactCheck: vi.fn(), runFactCheck: vi.fn(), approveFactCheck: vi.fn(), denyFactCheck: vi.fn(), acceptChallenge: vi.fn(), dismissChallenge: vi.fn(),
       linkChallengeTicket: vi.fn(), createIssue: vi.fn(), challengeLook: vi.fn(), undoChallenge: vi.fn(), getChallengeBudgetFull: vi.fn(), answerChallengeRequest: vi.fn(), retryChallengeSecondLook: vi.fn(),
     },
   }
@@ -53,6 +53,39 @@ describe('ChallengeDetailPage', () => {
   it('shows a running fact check while the card is testing', async () => {
     page(TESTING_DETAIL)
     expect(await screen.findByTestId('fact-check-title')).toHaveTextContent('is running')
+  })
+
+  it('a script that waits is shown whole, with Allow and run and Deny, and it has not run', async () => {
+    m.getFactCheck.mockResolvedValue(FC_WAITING)
+    page(TESTING_DETAIL)
+    expect(await screen.findByTestId('fact-check-title')).toHaveTextContent('Waiting for your approval')
+    expect(screen.getByTestId('fact-check')).toHaveAttribute('data-state', 'waiting')
+    expect(screen.getByTestId('fact-check-proves')).toHaveTextContent('still 1200 seconds')
+    const script = screen.getByTestId('fact-check-script')
+    expect(script.tagName).toBe('PRE')
+    expect(script.textContent).toBe(FC_WAITING.script) // the whole script, not cut
+    expect(screen.getByTestId('fact-check-allow')).toHaveTextContent('Allow and run')
+    expect(screen.queryByTestId('fact-check-run')).toBeNull()
+    expect(m.runFactCheck).not.toHaveBeenCalled()
+  })
+
+  it('Allow and run sends the answer and shows the result', async () => {
+    m.getFactCheck.mockResolvedValue(FC_WAITING)
+    m.approveFactCheck.mockResolvedValue(FC_HOLDS)
+    page({ ...REVIEW_DETAIL })
+    await userEvent.click(await screen.findByTestId('fact-check-allow'))
+    expect(m.approveFactCheck).toHaveBeenCalledWith('widgets', 7)
+    await waitFor(() => expect(screen.getByTestId('fact-check')).toHaveAttribute('data-state', 'holds'))
+  })
+
+  it('Deny sends the answer and the check shows as denied', async () => {
+    m.getFactCheck.mockResolvedValue(FC_WAITING)
+    m.denyFactCheck.mockResolvedValue(FC_DENIED)
+    page(TESTING_DETAIL)
+    await userEvent.click(await screen.findByTestId('fact-check-deny'))
+    expect(m.denyFactCheck).toHaveBeenCalledWith('widgets', 7)
+    await waitFor(() => expect(screen.getByTestId('fact-check')).toHaveAttribute('data-state', 'denied'))
+    expect(screen.queryByTestId('fact-check-allow')).toBeNull()
   })
 
   it('runs the fact check again', async () => {
