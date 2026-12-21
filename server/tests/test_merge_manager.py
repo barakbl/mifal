@@ -41,7 +41,8 @@ def write_run_json(live, number: int, seq: int, status: str = "succeeded", repla
     path.write_text(rec.model_dump_json(), encoding="utf-8")
 
 
-def seed(live, number: int, risk: str | None, *, status: str = "succeeded", author: str | None = ME) -> int:
+def seed(live, number: int, risk: str | None, *, status: str = "succeeded", author: str | None = ME,
+         workflow: str = "default") -> int:
     """A task on the default board (opened by `author`) with a finished run and an open PR; returns the PR number."""
     ctx = ctx_of(live)
     fake(live).add_issue(f"Task {number}", number=number, author=author or "ghost")
@@ -55,10 +56,10 @@ def seed(live, number: int, risk: str | None, *, status: str = "succeeded", auth
     for attempt in (1, 2):
         try:
             with Session(ctx.engine) as s:
-                s.merge(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id="default",
+                s.merge(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id=workflow,
                                  author=author))
                 s.add(RunRow(ticket=str(number), seq=1, kind="issue", status=status, issue_number=number,
-                             pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id="default"))
+                             pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id=workflow))
                 s.commit()
             write_run_json(live, number, 1, status)
             break
