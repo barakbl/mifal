@@ -132,6 +132,10 @@ for the librarian for a measured reason, or no longer used as filler). The start
 line, "Brain: 3 failures a note warns about, 2 with the note missing; 1 note flagged." and nothing when `warned` and
 `flagged` are 0 (docs/brain.md §12).
 
+## The Challenger's seat (#1220)
+
+With the toggle `mifal-1204-challenger` On, one more participant (`challenger`, not an agent step of a run) is appended after the others, so it speaks last; the recap carries a `challenger` line. See `docs/challenger.md`, "In the daily".
+
 ## UI of the recap
 
 The start panel shows "Since Tue 09:12: 4 merged · 1 failed · …" under the participants; each count opens its tickets.

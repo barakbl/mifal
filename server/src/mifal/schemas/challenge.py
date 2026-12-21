@@ -113,6 +113,55 @@ class ChallengeBudget(BaseModel):
     weeks: list[ChallengeBudgetWeek]  # 8, oldest first, this week last
 
 
+class RegressionCandidate(BaseModel):
+    """#1215: a merged ticket that may have caused a bug, with the reason."""
+
+    ticket: int
+    pr: int | None = None
+    sha: str = ""
+    files: list[str] = Field(default_factory=list)
+    reason: str = ""
+
+
+class RegressionGuess(BaseModel):
+    ticket: int
+    why: str = ""
+    cost_usd: float = 0.0
+
+
+class RegressionEvent(BaseModel):
+    id: int
+    at: str
+    kind: str  # guessed | confirmed | changed | not_regression | auto
+    who: str
+    caused_by: int | None = None
+    source: str | None = None
+    why: str = ""
+
+
+class Regression(BaseModel):
+    """`GET /challenges/regressions/{number}`: the cause of a bug. `caused_by` 0 = "not a regression", None = not decided."""
+
+    number: int
+    caused_by: int | None = None
+    source: str | None = None  # owner | auto
+    candidates: list[RegressionCandidate] = Field(default_factory=list)
+    guess: RegressionGuess | None = None
+    blocked: str | None = None  # the `error: ... next: ...` line when the weekly cap refused the guess
+    computed_at: str = ""
+    events: list[RegressionEvent] = Field(default_factory=list)
+
+
+class RegressionAnswer(BaseModel):
+    number: int
+    caused_by: int
+    source: str
+
+
+class RegressionChangeRequest(BaseModel):
+    ticket: int
+
+
 # ---- the Challenger's looks (#1213) ----------------------------------------------------------------------------
 
 

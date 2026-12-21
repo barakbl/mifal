@@ -6,6 +6,7 @@ One module per feature; import every name from `mifal.schemas`, not the submodul
 from .design_settings import DesignSettings, DesignSettingsPatch
 from .design_publish import DesignPublishRequest, PublishedDemo, PublishedList, UnpublishResult
 from .dashboard_tips import DashTipGroup, DashTipRun
+from .challenger_numbers import ChallengerBrain, ChallengerNumbers, ChallengerPeriod, ChallengerPoint, ChallengerScope
 from .agents import (
     AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, CoderTip, EnvVarNote, ExplorerOutput, Finding,
     KnowledgeDestination, LEARNING_KINDS, LEARNING_TRIGGERS, NO_SECOND_RUN_KINDS, LearningDraft, LearningKind, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
@@ -34,7 +35,7 @@ from .triage import (
     TriageRunnerUp, TriageSkipped, TriageSuggestion, TriageTicket, UndoBatchRequest, UndoBatchResult,
 )
 from .challenge import (
-    Challenge, ChallengeBudget, ChallengeBudgetBlocked, ChallengeBudgetChallenge, ChallengeBudgetWeek, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeEvidence, ChallengeLookRequest, ChallengeLookResult, ChallengerLook, LookEvidence, Ruling,
+    Challenge, ChallengeBudget, ChallengeBudgetBlocked, ChallengeBudgetChallenge, ChallengeBudgetWeek, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeEvidence, ChallengeLookRequest, ChallengeLookResult, ChallengerLook, LookEvidence, Regression, RegressionAnswer, RegressionCandidate, RegressionChangeRequest, RegressionEvent, RegressionGuess, Ruling,
 )
 from .fact_check import FactCheck, FactCheckCreateRequest, FactCheckDetail, FactCheckRun
 from .attention import (
@@ -154,9 +155,9 @@ from .contract import (
     ApiConventions, ApiField, ApiInventory, ApiModel, ApiRoute, ApiStream, ContractFormat, ContractFragment,
 )
 from .stubs import Stub
-from .daily_recap import DailyRecap, RecapBrain, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket
+from .daily_recap import DailyRecap, RecapBrain, RecapChallenger, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket
 from .daily import (
-    DailyStatus, EntryKind, ItemStatus, ActionItemOut, AgentReportOut, AskedAgent, DailyEntry, DailyItem, DailyItemRequest, DailyList, DailyMessageRequest,
+    DailyStatus, EntryKind, ItemStatus, ActionItemOut, AgentReportOut, AskedAgent, ChallengeAnswerOut, ChallengerReportOut, DailyEntry, DailyItem, DailyItemRequest, DailyList, DailyMessageRequest,
     DailyParticipant, DailyPreview, DailyState, DailySummary, DailyUserRequest, DailyView, ScrumSummaryOut, ScrumTurnOut,
     StartDailyRequest,
 )
@@ -233,8 +234,8 @@ from .scorecard import ScorecardList, ScorecardOut  # noqa: F401
 
 __all__ = [
     "FactCheck", "FactCheckCreateRequest", "FactCheckDetail", "FactCheckRun",
-    "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "ChallengeLookRequest", "ChallengeLookResult", "ChallengerLook", "LookEvidence", "Ruling",
-    "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",
+    "ChallengerBrain", "ChallengerNumbers", "ChallengerPeriod", "ChallengerPoint", "ChallengerScope",
+    "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "ChallengeLookRequest", "ChallengeLookResult", "ChallengerLook", "LookEvidence", "Regression", "RegressionAnswer", "RegressionCandidate", "RegressionChangeRequest", "RegressionEvent", "RegressionGuess", "Ruling",
     "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",
     "IdeaQuestionChoice", "IdeaTriageImage", "IdeaTriageMode", "IdeaTriagePreview", "IdeaTriageQuestion", "IdeaTriageRequest", "IdeaTriageResult", "IdeaTriagedTicket", "IdeaTriageTicket",
     "SurpriseBoard", "SurpriseCard", "SurpriseEstimate", "SurpriseEvidence", "SurpriseReject", "SurpriseRejected", "SurpriseRisk", "SurpriseRound", "SurpriseSize", "SurpriseState", "SurpriseSuggest", "SurpriseTake", "SurpriseTaken", "SurpriseTicket",
@@ -246,8 +247,8 @@ __all__ = [
     "PhoneRouteShots", "PhoneShotPair", "PhoneShots", "PhoneSkip", "PhoneState",
     "ContextOrigin", "ContextReport", "ContextWarning", "HiddenItem", "HiddenKind", "PromptSection", "RepoContextStats", "RoleContextStats", "RunContext",
     "RunContextStep", "SectionHistory", "SectionPoint", "ToolWeight", "TurnContext",
-    "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",
-    "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapBrain", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
+    "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "ChallengeAnswerOut", "ChallengerReportOut", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",
+    "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapBrain", "RecapChallenger", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
     "ScrumSummaryOut", "ScrumTurnOut", "StartDailyRequest",
     "BulkApplyRequest", "BulkApplyResult", "CloseReason", "CloseRequest", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult", "TriageVia",
     "TriageRunnerUp", "TriageSkipped", "TriageSuggestion", "TriageTicket", "UndoBatchRequest", "UndoBatchResult",

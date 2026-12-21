@@ -551,6 +551,25 @@ class GitCli:
                 rows.append((sha, at, subject))
         return rows
 
+    def blame_commit(self, path: str, start: int, end: int, ref: str = "HEAD") -> list[str]:
+        proc = self._run(["blame", "--porcelain", "-L", f"{int(start)},{int(end)}", ref, "--", path], check=False)
+        if proc.returncode != 0:
+            return []
+        shas = [ln.split()[0] for ln in proc.stdout.splitlines() if re.match(r"^[0-9a-f]{40} \d+ \d+", ln)]
+        return list(dict.fromkeys(shas))
+
+    def log_path(self, path: str, ref: str = "HEAD") -> list[tuple[str, int, str]]:
+        proc = self._run(["log", "--format=%H%x00%ct%x00%s", ref, "--", path], check=False)
+        if proc.returncode != 0:
+            return []
+        rows: list[tuple[str, int, str]] = []
+        for line in proc.stdout.splitlines():
+            sha, _, rest = line.partition("\0")
+            at, _, subject = rest.partition("\0")
+            if sha and at.isdigit():
+                rows.append((sha, int(at), subject))
+        return rows
+
     def diff_patch_paths(self, worktree: Path, base: str, head: str, paths: list[str]) -> str:
         if not paths:
             return ""

@@ -79,6 +79,10 @@ class IssueRow(SQLModel, table=True):
     parent: int | None = Field(default=None, index=True)
     #: the `mifal:no-stack` label is on it (read by the stacked-umbrella runs)
     no_stack: bool = False
+    #: #1215: the merged ticket that caused this bug (0 = "not a regression", None = not decided) and who said so
+    #: (`owner` | `auto`)
+    caused_by: int | None = None
+    caused_by_source: str | None = None
     #: an umbrella whose sub-tickets were queued by "Ready" (the board shows it in progress)
     tracking: bool = False
     #: umbrellas: how many sub-tickets are closed / how many there are, as of the last sync (the board's "2/5")
@@ -822,6 +826,33 @@ class ChallengeEventRow(SQLModel, table=True):
     data_json: str = "{}"
 
 
+class RegressionRow(SQLModel, table=True):
+    """#1215: the free candidates and the paid guess for the ticket that caused a bug (docs/triage.md)."""
+
+    __tablename__ = "regressions"
+
+    number: int = Field(primary_key=True)
+    candidates_json: str = "[]"
+    guess_json: str | None = None  # {ticket, why, cost_usd}
+    blocked: str | None = None  # the `error: ... next: ...` line when the cap refused the guess
+    computed_at: str = ""
+
+
+class CausedByEventRow(SQLModel, table=True):
+    """#1215: every change of an issue's `caused_by`."""
+
+    __tablename__ = "caused_by_events"
+
+    id: int | None = Field(default=None, primary_key=True)
+    issue: int = Field(index=True)
+    at: str = ""
+    kind: str = ""  # guessed | confirmed | changed | not_regression | auto
+    who: str = ""
+    caused_by: int | None = None
+    source: str | None = None
+    why: str = ""
+
+
 class RulingRow(SQLModel, table=True):
     """The owner's answer to an owner card (docs/challenger.md, "Owner cards"): do not raise this pattern again."""
 
@@ -1061,6 +1092,7 @@ REPO_TABLES = [
     IdeaAiRunRow.__table__, IdeaReviewRow.__table__, IdeaChatMessageRow.__table__,
     ChallengeRow.__table__, ChallengeCaseRow.__table__, ChallengeEventRow.__table__, RulingRow.__table__,
     ChallengeCounterRow.__table__, ChallengeSpendRow.__table__, ScorecardRow.__table__,
+    RegressionRow.__table__, CausedByEventRow.__table__,
     FactCheckRow.__table__, FactCheckRunRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)

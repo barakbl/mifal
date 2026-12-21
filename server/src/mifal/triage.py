@@ -18,6 +18,7 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from . import regression
 from .db import IssueRow, TriageRow
 from .runtime.ports import AgentRequest, AgentResult, GhIssue, TraceEntry
 from .schemas import (
@@ -591,6 +592,8 @@ async def triage_one(
         s.commit()
         result = _result(row, now)
     rt.bus.triage()
+    if regression.has_bug_label([*had, *added]) and regression.enabled(rt.project.home):  # #1215: which merged ticket caused this bug (off with the toggle)
+        rt._spawn_side_job(regression.guess(rt, number, now))
     return result
 
 

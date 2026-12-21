@@ -169,6 +169,17 @@ def is_stale_result(engine: Engine, git: Any, sha: str, ids: list[str]) -> bool:
 _CONFIRMED_OPEN: dict[str, tuple[int, str]] = {}
 
 
+async def _trace_cause(engine: Engine, hub: Any, runtime: Any, number: int, sha: str) -> None:
+    """#1215: the ticket of the PR that made `sha` is the cause of the red main (source `auto`; off with the toggle)."""
+    from datetime import datetime, timezone
+
+    from . import regression
+
+    home = getattr(getattr(runtime, "project", None), "home", None)
+    now = runtime.triage_clock() if hasattr(runtime, "triage_clock") else datetime.now(timezone.utc)
+    await regression.auto_from_red(engine, hub, number, sha, now, getattr(runtime, "bus", None), home)
+
+
 async def report(engine: Engine, hub: Any, runtime: Any, sha: str, ids: list[str]) -> int | None:
     """Once per set of failing tests: open (or reuse) the ticket and put it on top of Ready. Idempotent; never raises."""
     import asyncio
@@ -226,6 +237,7 @@ async def report(engine: Engine, hub: Any, runtime: Any, sha: str, ids: list[str
             if active:
                 await runtime.move_issue(number, MoveIssueRequest(to="ready", workflow=active[0].id))
         await asyncio.to_thread(_top, engine, number)
+        await _trace_cause(engine, hub, runtime, number, sha)
         return number
     except Exception as exc:  # noqa: BLE001 - the run must not fail because of the ticket
         log.warning("could not open the main-is-red ticket: %s", exc)

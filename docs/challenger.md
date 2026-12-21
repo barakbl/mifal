@@ -66,6 +66,14 @@ A card needs 3 cases in 30 days, or one case that cost $10 or more. One bad run 
 
 It may: retire a note, turn a note's filler off or on, queue a note for a rewrite, and write and run fact checks. Each has Undo and is reported. At most 5 a week (`own_actions_per_week`), and only with evidence level 2 or more (for the filler: the #1192 rule, `docs/brain.md`).
 
+## In the daily (#1220)
+
+Behind the toggle `mifal-1204-challenger`: off, nothing runs and nothing is shown.
+
+- **The recap line** (`recap.challenger`, `runtime/daily_facts.challenger_line`): "Challenger: 2 new, 1 proven and waiting for you, retired 1 note, $6.40 of $25 used". *New* = challenges created in the window; *proven* = challenges in `your_call` now; *retired* = `own_action` events with `data.action == "retire_note"` in the window (the writer of own actions records them so); the spend is the week's, against `challenger.weekly_cap_usd`. No line when new, proven and retired are all 0 (spend alone is not news). The manager's Telegram digest gets the same line.
+- **The seat:** a participant (`challenger`) that speaks last. It answers from the scorecards of the runs finished since the last daily and at most 3 open challenges (`your_call` first, then `new` and `testing`, by id), and names at most 3 in `challenges`; an id that is not a challenge is dropped. Its agent file is `agent-challenger.md`; without it a built-in prompt is used.
+- **Answers:** the scrum master puts a person's "accept #N" or "dismiss #N: reason" into `answers`; code applies it with `challenges.accept` / `challenges.dismiss`, only to a challenge the seat named in this daily. A refusal (no reason, wrong state, not named) is a `system` line of the transcript and the daily goes on.
+
 ## Budget
 
 One weekly cap in dollars (`weekly_cap_usd`, 25). A look costs at most $1 (`look_max_usd`). At the cap, paid work stops until the next week and free work goes on.
@@ -190,7 +198,7 @@ A claim that can be run again. A fact check is a short script with an expected r
 
 ## Where it is stored
 
-The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger), `fact_checks` and `fact_check_runs` (see Fact checks). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
+The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger), `regressions` and `caused_by_events` (the guessed cause of a bug, `docs/triage.md` "Bugs found after merge", routes `/challenges/regressions/{number}`), `fact_checks` and `fact_check_runs` (see Fact checks). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
 
 ## Scorecard rules
 
@@ -220,3 +228,25 @@ A run with no rework gets `null`, unless it ended on a limit or an environment c
 **When.** A runtime side job builds it when a run finishes (once: a row at the current version is not built again), and a one-time backfill at start builds the finished runs of the last 30 days (at most 500). `GET /api/repos/{repo}/scorecards/{ticket}/{seq}` returns one card; `GET /api/repos/{repo}/scorecards?since=&until=&limit=` lists the cards of runs that finished in a time range (default 30 days).
 
 **Toggle.** All of it is behind `mifal-1204-challenger`: Off, no job runs, the list is empty and a single card is 404.
+
+The five numbers of the dashboard (clean pass rate, rework share, cost per merged ticket, brain weight, runs that needed help) are described in [dashboard.md](dashboard.md) "Challenger numbers".
+
+## Owner patterns (O1 to O7)
+
+Built by `runtime/challenger_owner.py` (rules, code only) and `runtime/challenger_cards.py` (rulings, cap, queue). The side job that builds scorecards also runs `challenger_cards.sweep`; with the toggle `mifal-1204-challenger` off, `sweep` returns at once and writes nothing.
+
+A rule raises a pattern only with at least 3 cases in the last 30 days. One card lists the cases with links, the text is counts and averages, and the title is a question. A pattern's key is stable (`O6:autonomy=1`), so rulings are per key.
+
+| Rule | A case is |
+|---|---|
+| O1 | a run with a Planner question the owner skipped, that then had a second plan or a serious finding that was not a false alarm |
+| O2 | a ticket with no acceptance criteria (a heading `Acceptance criteria` / `Done when`, or 2 checkboxes) that took more than one review round; the text compares with the average of tickets that had criteria |
+| O3 | a note retired within 30 days of its approval (its first commit on the vault's main branch) |
+| O4 | an owner retry, resume or send-back that failed the same way (reason and step) as the run before; a run with no `started_by` is skipped |
+| O5 | a suggestion the owner agreed to that failed, or a dismissed one whose problem came back later |
+| O6 | per autonomy level and per triage priority: a ticket given that value that had rework or no clean pass |
+| O7 | per limit: a run that hit it. "A setting that never mattered" is not built: there is no case to count for something that did not happen |
+
+**Rulings** (the `rulings` table, written when an owner card is dismissed): a pattern with a ruling is not raised again unless its cases are at least double those at the ruling. The newest ruling of a key wins; a revoked ruling (`revoked_at` set) stops counting.
+
+**No flood.** An owner card is a row of `challenges` with `target = owner`, so the Inbox, accept and dismiss (which writes the ruling) work on it. At most `challenger.owner_cards_open_max` owner cards are unanswered (`new`, `testing`, `your_call`); `applied` and `closed` are answered and free a slot. A new pattern waits in line, as a case with no card (`run_ref = queued`), and the oldest one becomes a card when a slot frees. A pattern with an open card refreshes it (its cases are replaced). A pattern whose last card was answered without a dismissal (accepted or applied) within 30 days is not raised again unless its cases grew. A queued pattern that stops being a pattern leaves the line.

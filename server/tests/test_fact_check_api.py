@@ -25,7 +25,8 @@ def on(client, monkeypatch):
     def git(*args: str, cwd=root) -> None:
         subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
 
-    git("init", "-b", "main")
+    git("init")
+    git("symbolic-ref", "HEAD", "refs/heads/main")
     git("config", "user.email", "t@example.com")
     git("config", "user.name", "Test")
     (root / "README.md").write_text("# demo\n")

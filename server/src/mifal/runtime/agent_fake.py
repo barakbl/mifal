@@ -624,8 +624,19 @@ def _daily_default(req: AgentRequest) -> _Base:
                     {"title": "Add a test for the reported edge case", "body": "Cover it in the suite.", "why": "An agent mentioned it."},
                 ],
             })
-        return _Base(text="", structured={"say": "Thanks, that covers it. Ending the daily.", "ask": [], "end": True})
+        answers: list[dict[str, Any]] = []
+        last = next((ln for ln in reversed(prompt.splitlines()) if ln.startswith("[user")), "")
+        said = re.search(r"\b(accept|dismiss) #(\d+)(?::\s*(.*))?$", last)
+        if said:
+            answers.append({"id": int(said.group(2)), "action": said.group(1), "reason": (said.group(3) or "").strip()})
+        return _Base(text="", structured={"say": "Thanks, that covers it. Ending the daily.", "ask": [], "end": True, "answers": answers})
     facts = prompt.split("## Your facts", 1)[-1].split("\n## ", 1)[0]
+    if req.node_name == "Daily: Challenger":  # speaks last: the ids of the `Challenge #N` lines (the code keeps 3)
+        ids = [int(n) for n in re.findall(r"^Challenge #(\d+)", facts, re.M)]
+        return _Base(text="", structured={
+            "report": "Fake report: the finished work took its rounds; the open challenges are named below.",
+            "blockers": "", "next": "Decide the challenges that are proven.", "challenges": ids,
+        })
     if "[fake:fail]" in facts:
         return _Base(text="", error="Fake daily failure")
     mid = "so far " if "mid-run" in facts else ""
@@ -740,6 +751,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _Base(text="", structured=_orchestrator_default(req))
     if req.role == "triager":
         return _Base(text="", structured=_triager_default(req))
+    if req.role == "regression_guess":
+        return _Base(text="", structured=_regression_default(req))
     if req.role == "inspector":
         return _Base(text="", structured=_inspector_default(req))
     if req.role == "challenger":
@@ -821,6 +834,15 @@ def _inspector_default(req: AgentRequest) -> dict[str, Any]:
     if not out["notes"] and not out["actions"]:
         out["not_acted"] = [{"what": "the events", "why": "Fake: no evidence names a sibling."}]
     return out
+
+
+def _regression_default(req: AgentRequest) -> dict[str, Any]:
+    """#1215, the guess of the ticket that caused a bug: the `[fake:cause=<ticket>]` marker in the bug text, else the
+    first candidate listed (`- ticket #N: ...`)."""
+    marked = re.search(r"\[fake:cause=(\d+)\]", req.prompt)
+    first = re.search(r"^- ticket #(\d+):", req.prompt, re.MULTILINE)
+    ticket = int(marked.group(1)) if marked else int(first.group(1)) if first else 0
+    return {"ticket": ticket, "why": f"Fake: the bug names code that #{ticket} changed."}
 
 
 def _triager_default(req: AgentRequest) -> dict[str, Any]:

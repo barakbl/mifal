@@ -2073,6 +2073,18 @@ class Runtime:
             await asyncio.to_thread(scorecard.ensure, self.paths, self.engine, key[0], key[1])
         except Exception:  # noqa: BLE001 - the run is over; losing a scorecard must not fail anything
             log.exception("could not build the scorecard of %s/%s", key[0], key[1])
+        await self._owner_patterns()
+
+    async def _owner_patterns(self) -> None:
+        """Owner patterns and cards (#1211); gated by the toggle inside `sweep`. A failure is logged, never raised."""
+        from . import challenger_cards
+
+        try:
+            await asyncio.to_thread(challenger_cards.sweep, self.paths, self.engine, self.project.home, datetime.now(timezone.utc))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a background job; the next run retries
+            log.exception("owner patterns failed")
 
     async def _scorecard_backfill(self) -> None:
         """The scorecards of the last 30 days, once per repo (see scorecard.backfill); nothing when the Challenger is off."""
@@ -2086,6 +2098,7 @@ class Runtime:
             raise
         except Exception:  # noqa: BLE001 - a background job; the next start retries
             log.exception("scorecard backfill failed")
+        await self._owner_patterns()
 
     async def _score_premortem_job(self, number: int) -> None:
         from .. import premortem_score

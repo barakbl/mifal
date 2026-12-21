@@ -561,6 +561,14 @@ class Git(Protocol):
         """Files that still contain conflict markers (unmerged files, or markers in the change against HEAD)."""
         ...
 
+    def blame_commit(self, path: str, start: int, end: int, ref: str = "HEAD") -> list[str]:
+        """The commits that last changed lines `start`..`end` of `path` at `ref` (distinct, [] when it cannot tell)."""
+        ...
+
+    def log_path(self, path: str, ref: str = "HEAD") -> list[tuple[str, int, str]]:
+        """The commits that changed `path` as (sha, commit time in epoch seconds, subject), newest first."""
+        ...
+
     # ---- phase 6 (docs/repo-knowledge.md §2, §6, §7) ----
 
     def ensure_detached_worktree(self, path: Path, ref: str) -> None:
