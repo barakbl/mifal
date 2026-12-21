@@ -31,9 +31,10 @@ from PIL import Image
 from . import design_changes as dc
 from . import design_docs as dd
 from .design_brief import (
-    CARRY_HEADING, clip, decided_line, old_decided_line, parse_brief_markdown, parse_decided, section_items, unanswered,
+    CARRY_HEADING, clip, decided_line, old_decided_line, parse_brief_markdown, parse_decided, section_items, surface_sentence,
+    surfaces_named, unanswered,
 )
-from .design_build import BriefNotApproved, DesignError, NotLatest
+from .design_build import BriefNotApproved, DesignError, NotLatest, _planned
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
 from .design_review import DesignReview
 from .design_spec import (
@@ -514,6 +515,30 @@ def layout_of(body: str) -> dict[str, dict[str, str]]:
             key = item.group(1).lower()
             cur["surface" if key.startswith("surface") else "desktop" if key == "desktop" else "phone"] = item.group(2).strip()
     return out
+
+
+def check_surface(direction: str, tickets: list[Any]) -> list[str]:
+    """Problems when the picked option's `direction` names a surface (drawer, modal, sheet, popover, panel) that no ticket
+    has: the split fell back to a full-window page (#1282). No model. Only the picked option's direction is read."""
+    wanted = [k for k in ("drawer", "modal", "sheet", "popover", "panel") if k in surfaces_named(direction)]
+    if not wanted:
+        return []
+    have: list[tuple[str, str]] = []
+    for t in tickets:
+        for entry in layout_of(getattr(t, "body", "") or "").values():
+            if entry.get("surface", "").strip():
+                have.append((getattr(t, "key", "") or getattr(t, "title", ""), entry["surface"].strip()))
+    named: set[str] = set()
+    for _, surface in have:
+        named |= surfaces_named(surface)
+    if any(k in named for k in wanted):
+        return []
+    kind = wanted[0]
+    seen = "; ".join(f"{k}: {clip(sv, 60)}" for k, sv in have) or "no ticket has a surface line"
+    return [
+        f"the picked option's direction says {clip(surface_sentence(direction, kind), 160)!r} but no ticket has a screen "
+        f"with a {kind} surface ({seen}). Fix the Layout of the ticket that owns it."
+    ]
 
 
 def _decides(text: str) -> bool:
@@ -1215,6 +1240,28 @@ class DesignFinisher:
             "`backend`. If you differ (merge, split, drop or add an item), say so in `notes`, one line each.", "",
         ]
 
+    def _option_info(self, c: _Ctx) -> tuple[str, str]:
+        """(name, direction) of the picked option from the plan; empty when the plan does not hold it."""
+        try:
+            info = _planned(self.b._plan(c.design), c.option)
+        except Exception as exc:  # noqa: BLE001 - a missing plan never blocks the split
+            log.warning("design option plan unreadable: %s", exc)
+            return "", ""
+        if info is None:
+            return "", ""
+        return str(info[1].get("name") or ""), str(info[1].get("direction") or "")
+
+    def _picked_lines(self, c: _Ctx) -> list[str]:
+        name, direction = self._option_info(c)
+        if not (name or direction):
+            return []
+        return [
+            "## The picked option", "",
+            f"Option {c.option.upper()}: {name}. Direction: {direction}".strip(), "",
+            "The picked option's direction and the demo decide the surface of each screen (full-window page, modal, drawer, "
+            "panel in a page, popover, bottom sheet): follow them.", "",
+        ]
+
     def _split_prompt(self, c: _Ctx) -> str:
         known: list[str] = []
         for s in c.brief.screens:
@@ -1228,6 +1275,7 @@ class DesignFinisher:
             "for one run (one coder session): split a ticket that would own more than about 10 requirements or several "
             "independent parts. A ticket that needs another one first lists its key in `blocked_by`.", "",
             *self._issue_split_lines(c),
+            *self._picked_lines(c),
             "## Screens", "", *(known or ["(none: no UI)"]), "",
             "## Screenshots (relative to the design folder)", "", *(self._shot_lines(c) or ["(none)"]), "",
             "## Brief (approved)", "", c.brief_md.strip(), "",
@@ -1242,8 +1290,10 @@ class DesignFinisher:
             "- Each ticket also has a `layout`: one entry per screen it owns, in words, with `desktop` and `phone` (360 wide). "
             "Say the regions and their order, rough sizes, what stays and what swaps between screens, and what scrolls. "
             "Write it from the demo and the screenshots listed below (open them: the shots stay the reference). "
-            "`surface`: say whether the screen is a full-window page or a modal; that is a design decision, never "
-            "`Coder decides`. Use the answers under `## Answers` when the brief has one.",
+            "`surface`: say the surface the design really has: full-window page, modal, drawer (say its side), panel in a "
+            "page, popover, or bottom sheet on a phone, and what lies behind it (the page or board). The picked option "
+            "(`## The picked option`) and the demo decide it: never default to a full-window page. It is a design decision, "
+            "never `Coder decides`. Use the answers under `## Answers` when the brief has one.",
             "- The findings under `Settled in the design review` are decisions: write no acceptance criterion that fixes or "
             "reverses one. Lines of the brief that start with `Decided:` are the same decisions.",
             "- Refer to the requirement ids (`[R3]`) in the acceptance criteria instead of repeating the requirement.",
@@ -1382,6 +1432,8 @@ class DesignFinisher:
             f"{r.ticket}: the criterion {clip(r.criterion, 100)!r} restates a decided finding ({clip(r.finding, 80)})"
             for r in proposal.restated
         )
+        if c.has_ui:
+            warnings.extend(check_surface(self._option_info(c)[1], drafts))
         proposal.warnings = warnings
         self._save_split(c, proposal)
         return proposal

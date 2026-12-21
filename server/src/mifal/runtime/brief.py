@@ -806,6 +806,7 @@ def _plan_layout_block(ctx: BriefContext) -> str:
     if not screens:
         return ""
     text = layout_spec.layout_section(ctx.plan_md)
+    surfaces = layout_spec.surface_lines(issue.body if issue is not None else "")
     return _cap("\n".join([
         "### Plan layout", "",
         "The plan's `## Layout` is checked against the design's shots in every round, with or without built screenshots. "
@@ -813,6 +814,11 @@ def _plan_layout_block(ctx: BriefContext) -> str:
         "with them. A difference that no `product` decision of risk `high` under `## Decisions` approves, or a plan with "
         "no Layout section, is a `blocking` finding tied to no requirement ID that starts with `[Layout]`.", "",
         *layout_spec.shot_lines(screens), "",
+        *([
+            "Surface requirements (from the ticket's `## Layout`): answer each as a row of its own. A built screen or plan "
+            "with a different surface than the ticket names (a full-window page for a drawer, say) is `should_fix` or worse.", "",
+            *[f"- [S{i}] {scr}: surface is {sv} (verify: plan and built screenshot)" for i, (scr, sv) in enumerate(surfaces, 1)], "",
+        ] if surfaces else []),
         "The plan's Layout:" if text else "The plan has no `## Layout` section.",
         *([text] if text else []),
     ]), 6 * 1024)

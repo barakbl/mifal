@@ -616,6 +616,15 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   Phone, no `TODO`) reuses the entry of another ticket of the split (the one owning most of the screen's states, then the
   earlier one), marked `- From: T3 (same screen)` under its `###` line. A ticket's own entry always wins; with no source
   the `TODO` lines stay and `check_layout` refuses them.
+  **The surface is the picked option's** (#1282): the split prompt has a `## The picked option` section (its name and direction
+  from `options.json`) and says that it decides the surface together with the demo. The surface may be a full-window page,
+  modal, drawer (with its side), panel in a page, popover, or bottom sheet on a phone, and what lies behind it. Finish then
+  checks the answer without a model (`check_surface`): when the picked option's direction names a drawer, modal, sheet,
+  popover or panel and no ticket has a screen with that surface, the proposal gets a warning that quotes the option's
+  sentence and lists each ticket's surface. It is shown with the other split warnings before anything is created; another
+  option's direction is never read, and an option that names no surface reports nothing. The Spec review's brief lists each
+  surface line of the ticket as an `[S1]` requirement under `### Plan layout`: a different surface than the ticket names is
+  `should_fix` or worse.
 - **Split editor**: the person edits titles, bodies, order and blocked-by links, and per ticket the workflow (default: the
   repo's first active `dev` workflow) and "Start now".  Add ticket and the Backend checkbox are described above.
 - **Flow map** (`design_flows.py`): Finish splits a design by screen, so the clicks *between* screens belonged to no ticket
