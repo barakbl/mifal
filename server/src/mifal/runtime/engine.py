@@ -2833,6 +2833,7 @@ class Runtime:
             base = await asyncio.to_thread(fact_checks.resolve_base, self.project, self.ports.github)
             ran = await asyncio.to_thread(
                 fact_checks.run_due, self.engine, git, self.paths, base, datetime.now(timezone.utc), home=self.project.home,
+                hold=fact_checks.hold_from_thread(self._git_lock, asyncio.get_running_loop()),
             )
             if ran:
                 log.info("fact checks run: %s", ran)
