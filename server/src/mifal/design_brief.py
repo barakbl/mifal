@@ -263,6 +263,30 @@ SURFACE_RE = re.compile(
 )
 
 
+#: the surfaces a screen can live on, in the order they are named: kind -> words that name it
+SURFACES: dict[str, re.Pattern[str]] = {
+    "drawer": re.compile(r"\bdrawers?\b", re.I),
+    "modal": re.compile(r"\bmodals?\b|\bdialogs?\b", re.I),
+    "sheet": re.compile(r"\bsheets?\b", re.I),
+    "popover": re.compile(r"\bpopovers?\b", re.I),
+    "panel": re.compile(r"\bpanels?\b", re.I),
+    "page": re.compile(r"\bfull[- ]?(?:window|screen)\b|\bfull\s+(?:\S+\s+)?page\b|\bown page\b|\bseparate page\b", re.I),
+}
+
+
+def surfaces_named(text: str) -> set[str]:
+    """The kinds of surface (`SURFACES`) that `text` names."""
+    return {kind for kind, rx in SURFACES.items() if rx.search(text or "")}
+
+
+def surface_sentence(text: str, kind: str) -> str:
+    """The sentence of `text` that names the surface `kind` (the first one)."""
+    for part in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+        if SURFACES[kind].search(part):
+            return part.strip()
+    return (text or "").strip()
+
+
 def surface_questions(markdown: str) -> list[str]:
     """The open questions that ask for the surface of a screen (modal or full window)."""
     return [q for q in section_items(markdown, "## Open questions") if SURFACE_RE.search(q)]

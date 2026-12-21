@@ -786,3 +786,22 @@ def test_only_the_spec_review_step_reads_the_runs_shots(tmp_path) -> None:
         await h.rt.stop()
 
     run(main())
+
+
+def test_the_spec_reviews_brief_lists_the_tickets_surface_as_a_requirement(project, tmp_path) -> None:
+    from test_runner_brief import make_ctx, spec_node
+
+    from mifal.runtime.brief import build_brief
+    from mifal.runtime.ports import GhIssueDetail
+
+    root = Path(__file__).resolve().parents[2]
+    body = design_1014_body().replace(
+        "### New repo form\n- Desktop", "### New repo form\n- Surface (design decision): side drawer over the board\n- Desktop", 1,
+    )
+    ctx = make_ctx(
+        project, tmp_path, role="reviewer", issue=GhIssueDetail(number=7, title="Build", body=body, comments=[]),
+        worktree=root, plan_md="## Goal\n\nx\n", node=spec_node(),
+    )
+    prompt = build_brief(ctx).prompt
+    assert "- [S1] New repo form: surface is side drawer over the board" in prompt
+    assert "`should_fix` or worse" in prompt

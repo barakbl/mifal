@@ -93,3 +93,26 @@ def shot_lines(screens: list[dict[str, Any]]) -> list[str]:
         shots = " | ".join(f"{vp}: {s['shots'][vp]}" for vp in VIEWPORTS if vp in s["shots"])
         lines.append(f"- {name}: {shots}")
     return lines
+
+
+_SURFACE_LINE = re.compile(r"^\s*[-*]\s+Surface(?: \(design decision\))?\s*:\s*(.*)$", re.I)
+
+
+def surface_lines(body: str | None) -> list[tuple[str, str]]:
+    """`(screen, surface)` per screen of the ticket's `## Layout` that has a non-empty surface line, in order."""
+    m = re.search(r"^## Layout[ \t]*$", body or "", re.M)
+    if m is None:
+        return []
+    rest = body[m.end():]
+    nxt = re.search(r"^## ", rest, re.M)
+    out: list[tuple[str, str]] = []
+    cur = ""
+    for line in (rest[: nxt.start()] if nxt else rest).splitlines():
+        h = re.match(r"^###\s+(.+?)\s*$", line)
+        if h:
+            cur = " ".join(h.group(1).split())
+            continue
+        item = _SURFACE_LINE.match(line)
+        if item and cur and item.group(1).strip():
+            out.append((cur, item.group(1).strip()))
+    return out
