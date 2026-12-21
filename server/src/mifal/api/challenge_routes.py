@@ -243,7 +243,7 @@ async def look(body: ChallengeLookRequest, request: Request) -> ChallengeLookRes
         if run is None:
             raise ApiError(422, f"error: challenge {row.id} has no run in its evidence. next: ask for a look at a run: {{\"run\": \"12/1\"}}", "challenge_refused")
     try:
-        return await challenger_look.look(ctx.runtime, run or "", ctx.runtime.manager_clock(), body.challenge_id)
+        return await challenger_look.look(ctx.runtime, run or "", ctx.runtime.manager_clock(), body.challenge_id, body.question, body.subject)
     except challenge_budget.BudgetRefused as exc:
         raise ApiError(429, exc.message, challenge_budget.BLOCKED) from exc
     except challenges.ChallengeError as exc:

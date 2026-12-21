@@ -1,4 +1,4 @@
-import type { Challenge, ChallengeBudget, ChallengeOutcome, ChallengeState, ChallengeTarget } from '@/lib/api/types'
+import type { Challenge, ChallengeBudget, ChallengeOutcome, ChallengeState, ChallengeTarget, Ruling } from '@/lib/api/types'
 
 export const TARGETS: readonly ChallengeTarget[] = ['brain', 'run', 'setup', 'owner']
 /** The filter chips name the four places a doubt can point at. */
@@ -73,3 +73,48 @@ export const dayLabel = (iso: string | Date): string =>
 
 /** The card's name in the design and the CLI: ch-0145. */
 export const chId = (id: number): string => `ch-${String(id).padStart(4, '0')}`
+
+export const STATE_LABEL: Record<ChallengeState, string> = { new: 'New', testing: 'Testing', your_call: 'Your call', applied: 'Applied', closed: 'Closed' }
+
+/** The ticket a draft files: its first sentence is the title, the whole draft and the trade are the body. */
+export function draftOf(c: Pick<Challenge, 'id' | 'proposal_text' | 'trade'>): { title: string; body: string } {
+  const first = c.proposal_text.split(/(?<=[.!?])\s|\n/)[0]?.trim() || `Challenge ch-${c.id}`
+  const title = first.length > 90 ? `${first.slice(0, 89)}…` : first
+  const body = [c.proposal_text, c.trade && `You get: ${c.trade}`, `From Challenger card ch-${String(c.id).padStart(4, '0')}.`].filter(Boolean).join('\n\n')
+  return { title, body }
+}
+
+/** The server files a ticket draft against a note: the brain B1 card's subject, or the first note evidence (else 422). */
+export const hasNote = (c: Pick<Challenge, 'target' | 'kind' | 'subject' | 'evidence'>): boolean =>
+  (c.target === 'brain' && c.kind === 'B1' && Boolean(c.subject)) || c.evidence.some((e) => e.type === 'note' && Boolean(e.ref))
+
+export const cardRef = (id: number): string => `ch-${String(id).padStart(4, '0')}`
+
+/** The primary action's label, by what the card proposes. An own action is already done: no Accept. */
+export function acceptLabel(c: Pick<Challenge, 'proposal_kind'>): string | null {
+  switch (c.proposal_kind) {
+    case 'ticket_draft': return 'Create ticket'
+    case 'setting_change': return 'Apply setting'
+    case 'own_action': return null
+    default: return 'Accept'
+  }
+}
+
+/** The undone card: the Undo was recorded on its effect. */
+export const wasUndone = (c: Pick<Challenge, 'effect'>): boolean => Boolean(c.effect?.undone_at)
+
+/** A fact check ref on a card is the check's id once the server wrote it (older cards keep a description). */
+export const factCheckId = (refs: string[]): number | null => {
+  const r = refs.find((x) => /^\d+$/.test(x))
+  return r ? Number(r) : null
+}
+
+/**
+ * The owner card that raised a ruled pattern again: same pattern, a different card, still open, and its cases (one
+ * evidence row each) at least double the ruling's `case_count`. That is the server's "facts changed a lot" rule.
+ */
+export const raisedAgain = (r: Ruling, owner: Challenge[]): Challenge | undefined =>
+  r.revoked_at == null
+    ? owner.find((c) => c.pattern_key === r.pattern_key && c.id !== r.challenge_id && c.state !== 'closed' && c.evidence.length >= 2 * r.case_count)
+    : undefined
+

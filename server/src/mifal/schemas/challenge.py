@@ -288,6 +288,8 @@ class ChallengeLookRequest(BaseModel):
 
     run: str | None = None
     challenge_id: int | None = None
+    question: str = Field("", max_length=2000)  # #1202 "Challenge this": the owner's doubt, in their words
+    subject: str = Field("", max_length=200)  # what it is about (a note, a reviewer, a setting)
 
     @model_validator(mode="after")
     def _one(self):

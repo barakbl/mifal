@@ -10,6 +10,8 @@ import { CHALLENGER_TOGGLE } from './challengerForm'
 import { controlCls, describedBy, NumberField, SettingRow, useFieldIds } from './fields'
 import type { FormErrors, FormValues } from './forms'
 import { SectionCard } from './layout'
+import { ChallengeThis } from '@/features/challenger/ChallengeThis'
+import { useRepos } from '@/lib/repo'
 import { MODEL_PRESETS } from './model'
 
 interface Props { values: FormValues; set: (k: string, v: string) => void; errors: FormErrors }
@@ -26,6 +28,7 @@ function Num({ field, label, help, unit, testId, values, set, errors, decimal }:
 
 /** The Challenger's section of the global settings: the on/off toggle (saved at once) and the budget and limits (saved with the form). */
 export function ChallengerSection({ values, set, errors }: Props) {
+  const lastRepo = useRepos().data?.last_repo ?? null
   const qc = useQueryClient()
   const features = useFeatures()
   const on = features.data?.toggles.find((t) => t.name === CHALLENGER_TOGGLE)?.state === 'on'
@@ -76,6 +79,11 @@ export function ChallengerSection({ values, set, errors }: Props) {
             </SelectContent>
           </Select>
         </SettingRow>
+        {lastRepo && (
+          <div className="flex justify-end py-1" data-testid="settings-challenger-model-challenge">
+            <ChallengeThis repo={lastRepo} className="max-md:h-11" target={{ subject: `Model ${current || 'default'} for looks`, title: 'Challenge this model', suggestion: `Is ${current || 'the default model'} worth its price for looks and fact checks?` }} />
+          </div>
+        )}
         <SettingRow label="Effort" htmlFor={effort.id} descId={effort.descId} testId="settings-challenger-effort">
           <Select value={values.ch_effort ?? 'high'} items={efforts} onValueChange={(v) => set('ch_effort', v as string)}>
             <SelectTrigger id={effort.id} data-testid="settings-challenger-effort-select" className={cn('w-full capitalize', controlCls)}>

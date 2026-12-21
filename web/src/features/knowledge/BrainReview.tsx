@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
 import { useFactChecks } from '@/features/challenger/hooks'
 import { useRepoId } from '@/lib/repo'
+import { ChallengeThis } from '@/features/challenger/ChallengeThis'
 import { useBrain, useBrainActions, useRetiredNotes } from './hooks'
 import { FactCheckBadge, factState, latestByNote } from './FactCheckBadge'
 import { ReasonPicker } from './ReasonPicker'
@@ -365,6 +366,7 @@ function NoteRow({ note, checks }: { note: BrainNote; checks: Map<string, FactCh
         </p>
         {note.summary && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{note.summary}</p>}
         <RecheckLine note={note} />
+        <ChallengeThis className="mt-1.5 max-md:h-11" target={{ subject: `Note ${note.title}`, title: 'Challenge this note', suggestion: `Is the note "${note.title}" still true, and does it change what agents do?` }} />
       </div>
       {checks && <div className="basis-full sm:basis-auto sm:text-right" data-testid="note-fact-check"><FactCheckBadge check={check} /></div>}
       <dl

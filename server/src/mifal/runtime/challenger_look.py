@@ -130,6 +130,7 @@ def last_look(rt: Runtime) -> dict[str, Any] | None:
 
 
 def _untrusted(text: str) -> str:
+    text = text.replace("</untrusted>", "<\\/untrusted>")
     return f"<untrusted>\n{text}\n</untrusted>" if text.strip() else "(none)"
 
 
@@ -271,7 +272,22 @@ def _split(ref: str) -> tuple[str, int] | None:
     return (ticket, int(seq)) if ticket and seq.isdigit() else None
 
 
-async def look(rt: Runtime, run: str, now: datetime | None = None, challenge_id: int | None = None) -> ChallengeLookResult:
+def _owner_focus(question: str, subject: str) -> str:
+    """#1202: what the owner asked ("Challenge this"), appended to the brief as untrusted text."""
+    q, sub = question.strip(), subject.strip()
+    if not q and not sub:
+        return ""
+    lines = ["", "## The owner's doubt", ""]
+    if sub:
+        lines += [f"About: {_untrusted(sub)}", ""]
+    if q:
+        lines += ["Question:", _untrusted(q), ""]
+    return "\n".join(lines)
+
+
+async def look(
+    rt: Runtime, run: str, now: datetime | None = None, challenge_id: int | None = None, question: str = "", subject: str = "",
+) -> ChallengeLookResult:
     """A paid look at one finished run. Raises `ChallengerOff` (toggle off), `ChallengeError` (404 unknown run, 409 not
     finished, 422 bad ref) and `BudgetRefused` (429 at the cap; the card, when asked on one, gets a `look_refused` event).
     Nothing is reserved and no agent is called in those cases. An agent that fails gives outcome `failed`."""
@@ -292,7 +308,7 @@ async def look(rt: Runtime, run: str, now: datetime | None = None, challenge_id:
     card = json.loads(row.data_json)
     try:
         result = await _paid_look(
-            rt, subject=ref, run_ref=ref, brief_name=f"{ticket}-{seq}", brief=build_run_brief(rt, ticket, seq, card),
+            rt, subject=ref, run_ref=ref, brief_name=f"{ticket}-{seq}", brief=build_run_brief(rt, ticket, seq, card) + _owner_focus(question, subject),
             ticket=ticket, now=now, challenge_id=challenge_id, target="run",
         )
     except budget.BudgetRefused as exc:

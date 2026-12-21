@@ -1,0 +1,32 @@
+openapi: 3.1.0
+info: {title: Challenger look question, version: '1'}
+paths:
+  /api/repos/{repo}/challenges/look:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                run: {type: string, nullable: true}
+                challenge_id: {type: integer, nullable: true}
+                question: {type: string, default: ''}
+                subject: {type: string, default: ''}
+            examples:
+              run:
+                value: {run: '12/1', question: 'Why did review loop twice?'}
+      responses:
+        '200':
+          description: The outcome of the look
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  outcome: {type: string}
+                  challenge_id: {type: integer, nullable: true}
+                  reason: {type: string}
+                  cost_usd: {type: number, default: 0}
+                  what_happened: {type: string, default: ''}
+              example: {outcome: card, challenge_id: 150, reason: ''}
