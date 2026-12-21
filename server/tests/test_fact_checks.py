@@ -88,30 +88,34 @@ def test_a_check_that_holds(engine, git, paths, home, repo):
     assert len(worktrees(repo)) == 1 and not list((paths.root / "fact-checks").iterdir())
 
 
-def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, paths, home, repo):
+def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, paths, home, repo, monkeypatch):
     with Session(engine) as s:
         from mifal.db import ChallengeRow
 
         s.add(ChallengeRow(target="brain", kind="B1", subject="x", title="?"))
         s.commit()
+        challenge_id = s.exec(select(ChallengeRow.id)).one()
     seen: list[int] = []
-    fc.on_flip.append(lambda r: seen.append(r.id or 0))
-    try:
-        cid = fc.create(engine, NOW, subject_kind="challenge", subject="1", script="grep -q alpha fact.txt").id or 0
-        assert run(engine, git, paths, home, cid).last_result == "holds"
-        assert run(engine, git, paths, home, cid, at(1)).last_result == "holds"
-        assert seen == []
-        (repo / "fact.txt").write_text("beta\n")
-        sh("git", "commit", "-am", "change", cwd=repo)
-        sh("git", "push", "origin", "main", cwd=repo)
-        assert run(engine, git, paths, home, cid, at(2)).last_result == "flipped"
-        assert run(engine, git, paths, home, cid, at(3)).last_result == "flipped"  # no second flip
-    finally:
-        fc.on_flip.clear()
+    monkeypatch.setattr(fc, "on_flip", [lambda r: seen.append(r.id or 0)])  # this test's own list: no other hook, no clear()
+    cid = fc.create(engine, NOW, subject_kind="challenge", subject=str(challenge_id), script="grep -q alpha fact.txt").id or 0
+
+    def verdict(day: int) -> str:
+        row = run(engine, git, paths, home, cid, at(day))
+        last = fc.history(engine, cid)[0]  # a failure shows the script's output, the copy error and the commit it ran on
+        return f"{row.last_result}: {row.last_output} (exit {last.exit_code}, commit {last.commit[:9]})"
+
+    assert verdict(0).startswith("holds"), "first run"
+    assert verdict(1).startswith("holds"), "second run"
+    assert seen == []
+    (repo / "fact.txt").write_text("beta\n")
+    sh("git", "commit", "-am", "change", cwd=repo)
+    sh("git", "push", "origin", "main", cwd=repo)
+    assert verdict(2).startswith("flipped"), "after the fixture commit"
+    assert verdict(3).startswith("flipped"), "no second flip"
     assert seen == [cid]
     with Session(engine) as s:
         events = s.exec(select(ChallengeEventRow).where(ChallengeEventRow.kind == "fact_check_flipped")).all()
-    assert len(events) == 1 and events[0].who == "rule" and events[0].challenge_id == 1
+    assert len(events) == 1 and events[0].who == "rule" and events[0].challenge_id == challenge_id
     assert [r.result for r in fc.history(engine, cid)] == ["flipped", "flipped", "holds", "holds"]
 
 
@@ -240,20 +244,18 @@ def test_an_exit_code_above_128_that_is_not_expected_is_an_error_not_a_flip(engi
     assert run(engine, git, paths, home, make(engine, "exit 2")).last_result == "flipped"
 
 
-def test_a_flip_after_a_timeout_or_an_error_is_still_a_flip(engine, git, paths, home, repo):
+def test_a_flip_after_a_timeout_or_an_error_is_still_a_flip(engine, git, paths, home, repo, monkeypatch):
     seen: list[int] = []
-    fc.on_flip.append(lambda r: seen.append(r.id or 0))
-    try:
-        cid = make(engine, "grep -q alpha fact.txt")
-        assert run(engine, git, paths, home, cid).last_result == "holds"
-        run(engine, git, paths, home, cid, at(1), execute=lambda *a, **k: fc.RawResult("timeout"))
-        run(engine, git, paths, home, cid, at(2), execute=lambda *a, **k: fc.RawResult("error"))
-        (repo / "fact.txt").write_text("beta\n")
-        sh("git", "commit", "-am", "change", cwd=repo)
-        sh("git", "push", "origin", "main", cwd=repo)
-        assert run(engine, git, paths, home, cid, at(3)).last_result == "flipped"
-    finally:
-        fc.on_flip.clear()
+    monkeypatch.setattr(fc, "on_flip", [lambda r: seen.append(r.id or 0)])
+    cid = make(engine, "grep -q alpha fact.txt")
+    assert run(engine, git, paths, home, cid).last_result == "holds"
+    run(engine, git, paths, home, cid, at(1), execute=lambda *a, **k: fc.RawResult("timeout"))
+    run(engine, git, paths, home, cid, at(2), execute=lambda *a, **k: fc.RawResult("error"))
+    (repo / "fact.txt").write_text("beta\n")
+    sh("git", "commit", "-am", "change", cwd=repo)
+    sh("git", "push", "origin", "main", cwd=repo)
+    row = run(engine, git, paths, home, cid, at(3))
+    assert row.last_result == "flipped", f"{row.last_result}: {row.last_output}"
     assert seen == [cid]
 
 
@@ -309,3 +311,34 @@ def test_the_checks_a_merge_queued_go_first(engine, git, paths, home):
         run(engine, git, paths, home, i)
     fc.mark_files_changed(engine, ["z.py"], at(8), home=home)
     assert fc.run_due(engine, git, paths, "main", at(8), home=home, limit=2) == [ids[4], ids[0]]
+
+
+def test_a_script_whose_output_closes_before_it_exits_keeps_its_exit_code(engine, git, paths, home):
+    """The pipe reaches EOF while the process is still alive: the group must not be killed before it exits (-9, `error`)."""
+    script = "exec >&-; i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; exit 3"
+    row = run(engine, git, paths, home, make(engine, script, expect_exit=3))
+    assert row.last_result == "holds", f"{row.last_result}: {row.last_output}"
+
+
+def test_a_script_that_closes_its_output_and_works_on_still_flips(engine, git, paths, home):
+    """The wait after the output closes is the check's own deadline, not a fixed grace: the `sleep` is in the script."""
+    row = run(engine, git, paths, home, make(engine, "exec >/dev/null 2>&1; sleep 3; exit 1"))
+    assert row.last_result == "flipped", f"{row.last_result}: {row.last_output}"
+
+
+def test_a_script_that_closes_its_output_and_outlasts_the_deadline_times_out(engine, git, paths, home):
+    row = run(engine, git, paths, home, make(engine, "exec >&- 2>&-; sleep 30"), timeout_override_s=1.0)
+    assert row.last_result == "timeout", f"{row.last_result}: {row.last_output}"
+
+
+@pytest.mark.parametrize(
+    ("script", "kw", "result"),
+    [
+        ("exec >&- 2>&-; sleep 0.4; exit 0", {}, "holds"),
+        ("exec >&- 2>&-; sleep 0.4; exit 1", {}, "flipped"),
+        ("echo alpha; exec >&- 2>&-; sleep 0.4; exit 3", {"expect_exit": 3, "expect_contains": "alpha"}, "holds"),
+    ],
+)
+def test_a_short_script_that_closes_its_output_early_keeps_its_exit_code(engine, git, paths, home, script, kw, result):
+    row = run(engine, git, paths, home, make(engine, script, **kw))
+    assert row.last_result == result, f"{row.last_result}: {row.last_output}"

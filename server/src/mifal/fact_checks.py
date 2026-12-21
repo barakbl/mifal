@@ -236,6 +236,11 @@ def _collect(proc: subprocess.Popen[bytes], deadline: float) -> tuple[bytes, str
                     return bytes(buf), "overflow"
                 continue
             eof = True
+        if eof:  # the output is closed, but the script may still be running (GNU grep closes stdout just before it
+            try:  # exits): let it, up to the deadline; killing it now could turn its exit code into -9
+                proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                return bytes(buf), "timeout"
         if eof or proc.poll() is not None:
             if not eof:  # the script ended but a background child may hold the pipe: take what is there, no more
                 while _select.select([fd], [], [], 0)[0]:
