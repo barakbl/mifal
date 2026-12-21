@@ -26,9 +26,9 @@ from sqlmodel import Session, col, select
 
 from .. import challenges
 from ..challenges import ChallengeDraft, ChallengerOff
-from ..db import ChallengeCaseRow, FindingRow, SettingRow, SuggestionRow
+from ..db import FindingRow, SettingRow, SuggestionRow
 from ..schemas import RunRecord
-from . import scorecard
+from . import challenger_proposals as proposals, scorecard
 from .finding_outcomes import ACCEPTED_OUTCOMES
 from .paths import RuntimePaths
 
@@ -96,24 +96,18 @@ def _open(
     engine: Engine, paths: RuntimePaths, draft: ChallengeDraft, now: datetime, home: Any,
 ) -> challenges.OpenResult | None:
     """Open one case, once per (kind, subject, run): a rebuilt card or a repeated pass adds no second case."""
-    with Session(engine) as s:
-        seen = s.exec(select(ChallengeCaseRow.id).where(
-            ChallengeCaseRow.kind == draft.kind, ChallengeCaseRow.subject == draft.subject,
-            ChallengeCaseRow.run_ref == draft.run_ref,
-        )).first()
-    if seen is not None:
-        return None
-    return challenges.open_challenge(engine, paths, draft, now, who="rule", home=home)
+    return challenges.open_once(engine, paths, draft, now, who="rule", home=home)
 
 
 def _draft(
     rule: str, target: str, subject: str, title: str, claim: str, evidence: list[dict[str, str]], run_ref: str,
-    cost: float, cost_unit: str, proposal: str = "none", amount: float | None = None,
+    cost: float, cost_unit: str, proposal: str = "none", amount: float | None = None, text: str = "",
 ) -> ChallengeDraft:
     return ChallengeDraft(
         target=target, kind=rule, subject=subject, title=title, claim=claim, evidence=evidence, run_ref=run_ref,
         cost_usd=round(cost, 6), proposal_kind=proposal, ugly=UGLY[rule], cost_amount=round(cost if amount is None else amount, 2),
         cost_unit=cost_unit,
+        proposal_text=text,
     )
 
 
@@ -175,6 +169,12 @@ def _r1(card: dict[str, Any], median: float | None) -> list[ChallengeDraft]:
     )]
 
 
+def _tune(reviewer: str, problem: str, run: str, done: str) -> dict[str, Any]:
+    """The proposal of a reviewer rule: a ticket that tunes the reviewer's agent file in `.mifal/agents/`."""
+    p = proposals.ticket(f"Tune the reviewer {reviewer}", f"{problem} Look at the agent file of {reviewer} in .mifal/agents/.", [run], done)
+    return {"proposal": p["proposal_kind"], "text": p["proposal_text"]}
+
+
 def _false_alarm_rounds(rows: list[FindingRow]) -> dict[str, list[FindingRow]]:
     rounds: dict[tuple[str, int], list[FindingRow]] = {}
     for f in rows:
@@ -192,7 +192,9 @@ def _r3(card: dict[str, Any], rows: list[FindingRow]) -> list[ChallengeDraft]:
             "R3", "run", reviewer, "Was this review round a false alarm?",
             f"Every serious finding of a {reviewer} round in run {t}/{n} ended not confirmed.",
             [{"type": "finding", "ref": str(fs[0].id), "fact": f"{len(fs)} serious finding(s), none confirmed"}],
-            f"{t}/{n}", _cost(card), "USD in this run",
+            f"{t}/{n}", _cost(card), "USD in this run", **_tune(
+                reviewer, f"Every serious finding of a {reviewer} round in run {t}/{n} ended not confirmed.", f"{t}/{n}",
+                "the reviewer's instructions no longer raise findings that end not confirmed."),
         )
         for reviewer, fs in sorted(_false_alarm_rounds(rows).items()) if fs[0].id is not None
     ]
@@ -210,7 +212,9 @@ def _r4(card: dict[str, Any]) -> list[ChallengeDraft]:
             "R4", "run", reviewer, "Why was this finding raised again?",
             f"{count} serious finding(s) of {reviewer} in run {t}/{n} were raised again after a fix round.",
             [_ev(t, n, f"{count} serious finding(s) of {reviewer} raised again")], f"{t}/{n}", _cost(card),
-            "USD in this run",
+            "USD in this run", **_tune(
+                reviewer, f"{count} serious finding(s) of {reviewer} in run {t}/{n} were raised again after a fix round.",
+                f"{t}/{n}", "a finding the Coder fixed is not raised again for the same reason."),
         )
         for reviewer, count in _by_outcome(card, "raised_again").items()
     ]
@@ -225,7 +229,9 @@ def _r5(card: dict[str, Any]) -> list[ChallengeDraft]:
             "R5", "run", reviewer, "Why was this PR delivered with serious findings open?",
             f"Run {t}/{n} was delivered with {count} serious finding(s) of {reviewer} still open.",
             [_ev(t, n, f"{count} serious finding(s) of {reviewer} open at delivery")], f"{t}/{n}", _cost(card),
-            "USD in this run",
+            "USD in this run", **_tune(
+                reviewer, f"Run {t}/{n} was delivered with {count} serious finding(s) of {reviewer} still open.",
+                f"{t}/{n}", "a PR is not delivered with a serious finding open unless the owner chose to leave it."),
         )
         for reviewer, count in _by_outcome(card, "open_at_delivery").items()
     ]
@@ -246,9 +252,16 @@ def _r6(
     message = record.error.message if record and record.error else ""
     before = bool(message) and earlier(reason, _norm(message))
     fact = f"failed with {reason}; first cause: {cause}; the same failure text before: {'yes' if before else 'no'}"
+    extra: dict[str, Any] = {}
+    if first is not None:  # a first cause in the step records is something to fix; without one there is nothing to name
+        p = proposals.ticket(
+            f"Fix why run {t}/{n} failed at {first.id}", f"Run {t}/{n} {fact}." + (f" Failure text: {message[:200]}" if message else ""),
+            [f"{t}/{n}"], "the same ticket's run no longer fails with this reason.",
+        )
+        extra = {"proposal": p["proposal_kind"], "text": p["proposal_text"]}
     return [_draft(
         "R6", "run", reason, "Why did this run fail, and has it failed this way before?",
-        f"Run {t}/{n} {fact}.", [_ev(t, n, fact)], f"{t}/{n}", _cost(card), "USD in this run",
+        f"Run {t}/{n} {fact}.", [_ev(t, n, fact)], f"{t}/{n}", _cost(card), "USD in this run", **extra,
     )]
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -29,6 +30,12 @@ CARD_CASES = 3  # cases of one (kind, subject) ...
 CARD_DAYS = 30  # ... within this many days make a card
 CARD_COST_USD = 10.0  # or one case of this cost
 DROPPED = "dropped_missing_evidence"
+RULE_WAIT_MAX = 3  # cards made by rules that wait in `your_call` per target (#1276); the others stay `new`
+WAITING_TARGETS = ("brain", "run", "setup")  # the owner cards have their own limit (`owner_cards_open_max`)
+COMES_BACK = 1.5  # a dismissed measured card comes back when its share or size is this many times what it was
+
+#: one writer of cards at a time: the count of waiting cards and the move to `your_call` are one step
+_LOCK = threading.RLock()
 
 TARGETS = ("brain", "run", "setup", "owner")
 STATES = ("new", "testing", "your_call", "applied", "closed")
@@ -98,6 +105,11 @@ class ChallengeDraft:
     cost_amount: float | None = None
     cost_unit: str = ""
     pattern_key: str = ""
+    action: str = ""  # an `own_action` proposal as fields: one of `challenger_actions.ACTIONS` ...
+    action_note: str = ""  # ... and the note it is for
+    source: str = ""  # rule | look | owner; "" = `look` with `force_card`, `owner` for the owner target, else `rule`
+    measure: dict[str, Any] = field(default_factory=dict)  # what a measured rule (B5, B7, B10) saw
+    linked_ticket: int | None = None  # the open ticket that already fixes the cause: the card links it
 
 
 @dataclass
@@ -223,7 +235,7 @@ def open_challenge(
         _count_dropped(engine)
         log.info("challenge %s/%s dropped: %s", draft.kind, draft.subject, reason)
         return OpenResult("dropped", reason)
-    with Session(engine) as s:
+    with _LOCK, Session(engine) as s:
         case = ChallengeCaseRow(
             kind=draft.kind, subject=draft.subject, target=draft.target, run_ref=draft.run_ref,
             evidence_json=json.dumps(draft.evidence, ensure_ascii=False), cost_usd=draft.cost_usd, at=_iso(now),
@@ -256,26 +268,188 @@ def open_challenge(
         if not force_card and len(cases) < CARD_CASES and not any((c.cost_usd or 0) >= CARD_COST_USD for c in cases):
             s.commit()
             return OpenResult("note", "a note on the run's scorecard: not enough cases for a card", case_id=case.id)
-        card = ChallengeRow(
-            target=draft.target, kind=draft.kind, subject=draft.subject,
-            pattern_key=draft.pattern_key or f"{draft.kind}:{draft.subject}", title=draft.title, claim=draft.claim,
-            evidence_json="[]", evidence_level=draft.evidence_level, proposal_kind=draft.proposal_kind,
-            proposal_text=draft.proposal_text, trade=draft.trade, ugly=draft.ugly, cost_amount=draft.cost_amount,
-            cost_unit=draft.cost_unit, state="new", created_at=_iso(now), updated_at=_iso(now),
-        )
-        s.add(card)
-        s.flush()
-        merged: list[dict[str, str]] = []
-        for c in cases:
-            c.challenge_id = card.id
-            s.add(c)
-            merged = _merge_evidence(merged, json.loads(c.evidence_json))
-        card.evidence_json = json.dumps(merged, ensure_ascii=False)
-        _event(s, card.id or 0, now, "opened", who, draft.claim or draft.title, to_state="new",
-               data={"cases": len(cases)})
-        challenge_ledger.opened(s, card, now)
+        card = _new_card(s, draft, cases, now, who, force_card)
         s.commit()
         return OpenResult("card", challenge_id=card.id, case_id=case.id)
+
+
+def _new_card(
+    s: Session, draft: ChallengeDraft, cases: list[ChallengeCaseRow], now: datetime, who: str, force_card: bool,
+) -> ChallengeRow:
+    """A new card from its cases. A card with a proposal goes to `your_call` at once (a rule card only while the target has
+    a free place, #1276); one without stays `new`."""
+    source = draft.source or ("look" if force_card else "owner" if draft.target == "owner" else "rule")
+    card = ChallengeRow(
+        target=draft.target, kind=draft.kind, subject=draft.subject,
+        pattern_key=draft.pattern_key or f"{draft.kind}:{draft.subject}", title=draft.title, claim=draft.claim,
+        evidence_json="[]", evidence_level=draft.evidence_level, proposal_kind=draft.proposal_kind,
+        proposal_text=draft.proposal_text, trade=draft.trade, ugly=draft.ugly, cost_amount=draft.cost_amount,
+        cost_unit=draft.cost_unit, state="new", created_at=_iso(now), updated_at=_iso(now), source=source,
+        action=draft.action, action_note=draft.action_note, linked_ticket=draft.linked_ticket, measure_json=json.dumps(draft.measure, ensure_ascii=False),
+    )
+    s.add(card)
+    s.flush()
+    merged: list[dict[str, str]] = []
+    for c in cases:
+        c.challenge_id = card.id
+        s.add(c)
+        merged = _merge_evidence(merged, json.loads(c.evidence_json))
+    card.evidence_json = json.dumps(merged, ensure_ascii=False)
+    _event(s, card.id or 0, now, "opened", who, draft.claim or draft.title, to_state="new",
+           data={"cases": len(cases)})
+    challenge_ledger.opened(s, card, now)
+    if card.proposal_kind != "none" and (card.source != "rule" or _has_place(s, card.target)):
+        _move(s, card, "your_call", now, who, "a proposal waits for the owner", None)
+    return card
+
+
+def open_once(
+    engine: Engine, paths: RuntimePaths, draft: ChallengeDraft, now: datetime, *, who: str = "rule", home: Any = None,
+    note_exists: Callable[[str], bool] = lambda _id: False,
+) -> OpenResult | None:
+    """`open_challenge`, once per (kind, subject, run): a case is a run that showed the finding, not a day that passed. A
+    repeated pass, or a run counted before (also by a card the owner dismissed), adds nothing: None."""
+    with _LOCK:
+        with Session(engine) as s:
+            seen = s.exec(select(ChallengeCaseRow.id).where(
+                ChallengeCaseRow.kind == draft.kind, ChallengeCaseRow.subject == draft.subject,
+                ChallengeCaseRow.run_ref == draft.run_ref,
+            )).first()
+        if seen is not None:
+            return None
+        return open_challenge(engine, paths, draft, now, who=who, home=home, note_exists=note_exists)
+
+
+def measure_grew(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """A dismissed measured card (B5, B7, B10) comes back only when a note's text changed, or its share or size is at least
+    1.5 times what it was."""
+    if new.get("hash") and old.get("hash") != new.get("hash"):
+        return True
+    for key in ("share", "bytes"):
+        was, now_ = old.get(key), new.get(key)
+        if isinstance(was, (int, float)) and isinstance(now_, (int, float)) and was > 0 and now_ >= COMES_BACK * was - 1e-9:
+            return True
+    return False
+
+
+def open_measured(
+    engine: Engine, paths: RuntimePaths, draft: ChallengeDraft, now: datetime, *, who: str = "rule", home: Any = None,
+    note_exists: Callable[[str], bool] = lambda _id: False,
+) -> OpenResult:
+    """A rule that measures many steps or two texts (B5, B7, B10): one measurement is enough for a card. While the card is
+    open a later pass updates its claim and evidence and adds no case. A dismissed card is replaced only when the
+    measure grew (`measure_grew`)."""
+    if not enabled(home):
+        raise ChallengerOff(TOGGLE)
+    reason = check_evidence(engine, paths, draft.evidence, note_exists)
+    if reason is not None:
+        _count_dropped(engine)
+        log.info("challenge %s/%s dropped: %s", draft.kind, draft.subject, reason)
+        return OpenResult("dropped", reason)
+    with _LOCK, Session(engine) as s:
+        newest = s.exec(select(ChallengeRow).where(
+            ChallengeRow.kind == draft.kind, ChallengeRow.subject == draft.subject,
+        ).order_by(col(ChallengeRow.id).desc())).first()
+        if newest is not None and newest.state != "closed":
+            newest.title, newest.claim = draft.title, draft.claim
+            kept = [e for e in json.loads(newest.evidence_json or "[]") if e.get("type") != "step"]  # what other rules added stays
+            newest.evidence_json = json.dumps(_merge_evidence(draft.evidence, kept), ensure_ascii=False)
+            newest.measure_json = json.dumps(draft.measure, ensure_ascii=False)
+            newest.updated_at = _iso(now)
+            s.add(newest)
+            s.commit()
+            return OpenResult("joined", challenge_id=newest.id)
+        if newest is not None and newest.outcome == "dismissed":
+            try:
+                before = json.loads(newest.measure_json or "{}")
+            except ValueError:
+                before = {}
+            if not measure_grew(before if isinstance(before, dict) else {}, draft.measure):
+                return OpenResult("note", "dismissed: nothing changed since", newest.id)
+        case = ChallengeCaseRow(
+            kind=draft.kind, subject=draft.subject, target=draft.target, run_ref=draft.run_ref or f"measure:{draft.kind}",
+            evidence_json=json.dumps(draft.evidence, ensure_ascii=False), cost_usd=draft.cost_usd, at=_iso(now),
+        )
+        s.add(case)
+        s.flush()
+        draft.source = draft.source or "rule"  # a measured rule's card is a rule card: it counts toward the wait limit
+        card = _new_card(s, draft, [case], now, who, False)
+        s.commit()
+        return OpenResult("card", challenge_id=card.id, case_id=case.id)
+
+
+def add_evidence(
+    engine: Engine, challenge_id: int, evidence: list[dict[str, str]], now: datetime, who: str, why: str,
+) -> bool:
+    """Add evidence another rule found about the same note to its card (no case). True when the card grew."""
+    with _LOCK, Session(engine) as s:
+        row = _get(s, challenge_id)
+        old = json.loads(row.evidence_json or "[]")
+        merged = _merge_evidence(old, evidence)
+        if len(merged) == len(old):
+            return False
+        row.evidence_json = json.dumps(merged, ensure_ascii=False)
+        row.updated_at = _iso(now)
+        s.add(row)
+        _event(s, challenge_id, now, "evidence_added", who, why)
+        s.commit()
+        return True
+
+
+def adopt_proposal(
+    engine: Engine, challenge_id: int, now: datetime, who: str, *, kind: str, text: str, trade: str = "", ugly: str = "",
+    action: str = "", action_note: str = "",
+) -> bool:
+    """A look on a card without a proposal: when the look proposes something, the card takes it (kind, text, trade, ugly)
+    and goes to `your_call`, outside the queue of the rules. A proposal that is already there is never replaced."""
+    if kind not in PROPOSALS or kind == "none":
+        return False
+    with _LOCK, Session(engine) as s:
+        row = _get(s, challenge_id)
+        if row.state not in ("new", "testing", "your_call") or row.proposal_kind != "none":
+            return False
+        row.proposal_kind, row.proposal_text = kind, text
+        row.action, row.action_note = (action, action_note) if kind == "own_action" else ("", "")
+        if trade:
+            row.trade = trade
+        if ugly:
+            row.ugly = ugly
+        row.source = "look"
+        row.updated_at = _iso(now)
+        s.add(row)
+        _event(s, challenge_id, now, "proposal_added", who, text[:300], data={"proposal_kind": kind})
+        if row.state in ("new", "testing"):
+            _move(s, row, "your_call", now, who, "a look proposed a change", None)
+        s.commit()
+        return True
+
+
+# ---- the waiting places --------------------------------------------------------------------------
+
+
+def _waiting(s: Session, target: str) -> int:
+    return len(s.exec(select(ChallengeRow.id).where(
+        ChallengeRow.state == "your_call", ChallengeRow.source == "rule", ChallengeRow.target == target)).all())
+
+
+def _has_place(s: Session, target: str) -> bool:
+    return target not in WAITING_TARGETS or _waiting(s, target) < RULE_WAIT_MAX
+
+
+def _promote_waiting(s: Session, target: str, now: datetime) -> None:
+    """A place in `your_call` was freed: the `new` cards of rules of this target that have a proposal move up, the ones with
+    the most cases first."""
+    if target not in WAITING_TARGETS:
+        return
+    free = RULE_WAIT_MAX - _waiting(s, target)
+    if free <= 0:
+        return
+    queued = s.exec(select(ChallengeRow).where(
+        ChallengeRow.state == "new", ChallengeRow.source == "rule", ChallengeRow.target == target,
+        ChallengeRow.proposal_kind != "none")).all()
+    counts = {c.id: len(s.exec(select(ChallengeCaseRow.id).where(ChallengeCaseRow.challenge_id == c.id)).all()) for c in queued}
+    for row in sorted(queued, key=lambda r: (-counts[r.id], r.id or 0))[:free]:
+        _move(s, row, "your_call", now, "rule", "a place to wait is free", None)
 
 
 # ---- the state machine ---------------------------------------------------------------------------
@@ -317,13 +491,15 @@ def _move(
         challenge_ledger.settle(s, row, outcome, now, why.strip())
     _event(s, row.id or 0, now, "state", who, why.strip(), from_state=before, to_state=to,
            data={"outcome": outcome} if outcome else None)
+    if before == "your_call" and to != "your_call":
+        _promote_waiting(s, row.target, now)
 
 
 def transition(
     engine: Engine, challenge_id: int, to: str, now: datetime, *, who: str, why: str = "", outcome: str | None = None,
 ) -> ChallengeRow:
     """Move a challenge along the allowed transitions only. ChallengeError (409 / 422 / 404) on a refusal."""
-    with Session(engine) as s:
+    with _LOCK, Session(engine) as s:
         row = _get(s, challenge_id)
         _move(s, row, to, now, who, why, outcome)
         s.commit()
@@ -333,7 +509,7 @@ def transition(
 
 def send_back(engine: Engine, challenge_id: int, now: datetime, *, who: str, why: str) -> ChallengeRow:
     """The one way back (#1218): an `applied` card whose fix did not work waits for the owner again, in `your_call`."""
-    with Session(engine) as s:
+    with _LOCK, Session(engine) as s:
         row = _get(s, challenge_id)
         _move(s, row, "your_call", now, who, why, None, send_back=True)
         old = s.exec(select(ChallengeEffectRow).where(ChallengeEffectRow.challenge_id == challenge_id)).first()
@@ -356,7 +532,7 @@ def accept(
 ) -> ChallengeRow:
     """The owner takes the proposal: `your_call` -> `applied`. Any other state is refused. `effect` (#1219) is the
     expected effect with its baseline; it is stored in the same transaction as the move."""
-    with Session(engine) as s:
+    with _LOCK, Session(engine) as s:
         row = _get(s, challenge_id)
         if row.state != "your_call":
             raise refusal(409, f"challenge {row.id} is {row.state}, only a challenge in your_call can be accepted",
@@ -385,7 +561,7 @@ def dismiss(engine: Engine, challenge_id: int, now: datetime, who: str, reason: 
     """Close a challenge as dismissed; the reason is required. Dismissing an owner card makes a ruling."""
     if not reason or not reason.strip():
         raise refusal(422, "a dismissal needs a reason", 'say why, e.g. --reason "already decided"')
-    with Session(engine) as s:
+    with _LOCK, Session(engine) as s:
         row = _get(s, challenge_id)
         _move(s, row, "closed", now, who, reason, "dismissed")
         if row.target == "owner":

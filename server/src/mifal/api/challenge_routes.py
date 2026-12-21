@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
@@ -45,7 +46,7 @@ def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None) ->
         "id": row.id, "target": row.target, "kind": row.kind, "subject": row.subject, "pattern_key": row.pattern_key,
         "title": row.title, "claim": row.claim, "evidence": json.loads(row.evidence_json or "[]"),
         "evidence_level": row.evidence_level, "proposal_kind": row.proposal_kind, "proposal_text": row.proposal_text,
-        "trade": row.trade, "ugly": row.ugly, "cost_amount": row.cost_amount, "cost_unit": row.cost_unit,
+        "action": row.action, "action_note": row.action_note, "trade": row.trade, "ugly": row.ugly, "cost_amount": row.cost_amount, "cost_unit": row.cost_unit,
         "state": row.state, "outcome": row.outcome, "linked_ticket": row.linked_ticket,
         "linked_fact_checks": json.loads(row.linked_fact_checks_json or "[]"),
         "created_at": row.created_at, "updated_at": row.updated_at,
@@ -317,21 +318,48 @@ async def retry_second_look(challenge_id: int, request: Request) -> ChallengeLoo
         raise _refused(exc) from exc
 
 
+_ACCEPT_LOCK = threading.Lock()  # "Do it" twice (a double click) runs the action once: the second finds the card applied
+
+
 @router.post("/{challenge_id}/accept", response_model=Challenge)
 def accept(challenge_id: int, request: Request) -> Challenge:
-    """Take the proposal: `your_call` -> `applied`. 404 unknown; 409 in any other state."""
+    """Take the proposal: `your_call` -> `applied`. A card that proposes an own action (#1276, "Do it") runs the action first:
+    the owner's yes replaces evidence level 2 and is not counted against `own_actions_per_week`; when the action is refused
+    nothing changes and the card stays in `your_call` with the reason. 404 unknown; 409 in any other state or a refused action."""
     _gate(request)
     ctx = ctx_of(request)
     now = _now()
     try:
-        card = challenges.get_challenge(ctx.engine, challenge_id)
-        effect = None
-        if card.state == "your_call":  # any other state is refused by `accept`
-            effect = challenge_effects.new_effect(card, now, challenge_effects.baseline_of(ctx, card, now))
-        row = challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect)
+        with _ACCEPT_LOCK:
+            card = challenges.get_challenge(ctx.engine, challenge_id)
+            effect = None
+            did_action = False
+            if card.state == "your_call":  # any other state is refused by `accept`
+                effect = challenge_effects.new_effect(card, now, challenge_effects.baseline_of(ctx, card, now))
+                if card.proposal_kind == "own_action" and card.action:
+                    _do_action(ctx, card, now)
+                    did_action = True
+            try:
+                row = challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect)
+            except Exception:
+                if did_action:  # the card did not move: take the action back so the owner can try again
+                    for event_id in challenger_actions.open_actions_of(ctx.engine, challenge_id):
+                        challenger_actions.undo(ctx.engine, brain_routes.vault_of(ctx), event_id, now, person_of(request), ctx.project.home)
+                raise
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
     return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home))
+
+
+def _do_action(ctx, card: ChallengeRow, now: datetime) -> None:
+    """Run the own action of a card for the owner. ChallengeError (409 / 404 / 422) when it is refused; nothing is written then."""
+    repo = brain_routes.repo_name(ctx)
+    if repo is None:
+        raise challenges.refusal(409, "this repo has no brain name yet", "open the Knowledge page once")
+    challenger_actions.take(
+        ctx.engine, RuntimePaths(ctx.project), brain_routes.vault_of(ctx), repo, ctx.project.home, card.action, card.action_note,
+        card.claim or card.title, now, card.id, by_owner=True,
+    )
 
 
 @router.post("/{challenge_id}/undo", response_model=Challenge)

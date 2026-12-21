@@ -5,12 +5,18 @@ environment problems, the re-learning items) and hands a `ChallengeDraft` to `ch
 that the evidence exists and applies the card rule. Nothing here edits a note or a vault file. With the toggle
 `mifal-1204-challenger` off, `run` does nothing.
 
-Rule ids (from the catalogue): B1 fix the cause (also B11, a note merged without approval), B3 no effect, B4 misleading,
-B5 everywhere, B7 says it twice, B8 never arrives, B10 weight.
+Rule ids (from the catalogue): B1 fix the cause, B3 no effect, B4 misleading, B5 everywhere, B7 says it twice, B8 never
+arrives, B10 weight, B11 a note merged without approval (one case of B1 per note: alone it never makes a card).
+
+A case is a run that showed the finding, never a day that passed (#1276): B1, B3, B4 and B8 open one draft per run and
+`challenges.open_once` counts a (kind, subject, run) once. B5, B7 and B10 measure many steps or two texts: one
+measurement is a card, and while it is open a later pass only updates it (`challenges.open_measured`). One note gets at
+most one waiting card: the first rule of `PRIORITY` that matches makes it, the others add their evidence to it.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -22,9 +28,9 @@ from sqlmodel import Session, select
 
 from .. import brain, brain_index, challenges, env_problems
 from ..brain import Vault
-from ..db import EnvOccurrence
+from ..db import ChallengeRow, EnvOccurrence
 from ..challenges import ChallengeDraft, OpenResult
-from . import brain_impact, brain_recurring
+from . import brain_impact, brain_recurring, challenger_proposals as proposals
 from .manager import store
 from .paths import BRAIN_JSON, RuntimePaths
 
@@ -44,6 +50,8 @@ B10_MAX_BYTES = 6000  # a prompt carries more brain than this, on average ...
 B10_MIN_REASON_SHARE = 0.5  # ... and fewer than this share of the notes in it have a reason (`failure` or `paths`)
 B11_DAYS = 1  # a note of an auto-merged kind written this recently
 REASONS = ("failure", "paths")
+PRIORITY = ("B4", "B3", "B8", "B1", "B7", "B5")  # the rule that makes the one card of a note, first to last
+MEASURED = ("B5", "B7", "B10")  # one measurement is a card; an open card is updated, no case is added
 _WORD = re.compile(r"\w{4,}", re.UNICODE)
 
 
@@ -59,10 +67,21 @@ def _run(ticket: str | int, seq: str | int, fact: str) -> dict[str, str]:
     return {"type": "run", "ref": f"{ticket}/{seq}", "fact": fact}
 
 
-def _draft(kind: str, subject: str, title: str, claim: str, evidence: list[dict[str, str]], proposal: str = "") -> ChallengeDraft:
+def _hash(*texts: str) -> str:
+    return hashlib.sha1("\0".join(texts).encode("utf-8")).hexdigest()[:12]
+
+
+def _draft(
+    kind: str, subject: str, title: str, claim: str, evidence: list[dict[str, str]], proposal: dict[str, Any] | None = None,
+    *, run_ref: str | None = None, measure: dict[str, Any] | None = None, linked_ticket: int | None = None,
+) -> ChallengeDraft:
+    """`proposal` is a dict of `challenger_proposals` (`proposal_kind`, `proposal_text`, `action`, `action_note`)."""
+    p = proposal or {}
     return ChallengeDraft(
         target="brain", kind=kind, subject=subject, title=title, claim=claim, evidence=evidence,
-        run_ref=next((e["ref"] for e in evidence if e["type"] == "run"), ""), proposal_kind="none", proposal_text=proposal,
+        run_ref=run_ref if run_ref is not None else next((e["ref"] for e in evidence if e["type"] == "run"), ""),
+        proposal_kind=p.get("proposal_kind", "none"), proposal_text=p.get("proposal_text", ""), action=p.get("action", ""),
+        action_note=p.get("action_note", ""), measure=measure or {}, linked_ticket=linked_ticket,
     )
 
 
@@ -74,37 +93,44 @@ def _impact_drafts(engine: Engine, runtime_root: Path, vault: Vault, repo: str, 
     since = now - timedelta(days=brain_impact.TRIGGER_DAYS)
     recent = [e for e in events if brain_impact._in_window(e, since, now)]  # noqa: SLF001
     out: list[ChallengeDraft] = []
+    days = brain_impact.TRIGGER_DAYS
     for nid in sorted({n for e in recent for n in e.warned} & known):
+        short = nid.rsplit("/", 1)[-1]
         w = [e for e in recent if nid in e.with_note]
         m = [e for e in recent if nid in e.missed]
         if len(w) >= brain_impact.TRIGGER_MIN:
-            out.append(_draft(
-                "B4", nid, f"Does {nid.rsplit('/', 1)[-1]} mislead?",
-                f"The failure the note warns about happened {len(w)} times in {brain_impact.TRIGGER_DAYS} days while the note was in the prompt.",
-                [_note(nid, "warns about a failure that still happened with it in the prompt"), *(_run(e.ticket, e.run, f"{e.check_step} failed with the note in the prompt") for e in w[-3:])],
-                "Rewrite the note so the warning is true, or retire it.",
-            ))
+            claim = f"The failure the note warns about happened {len(w)} times in {days} days while the note was in the prompt."
+            prop = proposals.rewrite(nid, f"{claim} Rewrite it so the warning is true, or retire it.")
+            for e in w:  # one case per run
+                out.append(_draft(
+                    "B4", nid, f"Does {short} mislead?", claim,
+                    [_note(nid, "warns about a failure that still happened with it in the prompt"), _run(e.ticket, e.run, f"{e.check_step} failed with the note in the prompt")],
+                    prop, run_ref=f"{e.ticket}/{e.run}",
+                ))
         if len(m) >= brain_impact.TRIGGER_MIN:
-            out.append(_draft(
-                "B8", nid, f"Why does {nid.rsplit('/', 1)[-1]} not arrive?",
-                f"The note warns about a failure that happened {len(m)} times in {brain_impact.TRIGGER_DAYS} days without the note in the prompt.",
-                [_note(nid, "matches the failure but was not in the Coder's prompt"), *(_run(e.ticket, e.run, f"{e.check_step} failed, note not delivered") for e in m[-3:])],
-                "Give the note the paths or the failure text that make the pack pick it.",
-            ))
+            claim = f"The note warns about a failure that happened {len(m)} times in {days} days without the note in the prompt."
+            prop = proposals.rewrite(nid, f"{claim} It lacks the paths or the failure text that make the pack pick it: add them.")
+            for e in m:
+                out.append(_draft(
+                    "B8", nid, f"Why does {short} not arrive?", claim,
+                    [_note(nid, "matches the failure but was not in the Coder's prompt"), _run(e.ticket, e.run, f"{e.check_step} failed, note not delivered")],
+                    prop, run_ref=f"{e.ticket}/{e.run}",
+                ))
     counters = {r.note_id: r for r in brain_impact._counters(engine)}  # noqa: SLF001
-    rows, baseline = brain_impact.impact(events, counters, now, window_days=brain_impact.TRIGGER_DAYS)
+    rows, baseline = brain_impact.impact(events, counters, now, window_days=days)
     base = baseline["fixed"] / baseline["total"] if baseline["total"] else 0.0
     for row in rows:
         nid, after = row["id"], row["fixed_after"]
         if nid not in known or after["m"] < B3_MIN or after["n"] / after["m"] > base:
             continue
-        runs = [e for e in recent if nid in e.fix_had and e.fixed is not None]
-        out.append(_draft(
-            "B3", nid, f"Does {nid.rsplit('/', 1)[-1]} change anything?",
-            f"The failure was fixed in {after['n']} of {after['m']} fix rounds that had the note; the rate without a warning is {base:.0%}.",
-            [_note(nid, "in the prompt of the fix round, and the fix rate is not above the baseline"), *(_run(e.ticket, e.run, f"{e.check_step}: {'fixed' if e.fixed else 'not fixed'} after the note") for e in runs[-3:])],
-            "Rewrite the note or retire it.",
-        ))
+        claim = f"The failure was fixed in {after['n']} of {after['m']} fix rounds that had the note; the rate without a warning is {base:.0%}."
+        prop = proposals.rewrite(nid, f"{claim} It changes nothing: rewrite it, or retire it.")
+        for e in (e for e in recent if nid in e.fix_had and e.fixed is not None):
+            out.append(_draft(
+                "B3", nid, f"Does {nid.rsplit('/', 1)[-1]} change anything?", claim,
+                [_note(nid, "in the prompt of the fix round, and the fix rate is not above the baseline"), _run(e.ticket, e.run, f"{e.check_step}: {'fixed' if e.fixed else 'not fixed'} after the note")],
+                prop, run_ref=f"{e.ticket}/{e.run}",
+            ))
     return out
 
 
@@ -130,7 +156,9 @@ def _brain_json_steps(runtime_root: Path, since: datetime) -> list[tuple[str, li
     return out
 
 
-def _everywhere_drafts(steps: list[tuple[str, list[str], dict[str, Any]]], known: set[str]) -> list[ChallengeDraft]:
+def _everywhere_drafts(
+    steps: list[tuple[str, list[str], dict[str, Any]]], known: set[str], bodies: dict[str, str],
+) -> list[ChallengeDraft]:
     if len(steps) < B5_MIN_STEPS:
         return []
     where: dict[str, list[str]] = {}
@@ -142,11 +170,12 @@ def _everywhere_drafts(steps: list[tuple[str, list[str], dict[str, Any]]], known
         share = len(refs) / len(steps)
         if nid not in known or share < B5_SHARE:
             continue
+        claim = f"The note was delivered in {share:.0%} of {len(steps)} steps in {B5_DAYS} days."
         out.append(_draft(
-            "B5", nid, f"Should {nid.rsplit('/', 1)[-1]} go everywhere?",
-            f"The note was delivered in {share:.0%} of {len(steps)} steps in {B5_DAYS} days.",
+            "B5", nid, f"Should {nid.rsplit('/', 1)[-1]} go everywhere?", claim,
             [_note(nid, f"delivered in {len(refs)} of {len(steps)} steps"), *({"type": "step", "ref": r, "fact": "the note was in the prompt"} for r in refs[-3:])],
-            "Narrow its paths or failure text, or fold it into the repo's CLAUDE.md.",
+            proposals.rewrite(nid, f"{claim} Narrow its paths or failure text, so it arrives where it helps."),
+            run_ref=f"measure:B5:{nid}", measure={"hash": _hash(bodies.get(nid, "")), "share": round(share, 4)},
         ))
     return out
 
@@ -164,11 +193,19 @@ def _weight_drafts(steps: list[tuple[str, list[str], dict[str, Any]]], sizes: di
     share = reasoned / injected if injected else 1.0
     if avg <= B10_MAX_BYTES or share >= B10_MIN_REASON_SHARE:
         return []
+    claim = (
+        f"A prompt carries {avg} bytes of brain on average ({len(steps)} steps in {B5_DAYS} days); only {share:.0%} of the "
+        "notes in it have a reason (failure or paths)."
+    )
+    recent = [ref for ref, _i, _d in steps[-3:]]
     return [_draft(
-        "B10", "brain", "Is the brain too heavy for what it earns?",
-        f"A prompt carries {avg} bytes of brain on average ({len(steps)} steps in {B5_DAYS} days); only {share:.0%} of the notes in it have a reason (failure or paths).",
-        [{"type": "step", "ref": ref, "fact": "brain.json of a step in the sample"} for ref, _i, _d in steps[-3:]],
-        "Lower the brain budget, or drop the notes that come in as filler.",
+        "B10", "brain", "Is the brain too heavy for what it earns?", claim,
+        [{"type": "step", "ref": ref, "fact": "brain.json of a step in the sample"} for ref in recent],
+        proposals.ticket(
+            "Lower the filler the brain puts in prompts", claim, recent,
+            f"the average brain in a prompt is under {B10_MAX_BYTES} bytes, or at least {B10_MIN_REASON_SHARE:.0%} of its notes have a reason.",
+        ),
+        run_ref="measure:B10:brain", measure={"bytes": avg, "share": round(share, 4)},
     )]
 
 
@@ -180,6 +217,8 @@ def _words(text: str) -> frozenset[str]:
 
 
 def _twice_drafts(notes: list[dict[str, Any]]) -> list[ChallengeDraft]:
+    size = {n["id"]: len(n["body"].encode("utf-8")) for n in notes}
+    text = {n["id"]: n["body"] for n in notes}
     sets = [(n["id"], _words(n["body"])) for n in notes]
     sets = [(i, w) for i, w in sets if len(w) >= B7_MIN_WORDS]
     out = []
@@ -190,11 +229,14 @@ def _twice_drafts(notes: list[dict[str, Any]]) -> list[ChallengeDraft]:
             if sim < B7_JACCARD:
                 continue
             first, second = sorted((ia, ib))
+            claim = f"The text of the two notes overlaps {sim:.0%}."
+            short, other = (first, second) if (size[first], first) <= (size[second], second) else (second, first)
             out.append(_draft(
-                "B7", f"pair:{first}|{second}", "Do two notes say the same thing?",
-                f"The text of the two notes overlaps {sim:.0%}.",
+                "B7", f"pair:{first}|{second}", "Do two notes say the same thing?", claim,
                 [_note(first, f"{sim:.0%} of its words are in {second}"), _note(second, f"{sim:.0%} of its words are in {first}")],
-                "Merge the two notes into one.",
+                proposals.rewrite(short, f"{claim} Rewrite this, the shorter one, so it only says what {other} does not."),
+                run_ref=f"measure:B7:{first}|{second}",
+                measure={"hash": _hash(text[first], text[second]), "bytes": size[first] + size[second]},
             ))
     return out
 
@@ -216,16 +258,19 @@ def _restated_drafts(vault: Vault, repo: str, now: datetime, itemed: set[str], k
     for r in brain_recurring.recurring(vault, repo, now):
         if not r.note or r.ref in itemed or r.ref not in known or len(r.sightings) < B1_RESTATED:
             continue
-        runs = [s.run for s in r.sightings if s.run]
-        evidence = [_note(r.ref, f"restated or confirmed {len(r.sightings)} times in {brain_recurring.WINDOW_DAYS} days")]
-        for run in runs[-3:]:
+        runs = sorted({s.run for s in r.sightings if s.run})
+        claim = f"The note was restated {len(r.sightings)} times in {brain_recurring.WINDOW_DAYS} days: the cause is still there."
+        prop = proposals.ticket(
+            f"Fix the cause behind {r.title}", f"{claim} Note: {r.ref}.", runs,
+            "the cause is fixed in the repo, so agents no longer need to learn the note again.",
+        )
+        for run in runs:  # one case per run that showed it
             ticket, _, seq = run.partition("/")
-            evidence.append(_run(ticket, seq, "agents learned the note again in this run"))
-        out.append(_draft(
-            "B1", r.ref, f"Why do agents keep re-learning {r.title}?",
-            f"The note was restated {len(r.sightings)} times in {brain_recurring.WINDOW_DAYS} days: the cause is still there.",
-            evidence, "Fix the cause in the repo, so the note is not needed.",
-        ))
+            out.append(_draft(
+                "B1", r.ref, f"Why do agents keep re-learning {r.title}?", claim,
+                [_note(r.ref, f"restated or confirmed {len(r.sightings)} times in {brain_recurring.WINDOW_DAYS} days"), _run(ticket, seq, "agents learned the note again in this run")],
+                prop, run_ref=run,
+            ))
     return out
 
 
@@ -250,21 +295,28 @@ def _env_drafts(
             if len(group) < B1_ENV_MIN:
                 continue
             number = env_problems.ticket_number(engine, sig)
-            ev = [_note(note.id, "covers an environment problem that was logged again")]
-            for o in group[-3:]:
-                ev.append(_run(o.ticket, o.run_seq, f"the problem `{o.line[:80]}` happened again"))
-            if number:
-                ev[0]["fact"] += f" (fix ticket #{number})"
-            out.append(_draft(
-                "B1", note.id, f"Why does the problem in {note.title or note.id} keep coming back?",
-                f"The note covers a problem logged {len(group)} times in {B1_ENV_DAYS} days after it was written.",
-                ev, "Fix the cause" + (f" (ticket #{number})" if number else "") + ", so the note is not needed.",
-            ))
+            claim = f"The note covers a problem logged {len(group)} times in {B1_ENV_DAYS} days after it was written."
+            if number:  # a fix ticket is open already: no second draft, the card links it
+                prop = {"proposal_kind": "none", "proposal_text": f"The fix is ticket #{number}; nothing more to draft."}
+            else:
+                prop = proposals.ticket(
+                    f"Fix the cause of the problem in {note.title or note.id}",
+                    f"{claim} Failure text: `{group[-1].line[:120]}`. Note: {note.id}.",
+                    sorted({f"{o.ticket}/{o.run_seq}" for o in group}),
+                    "the problem no longer happens, so the note is not needed.",
+                )
+            for o in group:  # one case per run
+                ev = [_note(note.id, "covers an environment problem that was logged again" + (f" (fix ticket #{number})" if number else "")),
+                      _run(o.ticket, o.run_seq, f"the problem `{o.line[:80]}` happened again")]
+                out.append(_draft(
+                    "B1", note.id, f"Why does the problem in {note.title or note.id} keep coming back?", claim, ev, prop,
+                    run_ref=f"{o.ticket}/{o.run_seq}", linked_ticket=number or None,
+                ))
     return out
 
 
 def _unapproved_drafts(vault: Vault, notes: list[brain_index.BrainNote], itemed: set[str], now: datetime) -> list[ChallengeDraft]:
-    """B11: a note of a kind that merges without approval, written in the last day, opens a B1 check."""
+    """B11: a note of a kind that merges without approval, written in the last day: one case, never a card."""
     floor = (now - timedelta(days=B11_DAYS)).date()
     out = []
     for note in notes:
@@ -273,10 +325,10 @@ def _unapproved_drafts(vault: Vault, notes: list[brain_index.BrainNote], itemed:
         born = brain_impact._note_date(vault, note)  # noqa: SLF001
         if born is None or born.date() < floor:
             continue
-        out.append(_draft(
+        out.append(_draft(  # B11: one case per note (its run_ref is the note), so alone it never makes a card
             "B1", note.id, f"Is {note.title or note.id} still true?",
             f"The note ({note.kind}) was merged without approval: check that it is true, and whether the cause can be fixed.",
-            [_note(note.id, f"merged without approval, kind {note.kind}")], "Check the note, then fix the cause if there is one.",
+            [_note(note.id, f"merged without approval, kind {note.kind}")], run_ref=f"note:{note.id}",
         ))
     return out
 
@@ -316,7 +368,7 @@ def run(
         log.warning("challenger brain rules: env tickets could not be linked: %s", exc)
     rules: list[Callable[[], list[ChallengeDraft]]] = [
         lambda: _impact_drafts(engine, root, vault, repo, known, now),
-        lambda: _everywhere_drafts(steps, known),
+        lambda: _everywhere_drafts(steps, known, bodies),
         lambda: _weight_drafts(steps, sizes),
         lambda: _twice_drafts(cands),
         lambda: _restated_drafts(vault, repo, now, itemed, known),
@@ -329,9 +381,40 @@ def run(
             drafts.extend(rule())
         except Exception as exc:  # noqa: BLE001 - one rule failing must not stop the rest
             log.warning("challenger brain rule failed: %s", exc)
+    drafts.sort(key=lambda d: PRIORITY.index(d.kind) if d.kind in PRIORITY else len(PRIORITY))  # stable: B10, B11 last
     results: list[OpenResult] = []
     for d in drafts:
         if challenges.active_ruling(engine, f"{d.kind}:{d.subject}") is not None:
             continue  # the owner ruled on this pattern
-        results.append(challenges.open_challenge(engine, paths, d, now, who="rule", home=home, note_exists=known.__contains__))
+        try:
+            if _joined_other(engine, d, now):
+                continue  # another rule's card of this note has it as evidence
+            if d.kind in MEASURED:
+                results.append(challenges.open_measured(engine, paths, d, now, who="rule", home=home, note_exists=known.__contains__))
+            else:
+                res = challenges.open_once(engine, paths, d, now, who="rule", home=home, note_exists=known.__contains__)
+                if res is not None:
+                    results.append(res)
+        except challenges.ChallengerOff:
+            break
     return results
+
+
+def _joined_other(engine: Engine, d: ChallengeDraft, now: datetime) -> bool:
+    """One note gets at most one waiting card from the rules: when an open card of the rules of another (kind, subject)
+    already names the draft's note, the draft is added to it as evidence and opens nothing. True when it was."""
+    from .. import challenger_actions  # lazy: it imports the runtime package
+
+    notes = {e["ref"] for e in d.evidence if e.get("type") == "note"}
+    if not notes or d.run_ref.startswith("note:"):  # B11 is a note on the scorecard, never evidence of a card
+        return False
+    with Session(engine) as s:
+        cards = s.exec(select(ChallengeRow).where(
+            ChallengeRow.target == "brain", ChallengeRow.state != "closed", ChallengeRow.source == "rule")).all()
+        mine = next((c for c in sorted(cards, key=lambda c: c.id or 0)
+                     if (c.kind, c.subject) != (d.kind, d.subject) and any(challenger_actions._names(c, n) for n in notes)), None)  # noqa: SLF001
+        target = mine.id if mine is not None else None
+    if target is None:
+        return False
+    challenges.add_evidence(engine, target, d.evidence, now, "rule", f"{d.kind}: {d.claim}")
+    return True

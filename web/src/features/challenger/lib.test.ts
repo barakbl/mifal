@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BUDGET_AT, BUDGET_NEAR, BUDGET_UNDER, FEW, FORTY, DONE_BY_CHALLENGER_CARD, APPLIED_OWNER_CARD } from './fixtures'
-import { byColumn, costLabel, doneByChallenger, headerNumbers, meterLevel, rankByCost } from './lib'
+import { acceptLabel, byColumn, costLabel, doneByChallenger, headerNumbers, meterLevel, rankByCost } from './lib'
 
 describe('meterLevel', () => {
   it('is under, near from 80% of the cap and at the cap', () => {
@@ -42,5 +42,17 @@ describe('cards', () => {
   it('counts open, waiting for you and proven this month', () => {
     expect(headerNumbers(FEW, new Date('2026-12-20T12:00:00Z'))).toEqual({ open: 6, waiting: 2, proven: 1 })
     expect(headerNumbers(FEW, new Date('2027-01-05T12:00:00Z')).proven).toBe(0)
+  })
+})
+
+describe('acceptLabel', () => {
+  it.each([
+    [{ proposal_kind: 'ticket_draft' as const, action: '' }, 'Create ticket'],
+    [{ proposal_kind: 'setting_change' as const, action: '' }, 'I changed it'],
+    [{ proposal_kind: 'own_action' as const, action: 'queue_rewrite' }, 'Do it'],
+    [{ proposal_kind: 'own_action' as const, action: '' }, null],
+    [{ proposal_kind: 'none' as const, action: '' }, 'Accept'],
+  ])('%j -> %s', (c, label) => {
+    expect(acceptLabel(c)).toBe(label)
   })
 })

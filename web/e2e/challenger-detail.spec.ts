@@ -1,7 +1,7 @@
 // The challenge detail, the rulings and "Challenge this" (#1202, docs/challenger.md). The APIs are stubbed per state so each
 // state is exact. Screenshots (360 and desktop, light and dark) go to $MIFAL_SPEC_SHOTS_DIR through spec-shots.ts.
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { APPLIED_DETAIL, check, DRAFT_DETAIL, FC_ERROR, FC_FLIPPED, FC_HOLDS, NOTE_DONE_DETAIL, RAISED_AGAIN_CARD, REVIEW_DETAIL, RULING, RULINGS, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL } from '../src/features/challenger/detailFixtures'
+import { APPLIED_DETAIL, check, detail, DRAFT_DETAIL, FC_ERROR, FC_FLIPPED, FC_HOLDS, NOTE_DONE_DETAIL, RAISED_AGAIN_CARD, REVIEW_DETAIL, RULING, RULINGS, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL } from '../src/features/challenger/detailFixtures'
 import { BUDGET_UNDER } from '../src/features/challenger/fixtures'
 import type { ChallengeDetail, FactCheckDetail, Ruling } from '../src/lib/api/types'
 import { rp } from './helpers'
@@ -207,7 +207,32 @@ test.describe('Errors and edges', () => {
     await page.route('**/api/repos/alpha/challenges/*/accept', (route) => { accepted += 1; return route.fulfill({ json: SETTING_DETAIL }) })
     await open(page, 141)
     await expect(page.getByTestId('trade')).toContainText('Fewer round trips')
-    await expect(page.getByTestId('accept')).toBeVisible()
+    await expect(page.getByTestId('accept')).toHaveText('I changed it')
+    await expect(page.getByTestId('settings-link')).toBeVisible()
+    await expect(page.getByTestId('setting-note')).toContainText("mifal doesn't change it for you")
     expect(accepted).toBe(0)
+  })
+
+  // #1276: a card with a draft is `your_call` the moment the server makes it, so its button is there
+  for (const [name, size] of [['phone', { width: 390, height: 844 }], ['desktop', { width: 1440, height: 900 }]] as const) {
+    test(`R74 a new card with a draft shows Create ticket on a ${name}`, async ({ page }) => {
+      await page.setViewportSize(size)
+      await stub(page, { card: { ...DRAFT_DETAIL, state: 'your_call', created_at: '2026-12-21T09:00:00Z', updated_at: '2026-12-21T09:00:00Z' } })
+      await open(page, 145)
+      await expect(page.getByTestId('accept')).toHaveText('Create ticket')
+      await expect(page.getByTestId('accept')).toBeVisible()
+    })
+  }
+
+  test('R75 an own action is run by Do it and a refusal is shown with the reason', async ({ page }) => {
+    const card = detail({ ...REVIEW_DETAIL, state: 'your_call', proposal_kind: 'own_action', action: 'queue_rewrite', action_note: 'runs/merge-checks-timeout.md' })
+    await stub(page, { card })
+    await page.route('**/api/repos/alpha/challenges/*/accept', (route) => route.fulfill({ status: 409, json: { detail: 'error: runs/merge-checks-timeout already waits for a re-check. next: nothing to do', reason: 'challenge_refused' } }))
+    await open(page, card.id)
+    await expect(page.getByTestId('action-words')).toHaveText('Queue the note for a rewrite')
+    await expect(page.getByTestId('accept')).toHaveText('Do it')
+    await page.getByTestId('accept').click()
+    await expect(page.getByTestId('accept-error')).toContainText('already waits for a re-check')
+    await expect(page.getByTestId('accept')).toBeVisible()
   })
 })

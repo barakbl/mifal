@@ -1,0 +1,34 @@
+openapi: 3.1.0
+info:
+  title: Challenger cards you can act on (#1276)
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/challenges/{challenge_id}/accept:
+    post:
+      summary: Take the proposal. For an own_action card in your_call it runs the action first (owner's yes, not counted against own_actions_per_week), then the card is applied.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: challenge_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The card, applied.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Challenge'}
+              example: {id: 7, state: applied, proposal_kind: own_action, action: queue_rewrite, action_note: repos/acme/web/notes/x}
+        '409':
+          description: Not in your_call, already applied, or the action was refused; the card stays as it was.
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}, reason: {type: string}}}
+              example: {detail: 'error: repos/acme/web/notes/x already waits for a re-check. next: nothing to do', reason: challenge_refused}
+components:
+  schemas:
+    Challenge:
+      type: object
+      properties:
+        id: {type: integer}
+        state: {type: string, enum: [new, testing, your_call, applied, closed]}
+        proposal_kind: {type: string, enum: [ticket_draft, setting_change, own_action, none]}
+        action: {type: string, description: 'one of retire_note, filler_off, filler_on, queue_rewrite, or empty', example: queue_rewrite}
+        action_note: {type: string, description: 'the note the action is for, or empty', example: repos/acme/web/notes/x}

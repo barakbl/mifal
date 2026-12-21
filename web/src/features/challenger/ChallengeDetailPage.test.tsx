@@ -146,14 +146,33 @@ describe('ChallengeDetailPage', () => {
     expect(await screen.findByTestId('dismiss-error')).toHaveTextContent('a dismissal needs a reason')
   })
 
-  it('shows the trade of a setting change and applies it only on Accept', async () => {
+  it('shows the trade of a setting change; "I changed it" only moves the card and mifal changes no setting', async () => {
     m.acceptChallenge.mockResolvedValue(SETTING_DETAIL)
     page(SETTING_DETAIL)
     expect(await screen.findByTestId('trade')).toHaveTextContent('Fewer round trips')
+    expect(screen.getByTestId('setting-note')).toHaveTextContent("mifal doesn't change it for you")
+    expect(screen.getByTestId('settings-link')).toHaveAttribute('href', '/r/widgets/settings')
+    expect(screen.getByTestId('accept')).toHaveTextContent('I changed it')
     expect(m.acceptChallenge).not.toHaveBeenCalled()
     await userEvent.click(screen.getByTestId('accept'))
-    expect(screen.getByTestId('accept')).toHaveTextContent('Apply setting')
     expect(m.acceptChallenge).toHaveBeenCalledWith('widgets', 141)
+  })
+
+  it('an own action in your call has the button Do it with the action in words, and shows the reason of a refusal', async () => {
+    const card = { ...REVIEW_DETAIL, state: 'your_call' as const, proposal_kind: 'own_action' as const, action: 'queue_rewrite', action_note: 'runs/merge-checks-timeout.md' }
+    m.acceptChallenge.mockRejectedValue(new HttpError(409, 'error: the note already waits for a re-check. next: nothing to do'))
+    page(card)
+    expect(await screen.findByTestId('action-words')).toHaveTextContent('Queue the note for a rewrite')
+    expect(screen.getByTestId('accept')).toHaveTextContent('Do it')
+    await userEvent.click(screen.getByTestId('accept'))
+    expect(m.acceptChallenge).toHaveBeenCalledTimes(1)
+    expect(await screen.findByTestId('accept-error')).toHaveTextContent('already waits for a re-check')
+    expect(screen.getByTestId('accept')).toBeInTheDocument()
+  })
+
+  it('a card a look just made with a draft is in your call and has Create ticket', async () => {
+    page({ ...DRAFT_DETAIL, state: 'your_call' })
+    expect(await screen.findByTestId('accept')).toHaveTextContent('Create ticket')
   })
 
   it('has no Accept on an own action that is already done, only Undo', async () => {

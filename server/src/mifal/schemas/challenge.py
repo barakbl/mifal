@@ -55,6 +55,8 @@ class Challenge(BaseModel):
     evidence_level: int = 1
     proposal_kind: str = "none"
     proposal_text: str = ""
+    action: str = ""  # #1276: the own action of an `own_action` proposal (retire_note, filler_off, filler_on, queue_rewrite)
+    action_note: str = ""  # ... and the note it is for
     trade: str = ""
     ugly: str = ""
     cost_amount: float | None = None
@@ -289,6 +291,8 @@ class ChallengerLook(BaseModel):
     evidence: list[LookEvidence] = Field(min_length=1)
     proposal_kind: str = "none"  # ticket_draft | setting_change | own_action | none
     proposal_text: str = ""
+    own_action: str = ""  # #1276: with proposal_kind own_action, one of retire_note, filler_off, filler_on, queue_rewrite
+    own_action_note: str = ""  # ... and the id of the note it is for
     trade: str = ""
     ugly: str = ""
     fact_check: LookFactCheck | None = None  # at most one, and none is normal

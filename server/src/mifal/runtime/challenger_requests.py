@@ -325,15 +325,21 @@ def second_brief(second: Second, card: ChallengeRow, untrusted: Any) -> str:
     return "\n".join(lines)
 
 
-def update_card(engine: Any, challenge_id: int, now: datetime, look: Any) -> None:
-    """The second look's answer replaces the question, claim and proposal of a card that is not closed."""
+def update_card(engine: Any, challenge_id: int, now: datetime, look: Any, draft: Any = None) -> None:
+    """The second look's answer replaces the question and claim of a card that is not closed. A card without a proposal takes
+    the look's (and goes to `your_call`, #1276); a proposal that is already there is never replaced."""
     with Session(engine) as s:
         row = s.get(ChallengeRow, challenge_id)
         if row is None or row.state == "closed":
             return
         row.title, row.claim = look.title, look.claim
-        row.proposal_text, row.trade, row.ugly = look.proposal_text, look.trade, look.ugly
+        if row.proposal_kind == "none":
+            row.proposal_text, row.trade, row.ugly = look.proposal_text, look.trade, look.ugly
         row.updated_at = now.isoformat()
         s.add(row)
         s.commit()
-
+    if draft is not None and draft.proposal_kind != "none":
+        challenges.adopt_proposal(
+            engine, challenge_id, now, "challenger", kind=draft.proposal_kind, text=draft.proposal_text, trade=draft.trade,
+            ugly=draft.ugly, action=draft.action, action_note=draft.action_note,
+        )
