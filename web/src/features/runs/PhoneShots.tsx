@@ -9,10 +9,13 @@ import { usePhoneShots } from './hooks'
 const SIZES = ['360', '390'] as const
 const THEMES = ['light', 'dark'] as const
 
-/** UI and UX reviewers (agent-ui.md, agent-ux.md) are the steps whose brief has the phone shots. */
+/** The reviewers whose brief has the phone shots; keep in step with `phone_audit.UI_REVIEWERS` on the server. */
+const PHONE_REVIEWERS = ['agent-ui.md', 'agent-ux.md', 'agent-ui-ux.md']
+
+/** UI, UX and combined UI and UX reviewers are the steps whose brief has the phone shots. */
 export function isPhoneReviewer(step: { role?: string | null; agent?: string | null }): boolean {
   const name = (step.agent ?? '').split('/').pop() ?? ''
-  return step.role === 'reviewer' && (name === 'agent-ui.md' || name === 'agent-ux.md')
+  return step.role === 'reviewer' && PHONE_REVIEWERS.includes(name)
 }
 
 function Toggle<T extends string>({ label, value, options, onChange, testId }: { label: string; value: T; options: readonly T[]; onChange: (v: T) => void; testId: string }) {

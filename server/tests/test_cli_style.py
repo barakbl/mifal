@@ -86,3 +86,11 @@ def test_triage_lines_name_the_repo_when_asked():
     listing = {"items": [{"number": 1, "title": "t", "repo": "o/r", "suggestion": None}]}
     assert "o/r" in format_triage(listing, color=False, show_repo=True)[0]
     assert "o/r" not in format_triage(listing, color=False)[0]
+
+
+def test_format_board_shows_why_a_card_waits_for_review():
+    board = {
+        "columns": [{"id": "r", "kind": "review", "title": "Review"}],
+        "cards": [{"number": 5, "title": "Wait", "column": "r", "merge_state": "needs_review", "merge_detail": "PR #9 was replaced by run 2: review before merging"}],
+    }
+    assert cs.format_board(board, color=False) == ["Review (1)", "  #5 Wait", "      PR #9 was replaced by run 2: review before merging"]

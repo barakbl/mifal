@@ -52,7 +52,7 @@ of the `test` job (like `stability`, `docs/ci.md`) and remove it from `OPTIONAL_
 
 ## Reviewers
 
-The UI and UX reviewers' brief has a `## Phone audit` section when the diff touches a feature folder of a route (`featureDirs` in
+The UI and UX reviewers' brief (`agent-ui.md`, `agent-ux.md` and the combined `agent-ui-ux.md`; the list is `phone_audit.UI_REVIEWERS`) has a `## Phone audit` section when the diff touches a feature folder of a route (`featureDirs` in
 `web/e2e/phone-routes.json`): the images of those pages at 360 and 390 px, light and dark, `before` and `after`
 (`<run>/phone-audit/before|after/<area>/<route>-<w>-<theme>.png`), then the audit's violations on those pages (the first 10) and a line
 `Not shot: <route> (<reason>)` for each route that has no shots. A reviewer opens the images with the Read tool. When no shots exist the

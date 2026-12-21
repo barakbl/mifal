@@ -99,14 +99,14 @@ def merge_states(engine: Engine) -> dict[int, str]:
 
 
 def outcome_details(engine: Engine) -> dict[int, dict[str, Any]]:
-    """Ticket -> {"outcome", "detail", "at", "pr"} of the same row `merge_states` reads."""
+    """Ticket -> {"outcome", "detail", "at", "pr", "run_seq"} of the same row `merge_states` reads."""
     with Session(engine) as s:
         runs = _current_runs(s)
         rows = list(s.exec(select(MergeOutcomeRow).order_by(col(MergeOutcomeRow.at))).all())
     out: dict[int, dict[str, Any]] = {}
     for r in rows:
         if r.run_seq == runs.get(r.ticket, 0) or r.outcome == "merged":
-            out[r.ticket] = {"outcome": r.outcome, "detail": r.detail, "at": r.at, "pr": r.pr}
+            out[r.ticket] = {"outcome": r.outcome, "detail": r.detail, "at": r.at, "pr": r.pr, "run_seq": r.run_seq}
     return out
 
 

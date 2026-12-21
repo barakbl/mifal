@@ -19,6 +19,20 @@ def test_panel_names_come_from_the_agent_file():
     assert panel_name("agent-coder.md") is None and panel_name(None) is None
 
 
+def test_one_ui_ux_reviewer_is_its_own_panel_and_either_label_runs_it():
+    assert panel_name("agents/agent-ui-ux.md") == "ui-ux"
+    small = [("docs/a.md", 1, 0)]
+    kw = dict(stat=small, diff="", risk="low", run_on="panel")
+    assert not decide("ui-ux", labels=[], **kw).run  # a docs-only change has nothing for it
+    assert decide("ui-ux", labels=["review:ui"], **kw).run and decide("ui-ux", labels=["review:ux"], **kw).run
+    assert decide("ui-ux", labels=["review:ui-ux"], **kw).run
+    assert not decide("ui-ux", labels=["review:docs"], **kw).run
+    assert decide("ui-ux", stat=SITE_STAT, diff=SITE_DIFF, risk="low", labels=[], run_on="panel").run  # a site change keeps it
+    # the two separate reviewers each follow only their own label
+    assert decide("ui", labels=["review:ui"], **kw).run and not decide("ui", labels=["review:ux"], **kw).run
+    assert decide("ux", labels=["review:ux"], **kw).run and not decide("ux", labels=["review:ui"], **kw).run
+
+
 def test_a_small_low_risk_site_change_skips_code_and_security_with_a_reason():
     assert runs(SITE_STAT) == {"ui": True, "ux": True, "docs": True, "code": False, "security": False}
     d = decide("security", stat=SITE_STAT, diff=SITE_DIFF, risk="low", labels=[], run_on=None)

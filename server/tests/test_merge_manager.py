@@ -205,6 +205,25 @@ def test_auto_rule_merges_without_a_mark_and_review_rule_waits(live):
     assert state_of(live, medium) == "merged"
 
 
+def test_a_card_in_needs_review_shows_the_stored_reason(live):
+    seed(live, 15, "medium")
+    assert merge(live) == {15: "needs_review"}
+    stored = merge_manager.outcome_details(ctx_of(live).engine)[15]
+    assert stored["detail"] and stored["run_seq"] == 1
+    assert board_card(live, 15)["merge_detail"] == stored["detail"]
+
+
+def test_a_reason_of_another_run_or_pr_is_not_shown(live):
+    from mifal.board import _review_reason
+    run = SimpleNamespace(seq=2)
+    d = {"outcome": "needs_review", "detail": "review before merging", "pr": 7, "run_seq": 2}
+    assert _review_reason(d, run, 7) == "review before merging"
+    assert _review_reason({**d, "run_seq": 1}, run, 7) is None  # an older run
+    assert _review_reason({**d, "pr": 6}, run, 7) is None  # another PR
+    assert _review_reason({**d, "outcome": "merged"}, run, 7) is None
+    assert _review_reason(None, run, 7) is None and _review_reason(d, None, 7) is None
+
+
 def test_unmarking_blocks_again(live):
     pr = seed(live, 12, "high")
     live.post(f"{R}/issues/12/reviewed", json={"reviewed": True})
