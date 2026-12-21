@@ -1005,7 +1005,8 @@ When the PR of `waits_on` (`mifal/issue-N`) merges, the stub's owner ticket gets
 that #N merged"). The open rows of one owner that wait on it are taken together, whichever run declared them: a text
 declared twice is listed once, different texts are all listed, and every row becomes `resolved` naming that run. When
 the owner is busy all its rows stay open and one run takes them on a later pass; rows that wait on other tickets are not
-touched. If the owner is closed or has no open PR, if it is closed, a follow-up ticket claimed for the same workflow. The reviewer's brief lists the
+touched. If the owner is closed or has no open PR, each stub gets its own follow-up ticket, claimed for the same
+workflow. The reviewer's brief lists the
 declared stubs, and a comment or code that says "until #N", "when … lands", "placeholder" or "TODO(#N)" with no
 matching stub is a `should_fix`.
 

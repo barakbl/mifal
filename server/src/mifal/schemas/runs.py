@@ -472,8 +472,7 @@ class RunRecord(WebRunState, RunOriginFields):
     accepted_findings: list[AcceptedFinding] = Field(default_factory=list)  # #1243: accepted in a "Nothing changed?" review
     plan_gap_asked: bool = False  # #1243: the Planner was asked once more for a plan gap
     plan_gap_rechecked: bool = False  # #1250: a send-back run's Planner was asked once more for a gap in its new plan
-    #: the branch this run reset held an open PR; the old head is kept at `replaced.ref`
-    #: (filled by the start of the run, completed by the delivery when the push replaced the PR head)
+    #: the branch this run reset held an open PR; the old head is kept at `replaced.ref` (filled by the start, completed by the delivery)
     replaced: ReplacedPr | None = None
     #: #249: where to look first in this run's change; None in records from before (no block is shown)
     where_to_look: WhereToLook | None = None

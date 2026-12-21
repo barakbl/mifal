@@ -50,6 +50,30 @@ def test_two_rows_with_the_same_text_start_one_run_and_stay_resolved(tmp_path):
     run(main())
 
 
+def test_a_failed_run_starts_no_other_run_for_the_same_rows(tmp_path):
+    async def main():
+        boom = {"match": {"role": "coder", "prompt_has": "now that #9100 merged"}, "error": "boom"}
+        h, spy, n = make(tmp_path, [boom, coder(handoff(), "src/a.py")], waits=(9100,))
+        await h.rt.start()
+        await h.run_to_idle()
+        add_row(h, n, 1, 9100)
+        add_row(h, n, 2, 9100)
+        merge_blocker(h, 9100)
+        await sync_cleanup(h)
+        seq = h.record(n).seq
+        assert h.record(n).kind == "feedback"
+        await h.run_to_idle()
+        assert h.record(n).status == "failed"
+        await sync_cleanup(h)
+        await stubs_mod.on_merged(h.rt, h.gh, 9100)
+        await h.run_to_idle()
+        assert h.record(n).seq == seq
+        assert [r.status for r in rows(h)] == ["resolved", "resolved"]
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_two_different_texts_are_both_in_the_one_run(tmp_path):
     async def main():
         h, spy, n = await owner_with_pr(tmp_path)

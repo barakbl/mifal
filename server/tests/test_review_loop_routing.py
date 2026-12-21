@@ -183,6 +183,7 @@ def test_a_second_bad_plan_is_not_asked_for_a_third_time_before_the_coder_and_th
         assert len(planner_steps_before_the_coder(rec)) == 2
         assert rec.plan_gap_asked is True
         assert any(e["type"] == "warning" and "plan has gaps" in e["message"] for e in h.events(n))
+        assert any(e["type"] == "warning" and "still has no `## Layout`" in e["message"] for e in h.events(n))
         assert "## Plan gaps" not in prompts(spy, "Planner")[0]
         await h.rt.stop()
 
@@ -257,6 +258,9 @@ def test_a_send_back_run_that_continues_a_plan_without_a_layout_fixes_the_plan_f
         assert [s.node_name for s in rec.steps if s.node_name in ("Planner", "Coder")][:2] == ["Planner", "Coder"]
         planner = (h.paths.step_dir(str(n), 2, rec.steps[0].id) / "prompt.md").read_text()
         assert "This is the plan to correct" in planner and "no `## Layout` section" in planner
+        for v in spec_verdicts(h, rec, n):
+            assert not any(f["summary"].startswith("[Layout]") for f in v["findings"])
+        assert not any("still has no `## Layout`" in e["message"] for e in h.events(n))
         await h.rt.stop()
 
     run(main())
@@ -461,6 +465,55 @@ def test_a_send_back_run_that_commits_nothing_after_a_confirmed_finding_asks_and
         await h.rt.answer_review(n, AnswerReviewRequest(answers=["stop"]))
         await h.run_to_idle()
         assert h.record(n).status == "failed" and reviewer_runs(spy) == runs
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_send_back_run_accept_with_a_reason_lets_it_go_on_to_the_end(tmp_path):
+    async def main():
+        h, spy, n = nothing_changed(tmp_path, blocks_always=True)
+        h.gh.create_pr(f"mifal/issue-{n}", "main", f"mifal(#{n}): x", f"Closes #{n}\n\nbody\n")
+        await h.rt.start()
+        await h.run_to_idle()
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["accept"], note="fine"))
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        make_send_back(h, n)
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.kind == "feedback" and rec.status == "waiting"
+        runs = reviewer_runs(spy)
+        with pytest.raises(ValueError, match="Say why you accept"):
+            await h.rt.answer_review(n, AnswerReviewRequest(answers=["accept"]))
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["accept"], note="The guard is in the caller"))
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert reviewer_runs(spy) > runs  # the reviews ran once more, the accepted finding no longer blocks
+        assert any(a.why == "The guard is in the caller" for a in rec.accepted_findings)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_send_back_run_that_commits_nothing_after_an_unconfirmed_finding_runs_the_reviews_and_asks_nothing(tmp_path):
+    async def main():
+        marked = {"match": {"node": "Code review", "attempt": 1}, "structured": {
+            "verdict": "request_changes", "summary": "Code review says request_changes after reading the whole diff",
+            "findings": [{"severity": "blocking", "summary": "A problem [fake:check:unclear]", "file": "a.py", "line": 3}]}}
+        h, spy, n = make(tmp_path, [marked, NO_EDIT], "Please fix.")
+        h.gh.create_pr(f"mifal/issue-{n}", "main", f"mifal(#{n}): x", f"Closes #{n}\n\nbody\n")
+        await h.rt.start()
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        make_send_back(h, n)
+        runs = reviewer_runs(spy)
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.kind == "feedback" and rec.status == "succeeded", rec.error
+        assert not any(s.review is not None and s.review.kind == "no_change" for s in rec.steps)
+        assert reviewer_runs(spy) > runs
         await h.rt.stop()
 
     run(main())
