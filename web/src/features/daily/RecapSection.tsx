@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { HistoryIcon } from 'lucide-react'
+import { HistoryIcon, ScaleIcon } from 'lucide-react'
 import type { DailyRecap, RecapFailed, RecapItem, RecapMerged, RecapTicket } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -105,6 +105,28 @@ export function brainLine(recap: DailyRecap): string | null {
   return `Brain: ${parts.join('; ')}.`
 }
 
+/** The Challenger's line of the recap: "Challenger: 2 new, 1 proven and waiting for you, retired 1 note, $6.40 of $25 used". Nothing (no empty slot) when it raised, proved and retired nothing; spend alone is none. Same words as `RecapChallenger.line()` on the server. */
+export function challengerLine(recap: DailyRecap): string | null {
+  const c = recap.challenger
+  if (!c || (c.new === 0 && c.proven === 0 && c.retired === 0)) return null
+  const parts: string[] = []
+  if (c.new) parts.push(`${c.new} new`)
+  if (c.proven) parts.push(`${c.proven} proven and waiting for you`)
+  if (c.retired) parts.push(`retired ${c.retired} ${c.retired === 1 ? 'note' : 'notes'}`)
+  if (c.cap_usd > 0) parts.push(`$${c.spent_usd.toFixed(2)} of $${Number.isInteger(c.cap_usd) ? c.cap_usd.toFixed(0) : c.cap_usd.toFixed(2)} used`)
+  return `Challenger: ${parts.join(', ')}`
+}
+
+function ChallengerRecapLine({ recap }: { recap: DailyRecap }) {
+  const text = challengerLine(recap)
+  return text ? (
+    <p className="mb-1 flex items-start gap-1.5 text-sm" data-testid="recap-challenger">
+      <ScaleIcon className="mt-0.5 size-3.5 shrink-0 text-brand" aria-hidden />
+      <span className="min-w-0 break-words">{text}</span>
+    </p>
+  ) : null
+}
+
 function BrainLine({ recap }: { recap: DailyRecap }) {
   const text = brainLine(recap)
   return text ? <p className="mt-1 text-sm text-muted-foreground" data-testid="recap-brain">{text}</p> : null
@@ -117,6 +139,7 @@ export function RecapLine({ repo, recap }: { repo: string; recap: DailyRecap }) 
   return (
     <section className="mt-8" aria-labelledby="daily-since" data-testid="daily-recap">
       <h2 id="daily-since" className="mb-2 text-sm font-medium">Since last daily</h2>
+      <ChallengerRecapLine recap={recap} />
       <p className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground" data-testid="daily-recap-line">
         <HistoryIcon className="mr-1 size-3.5" aria-hidden />
         {shown.length === 0
@@ -150,6 +173,7 @@ export function RecapSection({ repo, recap }: { repo: string; recap: DailyRecap 
     <section className="mb-6" aria-labelledby="daily-recap-title" data-testid="daily-recap-section">
       <h3 id="daily-recap-title" className="text-sm font-semibold">Since last daily</h3>
       <p className="mb-2 text-xs text-muted-foreground" data-testid="daily-recap-window">{windowLabel(recap.since, recap.capped)}</p>
+      <ChallengerRecapLine recap={recap} />
       {kinds.length === 0 && <p className="text-sm text-muted-foreground">Nothing happened in this window.</p>}
       <BrainLine recap={recap} />
       {kinds.map((k) => (

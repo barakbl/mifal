@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .challenge import ChallengerScoreRate
+
 
 class ChallengerBrain(BaseModel):
     notes: int | None = None  # notes in the vault
@@ -45,3 +47,27 @@ class ChallengerNumbers(BaseModel):
     bucket: Literal["week", "day"]
     min_tickets: int
     scopes: list[ChallengerScope] = Field(default_factory=list)
+
+
+class ChallengerGains(BaseModel):
+    """Dollars a week, kept apart on purpose: measured (a change that settled `worked`) and estimated (applied, not yet
+    settled). Never one total."""
+
+    measured_usd_week: float = 0.0
+    estimated_usd_week: float = 0.0
+
+
+class ChallengerOwn(BaseModel):
+    """`GET /dashboard/challenger/own`: the Challenger's own record summed over the selected repos."""
+
+    days: int
+    opened: int
+    proven: int
+    not_proven: int
+    accepted: int
+    dismissed: int
+    own_actions: int
+    undone: int
+    hit_rate: ChallengerScoreRate
+    oldest_waiting_days: int | None = None  # age of the oldest card waiting for the owner's call
+    gains: ChallengerGains = Field(default_factory=ChallengerGains)

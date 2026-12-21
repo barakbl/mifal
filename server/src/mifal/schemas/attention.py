@@ -52,6 +52,27 @@ class AttentionPromotion(BaseModel):
     text: str
 
 
+class AttentionChallenger(BaseModel):
+    """#1203: what the Inbox needs to draw a Challenger item without a second request (`kind` challenge or challenger_action)."""
+
+    #: `your_call` a proven card, `owner` a card about the owner, `did_not_work` a change to take back, `retired_note` a note it retired
+    look: Literal["your_call", "owner", "did_not_work", "retired_note"]
+    challenge_id: int | None = None
+    #: the own-action event of a `retired_note`: what `POST /challenges/actions/{id}/undo` takes
+    action_id: int | None = None
+    target: str = ""
+    title: str = ""  # the card's question, or the retired note's title
+    claim: str = ""
+    evidence_level: int = 1
+    evidence_count: int = 0
+    cost_amount: float | None = None
+    cost_unit: str = ""
+    cases: list[str] = Field(default_factory=list)  # tickets of an owner card's cases ("1102")
+    case_count: int = 0  # its cases in the last 30 days
+    why: str = ""  # a retired note: the reason
+    undo_until: str | None = None  # a retired note: when its notice leaves the Inbox
+
+
 class AttentionItem(BaseModel):
     """One thing that waits for the owner. The shape is shared by the inbox, the tab title and Telegram: keep it stable."""
 
@@ -83,6 +104,8 @@ class AttentionItem(BaseModel):
     #: `manager` items at a "not done" review: the stronger model a send-back to the Coder is preset with (#1066; set only
     #: when it is stronger than the current one; Telegram offers "Send back with Opus")
     coder_model: ModelEffort | None = None
+    #: `challenge` and `challenger_action` items (#1203)
+    challenger: AttentionChallenger | None = None
 
 
 class AttentionCounts(BaseModel):

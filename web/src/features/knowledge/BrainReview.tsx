@@ -5,10 +5,13 @@ import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { UseQueryResult } from '@tanstack/react-query'
-import type { BrainAutoMerged, BrainCandidate, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, KindStats, LearningStats } from '@/lib/api/types'
+import type { FactCheck, BrainAutoMerged, BrainCandidate, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, KindStats, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
+import { useFactChecks } from '@/features/challenger/hooks'
+import { useRepoId } from '@/lib/repo'
 import { useBrain, useBrainActions, useRetiredNotes } from './hooks'
+import { FactCheckBadge, factState, latestByNote } from './FactCheckBadge'
 import { ReasonPicker } from './ReasonPicker'
 import { NOTE_KINDS, NOT_CLASSIFIED, refusalReady, NOTE_SORT_LABEL, filterNotes, kindLabel, recheckLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
 
@@ -346,7 +349,10 @@ function RetiredNotes({ retired }: { retired: UseQueryResult<BrainRetiredNote[]>
   )
 }
 
-function NoteRow({ note }: { note: BrainNote }) {
+/** `checks` is null while the fact checks are not known (loading, failed or the Challenger is off): no badge then. */
+function NoteRow({ note, checks }: { note: BrainNote; checks: Map<string, FactCheck> | null }) {
+  const check = checks?.get(note.id)
+  const flipped = check && factState(check) === 'flipped' ? check : null
   return (
     <li data-testid={`note-${note.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
       <div className="min-w-0 flex-1 basis-56">
@@ -360,6 +366,7 @@ function NoteRow({ note }: { note: BrainNote }) {
         {note.summary && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{note.summary}</p>}
         <RecheckLine note={note} />
       </div>
+      {checks && <div className="basis-full sm:basis-auto sm:text-right" data-testid="note-fact-check"><FactCheckBadge check={check} /></div>}
       <dl
         data-testid="note-use" aria-label="Use by agents"
         className="order-last flex basis-full gap-x-4 text-xs tabular-nums text-muted-foreground sm:order-none sm:basis-auto sm:grid sm:grid-cols-[3.5rem_3.5rem_5rem] sm:gap-x-2 sm:text-right"
@@ -373,6 +380,11 @@ function NoteRow({ note }: { note: BrainNote }) {
           Open in Obsidian <ExternalLinkIcon className="size-3" aria-hidden />
         </a>
       ) : <span aria-hidden className="hidden sm:block sm:w-32 sm:shrink-0" />}
+      {flipped && (
+        <p data-testid="fact-flipped-note" className="order-last basis-full rounded-lg border border-status-fail/40 bg-status-fail/10 px-3 py-2 text-xs">
+          <strong>The claim is no longer true</strong>{flipped.last_at ? ` (checked ${formatRelative(flipped.last_at)})` : ''}. The Challenger can retire it and tell you in the Inbox, with Undo.
+        </p>
+      )}
     </li>
   )
 }
@@ -386,6 +398,8 @@ function Notes({ view }: { view: BrainView }) {
   const [kind, setKind] = useState('')
   const [showRetired, setShowRetired] = useState(false)
   const retired = useRetiredNotes(showRetired)
+  const factChecks = useFactChecks(useRepoId())
+  const checkMap = useMemo(() => (factChecks.data ? latestByNote(factChecks.data) : null), [factChecks.data])
   const notes = useMemo(() => sortNotes(filterNotes(view.notes, filter, neverOpened, kind), sortKey, sortDir), [view.notes, filter, neverOpened, kind, sortKey, sortDir])
   const team = view.notes.filter((n) => n.team).length
   const noCounters = view.notes.length > 0 && view.notes.every((n) => n.shown === 0 && n.delivered === 0 && n.opened === 0 && !n.last_used)
@@ -468,7 +482,7 @@ function Notes({ view }: { view: BrainView }) {
           <span className="w-32 shrink-0" />
         </div>
         <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Notes">
-          {notes.map((n) => <NoteRow key={n.id} note={n} />)}
+          {notes.map((n) => <NoteRow key={n.id} note={n} checks={checkMap} />)}
         </ul>
         </>
       )}

@@ -419,16 +419,24 @@ def _view(ev: ChallengeEventRow, undone: set[int]) -> dict[str, Any]:
         "id": ev.id or 0, "at": ev.at, "action": str(d.get("action") or ""), "note": str(d.get("note") or ""),
         "title": str(d.get("title") or ""), "why": ev.why, "challenge_id": ev.challenge_id or None,
         "undone": (ev.id or 0) in undone, "undoable": (ev.id or 0) not in undone,
+        "undo_until": (at + timedelta(days=INBOX_DAYS)).isoformat() if (at := _when(ev.at)) is not None else None,
     }
 
 
-def list_actions(engine: Engine, home: Any, now: datetime) -> dict[str, Any]:
-    """This week's actions, newest first, with the count and the limit."""
+def list_actions(engine: Engine, home: Any, now: datetime, days: int | None = None) -> dict[str, Any]:
+    """This week's actions, newest first, with the count (this week's) and the limit. `days` lists the actions of the last
+    `days` days instead (the Knowledge page's "retired by the Challenger")."""
     undone = _undone_ids(engine)
     rows = _week_events(engine, now)
+    shown = rows
+    if days is not None:
+        since = now - timedelta(days=days)
+        with Session(engine) as s:
+            shown = [r for r in s.exec(select(ChallengeEventRow).where(ChallengeEventRow.kind == KIND).order_by(col(ChallengeEventRow.id))).all()
+                     if (at := _when(r.at)) is not None and at >= since]
     return {
         "count": len(rows), "limit": load_global_settings(home).challenger.own_actions_per_week,
-        "actions": [_view(r, undone) for r in reversed(rows)],
+        "actions": [_view(r, undone) for r in reversed(shown)],
     }
 
 

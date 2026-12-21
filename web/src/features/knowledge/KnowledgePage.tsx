@@ -5,6 +5,7 @@ import { BrainReview } from './BrainReview'
 import { BrainMapView } from './map/BrainMap'
 import { ImpactView } from './ImpactView'
 import { ProfileCard } from './ProfileCard'
+import { RetiredByChallenger } from './RetiredByChallenger'
 import { Segmented } from './Segmented'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { useOptionalRepoId } from '@/lib/repo'
@@ -44,6 +45,7 @@ export default function KnowledgePage() {
                 <LoadError title="Couldn’t load the brain" error={error} onRetry={retry} retrying={retrying} testId="knowledge-error" />
               )}
             />
+            <RetiredByChallenger />
           </div>
         )}
       </main>

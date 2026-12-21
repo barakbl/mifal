@@ -61,6 +61,19 @@ describe('DailyPage', () => {
     expect(section.compareDocumentPosition(screen.getByTestId('daily-summary-text')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('shows the Challenger line at the top of the recap, and no line (no empty slot) when it had nothing to say', async () => {
+    m.getDaily.mockResolvedValue(view(7, { recap: recap({ challenger: { new: 2, proven: 1, retired: 1, spent_usd: 6.4, cap_usd: 25 } }) }))
+    const first = renderDaily()
+    const section = await screen.findByTestId('daily-recap-section')
+    expect(within(section).getByTestId('recap-challenger')).toHaveTextContent('Challenger: 2 new, 1 proven and waiting for you, retired 1 note, $6.40 of $25 used')
+    expect(section.querySelector('[data-testid="recap-challenger"]')?.nextElementSibling?.getAttribute('data-testid')).not.toBe('recap-challenger')
+    first.unmount()
+    m.getDaily.mockResolvedValue(view(7, { recap: recap({ challenger: { new: 0, proven: 0, retired: 0, spent_usd: 3, cap_usd: 25 } }) }))
+    renderDaily()
+    await screen.findByTestId('daily-recap-section')
+    expect(screen.queryByTestId('recap-challenger')).toBeNull()
+  })
+
   it('announces the transcript once', async () => {
     m.getDaily.mockResolvedValue(view(7))
     renderDaily()

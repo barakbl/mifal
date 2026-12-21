@@ -31,6 +31,12 @@ beforeEach(() => {
 })
 
 describe('ChallengerPage', () => {
+  it('marks the card named by ?open=', async () => {
+    page(`?open=${YOUR_CALL_CARD.id}`)
+    const card = await screen.findByTestId(`challenge-${YOUR_CALL_CARD.id}`)
+    expect(card).toHaveAttribute('data-opened', 'true')
+  })
+
   it('shows an empty state when there is nothing to doubt', async () => {
     m.getChallenges.mockResolvedValue([])
     page()

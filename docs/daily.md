@@ -134,7 +134,7 @@ line, "Brain: 3 failures a note warns about, 2 with the note missing; 1 note fla
 
 ## The Challenger's seat (#1220)
 
-With the toggle `mifal-1204-challenger` On, one more participant (`challenger`, not an agent step of a run) is appended after the others, so it speaks last; the recap carries a `challenger` line. See `docs/challenger.md`, "In the daily".
+With the toggle `mifal-1204-challenger` On, one more participant (`challenger`, not an agent step of a run) is appended after the others, so it speaks last; the recap carries a `challenger` line. See `docs/challenger.md`, "In the daily". The page (#1203): the recap line is the first line of "Since last daily" and is not drawn when new, proven and retired are all 0; the seat's entry says "speaks last" and lists at most three of the named challenges (`data.challenges`) as links to the board with an evidence chip and a cost chip (solid = a dollar amount, dashed "est." = any other unit), then "Nothing else from me today."
 
 ## UI of the recap
 

@@ -40,6 +40,8 @@ question, a new run, a new head). A ticket appears at most once per kind.
 | `setup` | the folder is missing, the runtime needs setup, the sync stopped on an error, or the profile was never verified | none | `fix_setup` | Settings |
 | `base_red` | tests failed twice on the base commit (#383): runs on it pass their Tests step as `preexisting`, and one top-priority ticket "main is red" is open. Gone once that ticket is closed (the fix merged) | none | `open_board` | the board |
 
+`challenge` and `challenger_action` items carry `challenger` (#1203): `look` is `your_call`, `owner` (with `cases`, `case_count`), `did_not_work` or `retired_note` (with `why`, `action_id`, `undo_until` = 7 days after the action), so the Inbox draws them without a second request: the question, claim and chips, "Read and decide" / "Dismiss…" (a reason is required), "See the cases", or the quoted note with Undo.
+
 Only open issues have ticket items. Only the latest run of a ticket counts (a verify run and a withdrawn feedback run are
 not a ticket's latest run).
 

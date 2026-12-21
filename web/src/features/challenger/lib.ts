@@ -26,7 +26,8 @@ export function meterLevel(b: Pick<ChallengeBudget, 'cap_usd' | 'spent_usd' | 'b
 
 export const usd = (n: number): string => `$${n.toFixed(2)}`
 
-const isMoney = (unit: string) => unit.startsWith('$') || unit.startsWith('USD')
+export const isMoneyUnit = (unit: string) => unit.startsWith('$') || unit.startsWith('USD')
+const isMoney = isMoneyUnit
 
 /** "Cost today" of a card: a money unit ("$ a week") reads as dollars, any other unit follows the number. */
 export function costLabel(c: Pick<Challenge, 'cost_amount' | 'cost_unit'>): string {
@@ -69,3 +70,6 @@ export function headerNumbers(list: Challenge[], now: Date): HeaderNumbers {
 
 export const dayLabel = (iso: string | Date): string =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+/** The card's name in the design and the CLI: ch-0145. */
+export const chId = (id: number): string => `ch-${String(id).padStart(4, '0')}`

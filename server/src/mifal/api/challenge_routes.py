@@ -184,11 +184,12 @@ def regression_none(number: int, request: Request) -> RegressionAnswer:
 
 
 @router.get("/actions", response_model=ChallengeActions)
-def actions(request: Request) -> ChallengeActions:
-    """#1217: the Challenger's own actions this week, the count and the limit (`own_actions_per_week`)."""
+def actions(request: Request, days: Annotated[int | None, Query(ge=1, le=90)] = None) -> ChallengeActions:
+    """#1217: the Challenger's own actions this week, the count and the limit (`own_actions_per_week`). `days` lists the
+    actions of the last `days` days instead (#1203); `count` stays this week's."""
     _gate(request)
     ctx = ctx_of(request)
-    return ChallengeActions.model_validate(challenger_actions.list_actions(ctx.engine, ctx.project.home, _now()))
+    return ChallengeActions.model_validate(challenger_actions.list_actions(ctx.engine, ctx.project.home, _now(), days))
 
 
 @router.post("/actions", response_model=ChallengeActionResult)

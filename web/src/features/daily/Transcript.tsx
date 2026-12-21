@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import type { DailyEntry, DailyState } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { AgentIcon } from './AgentIcon'
+import { ChallengerSeat, seatIds } from './ChallengerSeat'
 import { clock } from './lib'
 
 /** Rows rendered at first, and added by "Show earlier messages". Older rows stay in memory, not in the DOM. */
@@ -26,6 +27,7 @@ const Row = memo(function Row({ e, mine }: { e: DailyEntry; mine: boolean }) {
     return <li data-entry={e.id} className="py-1 text-center text-xs text-muted-foreground [content-visibility:auto] [contain-intrinsic-size:auto_64px]">{e.text}</li>
   }
   const failed = e.kind === 'agent_failed'
+  const seat = e.kind === 'agent_report' ? seatIds(e.data ?? {}) : null // the Challenger speaks last and names challenges
   const timedOut = failed && (e.data.timed_out === true || /timed? ?out/i.test(e.text))
   const bubble =
     failed ? 'border border-destructive/40 bg-destructive/5'
@@ -40,6 +42,7 @@ const Row = memo(function Row({ e, mine }: { e: DailyEntry; mine: boolean }) {
           <span className="text-sm font-medium text-foreground">{mine ? 'You' : e.speaker}</span>
           {e.ticket != null && <span className="rounded bg-muted px-1.5 py-0.5 tabular-nums">#{e.ticket}</span>}
           {e.in_progress && <span className="text-brand">in progress</span>}
+          {seat && <span data-testid="seat-last">speaks last</span>}
           <time dateTime={e.at}>{clock(e.at)}</time>
         </p>
         <div role={failed ? 'status' : undefined} className={cn('whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm', bubble)} data-testid={failed ? 'daily-failed' : undefined}>
@@ -47,6 +50,7 @@ const Row = memo(function Row({ e, mine }: { e: DailyEntry; mine: boolean }) {
             <p className="mb-1 flex items-center gap-1.5 font-medium text-destructive"><ClockIcon className="size-4" aria-hidden />{timedOut ? 'Timed out' : 'No answer'}</p>
           )}
           {e.text}
+          {seat && <ChallengerSeat ids={seat} />}
         </div>
       </div>
     </li>

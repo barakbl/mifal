@@ -333,6 +333,7 @@ class ChallengeAction(BaseModel):
     challenge_id: int | None = None
     undone: bool = False
     undoable: bool = True
+    undo_until: str | None = None  # when the Inbox notice of the action ends (7 days after it)
 
 
 class ChallengeActions(BaseModel):

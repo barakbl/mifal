@@ -159,6 +159,19 @@ Built from the stored scorecards (#1207), the run rows and each step's `brain.js
 
 A merged ticket counts in the period its PR merged (once per ticket).
 
+### The Challenger section and its own numbers (#1203)
+
+The dashboard shows the numbers in a section "Challenger" after the other panels (nothing while the toggle is off): the
+lead clean pass rate with its change against the previous period, a chart (a point per day up to a month, else per week;
+a bucket under ten merged tickets has no point) with a dashed line and a diamond where a change from a challenge was
+applied (`GET /challenges/markers`), tiles for rework share, cost per merged ticket, brain weight (bytes / 4 = tokens a
+run) and runs needing help, and for all repos a table per repo. Under ten merged tickets one message "N of 10 merged
+tickets so far" replaces chart and tiles. `GET /api/dashboard/challenger/own?repo=&days=30` (same toggle gate, 404
+`feature_off`) gives the Challenger's own record summed over the repos: opened, proven, not proven, accepted, dismissed,
+done by itself, undone, hit rate, `oldest_waiting_days` (the oldest card in `your_call`) and `gains`. The two gains are
+dollars a week and never one total: **measured** = cards closed `worked` with a settled effect, **estimated** = cards
+applied and not yet settled; only cards with a dollar unit count. They are drawn apart (solid and dashed).
+
 - `clean_pass_rate` (the lead number): merged tickets whose merging run was a clean pass / merged tickets.
 - `rework_share`: rework cost / total cost over every run of the merged tickets (a rerun counts as full rework). 0 when
   nothing was spent.

@@ -358,6 +358,9 @@ def test_api_take_undo_and_the_inbox_notice(live: TestClient) -> None:  # noqa: 
     assert listed["count"] == 1 and listed["limit"] == 5 and listed["actions"][0]["undoable"] is True
     items = _challenger_action_items(ctx_of(live), "app")
     assert len(items) == 1 and items[0].summary.startswith("The Challenger retired a note") and items[0].action == "undo_challenger_action"
+    look = items[0].challenger  # #1203: the Inbox draws the retired note from this
+    assert look is not None and look.look == "retired_note" and look.action_id == event and look.why == "its fact check flipped"
+    assert look.undo_until is not None and listed["actions"][0]["undo_until"] == look.undo_until
     assert live.post(f"{c}/actions/{event}/undo").json()["undone"] is True
     assert _challenger_action_items(ctx_of(live), "app") == []
     again = live.post(f"{c}/actions/{event}/undo")
@@ -406,3 +409,14 @@ def test_the_card_undo_route_is_refused_when_the_note_changed(live: TestClient) 
     r = live.post(f"{c}/{cid}/undo")
     assert r.status_code == 409 and "next:" in r.json()["detail"]
     assert events(ctx.engine, ca.UNDONE) == []
+
+
+def test_a_listing_by_days_reaches_past_this_week_and_carries_the_undo_date(engine, paths, vault, home):  # #1203
+    flip(engine, WARNS)
+    out = do(engine, paths, vault, home, "retire_note", now=NOW - timedelta(days=5))  # last week
+    later = NOW + timedelta(days=1)
+    assert ca.list_actions(engine, home, later)["actions"] == []
+    listed = ca.list_actions(engine, home, later, 30)["actions"]
+    assert [a["id"] for a in listed] == [out["event"]]
+    assert listed[0]["undo_until"] == (NOW - timedelta(days=5) + timedelta(days=ca.INBOX_DAYS)).isoformat()
+    assert ca.list_actions(engine, home, NOW + timedelta(days=20), 7)["actions"] == []

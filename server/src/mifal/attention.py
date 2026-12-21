@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import Engine
@@ -26,6 +26,7 @@ from .db import IssueRow, RunRow
 from .runtime import integration
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import (
+    AttentionChallenger,
     AttentionCounts, AttentionItem, AttentionList, AttentionOption, AttentionPromotion, MergeRules, ModelEffort,
 )
 
@@ -539,6 +540,31 @@ def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
+def _card_look(ctx: RepoContext, row: Any, now: datetime) -> AttentionChallenger:
+    """What the Inbox draws of a card: its question, claim, evidence and cost, and the cases of an owner card."""
+    from . import challenges
+
+    try:
+        evidence = json.loads(row.evidence_json or "[]")
+    except ValueError:
+        evidence = []
+    tickets: list[str] = []
+    recent = 0
+    if row.target == "owner":
+        since = (now - timedelta(days=30)).isoformat()
+        for case in challenges.cases_of(ctx.engine, row.id or 0):
+            if case.at >= since:
+                recent += 1
+            ticket = case.run_ref.split("/", 1)[0]
+            if ticket and ticket not in tickets:
+                tickets.append(ticket)
+    return AttentionChallenger(
+        look="owner" if row.target == "owner" else "your_call", challenge_id=row.id, target=row.target, title=row.title,
+        claim=row.claim, evidence_level=row.evidence_level, evidence_count=len(evidence) if isinstance(evidence, list) else 0,
+        cost_amount=row.cost_amount, cost_unit=row.cost_unit, cases=tickets[:6], case_count=recent,
+    )
+
+
 def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """#1208: the Challenger's cards that wait for the owner: `your_call`, and an owner card that is not closed. One
     item per card; nothing while the toggle `mifal-1204-challenger` is off."""
@@ -546,23 +572,23 @@ def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
 
     if not challenges.enabled(ctx.project.home):
         return []
+    now = datetime.now(timezone.utc)
     items = [
         AttentionItem(
             id=_id("challenge", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
             summary=f"{row.title} (mifal challenger show {row.id})", since=row.created_at or None,
-            action="review_challenge", link=repo_link(ctx.id, "/challenger"),
+            action="review_challenge", link=repo_link(ctx.id, "/challenger"), challenger=_card_look(ctx, row, now),
         )
         for row in challenges.attention_cards(ctx.engine)
     ]
     # #1219: a change that did not work is offered for Undo until the owner takes it back
-    items.extend(
-        AttentionItem(
+    for eff, row in challenge_effects.offered(ctx.engine):
+        look = _card_look(ctx, row, now).model_copy(update={"look": "did_not_work"})
+        items.append(AttentionItem(
             id=_id("challenge_undo", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
             summary=f"Did not work: {row.title}. Mark as undone: mifal challenger undo {row.id}", since=eff.undo_offered_at,
-            action="review_challenge", link=repo_link(ctx.id, "/challenger"),
-        )
-        for eff, row in challenge_effects.offered(ctx.engine)
-    )
+            action="review_challenge", link=repo_link(ctx.id, "/challenger"), challenger=look,
+        ))
     return items
 
 
@@ -578,6 +604,10 @@ def _challenger_action_items(ctx: RepoContext, name: str) -> list[AttentionItem]
             id=_id("challenger_action", ctx.id, a["id"]), kind="challenger_action", repo=ctx.id, repo_name=name,
             summary=f"The Challenger {challenger_actions.verb(a['action'])}: {a['title'] or a['note']}", since=a["at"] or None,
             action="undo_challenger_action", link=repo_link(ctx.id, "/challenger"),
+            challenger=AttentionChallenger(
+                look="retired_note", challenge_id=a["challenge_id"], action_id=a["id"], title=a["title"] or a["note"],
+                why=a["why"], undo_until=a["undo_until"],
+            ),
         )
         for a in challenger_actions.inbox_actions(ctx.engine, datetime.now(timezone.utc))
     ]
