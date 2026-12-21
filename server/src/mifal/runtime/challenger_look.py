@@ -29,7 +29,7 @@ from ..home import load_global_settings
 from ..settings import load_settings
 from ..schemas import ChallengeLookResult, ChallengerLook, LookRequest, TraceEntry
 from .. import profile
-from . import challenger_fetch, challenger_requests, roles, scorecard, states
+from . import challenger_requests, roles, scorecard, states
 from .ports import AgentRequest, AgentResult
 
 if TYPE_CHECKING:
