@@ -88,30 +88,33 @@ def test_a_check_that_holds(engine, git, paths, home, repo):
     assert len(worktrees(repo)) == 1 and not list((paths.root / "fact-checks").iterdir())
 
 
-def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, paths, home, repo):
+def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, paths, home, repo, monkeypatch):
     with Session(engine) as s:
         from mifal.db import ChallengeRow
 
         s.add(ChallengeRow(target="brain", kind="B1", subject="x", title="?"))
         s.commit()
+        challenge_id = s.exec(select(ChallengeRow.id)).one()
     seen: list[int] = []
-    fc.on_flip.append(lambda r: seen.append(r.id or 0))
-    try:
-        cid = fc.create(engine, NOW, subject_kind="challenge", subject="1", script="grep -q alpha fact.txt").id or 0
-        assert run(engine, git, paths, home, cid).last_result == "holds"
-        assert run(engine, git, paths, home, cid, at(1)).last_result == "holds"
-        assert seen == []
-        (repo / "fact.txt").write_text("beta\n")
-        sh("git", "commit", "-am", "change", cwd=repo)
-        sh("git", "push", "origin", "main", cwd=repo)
-        assert run(engine, git, paths, home, cid, at(2)).last_result == "flipped"
-        assert run(engine, git, paths, home, cid, at(3)).last_result == "flipped"  # no second flip
-    finally:
-        fc.on_flip.clear()
+    monkeypatch.setattr(fc, "on_flip", [lambda r: seen.append(r.id or 0)])  # this test's own list: no other hook, no clear()
+    cid = fc.create(engine, NOW, subject_kind="challenge", subject=str(challenge_id), script="grep -q alpha fact.txt").id or 0
+
+    def verdict(day: int) -> str:
+        row = run(engine, git, paths, home, cid, at(day))
+        return f"{row.last_result}: {row.last_output}"  # a failure shows the script's output and the copy error, if any
+
+    assert verdict(0).startswith("holds"), "first run"
+    assert verdict(1).startswith("holds"), "second run"
+    assert seen == []
+    (repo / "fact.txt").write_text("beta\n")
+    sh("git", "commit", "-am", "change", cwd=repo)
+    sh("git", "push", "origin", "main", cwd=repo)
+    assert verdict(2).startswith("flipped"), "after the fixture commit"
+    assert verdict(3).startswith("flipped"), "no second flip"
     assert seen == [cid]
     with Session(engine) as s:
         events = s.exec(select(ChallengeEventRow).where(ChallengeEventRow.kind == "fact_check_flipped")).all()
-    assert len(events) == 1 and events[0].who == "rule" and events[0].challenge_id == 1
+    assert len(events) == 1 and events[0].who == "rule" and events[0].challenge_id == challenge_id
     assert [r.result for r in fc.history(engine, cid)] == ["flipped", "flipped", "holds", "holds"]
 
 
@@ -240,20 +243,17 @@ def test_an_exit_code_above_128_that_is_not_expected_is_an_error_not_a_flip(engi
     assert run(engine, git, paths, home, make(engine, "exit 2")).last_result == "flipped"
 
 
-def test_a_flip_after_a_timeout_or_an_error_is_still_a_flip(engine, git, paths, home, repo):
+def test_a_flip_after_a_timeout_or_an_error_is_still_a_flip(engine, git, paths, home, repo, monkeypatch):
     seen: list[int] = []
-    fc.on_flip.append(lambda r: seen.append(r.id or 0))
-    try:
-        cid = make(engine, "grep -q alpha fact.txt")
-        assert run(engine, git, paths, home, cid).last_result == "holds"
-        run(engine, git, paths, home, cid, at(1), execute=lambda *a, **k: fc.RawResult("timeout"))
-        run(engine, git, paths, home, cid, at(2), execute=lambda *a, **k: fc.RawResult("error"))
-        (repo / "fact.txt").write_text("beta\n")
-        sh("git", "commit", "-am", "change", cwd=repo)
-        sh("git", "push", "origin", "main", cwd=repo)
-        assert run(engine, git, paths, home, cid, at(3)).last_result == "flipped"
-    finally:
-        fc.on_flip.clear()
+    monkeypatch.setattr(fc, "on_flip", [lambda r: seen.append(r.id or 0)])
+    cid = make(engine, "grep -q alpha fact.txt")
+    assert run(engine, git, paths, home, cid).last_result == "holds"
+    run(engine, git, paths, home, cid, at(1), execute=lambda *a, **k: fc.RawResult("timeout"))
+    run(engine, git, paths, home, cid, at(2), execute=lambda *a, **k: fc.RawResult("error"))
+    (repo / "fact.txt").write_text("beta\n")
+    sh("git", "commit", "-am", "change", cwd=repo)
+    sh("git", "push", "origin", "main", cwd=repo)
+    assert run(engine, git, paths, home, cid, at(3)).last_result == "flipped"
     assert seen == [cid]
 
 
