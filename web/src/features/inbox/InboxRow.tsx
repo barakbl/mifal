@@ -12,6 +12,7 @@ import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/ty
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ReviewCard, type SendBackBody } from '@/features/review/card/ReviewCard'
+import { ChallengerRow } from './ChallengerRow'
 import { ManagerChat } from './ManagerChat'
 import { KIND_LABEL, waitingLabel } from './lib'
 import { isOneClick, type ManagerOp, type RowState } from './useAttentionAction'
@@ -231,7 +232,7 @@ interface Props {
   onDiscuss?: (open: boolean) => void
 }
 
-export function InboxRow({ item, now, state, onRun, onApplied, discussing: openProp, onDiscuss }: Props) {
+function PlainRow({ item, now, state, onRun, onApplied, discussing: openProp, onDiscuss }: Props) {
   const look = KIND_LOOK[item.kind]
   const Icon = look.icon
   const waited = waitingLabel(item.since, now)
@@ -331,4 +332,9 @@ export function InboxRow({ item, now, state, onRun, onApplied, discussing: openP
       )}
     </li>
   )
+}
+
+/** A Challenger item (#1203) has its own look; every other kind keeps the plain row. */
+export function InboxRow(props: Props) {
+  return props.item.challenger ? <ChallengerRow item={props.item} now={props.now} /> : <PlainRow {...props} />
 }

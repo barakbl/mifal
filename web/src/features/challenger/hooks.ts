@@ -24,6 +24,34 @@ export function useChallengeDropped(repo: string, enabled = true) {
   return useQuery({ queryKey: qk.challengeDropped(repo), queryFn: () => api.getChallengeDropped(repo), refetchInterval: 60_000, enabled, retry })
 }
 
+/** The fact checks of a repo. While loading, failed or switched off there is no data: a page then shows no badge at all. */
+export function useFactChecks(repo: string) {
+  return useQuery({ queryKey: qk.factChecks(repo), queryFn: () => api.getFactChecks(repo), refetchInterval: 60_000, retry })
+}
+
+/** The notes the Challenger retired by itself in the last 30 days and nobody put back (`GET /challenges/actions?days=30`). */
+export function useRetiredByChallenger(repo: string) {
+  return useQuery({
+    queryKey: qk.challengeActions(repo),
+    queryFn: async () => (await api.getChallengeActions(repo, 30)).actions.filter((a) => a.action === 'retire_note' && !a.undone),
+    refetchInterval: 60_000,
+    retry,
+  })
+}
+
+/** Take an own action back (a retired note): the notes, the retired lists and the Inbox refetch; a refusal (409) is shown by the caller. */
+export function useUndoChallengerAction(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.undoChallengeAction(repo, id),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.brain(repo) })
+      void qc.invalidateQueries({ queryKey: qk.challengeActions(repo) })
+      void qc.invalidateQueries({ queryKey: qk.attention })
+    },
+  })
+}
+
 /** Undo an applied change: the card refetches on success; a refusal (409: undone already, the note changed) is shown by the caller. */
 export function useUndoChallenge(repo: string) {
   const qc = useQueryClient()

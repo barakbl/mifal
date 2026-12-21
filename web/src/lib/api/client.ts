@@ -23,7 +23,7 @@ import type {
   AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
   SurpriseEstimate, SurpriseRound, SurpriseTaken,
-  ScorecardOut, Regression, RegressionAnswer, ChallengeBudgetMeter, Challenge, ChallengeBudget, ChallengeDropped, ChallengeLastLook, RunChallenge,
+  ScorecardOut, ChallengerNumbers, ChallengerOwn, ChallengeMarker, ChallengeActions, ChallengeUndoResult, FactCheck, Regression, RegressionAnswer, ChallengeBudgetMeter, Challenge, ChallengeBudget, ChallengeDropped, ChallengeLastLook, RunChallenge,
 } from './types'
 
 export class HttpError extends Error {
@@ -59,6 +59,16 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 const enc = encodeURIComponent
 
 /** `/api/repos/<repo>` + path: every phase-1/2 endpoint lives under its repo (docs/multirepo.md §6). */
+/** `?a=1&b=x&b=y` from the defined values of `p`; an array repeats its key. */
+const query = (p: object): string => {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(p)) {
+    if (v === undefined || v === '') continue
+    for (const x of Array.isArray(v) ? v : [v]) qs.append(k, String(x))
+  }
+  const s = qs.toString()
+  return s ? `?${s}` : ''
+}
 const r = (repo: string, path: string) => `/api/repos/${enc(repo)}${path}`
 
 export const api = {
@@ -735,6 +745,17 @@ export const api = {
     const q = new URLSearchParams(Object.entries(f).filter((e): e is [string, string] => Boolean(e[1])))
     return req<Challenge[]>('GET', r(repo, `/challenges${q.size ? `?${q}` : ''}`))
   },
+  /** #1203: the five numbers per repo and for all (404 `feature_off` while the toggle is off); `repo` repeats */
+  getChallengerNumbers: (p: { from?: string; to?: string; repo?: string[]; tz?: string; bucket?: 'day' | 'week' } = {}) =>
+    req<ChallengerNumbers>('GET', `/api/dashboard/challenger${query(p)}`),
+  getChallengerOwn: (p: { repo?: string[]; days?: number } = {}) => req<ChallengerOwn>('GET', `/api/dashboard/challenger/own${query(p)}`),
+  getChallengeMarkers: (repo: string, days = 90) => req<ChallengeMarker[]>('GET', r(repo, `/challenges/markers?days=${days}`)),
+  /** the own actions of the last `days` days (retired notes of the Knowledge page) */
+  getChallengeActions: (repo: string, days = 30) => req<ChallengeActions>('GET', r(repo, `/challenges/actions?days=${days}`)),
+  /** take an own action back: 409 when it was undone already or the note changed since (the reason is in the error) */
+  undoChallengeAction: (repo: string, id: number) => req<ChallengeUndoResult>('POST', r(repo, `/challenges/actions/${id}/undo`)),
+  dismissChallenge: (repo: string, id: number, reason: string) => req<Challenge>('POST', r(repo, `/challenges/${id}/dismiss`), { reason }),
+  getFactChecks: (repo: string) => req<FactCheck[]>('GET', r(repo, '/fact-checks')),
   getChallengeBudgetFull: (repo: string) => req<ChallengeBudget>('GET', r(repo, '/challenges/budget')),
   /** Take an applied change back (#1217/#1219): reverses an own action first; 404 nothing applied, 409 undone already or the note changed since */
   undoChallenge: (repo: string, id: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/undo`)),
@@ -889,6 +910,11 @@ export const qk = {
   prodVerify: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'prod-verify'] as const,
   mergeCheckNames: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules', 'check-names'] as const,
   mergeRules: (repo: string, id: string) => ['repo', repo, 'workflow', id, 'merge-rules'] as const,
+  challengerNumbers: (p: object) => ['dashboard', 'challenger', p] as const,
+  challengerOwn: (p: object) => ['dashboard', 'challenger', 'own', p] as const,
+  challengeMarkers: (repo: string) => ['repo', repo, 'challenges', 'markers'] as const,
+  challengeActions: (repo: string) => ['repo', repo, 'challenges', 'actions'] as const,
+  factChecks: (repo: string) => ['repo', repo, 'fact-checks'] as const,
   challenges: (repo: string, f: object = {}) => ['repo', repo, 'challenges', f] as const,
   challengeBudgetFull: (repo: string) => ['repo', repo, 'challenges', 'budget'] as const,
   challengeLastLook: (repo: string) => ['repo', repo, 'challenges', 'last-look'] as const,

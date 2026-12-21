@@ -17,14 +17,14 @@ from sqlmodel import Session, select
 from . import brain, brain_index
 from .challenges import TOGGLE
 from .dashboard import DashQuery, _dt
-from .db import RunRow
+from .db import ChallengeEffectRow, ChallengeRow, RunRow
 from .hub import Hub, RepoContext
 from .runtime import scorecard
 from .runtime.paths import BRAIN_JSON, RuntimePaths
-from .schemas import ChallengerBrain, ChallengerNumbers, ChallengerPeriod, ChallengerPoint, ChallengerScope
+from .schemas import ChallengerGains, ChallengerOwn, ChallengerBrain, ChallengerNumbers, ChallengerPeriod, ChallengerPoint, ChallengerScope
 from .settings import load_settings
 
-__all__ = ["MIN_TICKETS", "TOGGLE", "build"]
+__all__ = ["MIN_TICKETS", "TOGGLE", "build", "own"]
 
 log = logging.getLogger("mifal.challenger_numbers")
 
@@ -210,4 +210,51 @@ def build(hub: Hub, q: DashQuery, bucket: str = "week") -> ChallengerNumbers:
     return ChallengerNumbers(
         **{"from": q.from_.isoformat()}, to=q.to.isoformat(), bucket=bucket,  # type: ignore[arg-type]
         min_tickets=MIN_TICKETS, scopes=scopes,
+    )
+
+
+def _usd_week(row: ChallengeRow) -> float:
+    """A card's cost as dollars a week: only money units count ("$ a week", "$ a day", "$ a month"); others are 0."""
+    unit = row.cost_unit.strip().lower()
+    if row.cost_amount is None or not (unit.startswith("$") or unit.startswith("usd")):
+        return 0.0
+    if "day" in unit:
+        return row.cost_amount * 7
+    if "month" in unit:
+        return row.cost_amount * 12 / 52
+    return row.cost_amount
+
+
+def own(hub: Hub, repos: list[str], days: int, now: datetime) -> ChallengerOwn:
+    """The Challenger's own record over the selected repos (none = all): the counts of each repo's `challenge_effects.score`
+    summed, the hit rate from the summed n and k, the age of the oldest card waiting for the owner, and the gains:
+    measured (settled `worked`) and estimated (applied, not settled) kept apart, never one total."""
+    from . import challenge_effects  # late: challenge_effects imports this module
+    from .runtime.manager import ledger
+
+    contexts = [c for c in hub.contexts() if not repos or c.id in repos]
+    total = {k: 0 for k in ("opened", "proven", "not_proven", "accepted", "dismissed", "own_actions", "undone")}
+    n = k = 0
+    oldest: datetime | None = None
+    measured = estimated = 0.0
+    for ctx in contexts:
+        one = challenge_effects.score(ctx.engine, days, now)
+        for key in total:
+            total[key] += one[key]
+        n += one["hit_rate"]["n"]
+        k += one["hit_rate"]["k"]
+        with Session(ctx.engine) as s:
+            effects = {e.challenge_id: e for e in s.exec(select(ChallengeEffectRow)).all()}
+            for row in s.exec(select(ChallengeRow)).all():
+                if row.state == "your_call" and (at := _dt(row.updated_at or row.created_at)) is not None:
+                    oldest = at if oldest is None else min(oldest, at)
+                effect = effects.get(row.id or 0)
+                if row.state == "closed" and row.outcome == "worked" and effect is not None and effect.status == "worked":
+                    measured += _usd_week(row)
+                elif row.state == "applied" and (effect is None or effect.status == "pending"):
+                    estimated += _usd_week(row)
+    return ChallengerOwn(
+        days=days, **total, hit_rate=ledger._rate(n, k),  # noqa: SLF001
+        oldest_waiting_days=max(0, (now - oldest).days) if oldest is not None else None,
+        gains=ChallengerGains(measured_usd_week=round(measured, 2), estimated_usd_week=round(estimated, 2)),
     )

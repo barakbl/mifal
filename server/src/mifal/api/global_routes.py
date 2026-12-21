@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from typing import Annotated, Iterator
 
 from pydantic import BaseModel
@@ -27,6 +28,7 @@ from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
 from ..schemas import (
     ChallengerNumbers,
+    ChallengerOwn,
     TimeReport,
     ApplySkillUpdateRequest,
     CheckSkillUpdatesRequest,
@@ -152,6 +154,23 @@ def get_challenger_numbers(
     except dashboard_mod.DashboardError as exc:
         raise HTTPException(422, str(exc)) from exc
     return challenger_numbers_mod.build(hub, query, bucket)
+
+
+@router.get("/dashboard/challenger/own", response_model=ChallengerOwn)
+def get_challenger_own(
+    request: Request,
+    repo: Annotated[list[str] | None, Query()] = None,
+    days: Annotated[int, Query(ge=1, le=365)] = 30,
+) -> ChallengerOwn:
+    """The Challenger's own numbers summed over the selected repos (none = all): counts, the oldest card waiting for the
+    owner and the gains, measured and estimated apart (#1203). 404 `feature_off` while the toggle is off."""
+    hub = get_hub(request)
+    if not features.is_on(challenger_numbers_mod.TOGGLE, hub.home):
+        raise ApiError(
+            404, f"error: the Challenger is off. next: turn on {challenger_numbers_mod.TOGGLE} on the Toggles page",
+            "feature_off",
+        )
+    return challenger_numbers_mod.own(hub, repo or [], days, datetime.now(timezone.utc))
 
 
 @router.get("/attention")

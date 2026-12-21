@@ -480,6 +480,9 @@ def test_challenge_cards_that_wait_for_the_owner_are_items(client, ctx):
     assert sorted(i["summary"] for i in got) == sorted(f"Why {w}? (mifal challenger show {c})" for w, c in (("call", call), ("pattern", owner)))
     assert all(i["action"] == "review_challenge" and i["link"] == "/r/test/challenger" for i in got)
     assert client.get("/api/attention").json()["counts"]["by_kind"]["challenge"] == 2
+    looks = {i["challenger"]["challenge_id"]: i["challenger"] for i in got}  # #1203: what the Inbox draws
+    assert looks[call]["look"] == "your_call" and looks[call]["title"] == "Why call?" and looks[call]["evidence_count"] == 1
+    assert looks[owner]["look"] == "owner" and looks[owner]["target"] == "owner"
     ch.dismiss(ctx.engine, owner, datetime(2026, 12, 21, tzinfo=timezone.utc), "owner", "no")
     ch.transition(ctx.engine, call, "closed", datetime(2026, 12, 21, tzinfo=timezone.utc), who="x", outcome="not_proven")
     assert items(client, "challenge") == []

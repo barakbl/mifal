@@ -12,6 +12,7 @@ import { useRepos, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FilterBar, type RepoOption } from './FilterBar'
 import { ActivityPanel } from './ActivityPanel'
+import { ChallengerSection } from './ChallengerSection'
 import { ContextPanel } from './ContextPanel'
 import { FailuresPanel } from './FailuresPanel'
 import { SpendPanel } from './SpendPanel'
@@ -188,6 +189,7 @@ export default function DashboardPage() {
             {contextRepo && data.lanes.length > 0 && <ContextPanel repo={contextRepo} />}
             {data.breakdowns.reviewers && data.lanes.length > 0 && <ReviewersTable reviewers={data.breakdowns.reviewers} />}
             {data.breakdowns.model_tips && data.breakdowns.model_tips.length > 0 && <ModelTipsTable groups={data.breakdowns.model_tips} />}
+            <ChallengerSection from={win.from} to={win.to} repos={filters.repos} repoOptions={repoOptions} tz={apiParams.tz} />
           </>
         )}
       </main>

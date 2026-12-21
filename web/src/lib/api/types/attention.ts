@@ -1,4 +1,6 @@
 // Attention list (#238, docs/attention.md): everything that waits for the owner
+import type { AttentionChallenger } from './challenger-screens'
+
 export type AttentionKind =
   | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit' | 'manager' | 'brain_recurring' | 'stub' | 'web_access' | 'umbrella_stuck' | 'challenge' | 'challenger_action'
 export type AttentionAction =
@@ -61,6 +63,8 @@ export interface AttentionItem {
   usual_choice?: string | null
   /** `manager` items at a "not done" review: the stronger model a send-back is preset with (#1066), else null */
   coder_model?: { model: string | null; effort: string | null } | null
+  /** `challenge` and `challenger_action` items (#1203): what the Inbox draws */
+  challenger?: AttentionChallenger | null
 }
 
 export interface AttentionCounts {

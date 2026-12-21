@@ -6,7 +6,7 @@ One module per feature; import every name from `mifal.schemas`, not the submodul
 from .design_settings import DesignSettings, DesignSettingsPatch
 from .design_publish import DesignPublishRequest, PublishedDemo, PublishedList, UnpublishResult
 from .dashboard_tips import DashTipGroup, DashTipRun
-from .challenger_numbers import ChallengerBrain, ChallengerNumbers, ChallengerPeriod, ChallengerPoint, ChallengerScope
+from .challenger_numbers import ChallengerGains, ChallengerOwn, ChallengerBrain, ChallengerNumbers, ChallengerPeriod, ChallengerPoint, ChallengerScope
 from .agents import (
     AgentDetail, AgentSummary, CLAUDE_MD_SECTIONS, CoderTip, EnvVarNote, ExplorerOutput, Finding,
     KnowledgeDestination, LEARNING_KINDS, LEARNING_TRIGGERS, NO_SECOND_RUN_KINDS, LearningDraft, LearningKind, LearningTrigger, MAX_PLANNER_QUESTIONS, MemoryType,
@@ -39,7 +39,7 @@ from .challenge import (
 )
 from .fact_check import FactCheck, FactCheckCreateRequest, FactCheckDetail, FactCheckRun
 from .attention import (
-    AttentionAction, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption, AttentionPromotion,
+    AttentionAction, AttentionChallenger, AttentionCounts, AttentionItem, AttentionKind, AttentionList, AttentionOption, AttentionPromotion,
 )
 from .board import (
     BatchItem, BlockerRef, Board, BoardCard, BranchStatus, CardReview, CardRun, CardSandbox, CardVerify,
@@ -234,7 +234,7 @@ from .scorecard import ScorecardList, ScorecardOut  # noqa: F401
 
 __all__ = [
     "FactCheck", "FactCheckCreateRequest", "FactCheckDetail", "FactCheckRun",
-    "ChallengerBrain", "ChallengerNumbers", "ChallengerPeriod", "ChallengerPoint", "ChallengerScope",
+    "ChallengerGains", "ChallengerOwn", "ChallengerBrain", "ChallengerNumbers", "ChallengerPeriod", "ChallengerPoint", "ChallengerScope",
     "Challenge", "ChallengeAction", "ChallengeActionRequest", "ChallengeActionResult", "ChallengeActions", "ChallengeUndoResult", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeLastLook", "ChallengeEffect", "ChallengeEvent", "ChallengeEvidence", "ChallengeFollowup", "ChallengeTicketRequest", "ChallengeLookRequest", "ChallengeLookResult", "ChallengeMarker", "ChallengerLook", "ChallengerScore", "ChallengerScoreRate", "LookEvidence", "Regression", "RegressionAnswer", "RegressionCandidate", "RegressionChangeRequest", "RegressionEvent", "RegressionGuess", "Ruling", "ChallengeBudgetLedgerRow",
     "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",
     "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",
@@ -260,7 +260,7 @@ __all__ = [
     "Activation", "ActivationError", "ActiveSkill", "AddRepoRequest", "AddRepoResult",
     "CardSuggestion", "InspectorActionOut", "InspectorSuggestion", "InspectorEvidence", "InspectorNote", "InspectorNoteOut", "InspectorNotActed", "InspectorOutput", "InspectorSkipped", "InspectorView",
     "AgentDetail", "AgentNode", "AgentRole", "AgentSummary", "AnswerReviewRequest",
-    "AttentionAction", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList", "AttentionOption",
+    "AttentionAction", "AttentionChallenger", "AttentionCounts", "AttentionItem", "AttentionKind", "AttentionList", "AttentionOption",
     "ApplySkillUpdateRequest", "ApproveSkillRequest", "BRANCH_PATTERN", "BUILTIN_TYPES",
     "BaseHealth", "BaseHealthOverride", "BaselineRef", "WaitingOn", "BatchItem", "BlockerRef", "Board", "DiskBanner", "FlakeBudget",
     "BoardCard", "BoardColumn", "BoardElement", "BoardOp", "BoardPayload", "BrainApproveRequest", "BrainAskChat", "BrainAskMessage", "BrainAskProposal", "BrainAskProposeRequest", "BrainAskRequest", "BrainCandidate", "BrainAutoMerged",
