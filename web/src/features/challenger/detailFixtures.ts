@@ -13,7 +13,7 @@ export const check = (result: FactCheckDetail['last_result'], extra: Partial<Fac
   id: 7, subject_kind: 'challenge', subject: '148', script: 'grep -n "MERGE_CHECK_TIMEOUT_S" server/src/mifal/merge_stage.py',
   expect_exit: 0, expect_contains: '1200', timeout_s: 30, author: 'challenger', last_result: result,
   last_at: result ? '2026-12-20T13:58:00Z' : null, last_output: '', files: ['server/src/mifal/merge_stage.py'], due_at: null,
-  created_at: '2026-12-18T09:00:00Z', history: [], ...extra,
+  created_at: '2026-12-18T09:00:00Z', approval: 'approved', proves: '', answered_by: null, answered_at: null, history: [], ...extra,
 })
 
 export const FC_HOLDS = check('holds', { last_output: 'merge_stage.py:41: MERGE_CHECK_TIMEOUT_S = 1200' })
@@ -54,3 +54,8 @@ export const REQUESTS_ANSWERED = detail(YOUR_CALL_CARD, {
     { ...REQUESTS_DETAIL.requests![1], state: 'allowed', answered_by: 'owner', answered_at: '2026-12-20T12:05:00Z' },
   ],
 })
+export const FC_WAITING = check(null, {
+  author: 'challenger', approval: 'waiting', proves: 'The merge check timeout is still 1200 seconds.',
+  script: 'set -e\ngit grep -n "MERGE_CHECK_TIMEOUT_S" server/src/mifal/merge_stage.py\ngit log --oneline -3 -- server/src/mifal/merge_stage.py',
+})
+export const FC_DENIED = check(null, { author: 'challenger', approval: 'denied', answered_by: 'owner', answered_at: '2026-12-20T14:00:00Z' })

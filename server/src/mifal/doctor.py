@@ -539,6 +539,18 @@ def _check_port(root: Path) -> DoctorCheck:
     )
 
 
+def _check_fact_check_isolation() -> DoctorCheck:
+    """#1265: can a fact check script run isolated (no network, no home folder, writes only in its copy)? Without it no
+    script runs: its result is `error` with the install step."""
+    from . import fact_check_sandbox
+
+    st = fact_check_sandbox.check()
+    label = "Fact check isolation"
+    if st.ok:
+        return _check("fact_check_isolation", label, "ok", st.detail)
+    return _check("fact_check_isolation", label, "warn", f"{st.detail}. Fact checks do not run until this is fixed.", st.fix, True)
+
+
 def run_local(root: Path) -> DoctorReport:
     """The checks `mifal doctor` runs (ticket order): the tools, PATH, home, server and port, then the rest of the
     machine checks. Not used by `GET /api/doctor`: the server must not probe itself from a request handler."""
@@ -549,6 +561,7 @@ def run_local(root: Path) -> DoctorReport:
         _check_uv(), _check_node(), _which_fix("npm", "npm", "npm", "node@20", "npm"), _check_claude_on_path(),
         _check_path(), _check_mifal_home(root), _check_server(root), _check_port(root),
         *gh[2:], sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale(),
+        _check_fact_check_isolation(),
     ]
     return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
 
@@ -572,6 +585,7 @@ def run(project: Project, runtime: DoctorRuntime | None, engine: Engine | None =
             _check_disk(project, runtime),
             *_check_merge_tests(project, db),
             *_check_tests_in(project, db),
+            _check_fact_check_isolation(),
         ]
     finally:
         if own_engine:

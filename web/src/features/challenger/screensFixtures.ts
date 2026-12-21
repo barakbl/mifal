@@ -58,6 +58,7 @@ export const markers = (now: number): ChallengeMarker[] => [
 
 const fact = (id: number, subject: string, result: FactCheck['last_result']): FactCheck => ({
   id, subject_kind: 'note', subject, author: 'challenger', last_result: result, last_at: '2026-12-20T09:00:00Z', last_output: '', created_at: '2026-12-17T09:00:00Z',
+  approval: 'approved', proves: '', answered_by: null, answered_at: null,
 })
 
 export const NOTE_IDS = { holds: 'repos/acme/widgets/tests/poll-with-deadline', flipped: 'repos/acme/widgets/deploy/restart-vm', running: 'repos/acme/widgets/runs/merge-checks-timeout', none: 'repos/acme/widgets/style/advice' } as const
@@ -80,6 +81,15 @@ export const inboxYourCall = (now: number): AttentionItem => ({
     look: 'your_call', challenge_id: 145, action_id: null, target: 'run', title: 'Do web tickets need a second code round because the plan skips the type file?',
     claim: 'Planner names the matching type file in every web plan.', evidence_level: 1, evidence_count: 3, cost_amount: 38.4, cost_unit: '$ a week',
     cases: [], case_count: 0, why: '', undo_until: null,
+  },
+})
+
+export const inboxFactCheck = (now: number): AttentionItem => ({
+  ...base, id: 'fact_check:alpha:7', kind: 'challenge', title: '', since: new Date(now - DAY).toISOString(), action: 'review_challenge',
+  summary: 'A fact check waits for your answer: The merge check timeout is still 1200 seconds.', link: '/r/alpha/challenger/145',
+  challenger: {
+    look: 'fact_check_approval', challenge_id: 145, action_id: 7, target: 'run', title: 'Do web tickets need a second code round because the plan skips the type file?',
+    claim: '', evidence_level: 2, evidence_count: 3, cost_amount: null, cost_unit: '', cases: [], case_count: 0, why: '', undo_until: null,
   },
 })
 

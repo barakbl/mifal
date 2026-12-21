@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -30,6 +31,17 @@ NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 
 def at(days: float = 0) -> datetime:
     return NOW + timedelta(days=days)
+
+
+@pytest.fixture(autouse=True)
+def isolation(monkeypatch):
+    """Where this system has no sandbox these tests run the scripts as they are: the isolation has its own tests
+    (test_fact_check_sandbox.py)."""
+    from mifal import fact_check_sandbox as sbx
+
+    if not sbx.check().ok:
+        monkeypatch.setattr(sbx, "check", lambda **_k: sbx.Status(True, "fake", "", None, sbx.Isolation("fake", "")))
+        monkeypatch.setattr(sbx, "wrap", lambda _iso, argv, *_a, **_k: list(argv))
 
 
 @pytest.fixture
@@ -69,7 +81,7 @@ def paths(project: Project) -> RuntimePaths:
 
 
 def make(engine, script="true", **kw) -> int:
-    return fc.create(engine, NOW, subject_kind="note", subject="repos/a/b/n", script=script, **kw).id or 0
+    return fc.create(engine, NOW, subject_kind="note", subject="repos/a/b/n", script=script, **{"author": "owner", **kw}).id or 0
 
 
 def run(engine, git, paths, home, cid, now=NOW, **kw) -> FactCheckRow:
@@ -97,7 +109,7 @@ def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, 
         challenge_id = s.exec(select(ChallengeRow.id)).one()
     seen: list[int] = []
     monkeypatch.setattr(fc, "on_flip", [lambda r: seen.append(r.id or 0)])  # this test's own list: no other hook, no clear()
-    cid = fc.create(engine, NOW, subject_kind="challenge", subject=str(challenge_id), script="grep -q alpha fact.txt").id or 0
+    cid = fc.create(engine, NOW, subject_kind="challenge", subject=str(challenge_id), script="grep -q alpha fact.txt", author="owner").id or 0
 
     def verdict(day: int) -> str:
         row = run(engine, git, paths, home, cid, at(day))
@@ -139,12 +151,16 @@ def test_runaway_output_is_capped_and_reported_as_an_error(engine, git, paths, h
     assert not list((paths.root / "fact-checks").iterdir())
 
 
-def test_a_check_that_times_out_and_leaves_nothing_running(engine, git, paths, home, repo, tmp_path):
-    pidfile = tmp_path / "pid"
-    cid = make(engine, f"sleep 30 & echo $! > {pidfile}; sleep 30")
+def pid_in(output: str) -> int:
+    """A script cannot write outside its copy (#1265): it prints the pid and the test reads it from the output."""
+    return int(re.search(r"PID=(\d+)", output).group(1))
+
+
+def test_a_check_that_times_out_and_leaves_nothing_running(engine, git, paths, home, repo):
+    cid = make(engine, "sleep 30 & echo PID=$!; sleep 30")
     row = run(engine, git, paths, home, cid, timeout_override_s=1.0)
     assert row.last_result == "timeout"
-    assert_gone(int(pidfile.read_text()))
+    assert_gone(pid_in(row.last_output))
     assert len(worktrees(repo)) == 1 and not list((paths.root / "fact-checks").iterdir())
 
 
@@ -159,11 +175,10 @@ def assert_gone(pid: int) -> None:
     pytest.fail(f"process {pid} is still running")
 
 
-def test_a_background_child_does_not_outlive_a_finished_check(engine, git, paths, home, tmp_path):
-    pidfile = tmp_path / "pid"
-    row = run(engine, git, paths, home, make(engine, f"sleep 60 & echo $! > {pidfile}"))
+def test_a_background_child_does_not_outlive_a_finished_check(engine, git, paths, home):
+    row = run(engine, git, paths, home, make(engine, "sleep 60 & echo PID=$!"))
     assert row.last_result == "holds"
-    assert_gone(int(pidfile.read_text()))
+    assert_gone(pid_in(row.last_output))
 
 
 def test_the_environment_has_no_token_and_nothing_from_env_allow(engine, git, paths, home, monkeypatch):
@@ -178,7 +193,7 @@ def test_the_environment_has_no_token_and_nothing_from_env_allow(engine, git, pa
 def test_minimal_env_is_built_from_scratch(monkeypatch, tmp_path):
     monkeypatch.setenv("GH_TOKEN", "x")
     env = fc.minimal_env(tmp_path)
-    assert set(env) == {"PATH", "LANG", "HOME", "TMPDIR", "CI"} and env["HOME"] == str(tmp_path)
+    assert set(env) == {"PATH", "LANG", "HOME", "TMPDIR", "XDG_CACHE_HOME", "CI"} and env["HOME"] == str(tmp_path)
 
 
 def test_one_check_at_a_time(engine, git, paths, home):
@@ -272,11 +287,11 @@ def test_the_script_cannot_change_the_owners_repo_or_push(engine, git, paths, ho
 
 def test_a_child_in_its_own_session_is_reaped_by_its_marker(engine, git, paths, home, tmp_path, monkeypatch):
     monkeypatch.setattr(leftovers, "list_processes", leftovers.read_processes)
-    pidfile = tmp_path / "pid"
-    py = (f"import os,time;os.setsid();open({str(pidfile)!r},'w').write(str(os.getpid()));time.sleep(120)")
-    script = f"{sys.executable} -c \"{py}\" & while [ ! -s {pidfile} ]; do :; done"
-    assert run(engine, git, paths, home, make(engine, script), timeout_override_s=20.0).last_result == "holds"
-    assert_gone(int(pidfile.read_text()))
+    py = "import os,time;os.setsid();open('pid','w').write(str(os.getpid()));time.sleep(120)"
+    script = f"/usr/bin/python3 -c \"{py}\" & while [ ! -s pid ]; do :; done; echo PID=$(cat pid)"  # `pid` is in the copy
+    row = run(engine, git, paths, home, make(engine, script), timeout_override_s=20.0)
+    assert row.last_result == "holds", row.last_output
+    assert_gone(pid_in(row.last_output))
 
 
 def test_a_merge_that_marks_the_check_while_it_runs_is_not_lost(engine, git, paths, home):

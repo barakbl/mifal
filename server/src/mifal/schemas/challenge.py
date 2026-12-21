@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .challenge_request import ChallengeRequestOut
@@ -265,6 +267,18 @@ class LookEvidence(BaseModel):
     fact: str = ""
 
 
+class LookFactCheck(BaseModel):
+    """#1265: a script that shows whether the claim is true. The owner reads it and allows it before it first runs; it runs
+    with no network, in a clean copy with no installed packages. `fact_checks.create` refuses a bad one: it is dropped."""
+
+    script: str
+    expect_exit: int = 0
+    expect_contains: str = ""
+    timeout_s: int = 30
+    files: list[str] = Field(default_factory=list)
+    proves: str = ""  # one sentence: what the script shows
+
+
 class ChallengerLook(BaseModel):
     """The structured answer of one look. Code checks every evidence reference before a card opens."""
 
@@ -277,6 +291,19 @@ class ChallengerLook(BaseModel):
     proposal_text: str = ""
     trade: str = ""
     ugly: str = ""
+    fact_check: LookFactCheck | None = None  # at most one, and none is normal
+
+    @field_validator("fact_check", mode="before")
+    @classmethod
+    def _lenient_fact_check(cls, v: object) -> object:
+        """A fact check that does not fit the shape is dropped (with a log line), never the card."""
+        if v is None or isinstance(v, LookFactCheck):
+            return v
+        try:
+            return LookFactCheck.model_validate(v)
+        except ValueError as exc:
+            logging.getLogger("mifal.challenger_look").warning("challenger: dropped a fact check that does not fit: %s", exc)
+            return None
 
     @field_validator("title")
     @classmethod

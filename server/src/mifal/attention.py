@@ -22,7 +22,7 @@ from .runtime.states import is_failed_or_interrupted
 from . import merge_manager as mm
 from . import merge_hold, risk_diff
 from .board import _merge_summary, _stale_merge
-from .db import IssueRow, RunRow
+from .db import ChallengeRow, IssueRow, RunRow
 from .runtime import integration
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import (
@@ -568,7 +568,7 @@ def _card_look(ctx: RepoContext, row: Any, now: datetime) -> AttentionChallenger
 def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """#1208: the Challenger's cards that wait for the owner: `your_call`, and an owner card that is not closed. One
     item per card; nothing while the toggle `mifal-1204-challenger` is off."""
-    from . import challenge_effects, challenges
+    from . import challenge_effects, challenges, fact_checks
 
     if not challenges.enabled(ctx.project.home):
         return []
@@ -599,6 +599,20 @@ def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             id=_id("challenge_undo", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
             summary=f"Did not work: {row.title}. Mark as undone: mifal challenger undo {row.id}", since=eff.undo_offered_at,
             action="review_challenge", link=repo_link(ctx.id, "/challenger"), challenger=look,
+        ))
+    # #1265: a fact check the Challenger wrote waits for the owner's answer; the item opens the card's page
+    for check in fact_checks.list_checks(ctx.engine):
+        if check.subject_kind != "challenge" or not check.subject.isdigit() or fact_checks.effective_approval(check) != "waiting":
+            continue
+        with Session(ctx.engine) as db:
+            card = db.get(ChallengeRow, int(check.subject))
+        if card is None or card.state == "closed":
+            continue
+        look = _card_look(ctx, card, now).model_copy(update={"look": "fact_check_approval", "action_id": check.id})
+        items.append(AttentionItem(
+            id=_id("fact_check", ctx.id, check.id), kind="challenge", repo=ctx.id, repo_name=name,
+            summary=f"A fact check waits for your answer: {check.proves or card.title}", since=check.created_at or None,
+            action="review_challenge", link=repo_link(ctx.id, f"/challenger/{card.id}"), challenger=look,
         ))
     return items
 

@@ -140,6 +140,12 @@ Symptom: `merge_tests` is `warn`: "merge tests run locally and in CI".
 Cause: the repo tests in CI, but the merge stage also runs the tests locally after a rebase.
 Fix: set Repo settings, Merge, Tests after a rebase, to "In GitHub CI only", or remove the override. It is a warning, not a blocker.
 
+## fact_check_isolation
+
+Symptom: `fact_check_isolation` is `warn`: "fact checks cannot run isolated". A fact check then ends with the result `error` and its script never starts.
+Cause: fact check scripts run with no network and no access to the home folder, and writes only in their own copy. That needs `sandbox-exec` (macOS, part of the system) or `bwrap` (Linux, the package `bubblewrap`), and it must be able to start (not inside another sandbox, user namespaces allowed). There is no way to run a script without it.
+Fix: on Linux install it (`sudo apt-get install -y bubblewrap`, needs a person), then run `mifal doctor` again. On macOS run mifal outside another sandbox.
+
 ## server-unreachable
 
 Symptom: a command such as `mifal issue status` says the server is unreachable.

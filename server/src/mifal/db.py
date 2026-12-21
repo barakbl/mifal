@@ -972,6 +972,12 @@ class FactCheckRow(SQLModel, table=True):
     files_json: str = "[]"  # the repo files the check names: a merge that changes one runs it again
     due_at: str | None = None  # set by a merge that changed a named file: the next upkeep pass runs it
     created_at: str = ""
+    # #1265: the owner approves a script before its first run. None = stored before this: `author=challenger` waits, owner's runs
+    approval: str | None = None  # approved | waiting | denied
+    approved_hash: str | None = None  # sha256 of the script the answer was for: another script waits again
+    answered_by: str | None = None
+    answered_at: str | None = None
+    proves: str = ""  # one sentence: what the script shows
 
 
 class ChallengeFollowupRow(SQLModel, table=True):

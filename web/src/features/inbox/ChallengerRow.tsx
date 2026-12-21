@@ -112,9 +112,9 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
   const ch = item.challenger
   const [dismissing, setDismissing] = useState(false)
   if (!ch) return null
-  const open = ch.look === 'requests' ? repoPath(item.repo, `/challenger/${ch.challenge_id}`) : `${repoPath(item.repo, '/challenger')}?open=${ch.challenge_id}`
+  const open = ch.look === 'requests' || ch.look === 'fact_check_approval' ? repoPath(item.repo, `/challenger/${ch.challenge_id}`) : `${repoPath(item.repo, '/challenger')}?open=${ch.challenge_id}`
   const waited = waitingLabel(item.since, now)
-  const label = { your_call: 'Your call', owner: 'About you', did_not_work: 'Did not work', retired_note: 'Note retired by the Challenger', requests: 'The Challenger asks' }[ch.look]
+  const label = { your_call: 'Your call', owner: 'About you', did_not_work: 'Did not work', retired_note: 'Note retired by the Challenger', requests: 'The Challenger asks', fact_check_approval: 'Fact check to allow' }[ch.look]
   const when = ch.look === 'retired_note' && item.since ? dayLabel(item.since) : null
   return (
     <li
@@ -137,7 +137,8 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
               {ch.cases.map((t) => <span key={t} className="rounded-md border px-1.5 py-0.5 font-mono text-xs">#{t}</span>)}
               <span className="text-xs text-muted-foreground">{ch.case_count} {ch.case_count === 1 ? 'case' : 'cases'} in 30 days</span>
             </div>
-          ) : ch.claim && <p className="text-sm break-words text-muted-foreground" data-testid="inbox-summary">{ch.claim}</p>}
+          ) : ch.look === 'fact_check_approval' ? <p className="text-sm break-words text-muted-foreground" data-testid="inbox-summary">{item.summary}</p>
+            : ch.claim && <p className="text-sm break-words text-muted-foreground" data-testid="inbox-summary">{ch.claim}</p>}
           {ch.look === 'owner' && <p className="text-xs text-muted-foreground">Dismiss with a reason and it becomes a ruling.</p>}
           {ch.look === 'requests' && (
             <p className="text-xs text-muted-foreground" data-testid="inbox-requests">
@@ -153,7 +154,7 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
           {dismissing ? <DismissForm item={item} ch={ch} onClose={() => setDismissing(false)} /> : (
             <div className={cn('flex flex-col gap-2 sm:flex-row')}>
               <Button size="sm" className={btn} nativeButton={false} render={<Link to={open} data-testid="inbox-action" />}>
-                {ch.look === 'owner' ? 'See the cases' : ch.look === 'requests' ? 'Open the card' : 'Read and decide'}
+                {ch.look === 'owner' ? 'See the cases' : ch.look === 'requests' ? 'Open the card' : ch.look === 'fact_check_approval' ? 'Read the script' : 'Read and decide'}
               </Button>
               {(ch.look === 'your_call' || ch.look === 'owner') && <Button type="button" size="sm" variant="outline" className={btn} data-testid="challenger-dismiss" onClick={() => setDismissing(true)}>Dismiss…</Button>}
             </div>

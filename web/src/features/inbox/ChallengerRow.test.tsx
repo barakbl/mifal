@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { inboxOwner, inboxRetired, inboxYourCall } from '@/features/challenger/screensFixtures'
+import { inboxFactCheck, inboxOwner, inboxRetired, inboxYourCall } from '@/features/challenger/screensFixtures'
 import { renderWithProviders } from '@/features/runs/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import { InboxRow } from './InboxRow'
@@ -28,6 +28,16 @@ describe('Challenger items of the Inbox', () => {
     expect(within(r).getByTestId('inbox-requests')).toHaveTextContent('2 requests wait')
     expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger/145')
     expect(within(r).getByTestId('inbox-action')).toHaveTextContent('Open the card')
+  })
+
+  it('a fact check that waits: the sentence, and Read the script opens the card page', () => {
+    row(inboxFactCheck(NOW))
+    const r = screen.getByTestId('inbox-row')
+    expect(r).toHaveAttribute('data-look', 'fact_check_approval')
+    expect(within(r).getByTestId('inbox-kind')).toHaveTextContent('Fact check to allow')
+    expect(within(r).getByTestId('inbox-summary')).toHaveTextContent('The merge check timeout is still 1200 seconds.')
+    expect(within(r).getByTestId('inbox-action')).toHaveTextContent('Read the script')
+    expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger/145')
     expect(within(r).queryByTestId('challenger-dismiss')).toBeNull()
   })
 

@@ -774,7 +774,8 @@ def _role_default(req: AgentRequest) -> _Base:
 def _challenger_default(req: AgentRequest) -> dict[str, Any]:
     """Issue #1213, a look of the Challenger: one valid challenge whose evidence is the run (`Run: T/S` in the brief) and
     its first step (the line "step `T/S/id`"), or the first note of a notes brief. `[fake:look-missing-step]` cites a step that
-    does not exist (the look is dropped); `[fake:look-bad-title]` answers a title that is not a question (invalid)."""
+    does not exist (the look is dropped); `[fake:look-bad-title]` answers a title that is not a question (invalid). `[fake:look-fact-check]` adds a fact check,
+    `[fake:look-bad-fact-check]` one that `fact_checks.create` refuses (#1265)."""
     prompt = req.prompt
     run = re.search(r"^Run: (\d+/\d+)$", prompt, re.MULTILINE)
     step = re.search(r"step `(\d+/\d+/[^`]+)`", prompt)
@@ -789,7 +790,16 @@ def _challenger_default(req: AgentRequest) -> dict[str, Any]:
     else:
         evidence = [{"type": "note", "ref": note.group(1) if note else "no-note", "fact": "the note was delivered"}]
         kind = "B3"
+    fact_check: dict[str, Any] | None = None
+    if "[fake:look-fact-check]" in prompt:
+        fact_check = {
+            "script": "git grep -q alpha -- fact.txt", "expect_exit": 0, "expect_contains": "", "timeout_s": 20,
+            "files": ["fact.txt"], "proves": "The file fact.txt still says alpha.",
+        }
+    elif "[fake:look-bad-fact-check]" in prompt:  # `fact_checks.create` refuses it: the card stays
+        fact_check = {"script": "true", "timeout_s": 600, "proves": "A timeout that is too long."}
     return {
+        "fact_check": fact_check,
         "what_happened": "Fake look: the run passed and cost more than it needed to.",
         "title": "Did this run pass?" if "[fake:look-bad-title]" not in prompt else "This is not a question",
         "claim": "Fake claim: part of the run was done again.", "kind": kind, "evidence": evidence,

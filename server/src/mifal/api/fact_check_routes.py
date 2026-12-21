@@ -13,6 +13,7 @@ from ..db import FactCheckRow, FactCheckRunRow
 from ..schemas import FactCheck, FactCheckCreateRequest, FactCheckDetail, FactCheckRun
 from ..vcs.git import GitCli
 from .deps import ApiError, ctx_of, resolve_ctx
+from .manager_routes import person_of
 from ..runtime.paths import RuntimePaths
 
 router = APIRouter(prefix="/api/repos/{repo}/fact-checks", dependencies=[Depends(resolve_ctx)])
@@ -21,6 +22,14 @@ router = APIRouter(prefix="/api/repos/{repo}/fact-checks", dependencies=[Depends
 def _gate(request: Request) -> None:
     if not challenges.enabled(ctx_of(request).project.home):
         raise ApiError(404, f"error: the Challenger is off. next: turn on {challenges.TOGGLE} on the Toggles page", "feature_off")
+
+
+AGENT_HEADER = "x-mifal-agent"
+
+
+def from_agent(request: Request) -> bool:
+    """A mifal agent marks its calls with `X-Mifal-Agent: 1` (the CLI sets it when `MIFAL_AGENT=1`)."""
+    return request.headers.get(AGENT_HEADER, "").strip() in ("1", "true")
 
 
 def _now() -> datetime:
@@ -37,6 +46,8 @@ def _check(row: FactCheckRow) -> dict:
         "expect_exit": row.expect_exit, "expect_contains": row.expect_contains, "timeout_s": row.timeout_s,
         "author": row.author, "last_result": row.last_result, "last_at": row.last_at, "last_output": row.last_output,
         "files": fact_checks.files_of(row), "due_at": row.due_at, "created_at": row.created_at,
+        "approval": fact_checks.effective_approval(row), "proves": row.proves or "", "answered_by": row.answered_by,
+        "answered_at": row.answered_at,
     }
 
 
@@ -73,17 +84,20 @@ def list_(request: Request, subject: str | None = None) -> list[FactCheck]:
 
 @router.post("", response_model=FactCheckDetail)
 async def create(body: FactCheckCreateRequest, request: Request) -> FactCheckDetail:
-    """Store a check and run it right away. 422 on a bad script, timeout or file; 404 unknown challenge."""
+    """Store a check and run it right away. 422 on a bad script, timeout or file; 404 unknown challenge. A check an agent
+    makes (`X-Mifal-Agent`), or the Challenger's, waits for the owner and is not run (#1265)."""
     _gate(request)
     engine = ctx_of(request).engine
     try:
         row = fact_checks.create(
             engine, _now(), subject_kind=body.subject_kind, subject=body.subject, script=body.script,
             expect_exit=body.expect_exit, expect_contains=body.expect_contains, timeout_s=body.timeout_s,
-            author=body.author, files=body.files,
+            author=body.author, files=body.files, proves=body.proves, by_person=not from_agent(request),
         )
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
+    if not fact_checks.is_approved(row):
+        return _detail(engine, row.id or 0)
     try:
         await _run(request, row.id or 0)
     except ApiError as exc:
@@ -114,3 +128,33 @@ async def run_again(check_id: int, request: Request) -> FactCheckDetail:
     _gate(request)
     await _run(request, check_id)
     return _detail(ctx_of(request).engine, check_id)
+
+
+async def _answer(check_id: int, request: Request, allow: bool) -> FactCheckDetail:
+    _gate(request)
+    if from_agent(request):
+        raise ApiError(403, "error: only a person answers a fact check. next: ask the owner to allow or deny it on the card", "agent_refused")
+    ctx = ctx_of(request)
+    try:
+        fact_checks.answer(ctx.engine, check_id, allow, person_of(request), _now(), home=ctx.project.home)
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    if allow:
+        try:
+            await _run(request, check_id)
+        except ApiError as exc:
+            if exc.status != 409:  # busy: it is allowed and runs with the next pass
+                raise
+    return _detail(ctx.engine, check_id)
+
+
+@router.post("/{check_id}/approve", response_model=FactCheckDetail)
+async def approve(check_id: int, request: Request) -> FactCheckDetail:
+    """Allow the waiting script and run it at once. 403 for an agent; 404 unknown; 409 when it was answered already."""
+    return await _answer(check_id, request, True)
+
+
+@router.post("/{check_id}/deny", response_model=FactCheckDetail)
+async def deny(check_id: int, request: Request) -> FactCheckDetail:
+    """Deny the waiting script: it is kept and never runs. 403 for an agent; 404 unknown; 409 when answered already."""
+    return await _answer(check_id, request, False)
