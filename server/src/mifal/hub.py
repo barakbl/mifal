@@ -575,14 +575,16 @@ class Hub:
         if self._loop not in _sized_loops:
             self._loop.set_default_executor(ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="mifal-io"))
             _sized_loops.add(self._loop)
-        async with self._lock:
-            self._started = True
-            for row in self._rows():
-                state = self._probe(row.path)
-                self._states[row.id] = state
-                if state[0] == "ok" and row.id not in self._contexts:  # `add` before `start` already opened it
-                    await self._activate(row)
-        self.first_sync_gate.seal()
+        try:
+            async with self._lock:
+                self._started = True
+                for row in self._rows():
+                    state = self._probe(row.path)
+                    self._states[row.id] = state
+                    if state[0] == "ok" and row.id not in self._contexts:  # `add` before `start` already opened it
+                        await self._activate(row)
+        finally:  # a failing activation must not keep the "first syncs done" line from ever being logged
+            self.first_sync_gate.seal()
         if self.background:
             if self._health_task is None:
                 self._health_task = asyncio.create_task(self._health_loop(), name="mifal-hub-health")
