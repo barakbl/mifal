@@ -236,6 +236,7 @@ __all__ = [
     "FactCheck", "FactCheckCreateRequest", "FactCheckDetail", "FactCheckRun",
     "ChallengerBrain", "ChallengerNumbers", "ChallengerPeriod", "ChallengerPoint", "ChallengerScope",
     "Challenge", "ChallengeBudget", "ChallengeBudgetBlocked", "ChallengeBudgetChallenge", "ChallengeBudgetWeek", "ChallengeCase", "ChallengeDetail", "ChallengeDismissRequest", "ChallengeDropped", "ChallengeEvent", "ChallengeEvidence", "ChallengeLookRequest", "ChallengeLookResult", "ChallengerLook", "LookEvidence", "Regression", "RegressionAnswer", "RegressionCandidate", "RegressionChangeRequest", "RegressionEvent", "RegressionGuess", "Ruling",
+    "BrainFillerRequest", "BrainFillerResult", "BrainImpact", "BrainImpactBaseline", "BrainImpactNote", "BrainImpactSummary", "FixedAfter",
     "AiEstimates", "IdeaAskChip", "IdeaAskReq", "IdeaAskRes", "IdeaChatProposal", "IdeaChatSend", "IdeaFindingKind", "GrillDepth", "IdeaChatMessage", "IdeaChatState", "IdeaGrillFinishReq", "IdeaGrillFinishRes", "IdeaGrillQuestionsReq", "IdeaGrillQuestionsRes", "IdeaReviewApply", "IdeaReviewFinding", "IdeaReview", "IdeaReviewScore", "IdeaReviewTarget",
     "IdeaQuestionChoice", "IdeaTriageImage", "IdeaTriageMode", "IdeaTriagePreview", "IdeaTriageQuestion", "IdeaTriageRequest", "IdeaTriageResult", "IdeaTriagedTicket", "IdeaTriageTicket",
     "SurpriseBoard", "SurpriseCard", "SurpriseEstimate", "SurpriseEvidence", "SurpriseReject", "SurpriseRejected", "SurpriseRisk", "SurpriseRound", "SurpriseSize", "SurpriseState", "SurpriseSuggest", "SurpriseTake", "SurpriseTaken", "SurpriseTicket",
