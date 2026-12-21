@@ -118,3 +118,46 @@ def test_a_webp_outside_docs_design_is_refused(tmp_path: Path) -> None:
     other.mkdir(parents=True)
     (other / "a.webp").write_bytes(b"x")
     assert layout_spec.owned_screens(_body_with("elsewhere/desktop-light/a.webp"), tmp_path) == []
+
+
+_TICKET_LINES = [
+    ("Challenge card", "Closed: worked / did not work / dismissed / not proven"),
+    ("Settings: Challenger section", "on"),
+    ("Settings: Challenger section", "off"),
+    ("Challenge detail", "applied: expected effect, deadline, standing, end result"),
+]
+
+
+def _links(n: int) -> str:
+    base = f"docs/design/x/screenshots/%s-light/a{n}.png"
+    return f"[360]({base % '360'}) · [desktop]({base % 'desktop'})"
+
+
+def _colon_body() -> str:
+    lines = [f"- {s} · {st}: {_links(i)}" for i, (s, st) in enumerate(_TICKET_LINES)]
+    return "## Goal\n\nx\n\n## Screens and states\n\n" + "\n".join(lines) + "\n\n## Acceptance\n"
+
+
+def test_a_colon_inside_a_screen_or_state_name_is_kept() -> None:
+    got = [(s["screen"], s["state"]) for s in layout_spec.owned_screens(_colon_body())]
+    assert got == _TICKET_LINES
+
+
+def test_the_name_still_ends_at_the_first_colon_without_a_link_or_without_a_colon_before_it() -> None:
+    body = "## Screens and states\n\n- Plain · on: [360](docs/design/x/screenshots/360-light/a.png)\n- Odd: x [360](docs/design/x/screenshots/360-light/b.png)\n- No colon [360](docs/design/x/screenshots/360-light/c.png)\n"
+    got = [(s["screen"], s["state"]) for s in layout_spec.owned_screens(body)]
+    assert got == [("Plain", "on"), ("Odd", "")]
+
+
+def test_ticket_body_with_colons_in_names_is_read_back_with_the_same_names() -> None:
+    shots = [
+        {"screen": "Settings: Challenger section", "state": "on: with a cap", "viewport": vp, "theme": "light",
+         "file": "a.png"}
+        for vp in ("360", "desktop")
+    ]
+    body = ticket_body(
+        goal="g", acceptance=["ok"], screens=[SplitScreen(screen="Settings: Challenger section", state="on: with a cap")],
+        out_of_scope=[], decided=[], design_path=DESIGN_PATH, shots=shots, has_ui=True,
+    )
+    got = layout_spec.owned_screens(body)
+    assert [(s["screen"], s["state"]) for s in got] == [("Settings: Challenger section", "on: with a cap")]

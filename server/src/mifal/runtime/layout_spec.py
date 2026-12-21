@@ -16,7 +16,19 @@ _SECTION = re.compile(r"^##\s+Screens and states\s*$", re.MULTILINE | re.IGNOREC
 _NEXT_H2 = re.compile(r"^##\s", re.MULTILINE)
 _LINK = re.compile(r"\[(360|desktop)\]\(([^)\s]+)\)")
 _LAYOUT = re.compile(r"^##\s+Layout\b[^\n]*$", re.MULTILINE | re.IGNORECASE)
+_FIRST_LINK = re.compile(r"\[(?:360|desktop)\]\(")
 VIEWPORTS = ("desktop", "360")
+
+
+def _head(line: str) -> str:
+    """The name of a `- name: links` line. It ends at the colon right before the first shot link, so a colon inside the
+    name is kept; with no link (or no colon before it) it ends at the first colon."""
+    m = _FIRST_LINK.search(line)
+    if m:
+        before = line[2:m.start()].rstrip()
+        if before.endswith(":"):
+            return before[:-1].strip()
+    return line[2:].split(":", 1)[0] if ": " in line else ""
 
 
 def owned_screens(body: str | None, worktree: Path | None = None) -> list[dict[str, Any]]:
@@ -34,7 +46,7 @@ def owned_screens(body: str | None, worktree: Path | None = None) -> list[dict[s
     for line in rest.splitlines():
         if not line.startswith("- "):
             continue
-        head = line[2:].split(":", 1)[0] if ": " in line else ""
+        head = _head(line)
         if not head or "[" in head:
             continue
         screen, _, state = (p.strip() for p in head.partition("·"))
