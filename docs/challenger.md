@@ -66,6 +66,14 @@ A card needs 3 cases in 30 days, or one case that cost $10 or more. One bad run 
 
 It may: retire a note, turn a note's filler off or on, queue a note for a rewrite, and write and run fact checks. Each has Undo and is reported. At most 5 a week (`own_actions_per_week`), and only with evidence level 2 or more (for the filler: the #1192 rule, `docs/brain.md`).
 
+## In the daily (#1220)
+
+Behind the toggle `mifal-1204-challenger`: off, nothing runs and nothing is shown.
+
+- **The recap line** (`recap.challenger`, `runtime/daily_facts.challenger_line`): "Challenger: 2 new, 1 proven and waiting for you, retired 1 note, $6.40 of $25 used". *New* = challenges created in the window; *proven* = challenges in `your_call` now; *retired* = `own_action` events with `data.action == "retire_note"` in the window (the writer of own actions records them so); the spend is the week's, against `challenger.weekly_cap_usd`. No line when new, proven and retired are all 0 (spend alone is not news). The manager's Telegram digest gets the same line.
+- **The seat:** a participant (`challenger`) that speaks last. It answers from the scorecards of the runs finished since the last daily and at most 3 open challenges (`your_call` first, then `new` and `testing`, by id), and names at most 3 in `challenges`; an id that is not a challenge is dropped. Its agent file is `agent-challenger.md`; without it a built-in prompt is used.
+- **Answers:** the scrum master puts a person's "accept #N" or "dismiss #N: reason" into `answers`; code applies it with `challenges.accept` / `challenges.dismiss`, only to a challenge the seat named in this daily. A refusal (no reason, wrong state, not named) is a `system` line of the transcript and the daily goes on.
+
 ## Budget
 
 One weekly cap in dollars (`weekly_cap_usd`, 25). A look costs at most $1 (`look_max_usd`). At the cap, paid work stops until the next week and free work goes on.

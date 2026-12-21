@@ -154,9 +154,9 @@ from .contract import (
     ApiConventions, ApiField, ApiInventory, ApiModel, ApiRoute, ApiStream, ContractFormat, ContractFragment,
 )
 from .stubs import Stub
-from .daily_recap import DailyRecap, RecapBrain, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket
+from .daily_recap import DailyRecap, RecapBrain, RecapChallenger, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket
 from .daily import (
-    DailyStatus, EntryKind, ItemStatus, ActionItemOut, AgentReportOut, AskedAgent, DailyEntry, DailyItem, DailyItemRequest, DailyList, DailyMessageRequest,
+    DailyStatus, EntryKind, ItemStatus, ActionItemOut, AgentReportOut, AskedAgent, ChallengeAnswerOut, ChallengerReportOut, DailyEntry, DailyItem, DailyItemRequest, DailyList, DailyMessageRequest,
     DailyParticipant, DailyPreview, DailyState, DailySummary, DailyUserRequest, DailyView, ScrumSummaryOut, ScrumTurnOut,
     StartDailyRequest,
 )
@@ -246,8 +246,8 @@ __all__ = [
     "PhoneRouteShots", "PhoneShotPair", "PhoneShots", "PhoneSkip", "PhoneState",
     "ContextOrigin", "ContextReport", "ContextWarning", "HiddenItem", "HiddenKind", "PromptSection", "RepoContextStats", "RoleContextStats", "RunContext",
     "RunContextStep", "SectionHistory", "SectionPoint", "ToolWeight", "TurnContext",
-    "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",
-    "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapBrain", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
+    "DailyStatus", "EntryKind", "ItemStatus", "ActionItemOut", "AgentReportOut", "AskedAgent", "ChallengeAnswerOut", "ChallengerReportOut", "DailyEntry", "DailyItem", "DailyItemRequest", "DailyList",
+    "DailyMessageRequest", "DailyParticipant", "DailyRecap", "RecapBrain", "RecapChallenger", "RecapCounts", "RecapFailed", "RecapItem", "RecapMerged", "RecapTicket", "DailyPreview", "DailyState", "DailySummary", "DailyUserRequest", "DailyView",
     "ScrumSummaryOut", "ScrumTurnOut", "StartDailyRequest",
     "BulkApplyRequest", "BulkApplyResult", "CloseReason", "CloseRequest", "RecentTriage", "TriageList", "TriagePriority", "TriageRequest", "TriageResult", "TriageVia",
     "TriageRunnerUp", "TriageSkipped", "TriageSuggestion", "TriageTicket", "UndoBatchRequest", "UndoBatchResult",

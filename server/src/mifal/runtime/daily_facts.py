@@ -5,19 +5,20 @@ interrupted: its role answers from the facts packet, which is all the run has wr
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import TYPE_CHECKING
 
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from sqlmodel import Session, col, func, select
 
 from .. import time_report
 from ..agents import name_from_filename
-from ..db import IssueRow, RunRow, TriageRow
+from ..db import ChallengeEventRow, ChallengeRow, IssueRow, RunRow, TriageRow
 from ..schemas import (
-    DailyParticipant, DailyRecap, RecapBrain, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket, RunRecord, StepRecord,
+    DailyParticipant, DailyRecap, RecapBrain, RecapChallenger, RecapCounts, RecapFailed, RecapItem, RecapMerged, RecapTicket, RunRecord, StepRecord,
 )
 from ..util import iso
 from . import daily_store
@@ -196,6 +197,7 @@ def recap(rt: Runtime, since: str, until: str, capped: bool = False) -> DailyRec
         expiring_candidates=_expiring_candidates(rt),
     )
     out.brain = _brain_line(rt, since, until)
+    out.challenger = challenger_line(rt, since, until)
     return out
 
 
@@ -222,6 +224,134 @@ def _brain_line(rt: Runtime, since: str, until: str) -> RecapBrain:
         return RecapBrain()
 
 
+def _when(value: str | None) -> datetime | None:
+    try:
+        at = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def challenger_line(rt: Runtime, since: str, until: str) -> RecapChallenger:
+    """The Challenger's numbers of the window (docs/challenger.md, "In the daily"): challenges raised, challenges proven
+    and waiting for the owner now, notes it retired itself (`own_action` events with `data.action == "retire_note"`),
+    and the week's spend against the cap. `until` is the clock. Empty when the toggle is off or anything fails."""
+    from .. import challenge_budget, challenges
+    from ..home import load_global_settings
+
+    try:
+        if not challenges.enabled(rt.project.home):
+            return RecapChallenger()
+        a, b = _when(since), _when(until)
+        if a is None or b is None:
+            return RecapChallenger()
+        with Session(rt.engine) as s:
+            rows = s.exec(select(ChallengeRow)).all()
+            events = s.exec(select(ChallengeEventRow).where(ChallengeEventRow.kind == "own_action")).all()
+        new = sum(1 for r in rows if (at := _when(r.created_at)) is not None and a <= at <= b)
+        proven = sum(1 for r in rows if r.state == "your_call")
+        retired = 0
+        for e in events:
+            at = _when(e.at)
+            try:
+                data = json.loads(e.data_json or "{}")
+            except ValueError:
+                continue
+            if at is not None and a <= at <= b and isinstance(data, dict) and data.get("action") == "retire_note":
+                retired += 1
+        return RecapChallenger(
+            new=new, proven=proven, retired=retired, spent_usd=round(challenge_budget.spent(rt.engine, b), 2),
+            cap_usd=load_global_settings(rt.project.home).challenger.weekly_cap_usd,
+        )
+    except Exception:  # noqa: BLE001 - a line of the daily is never worth failing it
+        log.warning("daily: could not count the Challenger's work")
+        return RecapChallenger()
+
+
+# ---- the Challenger's seat ----------------------------------------------------------------------------------
+
+CHALLENGER_FILE = "agent-challenger.md"
+CHALLENGER_ROLE = "challenger"
+CHALLENGER_KEY = "challenger"
+MAX_NAMED = 3
+MAX_CARDS = 8
+
+
+def challenger_seat(rt: Runtime, recap: DailyRecap | None) -> DailyParticipant | None:
+    """The Challenger's seat: it speaks last. None when the toggle `mifal-1204-challenger` is off or there is nothing
+    to say (no run finished in the window and no open challenge)."""
+    from .. import challenges
+
+    try:
+        if not challenges.enabled(rt.project.home):
+            return None
+        if not _open_challenges(rt) and not _finished(rt, recap):
+            return None
+    except Exception:  # noqa: BLE001 - the seat is never worth failing the daily
+        log.warning("daily: could not seat the Challenger")
+        return None
+    return DailyParticipant(
+        key=CHALLENGER_KEY, agent_file=CHALLENGER_FILE, agent_name="Challenger", node_name="Challenger",
+        role=CHALLENGER_ROLE, ticket=None, title="Finished work and open challenges", run_seq=0, run_status="done",
+    )
+
+
+def _open_challenges(rt: Runtime) -> list[ChallengeRow]:
+    """At most 3, `your_call` first, then `new` and `testing`, by id."""
+    order = {"your_call": 0, "new": 1, "testing": 1}
+    with Session(rt.engine) as s:
+        rows = [r for r in s.exec(select(ChallengeRow)).all() if r.state in order]
+    rows.sort(key=lambda r: (order[r.state], r.id or 0))
+    return rows[:MAX_NAMED]
+
+
+def _finished(rt: Runtime, recap: DailyRecap | None) -> list[RunRow]:
+    since = _when(recap.since) if recap is not None else None
+    until = _when(recap.until) if recap is not None else None
+    if since is None:
+        return []
+    from . import scorecard
+
+    return scorecard.finished_runs(rt.engine, since, until)[:MAX_CARDS]
+
+
+def _card_line(rt: Runtime, r: RunRow) -> str:
+    from . import scorecard
+    from .paths import RuntimePaths
+
+    try:
+        row = scorecard.ensure(RuntimePaths(rt.project), rt.engine, r.ticket, r.seq)
+        data = json.loads(row.data_json) if row is not None else {}
+    except Exception:  # noqa: BLE001 - a card that cannot be built is left out of the facts
+        log.warning("daily: no scorecard for %s/%s", r.ticket, r.seq)
+        data = {}
+    review, rework = data.get("review") or {}, data.get("rework") or {}
+    return (
+        f"- run {r.ticket}/{r.seq} [{r.status}]: review rounds {review.get('rounds', '?')}, "
+        f"clean pass {data.get('clean_pass', '?')}, rework origin {data.get('rework_origin') or 'none'}, "
+        f"rework steps {rework.get('steps', '?')}, cost ${float(r.cost_usd or 0):.2f}"
+    )
+
+
+def challenger_packet(rt: Runtime, recap: DailyRecap | None) -> str:
+    """What the Challenger knows: the scorecards of the runs finished since the last daily and at most 3 open challenges.
+    Every title and text is untrusted data."""
+    cards = "\n".join(_card_line(rt, r) for r in _finished(rt, recap)) or "(no run finished since the last daily)"
+    lines = ["Scorecards of runs finished since the last daily:", untrusted(cards), "", "Open challenges (name at most 3, by id):"]
+    open_ = _open_challenges(rt)
+    for c in open_:
+        try:
+            evidence = "; ".join(f"{e.get('type')} {e.get('ref')}: {e.get('fact', '')}" for e in json.loads(c.evidence_json))
+        except ValueError:
+            evidence = ""
+        lines.append(f"Challenge #{c.id} [{c.state}]:")
+        lines.append(untrusted(cut(
+            f"{c.title}\nEvidence: {evidence}\nProposal: {c.proposal_text or c.proposal_kind}", 600)))
+    if not open_:
+        lines.append("(none)")
+    return project_redactor(rt.project).text("\n".join(lines))
+
+
 def _expiring_candidates(rt: Runtime) -> int:
     """How many learnings seen once expire within a week (the Knowledge page has Keep and Drop); 0 without the gate."""
     from . import learning_gate, librarian
@@ -243,8 +373,14 @@ def _step_line(step: StepRecord) -> str:
     return f"- {step.id} {step.node_name} [{step.status}{outcome}]{summary}"
 
 
-def packet(rt: Runtime, p: DailyParticipant) -> str:
+def packet(rt: Runtime, p: DailyParticipant, recap: DailyRecap | None = None) -> str:
     """What a participant knows about its run, wrapped as untrusted data and redacted. Never raises."""
+    if p.role == CHALLENGER_ROLE:
+        try:
+            return challenger_packet(rt, recap)
+        except Exception:  # noqa: BLE001 - the report says what is missing
+            log.exception("daily: could not build the Challenger's facts")
+            return "The facts could not be read."
     try:
         record = rt.index.load(str(p.ticket) if p.ticket is not None else "explore", p.run_seq)
     except Exception:  # noqa: BLE001 - the run folder is a best effort; the report says what is missing

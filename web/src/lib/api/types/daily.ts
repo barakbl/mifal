@@ -124,8 +124,11 @@ export interface DailyRecap {
   counts: RecapCounts
   /** failures a brain note warns about in the window, how many with the note missing, notes flagged (docs/brain.md §12) */
   brain?: RecapBrain
+  /** the Challenger's numbers of the window (docs/challenger.md); all zero with the toggle off */
+  challenger?: RecapChallenger
 }
 export interface RecapBrain { warned: number; missed: number; flagged: number }
+export interface RecapChallenger { new: number; proven: number; retired: number; spent_usd: number; cap_usd: number }
 
 export interface DailyList {
   items: DailySummary[]
