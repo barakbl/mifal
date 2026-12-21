@@ -63,7 +63,7 @@ export interface StepFiles {
 /** issue #249: the Coder's handover, and where a reviewer should look first */
 export interface Handoff { deviations: string[]; unsure: string[]; decision_changes?: DecisionChange[] }
 export interface TestChange { path: string; status: 'D' | 'R'; old_path: string | null }
-export interface RoundNotes { round: number; step: string; deviations: string[]; unsure: string[]; deviation_affects?: Record<string, string>; stubs?: { file: string; line?: number | null; waits_on: number; what: string }[] }
+export interface RoundNotes { round: number; step: string; deviations: string[]; unsure: string[]; deviation_affects?: Record<string, string>; stubs?: { file: string; line?: number | null; waits_on: number; what: string; requirement?: string | null }[] }
 export interface WhereToLook {
   /** files changed that the plan's `files` does not cover; null = the plan named no files */
   outside_plan: string[] | null

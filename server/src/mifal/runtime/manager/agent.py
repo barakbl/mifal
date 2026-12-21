@@ -351,6 +351,14 @@ def _question_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
         lines += ["", "What changed in the ticket:", _untrusted(_cut(rv.change_md, CUT_BODY))]
     if rv.kind == "screenshots":
         lines += ["", "Why the design screenshots were not taken:", _untrusted(_cut("\n".join(rv.reasons), CUT_BODY))]
+    if rv.kind == "no_change":
+        lines += [
+            "", "The blocking findings the Coder changed nothing for (the check confirmed them):",
+            _untrusted(_cut("\n".join(rv.reasons), CUT_BODY)),
+            "", "What the Coder says:", _untrusted(_cut(rv.coder_says, CUT_BODY)),
+            "", "You may suggest an answer (again, ticket_changed or stop), but never accept the findings for the owner: "
+            "accepting is the owner's call, with a reason.",
+        ]
     if rv.kind == "not_done":
         lines += ["", "Why the run looks unfinished:", _untrusted(_cut("\n".join(rv.reasons), CUT_BODY))]
     if rv.kind == "overlap":

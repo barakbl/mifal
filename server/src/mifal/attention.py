@@ -293,6 +293,7 @@ _REVIEW_PHRASE: dict[str, str] = {
     "net": "review the safety net",
     "not_done": "the agent says it is not done; decide how to go on",
     "screenshots": "the design screenshots could not be taken; install the tools or accept without them",
+    "no_change": "the Coder changed nothing for the findings; accept them, ask again, say the ticket changed, or stop",
 }
 
 

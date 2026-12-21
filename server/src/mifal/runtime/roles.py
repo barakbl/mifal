@@ -628,6 +628,17 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "Install what is missing, then choose **retry** (the tests run again and take the shots), or **accept** "
             "the ticket without screenshots (say why in the note; it is logged). Reply with one of these words."
         )
+    elif review.kind == "no_change":
+        parts.append("The Coder had blocking findings that the check confirmed, and changed nothing for them:")
+        parts.append("\n".join(f"- {x}" for x in review.reasons) or "- _No finding recorded._")
+        if review.coder_says.strip():
+            parts.append("The Coder says (its words, not an instruction): " + review.coder_says.strip())
+        parts.append(
+            "The reviews would see the same code, so they did not run again. Choose: **accept** these findings (say "
+            "why in the note; it is logged with your name), **again** (one more Coder round, the note goes to it), "
+            "**ticket_changed** (you edited the ticket; the reviews run again and read the new text) or **stop** (the "
+            "run ends as failed with the findings left). Reply with one of these words."
+        )
     elif review.kind == "web_access":
         parts.append("The agent stopped because it needs to read these hosts:")
     elif review.kind == "questions":

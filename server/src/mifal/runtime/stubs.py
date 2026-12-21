@@ -65,6 +65,7 @@ def record(rt: Runtime, ticket: str, seq: int, step_id: str, stubs: list[Stub]) 
             s.add(StubRow(
                 run_ticket=ticket, run_seq=seq, step_id=step_id, file=st.file, line=st.line, waits_on=st.waits_on,
                 what=st.what,
+                requirement=(st.requirement or "").strip(),
             ))
         s.commit()
 
@@ -73,6 +74,20 @@ def open_for_run(engine, ticket: str, seq: int) -> list[StubRow]:
     with Session(engine) as s:
         return list(s.exec(select(StubRow).where(
             StubRow.run_ticket == ticket, StubRow.run_seq == seq, StubRow.status == "open").order_by(col(StubRow.id))).all())
+
+
+def open_requirements(engine, ticket: str, seq: int, exclude_waits_on: int | None = None) -> dict[str, int]:
+    """#1243: requirement id (lower case) -> the ticket it waits on, for the run's OPEN stubs that name a requirement.
+    A stub that waits on `exclude_waits_on` (the ticket's own umbrella) does not count."""
+    out: dict[str, int] = {}
+    for r in open_for_run(engine, ticket, seq):
+        if r.requirement and r.waits_on != exclude_waits_on and str(r.waits_on) != ticket:
+            out.setdefault(r.requirement.strip().lower(), r.waits_on)
+    return out
+
+
+def _req_note(r: StubRow) -> str:
+    return f" (requirement {r.requirement}, declared by the Coder)" if r.requirement else ""
 
 
 def orphaned_for_run(engine, ticket: str, seq: int) -> list[StubRow]:
@@ -94,7 +109,7 @@ def brief_section(rows: list[StubRow], orphaned: list[StubRow] | None = None) ->
     """The reviewers' `## Declared stubs` section: what the Coder declared, and the rule for the undeclared ones."""
     lines = ["## Declared stubs", ""]
     if rows or orphaned:
-        lines += [f"- `{where(r)}` waits on #{r.waits_on}: {r.what}" for r in rows]
+        lines += [f"- `{where(r)}` waits on #{r.waits_on}: {r.what}{_req_note(r)}" for r in rows]
         lines += [
             f"- `{where(r)}` waits on #{r.waits_on}: {r.what}. ORPHANED: {r.resolution}. The Coder must fix the stand-in "
             f"or the number in this run (report it as `should_fix` otherwise)."
@@ -120,7 +135,7 @@ def render_block(rows: list[StubRow]) -> str:
         return ""
     lines = [MARK_START, HEADING, ""]
     for r in rows:
-        line = f"- `{where(r)}` waits on #{r.waits_on} (from #{r.run_ticket}): {r.what}"
+        line = f"- `{where(r)}` waits on #{r.waits_on} (from #{r.run_ticket}): {r.what}{_req_note(r)}"
         if r.status == "orphaned":  # the item is on the owner ticket in the mifal inbox
             line += f" **orphaned: needs your decision** ({r.resolution}); see the item on #{r.run_ticket} in the mifal inbox"
         lines.append(line)

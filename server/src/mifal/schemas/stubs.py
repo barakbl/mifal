@@ -14,6 +14,7 @@ class Stub(BaseModel):
     line: int | None = None
     waits_on: int
     what: str
+    requirement: str | None = None  # #1243: the ticket requirement ("R11") this stand-in leaves unmet
 
 
 class Handoff(BaseModel):

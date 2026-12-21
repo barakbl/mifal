@@ -233,6 +233,12 @@ def review_lines(step: dict[str, Any], indent: str = "  ") -> list[str]:
             lines.append(f"{indent}env needed: {', '.join(review['env_needed'])}")
         if review.get("diagnosis_md"):
             lines.append(f"{indent}diagnosis: {_one_line(review['diagnosis_md'], 400)}")
+    if kind == "no_change":  # #1243: the findings the Coder left as they were, and its own reason
+        for x in review.get("reasons") or []:
+            lines.append(f"{indent}finding: {_one_line(x, 400)}")
+        if review.get("coder_says"):
+            lines.append(f"{indent}the Coder says: {_one_line(review['coder_says'], 400)}")
+        lines.append(f"{indent}answers: accept (needs --note), again, ticket_changed, stop")
     for i, q in enumerate(review.get("questions") or [], 1):
         lines.append(f"{indent}{i}. {_one_line(q, 400)}")
     return lines

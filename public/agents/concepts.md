@@ -47,7 +47,7 @@ A folder of static files (a page, a demo) can be published to the repo's publish
 
 ## User reviews
 
-A run can stop at a User review step and wait for a person. The kinds are `questions` (numbered questions), `verify` and `approval` (look at a step's output), and `environment` (the run needs something set up). A design ticket whose screenshots cannot be taken (no Node, Playwright or Chromium) stops at `screenshots`: answer `retry` after installing them, or `accept` with `--note "why"` to deliver without screenshots (logged with who and why). `mifal issue status <n>` prints the kind, the instructions and the questions.
+A run can stop at a User review step and wait for a person. The kinds are `questions` (numbered questions), `verify` and `approval` (look at a step's output), and `environment` (the run needs something set up). A design ticket whose screenshots cannot be taken (no Node, Playwright or Chromium) stops at `screenshots`: answer `retry` after installing them, or `accept` with `--note "why"` to deliver without screenshots (logged with who and why). When the Coder changed nothing for blocking findings that the check confirmed, the run stops at `no_change` instead of running the reviews again: answer `again`, `ticket_changed` or `stop`, or `accept` with `--note "why"` (only the user accepts; logged with the name). `mifal issue status <n>` prints the kind, the instructions and the questions.
 
 - Answer: `mifal issue answer <n> --answer "first" --answer "" --note "optional"`. One `--answer` per question, in order; `""` skips one. For verify and approval, a note says what to change. For environment, an empty answer means "Retry".
 - Close it as "nothing to do": `mifal issue close <n> --note "..."`.

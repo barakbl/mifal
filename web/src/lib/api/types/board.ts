@@ -62,6 +62,8 @@ export interface CardReview {
   questions: number
   answered: boolean
   comment_url: string | null
+  /** kind no_change (#1243): the Coder's own reason for changing nothing */
+  coder_says?: string
   /** kind not_done (#710): why the run looks unfinished */
   reasons?: string[]
   nothing_fixed?: boolean

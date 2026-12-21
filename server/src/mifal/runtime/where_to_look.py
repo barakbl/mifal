@@ -84,6 +84,7 @@ def _stubs(value: object) -> list[Stub]:
         out.append(Stub(
             file=file.strip()[:MAX_ITEM_CHARS], waits_on=waits, what=" ".join(what.split())[:MAX_ITEM_CHARS],
             line=line if isinstance(line, int) and not isinstance(line, bool) and line > 0 else None,
+            requirement=(raw.get("requirement").strip()[:40] or None) if isinstance(raw.get("requirement"), str) else None,
         ))
     return out[:MAX_ITEMS]
 
@@ -282,7 +283,8 @@ def render_markdown(w: WhereToLook, *, markers: bool = True) -> str:
         if stubs:
             out += ["**Declared stubs** (stand-ins that wait on another ticket)", ""]
             out += [
-                f"- {_code(s.file + (f':{s.line}' if s.line else ''))} waits on #{s.waits_on}: {s.what}" for s in stubs
+                f"- {_code(s.file + (f':{s.line}' if s.line else ''))} waits on #{s.waits_on}: {s.what}"
+                + (f" (requirement {s.requirement}, declared by the Coder)" if s.requirement else "") for s in stubs
             ] + [""]
     if markers:
         return "\n".join([MARK_START, *out, MARK_END, ""])

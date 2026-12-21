@@ -99,6 +99,7 @@ export function WhereToLook({ block, onGotoStep }: { block: WhereToLookBlock | n
                 {stubs.map((s, i) => (
                   <li key={i} className="min-w-0 break-words">
                     <span className="font-mono text-xs break-all">{s.file}{s.line ? `:${s.line}` : ''}</span> waits on #{s.waits_on}: {s.what}
+                    {s.requirement ? ` (requirement ${s.requirement}, declared by the Coder)` : ''}
                   </li>
                 ))}
               </ul>

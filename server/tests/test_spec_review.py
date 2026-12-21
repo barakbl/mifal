@@ -564,7 +564,11 @@ def test_a_design_plan_without_a_layout_section_goes_back_to_the_planner_not_the
         assert any(f["severity"] == "blocking" and f["summary"].startswith("[Layout]") for f in v["findings"])
         planners = steps(rec, "Planner")
         assert len(planners) >= 2 and all(c.via_edge != "e_join_code" for c in steps(rec, "Coder"))
-        prompt = (h.paths.step_dir(str(n), 1, planners[1].id) / "prompt.md").read_text()
+        # #1243: the Planner is asked once more at its own step (the gap named), then again by the join's finding
+        assert len(planners) >= 3
+        gap = (h.paths.step_dir(str(n), 1, planners[1].id) / "prompt.md").read_text()
+        assert "no `## Layout` section" in gap and "[Layout]" not in gap
+        prompt = (h.paths.step_dir(str(n), 1, planners[2].id) / "prompt.md").read_text()
         assert "[Layout]" in prompt and "## Layout" in prompt
         await h.rt.stop()
 
