@@ -754,7 +754,7 @@
    "size": "360",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 15,
+   "count": 9,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -763,7 +763,7 @@
    "size": "360",
    "theme": "light",
    "rule": "touch-target",
-   "count": 15,
+   "count": 9,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -772,7 +772,7 @@
    "size": "390",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 15,
+   "count": 9,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -781,7 +781,7 @@
    "size": "390",
    "theme": "light",
    "rule": "touch-target",
-   "count": 15,
+   "count": 9,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -1060,7 +1060,7 @@
    "size": "768",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 15,
+   "count": 9,
    "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
    "ticket": 807
   },
@@ -1069,7 +1069,7 @@
    "size": "768",
    "theme": "light",
    "rule": "touch-target",
-   "count": 15,
+   "count": 9,
    "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
    "ticket": 807
   },

@@ -19,7 +19,7 @@ from sqlmodel import Session, col, select
 
 from . import challenge_ledger, features
 from .db import (
-    ChallengeCaseRow, ChallengeCounterRow, ChallengeEffectRow, ChallengeEventRow, ChallengeRow, FindingRow, RulingRow,
+    BrainRecheck, ChallengeCaseRow, ChallengeCounterRow, ChallengeEffectRow, ChallengeEventRow, ChallengeRow, FindingRow, RulingRow,
 )
 from .runtime.paths import RuntimePaths
 
@@ -51,6 +51,8 @@ ALLOWED: dict[str, frozenset[str]] = {
     "applied": frozenset({"closed"}),
     "closed": frozenset(),
 }
+#: the one move only the rules make, never an owner or the API (#1279): a waiting rule card whose note got queued
+STEP_BACK = ("your_call", "new")
 #: the outcomes a challenge may close with, from each state
 CLOSE_OUTCOMES: dict[str, frozenset[str]] = {
     "new": frozenset({"dismissed", "not_proven"}),
@@ -236,6 +238,7 @@ def open_challenge(
         log.info("challenge %s/%s dropped: %s", draft.kind, draft.subject, reason)
         return OpenResult("dropped", reason)
     with _LOCK, Session(engine) as s:
+        _step_back_queued(s, now)
         case = ChallengeCaseRow(
             kind=draft.kind, subject=draft.subject, target=draft.target, run_ref=draft.run_ref,
             evidence_json=json.dumps(draft.evidence, ensure_ascii=False), cost_usd=draft.cost_usd, at=_iso(now),
@@ -298,7 +301,7 @@ def _new_card(
     _event(s, card.id or 0, now, "opened", who, draft.claim or draft.title, to_state="new",
            data={"cases": len(cases)})
     challenge_ledger.opened(s, card, now)
-    if card.proposal_kind != "none" and (card.source != "rule" or _has_place(s, card.target)):
+    if card.proposal_kind != "none" and (card.source != "rule" or (_has_place(s, card.target) and not _note_queued(s, card))):
         _move(s, card, "your_call", now, who, "a proposal waits for the owner", None)
     return card
 
@@ -347,6 +350,7 @@ def open_measured(
         log.info("challenge %s/%s dropped: %s", draft.kind, draft.subject, reason)
         return OpenResult("dropped", reason)
     with _LOCK, Session(engine) as s:
+        _step_back_queued(s, now)
         newest = s.exec(select(ChallengeRow).where(
             ChallengeRow.kind == draft.kind, ChallengeRow.subject == draft.subject,
         ).order_by(col(ChallengeRow.id).desc())).first()
@@ -365,6 +369,7 @@ def open_measured(
             except ValueError:
                 before = {}
             if not measure_grew(before if isinstance(before, dict) else {}, draft.measure):
+                s.commit()  # the step back above stays
                 return OpenResult("note", "dismissed: nothing changed since", newest.id)
         case = ChallengeCaseRow(
             kind=draft.kind, subject=draft.subject, target=draft.target, run_ref=draft.run_ref or f"measure:{draft.kind}",
@@ -436,6 +441,37 @@ def _has_place(s: Session, target: str) -> bool:
     return target not in WAITING_TARGETS or _waiting(s, target) < RULE_WAIT_MAX
 
 
+def _note_queued(s: Session, row: ChallengeRow) -> bool:
+    """A rule card that proposes `queue_rewrite` for a note that already waits for a re-check has nothing left to propose:
+    it takes no place in `your_call` (#1279). Cards of looks and of the owner are never held back."""
+    if row.source != "rule" or row.proposal_kind != "own_action" or row.action != "queue_rewrite" or not row.action_note:
+        return False
+    return s.exec(select(BrainRecheck.id).where(
+        BrainRecheck.note_id == row.action_note, BrainRecheck.done_at == None,  # noqa: E711
+    )).first() is not None
+
+
+def _step_back_queued(s: Session, now: datetime) -> None:
+    """The rule cards waiting in `your_call` whose note got queued for a re-check since step back to `new`; the next card of
+    the target moves up. When the re-check is done and a later pass still sees the finding, the card moves up as usual."""
+    rows = s.exec(select(ChallengeRow).where(
+        ChallengeRow.state == "your_call", ChallengeRow.source == "rule", ChallengeRow.proposal_kind == "own_action",
+        ChallengeRow.action == "queue_rewrite")).all()
+    targets: set[str] = set()
+    for row in rows:
+        if _note_queued(s, row):
+            _move(s, row, "new", now, "rule", "its note already waits for a re-check", None, step_back=True)
+            targets.add(row.target)
+    for target in sorted(targets):
+        _promote_waiting(s, target, now)
+
+
+def step_back_queued(engine: Engine, now: datetime) -> None:
+    with _LOCK, Session(engine) as s:
+        _step_back_queued(s, now)
+        s.commit()
+
+
 def _promote_waiting(s: Session, target: str, now: datetime) -> None:
     """A place in `your_call` was freed: the `new` cards of rules of this target that have a proposal move up, the ones with
     the most cases first."""
@@ -448,6 +484,7 @@ def _promote_waiting(s: Session, target: str, now: datetime) -> None:
         ChallengeRow.state == "new", ChallengeRow.source == "rule", ChallengeRow.target == target,
         ChallengeRow.proposal_kind != "none")).all()
     counts = {c.id: len(s.exec(select(ChallengeCaseRow.id).where(ChallengeCaseRow.challenge_id == c.id)).all()) for c in queued}
+    queued = [r for r in queued if not _note_queued(s, r)]
     for row in sorted(queued, key=lambda r: (-counts[r.id], r.id or 0))[:free]:
         _move(s, row, "your_call", now, "rule", "a place to wait is free", None)
 
@@ -464,13 +501,15 @@ def _get(s: Session, challenge_id: int) -> ChallengeRow:
 
 def _move(
     s: Session, row: ChallengeRow, to: str, now: datetime, who: str, why: str, outcome: str | None,
-    *, send_back: bool = False,
+    *, send_back: bool = False, step_back: bool = False,
 ) -> None:
-    """The only writer of `state`. `send_back` (the follow-through of #1218 only) also allows `applied` -> `your_call`."""
+    """The only writer of `state`. `send_back` (the follow-through of #1218 only) also allows `applied` -> `your_call`;
+    `step_back` (the rules only, #1279) allows `your_call` -> `new`."""
     if to not in STATES:
         raise refusal(422, f"{to!r} is not a state", f"use one of {', '.join(STATES)}")
-    if to not in ALLOWED[row.state] and not (send_back and row.state == "applied" and to == "your_call"):
-        allowed = ", ".join(sorted(ALLOWED[row.state])) or "none: a closed challenge never reopens"
+    held = ALLOWED[row.state] | (frozenset({"new"}) if step_back and (row.state, to) == STEP_BACK else frozenset())
+    if to not in held and not (send_back and row.state == "applied" and to == "your_call"):
+        allowed = ", ".join(sorted(held)) or "none: a closed challenge never reopens"
         raise refusal(409, f"challenge {row.id} cannot go from {row.state} to {to}", f"allowed from {row.state}: {allowed}")
     if to == "closed":
         if outcome not in OUTCOMES:

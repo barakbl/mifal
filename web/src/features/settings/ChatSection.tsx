@@ -76,6 +76,8 @@ function NotifyRow({ name, label, on, set }: { name: string; label: string; on: 
       <div className="flex min-h-10 items-center gap-2.5 py-0.5 md:min-h-9">
         <Switch
           id={f.id}
+          // on a touch screen the switch itself is a 44 x 44 box: the track is painted in its content box only
+          className="pointer-coarse:h-11! pointer-coarse:w-11! pointer-coarse:bg-clip-content pointer-coarse:px-[5px] pointer-coarse:py-[11.8px]"
           data-testid={`settings-${name.replace(/_/g, '-')}`}
           aria-describedby={describedBy(f.descId, true, false)}
           checked={on}

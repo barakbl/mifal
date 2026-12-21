@@ -52,8 +52,9 @@ test.describe('Fact check approval', () => {
       await expect(page.getByTestId('fact-check-proves')).toContainText('still 1200 seconds')
       await expect(page.getByTestId('fact-check-allow')).toHaveText('Allow and run')
       await expect(page.getByTestId('fact-check-deny')).toBeVisible()
-      const box = await page.getByTestId('fact-check-allow').boundingBox()
-      if (v.name === '360') expect(box?.height ?? 0).toBeGreaterThanOrEqual(44) // a thumb can hit it
+      if (v.name === '360') { // a thumb can hit it; the button has a transition, so wait for the size it settles at
+        await expect.poll(async () => (await page.getByTestId('fact-check-allow').boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+      }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
       expect(overflow).toBeLessThanOrEqual(0)
     }
