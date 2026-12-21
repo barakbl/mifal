@@ -192,9 +192,8 @@ test.describe('Bugs found after merge on Triage', () => {
   })
 })
 
-// Flows: each starts on the run page with the budget at the cap. The target pages belong to sibling tickets, so the
-// assertion is the route they are wired to.
-// The landmark of the board and budget pages is not asserted yet (#1253); the Settings section is.
+// Flows: each starts on the run page with the budget at the cap. R83 (/challenger page) and R86 (/challenger/budget page)
+// assert the URL and the page heading; R85 (Settings #challenger section) asserts the section and its switch.
 test.describe('Challenger links', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop flow')
   const start = async (page: Page) => { await stubRun(page, makeScorecard()); await openRun(page) }
@@ -203,6 +202,7 @@ test.describe('Challenger links', () => {
     await start(page)
     await page.getByTestId('challenger-footer').locator('a[data-action="nav"]', { hasText: 'Open the board' }).click()
     await expect(page).toHaveURL(/\/r\/alpha\/challenger$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'Challenger', exact: true })).toBeVisible()
   })
 
   test('Recap opens the Daily recap', async ({ page }) => {
@@ -225,5 +225,6 @@ test.describe('Challenger links', () => {
     await expect(page.locator('#budget-meter')).toContainText('Paid work stopped')
     await page.locator('#budget-meter').click()
     await expect(page).toHaveURL(/\/r\/alpha\/challenger\/budget$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'Budget', exact: true })).toBeVisible()
   })
 })
