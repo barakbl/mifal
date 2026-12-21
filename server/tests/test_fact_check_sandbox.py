@@ -229,7 +229,7 @@ def test_the_script_cannot_connect_even_to_127_0_0_1(engine, repo, paths, home):
 
 @real
 def test_the_script_writes_only_inside_its_copy(engine, repo, paths, home, tmp_path):
-    outside = tmp_path / "outside.txt"
+    outside = Path(repo) / "outside.txt"  # the owner's checkout: not in the sandbox (a /tmp path would be a private tmpfs there)
     script = f"echo x > {outside} 2>/dev/null && echo LEAK; echo y > inside.txt && echo WROTE; echo DONE"
     row = run(engine, repo, paths, home, make(engine, script, expect_contains="DONE"))
     assert row.last_result == "holds" and "WROTE" in row.last_output and "LEAK" not in row.last_output, row.last_output

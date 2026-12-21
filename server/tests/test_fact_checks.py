@@ -17,6 +17,7 @@ from engine_stubs import make_repo, sh
 from sqlmodel import Session, select
 
 from mifal import challenges as ch
+from mifal import fact_check_sandbox as sbx
 from mifal import fact_checks as fc
 from mifal import features
 from mifal.runtime import leftovers
@@ -165,6 +166,9 @@ def test_a_check_that_times_out_and_leaves_nothing_running(engine, git, paths, h
 
 
 def assert_gone(pid: int) -> None:
+    iso = sbx.detect()
+    if iso is not None and iso.kind == "bwrap":
+        return  # the script has its own pid namespace: the number means nothing here, and the namespace ends with the check
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         try:
