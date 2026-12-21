@@ -370,7 +370,7 @@ def _gated_parts(gated: learning_gate.Gated) -> list[str]:
 
 def run_digest(
     record: RunRecord, run_dir: Path, learnings: list[Any], vault: Path | None = None,
-    gated: learning_gate.Gated | None = None,
+    gated: learning_gate.Gated | None = None, brain_use_lines: list[str] | None = None,
 ) -> str:
     """The raw digest of a run (docs/brain.md §3): steps, check failures, repairs, review summaries, learnings.
     With `gated` (toggle `mifal-153-brain-evidence`) only the learnings that cleared the bar are listed, each with
@@ -391,7 +391,7 @@ def run_digest(
         parts.append("## Review answers\n" + "\n".join(reviews))
     if learn:
         parts.append("## Learnings the agents wrote down\n" + "\n\n".join(learn))
-    use = _brain_use_lines(record, run_dir, vault)
+    use = brain_use_lines if brain_use_lines is not None else _brain_use_lines(record, run_dir, vault)
     if use:
         parts.append("## Brain use\n" + "\n".join(use))
     depth = _review_depth_lines(record)
@@ -405,25 +405,56 @@ def run_digest(
     return "\n\n".join(parts)
 
 
-def write_run_digest(
-    executor: RunExecutor, learnings: list[Any], redactor: Redactor, *, wake: bool = True,
-    gated: learning_gate.Gated | None = None,
-) -> None:
-    """Write the run's raw digest into the brain (redacted) and, with `wake`, wake the librarian. Never raises."""
-    r, env = executor.record, executor.env
+def _write_digest_file(
+    executor: RunExecutor, learnings: list[Any], redactor: Redactor,
+    gated: learning_gate.Gated | None, brain_use_lines: list[str] | None,
+) -> str | None:
+    """The disk part of the digest (reads the run, writes the vault; touches no loop object). Returns the repo name
+    (or "") when written, None when it failed. Never raises."""
+    r = executor.record
     try:
-        repo = librarian.repo_name(env)
-        vault = librarian.vault_of(env)
-        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings, vault.path, gated)
+        repo = librarian.repo_name(executor.env)
+        vault = librarian.vault_of(executor.env)
+        body = run_digest(r, executor.paths.run_dir(r.ticket, r.seq), learnings, vault.path, gated, brain_use_lines)
         vault.write_raw(
             "run", f"{r.ticket} {r.issue.title if r.issue else r.kind}", body, repo=repo, redactor=redactor,
             stem=f"{(r.finished_at or utc_now_iso())[:10]}-{brain.repo_slug(repo or 'repo')}-{r.ticket}-{r.seq}",
         )
-        env.bus.brain()
-        if wake:
-            librarian.schedule(env, repo)
+        return repo or ""
     except Exception:  # noqa: BLE001 - the brain never fails the retro
         log.exception("could not write the raw digest of run %s/%s", r.ticket, r.seq)
+        return None
+
+
+def _digest_done(executor: RunExecutor, repo: str | None, wake: bool) -> None:
+    """The loop part: tell the bus and wake the librarian (`schedule` needs the running loop)."""
+    if repo is None:
+        return
+    r, env = executor.record, executor.env
+    try:
+        env.bus.brain()
+        if wake:
+            librarian.schedule(env, repo or None)
+    except Exception:  # noqa: BLE001 - the brain never fails the retro
+        log.exception("could not announce the raw digest of run %s/%s", r.ticket, r.seq)
+
+
+def write_run_digest(
+    executor: RunExecutor, learnings: list[Any], redactor: Redactor, *, wake: bool = True,
+    gated: learning_gate.Gated | None = None, brain_use_lines: list[str] | None = None,
+) -> None:
+    """Write the run's raw digest into the brain (redacted) and, with `wake`, wake the librarian. Never raises."""
+    _digest_done(executor, _write_digest_file(executor, learnings, redactor, gated, brain_use_lines), wake)
+
+
+async def awrite_run_digest(
+    executor: RunExecutor, learnings: list[Any], redactor: Redactor, *, wake: bool = True,
+    gated: learning_gate.Gated | None = None, brain_use_lines: list[str] | None = None,
+) -> None:
+    """#1275: `write_run_digest` with the disk work (`run_digest`, `vault.write_raw`, so `render_index`) off the event
+    loop. The bus and the librarian's task stay on the loop. Never raises (but passes a cancel)."""
+    repo = await asyncio.to_thread(_write_digest_file, executor, learnings, redactor, gated, brain_use_lines)
+    _digest_done(executor, repo, wake)
 
 
 def _persist(executor: RunExecutor) -> None:
@@ -604,8 +635,13 @@ async def _retro_body(executor: RunExecutor, state: dict[str, bool]) -> None:
             again = parse_retro(second.structured) if second is not None and second.status == "ok" else None
             if again is not None:
                 result, learnings = second, again.learnings[:MAX_LEARNINGS]
-    gated = _gate(executor, vault, repo, result.structured, learnings) if gating and repo else None
-    write_run_digest(executor, learnings, redactor, gated=gated)
+    # #1275: the vault's files and the evidence read the disk: off the event loop, in the same order as before
+    gated = await asyncio.to_thread(_gate, executor, vault, repo, result.structured, learnings) if gating and repo else None
+    try:
+        use = await asyncio.to_thread(_brain_use_lines, r, paths.run_dir(r.ticket, r.seq), vault.path)
+    except Exception:  # noqa: BLE001 - the digest reads it again and reports a failure itself
+        use = None
+    await awrite_run_digest(executor, learnings, redactor, gated=gated, brain_use_lines=use)
     state["digested"] = True
     listing = (
         "\n".join(f"- {q.learning.title} ({q.learning.destination}, {q.trigger}, {q.runs} run(s))" for q in gated.qualified)
@@ -643,14 +679,14 @@ async def run_retro(executor: RunExecutor) -> None:
     except asyncio.CancelledError:
         r.retro.status, r.retro.error = "failed", "Interrupted before it finished"
         if not state["digested"]:  # shutting down: keep the digest, but don't start the librarian now
-            write_run_digest(executor, [], redactor, wake=False)
+            write_run_digest(executor, [], redactor, wake=False)  # cancelled: stays sync, a to_thread would be cancelled
         raise
     except Exception as exc:  # noqa: BLE001 - a retro never fails the run
         log.warning("retro of run %s/%s failed: %s", r.ticket, r.seq, exc)
         r.retro.status, r.retro.error = "failed", str(exc) or type(exc).__name__
         r.retro.error_kind = "transient" if is_transient(r.retro.error) else "other"
         if not state["digested"]:
-            write_run_digest(executor, [], redactor)
+            await awrite_run_digest(executor, [], redactor)
     finally:
         if r.retro is not None:
             r.retro.finished_at = utc_now_iso()

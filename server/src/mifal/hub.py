@@ -41,7 +41,9 @@ from .runtime.paths import RuntimePaths
 from .runtime.requests import lock_is_alive, read_lock
 from .runtime.runindex import RunIndex, is_review_run
 from .runtime.slots import RunSlots
+from .runtime.first_sync import FirstSyncGate
 from .runtime.usage_limit import UsageLimit
+from .shared_calc import SharedCalc
 from .runtime.states import is_failed_ticket, is_queued_or_running, ticket_state
 from .self_update import SelfUpdater
 from .schemas import (
@@ -287,6 +289,10 @@ class Hub:
         self.slots = RunSlots(self._total_slots)
         #: #398: the account's Claude usage limit, one for every repo (the agents share the account)
         self.usage_limit = UsageLimit()
+        #: #1275: the first GitHub syncs after a start run two at a time
+        self.first_sync_gate = FirstSyncGate()
+        #: #1275: one calculation of the repo and attention lists for everyone who asks at the same time
+        self._shared: SharedCalc[Any] = SharedCalc(self._io)
         self._contexts: dict[str, RepoContext] = {}
         self._states: dict[str, tuple[RepoState, str | None]] = {}
         self._lock = asyncio.Lock()
@@ -382,6 +388,8 @@ class Hub:
                 )
             if ctx.runtime is not None and hasattr(ctx.runtime, "usage_limit"):
                 ctx.runtime.usage_limit = self.usage_limit  # type: ignore[union-attr]
+            if ctx.runtime is not None and hasattr(ctx.runtime, "first_sync_gate"):
+                ctx.runtime.first_sync_gate = self.first_sync_gate  # type: ignore[union-attr]
             if ctx.runtime is not None and hasattr(ctx.runtime, "manager_attention"):  # the board manager reads the list
                 ctx.runtime.manager_attention = lambda: self._manager_attention(ctx, row)  # type: ignore[union-attr]
             if ctx.runtime is not None and hasattr(ctx.runtime, "manager_ctx"):  # the manager's actions run in it
@@ -562,17 +570,21 @@ class Hub:
     async def start(self) -> None:
         """Open every registered (and `only`-selected) repo that is ok, start its runtime; start the health loop."""
         self._loop = asyncio.get_running_loop()
+        self.first_sync_gate.begin()
         await self._migrate_brain()
         if self._loop not in _sized_loops:
             self._loop.set_default_executor(ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="mifal-io"))
             _sized_loops.add(self._loop)
-        async with self._lock:
-            self._started = True
-            for row in self._rows():
-                state = self._probe(row.path)
-                self._states[row.id] = state
-                if state[0] == "ok" and row.id not in self._contexts:  # `add` before `start` already opened it
-                    await self._activate(row)
+        try:
+            async with self._lock:
+                self._started = True
+                for row in self._rows():
+                    state = self._probe(row.path)
+                    self._states[row.id] = state
+                    if state[0] == "ok" and row.id not in self._contexts:  # `add` before `start` already opened it
+                        await self._activate(row)
+        finally:  # a failing activation must not keep the "first syncs done" line from ever being logged
+            self.first_sync_gate.seal()
         if self.background:
             if self._health_task is None:
                 self._health_task = asyncio.create_task(self._health_loop(), name="mifal-hub-health")
@@ -597,10 +609,18 @@ class Hub:
         """What waits for the owner (docs/attention.md). Local state only: no GitHub call."""
         return attention_mod.build(self, repo)
 
+    async def attention_shared(self, repo: str | None = None) -> AttentionList:
+        """`attention` for a request: calculated once for everyone who asks at the same time (#1275)."""
+        return await self._shared.get(f"attention:{repo or ''}", lambda: attention_mod.build(self, repo))
+
+    async def summaries_shared(self) -> RepoList:
+        """`summaries` for a request: calculated once for everyone who asks at the same time (#1275)."""
+        return await self._shared.get("repos", self.summaries)
+
     async def refresh_attention(self, silent: bool = False) -> bool:
         """Rebuild the list and publish `attention` when it differs from the last one announced."""
         try:
-            lst = await self._io(attention_mod.build, self)
+            lst = await self.attention_shared()
         except Exception:
             log.exception("could not build the attention list")
             return False
@@ -609,7 +629,7 @@ class Hub:
         by_repo = dict(lst.counts.by_repo)
         self._attn_counts = by_repo
         try:  # the list shows more than the counts (live runs, column counts, runtime): publish on any change
-            shown = (await self._io(self.summaries)).model_dump_json(exclude={"last_repo"})
+            shown = (await self.summaries_shared()).model_dump_json(exclude={"last_repo"})
         except Exception:
             log.exception("could not build the repo list")
             shown = None

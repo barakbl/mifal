@@ -457,32 +457,25 @@ class Syncer:
         last pass is read from GitHub (by `_confirm_closed`); re-reading every closed issue cost two calls each on
         every pass and used up the hourly API quota. The local cleanup (no claim, no queue position) runs every pass.
         """
-        with Session(self.rt.engine) as s:
-            rows = [r for r in s.exec(select(IssueRow)).all() if r.number in closed]
-            stale = [r.number for r in rows]
-            just_closed = {r.number for r in rows if r.state != "closed"}
-            newly_closed = any(self._may_touch(n) for n in just_closed)
-        for number in stale:
-            if not self._may_touch(number):
-                continue
+
+        def read_closed() -> tuple[list[int], set[int]]:
+            with Session(self.rt.engine) as s:
+                rows = [r for r in s.exec(select(IssueRow)).all() if r.number in closed]
+                return [r.number for r in rows], {r.number for r in rows if r.state != "closed"}
+
+        def read_claim(number: int) -> tuple[bool, bool, str | None]:  # (has_runs, row exists, claimed workflow)
             has_runs = bool(self.rt.paths.list_seqs(str(number)))
-            detail = self._confirmed_detail.get(number) if has_runs else None
             with Session(self.rt.engine) as s:
                 row = s.get(IssueRow, number)
                 if row is None:
-                    continue
-                claimed = row.workflow_id or claimed_workflow(json.loads(row.labels_json))
-            if claimed:  # the claim ends when the issue closes
-                log.info("sync: removing claim label %s from #%s: list=%d get_issue=%s",
-                         claim_label(claimed), number, list_size, "closed (confirmed)" if number in self._confirmed_detail else "closed (already closed locally)")
-                try:
-                    await asyncio.to_thread(gh.remove_labels, number, [claim_label(claimed)])
-                except Exception as exc:  # noqa: BLE001 - the issue is closed; losing the label is cosmetic
-                    log.info("could not remove the claim label from closed #%s: %s", number, exc)
+                    return has_runs, False, None
+                return has_runs, True, row.workflow_id or claimed_workflow(json.loads(row.labels_json))
+
+        def close_row(number: int, has_runs: bool, detail: GhIssueDetail | None) -> None:
             with Session(self.rt.engine) as s:
                 row = s.get(IssueRow, number)
                 if row is None:
-                    continue
+                    return
                 if not has_runs:
                     s.delete(row)
                 else:
@@ -496,6 +489,24 @@ class Syncer:
                     row.queue_pos = None
                     s.add(row)
                 s.commit()
+
+        stale, just_closed = await asyncio.to_thread(read_closed)
+        newly_closed = any(self._may_touch(n) for n in just_closed)
+        for number in stale:
+            if not self._may_touch(number):
+                continue
+            has_runs, exists, claimed = await asyncio.to_thread(read_claim, number)
+            detail = self._confirmed_detail.get(number) if has_runs else None
+            if not exists:
+                continue
+            if claimed:  # the claim ends when the issue closes
+                log.info("sync: removing claim label %s from #%s: list=%d get_issue=%s",
+                         claim_label(claimed), number, list_size, "closed (confirmed)" if number in self._confirmed_detail else "closed (already closed locally)")
+                try:
+                    await asyncio.to_thread(gh.remove_labels, number, [claim_label(claimed)])
+                except Exception as exc:  # noqa: BLE001 - the issue is closed; losing the label is cosmetic
+                    log.info("could not remove the claim label from closed #%s: %s", number, exc)
+            await asyncio.to_thread(close_row, number, has_runs, detail)
         notify = getattr(self.rt, "on_issue_closed", None)
         if newly_closed:
             self._cleanup_due = True
@@ -560,12 +571,17 @@ class Syncer:
     async def _queue_ready(
         self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
     ) -> None:
-        with Session(self.rt.engine) as s:
-            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
-            claims = {n: r.workflow_id for n, r in rows.items()}
-            umbrellas = {n for n, r in rows.items() if r.umbrella} if load_settings(self.rt.project).umbrellas else set()
-            ready_since = {n: r.ready_since.timestamp() if r.ready_since else float("inf") for n, r in rows.items()}
-        settings = load_settings(self.rt.project)
+
+        def read_rows() -> tuple[dict[int, str | None], set[int], dict[int, float]]:
+            with Session(self.rt.engine) as s:
+                rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+                claims = {n: r.workflow_id for n, r in rows.items()}
+                umbrellas = {n for n, r in rows.items() if r.umbrella} if load_settings(self.rt.project).umbrellas else set()
+                ready_since = {n: r.ready_since.timestamp() if r.ready_since else float("inf") for n, r in rows.items()}
+                return claims, umbrellas, ready_since
+
+        claims, umbrellas, ready_since = await asyncio.to_thread(read_rows)
+        settings = await asyncio.to_thread(load_settings, self.rt.project)
         node = settings.node_name
         #: Ready issues no node owns yet: this node may take them, up to its free capacity (docs/workflows.md)
         unowned: list[tuple[GhIssue, str]] = []
@@ -581,7 +597,7 @@ class Syncer:
                 except Exception as exc:  # noqa: BLE001 - the next pass retries
                     log.warning("could not start umbrella #%s: %s", issue.number, exc)
                 continue
-            latest = self.rt.index.latest_for_issue(issue.number)
+            latest = await asyncio.to_thread(self.rt.index.latest_for_issue, issue.number)
             if latest is not None and is_active(latest.status):
                 continue
             if node:
@@ -613,7 +629,7 @@ class Syncer:
                 continue
             if not won:
                 continue
-            latest = self.rt.index.latest_for_issue(issue.number)
+            latest = await asyncio.to_thread(self.rt.index.latest_for_issue, issue.number)
             if await self._start_run(gh, issue.number, workflow_id, latest):
                 free -= 1
 
