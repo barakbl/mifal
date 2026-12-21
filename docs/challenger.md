@@ -116,6 +116,7 @@ One weekly cap in dollars (`weekly_cap_usd`, 25). A look costs at most $1 (`look
 - **At the cap** a paid job is refused: `error: the Challenger's weekly cap is used up ($25.00 of $25.00). next: it starts again on Monday 00:00 UTC, or raise weekly_cap_usd in Settings`. The page reads the same text from `blocked.message` (`blocked.reason` is `budget_cap`).
 - **The API** `GET /api/repos/{repo}/challenges/budget`: `week`, `week_starts_at`, `resets_at`, `cap_usd`, `spent_usd` (booked + held), `reserved_usd`, `remaining_usd`, `by_kind`, `by_challenge` (`challenge_id`, `title`, `spent_usd`), `by_billing`, `blocked` (or null) and `weeks` (8, oldest first, zero weeks included).
 - With the toggle `mifal-1204-challenger` off, nothing is reserved and the route answers 404 `feature_off`.
+- **Cost estimates (#1289).** Once at least 5 cards have both an estimate and a real cost (see "Cost estimate"), the budget carries `cost_estimates` = `{cards, inside_range, median_ratio, text}`, and the Budget page shows `text` on one line: "Cost estimates: 6 of 8 were inside the range. Real costs were 1.2 times the estimate." With fewer cards it is `null` and nothing is shown.
 
 ## Code checks the evidence
 
@@ -343,6 +344,24 @@ Every card has three short texts (#1281), in plain words for a reader who does n
 - **Rules** (cards of the brain, run, setup and owner rules, every built kind: B1, B3, B4, B5, B7, B8, B10, R1, R3 to R7, R10 to R12, S1, S2, S8, S9, O1 to O7): code writes the texts per kind from the measured numbers (`server/src/mifal/challenger_texts.py`, no model call). They are made when the card is read from the kind, `measure_json`, the evidence and the numbers in the stored claim, so a card made earlier has them too and a refreshed claim refreshes them. The title of a note comes from the brain index; without one the id is made readable.
 - **Looks:** the look answers three fields, `summary`, `gain` and `risk` (`agent-challenger.md` says how to write them), stored in `challenges.plain_json`. A missing or too long (over 240 characters) field never drops the card: the card shows the look's `claim` (In short) or `ugly` line (The risk) in its place, cut to the first sentence, and the second if both fit in about 220 characters (a single longer sentence is cut at a word with "…"; `shorten` in `challenger_texts.py`). **What you get** is only ever the look's own text: without one the line is not shown, because `trade` is a cost. `trade` is shown in the drawer as **What it costs** (#1288). A card of an older look (no fields) is the same.
 - **API:** `Challenge.plain` = `{summary, gain, risk}`; `gain` is empty for a look card without its own text, the others are always filled, on the list and on `GET /challenges/{id}` (the contract is `docs/api/1281-challenge-plain-texts/`). `mifal challenger show` prints them (`in short`, `what you get` when there is one, `the risk`, and `what it costs` from `trade`) and `--json` carries `plain`. The precise `claim` and the facts stay below, under "Evidence".
+
+### Cost estimate (#1289)
+
+A fourth short text under **The risk** in the drawer of every open card (`new`, `testing`, `your_call`) with a proposal: **Cost estimate**. It says what the main button costs for a **typical** piece of work, not for this one (the "?" says so). It is not the cost chip (what the problem costs today) and not **What it costs** (the downside in words); the labels keep them apart and the three are never added. Code computes it, with no model call (`server/src/mifal/challenger_cost.py`).
+
+| Proposal | The line |
+|---|---|
+| Ticket | "About $3, usually $2 to $5. Based on 569 finished tickets in this repo." |
+| Own action that uses a model later (`queue_rewrite`) | "About $0.20, when the librarian rewrites it." |
+| Own action without a model (`retire_note`, `filler_on`, `filler_off`) | "Free." |
+| Setting change | "Free to change. It may change what later runs cost." |
+| A card about you (`target` owner), or no proposal | no line |
+
+- **A ticket:** for each ticket of this repo with a succeeded run in the last 30 days, the sum of the cost of **all** its runs (counted once); the median and the middle half (25% to 75%). Under 10 such tickets: "Not enough finished tickets here to estimate." Rounded: whole dollars from $2, else to 10 cents.
+- **A rewrite:** the librarian books its cost under `brain-<repo>` as a whole and nothing records one rewrite, so there is no median to take: the line is "Not enough finished tickets here to estimate." until that is recorded. A number is never invented.
+- **Computed once per request:** the board with 40 cards reads the run index once (`Estimates`).
+- **Kept for later:** the click on the main button (`accept` or `ticket`) stores the estimate (median, low, high, number of tickets, date) in `challenges.estimate_json`, in the same transaction as the move to `applied`. It is never changed afterwards. A card that was not estimated (free, a card about you, not enough tickets) stores nothing. When the linked ticket's PR merges (`challenger_followthrough._mark_merged`), the cost of all its runs is stored in `challenges.real_cost_usd`. An applied or closed card shows "Estimated about $3 ($2 to $5), it cost $4.10." (only the estimate while the ticket is open, and no line for a card without an estimate).
+- **API:** `Challenge.cost_estimate` = `{text, stored{median, low, high, n, at}, real_usd, summary}` on the list, `GET /challenges/{id}`, accept and ticket; `mifal challenger show` prints `cost estimate:` and `--json` carries the object. The Budget page line is described under "Budget". The contract is `docs/api/1289-challenge-cost-estimate/`.
 
 ## Run page and Triage (#1200)
 

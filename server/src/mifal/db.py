@@ -812,6 +812,10 @@ class ChallengeRow(SQLModel, table=True):
     measure_json: str = "{}"
     #: #1281: the three plain texts a look wrote (summary, gain, risk); a rule card's texts are made by code when it is read
     plain_json: str = "{}"
+    #: #1289: the estimate kept when the owner clicked the main button (median, low, high, n, at); "{}" = none
+    estimate_json: str = "{}"
+    #: #1289: the cost of all the runs of the linked ticket, stored when it merged
+    real_cost_usd: float | None = None
 
 
 class ChallengeEffectRow(SQLModel, table=True):

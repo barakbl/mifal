@@ -224,6 +224,25 @@ describe('ChallengeDrawer', () => {
     expect(texts.compareDocumentPosition(screen.getByTestId('evidence')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('shows the cost estimate right under The risk, and says nothing for a card about you (#1289)', async () => {
+    page({ ...DRAFT_DETAIL, cost_estimate: { text: 'About $3, usually $2 to $5. Based on 569 finished tickets in this repo.', stored: null, real_usd: null, summary: null } })
+    const cost = await screen.findByTestId('plain-cost')
+    expect(cost).toHaveTextContent('About $3, usually $2 to $5')
+    expect(screen.getByTestId('plain-texts')).toHaveTextContent('Cost estimate')
+    expect(screen.getByTestId('plain-risk').parentElement!.nextElementSibling).toBe(cost.parentElement)
+  })
+
+  it('has no cost estimate row for a card without a line (#1289)', async () => {
+    page({ ...OWNER_DETAIL, cost_estimate: { text: null, stored: null, real_usd: null, summary: null } })
+    await screen.findByTestId('plain-texts')
+    expect(screen.queryByTestId('plain-cost')).toBeNull()
+  })
+
+  it('shows what was estimated and what it cost on an applied card (#1289)', async () => {
+    page({ ...APPLIED_DETAIL, cost_estimate: { text: null, stored: { median: 3.2, low: 2.1, high: 5, n: 12, at: '2026-12-01T00:00:00Z' }, real_usd: 4.1, summary: 'Estimated about $3 ($2 to $5), it cost $4.10.' } })
+    expect(await screen.findByTestId('plain-cost')).toHaveTextContent('Estimated about $3 ($2 to $5), it cost $4.10.')
+  })
+
   it('keeps the actions in a footer outside the scrolling middle, with the "?" at the end of the row', async () => {
     page()
     const footer = await screen.findByTestId('drawer-footer')

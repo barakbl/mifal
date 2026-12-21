@@ -1,0 +1,68 @@
+openapi: 3.1.0
+info: {title: Challenger cost estimate, version: 1.0.0}
+paths:
+  /api/repos/{repo}/challenges/{challenge_id}:
+    get:
+      summary: One challenge; now carries `cost_estimate` (the same object is on every card of the list and of accept / ticket).
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: challenge_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The challenge detail.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  cost_estimate: {$ref: '#/components/schemas/ChallengeCostEstimate'}
+                required: [id, cost_estimate]
+              example:
+                id: 2
+                cost_estimate:
+                  text: null
+                  stored: {median: 3.27, low: 1.82, high: 5.27, n: 569, at: '2026-12-21T10:00:00+00:00'}
+                  real_usd: 4.1
+                  summary: Estimated about $3 ($2 to $5), it cost $4.10.
+  /api/repos/{repo}/challenges/budget:
+    get:
+      summary: The meter; now carries `cost_estimates` once at least 5 cards have an estimate and a real cost.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The budget.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cost_estimates: {$ref: '#/components/schemas/ChallengeCostEstimates'}
+              example:
+                cost_estimates: {cards: 8, inside_range: 6, median_ratio: 1.2, text: 'Cost estimates: 6 of 8 were inside the range. Real costs were 1.2 times the estimate.'}
+components:
+  schemas:
+    ChallengeCostEstimate:
+      type: object
+      description: A typical cost of what the main button does, not of this card. Not the cost chip and not "What it costs".
+      properties:
+        text: {type: [string, 'null'], description: 'The line of an open card with a proposal; null for a card about the owner or a card that is not open.'}
+        stored:
+          type: [object, 'null']
+          properties:
+            median: {type: number}
+            low: {type: number, description: 25%}
+            high: {type: number, description: 75%}
+            n: {type: integer}
+            at: {type: string}
+        real_usd: {type: [number, 'null'], description: All the runs of the linked ticket, stored when it merged.}
+        summary: {type: [string, 'null'], description: On an applied or closed card.}
+    ChallengeCostEstimates:
+      type: object
+      properties:
+        cards: {type: integer}
+        inside_range: {type: integer}
+        median_ratio: {type: [number, 'null']}
+        text: {type: string}
+      required: [cards, inside_range, text]

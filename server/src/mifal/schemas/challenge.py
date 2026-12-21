@@ -51,6 +51,25 @@ class ChallengePlain(BaseModel):
     risk: str  # The risk: what can go wrong, and how sure this is
 
 
+class ChallengeEstimateStored(BaseModel):
+    """#1289: the estimate kept when the owner clicked the main button."""
+
+    median: float
+    low: float  # 25%
+    high: float  # 75%
+    n: int  # finished tickets it was made from
+    at: str
+
+
+class ChallengeCostEstimate(BaseModel):
+    """#1289: the cost of what the main button does, a typical one and not this one. Not the cost chip, not "What it costs"."""
+
+    text: str | None = None  # the line of an open card with a proposal; null for a card about the owner
+    stored: ChallengeEstimateStored | None = None
+    real_usd: float | None = None  # all the runs of the linked ticket, stored when it merged
+    summary: str | None = None  # "Estimated about $3 ($2 to $5), it cost $4.10." on an applied or closed card
+
+
 class Challenge(BaseModel):
     id: int
     target: str
@@ -68,6 +87,7 @@ class Challenge(BaseModel):
     trade: str = ""
     ugly: str = ""
     plain: ChallengePlain
+    cost_estimate: ChallengeCostEstimate = Field(default_factory=ChallengeCostEstimate)
     cost_amount: float | None = None
     cost_unit: str = ""
     state: str
@@ -167,6 +187,15 @@ class ChallengeBudgetLedgerRow(BaseModel):
     title: str = ""
 
 
+class ChallengeCostEstimates(BaseModel):
+    """#1289: how good the estimates were, once at least 5 cards have an estimate and a real cost."""
+
+    cards: int
+    inside_range: int
+    median_ratio: float | None = None  # real cost / estimate, the median
+    text: str
+
+
 class ChallengeBudget(BaseModel):
     """`GET /challenges/budget` (#1212): this week's meter and the past weeks."""
 
@@ -183,6 +212,7 @@ class ChallengeBudget(BaseModel):
     blocked: ChallengeBudgetBlocked | None = None
     weeks: list[ChallengeBudgetWeek]  # 8, oldest first, this week last
     ledger: list[ChallengeBudgetLedgerRow] = Field(default_factory=list)  # this week's lines, newest first
+    cost_estimates: ChallengeCostEstimates | None = None
 
 
 class ChallengeMarker(BaseModel):

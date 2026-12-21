@@ -159,9 +159,14 @@ def link_env(
 
 
 def _mark_merged(s: Session, row: ChallengeFollowupRow, now: datetime) -> None:
-    """Record the merge and ask for the check to run again (the caller commits)."""
+    """Record the merge and ask for the check to run again (the caller commits). The real cost of the ticket is stored with
+    its card, next to the estimate kept on the click (#1289)."""
     row.merged_at = _iso(now)
     s.add(row)
+    card = s.get(ChallengeRow, row.challenge_id) if row.challenge_id else None
+    if card is not None and card.real_cost_usd is None:
+        card.real_cost_usd = sum(float(c or 0.0) for c in s.exec(select(RunRow.cost_usd).where(RunRow.ticket == str(row.ticket))).all())
+        s.add(card)
     check = _check_in(s, row)
     if check is not None:
         check.due_at = _iso(now)

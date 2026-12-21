@@ -74,6 +74,9 @@ function Body({ b, repo }: { b: ChallengeBudget; repo: string }) {
         <Card title="By kind" testId="budget-by-kind"><Rows rows={kinds} empty="Nothing spent this week." /></Card>
         <Card title="By challenge" testId="budget-by-challenge"><Rows rows={challenges} empty="No challenge has cost anything this week." /></Card>
       </div>
+      {b.cost_estimates && (
+        <p className="min-w-0 text-sm break-words text-muted-foreground" data-testid="budget-cost-estimates">{b.cost_estimates.text}</p>
+      )}
       <Card title="Ledger" testId="budget-ledger">
         {b.ledger.length === 0 ? (
           <p className="text-sm text-muted-foreground">No paid work this week.</p>

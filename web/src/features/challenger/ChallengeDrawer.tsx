@@ -26,15 +26,18 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 export interface FromBoard { fromBoard?: boolean }
 
 /** In short, What you get, The risk (#1281): the first thing in the drawer, in plain words. */
-function PlainTexts({ c }: { c: Pick<ChallengeDetail, 'plain'> }) {
+function PlainTexts({ c }: { c: Pick<ChallengeDetail, 'plain' | 'cost_estimate'> }) {
   // #1288: a look card without its own What you get shows no such row; its trade is a cost, shown under What it costs
   const rows = ([['In short', c.plain.summary, 'plain-summary'], ['What you get', c.plain.gain, 'plain-gain'], ['The risk', c.plain.risk, 'plain-risk']] as [string, string, string][]).filter(([, text]) => text)
+  // #1289: right under The risk. An open card shows the estimate; an applied or closed one shows what was estimated and what it cost.
+  const cost = c.cost_estimate?.text || c.cost_estimate?.summary
+  if (cost) rows.push(['Cost estimate', cost, 'plain-cost'])
   return (
     <dl className="grid gap-3 rounded-xl border bg-muted/30 p-3.5" data-testid="plain-texts">
       {rows.map(([label, text, id]) => (
         <div key={id} className="grid gap-0.5">
           <dt className={H}>{label}</dt>
-          <dd className="text-sm leading-snug" data-testid={id}>{text}</dd>
+          <dd className="min-w-0 text-sm leading-snug break-words" data-testid={id}>{text}</dd>
         </div>
       ))}
     </dl>
