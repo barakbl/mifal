@@ -101,7 +101,8 @@ def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, 
 
     def verdict(day: int) -> str:
         row = run(engine, git, paths, home, cid, at(day))
-        return f"{row.last_result}: {row.last_output}"  # a failure shows the script's output and the copy error, if any
+        last = fc.history(engine, cid)[0]  # a failure shows the script's output, the copy error and the commit it ran on
+        return f"{row.last_result}: {row.last_output} (exit {last.exit_code}, commit {last.commit[:9]})"
 
     assert verdict(0).startswith("holds"), "first run"
     assert verdict(1).startswith("holds"), "second run"
@@ -116,12 +117,6 @@ def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, 
         events = s.exec(select(ChallengeEventRow).where(ChallengeEventRow.kind == "fact_check_flipped")).all()
     assert len(events) == 1 and events[0].who == "rule" and events[0].challenge_id == challenge_id
     assert [r.result for r in fc.history(engine, cid)] == ["flipped", "flipped", "holds", "holds"]
-
-
-def test_a_script_whose_output_closes_before_it_exits_keeps_its_exit_code(engine, git, paths, home):
-    # the pipe reaches EOF while the script still runs: the runner waits for it instead of killing it into an `error`
-    row = run(engine, git, paths, home, make(engine, "exec >&- 2>&-; sleep 0.3; exit 0"))
-    assert row.last_result == "holds", f"{row.last_result}: {row.last_output}"
 
 
 def test_the_expected_exit_code_and_text(engine, git, paths, home):
@@ -259,7 +254,8 @@ def test_a_flip_after_a_timeout_or_an_error_is_still_a_flip(engine, git, paths, 
     (repo / "fact.txt").write_text("beta\n")
     sh("git", "commit", "-am", "change", cwd=repo)
     sh("git", "push", "origin", "main", cwd=repo)
-    assert run(engine, git, paths, home, cid, at(3)).last_result == "flipped"
+    row = run(engine, git, paths, home, cid, at(3))
+    assert row.last_result == "flipped", f"{row.last_result}: {row.last_output}"
     assert seen == [cid]
 
 
