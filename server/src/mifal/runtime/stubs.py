@@ -171,51 +171,91 @@ def _followup_body(row: StubRow) -> str:
 
 
 async def on_merged(rt: Runtime, gh: GitHub, number: int) -> int:
-    """The ticket `number` merged: resolve the open stubs that wait on it. Returns how many were resolved. A stub whose
-    owner is open and busy stays open for the next pass; a failure leaves the stub open too."""
+    """The ticket `number` merged: resolve the open stubs that wait on it, the rows of one owner ticket together (one
+    `feedback` run per owner, whichever run declared them). Returns how many were resolved. Stubs of an owner that is
+    open and busy stay open for the next pass; a failure leaves them open too."""
     with Session(rt.engine) as s:
-        rows = list(s.exec(select(StubRow).where(StubRow.waits_on == number, StubRow.status == "open")).all())
-    resolved = 0
+        rows = list(s.exec(select(StubRow).where(
+            StubRow.waits_on == number, StubRow.status == "open").order_by(col(StubRow.id))).all())
+    groups: dict[str, list[StubRow]] = {}
     for row in rows:
+        groups.setdefault(row.run_ticket, []).append(row)
+    resolved = 0
+    for owner_ticket, group in groups.items():
         try:
-            if await _resolve(rt, gh, row):
-                resolved += 1
+            resolved += await _resolve_group(rt, gh, group)
         except Exception:  # noqa: BLE001 - bookkeeping on top of the sync: tried again on the next pass
-            log.warning("could not resolve the stub of #%s waiting on #%s", row.run_ticket, number, exc_info=True)
+            log.warning("could not resolve the stubs of #%s waiting on #%s", owner_ticket, number, exc_info=True)
     return resolved
 
 
-async def _resolve(rt: Runtime, gh: GitHub, row: StubRow) -> bool:
+def _note(rows: list[StubRow]) -> str:
+    """The stand-ins of a group, each text once (first seen first)."""
+    texts = list(dict.fromkeys(_text(r) for r in rows))
+    return texts[0] if len(texts) == 1 else "\n".join(f"- {t}" for t in texts)
+
+
+def _open_rows(rt: Runtime, rows: list[StubRow]) -> list[StubRow]:
+    with Session(rt.engine) as s:
+        return list(s.exec(select(StubRow).where(
+            col(StubRow.id).in_([r.id for r in rows]), StubRow.status == "open").order_by(col(StubRow.id))).all())
+
+
+async def _resolve_group(rt: Runtime, gh: GitHub, rows: list[StubRow]) -> int:
+    """The open stubs of one owner ticket that wait on the same merged ticket: one feedback run for all of them."""
+    from . import integration
+
+    row = rows[0]
     owner = int(row.run_ticket) if row.run_ticket.isdigit() else None
     if owner is None:
-        return False
+        return 0
+    parent = integration.parent_of(rt.engine, owner)
+    if parent is not None:  # the merged ticket is the owner's own umbrella: not a blocker the owner can wait on
+        keep = []
+        for r in rows:
+            if r.waits_on == parent:
+                await _orphan(rt, r, _umbrella_reason(parent, owner))
+            else:
+                keep.append(r)
+        rows = keep
+        if not rows:
+            return 0
+        row = rows[0]
     detail = await asyncio.to_thread(gh.get_issue, owner)
     with Session(rt.engine) as s:
         issue = s.get(IssueRow, owner)
-        run = s.exec(select(RunRow).where(RunRow.ticket == row.run_ticket, RunRow.seq == row.run_seq)).first()
-    workflow_id = (issue.workflow_id if issue is not None else None) or (run.workflow_id if run is not None else None)
+        runs = [s.exec(select(RunRow).where(RunRow.ticket == r.run_ticket, RunRow.seq == r.run_seq)).first() for r in rows]
+    workflow_id = (issue.workflow_id if issue is not None else None) or next((x.workflow_id for x in runs if x is not None), None)
     if detail.state == "open":
         pr_number = await _open_pr(rt, gh, owner)
         if pr_number is not None and workflow_id is not None and workflow_id in {m.id for m in rt.active_workflows()}:
-            feedback = FeedbackRef(
-                kind="stub", pr_number=pr_number, review_id=0,
-                reviewer="mifal", submitted_at=utcnow().isoformat(), note=_text(row),
-            )
             async with rt.issue_guard(owner):
+                rows = await asyncio.to_thread(_open_rows, rt, rows)  # a pass that ran meanwhile may have taken them
+                if not rows:
+                    return 0
                 latest = rt.index.latest_for_issue(owner)
                 if (latest is not None and is_active(latest.status)) or rt.index.active_review(owner) is not None \
                         or rt.merge_stage_active(owner):
-                    return False  # busy: the stub is picked up when its run ends
+                    return 0  # busy: the stubs are picked up together when its run ends
+                feedback = FeedbackRef(
+                    kind="stub", pr_number=pr_number, review_id=0,
+                    reviewer="mifal", submitted_at=utcnow().isoformat(), note=_note(rows),
+                )
                 record = rt.create_run("feedback", row.run_ticket, detail, workflow_id=workflow_id, feedback=feedback)
-            await _mark(rt, row, f"feedback run #{record.ticket}/{record.seq}", None)
-            return True
+            for r in rows:
+                await _mark(rt, r, f"feedback run #{record.ticket}/{record.seq}", None)
+            return len(rows)
         if pr_number is not None:
-            return False  # its workflow is not active: tried again on the next pass
-        # open issue, but no open PR to send the work back on: a follow-up ticket below
-    title = f"{row.what}, now that #{row.waits_on} merged"
-    created = await _follow_up(
-        rt, gh, row, owner, workflow_id, title, _followup_body(row), f"waited on #{row.waits_on}, which merged")
-    return created is not None
+            return 0  # its workflow is not active: tried again on the next pass
+        # open issue, but no open PR to send the work back on: a follow-up ticket per stub below
+    done = 0
+    for r in rows:
+        title = f"{r.what}, now that #{r.waits_on} merged"
+        created = await _follow_up(
+            rt, gh, r, owner, workflow_id, title, _followup_body(r), f"waited on #{r.waits_on}, which merged")
+        if created is not None:
+            done += 1
+    return done
 
 
 async def _follow_up(
@@ -292,10 +332,18 @@ def _not_found(exc: BaseException) -> bool:
     return isinstance(exc, _NotFound) or str(exc).startswith("GitHub returned HTTP 404")
 
 
-async def _target_problem(gh: GitHub, number: int, own: str) -> str | None:
+def _umbrella_reason(number: int, own: str | int) -> str:
+    return f"#{number} is the umbrella of #{own}"
+
+
+async def _target_problem(rt: Runtime, gh: GitHub, number: int, own: str) -> str | None:
     """Why a stub cannot wait on `number` (None: it can). A GitHub failure other than "not found" is raised."""
+    from . import integration
+
     if str(number) == own:
         return f"#{number} is the stub's own ticket"
+    if own.isdigit() and integration.parent_of(rt.engine, int(own)) == number:
+        return _umbrella_reason(number, own)
     try:
         detail = await asyncio.to_thread(gh.get_issue, number)
     except Exception as exc:  # noqa: BLE001 - only "not found" is an answer
@@ -333,7 +381,7 @@ async def validate_declared(rt: Runtime, gh: GitHub | None, ticket: str, seq: in
     orphaned = 0
     for row in await asyncio.to_thread(open_for_run, rt.engine, ticket, seq):
         try:
-            problem = await _target_problem(gh, row.waits_on, ticket)
+            problem = await _target_problem(rt, gh, row.waits_on, ticket)
         except Exception as exc:  # noqa: BLE001 - checked again by the sync pass
             log.info("could not check the ticket #%s a stub waits on: %s", row.waits_on, exc)
             continue
@@ -346,6 +394,13 @@ async def check_waiting(rt: Runtime, gh: GitHub, merged: set[int]) -> None:
     """Sync pass: an open stub whose ticket is closed without a merged mifal PR. A PR on another branch that closed it
     resolves the stub as merged; otherwise the stub is orphaned. Tickets in `merged` (their mifal PR merged) are left
     to `on_merged`."""
+    from . import integration
+
+    with Session(rt.engine) as s:
+        open_rows = list(s.exec(select(StubRow).where(StubRow.status == "open")).all())
+    for row in open_rows:  # a stand-in cannot wait on its own umbrella, merged or not
+        if row.run_ticket.isdigit() and integration.parent_of(rt.engine, int(row.run_ticket)) == row.waits_on:
+            await _orphan(rt, row, _umbrella_reason(row.waits_on, row.run_ticket))
     with Session(rt.engine) as s:
         numbers = sorted({r.waits_on for r in s.exec(select(StubRow).where(StubRow.status == "open")).all()} - merged)
     for number in numbers:
@@ -420,7 +475,7 @@ async def act(
         if ticket is None:
             raise StubError("choose the ticket to wait on")
         try:
-            problem = await _target_problem(gh, ticket, row.run_ticket)
+            problem = await _target_problem(rt, gh, ticket, row.run_ticket)
         except Exception as exc:  # noqa: BLE001 - the owner can retry
             raise StubError(f"could not check #{ticket}: {exc}") from exc
         if problem is not None:

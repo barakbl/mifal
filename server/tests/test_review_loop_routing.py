@@ -189,6 +189,28 @@ def test_a_second_bad_plan_is_not_asked_for_a_third_time_before_the_coder_and_th
     run(main())
 
 
+def test_a_send_back_run_whose_second_plan_still_has_no_layout_asks_the_planner_once_more_and_then_warns(tmp_path):
+    async def main():
+        h, spy, n = make(tmp_path, [], layout_body("[fake:layout-none]"))
+        h.gh.create_pr(f"mifal/issue-{n}", "main", f"mifal(#{n}): x", f"Closes #{n}\n\nbody\n")
+        await h.rt.start()
+        await h.run_to_idle()
+        assert h.record(n).status == "failed"
+        make_send_back(h, n)
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.kind == "feedback" and rec.plan_gap_asked and rec.plan_gap_rechecked
+        before = planner_steps_before_the_coder(rec)
+        assert len(before) == 2  # the Planner first, then once more: never a third time before the Coder
+        assert "no `## Layout` section" in prompts(spy, "Planner")[-1]
+        assert any(
+            e["type"] == "warning" and "still has no `## Layout`" in e["message"] for e in h.events(n)
+        )
+        await h.rt.stop()
+
+    run(main())
+
+
 # ---- 3. each finding goes to whoever can fix it ----------------------------------------------------------------------
 
 
@@ -415,6 +437,30 @@ def test_a_run_shaped_like_1201_run_2_succeeds_without_using_up_its_retries(tmp_
         assert rec.status == "succeeded", rec.error
         assert not any(rec.retries.values())  # no round was spent
         assert [j.outcome for j in rec.steps if j.node_type == "join"] == ["pass"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_send_back_run_that_commits_nothing_after_a_confirmed_finding_asks_and_stop_fails_it(tmp_path):
+    async def main():
+        h, spy, n = nothing_changed(tmp_path, blocks_always=True)
+        h.gh.create_pr(f"mifal/issue-{n}", "main", f"mifal(#{n}): x", f"Closes #{n}\n\nbody\n")
+        await h.rt.start()
+        await h.run_to_idle()
+        assert h.record(n).status == "waiting"
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["accept"], note="fine"))
+        await h.run_to_idle()
+        assert h.record(n).status == "succeeded"
+        make_send_back(h, n)
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.kind == "feedback" and rec.status == "waiting"
+        assert waiting_review(rec).review.kind == "no_change"
+        runs = reviewer_runs(spy)
+        await h.rt.answer_review(n, AnswerReviewRequest(answers=["stop"]))
+        await h.run_to_idle()
+        assert h.record(n).status == "failed" and reviewer_runs(spy) == runs
         await h.rt.stop()
 
     run(main())

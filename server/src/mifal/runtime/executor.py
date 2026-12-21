@@ -1415,7 +1415,7 @@ class RunExecutor:
         them: the code is the same, so the reviews would say the same. Hold what follows the Coder and ask (User review).
         Unconfirmed or unclear findings, a commit, or a round whose only change is a stub: the reviews run as usual."""
         r = self.record
-        if r.kind != "issue" or self.graph is None or not acts:
+        if r.kind not in ("issue", "feedback") or self.graph is None or not acts:
             return []
         by_id = {s.id: s for s in r.steps}
         coder = next((c for a in acts if len(a.parents) == 1 and (c := by_id.get(a.parents[0])) is not None
@@ -1996,13 +1996,33 @@ class RunExecutor:
         `verify: screenshot` requirement): ask the Planner once more, naming it, before any code is written. Once per
         run: when the gap is still there the run goes on with the warning and the `## Plan gaps` section."""
         r = self.record
-        if r.kind != "issue" or r.plan_gap_asked:
+        if r.kind not in ("issue", "feedback"):
             return False
         plan = self._planner_output(step)
         gaps = self._plan_gap_lines(plan.plan_md) if plan is not None else []
-        if not gaps:
-            return False
-        r.plan_gap_asked = True
+        if r.kind == "feedback":
+            # only the Planner that `_plan_first_for_feedback` started, and only once more
+            first = next((s for s in r.steps if s.role == "planner" and s.node_type == "agent"), None)
+            if not r.plan_gap_asked or (first is not None and first.id != step.id and not r.plan_gap_rechecked):
+                return False
+            if not r.plan_gap_rechecked:
+                if not gaps:
+                    return False
+                r.plan_gap_rechecked = True
+                return self._queue_plan_gap_ask(step, gaps)
+        elif not r.plan_gap_asked:
+            if not gaps:
+                return False
+            r.plan_gap_asked = True
+            return self._queue_plan_gap_ask(step, gaps)
+        if any("`## Layout`" in g for g in gaps):  # asked once already and the gap is still there: the run goes on
+            self._event(
+                "warning", f"{step.node_name}: the plan still has no `## Layout` section; the run goes on without it", step=step.id,
+            )
+        return False
+
+    def _queue_plan_gap_ask(self, step: StepRecord, gaps: list[str]) -> bool:
+        r = self.record
         self._event("warning", f"{step.node_name}: the plan has gaps ({len(gaps)}); asking the Planner once more", step=step.id)
         self._node_why[step.node_id] = "review_findings"
         self._node_change[step.node_id] = (
