@@ -289,6 +289,17 @@ describe('BudgetPage', () => {
     expect(screen.getByTestId('budget-weeks').querySelectorAll('li')).toHaveLength(7)
     expect(screen.queryByTestId('cap-banner')).toBeNull()
   })
+  it('shows the cost estimate line only when the API sends it (#1289)', async () => {
+    m.getChallengeBudgetFull.mockResolvedValue(BUDGET_UNDER)
+    open()
+    await screen.findByTestId('budget-bar')
+    expect(screen.queryByTestId('budget-cost-estimates')).toBeNull()
+  })
+  it('shows the cost estimate line (#1289)', async () => {
+    m.getChallengeBudgetFull.mockResolvedValue({ ...BUDGET_UNDER, cost_estimates: { cards: 8, inside_range: 6, median_ratio: 1.2, text: 'Cost estimates: 6 of 8 were inside the range. Real costs were 1.2 times the estimate.' } })
+    open()
+    expect(await screen.findByTestId('budget-cost-estimates')).toHaveTextContent('6 of 8 were inside the range')
+  })
   it('at the cap says paid work stopped and free work goes on', async () => {
     m.getChallengeBudgetFull.mockResolvedValue(BUDGET_AT)
     open()

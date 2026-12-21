@@ -36,6 +36,24 @@ export interface ChallengePlain {
   risk: string
 }
 
+/** #1289: what the main button costs for a typical piece of work (not this one), the estimate kept on the click and the real cost. */
+export interface ChallengeCostEstimate {
+  /** the line of an open card with a proposal; null for a card about the owner or one that is not open */
+  text: string | null
+  stored: { median: number; low: number; high: number; n: number; at: string } | null
+  /** all the runs of the linked ticket, stored when it merged */
+  real_usd: number | null
+  /** "Estimated about $3 ($2 to $5), it cost $4.10." on an applied or closed card */
+  summary: string | null
+}
+
+export interface ChallengeCostEstimates {
+  cards: number
+  inside_range: number
+  median_ratio: number | null
+  text: string
+}
+
 export interface Challenge {
   id: number
   target: ChallengeTarget
@@ -58,6 +76,7 @@ export interface Challenge {
   /** how the challenge itself may be wrong */
   ugly: string
   plain: ChallengePlain
+  cost_estimate?: ChallengeCostEstimate
   cost_amount: number | null
   cost_unit: string
   state: ChallengeState
@@ -113,6 +132,8 @@ export interface ChallengeBudget {
   weeks: ChallengeBudgetWeek[]
   /** this week's ledger lines, newest first */
   ledger: ChallengeBudgetLedgerRow[]
+  /** #1289: how good the cost estimates were, once at least 5 cards have both numbers */
+  cost_estimates?: ChallengeCostEstimates | null
 }
 
 /** The newest saved look at a run (`GET /challenges/last-look`); `reason` is set for a failed look. */

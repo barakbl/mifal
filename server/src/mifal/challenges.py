@@ -572,15 +572,20 @@ def close_in(s: Session, row: ChallengeRow, outcome: str, now: datetime, who: st
 
 def accept(
     engine: Engine, challenge_id: int, now: datetime, who: str, effect: ChallengeEffectRow | None = None,
+    estimate: str = "{}",
 ) -> ChallengeRow:
     """The owner takes the proposal: `your_call` -> `applied`. Any other state is refused. `effect` (#1219) is the
-    expected effect with its baseline; it is stored in the same transaction as the move."""
+    expected effect with its baseline; it is stored in the same transaction as the move. `estimate` (#1289) is the cost estimate
+    (`challenger_cost.stamp`) kept with the card; the first one stays, later runs never change it."""
     with _LOCK, Session(engine) as s:
         row = _get(s, challenge_id)
         if row.state != "your_call":
             raise refusal(409, f"challenge {row.id} is {row.state}, only a challenge in your_call can be accepted",
                           f"mifal challenger show {row.id}")
         _move(s, row, "applied", now, who, "accepted", None)
+        if estimate and estimate != "{}" and (row.estimate_json or "{}") == "{}":
+            row.estimate_json = estimate
+            s.add(row)
         if effect is not None:
             effect.challenge_id = row.id or 0
             old = s.exec(select(ChallengeEffectRow).where(ChallengeEffectRow.challenge_id == effect.challenge_id)).first()

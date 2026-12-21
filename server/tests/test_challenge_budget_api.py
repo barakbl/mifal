@@ -27,7 +27,7 @@ def test_the_budget_shape_and_types(client, on):
     body = client.get(URL).json()
     assert set(body) == {
         "week", "week_starts_at", "resets_at", "cap_usd", "spent_usd", "reserved_usd", "remaining_usd", "by_kind",
-        "by_challenge", "by_billing", "blocked", "weeks", "ledger",
+        "by_challenge", "by_billing", "blocked", "weeks", "ledger", "cost_estimates",
     }
     assert body["week"] == "2026-W51" and body["cap_usd"] == 25.0 and body["spent_usd"] == 0
     assert body["remaining_usd"] == 25.0 and body["blocked"] is None

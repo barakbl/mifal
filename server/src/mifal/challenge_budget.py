@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import Engine, text
 from sqlmodel import Session, col, select
 
+from . import challenger_cost
 from .challenges import ChallengeError, ChallengerOff, TOGGLE, enabled, refusal
 from .db import ChallengeRow, ChallengeSpendRow
 
@@ -205,7 +206,7 @@ def status(engine: Engine, cap_usd: float, now: datetime) -> dict[str, Any]:
             for cid, v in sorted(by_ch.items(), key=lambda kv: -kv[1])
         ],
         "by_billing": {k: round(v, 6) for k, v in by_billing.items()},
-        "blocked": blocked, "weeks": history(engine, now),
+        "blocked": blocked, "weeks": history(engine, now), "cost_estimates": challenger_cost.budget_line(engine),
         "ledger": [
             {"at": r.at, "kind": r.kind, "status": r.status, "billing": r.billing, "amount_usd": round(r.amount, 6),
              "challenge_id": r.challenge_id, "title": titles.get(r.challenge_id, "") if r.challenge_id is not None else ""}

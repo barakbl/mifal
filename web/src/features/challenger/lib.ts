@@ -123,8 +123,8 @@ export type ButtonKey = keyof typeof BUTTONS
 
 /** What each button does, what it costs and whether it can be undone, in one short line (#1281). `{max}` is the look limit. */
 export const BUTTON_HELP: Record<ButtonKey, string> = {
-  create_ticket: 'Opens the proposed ticket on GitHub. Nothing is built until the ticket is started.',
-  do_it: 'Puts the note in line for a rewrite. The click is free, the rewrite uses a model later. You can undo it.',
+  create_ticket: 'Opens the proposed ticket on GitHub. Nothing is built until the ticket is started. The cost estimate is for a typical ticket, not this one.',
+  do_it: 'Puts the note in line for a rewrite. The click is free, the rewrite uses a model later. You can undo it. The cost estimate is for a typical rewrite, not this one.',
   i_changed_it: 'Only records that you changed the setting yourself.',
   agree: 'Records your answer. Nothing else changes.',
   accept: 'Takes the proposal and records it. Nothing else changes by itself.',

@@ -11,7 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import challenge_budget, challenge_effects, challenger_actions, challenger_followthrough, challenger_texts, challenges, regression
+from .. import challenge_budget, challenge_effects, challenger_actions, challenger_cost, challenger_followthrough, challenger_texts, challenges, regression
 from ..runtime import challenger_look, challenger_requests
 from ..home import load_global_settings
 from ..db import ChallengeFollowupRow, ChallengeRow, RulingRow
@@ -67,10 +67,13 @@ def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None, ti
     }
 
 
-def _full(engine, row: ChallengeRow, home=None, titles: dict[str, str] | None = None) -> dict:
-    """The card, with its follow-through link (#1218) and its expected effect when it was applied (#1219)."""
+def _full(engine, row: ChallengeRow, home=None, titles: dict[str, str] | None = None, est: challenger_cost.Estimates | None = None) -> dict:
+    """The card, with its follow-through link (#1218), its expected effect when it was applied (#1219) and its cost estimate
+    (#1289; `est` is shared by the cards of one request so the estimate is computed once)."""
     follow = challenger_followthrough.for_challenge(engine, row.id or 0, home)
-    return {**_challenge(row, follow, titles), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0))}
+    est = est or challenger_cost.Estimates(engine, _now())
+    return {**_challenge(row, follow, titles), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0)),
+            "cost_estimate": challenger_cost.view(row, est)}
 
 
 def _ruling(row: RulingRow) -> Ruling:
@@ -87,7 +90,8 @@ def list_(request: Request, target: str | None = None, state: str | None = None)
         raise _refused(exc) from exc
     ctx = ctx_of(request)
     titles = _titles(ctx, rows)
-    return [Challenge.model_validate(_full(ctx.engine, r, ctx.project.home, titles)) for r in rows]
+    est = challenger_cost.Estimates(ctx.engine, _now())
+    return [Challenge.model_validate(_full(ctx.engine, r, ctx.project.home, titles, est)) for r in rows]
 
 
 # the fixed paths come before `/{challenge_id}`
@@ -348,14 +352,16 @@ def accept(challenge_id: int, request: Request) -> Challenge:
         with _ACCEPT_LOCK:
             card = challenges.get_challenge(ctx.engine, challenge_id)
             effect = None
+            estimate = "{}"
             did_action = False
             if card.state == "your_call" and card.target != "owner":  # "Agree" on an owner card records the answer and nothing else (#1281)
                 effect = challenge_effects.new_effect(card, now, challenge_effects.baseline_of(ctx, card, now))
+                estimate = challenger_cost.stamp(challenger_cost.Estimates(ctx.engine, now).for_card(card), now)
                 if card.proposal_kind == "own_action" and card.action:
                     _do_action(ctx, card, now)
                     did_action = True
             try:
-                row = challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect)
+                row = challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect, estimate)
             except Exception:
                 if did_action:  # the card did not move: take the action back so the owner can try again
                     for event_id in challenger_actions.open_actions_of(ctx.engine, challenge_id):
@@ -427,7 +433,8 @@ def ticket(challenge_id: int, body: ChallengeTicketRequest, request: Request) ->
         if card.state == "your_call":  # the same effect as the accept route, so the card has its deadline and its Undo
             now = _now()
             effect = challenge_effects.new_effect(card, now, challenge_effects.baseline_of(ctx, card, now))
-            challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect)
+            estimate = challenger_cost.stamp(challenger_cost.Estimates(ctx.engine, now).for_card(card), now)
+            challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect, estimate)
         row = challenges.get_challenge(ctx.engine, challenge_id)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc

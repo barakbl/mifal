@@ -2071,7 +2071,7 @@ def challenger_list(
 
 
 @challenger_app.command("show")
-@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo, the toggle mifal-1204-challenger On", output="text lines: the challenge, its plain texts (in short, what you get when the look wrote one, the risk), what it costs, its evidence and its events; --json: {schema, id, state, plain{summary,gain,risk}, evidence[], events[], cases[], ...}", example="mifal challenger show 7", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or challenge, 5 the Challenger is off")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo, the toggle mifal-1204-challenger On", output="text lines: the challenge, its plain texts (in short, what you get when the look wrote one, the risk, the cost estimate), what it costs, its evidence and its events; --json: {schema, id, state, plain{summary,gain,risk}, cost_estimate{text,stored{median,low,high,n,at},real_usd,summary}, evidence[], events[], cases[], ...}", example="mifal challenger show 7", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or challenge, 5 the Challenger is off")
 def challenger_show(number: ChallengeArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Show one challenge with its evidence and everything that happened to it."""
     from .cli_style import format_challenge
