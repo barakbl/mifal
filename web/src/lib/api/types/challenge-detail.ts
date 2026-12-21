@@ -1,5 +1,6 @@
 // One challenge in full, the owner's rulings, fact checks and the look request (#1202, docs/challenger.md).
 import type { Challenge } from './challenge'
+import type { FactCheck } from './challenger-screens'
 
 export interface ChallengeFollowup {
   ticket: number
@@ -60,24 +61,13 @@ export interface FactCheckRun {
   commit: string
 }
 
-export interface FactCheck {
-  id: number
-  subject_kind: string
-  subject: string
+export interface FactCheckDetail extends FactCheck {
   script: string
   expect_exit: number
   expect_contains: string
   timeout_s: number
-  author: string
-  last_result: FactCheckResult | null
-  last_at: string | null
-  last_output: string
   files: string[]
   due_at: string | null
-  created_at: string
-}
-
-export interface FactCheckDetail extends FactCheck {
   history: FactCheckRun[]
 }
 

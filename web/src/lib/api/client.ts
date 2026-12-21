@@ -762,7 +762,6 @@ export const api = {
   getChallengeLastLook: (repo: string) => req<ChallengeLastLook | null>('GET', r(repo, '/challenges/last-look')),
   getChallenge: (repo: string, id: number) => req<ChallengeDetail>('GET', r(repo, `/challenges/${id}`)),
   acceptChallenge: (repo: string, id: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/accept`)),
-  dismissChallenge: (repo: string, id: number, reason: string) => req<Challenge>('POST', r(repo, `/challenges/${id}/dismiss`), { reason }),
   linkChallengeTicket: (repo: string, id: number, ticket: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/ticket`), { ticket }),
   challengeLook: (repo: string, body: ChallengeLookRequest) => req<ChallengeLookResult>('POST', r(repo, '/challenges/look'), body),
   getRulings: (repo: string, all = false) => req<Ruling[]>('GET', r(repo, `/challenges/rulings${all ? '?all=true' : ''}`)),
