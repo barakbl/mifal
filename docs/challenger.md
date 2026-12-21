@@ -236,6 +236,48 @@ Both are web only and read what the server already stores; neither calls a model
 
 **Bugs found after merge** (Triage). Tickets labelled `bug` are listed above the normal list, each with the guess of `GET /challenges/regressions/{n}` and three answers: **Confirm** (`/confirm`), **Change** (an inline picker of the candidates, or another ticket number, `/change`) and **Not a regression** (`/not-regression`). The answer shows as "Confirmed #N", "Changed to #N" or "Not a regression" with who and when. When the weekly cap refused the guess the `error: ... next: ...` line shows and there is no Confirm.
 
+## Run and setup rules
+
+Code only, no model (`server/src/mifal/runtime/challenger_runs.py`). A rule that hits opens a case through `open_challenge` (a note, a joined card, or a new card by the card rule). Each card gets its cost today, a title that is a question, and an "ugly" line written by the rule (S2: "Not confirmed may also mean the Coder argued its way out."). Everything is behind `mifal-1204-challenger`: Off, nothing runs.
+
+**When.** After each scorecard is built, for that run's ticket (R1, R3, R4, R5, R6, R10, R12). A weekly pass over the last 30 days, at most once per ISO week (setting key `challenger_runs_last_week`, such as `2026-W52`), also runs once at start after the scorecard backfill (R7, R11, S1, S2, S8, S9). One case per (kind, subject, run): a rebuilt scorecard or a repeated pass adds no second case. Weekly cases use the run ref `week:<ISO week>`.
+
+| Rule | Case when | Subject |
+|---|---|---|
+| R1 | the run passed and `rework.share` is at least `R1_REWORK_SHARE`, or its cost is at least `R1_COST_MULT` times the median cost of passed runs in the window (needs `R1_MIN_PASSED` of them) | the rework origin, or `none` |
+| R3 | a review round whose serious findings all ended `not_confirmed` | the reviewer |
+| R4 | a serious finding ended `raised_again` | the reviewer |
+| R5 | the run passed with a serious finding `open_at_delivery` | the reviewer |
+| R6 | the run failed: the case names the error reason, the first failed step, and whether an earlier run failed with the same text (numbers and ids ignored) | the error reason |
+| R7 | the same `limit:*` reason ended `LIMIT_MIN_HITS` runs or more in the window | the limit |
+| R10 | the run is the ticket's `R10_MIN_RUNS`th or later | `multi_run` |
+| R11 | a check ran `R11_MIN_RUNS` times and never failed, or failed `R11_MIN_NOISE_FAILS` times for a flake or the environment | the check |
+| R12 | the run was cancelled; the case says who (`kind:actor` from `cancelled_by`, else `unknown`) | who cancelled |
+| S1 | a reviewer was in `S1_MIN_RUNS` runs and never blocked (no blocking finding, no request-changes verdict) | the reviewer |
+| S2 | a reviewer raised `S2_MIN_SERIOUS` serious findings and `S2_NOT_CONFIRMED_SHARE` of them or more ended not confirmed; the case says how many only it raised (no other reviewer named the same file in that run), the not-confirmed share and the cost per kept finding (fixed or ticketed) | the reviewer |
+| S8 | the same data as R7, about the setting | the limit |
+| S9 | a manager suggestion kind with `S9_MIN_ACTIONS` scored actions and `S9_FAILED_SHARE` of them or more failed | the kind |
+
+R rules target `run`; S rules target `setup`.
+
+**Thresholds** (constants at the top of `challenger_runs.py`, all of them):
+
+| Constant | Value |
+|---|---|
+| `WINDOW_DAYS` | 30 |
+| `R1_REWORK_SHARE` | 0.40 |
+| `R1_COST_MULT` | 2.0 |
+| `R1_MIN_PASSED` | 5 |
+| `R10_MIN_RUNS` | 3 |
+| `LIMIT_MIN_HITS` (R7, S8) | 3 |
+| `R11_MIN_RUNS` | 20 |
+| `R11_MIN_NOISE_FAILS` | 3 |
+| `S1_MIN_RUNS` | 20 |
+| `S2_MIN_SERIOUS` | 10 |
+| `S2_NOT_CONFIRMED_SHARE` | 0.25 |
+| `S9_MIN_ACTIONS` | 10 |
+| `S9_FAILED_SHARE` | 0.5 |
+
 The five numbers of the dashboard (clean pass rate, rework share, cost per merged ticket, brain weight, runs that needed help) are described in [dashboard.md](dashboard.md) "Challenger numbers".
 
 ## Owner patterns (O1 to O7)

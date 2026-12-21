@@ -477,8 +477,8 @@ def test_challenge_cards_that_wait_for_the_owner_are_items(client, ctx):
     call = _challenge_card(ctx, "call", "run", "your_call")
     owner = _challenge_card(ctx, "pattern", "owner")
     got = items(client, "challenge")
-    assert sorted(i["summary"] for i in got) == ["Why call?", "Why pattern?"]
-    assert all(i["action"] == "review_challenge" and i["link"] == "/r/test/challenger" for i in got)
+    assert sorted(i["summary"] for i in got) == sorted(f"Why {w}? (mifal challenger show {c})" for w, c in (("call", call), ("pattern", owner)))
+    assert all(i["action"] == "review_challenge" and i["link"] == "/r/test/settings" for i in got)
     assert client.get("/api/attention").json()["counts"]["by_kind"]["challenge"] == 2
     ch.dismiss(ctx.engine, owner, datetime(2026, 12, 21, tzinfo=timezone.utc), "owner", "no")
     ch.transition(ctx.engine, call, "closed", datetime(2026, 12, 21, tzinfo=timezone.utc), who="x", outcome="not_proven")

@@ -2067,12 +2067,25 @@ class Runtime:
             self._spawn_side_job(self._scorecard_job(key))
 
     async def _scorecard_job(self, key: tuple[str, int]) -> None:
-        from . import scorecard
+        from . import challenger_runs, scorecard
 
         try:
-            await asyncio.to_thread(scorecard.ensure, self.paths, self.engine, key[0], key[1])
+            row = await asyncio.to_thread(scorecard.ensure, self.paths, self.engine, key[0], key[1])
         except Exception:  # noqa: BLE001 - the run is over; losing a scorecard must not fail anything
             log.exception("could not build the scorecard of %s/%s", key[0], key[1])
+            row = None
+        if row is not None:
+            now = datetime.now(timezone.utc)  # #1209: the run rules, then the weekly pass (once per ISO week), with no model
+            try:
+                await asyncio.to_thread(
+                    challenger_runs.after_scorecard, self.paths, self.engine, json.loads(row.data_json), now,
+                    self.project.home)
+            except Exception:  # noqa: BLE001 - the card is built; a rule failing must not fail anything
+                log.exception("the Challenger run rules failed for %s/%s", key[0], key[1])
+            try:
+                await asyncio.to_thread(challenger_runs.weekly, self.paths, self.engine, now, self.project.home)
+            except Exception:  # noqa: BLE001 - the next scorecard tries again
+                log.exception("the Challenger weekly pass failed")
         await self._owner_patterns()
 
     async def _owner_patterns(self) -> None:
@@ -2088,12 +2101,14 @@ class Runtime:
 
     async def _scorecard_backfill(self) -> None:
         """The scorecards of the last 30 days, once per repo (see scorecard.backfill); nothing when the Challenger is off."""
-        from . import scorecard
+        from . import challenger_runs, scorecard
 
         if not features.is_on("mifal-1204-challenger", self.project.home):
             return
         try:
-            await asyncio.to_thread(scorecard.backfill, self.paths, self.engine, datetime.now(timezone.utc))
+            now = datetime.now(timezone.utc)
+            await asyncio.to_thread(scorecard.backfill, self.paths, self.engine, now)
+            await asyncio.to_thread(challenger_runs.weekly, self.paths, self.engine, now, self.project.home)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - a background job; the next start retries
