@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 
 const LINK = 'inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-brand underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0'
 
-// Links into the Challenger page, the Daily recap and the Settings section; every target is a real route.
+// Links into the Challenger page, the Daily recap and the general Settings section; every target is a real route.
 export function OpenBoardLink({ repo, className }: { repo: string; className?: string }) {
   return <Link to={repoPath(repo, '/challenger')} data-action="nav" className={cn(LINK, className)}>Open the board</Link>
 }
@@ -15,8 +15,8 @@ export function RecapLink({ repo, className }: { repo: string; className?: strin
   return <Link to={repoPath(repo, '/daily')} data-action="nav" className={cn(LINK, className)}>Recap</Link>
 }
 
-export function CapSettingLink({ repo, className }: { repo: string; className?: string }) {
-  return <Link to={`${repoPath(repo, '/settings')}#challenger`} data-action="nav" className={cn(LINK, className)}>The cap is a setting</Link>
+export function CapSettingLink({ className }: { className?: string }) {
+  return <Link to="/settings#challenger" data-action="nav" className={cn(LINK, className)}>The cap is a setting</Link>
 }
 
 const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`
@@ -36,7 +36,7 @@ export function BudgetMeter({ repo, className }: { repo: string; className?: str
         {stopped && <span className="font-medium text-status-warn-text">Paid work stopped</span>}
         <span>{stopped ? 'Resets' : 'resets'} {when}</span>
       </Link>
-      {stopped && <CapSettingLink repo={repo} />}
+      {stopped && <CapSettingLink />}
     </div>
   )
 }
