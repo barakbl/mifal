@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { HttpError } from '@/lib/api/client'
 import { ActivityFeed } from './ActivityFeed'
+import { ChallengerView } from './ChallengerView'
 import { scrollToMerge, scrollToStep } from './common'
 import { ContextSummary } from './ContextSummary'
 import { DecisionsHold } from './DecisionsHold'
@@ -153,7 +154,10 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
 
   return (
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
-      <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
+      <div className="space-y-5 @lg:grid @lg:grid-cols-[minmax(0,1fr)_22rem] @lg:items-start @lg:gap-5 @lg:space-y-0" data-testid="run-summary-grid">
+        <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
+        {r.kind !== 'explore' && r.kind !== 'umbrella' && <ChallengerView ticket={ticket} seq={seq} status={r.status} />}
+      </div>
       <WebAccessBanner record={r} />
       <StackStrip stack={detail.stack} ticket={ticket} />
       <ContextSummary ticket={ticket} seq={seq} onGotoStep={goto} />

@@ -209,6 +209,14 @@ A run with no rework gets `null`, unless it ended on a limit or an environment c
 
 **Toggle.** All of it is behind `mifal-1204-challenger`: Off, no job runs, the list is empty and a single card is 404.
 
+## Run page and Triage (#1200)
+
+Both are web only and read what the server already stores; neither calls a model. Behind `mifal-1204-challenger`: off, nothing renders and no request is sent.
+
+**Challenger's view** (run page, under the run header, finished runs only). It shows the stored scorecard of `GET /scorecards/{ticket}/{seq}`: the verdict (Clean pass, Passed with rework with its rework share, Failed with the class, the first cause and how many earlier runs the ticket had), then plan rounds with the questions and who settled them, code rounds, failed checks, review rounds with the serious findings by outcome, who helped, cost by role and where the rework started. A card the server has none for (404: a run from before the Challenger) reads "Not scored: this run is from before the Challenger". A field the scorecard marks `unknown` reads "unknown". When a challenge of target `run` has this run in its evidence, a line names it ("after a look"). The footer carries **Open the board** (`/r/<repo>/challenger`), **Recap** (`/r/<repo>/daily`) and the weekly meter (`This week $X of $Y`, links to `/challenger/budget`; at the cap it adds "Paid work stopped" and **The cap is a setting**, `/settings#challenger`).
+
+**Bugs found after merge** (Triage). Tickets labelled `bug` are listed above the normal list, each with the guess of `GET /challenges/regressions/{n}` and three answers: **Confirm** (`/confirm`), **Change** (an inline picker of the candidates, or another ticket number, `/change`) and **Not a regression** (`/not-regression`). The answer shows as "Confirmed #N", "Changed to #N" or "Not a regression" with who and when. When the weekly cap refused the guess the `error: ... next: ...` line shows and there is no Confirm.
+
 The five numbers of the dashboard (clean pass rate, rework share, cost per merged ticket, brain weight, runs that needed help) are described in [dashboard.md](dashboard.md) "Challenger numbers".
 
 ## Owner patterns (O1 to O7)

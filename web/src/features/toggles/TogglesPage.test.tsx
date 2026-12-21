@@ -340,7 +340,7 @@ describe('mifal (this server)', () => {
     renderPage()
     const section = await screen.findByTestId('toggles-mifal')
     expect(section).toHaveTextContent('mifal (this server)')
-    expect(await within(section).findAllByTestId('feature-row')).toHaveLength(7)
+    expect(await within(section).findAllByTestId('feature-row')).toHaveLength(8)
     expect(await screen.findByTestId('toggles-empty')).toBeInTheDocument() // the services below say so on their own
     expect(section.compareDocumentPosition(screen.getByTestId('toggles-empty')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const row = within(section).getAllByTestId('feature-row')[4]
@@ -356,7 +356,7 @@ describe('mifal (this server)', () => {
     m.getToggles.mockRejectedValue(new Error('boom'))
     renderPage()
     expect(await screen.findByTestId('toggles-error')).toBeInTheDocument()
-    expect(await screen.findAllByTestId('feature-row')).toHaveLength(7)
+    expect(await screen.findAllByTestId('feature-row')).toHaveLength(8)
   })
 
   it('switches a toggle at once through the features API', async () => {
