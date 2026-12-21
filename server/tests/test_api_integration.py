@@ -36,7 +36,10 @@ def test_board_move_run_and_views(live: TestClient):
     status = live.post(f"{R}/sync").json()
     assert status["state"] == "running" and status["active_workflows"] == ["default"]
     # the sync loads the issues in the background: wait for them, a busy machine answers the board first
-    board = wait_for_sync(lambda: (b := live.get(f"{R}/workflows/default/board").json())["cards"] and b)
+    board = wait_for_sync(
+        lambda: (b := live.get(f"{R}/workflows/default/board").json()) and {c["number"] for c in b["cards"]} >= {3, 4} and b,
+        describe=lambda: f"board={live.get(f'{R}/workflows/default/board').json()}",
+    )
     assert [c["id"] for c in board["columns"]][:3] == ["backlog", "ready", "node:n_plan"]
     assert {c["number"]: c["column"] for c in board["cards"]} == {3: "backlog", 4: "backlog"}
 
