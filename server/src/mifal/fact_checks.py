@@ -167,9 +167,6 @@ def minimal_env(home: Path) -> dict[str, str]:
     }
 
 
-EXIT_GRACE_S = 2.0
-
-
 def _kill_group(pgid: int) -> None:
     try:
         os.killpg(pgid, signal.SIGKILL)
@@ -239,6 +236,11 @@ def _collect(proc: subprocess.Popen[bytes], deadline: float) -> tuple[bytes, str
                     return bytes(buf), "overflow"
                 continue
             eof = True
+        if eof:  # the output is closed, but the script may still be running (GNU grep closes stdout just before it
+            try:  # exits): let it, up to the deadline; killing it now could turn its exit code into -9
+                proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                return bytes(buf), "timeout"
         if eof or proc.poll() is not None:
             if not eof:  # the script ended but a background child may hold the pipe: take what is there, no more
                 while _select.select([fd], [], [], 0)[0]:
@@ -289,11 +291,6 @@ def _execute(
         pgid = proc.pid
         try:
             data, how = _collect(proc, time.monotonic() + timeout_s)
-            if how == "exit":  # the pipe closes a moment before the process is reaped: killing the group in that gap would
-                try:  # turn its exit code into -9 (a flaky `error`); give it a moment to be reaped first
-                    proc.wait(timeout=EXIT_GRACE_S)
-                except subprocess.TimeoutExpired:
-                    pass
             _kill_group(pgid)  # at the timeout or the overflow the script; after a normal end its leftovers
             try:
                 code = proc.wait(timeout=10)

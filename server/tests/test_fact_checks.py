@@ -318,3 +318,27 @@ def test_a_script_whose_output_closes_before_it_exits_keeps_its_exit_code(engine
     script = "exec >&-; i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done; exit 3"
     row = run(engine, git, paths, home, make(engine, script, expect_exit=3))
     assert row.last_result == "holds", f"{row.last_result}: {row.last_output}"
+
+
+def test_a_script_that_closes_its_output_and_works_on_still_flips(engine, git, paths, home):
+    """The wait after the output closes is the check's own deadline, not a fixed grace: the `sleep` is in the script."""
+    row = run(engine, git, paths, home, make(engine, "exec >/dev/null 2>&1; sleep 3; exit 1"))
+    assert row.last_result == "flipped", f"{row.last_result}: {row.last_output}"
+
+
+def test_a_script_that_closes_its_output_and_outlasts_the_deadline_times_out(engine, git, paths, home):
+    row = run(engine, git, paths, home, make(engine, "exec >&- 2>&-; sleep 30"), timeout_override_s=1.0)
+    assert row.last_result == "timeout", f"{row.last_result}: {row.last_output}"
+
+
+@pytest.mark.parametrize(
+    ("script", "kw", "result"),
+    [
+        ("exec >&- 2>&-; sleep 0.4; exit 0", {}, "holds"),
+        ("exec >&- 2>&-; sleep 0.4; exit 1", {}, "flipped"),
+        ("echo alpha; exec >&- 2>&-; sleep 0.4; exit 3", {"expect_exit": 3, "expect_contains": "alpha"}, "holds"),
+    ],
+)
+def test_a_short_script_that_closes_its_output_early_keeps_its_exit_code(engine, git, paths, home, script, kw, result):
+    row = run(engine, git, paths, home, make(engine, script, **kw))
+    assert row.last_result == result, f"{row.last_result}: {row.last_output}"
