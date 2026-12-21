@@ -27,12 +27,38 @@ export interface ChallengeCase {
   at: string
 }
 
+/** What a look asked the owner for (#1264): a web page (the whole URL) or more budget. */
+export interface ChallengeRequest {
+  id: number
+  challenge_id: number
+  kind: 'web_page' | 'budget'
+  url: string
+  amount_usd: number | null
+  why: string
+  /** open | allowed | denied | failed */
+  state: 'open' | 'allowed' | 'denied' | 'failed'
+  /** failed: why the page could not be downloaded (an `error: ... next: ...` line) */
+  reason: string
+  answered_by: string | null
+  answered_at: string | null
+  created_at: string
+}
+
+/** `POST /challenges/{id}/requests/{rid}/answer` */
+export interface ChallengeRequestAnswered {
+  request: ChallengeRequest
+  open_requests: number
+  /** the second look this answer started (the last answer, with something allowed) */
+  second_look: ChallengeLookResult | null
+}
+
 /** `GET /challenges/{id}`: the card with its events and cases. */
 export interface ChallengeDetail extends Challenge {
   linked_note?: string | null
   followup?: ChallengeFollowup | null
   events: ChallengeEvent[]
   cases: ChallengeCase[]
+  requests?: ChallengeRequest[]
 }
 
 export interface Ruling {
@@ -84,4 +110,8 @@ export interface ChallengeLookResult {
   outcome: string
   challenge_id: number | null
   reason: string
+  cost_usd?: number
+  what_happened?: string
+  /** how many requests the look stored as open (#1264) */
+  requests?: number
 }

@@ -121,6 +121,8 @@ class FakeBoardClient:
         return {"id": 4, "maturity": "shaping", "brief_versions": 3}
 
     def post(self, path: str, body: Any = None) -> Any:
+        if path.startswith("/challenges/") and path.endswith("/answer"):
+            return {"request": {"id": 2, "state": "allowed" if body["answer"] == "allow" else "denied"}, "open_requests": 0, "second_look": None}
         if path in ("/publish", "/publish/upload"):
             return {"id": "p1", "issue": 5, "target": body["target"], "url": None}
         if path == "/surprise/suggest":
@@ -276,6 +278,8 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["challenger", "accept", "7"], {"ok": True, "id": 7, "state": "applied"}),
         (["challenger", "dismiss", "7", "--reason", "no"], {"ok": True, "id": 7, "outcome": "dismissed"}),
         (["challenger", "undo", "7"], {"ok": True, "id": 7}),
+        (["challenger", "allow", "7", "2"], {"ok": True, "id": 7, "request": 2, "state": "allowed"}),
+        (["challenger", "deny", "7", "2"], {"ok": True, "id": 7, "request": 2, "state": "denied"}),
         (["triage", "list"], {"items": [{"number": 7}]}),
         (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
         (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),

@@ -23,7 +23,7 @@ import type {
   AiEstimates, BriefVersion, Idea, IdeaAskRes, IdeaChatState, IdeaCreated, IdeaGrillFinishReq, IdeaGrillFinishRes, IdeaGrillQuestionsRes, IdeaReview, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, GrillDepth, GrillRound, IdeaFile, IdeaLinkKind, IdeaList, IdeaPatch, NewIdea, SketchView,
   NetView, StartNetRequest, ApproveNetRequest, NetLoopState, SurfaceMap,
   SurpriseEstimate, SurpriseRound, SurpriseTaken,
-  ScorecardOut, ChallengerNumbers, ChallengerOwn, ChallengeMarker, ChallengeActions, ChallengeUndoResult, FactCheck, Regression, RegressionAnswer, ChallengeBudgetMeter, Challenge, ChallengeBudget, ChallengeDetail, ChallengeLookRequest, ChallengeLookResult, FactCheckDetail, Ruling, ChallengeDropped, ChallengeLastLook, RunChallenge,
+  ScorecardOut, ChallengerNumbers, ChallengerOwn, ChallengeMarker, ChallengeActions, ChallengeUndoResult, FactCheck, Regression, RegressionAnswer, ChallengeBudgetMeter, Challenge, ChallengeBudget, ChallengeDetail, ChallengeLookRequest, ChallengeLookResult, ChallengeRequestAnswered, FactCheckDetail, Ruling, ChallengeDropped, ChallengeLastLook, RunChallenge,
 } from './types'
 
 export class HttpError extends Error {
@@ -763,6 +763,9 @@ export const api = {
   getChallenge: (repo: string, id: number) => req<ChallengeDetail>('GET', r(repo, `/challenges/${id}`)),
   acceptChallenge: (repo: string, id: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/accept`)),
   linkChallengeTicket: (repo: string, id: number, ticket: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/ticket`), { ticket }),
+  /** Allow or deny one request of a look (#1264). 409 answered already; 429 the second look hit the weekly cap. */
+  answerChallengeRequest: (repo: string, id: number, requestId: number, answer: 'allow' | 'deny') =>
+    req<ChallengeRequestAnswered>('POST', r(repo, `/challenges/${id}/requests/${requestId}/answer`), { answer }),
   challengeLook: (repo: string, body: ChallengeLookRequest) => req<ChallengeLookResult>('POST', r(repo, '/challenges/look'), body),
   getRulings: (repo: string, all = false) => req<Ruling[]>('GET', r(repo, `/challenges/rulings${all ? '?all=true' : ''}`)),
   revokeRuling: (repo: string, id: number) => req<Ruling>('POST', r(repo, `/challenges/rulings/${id}/revoke`)),

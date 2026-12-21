@@ -864,6 +864,25 @@ class ChallengeEventRow(SQLModel, table=True):
     data_json: str = "{}"
 
 
+class ChallengeRequestRow(SQLModel, table=True):
+    """#1264: something a look asks the owner for (a web page, more budget). `state` is open | allowed | denied | failed;
+    `reason` is why a download failed. Every change is also a challenge event."""
+
+    __tablename__ = "challenge_requests"
+
+    id: int | None = Field(default=None, primary_key=True)
+    challenge_id: int = Field(index=True)
+    kind: str = ""  # web_page | budget
+    url: str = ""  # the whole URL of a web_page
+    amount_usd: float | None = None  # the maximum of a budget request
+    why: str = ""
+    state: str = "open"
+    reason: str = ""
+    answered_by: str | None = None
+    answered_at: str | None = None
+    created_at: str = ""
+
+
 class RegressionRow(SQLModel, table=True):
     """#1215: the free candidates and the paid guess for the ticket that caused a bug (docs/triage.md)."""
 
@@ -1149,7 +1168,7 @@ REPO_TABLES = [
     ChallengeRow.__table__, ChallengeCaseRow.__table__, ChallengeEventRow.__table__, RulingRow.__table__,
     ChallengeCounterRow.__table__, ChallengeSpendRow.__table__, ChallengeEffectRow.__table__, ScorecardRow.__table__,
     RegressionRow.__table__, CausedByEventRow.__table__,
-    FactCheckRow.__table__, FactCheckRunRow.__table__, ChallengeFollowupRow.__table__,
+    FactCheckRow.__table__, FactCheckRunRow.__table__, ChallengeFollowupRow.__table__, ChallengeRequestRow.__table__,
 ]
 #: tables of ~/.mifal/mifal.db (`settings` keys there: global_settings, last_repo)
 HOME_TABLES = [

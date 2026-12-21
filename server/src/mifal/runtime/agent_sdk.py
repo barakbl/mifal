@@ -58,7 +58,7 @@ _BUFFER_ERROR_RE = re.compile(r"exceeded maximum buffer size of (\d+) bytes")
 _READ_ONLY_PATH_TOOLS = {"Read", "Glob", "Grep"}
 #: tools whose `command` input is a shell command (Monitor runs a script and streams its output)
 _SHELL_TOOLS = {"Bash", "Monitor"}
-_HOOK_MATCHER = "|".join([*sorted(_PATH_TOOLS), *sorted(_SHELL_TOOLS), "WebFetch"])
+_HOOK_MATCHER = "|".join([*sorted(_PATH_TOOLS), *sorted(_SHELL_TOOLS), "WebFetch", "WebSearch"])
 _GIT_PUSH_RE = re.compile(r"\bgit\b[^;&|\n]*\bpush\b")
 _GH_RE = re.compile(r"(?<![\w./-])gh\s")
 _MIFAL_WRITE_RE = re.compile(r"(?:\bcd\s+|>>?\s*|\btee\s+(?:-a\s+)?)\S*\.mifal(?:/|\s|$|['\"])")
@@ -741,10 +741,26 @@ def _deny(reason: str) -> dict[str, Any]:
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
 
+_SHELL_SYNTAX = re.compile(r"[;&|<>`$()\\\n\r{}*?~!#]")
+
+
+def bash_only_denial(name: str, tool_input: dict[str, Any], prefix: str) -> str | None:
+    """#1264: for a request with `bash_only`, the web tools are closed and the one shell command allowed is `prefix` plus
+    plain arguments (no pipe, redirect, substitution, glob or second command)."""
+    if name in ("WebFetch", "WebSearch"):
+        return f"{name} is not available here: the web is closed to this agent; list what you could not verify."
+    if name in _SHELL_TOOLS:
+        command = str(tool_input.get("command", "")).strip()
+        rest = command[len(prefix):] if command.startswith(prefix) else None
+        if name != "Bash" or rest is None or (rest and not rest[0].isspace()) or _SHELL_SYNTAX.search(rest):
+            return f"only `{prefix} ...` may run as a shell command here, with plain arguments."
+    return None
+
+
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
     web: WebAccess | None = None, asker: Any = None, nonomatch: bool = True,
-    open_dirs: Sequence[Path] = (), deny_secrets: bool = False,
+    open_dirs: Sequence[Path] = (), deny_secrets: bool = False, bash_only: str = "",
 ) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
 
@@ -765,6 +781,10 @@ def make_pre_tool_use_hook(
     async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
         name = str(input_data.get("tool_name", ""))
         tool_input = input_data.get("tool_input") or {}
+        if bash_only:
+            closed = bash_only_denial(name, tool_input, bash_only)
+            if closed:
+                return _deny(closed)
         live = asker.current() if asker is not None else web  # the hosts allowed since the step started count
         reason, after = denial(name, tool_input, live)
         if asker is not None and live is not None and live.ask and not live.open:
@@ -1035,7 +1055,7 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets)], timeout=_hook_timeout(req))]},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only)], timeout=_hook_timeout(req))]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
         **extra,

@@ -56,6 +56,8 @@ commands:
   challenger accept    Accept the proposal of a challenge that waits for your call.
   challenger undo      Mark an applied change as undone (the offer after "did not work").
   challenger dismiss   Dismiss a challenge with a reason.
+  challenger allow     Allow one thing a look asked for (one web page, or more budget for the second look).
+  challenger deny      Deny one thing a look asked for.
   service install      Write the launchd agent and load it (safe to run again).
   service uninstall    Stop the agent and remove its plist.
   service start        Load the agent (says who owns the home when another server runs).
@@ -1064,6 +1066,48 @@ exit: 0 ok, 2 bad usage (no --reason), 3 mifal serve not reachable, 4 no such re
 changes: the running server: closes the challenge as dismissed; an owner card also makes a ruling
 needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
 example: mifal challenger dismiss 7 --reason "already decided"
+```
+
+## mifal challenger allow
+
+```text
+mifal challenger allow ID REQUEST [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Allow one thing a look asked for (one web page, or more budget for the second look).
+args:
+  ID       int, required  Challenge id (see `mifal challenger list`).
+  REQUEST  int, required  Request id (see `mifal challenger show ID`).
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, id, request, state, open_requests, second_look}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, challenge or request, 5 refused (answered already, the weekly cap is used up, or the Challenger is off)
+changes: the running server: allows one request of a look (a web page or more budget); after the last open request is answered, one second look runs on the same run and updates the card, and it costs money
+needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
+example: mifal challenger allow 7 2
+```
+
+## mifal challenger deny
+
+```text
+mifal challenger deny ID REQUEST [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Deny one thing a look asked for.
+args:
+  ID       int, required  Challenge id (see `mifal challenger list`).
+  REQUEST  int, required  Request id (see `mifal challenger show ID`).
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, id, request, state, open_requests, second_look}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, challenge or request, 5 refused (answered already, or the Challenger is off)
+changes: the running server: denies one request of a look; when all requests of the card are denied nothing runs
+needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
+example: mifal challenger deny 7 2
 ```
 
 ## mifal service install

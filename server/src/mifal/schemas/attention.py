@@ -55,8 +55,8 @@ class AttentionPromotion(BaseModel):
 class AttentionChallenger(BaseModel):
     """#1203: what the Inbox needs to draw a Challenger item without a second request (`kind` challenge or challenger_action)."""
 
-    #: `your_call` a proven card, `owner` a card about the owner, `did_not_work` a change to take back, `retired_note` a note it retired
-    look: Literal["your_call", "owner", "did_not_work", "retired_note"]
+    #: `your_call` a proven card, `owner` a card about the owner, `did_not_work` a change to take back, `retired_note` a note it retired, `requests` a look that asks for a web page or budget (#1264)
+    look: Literal["your_call", "owner", "did_not_work", "retired_note", "requests"]
     challenge_id: int | None = None
     #: the own-action event of a `retired_note`: what `POST /challenges/actions/{id}/undo` takes
     action_id: int | None = None
@@ -71,6 +71,7 @@ class AttentionChallenger(BaseModel):
     case_count: int = 0  # its cases in the last 30 days
     why: str = ""  # a retired note: the reason
     undo_until: str | None = None  # a retired note: when its notice leaves the Inbox
+    request_count: int = 0  # `requests`: how many requests of the card wait for an answer
 
 
 class AttentionItem(BaseModel):

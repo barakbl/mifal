@@ -112,9 +112,9 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
   const ch = item.challenger
   const [dismissing, setDismissing] = useState(false)
   if (!ch) return null
-  const open = `${repoPath(item.repo, '/challenger')}?open=${ch.challenge_id}`
+  const open = ch.look === 'requests' ? repoPath(item.repo, `/challenger/${ch.challenge_id}`) : `${repoPath(item.repo, '/challenger')}?open=${ch.challenge_id}`
   const waited = waitingLabel(item.since, now)
-  const label = { your_call: 'Your call', owner: 'About you', did_not_work: 'Did not work', retired_note: 'Note retired by the Challenger' }[ch.look]
+  const label = { your_call: 'Your call', owner: 'About you', did_not_work: 'Did not work', retired_note: 'Note retired by the Challenger', requests: 'The Challenger asks' }[ch.look]
   const when = ch.look === 'retired_note' && item.since ? dayLabel(item.since) : null
   return (
     <li
@@ -139,6 +139,11 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
             </div>
           ) : ch.claim && <p className="text-sm break-words text-muted-foreground" data-testid="inbox-summary">{ch.claim}</p>}
           {ch.look === 'owner' && <p className="text-xs text-muted-foreground">Dismiss with a reason and it becomes a ruling.</p>}
+          {ch.look === 'requests' && (
+            <p className="text-xs text-muted-foreground" data-testid="inbox-requests">
+              {ch.request_count ?? 1} {(ch.request_count ?? 1) === 1 ? 'request waits' : 'requests wait'} for your answer: a web page or more budget for a second look.
+            </p>
+          )}
           {ch.look === 'your_call' && (
             <div className="flex flex-wrap items-center gap-1.5">
               <EvidenceChip level={ch.evidence_level} count={ch.evidence_count} />
@@ -148,7 +153,7 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
           {dismissing ? <DismissForm item={item} ch={ch} onClose={() => setDismissing(false)} /> : (
             <div className={cn('flex flex-col gap-2 sm:flex-row')}>
               <Button size="sm" className={btn} nativeButton={false} render={<Link to={open} data-testid="inbox-action" />}>
-                {ch.look === 'owner' ? 'See the cases' : 'Read and decide'}
+                {ch.look === 'owner' ? 'See the cases' : ch.look === 'requests' ? 'Open the card' : 'Read and decide'}
               </Button>
               {(ch.look === 'your_call' || ch.look === 'owner') && <Button type="button" size="sm" variant="outline" className={btn} data-testid="challenger-dismiss" onClick={() => setDismissing(true)}>Dismiss…</Button>}
             </div>

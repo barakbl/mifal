@@ -121,6 +121,18 @@ export function useCreateTicketFromDraft(repo: string) {
   })
 }
 
+/** Allow or deny one request of a look. The last answer may start a second look, so the card and the Inbox are read again. */
+export function useAnswerRequest(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { id: number; requestId: number; answer: 'allow' | 'deny' }) => api.answerChallengeRequest(repo, v.id, v.requestId, v.answer),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: all(repo) })
+      void qc.invalidateQueries({ queryKey: qk.attention })
+    },
+  })
+}
+
 export function useLook(repo: string) {
   const qc = useQueryClient()
   return useMutation({

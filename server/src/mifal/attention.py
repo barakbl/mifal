@@ -581,6 +581,17 @@ def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
         )
         for row in challenges.attention_cards(ctx.engine)
     ]
+    # #1264: one item per card with open requests (a web page or more budget), which opens the card's page
+    from .runtime import challenger_requests
+
+    for row, n in challenger_requests.cards_with_open_requests(ctx.engine):
+        look = _card_look(ctx, row, now).model_copy(update={"look": "requests", "request_count": n})
+        items.append(AttentionItem(
+            id=_id("challenge_requests", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
+            summary=f"The Challenger asks for {n} thing{'s' if n != 1 else ''}: {row.title} (mifal challenger show {row.id})",
+            since=row.updated_at or row.created_at or None, action="review_challenge",
+            link=repo_link(ctx.id, f"/challenger/{row.id}"), challenger=look,
+        ))
     # #1219: a change that did not work is offered for Undo until the owner takes it back
     for eff, row in challenge_effects.offered(ctx.engine):
         look = _card_look(ctx, row, now).model_copy(update={"look": "did_not_work"})

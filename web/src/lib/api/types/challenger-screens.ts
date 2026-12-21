@@ -82,7 +82,7 @@ export interface FactCheck {
 
 /** The Inbox draws a Challenger item from this (`AttentionItem.challenger`). */
 export interface AttentionChallenger {
-  look: 'your_call' | 'owner' | 'did_not_work' | 'retired_note'
+  look: 'your_call' | 'owner' | 'did_not_work' | 'retired_note' | 'requests'
   challenge_id: number | null
   action_id: number | null
   target: string
@@ -96,4 +96,6 @@ export interface AttentionChallenger {
   case_count: number
   why: string
   undo_until: string | null
+  /** `requests`: how many requests of the card wait for an answer */
+  request_count?: number
 }
