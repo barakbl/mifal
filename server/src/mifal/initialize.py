@@ -87,7 +87,7 @@ _SEED_UPDATE_NOTES = {
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
     "agent-coder.md": "the Coder commits the API contract", "agent-reviewer.md": "the reviewer checks the API contract",
-    "agent-spec.md": "the Spec review checks the API contract and the plan's layout, and reads a design's shots as .webp or .png",
+    "agent-spec.md": "the Spec review checks the API contract and the plan's layout, and reads a design's shots as .webp or .png, reads the built shots of its run, and says what the list left out",
 }
 
 

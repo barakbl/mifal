@@ -800,7 +800,8 @@ def _design_shots(ctx: BriefContext) -> str:
                 names.append(n)
         shown = "; ".join(names)
         if len(shown) > 1000:
-            shown = shown[:1000].rsplit(";", 1)[0] + f"; and {len(names) - shown[:1000].count(';') - 1} more"
+            kept = shown[:1000].rsplit(";", 1)[0]
+            shown = kept + f"; and {len(names) - (kept.count(';') + 1)} more"
         out += ["", f"{len(omitted)} rows left out (limit of {_DESIGN_SHOTS_MAX} images or of this section's size), screens and states: {shown}."]
     return _cap("\n".join(out), 8 * 1024) + ("\n\n" + layout if layout else "")
 

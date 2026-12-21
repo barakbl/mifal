@@ -706,6 +706,32 @@ def test_the_brief_says_how_many_rows_it_left_out(tmp_path) -> None:
     run(main())
 
 
+def test_the_left_out_line_counts_the_names_it_cuts(tmp_path) -> None:
+    async def main():
+        from mifal.runtime.brief import _design_shots
+
+        h = Harness(tmp_path)
+        design_dir = h.root / "docs" / "design" / REF / "screenshots" / "desktop-light"
+        design_dir.mkdir(parents=True)
+        items = []
+        for i in range(45):
+            (design_dir / f"s{i}.png").write_bytes(b"x")
+            items.append({"screen": f"Long screen name number {i:02d} " + "x" * 40, "state": "", "viewport": "desktop", "theme": "light", "file": f"s{i}.png"})
+        (design_dir.parent / "index.json").write_text(json.dumps({"shots": items}))
+        issue = type("I", (), {"body": body_of(("R1", "e2e"), design=True)})()
+        ctx = type("C", (), {"issue": issue, "role": "reviewer", "node": type("N", (), {"agent": "agent-spec.md"})(), "worktree": h.root,
+                             "run_dir": tmp_path / "run", "plan_md": "", "plan_files": []})()
+        text = _design_shots(ctx)
+        left = int(re.search(r"(\d+) rows left out", text).group(1))
+        tail = text.split("rows left out")[1]
+        names = re.search(r"screens and states: (.*?)\.\s*(?:\n|$)", tail, re.S).group(1)
+        more = int(re.search(r"; and (\d+) more$", names).group(1))
+        kept = names.rsplit("; and ", 1)[0].split("; ")
+        assert more > 0 and len(kept) + more == left
+
+    run(main())
+
+
 def test_only_the_spec_review_step_reads_the_runs_shots(tmp_path) -> None:
     async def main():
         h = Harness(tmp_path, responses=[plan_with("- unit R1 and R2")])
