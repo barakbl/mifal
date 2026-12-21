@@ -60,7 +60,7 @@ test.describe('Challenger page', () => {
   })
 
   test('R5 the budget meter under, near and at the cap; at the cap paid work stops and free work goes on', async ({ page }) => {
-    for (const [b, state, level] of [[BUDGET_UNDER, 'budget-under-cap', 'under'], [BUDGET_NEAR, 'budget-near-cap', 'near'], [BUDGET_AT, 'budget-under-cap-near-cap-at-cap-with-pa', 'at']] as const) {
+    for (const [b, state, level] of [[BUDGET_UNDER, 'budget-under-cap', 'under'], [BUDGET_NEAR, 'budget-near-cap', 'near'], [BUDGET_AT, 'budget-under-cap-near-cap-at-cap-with-paid-work-stopped', 'at']] as const) {
       await page.unroute('**/api/repos/alpha/challenges**')
       await stub(page, { budget: b })
       await challenger(page)
@@ -101,7 +101,7 @@ test.describe('Challenge card', () => {
   test('R12 Closed: worked, did not work, dismissed, not proven', async ({ page }) => {
     await stub(page, { challenges: CLOSED_CARDS })
     await challenger(page, '?view=list')
-    await shoot(page, 'R12', 'challenge-card', 'closed-worked-did-not-work-dismissed-not', async () => {
+    await shoot(page, 'R12', 'challenge-card', 'closed-worked-did-not-work-dismissed-not-proven', async () => {
       const footers = page.getByTestId('card-footer')
       await expect(footers).toHaveCount(4)
       for (const outcome of ['worked', 'did not work', 'dismissed', 'not proven']) await expect(footers.filter({ hasText: `Closed: ${outcome}` })).toHaveCount(1)
