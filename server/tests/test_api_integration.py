@@ -36,8 +36,16 @@ def test_board_move_run_and_views(live: TestClient):
     status = live.post(f"{R}/sync").json()
     assert status["state"] == "running" and status["active_workflows"] == ["default"]
     # the sync loads the issues in the background: wait for them, a busy machine answers the board first
+    # a sync asked before the engine finished starting is dropped, so ask again on every poll
+    def loaded():
+        b = live.get(f"{R}/workflows/default/board").json()
+        if {c["number"] for c in b["cards"]} >= {3, 4}:
+            return b
+        live.post(f"{R}/sync")
+        return None
+
     board = wait_for_sync(
-        lambda: (b := live.get(f"{R}/workflows/default/board").json()) and {c["number"] for c in b["cards"]} >= {3, 4} and b,
+        loaded,
         describe=lambda: f"board={live.get(f'{R}/workflows/default/board').json()}",
     )
     assert [c["id"] for c in board["columns"]][:3] == ["backlog", "ready", "node:n_plan"]
@@ -50,6 +58,7 @@ def test_board_move_run_and_views(live: TestClient):
     # the run row, the board card, the PR and the events are written by the engine at different moments:
     # wait until all of them show the finished run, then read them
     def settled():
+        live.post(f"{R}/sync")  # a sync asked while another ran or before the move landed is dropped: ask on every poll
         if not any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()):
             return None
         board = live.get(f"{R}/workflows/default/board").json()
