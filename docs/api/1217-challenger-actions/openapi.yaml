@@ -65,6 +65,7 @@ paths:
                   action: {type: string}
                   note: {type: string}
                   message: {type: string}
+                  moved: {type: [boolean, 'null']}
               example: {taken: true, event: 7, card: null, action: retire_note, note: repos/acme/app/gotchas/warns, message: 'The Challenger retired a note: Alpha'}
         '404': {description: 'feature_off, or no live note of this repo'}
         '409': {description: 'it would change nothing, or a librarian run holds the vault'}

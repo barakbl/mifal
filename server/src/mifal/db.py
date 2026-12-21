@@ -802,6 +802,7 @@ class ChallengeRow(SQLModel, table=True):
     linked_fact_checks_json: str = "[]"
     created_at: str = ""
     updated_at: str = ""
+    judge_by: str | None = None  # ISO time by which the test is to be judged (#1201's re-run reads it)
 
 
 class ChallengeCaseRow(SQLModel, table=True):

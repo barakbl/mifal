@@ -130,6 +130,25 @@ def test_sixth_action_in_a_week_becomes_a_card(engine, paths, vault, home):
     assert again["taken"] is True
 
 
+def test_over_limit_keeps_the_proposal_of_an_existing_card(engine, paths, vault, home):
+    flip(engine, WARNS)
+    for i in range(5):
+        do(engine, paths, vault, home, "filler_off" if i % 2 == 0 else "filler_on", now=NOW + timedelta(hours=i))
+    res = ch.open_challenge(
+        engine, paths,
+        ch.ChallengeDraft(target="brain", kind="B1", subject=WARNS, title="Is it stale?", evidence_level=2,
+                          cost_usd=10, evidence=[{"type": "note", "ref": WARNS, "fact": "x"}],
+                          proposal_kind="ticket_draft", proposal_text="open a ticket"),
+        NOW, who="challenger", home=paths.project.home, note_exists=lambda _n: True, force_card=True,
+    )
+    assert res.challenge_id, res.reason
+    out = do(engine, paths, vault, home, "retire_note", now=NOW + timedelta(days=1), challenge_id=res.challenge_id)
+    assert out["taken"] is False and out["card"] != res.challenge_id
+    kept = ch.get_challenge(engine, res.challenge_id)
+    assert kept.proposal_kind == "ticket_draft" and kept.proposal_text == "open a ticket"
+    assert ch.get_challenge(engine, out["card"]).proposal_kind == "own_action" and out["moved"] is True
+
+
 def test_undo_does_not_refund_the_week(engine, paths, vault, home):
     flip(engine, WARNS)
     first = do(engine, paths, vault, home, "filler_off")

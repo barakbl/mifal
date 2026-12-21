@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -26,6 +27,9 @@ from .runtime.paths import RuntimePaths
 from .schemas.brain import BrainApproveRequest
 
 log = logging.getLogger("mifal.challenger_actions")
+
+#: one action at a time: the weekly count, the change and the event are one step (the API runs in threads)
+_TAKE_LOCK = threading.Lock()
 
 ACTIONS = ("retire_note", "filler_off", "filler_on", "queue_rewrite")
 KIND = "own_action"
@@ -154,19 +158,20 @@ def take(
     _check_useful(engine, vault, repo, action, note_id, now)
     limit = load_global_settings(home).challenger.own_actions_per_week
     title = _title(vault, rel)
-    if week_count(engine, now) >= limit:
-        return _as_card(engine, paths, action, note_id, title, why, lvl, now, challenge_id, limit)
-    undo = _perform(engine, vault, action, rel, note_id, why, now)
-    undo["blob"] = _blob(vault, undo.get("retired", rel))
-    data = {"action": action, "note": note_id, "title": title, "repo": repo, "why": why, "undo": undo}
-    with Session(engine) as s:
-        ev = ChallengeEventRow(
-            challenge_id=challenge_id or 0, at=challenges._iso(now), kind=KIND, who="challenger",  # noqa: SLF001
-            why=why[:300], data_json=json.dumps(data, ensure_ascii=False),
-        )
-        s.add(ev)
-        s.commit()
-        s.refresh(ev)
+    with _TAKE_LOCK:
+        if week_count(engine, now) >= limit:
+            return _as_card(engine, paths, action, note_id, title, why, lvl, now, challenge_id, limit)
+        undo = _perform(engine, vault, action, rel, note_id, why, now)
+        undo["blob"] = _blob(vault, undo.get("retired", rel))
+        data = {"action": action, "note": note_id, "title": title, "repo": repo, "why": why, "undo": undo}
+        with Session(engine) as s:
+            ev = ChallengeEventRow(
+                challenge_id=challenge_id or 0, at=challenges._iso(now), kind=KIND, who="challenger",  # noqa: SLF001
+                why=why[:300], data_json=json.dumps(data, ensure_ascii=False),
+            )
+            s.add(ev)
+            s.commit()
+            s.refresh(ev)
     return {"taken": True, "event": ev.id, "card": challenge_id, "action": action, "note": note_id,
             "message": f"The Challenger {VERBS[action]}: {title}"}
 
@@ -239,16 +244,19 @@ def _as_card(
 ) -> dict[str, Any]:
     """Past the limit the owner decides: the card carries the action as its proposal and waits in `your_call`."""
     text = f"{VERBS[action].capitalize()}: {title} ({note_id}). {why}"
+    card: int | None = None
     if challenge_id is not None:
         with Session(engine) as s:
             row = s.get(ChallengeRow, challenge_id)
             if row is None:
                 raise refusal(404, f"there is no challenge {challenge_id}", "mifal challenger list")
-            row.proposal_kind, row.proposal_text, row.updated_at = KIND, text, challenges._iso(now)  # noqa: SLF001
-            s.add(row)
-            s.commit()
-        card = challenge_id
-    else:
+            # a card that already carries another proposal (or is closed) is never overwritten: a separate card is opened
+            if row.state != "closed" and row.proposal_kind in ("none", KIND):
+                row.proposal_kind, row.proposal_text, row.updated_at = KIND, text, challenges._iso(now)  # noqa: SLF001
+                s.add(row)
+                s.commit()
+                card = challenge_id
+    if card is None:
         draft = challenges.ChallengeDraft(
             target="brain", kind=KIND, subject=f"{action}:{note_id}", title=f"The Challenger would like to: {VERBS[action]}",
             claim=why, evidence=[{"type": "note", "ref": note_id, "fact": why[:200]}], evidence_level=lvl,
@@ -260,10 +268,15 @@ def _as_card(
         if res.challenge_id is None:
             raise refusal(409, f"the card could not be made: {res.reason}", "tell the owner")
         card = res.challenge_id
-    try:
-        challenges.transition(engine, card, "your_call", now, who="challenger", why="past the weekly limit of own actions")
-    except ChallengeError:
-        pass  # already in your_call, or closed: the event below still tells why
+    with Session(engine) as s:
+        state = s.get(ChallengeRow, card).state  # type: ignore[union-attr]
+    moved = state == "your_call"
+    if not moved:
+        try:
+            challenges.transition(engine, card, "your_call", now, who="challenger", why="past the weekly limit of own actions")
+            moved = True
+        except ChallengeError as exc:
+            log.warning("card %s could not move to your_call: %s", card, exc.message)
     with Session(engine) as s:
         s.add(ChallengeEventRow(
             challenge_id=card, at=challenges._iso(now), kind=OVER_LIMIT, who="challenger",  # noqa: SLF001
@@ -271,6 +284,7 @@ def _as_card(
         ))
         s.commit()
     return {"taken": False, "event": None, "card": card, "action": action, "note": note_id,
+            "moved": moved,
             "message": f"Past the limit of {limit} a week: the owner decides on card {card}"}
 
 

@@ -46,7 +46,7 @@ def _challenge(row: ChallengeRow) -> dict:
         "trade": row.trade, "ugly": row.ugly, "cost_amount": row.cost_amount, "cost_unit": row.cost_unit,
         "state": row.state, "outcome": row.outcome, "linked_ticket": row.linked_ticket,
         "linked_fact_checks": json.loads(row.linked_fact_checks_json or "[]"),
-        "created_at": row.created_at, "updated_at": row.updated_at,
+        "created_at": row.created_at, "updated_at": row.updated_at, "judge_by": row.judge_by,
     }
 
 

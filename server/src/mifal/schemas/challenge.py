@@ -33,6 +33,7 @@ class Challenge(BaseModel):
     linked_fact_checks: list[str] = Field(default_factory=list)
     created_at: str
     updated_at: str
+    judge_by: str | None = None  # when the test is to be judged; #1201's re-run reads it
 
 
 class ChallengeEvent(BaseModel):
@@ -230,6 +231,7 @@ class ChallengeActionResult(BaseModel):
     action: str
     note: str
     message: str = ""
+    moved: bool | None = None  # over the limit: whether the card reached your_call
 
 
 class ChallengeAction(BaseModel):
