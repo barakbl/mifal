@@ -183,10 +183,12 @@ describe('ChallengeDetailPage', () => {
     expect(toast).toHaveBeenCalledWith('The look wrote a note, no change to this card')
   })
 
-  it.each(['code', 'setting'] as const)('an owner card to %s offers only Accept, Dismiss and Look closer', async () => {
-    page({ ...SETTING_DETAIL, target: 'owner' })
+  it.each(['owner', 'setup', 'run'] as const)('a %s card never offers Undo or a note action, only Accept, Dismiss and Look closer', async (target) => {
+    page({ ...SETTING_DETAIL, target })
     await screen.findByTestId('actions-bar')
     expect(screen.getByTestId('dismiss-open')).toBeInTheDocument()
+    expect(screen.getByTestId('accept')).toBeInTheDocument()
+    expect(screen.getByTestId('look-closer')).toBeInTheDocument()
     expect(screen.queryByTestId('undo')).toBeNull()
     expect(screen.queryByTestId('retire-note')).toBeNull()
   })

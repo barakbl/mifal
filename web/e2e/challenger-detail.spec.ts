@@ -161,6 +161,8 @@ test.describe('Challenge this', () => {
   test('R43 a new card is made', async ({ page }) => {
     await settings(page)
     await button(page).click()
+    await expect(page.getByText('Run 12/1 and its scorecard')).toBeVisible()
+    await expect(page.getByTestId('ct-cost').first()).toContainText('left this week')
     await page.getByTestId('ct-start').click()
     await shoot(page, 'R43', 'challenge-this', 'new-card-made', async () => {
       await expect(page.getByText('Card ch-0150 made')).toBeVisible()
@@ -190,5 +192,22 @@ test.describe('Errors and edges', () => {
     await open(page, 139)
     await page.getByTestId('undo').click()
     await shoot(page, 'R58', 'errors-and-edges', 'undo-no-longer-possible-because-note-changed', visible(page, 'undo-refused-banner'))
+  })
+
+  test('R68 a note the Challenger retired is reported with Undo', async ({ page }) => {
+    await stub(page, { card: NOTE_DONE_DETAIL })
+    await open(page, 139)
+    await expect(page.getByTestId('undo')).toBeVisible()
+    await expect(page.getByTestId('accept')).toHaveCount(0)
+  })
+
+  test('R73 a setting change shows its trade and waits for a click', async ({ page }) => {
+    let accepted = 0
+    await stub(page, { card: SETTING_DETAIL })
+    await page.route('**/api/repos/alpha/challenges/*/accept', (route) => { accepted += 1; return route.fulfill({ json: SETTING_DETAIL }) })
+    await open(page, 141)
+    await expect(page.getByTestId('trade')).toContainText('Fewer round trips')
+    await expect(page.getByTestId('accept')).toBeVisible()
+    expect(accepted).toBe(0)
   })
 })
