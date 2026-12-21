@@ -3,20 +3,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import challenge_budget, challenge_effects, challenges, regression
+from .. import challenge_budget, challenge_effects, challenger_actions, challenges, regression
 from ..runtime import challenger_look
 from ..home import load_global_settings
 from ..db import ChallengeRow, RulingRow
 from ..schemas import (
-    Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, ChallengeMarker, ChallengerScore, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
+    ChallengeActionRequest, ChallengeActionResult, ChallengeActions, ChallengeUndoResult, Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, ChallengeMarker, ChallengerScore, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
 )
 from .deps import ApiError, ctx_of, resolve_ctx
+from ..runtime.paths import RuntimePaths
+from . import brain_routes
 from .manager_routes import person_of
 
 router = APIRouter(prefix="/api/repos/{repo}/challenges", dependencies=[Depends(resolve_ctx)])
@@ -166,6 +169,47 @@ def regression_none(number: int, request: Request) -> RegressionAnswer:
         raise _refused(exc) from exc
 
 
+@router.get("/actions", response_model=ChallengeActions)
+def actions(request: Request) -> ChallengeActions:
+    """#1217: the Challenger's own actions this week, the count and the limit (`own_actions_per_week`)."""
+    _gate(request)
+    ctx = ctx_of(request)
+    return ChallengeActions.model_validate(challenger_actions.list_actions(ctx.engine, ctx.project.home, _now()))
+
+
+@router.post("/actions", response_model=ChallengeActionResult)
+async def take_action(body: ChallengeActionRequest, request: Request) -> ChallengeActionResult:
+    """Retire a note, turn its filler off or on, or queue it for a rewrite. 422 below evidence level 2; 404 unknown note;
+    409 when it would change nothing. Past the weekly limit nothing changes and a `your_call` card carries it (`taken: false`)."""
+    _gate(request)
+    ctx = ctx_of(request)
+    repo = brain_routes.repo_name(ctx)
+    if repo is None:
+        raise ApiError(409, "error: this repo has no brain name yet. next: open the Knowledge page once", "challenge_refused")
+    try:
+        out = await asyncio.to_thread(
+            challenger_actions.take, ctx.engine, RuntimePaths(ctx.project), brain_routes.vault_of(ctx), repo,
+            ctx.project.home, body.action, body.note, body.why, _now(), body.challenge_id,
+        )
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    return ChallengeActionResult.model_validate(out)
+
+
+@router.post("/actions/{event_id}/undo", response_model=ChallengeUndoResult)
+async def undo_action(event_id: int, request: Request) -> ChallengeUndoResult:
+    """Take an action back. 404 unknown; 409 when it was undone already or the note changed since (the reason is in the error)."""
+    _gate(request)
+    ctx = ctx_of(request)
+    try:
+        out = await asyncio.to_thread(
+            challenger_actions.undo, ctx.engine, brain_routes.vault_of(ctx), event_id, _now(), person_of(request), ctx.project.home,
+        )
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    return ChallengeUndoResult.model_validate(out)
+
+
 @router.post("/look", response_model=ChallengeLookResult)
 async def look(body: ChallengeLookRequest, request: Request) -> ChallengeLookResult:
     """A paid look at a finished run, or at the run of a card ("Look closer"). 404 unknown run or card; 409 the run has not
@@ -231,12 +275,22 @@ def accept(challenge_id: int, request: Request) -> Challenge:
 
 @router.post("/{challenge_id}/undo", response_model=Challenge)
 def undo(challenge_id: int, request: Request) -> Challenge:
-    """Take an applied change back: records the Undo, takes the Inbox offer away and scores it. 404 when nothing was
-    applied; 409 when already undone."""
+    """Take an applied change back: records the Undo, takes the Inbox offer away and scores it. When the change was an own
+    action (#1217) it is reversed first (`challenger_actions.undo`), and the Undo is refused with the same 409 when the note
+    changed since: nothing is recorded then. 404 when nothing was applied; 409 when already undone."""
     _gate(request)
-    engine = ctx_of(request).engine
+    ctx = ctx_of(request)
+    engine = ctx.engine
     try:
-        challenge_effects.undo(engine, challenge_id, _now(), person_of(request))
+        reversed_any = False
+        for event_id in challenger_actions.open_actions_of(engine, challenge_id):
+            challenger_actions.undo(engine, brain_routes.vault_of(ctx), event_id, _now(), person_of(request), ctx.project.home)
+            reversed_any = True
+        try:
+            challenge_effects.undo(engine, challenge_id, _now(), person_of(request))
+        except challenges.ChallengeError as exc:
+            if not (reversed_any and exc.status == 404):  # an action without an expected effect has nothing more to record
+                raise
         row = challenges.get_challenge(engine, challenge_id)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc

@@ -1,0 +1,91 @@
+openapi: 3.1.0
+info: {title: Challenger own actions, version: 1.0.0}
+paths:
+  /api/repos/{repo}/challenges/actions:
+    get:
+      summary: This week's own actions of the Challenger, the count and the limit
+      responses:
+        '200':
+          description: newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count, limit, actions]
+                properties:
+                  count: {type: integer}
+                  limit: {type: integer, description: own_actions_per_week}
+                  actions:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, at, action, note, undone, undoable]
+                      properties:
+                        id: {type: integer}
+                        at: {type: string}
+                        action: {type: string, enum: [retire_note, filler_off, filler_on, queue_rewrite]}
+                        note: {type: string}
+                        title: {type: string}
+                        why: {type: string}
+                        challenge_id: {type: [integer, 'null']}
+                        undone: {type: boolean}
+                        undoable: {type: boolean}
+              example:
+                count: 1
+                limit: 5
+                actions: [{id: 7, at: '2026-12-21T12:00:00+00:00', action: retire_note, note: repos/acme/app/gotchas/warns, title: Alpha, why: its fact check flipped, challenge_id: null, undone: false, undoable: true}]
+        '404': {description: 'error: the Challenger is off. next: turn on mifal-1204-challenger (code feature_off)'}
+    post:
+      summary: Retire a note, turn its filler off or on, or queue it for a rewrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, note, why]
+              properties:
+                action: {type: string, enum: [retire_note, filler_off, filler_on, queue_rewrite]}
+                note: {type: string}
+                why: {type: string}
+                challenge_id: {type: [integer, 'null']}
+            example: {action: retire_note, note: repos/acme/app/gotchas/warns, why: its fact check flipped}
+      responses:
+        '200':
+          description: taken, or (taken false) past the weekly limit and carried by a your_call card
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [taken, action, note]
+                properties:
+                  taken: {type: boolean}
+                  event: {type: [integer, 'null']}
+                  card: {type: [integer, 'null']}
+                  action: {type: string}
+                  note: {type: string}
+                  message: {type: string}
+                  moved: {type: [boolean, 'null']}
+              example: {taken: true, event: 7, card: null, action: retire_note, note: repos/acme/app/gotchas/warns, message: 'The Challenger retired a note: Alpha'}
+        '404': {description: 'feature_off, or no live note of this repo'}
+        '409': {description: 'it would change nothing, or a librarian run holds the vault'}
+        '422': {description: 'evidence level below 2, an unknown action or no reason'}
+  /api/repos/{repo}/challenges/actions/{event_id}/undo:
+    post:
+      summary: Take an action back
+      responses:
+        '200':
+          description: undone
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [undone, event, action, note]
+                properties:
+                  undone: {type: boolean}
+                  event: {type: integer}
+                  action: {type: string}
+                  note: {type: string}
+              example: {undone: true, event: 7, action: retire_note, note: repos/acme/app/gotchas/warns}
+        '404': {description: no such action, or feature_off}
+        '409': {description: 'already undone, or the note changed since (the reason is in the error)'}

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import Engine
@@ -564,6 +565,23 @@ def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return items
 
 
+def _challenger_action_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """#1217: a notice for each thing the Challenger did itself in the last 7 days and nobody undid ("The Challenger retired
+    a note"), with Undo. Nothing while the toggle `mifal-1204-challenger` is off."""
+    from . import challenger_actions, challenges
+
+    if not challenges.enabled(ctx.project.home):
+        return []
+    return [
+        AttentionItem(
+            id=_id("challenger_action", ctx.id, a["id"]), kind="challenger_action", repo=ctx.id, repo_name=name,
+            summary=f"The Challenger {challenger_actions.verb(a['action'])}: {a['title'] or a['note']}", since=a["at"] or None,
+            action="undo_challenger_action", link=repo_link(ctx.id, "/challenger"),
+        )
+        for a in challenger_actions.inbox_actions(ctx.engine, datetime.now(timezone.utc))
+    ]
+
+
 def _manager_kind(row: Any) -> str:
     """`brain_recurring` for the "fix the source" offer (a fact the brain keeps re-learning), else `manager`."""
     if row.kind == "track_record" and store_detail(row).get("track_record") == "brain_recurring":
@@ -671,7 +689,8 @@ def build_repo(
                       ("base_red", lambda: _base_red_items(ctx, name)),
                       ("stubs", lambda: _stub_items(ctx, name)),
                       ("flaky_env", lambda: _flaky_env_items(ctx, name)),
-                      ("challenges", lambda: _challenge_items(ctx, name))):
+                      ("challenges", lambda: _challenge_items(ctx, name)),
+                      ("challenger actions", lambda: _challenger_action_items(ctx, name))):
         try:
             out.extend(fn())
         except Exception:

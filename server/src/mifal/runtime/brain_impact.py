@@ -21,7 +21,7 @@ from sqlmodel import Session, select
 
 from .. import brain_index, brain_pack
 from ..brain import Vault
-from ..db import BrainFillerOverride, BrainNoteUse, BrainRecheck, utcnow
+from ..db import BrainFillerOff, BrainFillerOverride, BrainNoteUse, BrainRecheck, utcnow
 from .paths import BRAIN_JSON, RESULT_JSON, STDERR_LOG, STDOUT_LOG
 
 log = logging.getLogger("mifal.brain_impact")
@@ -359,9 +359,9 @@ def filler_off(
     floor: datetime | None = None
     if runtime_root is not None:
         floor = measured_since(runtime_root)
-        if floor is None:
-            return out  # no step has recorded a reason yet: the clock has not started
-    for note in notes if notes is not None else brain_index.list_notes(vault, repo):
+    clock_started = runtime_root is None or floor is not None  # else no step has recorded a reason: the 30 days wait
+    listed = notes if notes is not None else brain_index.list_notes(vault, repo)
+    for note in listed if clock_started else []:
         born = _note_date(vault, note)
         if born is None or now - born < horizon:
             continue
@@ -371,6 +371,10 @@ def filler_off(
         since = base + horizon
         if since <= now:
             out[note.id] = since
+    mine = {n.id for n in listed}
+    for nid, off in explicit_offs(engine).items():  # turned off by hand (#1217); a later "on" wins
+        if nid in mine and nid not in out and (on.get(nid) is None or off > on[nid]):
+            out[nid] = off
     return out
 
 
@@ -378,6 +382,20 @@ def filler_off_set(
     engine: Engine, vault: Vault, repo: str, now: datetime | None = None, runtime_root: Path | None = None,
 ) -> frozenset[str]:
     return frozenset(filler_off(engine, vault, repo, now, runtime_root=runtime_root))
+
+
+def explicit_offs(engine: Engine) -> dict[str, datetime]:
+    with Session(engine) as s:
+        return {r.note_id: _aware(r.off_at) or utcnow() for r in s.exec(select(BrainFillerOff)).all()}
+
+
+def turn_filler_off(engine: Engine, note_id: str, now: datetime | None = None, by: str = "challenger") -> None:
+    """Stop using the note as filler now (#1217). A later `turn_filler_on` wins."""
+    with Session(engine) as s:
+        row = s.get(BrainFillerOff, note_id) or BrainFillerOff(note_id=note_id)
+        row.off_at, row.by = now or utcnow(), by
+        s.add(row)
+        s.commit()
 
 
 def turn_filler_on(engine: Engine, note_id: str, now: datetime | None = None) -> None:

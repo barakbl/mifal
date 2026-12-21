@@ -573,6 +573,7 @@ since the last daily; nothing when there were none (docs/daily.md).
    (`select(filler_off=…)`). It still goes in when it matches a failure or the step's files. The Impact view and the
    note's Usage tab say "Not used as filler since <day>" with a "Turn filler back on" button (`POST …/filler`,
    table `brain_filler_override`); the 30 days then count from that day.
+   The Challenger may also turn a note's filler off by hand (#1217, table `brain_filler_off`): it holds until a later "on".
 2. **Failure with the note.** A note whose warned-about failure happened while it was in the prompt 2 times or more in
    30 days is queued for the librarian (`brain_recheck`, reason `failure-with-note`) with the evidence (runs, check step,
    failing lines).
