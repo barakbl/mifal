@@ -506,7 +506,13 @@ bullets under `## Acceptance criteria`.
   (`<run>/spec-shots/`; a test that does not know the variable writes `test-results/spec-shots/`, which Run tests copies
   into the run), with an `index.json` (`{"shots": [{"requirement": "R7", "screen", "state", "viewport", "theme",
   "file"}]}`). The tests stay in the repo as regression tests. Spec review gets the design's and the built screenshots side by
-  side (at most 40 images: 360 px and desktop in light first) and opens them with the Read tool. A `verify: screenshot`
+  side (at most 40 images) and opens them with the Read tool; the run's `spec-shots` folder is a read-only folder of the Spec
+  review step (only that folder). A design shot and a built shot belong together when their screen and state names are
+  equal by the rule of `design_shots.slug` (a trailing `( ... )` dropped, cut at 40 characters); when several design
+  states share the cut name, only the full name pairs, so two states are never mixed up. Name a screenshot with the
+  design's file name (`challenger-page--a-few-challenges`). With a `## Screens and states` section only the screens and
+  states the ticket owns are listed: pairs first, then the ticket's screens that are `NOT BUILT`, then built shots with
+  no design. Rows that do not fit (40 images, the section's size) are counted and named in a closing line. A `verify: screenshot`
   requirement with **no built screenshot** is `missing` (blocking) when the screenshot tests ran and saved none (or
   the plan lists no test for it). When they did not run it is `cant_verify` (should-fix, naming the missing evidence).
   A requirement the plan declares a stub (a plan line `Stub: R7 (why)`) is never `missing` or `partial`, whatever the

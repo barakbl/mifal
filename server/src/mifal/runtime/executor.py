@@ -2325,6 +2325,14 @@ class RunExecutor:
         dirs += self._brain_read_dirs()
         return dirs
 
+    def _step_read_dirs(self, step: Any, agent: Any = None) -> list[Path]:
+        """`_read_dirs()`, plus the run's `spec-shots` folder for the Spec review step itself (#1255): it opens the built
+        screenshots there. Only that folder, and nothing else of the run folder."""
+        dirs = self._read_dirs()
+        if agent is None and spec_review.is_spec_agent(step.agent):
+            dirs.append((self.run_dir / spec_review.SHOTS_DIR).resolve())
+        return dirs
+
     def _brain_repo(self) -> str | None:
         try:
             return self.env.settings.repo or (self.env.ports.github.repo().full_name if self.env.ports.github else None)
@@ -2888,7 +2896,7 @@ class RunExecutor:
                 max_turns=max_turns, timeout_s=timeout_s, max_budget_usd=min(self._remaining_budget(step), cap_budget),
                 output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
-                env=self._agent_env(role, step), read_dirs=self._read_dirs(),
+                env=self._agent_env(role, step), read_dirs=self._step_read_dirs(step, agent),
                 web=web, web_asker=broker, resume_session=resume,
                 prompt_shared=brief.shared_len if not resume and agent is None else 0,
             )

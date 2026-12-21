@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from engine_stubs import Harness, ScriptedChecks
@@ -604,3 +605,151 @@ def test_a_reviewers_layout_mismatch_goes_back_to_the_planner() -> None:
     mismatch = Finding(severity="blocking", summary="[Layout] The plan's desktop layout differs from the shots.")
     assert spec_review.planner_findings([mismatch]) is True
     assert spec_review.planner_findings([mismatch, Finding(severity="blocking", summary="[R1] Not met")]) is False
+
+
+# ---- #1255: matching names, the ticket's own screens first, the Spec review reads its run's shots ----------------------
+
+
+def shot(screen: str, state: str, kind: str, vp: str = "desktop", theme: str = "light") -> dict:
+    return {"screen": screen, "state": state, "viewport": vp, "theme": theme, "path": Path(f"/{kind}/{slug_of(screen)}--{slug_of(state)}-{vp}-{theme}.png")}
+
+
+def slug_of(text: str) -> str:
+    return spec_review.slug(text)
+
+
+def test_a_design_name_with_an_address_pairs_with_the_built_file_name() -> None:
+    design = [shot("Challenger page (/r/<repo>/challenger)", "a few challenges", "d")]
+    built = [shot("challenger-page", "a-few-challenges", "b")]
+    (row,) = spec_review.pair_shots(design, built)
+    assert row["design"] is not None and row["built"] is not None
+
+
+def test_a_long_design_state_pairs_with_the_full_and_the_cut_built_name() -> None:
+    state = "the list with a very long state name that goes past forty characters"
+    cut = spec_review._cut(state)
+    assert len(cut) == 40
+    for built_state in (spec_review.slug(state), cut):
+        (row,) = spec_review.pair_shots([shot("Inbox", state, "d")], [shot("inbox", built_state, "b")])
+        assert row["design"] is not None and row["built"] is not None
+
+
+def test_two_states_sharing_forty_characters_never_mix() -> None:
+    a = "a state whose first forty characters are the same one"
+    b = "a state whose first forty characters are the same two"
+    assert spec_review._cut(a) == spec_review._cut(b)
+    design = [shot("Inbox", a, "d"), shot("Inbox", b, "d")]
+    rows = spec_review.pair_shots(design, [shot("inbox", spec_review.slug(b), "b")])
+    paired = [r for r in rows if r["built"] is not None]
+    assert len(paired) == 1 and paired[0]["state"] == b and len(rows) == 2
+    # the cut name fits both: only an exact match counts, so it pairs with neither
+    rows = spec_review.pair_shots(design, [shot("inbox", spec_review._cut(a), "b")])
+    assert [r["design"] is not None and r["built"] is not None for r in rows] == [False, False, False]
+
+
+def owned_body(*states: tuple[str, str]) -> str:
+    lines = [f"- {s} · {st}: [desktop](docs/design/x/screenshots/desktop-light/{slug_of(s)}--{slug_of(st)}.webp)" for s, st in states]
+    return "## Screens and states\n\n" + "\n".join(lines) + "\n\n## Goal\n\nx\n"
+
+
+def test_a_ticket_lists_its_own_screens_first_and_names_what_it_left_out() -> None:
+    from mifal.runtime import layout_spec
+
+    main = [("Challenger page (/r/<repo>/challenger)", f"state {i}") for i in range(19)]
+    others = [(f"Other {j}", f"s{k}") for j in range(12) for k in range(8)]
+    design = [shot(s, st, "d", vp, th) for s, st in main + others for vp in ("360", "desktop") for th in ("light", "dark")]
+    assert len(design) // 4 + 1 >= 100
+    built = [shot("challenger-page", f"state {i}", "b", vp, "light") for i in range(0, 19, 4) for vp in ("360", "desktop")]
+    built += [shot("other-3", "s1", "b")]  # a built shot of a screen the ticket does not own
+    owned = layout_spec.owned_screens(owned_body(*main))
+    assert len(owned) == 19
+    rows, omitted = spec_review.pair_shots_report(design, built, 40, owned)
+    assert all(r["design"] is None or r["screen"].startswith("Challenger") for r in rows + omitted)
+    both = [r for r in rows if r["design"] and r["built"]]
+    assert len(both) == 10 and rows[:10] == both  # pairs first
+    assert rows[10]["built"] is None and rows[10]["design"] is not None  # NOT BUILT next
+    assert omitted and any(r["design"] is None for r in omitted)  # built without design come last, so they fall off first
+    shown = {(r["screen"], r["state"], r["viewport"], r["theme"]) for r in rows + omitted if r["design"]}
+    wanted = {(s, st, vp, "light") for s, st in main for vp in ("360", "desktop")}
+    assert wanted <= shown  # every owned state is listed or named as left out
+    assert not [r for r in rows + omitted if r["design"] and not r["built"] and not r["screen"].startswith("Challenger")]
+    assert sum((r["design"] is not None) + (r["built"] is not None) for r in rows) <= 40
+
+
+def test_a_ticket_without_the_section_gets_the_list_as_today() -> None:
+    design = [shot(f"S{i}", "", "d") for i in range(3)]
+    built = [shot("s1", "", "b")]
+    assert spec_review.pair_shots(design, built, 40, None) == spec_review.pair_shots(design, built)
+    assert [r["screen"] for r in spec_review.pair_shots(design, built)] == ["S0", "S1", "S2"]
+
+
+def test_the_brief_says_how_many_rows_it_left_out(tmp_path) -> None:
+    async def main():
+        from mifal.runtime.brief import _design_shots
+
+        h = Harness(tmp_path)
+        design_dir = h.root / "docs" / "design" / REF / "screenshots" / "desktop-light"
+        design_dir.mkdir(parents=True)
+        items = []
+        for i in range(45):
+            (design_dir / f"s{i}.png").write_bytes(b"x")
+            items.append({"screen": f"Screen {i}", "state": "", "viewport": "desktop", "theme": "light", "file": f"s{i}.png"})
+        (design_dir.parent / "index.json").write_text(json.dumps({"shots": items}))
+        issue = type("I", (), {"body": body_of(("R1", "e2e"), design=True)})()
+        ctx = type("C", (), {"issue": issue, "role": "reviewer", "node": type("N", (), {"agent": "agent-spec.md"})(), "worktree": h.root,
+                             "run_dir": tmp_path / "run", "plan_md": "", "plan_files": []})()
+        text = _design_shots(ctx)
+        left = int(re.search(r"(\d+) rows left out", text).group(1))
+        assert left >= 5 and left + sum(1 for ln in text.splitlines() if ln.startswith("- ")) == 45
+        assert "Screen 44" in text.split("rows left out")[1]
+
+    run(main())
+
+
+def test_the_left_out_line_counts_the_names_it_cuts(tmp_path) -> None:
+    async def main():
+        from mifal.runtime.brief import _design_shots
+
+        h = Harness(tmp_path)
+        design_dir = h.root / "docs" / "design" / REF / "screenshots" / "desktop-light"
+        design_dir.mkdir(parents=True)
+        items = []
+        for i in range(45):
+            (design_dir / f"s{i}.png").write_bytes(b"x")
+            items.append({"screen": f"Long screen name number {i:02d} " + "x" * 40, "state": "", "viewport": "desktop", "theme": "light", "file": f"s{i}.png"})
+        (design_dir.parent / "index.json").write_text(json.dumps({"shots": items}))
+        issue = type("I", (), {"body": body_of(("R1", "e2e"), design=True)})()
+        ctx = type("C", (), {"issue": issue, "role": "reviewer", "node": type("N", (), {"agent": "agent-spec.md"})(), "worktree": h.root,
+                             "run_dir": tmp_path / "run", "plan_md": "", "plan_files": []})()
+        text = _design_shots(ctx)
+        left = int(re.search(r"(\d+) rows left out", text).group(1))
+        tail = text.split("rows left out")[1]
+        names = re.search(r"screens and states: (.*?)\.\s*(?:\n|$)", tail, re.S).group(1)
+        more = int(re.search(r"; and (\d+) more$", names).group(1))
+        kept = names.rsplit("; and ", 1)[0].split("; ")
+        assert more > 0 and len(kept) + more == left
+
+    run(main())
+
+
+def test_only_the_spec_review_step_reads_the_runs_shots(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path, responses=[plan_with("- unit R1 and R2")])
+        seen = []
+        inner = h.agents.run
+
+        async def run_(req, on_trace):
+            seen.append(req)
+            return await inner(req, on_trace)
+
+        h.agents.run = run_
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "e2e"), ("R2", "unit")), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        shots = (h.paths.run_dir(str(n), h.record(n).seq) / spec_review.SHOTS_DIR).resolve()
+        spec = [r for r in seen if spec_review.is_spec_agent(r.agent_file)]
+        assert spec and all(shots in [d.resolve() for d in r.read_dirs] for r in spec)
+        assert all(shots not in [d.resolve() for d in r.read_dirs] for r in seen if r not in spec)
+        await h.rt.stop()
+
+    run(main())

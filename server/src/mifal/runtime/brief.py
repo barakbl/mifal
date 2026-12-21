@@ -760,24 +760,50 @@ def _design_shots(ctx: BriefContext) -> str:
     except (OSError, ValueError):
         note = "Its folder is not in this worktree (the docs may not be merged yet): there are no design screenshots to compare with. "
     built = spec_review.built_shots(ctx.run_dir)
-    pairs = spec_review.pair_shots(design, built, _DESIGN_SHOTS_MAX)
+    from . import layout_spec
+
+    pairs, omitted = spec_review.pair_shots_report(
+        design, built, _DESIGN_SHOTS_MAX, layout_spec.owned_screens(issue.body) or None
+    )
     layout = _plan_layout_block(ctx)
     if not pairs:
         return head + (note or "Its folder has no screenshots to compare with. ") + (
             "The tests saved no screenshots of the built app (`<run>/spec-shots/`). " + _shots_status_line(ctx.run_dir)
         ) + ("\n\n" + layout if layout else "")
-    lines = []
-    for p in pairs:
-        label = f"{p['screen']}" + (f" · {p['state']}" if p["state"] else "") + f" · {p['viewport']} · {p['theme']}"
-        lines.append(f"- {label}: design {p['design'] or 'none'} | built {p['built'] or 'NOT BUILT'}")
-    return _cap("\n".join([
-        head + note + _shots_status_line(ctx.run_dir) + " Open the pairs with the Read tool (design | built, at most 40 images) and compare the built app with the "
+    text = head + note + _shots_status_line(ctx.run_dir) + (
+        " Open the pairs with the Read tool (design | built, at most 40 images; the built screenshots are readable) and "
+        "compare the built app with the "
         "design: report a finding tied to the requirement ID for a deviation in layout, states, copy or a missing element. "
         "A screen × state × viewport marked `NOT BUILT` has no built screenshot. The demo code in that folder is a "
         f"reference, not the implementation. The brief is `{root / 'brief.md'}`; lines that start with `Decided:` are "
         "settled (rejected: do not raise them). Items under `Carry into implementation` were not rejected: they are "
-        "open work the result should address, and you may raise one that is still missing.", "", *lines,
-    ]), 8 * 1024) + ("\n\n" + layout if layout else "")
+        "open work the result should address, and you may raise one that is still missing."
+    )
+    budget = 8 * 1024 - 1400 - len(text)  # the note about left-out rows must always fit
+    lines: list[str] = []
+    full = False
+    for p in pairs:
+        label = f"{p['screen']}" + (f" · {p['state']}" if p["state"] else "") + f" · {p['viewport']} · {p['theme']}"
+        line = f"- {label}: design {p['design'] or 'none'} | built {p['built'] or 'NOT BUILT'}"
+        if full or len(line) + 1 > budget:
+            full = True
+            omitted.append(p)
+            continue
+        budget -= len(line) + 1
+        lines.append(line)
+    out = [text, "", *lines]
+    if omitted:
+        names: list[str] = []
+        for p in omitted:
+            n = f"{p['screen']}" + (f" · {p['state']}" if p["state"] else "")
+            if n not in names:
+                names.append(n)
+        shown = "; ".join(names)
+        if len(shown) > 1000:
+            kept = shown[:1000].rsplit(";", 1)[0]
+            shown = kept + f"; and {len(names) - (kept.count(';') + 1)} more"
+        out += ["", f"{len(omitted)} rows left out (limit of {_DESIGN_SHOTS_MAX} images or of this section's size), screens and states: {shown}."]
+    return _cap("\n".join(out), 8 * 1024) + ("\n\n" + layout if layout else "")
 
 
 def _plan_layout_block(ctx: BriefContext) -> str:
@@ -913,14 +939,17 @@ def _spec_rule_section(ctx: BriefContext) -> str:
             "(screen × state): it brings the real app to that state with fake data (`--fake` or fixtures; error, empty "
             "and many-items states included) and saves screenshots. A requirement the app cannot show yet is declared a "
             "stub on its own line: `Stub: R7 (why)`. The Spec review marks a requirement without a built screenshot "
-            "`missing` only when its test ran and saved none."
+            "`missing` only when its test ran and saved none. Name each screenshot folder `<screen>--<state>` with the design's "
+            "file name for the screen and state (`challenger-page--a-few-challenges`), not the long display name."
         )
     return (
         "## Requirements to verify by screenshot\n\n"
         f"Write one Playwright e2e test per requirement with `verify: screenshot` ({ids}): bring the real app to that state "
         "with fake data (`--fake` or fixtures; error, empty and many-items states included) and save screenshots at 360 px "
         "and desktop, light and dark, to "
-        f"`$%s/<screen>--<state>/<viewport>-<theme>.png` (`<viewport>` is `360` or `desktop`, `<theme>` `light` or `dark`; "
+        f"`$%s/<screen>--<state>/<viewport>-<theme>.png` (`<screen>` and `<state>` are the design's file name for them, the "
+        "`<screen>--<state>` of its `screenshots/` files, e.g. `challenger-page--a-few-challenges`, not the long display name; "
+        f"`<viewport>` is `360` or `desktop`, `<theme>` `light` or `dark`; "
         f"fall back to `{spec_review.FALLBACK_SHOTS_DIR}/` when the variable is unset), and list each in "
         f"`index.json` of that folder: `{{\"shots\": [{{\"requirement\": \"R7\", \"screen\": \"inbox\", \"state\": \"empty\", "
         "\"viewport\": \"360\", \"theme\": \"light\", \"file\": \"inbox--empty/360-light.png\"}]}`. Merge into the "
