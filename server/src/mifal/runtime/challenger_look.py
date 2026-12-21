@@ -287,8 +287,13 @@ def _draft(
         target=_TARGETS[kind[0]], kind=kind, subject=subject, title=look.title, claim=look.claim,
         evidence=[e.model_dump() for e in look.evidence], run_ref=run_ref, cost_usd=cost, evidence_level=2,
         proposal_kind=proposal, proposal_text=look.proposal_text, trade=look.trade, ugly=look.ugly,
-        action=action, action_note=action_note,
+        action=action, action_note=action_note, plain=plain_of_look(look),
     )
+
+
+def plain_of_look(look: ChallengerLook) -> dict[str, str]:
+    """The look's own three plain texts that it wrote (empty ones left out; too long ones are replaced when the card is read)."""
+    return {k: getattr(look, k) for k in ("summary", "gain", "risk") if getattr(look, k)}
 
 
 def _known_notes(rt: Runtime) -> Callable[[str], bool]:
@@ -385,7 +390,7 @@ async def _paid_look(
         for adopter in {challenge_id, opened.challenge_id} - {None}:
             challenges.adopt_proposal(
                 rt.engine, adopter, now, WHO, kind=draft.proposal_kind, text=draft.proposal_text, trade=draft.trade,
-                ugly=draft.ugly, action=draft.action, action_note=draft.action_note,
+                ugly=draft.ugly, action=draft.action, action_note=draft.action_note, plain=draft.plain,
             )
     if shown_on is not None:
         challenges.add_event(

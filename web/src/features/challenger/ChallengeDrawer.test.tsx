@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
-import ChallengeDetailPage from './ChallengeDetailPage'
-import { APPLIED_DETAIL, check, DRAFT_DETAIL, LONG_URL, REQUESTS_ANSWERED, REQUESTS_DETAIL, FC_DENIED, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, FC_WAITING, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
+import { ChallengeDrawer } from './ChallengeDrawer'
+import { APPLIED_DETAIL, OWNER_DETAIL, check, DRAFT_DETAIL, LONG_URL, REQUESTS_ANSWERED, REQUESTS_DETAIL, FC_DENIED, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, FC_WAITING, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
 import { BUDGET_UNDER } from './fixtures'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
@@ -24,7 +24,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 function page(card = DRAFT_DETAIL) {
   stubMatchMedia(false)
   m.getChallenge.mockResolvedValue(card)
-  return renderApp(<ChallengeDetailPage />, { path: `/r/widgets/challenger/${card.id}`, route: '/r/:repo/challenger/:id' })
+  return renderApp(<ChallengeDrawer id={card.id} />, { path: `/r/widgets/challenger/${card.id}`, route: '/r/:repo/challenger/:id' })
 }
 
 beforeEach(() => {
@@ -34,7 +34,7 @@ beforeEach(() => {
   m.getFactCheck.mockResolvedValue(FC_HOLDS)
 })
 
-describe('ChallengeDetailPage', () => {
+describe('ChallengeDrawer', () => {
   it.each([
     [FC_HOLDS, 'holds', 'The fact check holds'],
     [FC_FLIPPED, 'flipped', 'flipped'],
@@ -211,10 +211,47 @@ describe('ChallengeDetailPage', () => {
     expect(m.challengeLook).toHaveBeenCalledWith('widgets', { challenge_id: 145 })
   })
 
+  it('starts with the three plain texts, then the precise claim and the facts under Evidence', async () => {
+    page({ ...DRAFT_DETAIL, claim: 'The precise claim.' })
+    const texts = await screen.findByTestId('plain-texts')
+    expect(texts.textContent).toContain('In short')
+    expect(texts.textContent).toContain('What you get')
+    expect(texts.textContent).toContain('The risk')
+    expect(screen.getByTestId('plain-summary')).toHaveTextContent(DRAFT_DETAIL.plain.summary)
+    expect(screen.getByTestId('plain-gain')).toHaveTextContent(DRAFT_DETAIL.plain.gain)
+    expect(screen.getByTestId('plain-risk')).toHaveTextContent(DRAFT_DETAIL.plain.risk)
+    expect(screen.getByTestId('evidence')).toHaveTextContent('The precise claim.')
+    expect(texts.compareDocumentPosition(screen.getByTestId('evidence')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('keeps the actions in a footer outside the scrolling middle, with the "?" at the end of the row', async () => {
+    page()
+    const footer = await screen.findByTestId('drawer-footer')
+    expect(footer).toContainElement(screen.getByTestId('accept'))
+    expect(footer).toContainElement(screen.getByTestId('button-help'))
+    expect(screen.getByTestId('drawer-body')).not.toContainElement(screen.getByTestId('accept'))
+  })
+
+  it('offers no Look closer on a card without a run in its evidence', async () => {
+    page({ ...DRAFT_DETAIL, evidence: DRAFT_DETAIL.evidence.filter((e) => e.type !== 'run') })
+    await screen.findByTestId('accept')
+    expect(screen.queryByTestId('look-closer')).toBeNull()
+  })
+
+  it('an owner card without a proposal has Agree and Dismiss, and Agree accepts it', async () => {
+    m.acceptChallenge.mockResolvedValue({ ...OWNER_DETAIL, state: 'applied' })
+    page(OWNER_DETAIL)
+    const agree = await screen.findByTestId('accept')
+    expect(agree).toHaveTextContent('Agree')
+    expect(screen.getByTestId('dismiss-open')).toBeInTheDocument()
+    await userEvent.click(agree)
+    await waitFor(() => expect(m.acceptChallenge).toHaveBeenCalledWith('widgets', OWNER_DETAIL.id))
+  })
+
   it('shows a load error with a retry', async () => {
     stubMatchMedia(false)
     m.getChallenge.mockRejectedValue(new HttpError(404, 'error: no challenge 9. next: open one from the board'))
-    renderApp(<ChallengeDetailPage />, { path: '/r/widgets/challenger/9', route: '/r/:repo/challenger/:id' })
+    renderApp(<ChallengeDrawer id={9} />, { path: '/r/widgets/challenger/9', route: '/r/:repo/challenger/:id' })
     expect(await screen.findByText(/no challenge 9/)).toBeInTheDocument()
   })
 

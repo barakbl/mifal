@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BUDGET_AT, BUDGET_NEAR, BUDGET_UNDER, FEW, FORTY, DONE_BY_CHALLENGER_CARD, APPLIED_OWNER_CARD } from './fixtures'
-import { acceptLabel, byColumn, costLabel, doneByChallenger, headerNumbers, meterLevel, rankByCost } from './lib'
+import { acceptLabel, BUTTON_HELP, BUTTONS, byColumn, COLUMN_CAPTION, costLabel, doneByChallenger, filterCounts, hasRunEvidence, headerNumbers, meterLevel, rankByCost, shownButtons, type ButtonKey } from './lib'
 
 describe('meterLevel', () => {
   it('is under, near from 80% of the cap and at the cap', () => {
@@ -54,5 +54,40 @@ describe('acceptLabel', () => {
     [{ proposal_kind: 'none' as const, action: '' }, 'Accept'],
   ])('%j -> %s', (c, label) => {
     expect(acceptLabel(c)).toBe(label)
+  })
+})
+
+describe('the buttons of a card (#1281)', () => {
+  it('every button name has a help text, and every help text names a button', () => {
+    expect(Object.keys(BUTTON_HELP).sort()).toEqual(Object.keys(BUTTONS).sort())
+    for (const k of Object.keys(BUTTONS) as ButtonKey[]) expect(BUTTON_HELP[k].trim().length).toBeGreaterThan(10)
+  })
+  it('an owner card without a proposal is answered with Agree, any other with Accept', () => {
+    expect(acceptLabel({ proposal_kind: 'none', action: '', target: 'owner' })).toBe('Agree')
+    expect(acceptLabel({ proposal_kind: 'none', action: '', target: 'run' })).toBe('Accept')
+  })
+  it('Look closer needs a run in the evidence', () => {
+    expect(hasRunEvidence({ evidence: [{ type: 'note', ref: 'a/b', fact: '' }] })).toBe(false)
+    expect(hasRunEvidence({ evidence: [{ type: 'run', ref: '7/1', fact: '' }] })).toBe(true)
+  })
+  it('lists only the buttons the card shows', () => {
+    const base = { state: 'your_call' as const, proposal_kind: 'own_action' as const, action: 'queue_rewrite', target: 'brain' as const, evidence: [{ type: 'note', ref: 'a/b', fact: '' }], effect: null }
+    expect(shownButtons(base)).toEqual(['do_it', 'dismiss'])
+    expect(shownButtons({ ...base, evidence: [{ type: 'run', ref: '7/1', fact: '' }] })).toEqual(['do_it', 'dismiss', 'look_closer'])
+    expect(shownButtons({ ...base, state: 'new' })).toEqual(['dismiss'])
+    expect(shownButtons({ ...base, state: 'applied' })).toEqual(['undo'])
+    expect(shownButtons({ ...base, state: 'closed' })).toEqual([])
+    expect(shownButtons({ ...base, proposal_kind: 'none', action: '', target: 'owner' })).toEqual(['agree', 'dismiss'])
+  })
+})
+
+describe('the board', () => {
+  it('has a caption for each column', () => {
+    expect(Object.values(COLUMN_CAPTION)).toEqual(['Not tested yet', 'Check running', 'Needs you', 'Following through', 'Last 30 days'])
+  })
+  it('counts the cards of each filter', () => {
+    const c = filterCounts(FEW)
+    expect(c.all).toBe(FEW.length)
+    expect(c.brain + c.run + c.setup + c.owner).toBe(FEW.length)
   })
 })

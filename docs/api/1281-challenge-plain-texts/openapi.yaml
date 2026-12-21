@@ -1,0 +1,37 @@
+openapi: 3.1.0
+info: {title: Challenger plain texts, version: 1.0.0}
+paths:
+  /api/repos/{repo}/challenges/{challenge_id}:
+    get:
+      summary: One challenge; now carries the three plain texts.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: challenge_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The challenge detail.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  plain: {$ref: '#/components/schemas/ChallengePlain'}
+                required: [id, plain]
+              example:
+                id: 2
+                plain:
+                  summary: 'The note "Merging main can trip the states guard test" doesn''t seem to help. Rewrite it, or remove it if it''s no longer needed.'
+                  gain: Agents get a clearer warning, or one text less to read.
+                  risk: This is based on only 2 cases, so it may be chance. You can undo it.
+components:
+  schemas:
+    ChallengePlain:
+      type: object
+      description: In short / What you get / The risk. Always filled; at most 2 short sentences each.
+      properties:
+        summary: {type: string}
+        gain: {type: string}
+        risk: {type: string}
+      required: [summary, gain, risk]
+      example: {summary: A short summary., gain: A short gain., risk: A short risk.}

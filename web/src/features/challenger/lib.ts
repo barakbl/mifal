@@ -99,13 +99,69 @@ export const ACTION_WORDS: Record<string, string> = {
  * words); a setting is changed by the owner, so the button only says it was done. An own action with no `action` (an older
  * card) has no button.
  */
-export function acceptLabel(c: Pick<Challenge, 'proposal_kind' | 'action'>): string | null {
+export function acceptLabel(c: Pick<Challenge, 'proposal_kind' | 'action'> & { target?: ChallengeTarget }): string | null {
   switch (c.proposal_kind) {
-    case 'ticket_draft': return 'Create ticket'
-    case 'setting_change': return 'I changed it'
-    case 'own_action': return c.action ? 'Do it' : null
-    default: return 'Accept'
+    case 'ticket_draft': return BUTTONS.create_ticket
+    case 'setting_change': return BUTTONS.i_changed_it
+    case 'own_action': return c.action ? BUTTONS.do_it : null
+    default: return c.target === 'owner' ? BUTTONS.agree : BUTTONS.accept // #1281: an owner card without a proposal is answered with Agree
   }
+}
+
+/** Every button of a card, by name. The "?" next to the buttons explains each one: a name without a `BUTTON_HELP` text fails the build. */
+export const BUTTONS = {
+  create_ticket: 'Create ticket',
+  do_it: 'Do it',
+  i_changed_it: 'I changed it',
+  agree: 'Agree',
+  accept: 'Accept',
+  look_closer: 'Look closer',
+  dismiss: 'Dismiss…',
+  undo: 'Undo',
+} as const
+export type ButtonKey = keyof typeof BUTTONS
+
+/** What each button does, what it costs and whether it can be undone, in one short line (#1281). `{max}` is the look limit. */
+export const BUTTON_HELP: Record<ButtonKey, string> = {
+  create_ticket: 'Opens the proposed ticket on GitHub. Nothing is built until the ticket is started.',
+  do_it: 'Puts the note in line for a rewrite. The click is free, the rewrite uses a model later. You can undo it.',
+  i_changed_it: 'Only records that you changed the setting yourself.',
+  agree: 'Records your answer. Nothing else changes.',
+  accept: 'Takes the proposal and records it. Nothing else changes by itself.',
+  look_closer: 'A model reads one run of this card and adds what it finds. At most {max}. Changes nothing.',
+  dismiss: 'Closes the card. Your reason is kept.',
+  undo: 'Takes the change back.',
+}
+
+/** A run is in the evidence: only then can a look read it ("Look closer" is refused without one). */
+export const hasRunEvidence = (c: Pick<Challenge, 'evidence'>): boolean => c.evidence.some((e) => e.type === 'run' && e.ref.includes('/'))
+
+/** The buttons a card shows now, in the order of the actions bar. */
+export function shownButtons(c: Pick<Challenge, 'state' | 'proposal_kind' | 'action' | 'target' | 'evidence' | 'effect'>): ButtonKey[] {
+  const out: ButtonKey[] = []
+  if (c.state === 'your_call') {
+    const label = acceptLabel(c)
+    const key = (Object.keys(BUTTONS) as ButtonKey[]).find((k) => BUTTONS[k] === label)
+    if (key) out.push(key)
+  }
+  if (c.state === 'your_call' || c.state === 'new' || c.state === 'testing') {
+    out.push('dismiss')
+    if (hasRunEvidence(c)) out.push('look_closer')
+  }
+  if (c.state === 'applied' && (c.proposal_kind === 'own_action' || Boolean(c.effect))) out.push('undo')
+  return out
+}
+
+/** The short caption of each column of the board (design #1197). */
+export const COLUMN_CAPTION: Record<ChallengeState, string> = {
+  new: 'Not tested yet', testing: 'Check running', your_call: 'Needs you', applied: 'Following through', closed: 'Last 30 days',
+}
+
+/** How many cards each filter chip shows: "All" and each target. */
+export function filterCounts(list: Pick<Challenge, 'target'>[]): Record<ChallengeTarget | 'all', number> {
+  const out: Record<ChallengeTarget | 'all', number> = { all: list.length, brain: 0, run: 0, setup: 0, owner: 0 }
+  for (const c of list) out[c.target] += 1
+  return out
 }
 
 /** The undone card: the Undo was recorded on its effect. */

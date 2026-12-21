@@ -52,6 +52,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "2918e60a1d7e4b496a7daec72862581117df6ef1695e83570b2948d960d0fe7d",
         "ff5642e798e279f19b9ae0a3fa5b42ba62a70b374c6a3fc0b4943de29bc642c1",
         "47d1aad1ca419197126c2c2558c446c29318bf1002bf0c5ff892a58456f65110",  # #1276: an own action names its note, a ticket draft its parts
+        "2b70a3284b51b625347038603e5938f73312d87ec65b5dc3918439fd7aea8fb3",  # #1281: a look writes three plain texts (summary, gain, risk)
     }),
     "agent-ui.md": frozenset({
         "a3cffc51f1dcec8b1dabe65d1d82cc66c5648fc1f4be02d8dfda974c7077b195", "4faa117205af13423db682d6e0e300c9000b425cb044de44b8296847a19d4cb3",
@@ -90,7 +91,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
 
 
 _SEED_UPDATE_NOTES = {
-    "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain; it may also write one fact check, which the owner approves before it runs without network; an own action names its note, and a ticket draft has a title, the problem, the runs and what done means",
+    "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain; it may also write one fact check, which the owner approves before it runs without network; an own action names its note, and a ticket draft has a title, the problem, the runs and what done means; a look also writes three plain texts for the owner: in short, what you get and the risk",
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
     "agent-coder.md": "the Coder commits the API contract", "agent-reviewer.md": "the reviewer checks the API contract",

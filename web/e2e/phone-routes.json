@@ -254,8 +254,8 @@
       ]
     },
     {
-      "pattern": "/r/:repo/challenger",
-      "url": "/r/alpha/challenger",
+      "pattern": "/r/:repo/challenger/:id?",
+      "url": "/r/alpha/challenger/145",
       "area": "rest",
       "tabBar": true,
       "featureDirs": [
@@ -265,15 +265,6 @@
     {
       "pattern": "/r/:repo/challenger/rulings",
       "url": "/r/alpha/challenger/rulings",
-      "area": "rest",
-      "tabBar": true,
-      "featureDirs": [
-        "web/src/features/challenger/"
-      ]
-    },
-    {
-      "pattern": "/r/:repo/challenger/:id",
-      "url": "/r/alpha/challenger/1",
       "area": "rest",
       "tabBar": true,
       "featureDirs": [

@@ -14,7 +14,7 @@ from mifal.initialize import OLD_AGENT_SEED_HASHES, _seed_files
 #: sha256 of each seed agent prompt as shipped now. When you change a prompt, add its pin below to
 #: `OLD_AGENT_SEED_HASHES[name]` (and a line to `_SEED_UPDATE_NOTES`), then set the pin to the new hash.
 CURRENT: dict[str, str] = {
-    "agent-challenger.md": "2b70a3284b51b625347038603e5938f73312d87ec65b5dc3918439fd7aea8fb3",
+    "agent-challenger.md": "2060a89476795d40a81f5b2cc86fe1b492b94c32da3fffde0c6235b512002493",
     "agent-coder.md": "790d576a0cb90deeb0c41c20ff61d314efcdbaead7d34b674cace620abae2cec",
     "agent-data.md": "654f186f51e4640fa00f5d255114678814614074351d7410faed3fbbebdf8179",
     "agent-designer.md": "2bdb43f09f01992ba2a362103faa9b291a02809e92f709d5ad93cf090bcf3e4c",

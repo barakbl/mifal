@@ -813,6 +813,20 @@ def _challenger_default(req: AgentRequest) -> dict[str, Any]:
         "claim": "Fake claim: part of the run was done again.", "kind": kind, "evidence": evidence,
         "trade": "Fake trade: a look costs a little.",
         "ugly": "Fake ugly line: the rework may have been needed.",
+        **_fake_plain(prompt),
+    }
+
+
+def _fake_plain(prompt: str) -> dict[str, str]:
+    """#1281: the look's three plain texts. `[fake:look-no-plain]` leaves them out, `[fake:look-long-plain]` writes one too long:
+    the card is made either way."""
+    if "[fake:look-no-plain]" in prompt:
+        return {}
+    risk = "Fake risk: the rework may have been needed. This is one run." if "[fake:look-long-plain]" not in prompt else "x" * 400
+    return {
+        "summary": "Fake summary: part of the run was done again. Check whether that was needed.",
+        "gain": "Fake gain: tickets like it may cost less.",
+        "risk": risk,
     }
 
 

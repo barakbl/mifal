@@ -810,6 +810,8 @@ class ChallengeRow(SQLModel, table=True):
     action_note: str = ""
     #: what a measured rule (B5, B7, B10) saw when it made or last updated the card: text hash, share, bytes
     measure_json: str = "{}"
+    #: #1281: the three plain texts a look wrote (summary, gain, risk); a rule card's texts are made by code when it is read
+    plain_json: str = "{}"
 
 
 class ChallengeEffectRow(SQLModel, table=True):

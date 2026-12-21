@@ -27,6 +27,7 @@ export const REVIEW_DETAIL = detail({ ...TESTING_WITH_CHECK, state: 'your_call',
 
 export const DRAFT_TEXT = 'Name the matching type file in every web plan.\n\nThe Planner step reads the ticket, finds the web files it touches and lists the file under web/src/lib/api/types that matches each new type.\n\nDone when the plan of a web ticket names a type file, or says no type changes.'
 export const DRAFT_DETAIL = detail({ ...YOUR_CALL_CARD, evidence: [...YOUR_CALL_CARD.evidence, { type: 'note', ref: 'plans/web-type-file', fact: 'Read by 40 runs.' }], proposal_text: DRAFT_TEXT, trade: 'Plans get one line longer; about 12 fewer second code rounds a month.' })
+export const OWNER_DETAIL = detail({ ...OWNER_CARD, proposal_kind: 'none', proposal_text: '' })
 export const SETTING_DETAIL = detail({ ...OWNER_CARD, subject: 'Plan send-backs', trade: 'Fewer round trips; plans keep wording issues you may want fixed.' })
 export const NOTE_DONE_DETAIL = detail({ ...DONE_BY_CHALLENGER_CARD, linked_fact_checks: ['7'], effect: { text: 'the note is gone from 31 runs', metric: 'S2', direction: 'down', size: 1, window_days: 7, applied_at: '2026-12-18T09:00:00Z', due_at: '2026-12-27T09:00:00Z', status: 'pending' } }, { linked_note: 'deploy/eifo-restart-vm.md' })
 export const APPLIED_DETAIL = detail({ ...APPLIED_OWNER_CARD, outcome: null }, { followup: { ticket: 1194, merged_at: '2026-12-17T09:00:00Z', result: null } })

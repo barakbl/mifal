@@ -112,6 +112,7 @@ class ChallengeDraft:
     source: str = ""  # rule | look | owner; "" = `look` with `force_card`, `owner` for the owner target, else `rule`
     measure: dict[str, Any] = field(default_factory=dict)  # what a measured rule (B5, B7, B10) saw
     linked_ticket: int | None = None  # the open ticket that already fixes the cause: the card links it
+    plain: dict[str, str] = field(default_factory=dict)  # #1281: the look's own summary / gain / risk
 
 
 @dataclass
@@ -289,6 +290,7 @@ def _new_card(
         proposal_text=draft.proposal_text, trade=draft.trade, ugly=draft.ugly, cost_amount=draft.cost_amount,
         cost_unit=draft.cost_unit, state="new", created_at=_iso(now), updated_at=_iso(now), source=source,
         action=draft.action, action_note=draft.action_note, linked_ticket=draft.linked_ticket, measure_json=json.dumps(draft.measure, ensure_ascii=False),
+        plain_json=json.dumps(draft.plain, ensure_ascii=False),
     )
     s.add(card)
     s.flush()
@@ -403,7 +405,7 @@ def add_evidence(
 
 def adopt_proposal(
     engine: Engine, challenge_id: int, now: datetime, who: str, *, kind: str, text: str, trade: str = "", ugly: str = "",
-    action: str = "", action_note: str = "",
+    action: str = "", action_note: str = "", plain: dict[str, str] | None = None,
 ) -> bool:
     """A look on a card without a proposal: when the look proposes something, the card takes it (kind, text, trade, ugly)
     and goes to `your_call`, outside the queue of the rules. A proposal that is already there is never replaced."""
@@ -420,6 +422,8 @@ def adopt_proposal(
         if ugly:
             row.ugly = ugly
         row.source = "look"
+        if plain:
+            row.plain_json = json.dumps(plain, ensure_ascii=False)
         row.updated_at = _iso(now)
         s.add(row)
         _event(s, challenge_id, now, "proposal_added", who, text[:300], data={"proposal_kind": kind})

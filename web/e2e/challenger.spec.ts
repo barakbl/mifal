@@ -110,13 +110,13 @@ test.describe('Challenge card', () => {
   test('R13 About the owner', ({ page }) => one(page, [OWNER_CARD], 'R13', 'about-the-owner', 'Your call'))
   test('R61 evidence level and the fact check script, expected and last result', async ({ page }) => {
     await one(page, [TESTING_CARD], 'R61', 'fact-check-script', 'Testing')
-    await expect(page.getByTestId('card-fact-checks')).toContainText('expects 1200, last result: running')
+    await expect(page.getByTestId('card-fact-checks')).toHaveCount(0) // the script is only in the drawer
     await expect(page.getByTestId('card-evidence')).toContainText('Fact check')
   })
   test('R62 cost today, expected effect and the deadline after apply', async ({ page }) => {
     await one(page, [APPLIED_OWNER_CARD], 'R62', 'cost-and-expected-effect', 'Applied by you')
     await expect(page.getByTestId('card-cost')).toHaveText('$15.80 a week')
-    await expect(page.getByTestId('card-effect')).toContainText('Judged around 29 Dec.')
+    await expect(page.getByTestId('card-effect')).toHaveCount(0) // the expected effect is in the drawer
   })
 })
 
