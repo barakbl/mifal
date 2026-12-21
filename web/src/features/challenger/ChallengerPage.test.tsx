@@ -5,19 +5,20 @@ import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import ChallengerPage from './ChallengerPage'
 import BudgetPage from './BudgetPage'
+import { DRAFT_DETAIL } from './detailFixtures'
 import { APPLIED_OWNER_CARD, BUDGET_AT, BUDGET_NEAR, BUDGET_UNDER, CLOSED_CARDS, DONE_BY_CHALLENGER_CARD, FEW, FORTY, NEW_CARD, OWNER_CARD, TESTING_CARD, YOUR_CALL_CARD } from './fixtures'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getChallenges: vi.fn(), getChallengeBudgetFull: vi.fn(), undoChallenge: vi.fn(), getChallengeDropped: vi.fn(), getChallengeLastLook: vi.fn(), setFeature: vi.fn(), getFeatures: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getChallenges: vi.fn(), getChallenge: vi.fn(), getFactCheck: vi.fn(), getGlobalSettings: vi.fn(), listRuns: vi.fn(), getChallengeBudgetFull: vi.fn(), undoChallenge: vi.fn(), getChallengeDropped: vi.fn(), getChallengeLastLook: vi.fn(), setFeature: vi.fn(), getFeatures: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
-function page(query = '', mobile = false) {
+function page(query = '', mobile = false, id = '') {
   stubMatchMedia(mobile)
-  return renderApp(<ChallengerPage />, { path: `/r/widgets/challenger${query}`, route: '/r/:repo/challenger' })
+  return renderApp(<ChallengerPage />, { path: `/r/widgets/challenger${id}${query}`, route: '/r/:repo/challenger/:id?' })
 }
 
 beforeEach(() => {
@@ -28,13 +29,70 @@ beforeEach(() => {
   m.getChallengeDropped.mockResolvedValue({ dropped: 0 })
   m.getChallengeLastLook.mockResolvedValue(null)
   m.getFeatures.mockResolvedValue({ toggles: [], new: [] })
+  m.getChallenge.mockResolvedValue(DRAFT_DETAIL)
+  m.getGlobalSettings.mockResolvedValue({ challenger: { look_max_usd: 1 } })
+  m.listRuns.mockResolvedValue([])
 })
 
 describe('ChallengerPage', () => {
-  it('marks the card named by ?open=', async () => {
-    page(`?open=${YOUR_CALL_CARD.id}`)
-    const card = await screen.findByTestId(`challenge-${YOUR_CALL_CARD.id}`)
-    expect(card).toHaveAttribute('data-opened', 'true')
+  it('opens the drawer of the card named by an older ?open= link', async () => {
+    const { router } = page(`?open=${YOUR_CALL_CARD.id}`)
+    expect(await screen.findByTestId('challenge-drawer')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe(`/r/widgets/challenger/${YOUR_CALL_CARD.id}`)
+  })
+
+  it('opens the board with the drawer of the card at its address, over the board', async () => {
+    page('', false, `/${YOUR_CALL_CARD.id}`)
+    const drawer = await screen.findByTestId('challenge-drawer')
+    expect(await within(drawer).findByTestId('detail-title')).toHaveTextContent(DRAFT_DETAIL.title)
+    expect(screen.getByTestId('challenger-board')).toBeInTheDocument()
+    expect(within(drawer).getByTestId('plain-summary')).toHaveTextContent(DRAFT_DETAIL.plain.summary)
+  })
+
+  it('a click on a card opens the drawer and Esc closes it, back on the board with the same filter', async () => {
+    const { router } = page('?target=run')
+    await userEvent.click(await within(await screen.findByTestId(`challenge-${YOUR_CALL_CARD.id}`)).findByRole('link'))
+    expect(await screen.findByTestId('challenge-drawer')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe(`/r/widgets/challenger/${YOUR_CALL_CARD.id}`)
+    expect(router.state.location.search).toBe('?target=run')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('challenge-drawer')).toBeNull())
+    expect(router.state.location.pathname).toBe('/r/widgets/challenger')
+    expect(router.state.location.search).toBe('?target=run')
+    expect(screen.getByTestId('filter-run')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('the close button of the drawer leads back to the board', async () => {
+    const { router } = page('', false, `/${YOUR_CALL_CARD.id}`)
+    await screen.findByTestId('detail-title')
+    await userEvent.click(screen.getByTestId('drawer-close'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/challenger'))
+  })
+
+  it('an unknown card says so in the drawer', async () => {
+    m.getChallenge.mockRejectedValue(new HttpError(404, 'error: no challenge 999. next: open one from the board'))
+    page('', false, '/999')
+    expect(await screen.findByText(/no challenge 999/)).toBeInTheDocument()
+    expect(screen.getByTestId('challenger-board')).toBeInTheDocument()
+  })
+
+  it('starts with All, each filter shows its count, and each column has its caption', async () => {
+    page()
+    await screen.findByTestId('challenger-board')
+    const filters = screen.getByTestId('challenger-filters')
+    expect(within(filters).getAllByRole('button')[0]).toHaveTextContent(/^All\s*\d+$/)
+    expect(screen.getByTestId('count-all')).toHaveTextContent(String(FEW.length))
+    for (const t of ['brain', 'run', 'setup', 'owner'] as const) expect(screen.getByTestId(`count-${t}`)).toHaveTextContent(String(FEW.filter((c) => c.target === t).length))
+    expect(['new', 'testing', 'your_call', 'applied', 'closed'].map((s) => screen.getByTestId(`caption-${s}`).textContent)).toEqual(
+      ['Not tested yet', 'Check running', 'Needs you', 'Following through', 'Last 30 days'])
+    await userEvent.click(screen.getByTestId('filter-owner'))
+    await userEvent.click(screen.getByTestId('filter-all'))
+    expect(screen.getByTestId('filter-all')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('has "Challenge this…" on the board', async () => {
+    page()
+    expect(await screen.findByTestId('challenge-this')).toHaveTextContent('Challenge this…')
   })
 
   it('shows an empty state when there is nothing to doubt', async () => {
@@ -148,29 +206,31 @@ describe('ChallengeCard states', () => {
     return { card, footer: within(card).getByTestId('card-footer') }
   }
 
-  it('New: the title is a question and the ugly line is there; no verdict', async () => {
+  it('New: the title is a question and the summary is there; no verdict', async () => {
     const { card, footer: f } = await footer(NEW_CARD)
     expect(within(card).getByTestId('card-title').textContent).toMatch(/\?$/)
-    expect(within(card).getByTestId('card-ugly')).toHaveTextContent('The ugly part:')
+    expect(within(card).getByTestId('card-summary')).toHaveTextContent(NEW_CARD.plain.summary)
     expect(f).toHaveTextContent('New')
     expect(within(card).getByTestId('card-evidence')).toHaveTextContent('Data')
   })
-  it('Testing: shows the fact check script', async () => {
+  it('Testing: the card is short, the fact check script is only in the drawer', async () => {
     const { card, footer: f } = await footer(TESTING_CARD)
     expect(f).toHaveTextContent('Testing')
-    expect(within(card).getByTestId('card-fact-checks')).toHaveTextContent('MERGE_CHECK_TIMEOUT_S')
+    expect(within(card).queryByTestId('card-fact-checks')).toBeNull()
+    expect(card.textContent).not.toContain('MERGE_CHECK_TIMEOUT_S')
     expect(within(card).getByTestId('card-evidence')).toHaveTextContent('Fact check')
   })
-  it('Your call: waits for you, with the proposal', async () => {
+  it('Your call: waits for you; the facts and the proposal are not on the card', async () => {
     const { card, footer: f } = await footer(YOUR_CALL_CARD)
     expect(f).toHaveTextContent('Your call')
-    expect(within(card).getByTestId('card-proposal')).toHaveTextContent('Planner names the matching type file')
+    expect(within(card).queryByTestId('card-proposal')).toBeNull()
+    expect(within(card).queryByTestId('card-facts')).toBeNull()
   })
-  it('Applied by owner: the ticket, the expected effect and the day it is judged', async () => {
+  it('Applied by owner: the ticket on the one state line', async () => {
     const { card, footer: f } = await footer(APPLIED_OWNER_CARD)
     expect(f).toHaveTextContent('Applied by you')
     expect(f).toHaveTextContent('#1194')
-    expect(within(card).getByTestId('card-effect')).toHaveTextContent('Judged around 29 Dec.')
+    expect(within(card).queryByTestId('card-effect')).toBeNull()
     expect(within(card).queryByTestId('card-undo')).toBeNull()
   })
   it('Done by the Challenger: Undo calls the undo API and refetches', async () => {
@@ -201,15 +261,15 @@ describe('ChallengeCard states', () => {
 })
 
 describe('R75/R77 every card', () => {
-  it('has a title that is a question and its own ugly line, with no verdict', async () => {
+  it('has a title that is a question and its summary, and never "the ugly part", with no verdict', async () => {
     m.getChallenges.mockResolvedValue(FORTY)
     page('?view=list')
     await screen.findByTestId(`challenge-${FORTY[0].id}`)
     for (const c of FORTY) {
       const card = screen.getByTestId(`challenge-${c.id}`)
       expect(within(card).getByTestId('card-title').textContent).toMatch(/\?$/)
-      expect(c.ugly.length).toBeGreaterThan(0)
-      expect(within(card).getByTestId('card-ugly')).toHaveTextContent(c.ugly)
+      expect(within(card).getByTestId('card-summary')).toHaveTextContent(c.plain.summary)
+      expect(within(card).queryByTestId('card-ugly')).toBeNull()
     }
   })
 })

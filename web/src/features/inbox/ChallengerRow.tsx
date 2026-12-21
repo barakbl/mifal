@@ -100,7 +100,7 @@ function DidNotWork({ item, ch }: { item: AttentionItem; ch: AttentionChallenger
         <Button type="button" size="sm" variant="outline" className={btn} data-testid="inbox-undo" disabled={undo.isPending} onClick={() => undo.mutate()}>
           {undo.isPending ? <LoaderCircleIcon aria-hidden className="animate-spin" /> : <Undo2Icon aria-hidden />}Undo
         </Button>
-        <Button size="sm" variant="ghost" className={btn} nativeButton={false} render={<Link to={`${repoPath(item.repo, '/challenger')}?open=${ch.challenge_id}`} data-testid="inbox-action" />}>Open the card</Button>
+        <Button size="sm" variant="ghost" className={btn} nativeButton={false} render={<Link to={repoPath(item.repo, `/challenger/${ch.challenge_id}`)} data-testid="inbox-action" />}>Open the card</Button>
       </div>
       {undo.isError && <p role="alert" data-testid="inbox-error" className="text-sm text-status-fail-text">{errText(undo.error)}</p>}
     </>
@@ -112,7 +112,7 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
   const ch = item.challenger
   const [dismissing, setDismissing] = useState(false)
   if (!ch) return null
-  const open = ch.look === 'requests' || ch.look === 'fact_check_approval' ? repoPath(item.repo, `/challenger/${ch.challenge_id}`) : `${repoPath(item.repo, '/challenger')}?open=${ch.challenge_id}`
+  const open = repoPath(item.repo, `/challenger/${ch.challenge_id}`) // the drawer of the card (#1281)
   const waited = waitingLabel(item.since, now)
   const label = { your_call: 'Your call', owner: 'About you', did_not_work: 'Did not work', retired_note: 'Note retired by the Challenger', requests: 'The Challenger asks', fact_check_approval: 'Fact check to allow' }[ch.look]
   const when = ch.look === 'retired_note' && item.since ? dayLabel(item.since) : null

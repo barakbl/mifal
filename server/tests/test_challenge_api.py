@@ -59,6 +59,30 @@ def test_accept(client, on):
     assert client.post(f"{C}/{cid}/accept").json()["state"] == "applied"
 
 
+def test_agree_on_an_owner_card_records_the_answer_and_nothing_else(client, on):
+    cid = card(client, "owner", "pattern", "your_call")
+    body = client.post(f"{C}/{cid}/accept").json()
+    assert body["state"] == "applied" and body["effect"] is None
+    assert [e["kind"] for e in client.get(f"{C}/{cid}").json()["events"]][-1] == "state"
+
+
+def test_the_plain_texts_name_a_note_by_its_title(client, on, monkeypatch):
+    from types import SimpleNamespace
+
+    from mifal import brain_index
+
+    note = "repos/o/r/gotchas/merging-main-can-trip-the-states-guard-test"
+    monkeypatch.setattr(brain_index, "list_notes", lambda vault, repo=None: [SimpleNamespace(id=note, title="Merging main can trip the states guard test")])
+    c = ctx_of(client)
+    c.project.mifal_dir.joinpath("runtime", "5", "runs", "1").mkdir(parents=True, exist_ok=True)
+    d = ch.ChallengeDraft(target="brain", kind="B3", subject=note, title="Does it change anything?", claim="The failure was fixed in 1 of 2 fix rounds that had the note; the rate without a warning is 52%.",
+                          cost_usd=10, evidence=[{"type": "run", "ref": "5/1", "fact": "x"}])
+    cid = ch.open_challenge(c.engine, ch.RuntimePaths(c.project), d, NOW, home=c.project.home, note_exists=lambda _i: True).challenge_id
+    plain = client.get(f"{C}/{cid}").json()["plain"]
+    assert plain["summary"].startswith('The note "Merging main can trip the states guard test" doesn\'t seem to help.')
+    assert client.get(C).json()[0]["plain"] == plain
+
+
 def test_dismiss_needs_a_reason(client, on):
     cid = card(client)
     r = client.post(f"{C}/{cid}/dismiss", json={})

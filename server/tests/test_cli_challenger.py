@@ -59,6 +59,16 @@ def test_list_and_show(fake):
     assert out.exit_code == 0 and "run 5/1 - 3 rounds" in out.stdout and "new -> your_call by challenger" in out.stdout
 
 
+def test_show_prints_the_three_plain_texts(fake):
+    plain = {"summary": "A note does not help.", "gain": "Agents read one text less.", "risk": "Only 2 cases, so it may be chance."}
+    orig = fake.get
+    fake.get = lambda path: {**orig(path), "plain": plain} if path.startswith("/challenges/") else orig(path)
+    out = runner.invoke(app, ["challenger", "show", "7"])
+    assert "in short: A note does not help." in out.stdout
+    assert "what you get: Agents read one text less." in out.stdout
+    assert "the risk: Only 2 cases, so it may be chance." in out.stdout
+
+
 def test_accept_and_dismiss_post(fake):
     assert runner.invoke(app, ["challenger", "accept", "7"]).exit_code == 0
     out = runner.invoke(app, ["challenger", "dismiss", "7", "--reason", "already decided"])

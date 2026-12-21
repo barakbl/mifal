@@ -10,7 +10,9 @@ function card(s: Seed): Challenge {
   return {
     kind: 'R1', subject: '', pattern_key: `p-${s.id}`, claim: '', evidence: [], evidence_level: 1, proposal_kind: 'none', proposal_text: '', trade: '',
     ugly: 'The pattern may come from a few large tickets.', cost_amount: null, cost_unit: '', outcome: null, linked_ticket: null, linked_fact_checks: [],
-    created_at: '2026-12-16T08:12:00Z', updated_at: '2026-12-16T09:40:00Z', ...s,
+    created_at: '2026-12-16T08:12:00Z', updated_at: '2026-12-16T09:40:00Z',
+    plain: { summary: 'The pattern shows in the data. Check whether it is real.', gain: 'Fewer repeated rounds, so tickets cost less.', risk: 'The pattern may come from a few large tickets.' },
+    ...s,
   }
 }
 

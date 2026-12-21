@@ -102,13 +102,13 @@ test.describe('Challenge detail', () => {
     })
   })
 
-  test('R19 phone: the actions are a bar at the bottom', async ({ page }) => {
+  test('R19 phone: the drawer is a full-screen sheet and the actions are its footer', async ({ page }) => {
     await stub(page)
     await page.setViewportSize({ width: 360, height: 780 })
     await open(page, 145)
     await shoot(page, 'R19', 'challenge-detail', 'phone', visible(page, 'actions-bar'))
     const box = await page.getByTestId('actions-bar').boundingBox()
-    expect(box!.y + box!.height).toBeGreaterThan(650) // above the 3.5rem tab bar, not under it
+    expect(box!.y + box!.height).toBeGreaterThan(650) // the footer sits at the bottom of the sheet
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
   })
 })

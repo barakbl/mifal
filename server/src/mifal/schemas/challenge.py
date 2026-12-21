@@ -43,6 +43,14 @@ class ChallengeEffect(BaseModel):
     undone_at: str | None = None
 
 
+class ChallengePlain(BaseModel):
+    """#1281: the three plain texts of a card, always filled, at most 2 short sentences each (docs/challenger.md "Plain texts")."""
+
+    summary: str  # In short: what was found and what is proposed
+    gain: str  # What you get: what is better after the change
+    risk: str  # The risk: what can go wrong, and how sure this is
+
+
 class Challenge(BaseModel):
     id: int
     target: str
@@ -59,6 +67,7 @@ class Challenge(BaseModel):
     action_note: str = ""  # ... and the note it is for
     trade: str = ""
     ugly: str = ""
+    plain: ChallengePlain
     cost_amount: float | None = None
     cost_unit: str = ""
     state: str
@@ -295,7 +304,16 @@ class ChallengerLook(BaseModel):
     own_action_note: str = ""  # ... and the id of the note it is for
     trade: str = ""
     ugly: str = ""
+    summary: str = ""  # #1281: In short, in plain words (at most 2 short sentences); a missing or too long one never drops the card
+    gain: str = ""  # What you get
+    risk: str = ""  # The risk, and how sure this is
     fact_check: LookFactCheck | None = None  # at most one, and none is normal
+
+    @field_validator("summary", "gain", "risk", mode="before")
+    @classmethod
+    def _lenient_plain(cls, v: object) -> object:
+        """A plain text that is not a string is empty: the card shows its claim, trade or ugly line instead."""
+        return v.strip() if isinstance(v, str) else ""
 
     @field_validator("fact_check", mode="before")
     @classmethod

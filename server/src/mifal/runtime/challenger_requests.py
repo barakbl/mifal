@@ -335,11 +335,13 @@ def update_card(engine: Any, challenge_id: int, now: datetime, look: Any, draft:
         row.title, row.claim = look.title, look.claim
         if row.proposal_kind == "none":
             row.proposal_text, row.trade, row.ugly = look.proposal_text, look.trade, look.ugly
+        if row.source == "look" or row.proposal_kind == "none":
+            row.plain_json = json.dumps({k: getattr(look, k) for k in ("summary", "gain", "risk") if getattr(look, k)}, ensure_ascii=False)
         row.updated_at = now.isoformat()
         s.add(row)
         s.commit()
     if draft is not None and draft.proposal_kind != "none":
         challenges.adopt_proposal(
             engine, challenge_id, now, "challenger", kind=draft.proposal_kind, text=draft.proposal_text, trade=draft.trade,
-            ugly=draft.ugly, action=draft.action, action_note=draft.action_note,
+            ugly=draft.ugly, action=draft.action, action_note=draft.action_note, plain=draft.plain,
         )

@@ -163,6 +163,10 @@ def format_challenge(c: dict[str, Any], *, color: bool) -> list[str]:
         f"{style('#' + str(c['id']), 'blue', color=color)} {style(clean(c['title']), bold=True, color=color)}",
         f"  {c['kind']} · {c['target']} · {c['state']}" + (f" ({c['outcome']})" if c.get("outcome") else "") + f" · evidence level {c.get('evidence_level', 1)}",
     ]
+    plain = c.get("plain") or {}
+    for label, key in (("in short", "summary"), ("what you get", "gain"), ("the risk", "risk")):  # #1281
+        if plain.get(key):
+            lines.append(f"  {label}: {one_line(plain[key], 240)}")
     if c.get("claim"):
         lines.append(f"  claim: {one_line(c['claim'], 200)}")
     for e in c.get("evidence") or []:

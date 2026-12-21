@@ -1,13 +1,12 @@
 import { CheckCircle2Icon, CircleDashedIcon, FlaskConicalIcon, HourglassIcon, PlayCircleIcon, Undo2Icon, UserRoundIcon, XCircleIcon } from 'lucide-react'
-import { useSearchParams } from 'react-router'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { Challenge } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { useUndoChallenge } from './hooks'
-import { costLabel, dayLabel, doneByChallenger, EVIDENCE_LABEL, OUTCOME_LABEL, TARGET_LABEL } from './lib'
+import { cardRef, costLabel, dayLabel, doneByChallenger, EVIDENCE_LABEL, OUTCOME_LABEL, TARGET_LABEL } from './lib'
 
 const OUTCOME_TONE: Record<string, string> = {
   worked: 'text-emerald-700 dark:text-emerald-400',
@@ -20,7 +19,7 @@ const OUTCOME_TONE: Record<string, string> = {
 function DoneFooter({ c }: { c: Challenge }) {
   const undo = useUndoChallenge(useRepoId())
   return (
-    <div className="grid gap-1.5 text-xs" data-testid="card-footer">
+    <div className="relative z-10 grid gap-1.5 text-xs" data-testid="card-footer">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5"><PlayCircleIcon className="size-3.5 shrink-0 text-primary" aria-hidden /> Done by the Challenger · {dayLabel(c.updated_at)}</span>
         <Button type="button" variant="outline" size="sm" disabled={undo.isPending} onClick={() => undo.mutate(c.id)} data-testid="card-undo" className="max-md:h-11">
@@ -69,55 +68,30 @@ function Footer({ c }: { c: Challenge }) {
   }
 }
 
-/** What the change was supposed to do and when it is judged (an applied change only). */
-function Effect({ c }: { c: Challenge }) {
-  const expected = c.effect?.text || c.trade
-  if (c.state !== 'applied' || !expected) return null
-  return (
-    <p className="text-xs text-muted-foreground" data-testid="card-effect">
-      <span className="font-medium text-foreground">Expected effect:</span> {expected}{c.effect?.due_at && <> <span className="whitespace-nowrap">Judged around {dayLabel(c.effect.due_at)}.</span></>}
-    </p>
-  )
-}
-
-/** One challenge, on the board or in the ranked list: the doubt as a question, the facts, and its own "ugly" line. */
+/** One challenge on the board or in the ranked list: short. The facts, the fact check and "the ugly part" are in the drawer it opens. */
 export function ChallengeCard({ c }: { c: Challenge }) {
   const repo = useRepoId()
+  const location = useLocation()
   const owner = c.target === 'owner'
-  // `?open=<id>` (the Inbox, the daily and the dashboard link here): scroll to this card and mark it.
-  const [params] = useSearchParams()
-  const opened = params.get('open') === String(c.id)
   return (
     <article
       data-testid={`challenge-${c.id}`}
       data-state={c.state}
-      data-opened={opened || undefined}
-      ref={opened ? (el) => el?.scrollIntoView?.({ block: 'center' }) : undefined}
-      tabIndex={opened ? -1 : undefined}
-      className={cn('grid min-w-0 gap-2.5 rounded-xl border bg-card p-3.5 shadow-[var(--shadow-card)]', owner && 'border-primary/30', opened && 'ring-2 ring-primary')}
+      className={cn('relative grid min-w-0 gap-2 rounded-xl border bg-card p-3.5 shadow-[var(--shadow-card)] focus-within:ring-2 focus-within:ring-ring/60 hover:border-primary/40', owner && 'border-primary/30')}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge variant={owner ? 'default' : 'secondary'} data-testid="card-target">{owner ? 'About you' : TARGET_LABEL[c.target]}</Badge>
+        <span className="font-mono text-xs text-muted-foreground" data-testid="card-id">{cardRef(c.id)}</span>
         <Badge variant="outline" data-testid="card-evidence">{EVIDENCE_LABEL[c.evidence_level] ?? `Level ${c.evidence_level}`}</Badge>
         <span className="ml-auto text-xs font-medium tabular-nums text-foreground" data-testid="card-cost">{costLabel(c)}</span>
       </div>
       <h3 className="text-sm leading-snug font-semibold text-balance" data-testid="card-title">
-        <Link to={repoPath(repo, `/challenger/${c.id}`)} className="rounded-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{c.title}</Link>
+        <Link
+          to={{ pathname: repoPath(repo, `/challenger/${c.id}`), search: location.search }} state={{ fromBoard: true }}
+          className="rounded-sm outline-none hover:underline focus-visible:underline after:absolute after:inset-0 after:rounded-xl after:content-['']"
+        >{c.title}</Link>
       </h3>
-      {c.evidence.length > 0 && (
-        <ul className="grid gap-0.5 text-xs text-muted-foreground" data-testid="card-facts">
-          {c.evidence.slice(0, 3).map((e, i) => <li key={`${e.type}:${e.ref}:${i}`}>{e.fact || `${e.type} ${e.ref}`}</li>)}
-        </ul>
-      )}
-      {c.linked_fact_checks.length > 0 && (
-        <p className="text-xs text-muted-foreground" data-testid="card-fact-checks">
-          <span className="font-medium text-foreground">Fact check:</span>{' '}
-          {c.linked_fact_checks.map((f) => <code key={f} className="rounded bg-muted px-1 font-mono text-[11px] break-all">{f}</code>)}
-        </p>
-      )}
-      {c.proposal_text && <p className="text-xs" data-testid="card-proposal"><span className="font-medium">Proposal:</span> {c.proposal_text}</p>}
-      <Effect c={c} />
-      {c.ugly && <p className="rounded-md bg-muted/60 px-2 py-1.5 text-xs text-muted-foreground" data-testid="card-ugly"><span className="font-medium text-foreground">The ugly part:</span> {c.ugly}</p>}
+      <p className="line-clamp-3 text-xs text-muted-foreground" data-testid="card-summary">{c.plain.summary}</p>
       <Footer c={c} />
     </article>
   )

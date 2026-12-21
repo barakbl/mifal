@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 
 from mifal import challenges, features
 from mifal.db import (
-    ChallengeRow, IssueRow, RulingRow, RunRow, ScorecardRow, SuggestionRow, TriageRow, create_tables, make_engine,
+    ChallengeEffectRow, ChallengeRow, IssueRow, RulingRow, RunRow, ScorecardRow, SuggestionRow, TriageRow, create_tables, make_engine,
 )
 from mifal.runtime import challenger_cards, challenger_owner as co
 from mifal.runtime.paths import RuntimePaths
@@ -233,6 +233,35 @@ def test_a_fourth_card_waits_until_one_is_answered(engine):
     assert open_keys(engine) == {"A", "C", "D"}
 
 
+def test_an_owner_card_without_a_proposal_waits_in_your_call_and_a_fourth_card_waits_in_the_queue(engine):
+    ps = [pat(k) for k in ("A", "B", "C", "D")]
+    run_sweep(engine, ps)
+    assert {c.pattern_key: c.state for c in cards(engine).values()} == {"A": "your_call", "B": "your_call", "C": "your_call"}
+    assert all(c.proposal_kind == "none" and c.source == "owner" for c in cards(engine).values())
+    assert "D" not in cards(engine)
+
+
+def test_agree_on_an_owner_card_records_the_answer_and_nothing_else(engine):
+    run_sweep(engine, [pat("A")])
+    card = cards(engine)["A"]
+    row = challenges.accept(engine, card.id, NOW, "owner")
+    assert row.state == "applied"
+    with Session(engine) as s:
+        assert s.exec(select(ChallengeEffectRow)).all() == []
+
+
+def test_owner_cards_that_wait_in_new_move_to_your_call_once(engine):
+    run_sweep(engine, [pat("A")])
+    with Session(engine) as s:
+        c = s.exec(select(ChallengeRow)).one()
+        c.state = "new"  # a card made before #1281
+        s.add(c)
+        s.commit()
+    assert challenger_cards.ask_waiting(engine, NOW) == 1
+    assert cards(engine)["A"].state == "your_call"
+    assert challenger_cards.ask_waiting(engine, NOW) == 0
+
+
 def test_an_owner_card_shows_in_the_inbox_list_with_its_cases(engine):
     run_sweep(engine, [pat("A", 4)])
     card = cards(engine)["A"]
@@ -261,7 +290,7 @@ def test_a_pattern_raised_again_refreshes_its_card(engine):
 def test_a_pattern_the_owner_answered_is_not_raised_again_until_its_cases_grow(engine):
     run_sweep(engine, [pat("A", 3)], now=ago(2))
     card = cards(engine)["A"]
-    challenges.transition(engine, card.id, "your_call", ago(2), who="owner")
+    assert card.state == "your_call"  # #1281: an owner card waits for the owner's answer at once
     challenges.accept(engine, card.id, ago(2), "owner")
     assert run_sweep(engine, [pat("A", 3)]) == 0
     assert run_sweep(engine, [pat("A", 4)]) == 1
@@ -336,7 +365,7 @@ def test_on_a_sweep_opens_a_card_once(engine, paths, project):
     assert [p.key for p in challenger_cards.sweep(paths, engine, project.home, NOW)] == ["O1"]
     challenger_cards.sweep(paths, engine, project.home, NOW)
     (card,) = cards(engine).values()
-    assert card.state == "new" and len(challenges.cases_of(engine, card.id)) == 3
+    assert card.state == "your_call" and len(challenges.cases_of(engine, card.id)) == 3
     ruling(engine, "O1", 3)
     assert challenger_cards.sweep(paths, engine, project.home, NOW) == []
 

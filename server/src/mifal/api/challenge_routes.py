@@ -11,7 +11,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import challenge_budget, challenge_effects, challenger_actions, challenger_followthrough, challenges, regression
+from .. import brain_index, challenge_budget, challenge_effects, challenger_actions, challenger_followthrough, challenger_texts, challenges, regression
 from ..runtime import challenger_look, challenger_requests
 from ..home import load_global_settings
 from ..db import ChallengeFollowupRow, ChallengeRow, RulingRow
@@ -39,8 +39,21 @@ def _refused(exc: challenges.ChallengeError) -> ApiError:
     return ApiError(exc.status, exc.message, "challenge_refused")
 
 
-def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None) -> dict:
+def _titles(ctx, rows: list[ChallengeRow]) -> dict[str, str]:
+    """The titles of the notes that cards name (#1281), read once for a request and only when a card needs one. A broken or
+    missing index gives `{}`: the text then uses the note's id as a plain title, never a path."""
+    if not any(challenger_texts.names_a_note(r) and challenger_texts.is_rule_card(r) for r in rows):
+        return {}
+    repo = brain_routes.repo_name(ctx)
+    try:
+        return {n.id: n.title for n in brain_index.list_notes(brain_routes.vault_of(ctx), repo) if n.title}
+    except Exception:  # noqa: BLE001 - the texts do not depend on the index
+        return {}
+
+
+def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None, titles: dict[str, str] | None = None) -> dict:
     return {
+        "plain": challenger_texts.plain_of(row, titles),
         "linked_note": follow.note_id or None if follow is not None else None,
         "followup": {"ticket": follow.ticket, "merged_at": follow.merged_at, "result": follow.result} if follow is not None else None,
         "id": row.id, "target": row.target, "kind": row.kind, "subject": row.subject, "pattern_key": row.pattern_key,
@@ -53,10 +66,10 @@ def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None) ->
     }
 
 
-def _full(engine, row: ChallengeRow, home=None) -> dict:
+def _full(engine, row: ChallengeRow, home=None, titles: dict[str, str] | None = None) -> dict:
     """The card, with its follow-through link (#1218) and its expected effect when it was applied (#1219)."""
     follow = challenger_followthrough.for_challenge(engine, row.id or 0, home)
-    return {**_challenge(row, follow), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0))}
+    return {**_challenge(row, follow, titles), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0))}
 
 
 def _ruling(row: RulingRow) -> Ruling:
@@ -72,7 +85,8 @@ def list_(request: Request, target: str | None = None, state: str | None = None)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
     ctx = ctx_of(request)
-    return [Challenge.model_validate(_full(ctx.engine, r, ctx.project.home)) for r in rows]
+    titles = _titles(ctx, rows)
+    return [Challenge.model_validate(_full(ctx.engine, r, ctx.project.home, titles)) for r in rows]
 
 
 # the fixed paths come before `/{challenge_id}`
@@ -270,7 +284,7 @@ def one(challenge_id: int, request: Request) -> ChallengeDetail:
     cases = [ChallengeCase(id=c.id or 0, run_ref=c.run_ref, cost_usd=c.cost_usd, at=c.at)
              for c in challenges.cases_of(engine, challenge_id)]
     return ChallengeDetail.model_validate(
-        {**_full(engine, row, ctx_of(request).project.home), "events": events, "cases": cases,
+        {**_full(engine, row, ctx_of(request).project.home, _titles(ctx_of(request), [row])), "events": events, "cases": cases,
          "requests": challenger_requests.requests_of(engine, challenge_id),
          "second_look_pending": challenger_requests.second_pending(engine, challenge_id)})
 
@@ -334,7 +348,7 @@ def accept(challenge_id: int, request: Request) -> Challenge:
             card = challenges.get_challenge(ctx.engine, challenge_id)
             effect = None
             did_action = False
-            if card.state == "your_call":  # any other state is refused by `accept`
+            if card.state == "your_call" and card.target != "owner":  # "Agree" on an owner card records the answer and nothing else (#1281)
                 effect = challenge_effects.new_effect(card, now, challenge_effects.baseline_of(ctx, card, now))
                 if card.proposal_kind == "own_action" and card.action:
                     _do_action(ctx, card, now)
@@ -348,7 +362,7 @@ def accept(challenge_id: int, request: Request) -> Challenge:
                 raise
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home))
+    return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home, _titles(ctx, [row])))
 
 
 def _do_action(ctx, card: ChallengeRow, now: datetime) -> None:
@@ -383,7 +397,7 @@ def undo(challenge_id: int, request: Request) -> Challenge:
         row = challenges.get_challenge(engine, challenge_id)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    return Challenge.model_validate(_full(engine, row))
+    return Challenge.model_validate(_full(engine, row, ctx.project.home, _titles(ctx, [row])))
 
 
 @router.post("/{challenge_id}/ticket", response_model=Challenge)
@@ -416,7 +430,7 @@ def ticket(challenge_id: int, body: ChallengeTicketRequest, request: Request) ->
         row = challenges.get_challenge(ctx.engine, challenge_id)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home))
+    return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home, _titles(ctx, [row])))
 
 
 @router.post("/{challenge_id}/dismiss", response_model=Challenge)
@@ -427,4 +441,4 @@ def dismiss(challenge_id: int, body: ChallengeDismissRequest, request: Request) 
         row = challenges.dismiss(ctx_of(request).engine, challenge_id, _now(), person_of(request), body.reason)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    return Challenge.model_validate(_full(ctx_of(request).engine, row))
+    return Challenge.model_validate(_full(ctx_of(request).engine, row, ctx_of(request).project.home, _titles(ctx_of(request), [row])))

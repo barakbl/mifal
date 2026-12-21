@@ -26,6 +26,16 @@ export interface ChallengeEffect {
   undone_at?: string | null
 }
 
+/** #1281: the three plain texts of a card, always filled, at most 2 short sentences each. */
+export interface ChallengePlain {
+  /** In short: what was found and what is proposed */
+  summary: string
+  /** What you get: what is better after the change */
+  gain: string
+  /** The risk: what can go wrong, and how sure this is */
+  risk: string
+}
+
 export interface Challenge {
   id: number
   target: ChallengeTarget
@@ -47,6 +57,7 @@ export interface Challenge {
   trade: string
   /** how the challenge itself may be wrong */
   ugly: string
+  plain: ChallengePlain
   cost_amount: number | null
   cost_unit: string
   state: ChallengeState

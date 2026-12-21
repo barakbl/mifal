@@ -53,7 +53,7 @@ describe('Challenger items of the Inbox', () => {
     expect(within(r).getByTestId('chip-cost')).toHaveTextContent('$38.40 a week')
     expect(within(r).getByTestId('inbox-waiting')).toHaveTextContent('waiting 4 d')
     expect(within(r).getByTestId('inbox-action')).toHaveTextContent('Read and decide')
-    expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger?open=145')
+    expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger/145')
   })
 
   it('Dismiss… needs a reason, sends it, and shows a refusal on the row', async () => {
@@ -77,7 +77,7 @@ describe('Challenger items of the Inbox', () => {
     expect(within(r).getByTestId('owner-cases')).toHaveTextContent('4 cases in 30 days')
     expect(r).toHaveTextContent('Dismiss with a reason and it becomes a ruling.')
     expect(within(r).getByTestId('inbox-action')).toHaveTextContent('See the cases')
-    expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger?open=141')
+    expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger/141')
     expect(within(r).getByTestId('challenger-dismiss')).toBeInTheDocument()
   })
 

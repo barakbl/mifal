@@ -15,7 +15,7 @@ from typing import Sequence
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from .. import brain, features
+from .. import brain, challenges, features
 from ..db import ChallengeCaseRow, ChallengeEventRow, ChallengeRow, RulingRow
 from ..home import load_global_settings
 from ..settings import load_settings
@@ -139,7 +139,7 @@ def promote(engine: Engine, patterns: Sequence[Pattern], cap: int, now: datetime
                 break
             card = ChallengeRow(
                 target="owner", kind=p.rule, subject=p.key, pattern_key=p.key, title=p.title, claim=p.text,
-                state="new", created_at=_iso(now), updated_at=_iso(now),
+                state="new", created_at=_iso(now), updated_at=_iso(now), source="owner",
             )
             s.add(card)
             s.flush()
@@ -148,8 +148,27 @@ def promote(engine: Engine, patterns: Sequence[Pattern], cap: int, now: datetime
                                     why=p.text, data_json=json.dumps({"cases": p.count})))
             s.delete(marker)
             opened += 1
+            _ask_owner(s, card, now, "an owner pattern waits for your answer")
         s.commit()
     return opened
+
+
+def _ask_owner(s: Session, card: ChallengeRow, now: datetime, why: str) -> None:
+    """#1281: an owner card has no proposal, so it goes to `your_call` at once: the owner answers it with "Agree" (records the
+    answer, changes nothing else) or "Dismiss" (a ruling). The cap of `owner_cards_open_max` counts it as it did in `new`."""
+    challenges._move(s, card, "your_call", now, "rule", why, None)  # noqa: SLF001 - the one writer of `state`
+
+
+def ask_waiting(engine: Engine, now: datetime) -> int:
+    """Move the owner cards that still wait in `new` (made before #1281) to `your_call`. Idempotent. Returns how many moved."""
+    with Session(engine) as s:
+        rows = s.exec(select(ChallengeRow).where(
+            ChallengeRow.target == "owner", ChallengeRow.state == "new", ChallengeRow.proposal_kind == "none",
+        ).order_by(col(ChallengeRow.id))).all()
+        for card in rows:
+            _ask_owner(s, card, now, "an owner pattern waits for your answer")
+        s.commit()
+    return len(rows)
 
 
 def sweep(paths: RuntimePaths, engine: Engine, home, now: datetime) -> list[Pattern]:
@@ -163,4 +182,5 @@ def sweep(paths: RuntimePaths, engine: Engine, home, now: datetime) -> list[Patt
         raised = gate(found, active_rulings(engine))
         raise_cards(engine, raised, now)
         promote(engine, raised, cap, now)
+        ask_waiting(engine, now)
     return raised
