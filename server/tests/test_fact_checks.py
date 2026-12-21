@@ -118,6 +118,12 @@ def test_a_check_flips_after_a_fixture_commit_and_raises_one_event(engine, git, 
     assert [r.result for r in fc.history(engine, cid)] == ["flipped", "flipped", "holds", "holds"]
 
 
+def test_a_script_whose_output_closes_before_it_exits_keeps_its_exit_code(engine, git, paths, home):
+    # the pipe reaches EOF while the script still runs: the runner waits for it instead of killing it into an `error`
+    row = run(engine, git, paths, home, make(engine, "exec >&- 2>&-; sleep 0.3; exit 0"))
+    assert row.last_result == "holds", f"{row.last_result}: {row.last_output}"
+
+
 def test_the_expected_exit_code_and_text(engine, git, paths, home):
     assert run(engine, git, paths, home, make(engine, "exit 3", expect_exit=3)).last_result == "holds"
     assert run(engine, git, paths, home, make(engine, "exit 3")).last_result == "flipped"

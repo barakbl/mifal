@@ -54,6 +54,7 @@ OUTPUT_TAIL = 4000
 MAX_OUTPUT_BYTES = 1 << 20
 #: how much of the end of the output is read back and matched against `expect_contains` (more than OUTPUT_TAIL)
 OUTPUT_WINDOW = 64 * 1024
+EXIT_GRACE_S = 2.0  # after the pipe closed: how long the script itself may take to be reaped before its group is killed
 WEEK = timedelta(days=7)
 HISTORY = 20
 #: at most this many checks run in one `run_due` pass (the pass is awaited by the hub's profile loop)
@@ -286,6 +287,11 @@ def _execute(
         pgid = proc.pid
         try:
             data, how = _collect(proc, time.monotonic() + timeout_s)
+            if how == "exit":
+                # EOF on the pipe comes while the script is still being torn down: killing the group now could turn a
+                # clean exit into -9 (an `error`). Let it be reaped first; only what outlives the grace is killed.
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=EXIT_GRACE_S)
             _kill_group(pgid)  # at the timeout or the overflow the script; after a normal end its leftovers
             try:
                 code = proc.wait(timeout=10)
