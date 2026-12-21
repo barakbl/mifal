@@ -145,6 +145,11 @@ class StubRuntime:
         self.calls.append(("claim", (number, workflow_id)))
         self._maybe_raise("claim")
 
+    async def recheck_design(self, number: int) -> int:
+        self.calls.append(("recheck_design", number))
+        self._maybe_raise("recheck_design")
+        return 2
+
     def _summary(self, ticket: str) -> RunSummary:
         return RunSummary(
             ticket=ticket, seq=1, kind="issue", status="queued", workflow_id=next(iter(self.active), None), issue=None,

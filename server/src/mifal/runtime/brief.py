@@ -748,17 +748,7 @@ def _design_shots(ctx: BriefContext) -> str:
     ref = m.group(1)
     head = f"## Design\n\nThis ticket was made from the design `docs/design/{ref}/`. "
     root = ctx.worktree / "docs" / "design" / ref
-    design: list[dict] = []
-    note = ""
-    try:
-        index = json.loads((root / "screenshots" / "index.json").read_text(encoding="utf-8"))
-        shots = [x for x in index.get("shots", []) if isinstance(x, dict)] if isinstance(index, dict) else []
-        for x in shots:
-            path = root / "screenshots" / f"{x.get('viewport')}-{x.get('theme')}" / str(x.get("file"))
-            if path.is_file():
-                design.append({**x, "path": path})
-    except (OSError, ValueError):
-        note = "Its folder is not in this worktree (the docs may not be merged yet): there are no design screenshots to compare with. "
+    design, note = spec_review.design_shots(root)
     built = spec_review.built_shots(ctx.run_dir)
     from . import layout_spec
 

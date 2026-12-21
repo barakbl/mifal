@@ -32,6 +32,7 @@ commands:
   issue retry          Retry the issue's last run.
   issue send-back      Send the issue back to the Coder for one more round: a new run on the same branch and PR, with a full retry budget.
   issue accept-design  Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason.
+  issue check-design   Run the design acceptance of a design umbrella again: the repo's own screenshot tests, compared with the design.
   idea add             Capture an idea.
   idea list            List the ideas of the repo, newest first (closed ones only with --closed).
   idea note            Add a note to an idea.
@@ -576,6 +577,26 @@ exit: 0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachabl
 changes: the running server and GitHub: closes the design umbrella with the reason
 needs: mifal serve running, a design umbrella; a person (refused inside a mifal agent)
 example: mifal issue accept-design 42 --reason "fine as it is" --yes
+```
+
+## mifal issue check-design
+
+```text
+mifal issue check-design N [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Run the design acceptance of a design umbrella again: the repo's own screenshot tests, compared with the design.
+args:
+  N  int, required  Issue number.
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket}
+exit: 0 started, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409: not a design umbrella, the check is off or running)
+changes: the running server and GitHub: runs the design acceptance of a design umbrella again (open or closed; a closed one stays closed); a failed check makes one fix ticket
+needs: mifal serve running, a design umbrella with its design on the base branch
+example: mifal issue check-design 42 --json
 ```
 
 ## mifal idea add

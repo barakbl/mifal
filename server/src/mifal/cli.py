@@ -1424,6 +1424,26 @@ def issue_accept_design(
     typer.echo(f"Accepted #{number} as it is.")
 
 
+@issue_app.command("check-design")
+@doc(changes="the running server and GitHub: runs the design acceptance of a design umbrella again (open or closed; a closed one stays closed); a failed check makes one fix ticket", needs="mifal serve running, a design umbrella with its design on the base branch", output="one text line; --json: {schema, ok, ticket}", example="mifal issue check-design 42 --json", exit="0 started, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409: not a design umbrella, the check is off or running)")
+def issue_check_design(
+    number: IssueArg,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Run the design acceptance of a design umbrella again: the repo's own screenshot tests, compared with the design."""
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/design-acceptance/recheck", f"run the design check of #{number} again", {})
+    _issue_call(lambda: client.post(f"/issues/{number}/design-acceptance/recheck", {}))
+    if cli_json.active():
+        cli_json.emit({"ok": True, "ticket": number})
+        return
+    typer.echo(f"Started the design check of #{number}. Its result is a comment on the umbrella.")
+
+
 # -- mifal board / triage / merged / completion / tui ----------------------------------------------
 
 

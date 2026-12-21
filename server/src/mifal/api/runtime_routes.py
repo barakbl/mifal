@@ -186,6 +186,7 @@ class RuntimeLike(Protocol):
 
     async def close_failed(self, number: int, req: CloseFailedRequest) -> None: ...
     async def accept_design(self, number: int, req: AcceptDesignRequest) -> None: ...
+    async def recheck_design(self, number: int) -> int: ...
 
     async def start_explore(self, mode: str = "full") -> RunSummary: ...
 
@@ -605,6 +606,22 @@ async def accept_design(number: IssueParam, body: AcceptDesignRequest, request: 
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return Response(status_code=204)
+
+
+@router.post("/issues/{number}/design-acceptance/recheck", status_code=202)
+async def recheck_design(number: IssueParam, request: Request) -> dict[str, Any]:
+    """Run the design acceptance of a design umbrella again (open or closed; a closed one stays closed)."""
+    try:
+        round_no = await _runtime(request).recheck_design(number)
+    except GitHubNotConfigured as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except GitHubError as exc:
+        if "not found" in str(exc).lower() or "404" in str(exc):
+            raise HTTPException(404, f"issue #{number} not found") from exc
+        raise HTTPException(502, f"GitHub: {exc}") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"ok": True, "ticket": number, "round": round_no}
 
 
 # -- runs --------------------------------------------------------------------------------------

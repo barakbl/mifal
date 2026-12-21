@@ -22,7 +22,7 @@ from .runtime.states import is_failed_or_interrupted
 from . import merge_manager as mm
 from . import merge_hold, risk_diff
 from .board import _merge_summary, _stale_merge
-from .db import ChallengeRow, IssueRow, RunRow
+from .db import ChallengeRow, IssueRow, RunRow, SettingRow
 from .runtime import integration
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import (
@@ -257,6 +257,35 @@ def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             repo=ctx.id, repo_name=name, workflow=wf, issue_number=number, title=issue.title if issue is not None else "",
             run_seq=run.seq if run is not None else None, summary=f"Umbrella #{number} is stuck" + (f": {failure}" if failure else ""),
             action="open_board", link=link,
+        ))
+    return out
+
+
+def _design_check_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """#1268: one item per design umbrella that closed without its design check because the check could not run (its
+    state says `unavailable` with `inbox`); a later check that ran replaces the state, and the item is gone."""
+    from . import design_acceptance
+
+    with Session(ctx.engine) as s:
+        rows = list(s.exec(select(SettingRow).where(col(SettingRow.key).like("design_acceptance:%"))))
+    out: list[AttentionItem] = []
+    for row in rows:
+        try:
+            data = json.loads(row.value_json)
+            number = int(row.key.split(":", 1)[1])
+        except (ValueError, IndexError):
+            continue
+        if not isinstance(data, dict) or data.get("status") != design_acceptance.UNAVAILABLE or not data.get("inbox"):
+            continue
+        with Session(ctx.engine) as s:
+            issue = s.get(IssueRow, number)
+        wf = issue.workflow_id if issue is not None else None
+        reason = " ".join(str(data.get("note") or "unknown reason").split())[:300]
+        out.append(AttentionItem(
+            id=_id("design_check", ctx.id, number, data.get("round")), kind="design_check",
+            repo=ctx.id, repo_name=name, workflow=wf, issue_number=number, title=issue.title if issue is not None else "",
+            summary=f"Umbrella #{number} closed without its design check: {reason}. Next: fix it, then `mifal issue check-design {number}`.",
+            action="open_board", link=repo_link(ctx.id, f"/w/{wf}" if wf else ""),
         ))
     return out
 
@@ -739,7 +768,7 @@ def build_repo(
     `raw` is the plain list the board manager's detectors read: no `manager` items, and no plain item hidden. The
     displayed list shows a manager item instead of the plain item of the same cause."""
     out: list[AttentionItem] = []
-    for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
+    for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("design checks", lambda: _design_check_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
                       ("setup", lambda: _setup_items(ctx, name)),
                       ("base", lambda: _base_items(ctx, name)),
                       ("base_red", lambda: _base_red_items(ctx, name)),

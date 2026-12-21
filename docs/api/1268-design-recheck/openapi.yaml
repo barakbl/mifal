@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info:
+  title: Design acceptance recheck
+  version: 1.0.0
+paths:
+  /api/issues/{number}/design-acceptance/recheck:
+    post:
+      summary: Run the design acceptance of a design umbrella again (open or closed; a closed one stays closed)
+      parameters:
+        - name: number
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      responses:
+        '202':
+          description: The check was started
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, ticket, round]
+                properties:
+                  ok: {type: boolean}
+                  ticket: {type: integer}
+                  round: {type: integer}
+              example: {ok: true, ticket: 12, round: 2}
+        '404':
+          description: No such issue
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: "issue #99 not found"}
+        '409':
+          description: Not a design umbrella, the check is off, no design folder on origin, or a check is running
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: "the design check of #12 is already running"}
