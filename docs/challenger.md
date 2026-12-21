@@ -48,16 +48,20 @@ Allowed transitions (all others are refused; nothing leaves `closed`, a pattern 
 |---|---|
 | `new` | `testing`, `your_call`, `closed` |
 | `testing` | `your_call`, `closed` |
-| `your_call` | `applied`, `closed` |
+| `your_call` | `applied`, `closed`, and `new` for a rule card only (#1279, see below) |
 | `applied` | `closed` |
 
-One more move exists, for the follow-through only: `applied` -> `your_call` when the fix did not change the fact (see Follow-through).
+One move is for the rules only: `your_call` -> `new`, when a waiting card proposes `queue_rewrite` for a note that has been queued for a re-check since (no owner, API or CLI call can make it). One more move exists, for the follow-through only: `applied` -> `your_call` when the fix did not change the fact (see Follow-through).
 
 `applied` closes as `worked` or `did_not_work`. `dismissed` needs a reason (see Owner cards). `not_proven` is for a challenge whose test did not prove it.
 
 **A card with a proposal waits (#1276).** A card made with a `proposal_kind` other than `none` goes to `your_call` at once, with a `state` event (`new` -> `your_call`, who = the maker). This holds for cards of rules, of looks and of the owner patterns that carry a proposal. A card without a proposal stays `new`. "Look closer" on a card without a proposal: when the look proposes something, the card takes it (`proposal_kind`, text, trade, ugly) and goes to `your_call`; a proposal that is already there is never replaced. A fact check that waits for approval or is running does not hold a card back: the card lists it in `linked_fact_checks`.
 
 **At most 3 cards of rules wait per target.** `challenges.RULE_WAIT_MAX = 3` cards with `source = rule` in `your_call` per target (`brain`, `run`, `setup`). The others stay `new` and move up when one leaves `your_call` (answered, dismissed), the ones with the most cases first, then the oldest. Owner cards keep their own limit (`owner_cards_open_max`); cards of paid looks (`source = look`) and over-limit own-action cards are not counted and never wait. `source` (`rule | look | owner`) is stored on the card; a look that gives a proposal to a rule card makes it a `look` card.
+
+**A card gives up its place when its note is already in line (#1279).** A rule card that proposes `queue_rewrite` for a note that already waits for a re-check (`brain_recheck.open_note_ids`) has nothing left to propose: it stays `new` and takes no place, and the next card moves up. A card already waiting in `your_call` whose note gets queued by someone else steps back to `new` (event `state`, "its note already waits for a re-check") in the next pass, and the next card moves up. When the re-check is done and a later pass still sees the finding, it moves up as usual. Cards of looks and of the owner never step back. "Do it" keeps its refusal (409, the note already waits).
+
+A rule's `setting_change` card always has a proposal text and a trade. S1 names the reviewer and its runs in 30 days and says: run it only for the files it is about (the node's `paths`), or take it out of the workflow; the trade is its cost in 30 days and what may be missed.
 
 ## The card rule
 

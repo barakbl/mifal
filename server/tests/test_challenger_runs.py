@@ -424,3 +424,21 @@ def test_r11_and_s9_cards_show_the_number_of_runs_and_actions(paths, engine, hom
     by = {d.kind: d for d in got}
     assert (by["R11"].cost_usd, by["R11"].cost_amount) == (0.0, cr.R11_MIN_RUNS)
     assert (by["S9"].cost_usd, by["S9"].cost_amount) == (0.0, 10)
+
+
+def test_s1_says_what_to_change_with_its_numbers(paths, engine, home):
+    _checked_runs(paths, engine, cr.S1_MIN_RUNS)
+    cr.weekly(paths, engine, CLOCK, home)
+    with Session(engine) as s:
+        card = s.exec(select(ChallengeRow).where(ChallengeRow.kind == "S1")).one()
+    assert "Code review" in card.proposal_text and f"{cr.S1_MIN_RUNS} runs" in card.proposal_text
+    assert "`paths`" in card.proposal_text and card.trade.strip()
+
+
+def test_no_setting_change_of_a_rule_is_drafted_without_a_text():
+    hits = {"limit:turns": [{"ticket": "1", "seq": i} for i in range(1, 9)]}
+    drafts = cr._limit_drafts([{"ticket": "1", "seq": i, "result": {"error_reason": "limit:turns"}} for i in range(1, 9)], "w")
+    assert any(d.kind == "S8" for d in drafts), hits
+    for d in drafts:
+        if d.proposal_kind == "setting_change":
+            assert d.proposal_text.strip() and d.trade.strip()

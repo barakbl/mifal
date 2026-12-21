@@ -102,12 +102,13 @@ def _open(
 def _draft(
     rule: str, target: str, subject: str, title: str, claim: str, evidence: list[dict[str, str]], run_ref: str,
     cost: float, cost_unit: str, proposal: str = "none", amount: float | None = None, text: str = "",
+    trade: str = "",
 ) -> ChallengeDraft:
     return ChallengeDraft(
         target=target, kind=rule, subject=subject, title=title, claim=claim, evidence=evidence, run_ref=run_ref,
         cost_usd=round(cost, 6), proposal_kind=proposal, ugly=UGLY[rule], cost_amount=round(cost if amount is None else amount, 2),
         cost_unit=cost_unit,
-        proposal_text=text,
+        proposal_text=text, trade=trade,
     )
 
 
@@ -353,6 +354,14 @@ def _limit_drafts(cards: list[dict[str, Any]], week: str) -> list[ChallengeDraft
             out.append(_draft(
                 rule, target, name, title, f"{fact}.", ev, f"week:{week}", cost, f"USD in {WINDOW_DAYS} days",
                 "setting_change" if rule == "S8" else "none",
+                text=(
+                    f"{name} ended {len(runs)} runs in {WINDOW_DAYS} days. Raise this limit or cap, or split the tickets "
+                    f"that reach it." if rule == "S8" else ""
+                ),
+                trade=(
+                    f"A higher limit lets a run spend more (the {len(runs)} runs cost {_usd(cost)}); a lower one stops more runs."
+                    if rule == "S8" else ""
+                ),
             ))
     return out
 
@@ -445,6 +454,14 @@ def _s1_s2(
                 "S1", "setup", name, "Why is this reviewer in every run?", f"{fact}.",
                 [_ev(ref["ticket"], ref["seq"], fact)], f"week:{week}", st["cost"], f"USD in {WINDOW_DAYS} days",
                 "setting_change",
+                text=(
+                    f"{name} ran in {st['runs']} runs in {WINDOW_DAYS} days and never blocked. Run it only for the files it "
+                    f"is about (set `paths` on its node), or take it out of the workflow."
+                ),
+                trade=(
+                    f"It costs {_usd(st['cost'])} in {WINDOW_DAYS} days. With `paths` or out of the workflow it may miss a "
+                    f"blocking finding in files it no longer sees."
+                ),
             ))
         serious = [f for f in mine if f.severity in SERIOUS]
         if len(serious) < S2_MIN_SERIOUS:
@@ -468,6 +485,14 @@ def _s1_s2(
             "S2", "setup", name, "What does this reviewer catch that no other does, and how often is it wrong?",
             f"{fact}.", [_ev(ref["ticket"], ref["seq"], fact)], f"week:{week}", st["cost"],
             f"USD in {WINDOW_DAYS} days", "setting_change",
+            text=(
+                f"{name} raised {len(serious)} serious findings in {WINDOW_DAYS} days and {share:.0%} were not confirmed. "
+                f"Tighten its prompt, run it only for the files it is about (set `paths` on its node), or take it out of the workflow."
+            ),
+            trade=(
+                f"It costs {_usd(st['cost'])} in {WINDOW_DAYS} days ({per_kept}). Narrowing it may miss the {only} "
+                f"findings no other reviewer raised."
+            ),
         ))
     return out
 
@@ -492,6 +517,11 @@ def _s9(engine: Engine, now: datetime, week: str, ref: dict[str, Any] | None) ->
             "S9", "setup", kind, "Do the manager's actions help?", f"{fact}.", [_ev(ref["ticket"], ref["seq"], fact)],
             f"week:{week}", 0.0, f"actions in {WINDOW_DAYS} days", "setting_change",
             amount=total,
+            text=(
+                f"The manager's {kind} action failed {failed} of {total} times in {WINDOW_DAYS} days. Turn that action "
+                f"down to ask first, or off, in the manager's settings."
+            ),
+            trade=f"The manager asks more or does less on its own: the {kind} problems it fixed alone wait for a person.",
         ))
     return out
 

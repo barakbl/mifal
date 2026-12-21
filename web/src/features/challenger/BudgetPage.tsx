@@ -127,7 +127,7 @@ export default function BudgetPage() {
           <Skeleton className="h-64 w-full rounded-xl" aria-label="Loading the budget" />
         ) : q.isError ? (
           isFeatureOff(q.error)
-            ? <p className="rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground" data-testid="budget-off">The Challenger is off. <Link to={repoPath(repo, '/challenger')} className="underline underline-offset-2">Turn it on</Link> to see its budget.</p>
+            ? <p className="rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground" data-testid="budget-off">The Challenger is off. <Link to={repoPath(repo, '/challenger')} className="inline-flex items-center underline underline-offset-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11">Turn it on</Link> to see its budget.</p>
             : <LoadError title="Couldn’t load the budget" error={q.error as Error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
         ) : (
           <Body b={q.data} repo={repo} />

@@ -293,3 +293,63 @@ def test_list_filters_and_attention_cards(engine, paths, home):
     assert sorted(r.id for r in ch.attention_cards(engine)) == sorted([b, c])
     with pytest.raises(ch.ChallengeError):
         ch.list_challenges(engine, state="nope")
+
+
+# ---- a card whose note already waits for a re-check gives up its place (#1279) -----------------------
+
+
+def _rewrite_card(engine, paths, home, n: int, **kw) -> int:
+    return make_card(engine, paths, home, subject=f"n{n}", proposal_kind="own_action", proposal_text="queue it",
+                     action="queue_rewrite", action_note=f"repos/acme/app/gotchas/n{n}", **kw)
+
+
+def _queue(engine, note: str, done: bool = False) -> None:
+    from mifal.db import BrainRecheck
+
+    with Session(engine) as s:
+        s.add(BrainRecheck(note_id=note, done_at=NOW if done else None))
+        s.commit()
+
+
+def _states(engine) -> dict[str, str]:
+    with Session(engine) as s:
+        return {r.subject: r.state for r in s.exec(select(ch.ChallengeRow)).all()}
+
+
+def test_a_card_for_a_queued_note_stays_new_and_the_next_one_moves_up(engine, paths, home):
+    _queue(engine, "repos/acme/app/gotchas/n1")
+    for n in range(1, 5):
+        _rewrite_card(engine, paths, home, n)
+    assert _states(engine) == {"n1": "new", "n2": "your_call", "n3": "your_call", "n4": "your_call"}
+    # the re-check is done and a place is free: the card moves up as usual
+    with Session(engine) as s:
+        from mifal.db import BrainRecheck
+        row = s.exec(select(BrainRecheck)).first()
+        row.done_at = NOW
+        s.add(row)
+        s.commit()
+    ch.transition(engine, 2, "closed", NOW, who="owner", why="no", outcome="dismissed")
+    assert _states(engine)["n1"] == "your_call"
+
+
+def test_a_waiting_card_whose_note_gets_queued_steps_back_and_a_look_stays(engine, paths, home):
+    ids = [_rewrite_card(engine, paths, home, n) for n in range(1, 5)]
+    assert _states(engine) == {"n1": "your_call", "n2": "your_call", "n3": "your_call", "n4": "new"}
+    _queue(engine, "repos/acme/app/gotchas/n1")
+    ch.step_back_queued(engine, NOW)
+    assert _states(engine) == {"n1": "new", "n2": "your_call", "n3": "your_call", "n4": "your_call"}
+    with Session(engine) as s:
+        look = s.get(ch.ChallengeRow, ids[1])
+        look.source = "look"
+        s.add(look)
+        s.commit()
+    _queue(engine, "repos/acme/app/gotchas/n2")
+    ch.step_back_queued(engine, NOW)
+    assert _states(engine)["n2"] == "your_call"
+
+
+def test_the_owner_cannot_move_a_card_back_to_new(engine, paths, home):
+    cid = _rewrite_card(engine, paths, home, 1)
+    with pytest.raises(ch.ChallengeError) as e:
+        ch.transition(engine, cid, "new", NOW, who="owner")
+    assert e.value.status == 409
