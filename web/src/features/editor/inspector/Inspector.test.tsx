@@ -171,6 +171,22 @@ describe('inspector: agent node', () => {
   })
 })
 
+describe('inspector: edited built-in agent', () => {
+  it('says a newer built-in version exists only when the API says so', async () => {
+    m.getAgent.mockResolvedValue({ ...AGENTS[0], content: '# mine', newer_builtin: true })
+    setup('n_plan')
+    expect(await screen.findByText('You edited this file. A newer built-in version exists.')).toBeInTheDocument()
+  })
+
+  it('shows nothing for an unedited file', async () => {
+    m.getAgent.mockResolvedValue({ ...AGENTS[0], content: '# Planner' })
+    setup('n_plan')
+    await screen.findByTestId('inspector-agent-select')
+    await waitFor(() => expect(m.getAgent).toHaveBeenCalled())
+    expect(screen.queryByTestId('agent-newer-builtin')).not.toBeInTheDocument()
+  })
+})
+
 describe('inspector: check node', () => {
   const CHECKS = [{ id: 1, path: 'run-tests.sh', missing: false }, { id: 2, path: 'lint.sh', missing: false }]
   beforeEach(() => {

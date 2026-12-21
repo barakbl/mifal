@@ -356,7 +356,8 @@ null. A row that ends `failed` or `undone` copies the ugly lines of the applied 
 shows them as "Listed as ugly" beside "What happened". No model judges whether an ugly line came true.
 
 **Reaching existing repos.** A repo's own `.mifal/agents/agent-manager.md` wins over the seed. An unedited copy of the
-previous seed is replaced by `refresh_seed_agents` (its hash is in `OLD_AGENT_SEED_HASHES`). An edited copy is left alone:
+previous seed is replaced by `refresh_seed_agents` (its hash is in `OLD_AGENT_SEED_HASHES`), when the repo is set up and every
+time it is opened (#1287). An edited copy is left alone:
 copy the sections **"Good, bad and ugly"** and **"The forecast"** from the seed into it, and the `options` and
 `recommended` lines of "Output".
 

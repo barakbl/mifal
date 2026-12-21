@@ -807,6 +807,13 @@ def build_repo(
             summary=f"{pending} brain change{'s' if pending != 1 else ''} waiting for approval",
             link=repo_link(ctx.id, "/knowledge"),
         ))
+    updated = getattr(hub, "agents_updated", {}).get(ctx.id)
+    if updated:
+        n = len(updated)
+        out.append(AttentionItem(
+            id=_id("agents_updated", ctx.id, *updated), kind="setup", repo=ctx.id, repo_name=name, action="fix_setup",
+            summary=f"Updated {n} built-in agent{'s' if n != 1 else ''}: {', '.join(updated)}", link=repo_link(ctx.id, "/settings"),
+        ))
     if raw:
         return out
     try:

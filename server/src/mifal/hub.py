@@ -32,7 +32,7 @@ from .config import Project, load_project
 from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
 from .home import set_last_repo as _set_last_repo
-from .initialize import seed_repo, write_missing_seed_agents
+from .initialize import refreshed_seed_agent_names, seed_repo, write_missing_seed_agents
 from .old_layout import old_layout_problem
 from .repo_base import base_branch_of, refresh_staleness
 from .runtime.bus import EventBus, ScopedBus
@@ -314,6 +314,7 @@ class Hub:
         self._attention_silent = False
         self._attention_sig: str | None = None  # signature of the last list the `attention` event announced
         self._started = False  # start() ran (and stop() did not): the hub opens every healthy repo
+        self.agents_updated: dict[str, list[str]] = {}  # repo id -> agents refreshed at the last start (#1287)
         self._open_errors: dict[str, str] = {}  # repo id -> why opening it failed (retried by the health loop)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._pool: ThreadPoolExecutor | None = None
@@ -433,12 +434,37 @@ class Hub:
                     log.info("repo %s: wrote the built-in agent %s", row.id, name, extra={"repo": row.id})
             except Exception:  # a failed write never keeps the runtime from starting
                 log.exception("repo %s: could not write the missing built-in agents", row.id, extra={"repo": row.id})
+            await self._refresh_agents(row, ctx)
             await self._migrate_phase6(ctx)
             try:
                 await ctx.runtime.start()
             except Exception:
                 log.exception("runtime of repo %s failed to start", row.id, extra={"repo": row.id})
         return ctx
+
+    async def _refresh_agents(self, row: RepoRow, ctx: RepoContext) -> None:
+        """#1287: an unedited earlier built-in agent file is replaced by the current one before the runtime starts. The
+        owner sees one notice per repo and start (`agents_updated`); a failure is logged and never blocks the start."""
+        self.agents_updated.pop(row.id, None)
+        try:
+            files = await self._io(refreshed_seed_agent_names, ctx.project)
+        except Exception:
+            log.exception("repo %s: could not refresh the built-in agents", row.id, extra={"repo": row.id})
+            return
+        if not files:
+            return
+        from .agents import get_agent
+
+        for f in files:
+            log.info("repo %s: replaced the unedited built-in agent %s with the current version", row.id, f, extra={"repo": row.id})
+        names = []
+        for f in files:
+            try:
+                detail = get_agent(ctx.project, f)
+            except Exception:  # the name is only for the message
+                detail = None
+            names.append(detail.name if detail is not None else f)
+        self.agents_updated[row.id] = names
 
     async def _migrate_phase6(self, ctx: RepoContext) -> None:
         """Phase 6 (docs/repo-knowledge.md §3): idempotent profile/check/workflow migration at every runtime start."""

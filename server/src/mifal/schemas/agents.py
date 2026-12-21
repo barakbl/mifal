@@ -24,6 +24,8 @@ class AgentSummary(BaseModel):
 
 class AgentDetail(AgentSummary):
     content: str
+    #: #1287: the owner edited this built-in agent's file and the built-in version is a different, newer text
+    newer_builtin: bool = False
 
 
 CheckStatus = Literal["confirmed", "not_confirmed", "unclear"]

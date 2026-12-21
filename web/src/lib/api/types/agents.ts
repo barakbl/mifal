@@ -10,6 +10,8 @@ export interface AgentSummary {
 }
 export interface AgentDetail extends AgentSummary {
   content: string // full markdown incl. frontmatter
+  /** #1287: the owner edited a built-in agent's file and a different built-in version exists */
+  newer_builtin?: boolean
 }
 
 export interface CheckSummary {
