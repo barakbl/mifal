@@ -144,6 +144,27 @@ def test_a_card_of_level_two_alone_is_not_evidence(engine, paths, vault, home):
     assert exc.value.status == 422 and events(engine) == []
 
 
+def test_a_finished_experiment_of_a_card_that_names_the_note_is_level_two(engine, paths, vault, home):
+    from mifal.db import ChallengeEffectRow
+    cid = _card(engine, paths, WARNS)
+    other = _card(engine, paths, "run:5/1", ref="run:5/1")
+    with Session(engine) as s:
+        s.add(ChallengeEffectRow(challenge_id=cid, status="worked"))
+        s.add(ChallengeEffectRow(challenge_id=other, status="worked"))
+        s.commit()
+    assert ca.level(engine, WARNS, cid) == 2
+    assert ca.level(engine, WARNS, other) == 1  # an experiment of a card about another note is no door
+
+
+def test_a_pending_experiment_is_not_evidence(engine, paths, vault, home):
+    from mifal.db import ChallengeEffectRow
+    cid = _card(engine, paths, WARNS)
+    with Session(engine) as s:
+        s.add(ChallengeEffectRow(challenge_id=cid, status="pending"))
+        s.commit()
+    assert ca.level(engine, WARNS, cid) == 1
+
+
 def test_a_card_about_another_note_is_no_door(engine, paths, vault, home):
     cid = _card(engine, paths, "run:5/1", ref="run:5/1")
     flip(engine, str(cid), kind="challenge")  # a flipped check, but of a card that does not name this note

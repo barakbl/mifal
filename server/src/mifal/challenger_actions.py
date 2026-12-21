@@ -20,7 +20,10 @@ from sqlmodel import Session, col, select
 from . import brain, brain_recheck, challenge_budget, challenges
 from .brain import BrainError, Vault
 from .challenges import ChallengeError, ChallengerOff, refusal
-from .db import BrainFillerOff, BrainFillerOverride, BrainRecheck, ChallengeEventRow, ChallengeRow, FactCheckRow, FactCheckRunRow
+from .db import (
+    BrainFillerOff, BrainFillerOverride, BrainRecheck, ChallengeEffectRow, ChallengeEventRow, ChallengeRow, FactCheckRow,
+    FactCheckRunRow,
+)
 from .home import load_global_settings
 from .runtime import brain_impact
 from .runtime.paths import RuntimePaths
@@ -95,9 +98,15 @@ def _names(card: ChallengeRow, note_id: str) -> bool:
     return any(isinstance(e, dict) and e.get("ref") == note_id for e in evidence if isinstance(evidence, list))
 
 
+def _finished_experiment(s: Session, card: ChallengeRow) -> bool:
+    """The card's applied change was measured (#1219) and the window has ended: its effect is `worked` or `did_not_work`."""
+    eff = s.exec(select(ChallengeEffectRow).where(ChallengeEffectRow.challenge_id == card.id)).first()
+    return eff is not None and eff.status in ("worked", "did_not_work")
+
+
 def level(engine: Engine, note_id: str, challenge_id: int | None = None) -> int:
-    """The evidence level behind an action on `note_id`: 2 only when a fact check really flipped (see `_flipped`): a check
-    of the note, or one of a card that names the note (its own, or one linked to it). The card's own `evidence_level` is not
+    """The evidence level behind an action on `note_id`: 2 only when a fact check really flipped (see `_flipped`) or a
+    finished experiment (a settled effect, #1219) of a card that names the note: a check of the note, or one of a card that names the note (its own, or one linked to it). The card's own `evidence_level` is not
     used: a paid look gives every card level 2 without a fact check. Code decides, not the agent."""
     with Session(engine) as s:
         checks = list(s.exec(select(FactCheckRow).where(
@@ -114,6 +123,8 @@ def level(engine: Engine, note_id: str, challenge_id: int | None = None) -> int:
             for ref in linked if isinstance(linked, list) else []:
                 if str(ref).isdigit() and (c := s.get(FactCheckRow, int(ref))) is not None:
                     checks.append(c)
+        if card is not None and _names(card, note_id) and _finished_experiment(s, card):
+            return 2
         return 2 if any(_flipped(s, c) for c in checks) else 1
 
 
