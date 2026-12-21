@@ -136,25 +136,99 @@ def _priority(viewport: str, theme: str) -> int:
     return 0 if theme == "light" and viewport in ("360", "desktop") else 1
 
 
-def pair_shots(design: list[dict[str, Any]], built: list[dict[str, Any]], cap: int = MAX_IMAGES) -> list[dict[str, Any]]:
-    """Design and built shots side by side, one entry per screen × state × viewport × theme with `design` and `built`
-    paths (None when absent). At most `cap` images in all; light 360 px and desktop come before dark."""
-    pairs: dict[tuple[str, str, str, str], dict[str, Any]] = {}
-    for kind, shots in (("design", design), ("built", built)):
-        for s in shots:
-            key = (slug(s.get("screen")), slug(s.get("state")), str(s.get("viewport")), str(s.get("theme")))
-            e = pairs.setdefault(key, {"screen": s.get("screen", ""), "state": s.get("state", ""), "viewport": key[2], "theme": key[3], "design": None, "built": None})
-            e[kind] = s["path"]
-    ordered = sorted(pairs.values(), key=lambda e: (_priority(e["viewport"], e["theme"]), slug(e["screen"]), slug(e["state"]), e["viewport"]))
+def _cut(text: str | None) -> str:
+    """A screen or state name by the rule that names the design's own files (`design_shots.slug`)."""
+    from ..design_shots import slug as design_slug
+
+    return design_slug(text or "")
+
+
+def _full(text: str | None) -> str:
+    """The same rule without the 40-character cut: a trailing `( ... )` dropped, runs of other characters one `-`."""
+    short = re.sub(r"\s*\([^()]*\)\s*$", "", text or "").strip() or (text or "")
+    return slug(short) or "x"
+
+
+def _owned_index(owned: list[dict[str, Any]], screen: str | None, state: str | None) -> int | None:
+    """The position of the ticket's screen × state that a shot belongs to (a screen listed without a state owns every
+    state of it); None when the ticket does not own it."""
+    sc, st = _cut(screen), _cut(state)
+    for i, o in enumerate(owned):
+        if _cut(o.get("screen")) == sc and (not o.get("state") or _cut(o.get("state")) == st):
+            return i
+    return None
+
+
+def pair_shots_report(
+    design: list[dict[str, Any]], built: list[dict[str, Any]], cap: int = MAX_IMAGES, owned: list[dict[str, Any]] | None = None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """`(rows, omitted)`: design and built shots side by side, one row per screen × state × viewport × theme with `design`
+    and `built` paths (None when absent); `omitted` are the rows that did not fit `cap` images.
+
+    A design and a built shot belong together when their screen and state names are equal by the rule of
+    `design_shots.slug` (a trailing `( ... )` dropped, cut at 40 characters). When several design states share the cut
+    name only the built shot with the full name pairs with its state.
+
+    With `owned` (the ticket's `## Screens and states`) only the design shots of those screens and states are listed.
+    Order: rows with both images, owned screens `NOT BUILT`, built shots with no design. Without `owned`: 360 px and
+    desktop in light first, then by name."""
+    by_cut: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
+    rows: list[dict[str, Any]] = []
+    for s in design:
+        e = {"screen": s.get("screen", ""), "state": s.get("state", ""), "viewport": str(s.get("viewport")), "theme": str(s.get("theme")),
+             "design": s["path"], "built": None}
+        e["_full"] = (_full(e["screen"]), _full(e["state"]), e["viewport"], e["theme"])
+        rows.append(e)
+        by_cut.setdefault((_cut(e["screen"]), _cut(e["state"]), e["viewport"], e["theme"]), []).append(e)
+    for s in built:
+        screen, state = s.get("screen", ""), s.get("state", "")
+        vp, theme = str(s.get("viewport")), str(s.get("theme"))
+        cands = [c for c in by_cut.get((_cut(screen), _cut(state), vp, theme), []) if c["built"] is None]
+        full = (_full(screen), _full(state), vp, theme)
+        hit = next((c for c in cands if c["_full"] == full), None)
+        if hit is None and len(cands) == 1 and len(by_cut[(_cut(screen), _cut(state), vp, theme)]) == 1:
+            hit = cands[0]
+        if hit is not None:
+            hit["built"] = s["path"]
+        else:
+            rows.append({"screen": screen, "state": state, "viewport": vp, "theme": theme, "design": None, "built": s["path"], "_full": full})
+    if owned:
+        kept: list[dict[str, Any]] = []
+        for e in rows:
+            idx = _owned_index(owned, e["screen"], e["state"])
+            if e["design"] is not None and idx is None:
+                if e["built"] is None:
+                    continue  # a screen the ticket does not own is never `NOT BUILT`
+                e = {**e, "design": None}
+            e["_idx"] = idx if idx is not None else len(owned)
+            kept.append(e)
+        rows = kept
+
+        def group(e: dict[str, Any]) -> int:
+            return 0 if e["design"] and e["built"] else 1 if e["design"] else 2
+
+        ordered = sorted(rows, key=lambda e: (group(e), _priority(e["viewport"], e["theme"]), e["_idx"], slug(e["screen"]), slug(e["state"]), e["viewport"]))
+    else:
+        ordered = sorted(rows, key=lambda e: (_priority(e["viewport"], e["theme"]), slug(e["screen"]), slug(e["state"]), e["viewport"]))
     out: list[dict[str, Any]] = []
+    omitted: list[dict[str, Any]] = []
     used = 0
     for e in ordered:
         n = (e["design"] is not None) + (e["built"] is not None)
+        e = {k: v for k, v in e.items() if not k.startswith("_")}
         if used + n > cap:
+            omitted.append(e)
             continue
         used += n
         out.append(e)
-    return out
+    return out, omitted
+
+
+def pair_shots(
+    design: list[dict[str, Any]], built: list[dict[str, Any]], cap: int = MAX_IMAGES, owned: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """The rows of `pair_shots_report`, without the omitted ones."""
+    return pair_shots_report(design, built, cap, owned)[0]
 
 
 # ---- stubs, plan gaps ----------------------------------------------------------------------------------------------

@@ -428,3 +428,31 @@ def test_a_shared_part_is_its_own_cached_block_and_the_role_part_follows(tmp_pat
     assert _prompt_input(plain) == plain.prompt  # no shared part: still plain text
     whole = agent_request(tmp_path, prompt_shared=len(plain.prompt))
     assert _prompt_input(whole) == whole.prompt  # nothing after the shared part: no split
+
+
+def test_path_denial_lets_a_step_read_only_its_runs_shots_folder(tmp_path: Path) -> None:
+    cwd = tmp_path / "wt"
+    cwd.mkdir()
+    runs = tmp_path / "runs"
+    shots = runs / "6" / "spec-shots"
+    (shots / "a--b").mkdir(parents=True)
+    (runs / "7" / "spec-shots").mkdir(parents=True)
+    (shots / "a--b" / "desktop-light.png").write_bytes(b"x")
+    (runs / "6" / "run.json").write_text("{}")
+    (tmp_path / "outside").mkdir()
+    os.symlink(tmp_path / "outside", shots / "link")
+    dirs = [shots]
+    png = str(shots / "a--b" / "desktop-light.png")
+    assert path_denial("Read", {"file_path": png}, cwd, dirs) is None
+    assert path_denial("Glob", {"pattern": "*/*.png", "path": str(shots)}, cwd, dirs) is None
+    for tool, inp in [
+        ("Read", {"file_path": str(runs / "6" / "run.json")}),
+        ("Read", {"file_path": str(runs / "7" / "spec-shots" / "x.png")}),
+        ("Read", {"file_path": str(shots / ".." / "run.json")}),
+        ("Read", {"file_path": str(shots / "link" / "f")}),
+        ("Read", {"file_path": str(cwd / ".mifal" / "prod" / "x")}),
+        ("Read", {"file_path": str(cwd / ".mifal" / "sandbox" / "x")}),
+        ("Write", {"file_path": str(shots / "a--b" / "new.png")}),
+        ("Edit", {"file_path": png}),
+    ]:
+        assert path_denial(tool, inp, cwd, dirs), (tool, inp)
