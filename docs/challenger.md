@@ -68,14 +68,14 @@ It may: retire a note, turn a note's filler off or on, queue a note for a rewrit
 
 **Built (#1217, `challenger_actions.py`).** Four actions: `retire_note`, `filler_off`, `filler_on`, `queue_rewrite`.
 
-- **Evidence.** Level 2 is a fact check of the note whose last result is `flipped`, or a card of level 2 (`challenge_id`). Below it: 422 `error: ... next: ...`, nothing written. No action is taken on level 1. (A finished experiment is not a kind of evidence yet.)
+- **Evidence.** Level 2 is a fact check that really flipped: of its runs that said `holds` or `flipped`, the newest is `flipped` and an earlier one was `holds` (a script that was wrong from its first run raises no flip). The check is one of the note, or one of a card that names the note (its subject or an evidence ref), its own or linked to it (`challenge_id`). A card's own `evidence_level` is not used: a paid look gives every card level 2 without a fact check, and a card about another note is no door. Below level 2: 422 `error: ... next: ...`, nothing written. No action is taken on level 1. (A finished experiment is not a kind of evidence yet.)
 - **Retire** goes through the vault's own path: the move waits in the pending worktree (`retired_by: challenger`, reason `Challenger: <why>`), then `approve(keep_rest=True)` merges only that note. It is refused (409) while a librarian run holds the vault. **Filler off/on** uses the #1192 rule: *off* is refused (409, not counted) for a note that is already off, *on* for one that is not off. An explicit off is the table `brain_filler_off`; it holds until a later "on". **Queue a rewrite** adds a re-check row with the reason `challenger` (409 when the note already waits).
 - **Reported.** Each action is one `own_action` challenge event (`who: challenger`, `data`: `action`, `note`, `title`, `why`, `undo`), an Inbox notice (kind `challenger_action`, "The Challenger retired a note: <title>", for 7 days or until undone) and a count for the daily line (`data.action`).
 - **Undo** writes an `own_action_undone` event (the action's event is never edited) and moves the retired note back, restores the filler rows, or drops the queued row. 409 with the reason when the note changed since: a retired note edited or moved, its old path taken, a filler row changed, the note edited, or the librarian already took the rewrite. An undo does not give the week's count back.
 - **Limit.** `own_actions_per_week` (5) per ISO week (Monday 00:00 UTC). Past it nothing changes: the action becomes a card in `your_call` (`proposal_kind: own_action`, an `own_action_over_limit` event); accepting that card does not run the action. A card that already carries a ticket draft or a setting change, or is closed, is never overwritten: a separate `own_action` card is opened, and the result's `moved` says whether it reached `your_call`. One action runs at a time (a lock around the count, the change and the event), so two requests cannot both take the 5th slot.
-- **Judge deadline.** A challenge has an optional `judge_by` (ISO time, `null` by default; append-only field of `Challenge`): the time by which its test is to be judged. #1201's re-run reads it; nothing here sets it.
 - **Undo for #1219.** `challenger_actions.undo` is the reversal behind #1219's Undo. It uses the action's own `own_action` event (its `data.undo` record: blob sha and filler/re-check rows) as the effect record; no separate #1219 effect record exists on this branch.
 - API: `POST /challenges/actions`, `GET /challenges/actions`, `POST /challenges/actions/{event}/undo`. The Undo buttons on screens are #1202 and #1203.
+- **Two Undo routes.** `POST /challenges/actions/{event}/undo` reverses one own action (the low-level route). `POST /challenges/{id}/undo` (#1219) is the card's Undo, the one screens call: it first reverses every not-yet-undone own action taken for that card through `challenger_actions.undo`, refusing with the same 409 (and recording nothing) when the note changed since, then records the Undo, the event and the score. A card whose change was not an own action only records, as before.
 
 ## In the daily (#1220)
 
@@ -207,6 +207,25 @@ A claim that can be run again. A fact check is a short script with an expected r
 
 **The risk.** The scripts are written by an agent. They run with no secrets, in a copy, with a timeout, one at a time. What this does not stop: a script can read the files of the copy, and it can use the network and run any program on the machine as the user who runs mifal. The owner sees every script and can run or ignore it.
 
+## Did it help? (#1219)
+
+A change is not done when it is applied. On accept (`your_call` -> `applied`) code stores the **expected effect** in `challenge_effects`: the number, the direction, the size and the window in days, with the baseline (the number over the window before). Code picks it per kind, not the agent (`EXPECTED` in `server/src/mifal/challenge_effects.py`):
+
+| Kind | Number | Direction, size, window |
+|---|---|---|
+| R1 | the rework share of merged tickets (#1214) | down 15%, 14 days |
+| S1 | the cost per merged ticket (#1214; the scorecards keep no review cost, so v1 uses this one) | down 15%, 14 days |
+| any other | the cases of that kind (`challenge_cases`) | down 50%, 14 days |
+
+The number is repo-wide in v1 (no filter by kind of ticket). The card shows the sentence (`effect.text`, e.g. "the rework share down 15% within 14 days").
+
+A daily sweep (the brain upkeep of the runtime, behind the toggle) settles every effect whose window has ended: the number over `[applied, applied + window)` against the baseline. It closes the challenge `worked` (reached the direction and size) or `did_not_work`. Under 10 merged tickets in a period (#1214) there is no data: the effect stays `pending` and the next sweep looks again; nothing is guessed. A change that did not work is offered for **Undo**: an Inbox item "Did not work: ... Undo?" until `POST /challenges/{id}/undo`, which records the Undo, an event and the score. Reversing an own action is done by the same route (#1217, see "Two Undo routes").
+
+- **Markers:** `GET /api/repos/{repo}/challenges/markers?days=90` lists applied challenges (`challenge_id`, `kind`, `title`, `applied_at`, `status`, `outcome`, `metric`, `direction`, `undone`), oldest first, for the lines on the dashboard graphs.
+- **Its own score:** `GET /challenges/score?days=30` (also `GET /manager/scoreboard?role=challenger`): `opened`, `proven` (reached the owner's call), `not_proven`, `accepted`, `dismissed`, `own_actions`, `undone`, and `hit_rate` (applied changes that worked, of those settled; `few: true` under 5). Every challenge has one row in the `suggestions` ledger with role `challenger` (`problem_key` `challenge:<id>`, `expect_within_min`, `expect_sign`, outcome `worked` / `failed` / `undone` / `dismissed` / `expired`); the manager's own scoreboard and the owner pattern O5 read role `manager` only, so the Challenger's misses never count against the manager. A change that worked and was undone later keeps `worked`.
+
+With the toggle off nothing is stored, nothing runs and the routes answer 404 `feature_off`.
+
 ## Where it is stored
 
 The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger), `regressions` and `caused_by_events` (the guessed cause of a bug, `docs/triage.md` "Bugs found after merge", routes `/challenges/regressions/{number}`), `fact_checks` and `fact_check_runs` (see Fact checks). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
@@ -239,6 +258,56 @@ A run with no rework gets `null`, unless it ended on a limit or an environment c
 **When.** A runtime side job builds it when a run finishes (once: a row at the current version is not built again), and a one-time backfill at start builds the finished runs of the last 30 days (at most 500). `GET /api/repos/{repo}/scorecards/{ticket}/{seq}` returns one card; `GET /api/repos/{repo}/scorecards?since=&until=&limit=` lists the cards of runs that finished in a time range (default 30 days).
 
 **Toggle.** All of it is behind `mifal-1204-challenger`: Off, no job runs, the list is empty and a single card is 404.
+
+## Run page and Triage (#1200)
+
+Both are web only and read what the server already stores; neither calls a model. Behind `mifal-1204-challenger`: off, nothing renders and no request is sent.
+
+**Challenger's view** (run page, under the run header, finished runs only). It shows the stored scorecard of `GET /scorecards/{ticket}/{seq}`: the verdict (Clean pass, Passed with rework with its rework share, Failed with the class, the first cause and how many earlier runs the ticket had), then plan rounds with the questions and who settled them, code rounds, failed checks, review rounds with the serious findings by outcome, who helped, cost by role and where the rework started. A card the server has none for (404: a run from before the Challenger) reads "Not scored: this run is from before the Challenger". A field the scorecard marks `unknown` reads "unknown". When a challenge of target `run` has this run in its evidence, a line names it ("after a look"). The footer carries **Open the board** (`/r/<repo>/challenger`), **Recap** (`/r/<repo>/daily`) and the weekly meter (`This week $X of $Y`, links to `/challenger/budget`; at the cap it adds "Paid work stopped" and **The cap is a setting**, `/settings#challenger`).
+
+**Bugs found after merge** (Triage). Tickets labelled `bug` are listed above the normal list, each with the guess of `GET /challenges/regressions/{n}` and three answers: **Confirm** (`/confirm`), **Change** (an inline picker of the candidates, or another ticket number, `/change`) and **Not a regression** (`/not-regression`). The answer shows as "Confirmed #N", "Changed to #N" or "Not a regression" with who and when. When the weekly cap refused the guess the `error: ... next: ...` line shows and there is no Confirm.
+
+## Run and setup rules
+
+Code only, no model (`server/src/mifal/runtime/challenger_runs.py`). A rule that hits opens a case through `open_challenge` (a note, a joined card, or a new card by the card rule). Each card gets its cost today, a title that is a question, and an "ugly" line written by the rule (S2: "Not confirmed may also mean the Coder argued its way out."). Everything is behind `mifal-1204-challenger`: Off, nothing runs.
+
+**When.** After each scorecard is built, for that run's ticket (R1, R3, R4, R5, R6, R10, R12). A weekly pass over the last 30 days, at most once per ISO week (setting key `challenger_runs_last_week`, such as `2026-W52`), also runs once at start after the scorecard backfill (R7, R11, S1, S2, S8, S9). One case per (kind, subject, run): a rebuilt scorecard or a repeated pass adds no second case. Weekly cases use the run ref `week:<ISO week>`.
+
+| Rule | Case when | Subject |
+|---|---|---|
+| R1 | the run passed and `rework.share` is at least `R1_REWORK_SHARE`, or its cost is at least `R1_COST_MULT` times the median cost of passed runs in the window (needs `R1_MIN_PASSED` of them) | the rework origin, or `none` |
+| R3 | a review round whose serious findings all ended `not_confirmed` | the reviewer |
+| R4 | a serious finding ended `raised_again` | the reviewer |
+| R5 | the run passed with a serious finding `open_at_delivery` | the reviewer |
+| R6 | the run failed: the case names the error reason, the first failed step, and whether an earlier run failed with the same text (numbers and ids ignored) | the error reason |
+| R7 | the same `limit:*` reason ended `LIMIT_MIN_HITS` runs or more in the window | the limit |
+| R10 | the run is the ticket's `R10_MIN_RUNS`th or later (not for `explore` runs: their ticket id is not a ticket number) | `multi_run` |
+| R11 | a check ran `R11_MIN_RUNS` times and never failed, or failed `R11_MIN_NOISE_FAILS` times for a flake or the environment; the card's cost today is the number of runs in 30 days (the case costs $0) | the check |
+| R12 | the run was cancelled; the case says who (`kind:actor` from `cancelled_by`, else `unknown`) | who cancelled |
+| S1 | a reviewer was in `S1_MIN_RUNS` runs and never blocked (no blocking finding, no request-changes verdict) | the reviewer |
+| S2 | a reviewer raised `S2_MIN_SERIOUS` serious findings and `S2_NOT_CONFIRMED_SHARE` of them or more ended not confirmed; the case says how many only it raised (no other reviewer named the same file in that run), the not-confirmed share and the cost per kept finding (fixed or ticketed) | the reviewer |
+| S8 | the same data as R7, about the setting | the limit |
+| S9 | a manager suggestion kind (rows with role `manager` only, not the Challenger's) with `S9_MIN_ACTIONS` scored actions and `S9_FAILED_SHARE` of them or more failed; the card's cost today is the number of scored actions in 30 days (the case costs $0) | the kind |
+
+R rules target `run`; S rules target `setup`.
+
+**Thresholds** (constants at the top of `challenger_runs.py`, all of them):
+
+| Constant | Value |
+|---|---|
+| `WINDOW_DAYS` | 30 |
+| `R1_REWORK_SHARE` | 0.40 |
+| `R1_COST_MULT` | 2.0 |
+| `R1_MIN_PASSED` | 5 |
+| `R10_MIN_RUNS` | 3 |
+| `LIMIT_MIN_HITS` (R7, S8) | 3 |
+| `R11_MIN_RUNS` | 20 |
+| `R11_MIN_NOISE_FAILS` | 3 |
+| `S1_MIN_RUNS` | 20 |
+| `S2_MIN_SERIOUS` | 10 |
+| `S2_NOT_CONFIRMED_SHARE` | 0.25 |
+| `S9_MIN_ACTIONS` | 10 |
+| `S9_FAILED_SHARE` | 0.5 |
 
 The five numbers of the dashboard (clean pass rate, rework share, cost per merged ticket, brain weight, runs that needed help) are described in [dashboard.md](dashboard.md) "Challenger numbers".
 

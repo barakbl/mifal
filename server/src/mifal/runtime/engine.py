@@ -2067,12 +2067,25 @@ class Runtime:
             self._spawn_side_job(self._scorecard_job(key))
 
     async def _scorecard_job(self, key: tuple[str, int]) -> None:
-        from . import scorecard
+        from . import challenger_runs, scorecard
 
         try:
-            await asyncio.to_thread(scorecard.ensure, self.paths, self.engine, key[0], key[1])
+            row = await asyncio.to_thread(scorecard.ensure, self.paths, self.engine, key[0], key[1])
         except Exception:  # noqa: BLE001 - the run is over; losing a scorecard must not fail anything
             log.exception("could not build the scorecard of %s/%s", key[0], key[1])
+            row = None
+        if row is not None:
+            now = datetime.now(timezone.utc)  # #1209: the run rules, then the weekly pass (once per ISO week), with no model
+            try:
+                await asyncio.to_thread(
+                    challenger_runs.after_scorecard, self.paths, self.engine, json.loads(row.data_json), now,
+                    self.project.home)
+            except Exception:  # noqa: BLE001 - the card is built; a rule failing must not fail anything
+                log.exception("the Challenger run rules failed for %s/%s", key[0], key[1])
+            try:
+                await asyncio.to_thread(challenger_runs.weekly, self.paths, self.engine, now, self.project.home)
+            except Exception:  # noqa: BLE001 - the next scorecard tries again
+                log.exception("the Challenger weekly pass failed")
         await self._owner_patterns()
 
     async def _owner_patterns(self) -> None:
@@ -2088,12 +2101,14 @@ class Runtime:
 
     async def _scorecard_backfill(self) -> None:
         """The scorecards of the last 30 days, once per repo (see scorecard.backfill); nothing when the Challenger is off."""
-        from . import scorecard
+        from . import challenger_runs, scorecard
 
         if not features.is_on("mifal-1204-challenger", self.project.home):
             return
         try:
-            await asyncio.to_thread(scorecard.backfill, self.paths, self.engine, datetime.now(timezone.utc))
+            now = datetime.now(timezone.utc)
+            await asyncio.to_thread(scorecard.backfill, self.paths, self.engine, now)
+            await asyncio.to_thread(challenger_runs.weekly, self.paths, self.engine, now, self.project.home)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - a background job; the next start retries
@@ -2755,12 +2770,17 @@ class Runtime:
         started: list[str] = []
         try:
             env = self._exec_env()
+            marker = self.paths.root / BRAIN_MARKER
+            if challenges.enabled() and brain.claim(marker, "challenger-effects:daily", BRAIN_SWEEP_S):
+                try:  # did the applied changes help? (#1219) A plain function: it needs no vault and no model
+                    await asyncio.to_thread(self._sweep_effects, datetime.now(timezone.utc))
+                except Exception as exc:  # noqa: BLE001 - logged; the upkeep goes on
+                    log.warning("challenger effects sweep failed: %s", exc)
             repo = await asyncio.to_thread(librarian.repo_name, env)
             if repo is None:
                 await self._fact_checks_due()
                 return []
             vault = librarian.vault_of(env)
-            marker = self.paths.root / BRAIN_MARKER
             prof = repo_profile.load_profile(self.project)
             # a repo whose brain holds no merged note yet has nothing to lint
             has_notes = await asyncio.to_thread(vault.has_notes, repo)
@@ -2818,6 +2838,16 @@ class Runtime:
                 log.info("fact checks run: %s", ran)
         except Exception as exc:  # noqa: BLE001 - best effort; the next upkeep pass tries again
             log.info("fact checks failed: %s", exc)
+
+    def _sweep_effects(self, now: datetime) -> list[int]:
+        """Settle the applied Challenger changes whose window ended (#1219): the same numbers as the dashboard."""
+        from types import SimpleNamespace
+
+        from .. import challenge_effects
+
+        ctx = SimpleNamespace(project=self.project, engine=self.engine)
+        return challenge_effects.sweep(
+            self.engine, lambda metric, kind, lo, hi: challenge_effects.measure(ctx, metric, kind, lo, hi), now)
 
     def _exec_env(self) -> ExecEnv:
         return ExecEnv(

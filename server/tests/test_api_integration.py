@@ -36,16 +36,34 @@ def test_board_move_run_and_views(live: TestClient):
     status = live.post(f"{R}/sync").json()
     assert status["state"] == "running" and status["active_workflows"] == ["default"]
     # the sync loads the issues in the background: wait for them, a busy machine answers the board first
-    board = wait_for_sync(lambda: (b := live.get(f"{R}/workflows/default/board").json())["cards"] and b)
+    board = wait_for_sync(
+        lambda: (b := live.get(f"{R}/workflows/default/board").json()) and {c["number"] for c in b["cards"]} >= {3, 4} and b,
+        describe=lambda: f"board={live.get(f'{R}/workflows/default/board').json()}",
+    )
     assert [c["id"] for c in board["columns"]][:3] == ["backlog", "ready", "node:n_plan"]
     assert {c["number"]: c["column"] for c in board["cards"]} == {3: "backlog", 4: "backlog"}
 
     moved = live.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})
     assert moved.status_code == 200
     live.post(f"{R}/sync")
-    wait_for_sync(lambda: any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()))
 
-    board = live.get(f"{R}/workflows/default/board").json()
+    # the run row, the board card, the PR and the events are written by the engine at different moments:
+    # wait until all of them show the finished run, then read them
+    def settled():
+        if not any(r["status"] == "succeeded" for r in live.get(f"{R}/runs?ticket=3").json()):
+            return None
+        board = live.get(f"{R}/workflows/default/board").json()
+        card = next((c for c in board["cards"] if c["number"] == 3), None)
+        if not card or card["column"] != "done" or not (card.get("run") or {}).get("pr"):
+            return None
+        types = {e["type"] for e in live.get(f"{R}/runs/3/1/events").json()}
+        return board if {"run.finished", "pr.opened"} <= types else None
+
+    def describe():
+        card = next((c for c in live.get(f"{R}/workflows/default/board").json()["cards"] if c["number"] == 3), None)
+        return f"runs={live.get(f'{R}/runs?ticket=3').json()} card={card}"
+
+    board = wait_for_sync(settled, describe=describe)
     card = next(c for c in board["cards"] if c["number"] == 3)
     assert card["column"] == "done" and card["run"]["pr"]["number"]
     assert next(c for c in board["cards"] if c["number"] == 4)["column"] == "backlog"

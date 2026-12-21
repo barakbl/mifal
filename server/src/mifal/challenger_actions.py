@@ -20,7 +20,7 @@ from sqlmodel import Session, col, select
 from . import brain, brain_recheck, challenge_budget, challenges
 from .brain import BrainError, Vault
 from .challenges import ChallengeError, ChallengerOff, refusal
-from .db import BrainFillerOff, BrainFillerOverride, BrainRecheck, ChallengeEventRow, ChallengeRow, FactCheckRow
+from .db import BrainFillerOff, BrainFillerOverride, BrainRecheck, ChallengeEventRow, ChallengeRow, FactCheckRow, FactCheckRunRow
 from .home import load_global_settings
 from .runtime import brain_impact
 from .runtime.paths import RuntimePaths
@@ -73,19 +73,48 @@ def _data(row: ChallengeEventRow) -> dict[str, Any]:
 # ---- evidence and the limit ----------------------------------------------------------------------
 
 
+def _flipped(s: Session, check: FactCheckRow) -> bool:
+    """A flip is a move from `holds` to `flipped` (docs/challenger.md): of the runs that said `holds` or `flipped`, the newest
+    is `flipped` and an earlier one was `holds`. A script that was wrong from its first run is not a flip."""
+    runs = s.exec(select(FactCheckRunRow).where(
+        FactCheckRunRow.fact_check_id == check.id, col(FactCheckRunRow.result).in_(("holds", "flipped")),
+    ).order_by(col(FactCheckRunRow.id))).all()
+    if not runs or runs[-1].result != "flipped":
+        return False
+    return any(r.result == "holds" for r in runs[:-1])
+
+
+def _names(card: ChallengeRow, note_id: str) -> bool:
+    """The card is about this note: its subject or one of its evidence refs."""
+    if card.subject == note_id:
+        return True
+    try:
+        evidence = json.loads(card.evidence_json or "[]")
+    except ValueError:
+        return False
+    return any(isinstance(e, dict) and e.get("ref") == note_id for e in evidence if isinstance(evidence, list))
+
+
 def level(engine: Engine, note_id: str, challenge_id: int | None = None) -> int:
-    """The evidence level that stands behind an action on `note_id`: 2 when its fact check flipped, else the card's own
-    level (1 when none). Code decides, not the agent."""
-    best = 1
+    """The evidence level behind an action on `note_id`: 2 only when a fact check really flipped (see `_flipped`): a check
+    of the note, or one of a card that names the note (its own, or one linked to it). The card's own `evidence_level` is not
+    used: a paid look gives every card level 2 without a fact check. Code decides, not the agent."""
     with Session(engine) as s:
-        if challenge_id is not None:
-            card = s.get(ChallengeRow, challenge_id)
-            if card is not None:
-                best = max(best, card.evidence_level)
-        flipped = s.exec(select(FactCheckRow).where(
-            FactCheckRow.subject_kind == "note", FactCheckRow.subject == note_id, FactCheckRow.last_result == "flipped",
-        )).first()
-    return max(best, 2) if flipped is not None else best
+        checks = list(s.exec(select(FactCheckRow).where(
+            FactCheckRow.subject_kind == "note", FactCheckRow.subject == note_id)).all())
+        card = s.get(ChallengeRow, challenge_id) if challenge_id is not None else None
+        if card is not None and _names(card, note_id):
+            ids = {str(card.id)}
+            try:
+                linked = json.loads(card.linked_fact_checks_json or "[]")
+            except ValueError:
+                linked = []
+            checks += s.exec(select(FactCheckRow).where(
+                FactCheckRow.subject_kind == "challenge", FactCheckRow.subject.in_(ids))).all()  # type: ignore[attr-defined]
+            for ref in linked if isinstance(linked, list) else []:
+                if str(ref).isdigit() and (c := s.get(FactCheckRow, int(ref))) is not None:
+                    checks.append(c)
+        return 2 if any(_flipped(s, c) for c in checks) else 1
 
 
 def _week_events(engine: Engine, now: datetime, kind: str = KIND) -> list[ChallengeEventRow]:
@@ -98,6 +127,15 @@ def _week_events(engine: Engine, now: datetime, kind: str = KIND) -> list[Challe
 def week_count(engine: Engine, now: datetime) -> int:
     """Actions taken this week (an undo gives nothing back)."""
     return len(_week_events(engine, now))
+
+
+def open_actions_of(engine: Engine, challenge_id: int) -> list[int]:
+    """The own actions taken for this card that were not undone, newest first."""
+    undone = _undone_ids(engine)
+    with Session(engine) as s:
+        rows = s.exec(select(ChallengeEventRow).where(
+            ChallengeEventRow.kind == KIND, ChallengeEventRow.challenge_id == challenge_id).order_by(col(ChallengeEventRow.id).desc())).all()
+    return [r.id for r in rows if r.id is not None and r.id not in undone]
 
 
 def _undone_ids(engine: Engine) -> set[int]:

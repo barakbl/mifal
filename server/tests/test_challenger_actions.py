@@ -3,6 +3,7 @@ Inbox notice and the toggle. Every test builds its own vault and database; `now`
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -19,7 +20,7 @@ from mifal import challenges as ch
 from mifal import features
 from mifal.attention import _challenger_action_items
 from mifal.config import Project
-from mifal.db import BrainFillerOff, BrainFillerOverride, BrainRecheck, ChallengeEventRow, FactCheckRow, create_tables, make_engine
+from mifal.db import BrainFillerOff, BrainFillerOverride, BrainRecheck, ChallengeEventRow, ChallengeRow, FactCheckRunRow, FactCheckRow, create_tables, make_engine
 from mifal.home import Home, home_dir
 from mifal.runtime import brain_impact, daily_facts
 from mifal.runtime.paths import RuntimePaths
@@ -53,10 +54,17 @@ def paths(project: Project) -> RuntimePaths:
     return RuntimePaths(project)
 
 
-def flip(engine, note: str) -> None:
+def flip(engine, note: str, kind: str = "note", results: tuple[str, ...] = ("holds", "flipped")) -> int:
+    """A fact check with a history: by default it held, then flipped (a real flip)."""
     with Session(engine) as s:
-        s.add(FactCheckRow(subject_kind="note", subject=note, script="false", last_result="flipped"))
+        fc = FactCheckRow(subject_kind=kind, subject=note, script="false", last_result=results[-1])
+        s.add(fc)
         s.commit()
+        s.refresh(fc)
+        for i, res in enumerate(results):
+            s.add(FactCheckRunRow(fact_check_id=fc.id, at=f"2026-12-{10 + i:02d}T00:00:00+00:00", result=res))
+        s.commit()
+        return fc.id
 
 
 def do(engine, paths, vault, home, action, note=WARNS, now=NOW, **kw):
@@ -104,12 +112,61 @@ def test_evidence_level_one_takes_no_action(engine, paths, vault, home):
     assert (vault.path / f"{WARNS}.md").is_file() and events(engine) == []
 
 
-def test_a_card_of_level_two_is_enough(engine, paths, vault, home):
-    ev = [{"type": "note", "ref": WARNS, "fact": "x"}]
-    d = ch.ChallengeDraft(target="brain", kind="B1", subject="n", title="Why?", evidence=ev, evidence_level=2)
-    cid = ch.open_challenge(engine, paths, d, NOW, home=home, note_exists=lambda _n: True, force_card=True).challenge_id
+def _card(engine, paths, subject, evidence_level=2, ref=WARNS):
+    d = ch.ChallengeDraft(target="brain", kind="B1", subject=subject, title="Why?", evidence_level=evidence_level,
+                          cost_usd=10, evidence=[{"type": "note", "ref": ref, "fact": "x"}])
+    res = ch.open_challenge(engine, paths, d, NOW, home=paths.project.home, note_exists=lambda _n: True, force_card=True)
+    assert res.challenge_id, res.reason
+    return res.challenge_id
+
+
+def test_a_check_that_never_held_is_no_flip(engine, paths, vault, home):
+    flip(engine, WARNS, results=("flipped",))
+    flip(engine, WARNS, results=("error", "flipped"))
+    assert ca.level(engine, WARNS) == 1
+    with pytest.raises(ch.ChallengeError) as exc:
+        do(engine, paths, vault, home, "retire_note")
+    assert exc.value.status == 422 and events(engine) == [] and (vault.path / f"{WARNS}.md").is_file()
+
+
+def test_a_flip_needs_the_newest_run_to_be_flipped(engine):
+    flip(engine, WARNS, results=("holds", "flipped", "holds"))
+    assert ca.level(engine, WARNS) == 1
+    flip(engine, WARNS, results=("holds", "error", "flipped"))
+    assert ca.level(engine, WARNS) == 2
+
+
+def test_a_card_of_level_two_alone_is_not_evidence(engine, paths, vault, home):
+    cid = _card(engine, paths, WARNS, evidence_level=2)  # e.g. a paid look: level 2, no fact check
+    assert ca.level(engine, WARNS, cid) == 1
+    with pytest.raises(ch.ChallengeError) as exc:
+        do(engine, paths, vault, home, "queue_rewrite", challenge_id=cid)
+    assert exc.value.status == 422 and events(engine) == []
+
+
+def test_a_card_about_another_note_is_no_door(engine, paths, vault, home):
+    cid = _card(engine, paths, "run:5/1", ref="run:5/1")
+    flip(engine, str(cid), kind="challenge")  # a flipped check, but of a card that does not name this note
+    assert ca.level(engine, WARNS, cid) == 1
+    assert ca.level(engine, OTHER, cid) == 1
+
+
+def test_a_card_that_names_the_note_with_a_flipped_check_is_enough(engine, paths, vault, home):
+    cid = _card(engine, paths, WARNS)
+    flip(engine, str(cid), kind="challenge")
     out = do(engine, paths, vault, home, "queue_rewrite", challenge_id=cid)
     assert out["taken"] and events(engine)[0].challenge_id == cid
+
+
+def test_a_linked_check_of_a_card_that_names_the_note_is_enough(engine, paths, vault, home):
+    cid = _card(engine, paths, "other", ref=WARNS)
+    fid = flip(engine, "elsewhere", kind="challenge")
+    with Session(engine) as s:
+        row = s.get(ChallengeRow, cid)
+        row.linked_fact_checks_json = json.dumps([str(fid)])
+        s.add(row)
+        s.commit()
+    assert ca.level(engine, WARNS, cid) == 2
 
 
 def test_sixth_action_in_a_week_becomes_a_card(engine, paths, vault, home):
@@ -297,3 +354,34 @@ def test_api_level_one_is_422_and_toggle_off_is_404(live: TestClient) -> None:  
               live.post(f"{c}/actions/1/undo")):
         assert r.status_code == 404
     assert _challenger_action_items(ctx_of(live), "app") == []
+
+
+def test_the_card_undo_route_reverses_an_own_action(live: TestClient) -> None:  # noqa: F811
+    nid, vault = _live_note(live)
+    ctx = ctx_of(live)
+    paths = RuntimePaths(ctx.project)
+    cid = _card(ctx.engine, paths, nid, ref=nid)
+    flip(ctx.engine, str(cid), kind="challenge")
+    c = f"{R}/challenges"
+    r = live.post(f"{c}/actions", json={"action": "retire_note", "note": nid, "why": "its check flipped", "challenge_id": cid})
+    assert r.status_code == 200 and r.json()["taken"] is True
+    assert not (vault.path / f"{nid}.md").is_file()
+    assert [e.kind for e in events(ctx.engine, ca.UNDONE)] == []
+    # the card route reverses the retire too: the note is back and the action counts as undone
+    back = live.post(f"{c}/{cid}/undo")
+    assert back.status_code == 200, back.text
+    assert (vault.path / f"{nid}.md").is_file() and len(events(ctx.engine, ca.UNDONE)) == 1
+
+
+def test_the_card_undo_route_is_refused_when_the_note_changed(live: TestClient) -> None:  # noqa: F811
+    nid, vault = _live_note(live)
+    ctx = ctx_of(live)
+    cid = _card(ctx.engine, RuntimePaths(ctx.project), nid, ref=nid)
+    flip(ctx.engine, str(cid), kind="challenge")
+    c = f"{R}/challenges"
+    live.post(f"{c}/actions", json={"action": "retire_note", "note": nid, "why": "its check flipped", "challenge_id": cid})
+    (vault.path / ca._data(events(ctx.engine)[0])["undo"]["retired"]).write_text("edited by hand")
+    vault._commit_all("edit")
+    r = live.post(f"{c}/{cid}/undo")
+    assert r.status_code == 409 and "next:" in r.json()["detail"]
+    assert events(ctx.engine, ca.UNDONE) == []

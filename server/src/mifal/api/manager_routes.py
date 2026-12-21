@@ -7,12 +7,12 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import Engine
 
-from .. import manager_chat, premortem_score
+from .. import challenge_effects, challenges, manager_chat, premortem_score
 from ..db import ManagerEventRow
 from ..run_chat import RunChatError
 from ..runtime import inspector, integration
 from ..runtime.manager import apply, catalog as manager_catalog, digest, inspector_apply, ledger, store
-from ..schemas import PremortemScoreboard, Scoreboard, ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorSuggestion, InspectorView, RunChatRequest, RunChatResponse
+from ..schemas import ChallengerScore, PremortemScoreboard, Scoreboard, ManagerActionResult, ManagerActRequest, ManagerApplyRequest, ManagerCatalogEntry, ManagerDaySummary, ManagerEvent, ManagerPauseRequest, ManagerProblem, ManagerStatus, InspectorSuggestion, InspectorView, RunChatRequest, RunChatResponse
 from ..home import load_global_settings
 from ..settings import load_manager, load_repo_settings, save_repo_settings
 from ..tailscale import LOGIN_HEADER
@@ -87,11 +87,11 @@ def person_of(request: Request) -> str:
     return request.headers.get(LOGIN_HEADER, "").strip().lower() or "owner"
 
 
-@router.get("/manager/scoreboard", response_model=Scoreboard | PremortemScoreboard)
+@router.get("/manager/scoreboard", response_model=Scoreboard | PremortemScoreboard | ChallengerScore)
 def scoreboard(
     request: Request, days: Annotated[int, Query(ge=1, le=365)] = 30,
-    role: Annotated[Literal["manager", "premortem"], Query()] = "manager",
-) -> Scoreboard | PremortemScoreboard:
+    role: Annotated[Literal["manager", "premortem", "challenger"], Query()] = "manager",
+) -> Scoreboard | PremortemScoreboard | ChallengerScore:
     """How well the suggestions of `role` did over the last `days` days (docs/manager.md, "Scoring"). `manager`: agreement
     and outcome, per kind and per kind and model. `premortem`: hits, false alarms and blind spots per sign, with the lift
     over the repo's usual rate (docs/skills.md). A rate with `few: true` rests on fewer than 5 rows: show the counts."""
@@ -100,6 +100,10 @@ def scoreboard(
         now = apply._runtime(ctx).manager_clock()  # noqa: SLF001
     except apply.ApplyError as exc:
         raise ApiError(exc.status, exc.message, "manager_scoreboard") from exc
+    if role == "challenger":  # #1219: the Challenger's own record; behind the toggle like its other routes
+        if not challenges.enabled(ctx.project.home):
+            raise ApiError(404, f"error: the Challenger is off. next: turn on {challenges.TOGGLE} on the Toggles page", "feature_off")
+        return ChallengerScore.model_validate(challenge_effects.score(ctx.engine, days, now))
     if role == "premortem":
         return PremortemScoreboard.model_validate(premortem_score.scoreboard(ctx.project, ctx.engine, days, now))
     return Scoreboard.model_validate(ledger.scoreboard(ctx.engine, days, now))

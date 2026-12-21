@@ -802,7 +802,32 @@ class ChallengeRow(SQLModel, table=True):
     linked_fact_checks_json: str = "[]"
     created_at: str = ""
     updated_at: str = ""
-    judge_by: str | None = None  # ISO time by which the test is to be judged (#1201's re-run reads it)
+
+
+class ChallengeEffectRow(SQLModel, table=True):
+    """What an applied challenge should change (#1219, docs/challenger.md "Did it help?"): the number, the direction, the
+    size and the window, with the baseline taken on apply. The sweep settles it when the window ends."""
+
+    __tablename__ = "challenge_effects"
+
+    id: int | None = Field(default=None, primary_key=True)
+    challenge_id: int = Field(index=True, unique=True)
+    metric: str = ""  # rework_share | cost_per_ticket_usd | cases
+    direction: str = "down"  # down | up
+    size: float = 0.0  # relative change, 0.15 = 15%
+    window_days: int = 14
+    baseline: float | None = None  # the number over the window before apply; None = not enough data then
+    baseline_n: int = 0
+    applied_at: str = ""
+    due_at: str = ""
+    status: str = Field(default="pending", index=True)  # pending | worked | did_not_work
+    result: float | None = None
+    result_n: int = 0
+    checked_at: str | None = None
+    text: str = ""  # the sentence on the card
+    undo_offered_at: str | None = None
+    undone_at: str | None = None
+    undone_by: str | None = None
 
 
 class ChallengeCaseRow(SQLModel, table=True):
@@ -1103,7 +1128,7 @@ REPO_TABLES = [
     IdeaRow.__table__, IdeaNoteRow.__table__, IdeaBriefVersionRow.__table__, IdeaFileRow.__table__, IdeaLinkRow.__table__,
     IdeaAiRunRow.__table__, IdeaReviewRow.__table__, IdeaChatMessageRow.__table__,
     ChallengeRow.__table__, ChallengeCaseRow.__table__, ChallengeEventRow.__table__, RulingRow.__table__,
-    ChallengeCounterRow.__table__, ChallengeSpendRow.__table__, ScorecardRow.__table__,
+    ChallengeCounterRow.__table__, ChallengeSpendRow.__table__, ChallengeEffectRow.__table__, ScorecardRow.__table__,
     RegressionRow.__table__, CausedByEventRow.__table__,
     FactCheckRow.__table__, FactCheckRunRow.__table__,
 ]

@@ -11,6 +11,26 @@ class ChallengeEvidence(BaseModel):
     fact: str = ""
 
 
+class ChallengeEffect(BaseModel):
+    """#1219: what an applied change should improve, by when, and how it ended."""
+
+    text: str
+    metric: str
+    direction: str  # down | up
+    size: float
+    window_days: int
+    applied_at: str
+    due_at: str
+    status: str  # pending | worked | did_not_work
+    baseline: float | None = None
+    baseline_n: int = 0
+    result: float | None = None
+    result_n: int = 0
+    checked_at: str | None = None
+    undo_offered_at: str | None = None
+    undone_at: str | None = None
+
+
 class Challenge(BaseModel):
     id: int
     target: str
@@ -33,7 +53,7 @@ class Challenge(BaseModel):
     linked_fact_checks: list[str] = Field(default_factory=list)
     created_at: str
     updated_at: str
-    judge_by: str | None = None  # when the test is to be judged; #1201's re-run reads it
+    effect: ChallengeEffect | None = None
 
 
 class ChallengeEvent(BaseModel):
@@ -112,6 +132,41 @@ class ChallengeBudget(BaseModel):
     by_billing: dict[str, float]
     blocked: ChallengeBudgetBlocked | None = None
     weeks: list[ChallengeBudgetWeek]  # 8, oldest first, this week last
+
+
+class ChallengeMarker(BaseModel):
+    """`GET /challenges/markers` (#1219): one dashboard line per applied challenge."""
+
+    challenge_id: int
+    kind: str
+    title: str
+    applied_at: str
+    status: str  # the effect: pending | worked | did_not_work
+    outcome: str | None = None  # the challenge's own outcome once closed
+    metric: str
+    direction: str
+    undone: bool = False
+
+
+class ChallengerScoreRate(BaseModel):
+    n: int
+    k: int
+    rate: float | None = None
+    few: bool  # n under 5: show the counts
+
+
+class ChallengerScore(BaseModel):
+    """`GET /challenges/score` and `GET /manager/scoreboard?role=challenger` (#1219): the Challenger's own record."""
+
+    days: int
+    opened: int
+    proven: int  # reached the owner's call
+    not_proven: int
+    accepted: int
+    dismissed: int
+    own_actions: int  # accepted proposals that were own actions
+    undone: int
+    hit_rate: ChallengerScoreRate  # applied changes that worked, of those settled
 
 
 class RegressionCandidate(BaseModel):

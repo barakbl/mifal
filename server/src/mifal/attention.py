@@ -541,18 +541,28 @@ def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
 def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """#1208: the Challenger's cards that wait for the owner: `your_call`, and an owner card that is not closed. One
     item per card; nothing while the toggle `mifal-1204-challenger` is off."""
-    from . import challenges
+    from . import challenge_effects, challenges
 
     if not challenges.enabled(ctx.project.home):
         return []
-    return [
+    items = [
         AttentionItem(
             id=_id("challenge", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
-            summary=row.title, since=row.created_at or None, action="review_challenge",
-            link=repo_link(ctx.id, "/challenger"),
+            summary=f"{row.title} (mifal challenger show {row.id})", since=row.created_at or None,
+            action="review_challenge", link=repo_link(ctx.id, "/challenger"),
         )
         for row in challenges.attention_cards(ctx.engine)
     ]
+    # #1219: a change that did not work is offered for Undo until the owner takes it back
+    items.extend(
+        AttentionItem(
+            id=_id("challenge_undo", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
+            summary=f"Did not work: {row.title}. Mark as undone: mifal challenger undo {row.id}", since=eff.undo_offered_at,
+            action="review_challenge", link=repo_link(ctx.id, "/challenger"),
+        )
+        for eff, row in challenge_effects.offered(ctx.engine)
+    )
+    return items
 
 
 def _challenger_action_items(ctx: RepoContext, name: str) -> list[AttentionItem]:

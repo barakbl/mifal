@@ -133,3 +133,20 @@ export function useCloseTickets() {
     },
   })
 }
+
+/** #1215: the guessed cause of a bug found after merge (`repo` is the ticket's: Triage spans repos). */
+export function useRegression(repo: string, n: number, enabled: boolean) {
+  return useQuery({ enabled, queryKey: qk.regression(repo, n), queryFn: () => api.getRegression(repo, n), staleTime: 30_000, retry: false })
+}
+
+export type RegressionAnswerKind = { kind: 'confirm' } | { kind: 'change'; ticket: number } | { kind: 'none' }
+
+/** Confirm the guess, name another ticket, or say it is not a regression; refreshes the view on success. */
+export function useAnswerRegression(repo: string, n: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (a: RegressionAnswerKind) =>
+      a.kind === 'confirm' ? api.regressionConfirm(repo, n) : a.kind === 'change' ? api.regressionChange(repo, n, a.ticket) : api.regressionNone(repo, n),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.regression(repo, n) }),
+  })
+}
