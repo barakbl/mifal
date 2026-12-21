@@ -10,12 +10,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import challenge_budget, challenge_effects, challenger_actions, challenges, regression
+from .. import challenge_budget, challenge_effects, challenger_actions, challenger_followthrough, challenges, regression
 from ..runtime import challenger_look
 from ..home import load_global_settings
-from ..db import ChallengeRow, RulingRow
+from ..db import ChallengeFollowupRow, ChallengeRow, RulingRow
 from ..schemas import (
-    ChallengeActionRequest, ChallengeActionResult, ChallengeActions, ChallengeUndoResult, Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, ChallengeMarker, ChallengerScore, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
+    ChallengeActionRequest, ChallengeActionResult, ChallengeActions, ChallengeUndoResult, Challenge, ChallengeBudget, ChallengeCase, ChallengeDetail, ChallengeDismissRequest, ChallengeDropped, ChallengeEvent, ChallengeLookRequest, ChallengeLookResult, ChallengeMarker, ChallengeTicketRequest, ChallengerScore, Regression, RegressionAnswer, RegressionChangeRequest, Ruling,
 )
 from .deps import ApiError, ctx_of, resolve_ctx
 from ..runtime.paths import RuntimePaths
@@ -38,8 +38,10 @@ def _refused(exc: challenges.ChallengeError) -> ApiError:
     return ApiError(exc.status, exc.message, "challenge_refused")
 
 
-def _challenge(row: ChallengeRow) -> dict:
+def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None) -> dict:
     return {
+        "linked_note": follow.note_id or None if follow is not None else None,
+        "followup": {"ticket": follow.ticket, "merged_at": follow.merged_at, "result": follow.result} if follow is not None else None,
         "id": row.id, "target": row.target, "kind": row.kind, "subject": row.subject, "pattern_key": row.pattern_key,
         "title": row.title, "claim": row.claim, "evidence": json.loads(row.evidence_json or "[]"),
         "evidence_level": row.evidence_level, "proposal_kind": row.proposal_kind, "proposal_text": row.proposal_text,
@@ -50,9 +52,10 @@ def _challenge(row: ChallengeRow) -> dict:
     }
 
 
-def _full(engine, row: ChallengeRow) -> dict:
-    """The card, with its expected effect when it was applied (#1219)."""
-    return {**_challenge(row), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0))}
+def _full(engine, row: ChallengeRow, home=None) -> dict:
+    """The card, with its follow-through link (#1218) and its expected effect when it was applied (#1219)."""
+    follow = challenger_followthrough.for_challenge(engine, row.id or 0, home)
+    return {**_challenge(row, follow), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0))}
 
 
 def _ruling(row: RulingRow) -> Ruling:
@@ -67,8 +70,8 @@ def list_(request: Request, target: str | None = None, state: str | None = None)
         rows = challenges.list_challenges(ctx_of(request).engine, target, state)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    engine = ctx_of(request).engine
-    return [Challenge.model_validate(_full(engine, r)) for r in rows]
+    ctx = ctx_of(request)
+    return [Challenge.model_validate(_full(ctx.engine, r, ctx.project.home)) for r in rows]
 
 
 # the fixed paths come before `/{challenge_id}`
@@ -253,7 +256,8 @@ def one(challenge_id: int, request: Request) -> ChallengeDetail:
     ]
     cases = [ChallengeCase(id=c.id or 0, run_ref=c.run_ref, cost_usd=c.cost_usd, at=c.at)
              for c in challenges.cases_of(engine, challenge_id)]
-    return ChallengeDetail.model_validate({**_full(engine, row), "events": events, "cases": cases})
+    return ChallengeDetail.model_validate(
+        {**_full(engine, row, ctx_of(request).project.home), "events": events, "cases": cases})
 
 
 @router.post("/{challenge_id}/accept", response_model=Challenge)
@@ -270,7 +274,7 @@ def accept(challenge_id: int, request: Request) -> Challenge:
         row = challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
-    return Challenge.model_validate(_full(ctx.engine, row))
+    return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home))
 
 
 @router.post("/{challenge_id}/undo", response_model=Challenge)
@@ -295,6 +299,43 @@ def undo(challenge_id: int, request: Request) -> Challenge:
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
     return Challenge.model_validate(_full(engine, row))
+
+
+@router.post("/{challenge_id}/ticket", response_model=Challenge)
+def ticket(challenge_id: int, body: ChallengeTicketRequest, request: Request) -> Challenge:
+    """#1218: the owner created a ticket from this card. Links card, ticket, note and fact check; a card in `your_call` moves
+    to `applied`. When the ticket's PR merges its fact check runs. 404 unknown; 409 closed; 422 a bad ticket number."""
+    _gate(request)
+    ctx = ctx_of(request)
+    try:
+        card = challenges.get_challenge(ctx.engine, challenge_id)
+        if card.state == "closed":
+            raise challenges.refusal(409, f"challenge {challenge_id} is closed", f"mifal challenger show {challenge_id}")
+        if card.target == "brain" and card.kind == "B1":
+            note = card.subject
+        else:
+            note = next((e["ref"] for e in json.loads(card.evidence_json or "[]") if e.get("type") == "note"), "")
+        if not note:
+            raise challenges.refusal(
+                422, "this card has no note to retire", "create the ticket from a card that names a note",
+            )
+        linked = challenger_followthrough.link(
+            ctx.engine, _now(), ticket=body.ticket, note_id=note, source="card", challenge_id=challenge_id,
+            home=ctx.project.home,
+        )
+        if linked is not None and linked.challenge_id != challenge_id:  # a link never changes hands: nothing would settle this card
+            raise challenges.refusal(
+                409, f"ticket #{body.ticket} is already linked to challenge {linked.challenge_id}",
+                f"mifal challenger show {linked.challenge_id}",
+            )
+        if card.state == "your_call":  # the same effect as the accept route, so the card has its deadline and its Undo
+            now = _now()
+            effect = challenge_effects.new_effect(card, now, challenge_effects.baseline_of(ctx, card, now))
+            challenges.accept(ctx.engine, challenge_id, now, person_of(request), effect)
+        row = challenges.get_challenge(ctx.engine, challenge_id)
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home))
 
 
 @router.post("/{challenge_id}/dismiss", response_model=Challenge)

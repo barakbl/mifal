@@ -48,6 +48,8 @@ Allowed transitions (all others are refused; nothing leaves `closed`, a pattern 
 | `your_call` | `applied`, `closed` |
 | `applied` | `closed` |
 
+One more move exists, for the follow-through only: `applied` -> `your_call` when the fix did not change the fact (see Follow-through).
+
 `applied` closes as `worked` or `did_not_work`. `dismissed` needs a reason (see Owner cards). `not_proven` is for a challenge whose test did not prove it.
 
 ## The card rule
@@ -208,6 +210,19 @@ A claim that can be run again. A fact check is a short script with an expected r
 
 **The risk.** The scripts are written by an agent. They run with no secrets, in a copy, with a timeout, one at a time. What this does not stop: the script runs as the user who runs mifal, so it can read any file that user can (login files in the home folder, other repositories, the brain), it can use the network and run any program on the machine. The copy only keeps it from changing the owner's repository through git; nothing stops it from writing elsewhere with the user's rights. The owner sees every script and can run or ignore it.
 
+## Follow-through (#1218)
+
+A brain note that is a workaround becomes a ticket that fixes the cause; when the fix lands the note goes away, for a reason anyone can run again.
+
+- **Links** (table `challenge_followups`, one row per ticket: note, card, fact check, source `card | env | relearn`, `merged_at`, `settled_at`, `result`). `POST /api/repos/{repo}/challenges/{id}/ticket` `{ticket}` links the card the owner made a ticket from (the note is the card's subject; a card in `your_call` moves to `applied`) and fills `linked_ticket` and `linked_fact_checks`. The open "Fix the cause:" environment tickets are linked by the daily brain pass to the `environment` / `test-howto` note whose text holds the line of their occurrences (no matching note, no link). An "Agents keep re-learning" ticket is linked to its note when "Open a ticket" creates it. The card view shows `linked_note` and `followup {ticket, merged_at, result}`.
+- **The check.** The explicit fact check of the link, else the newest check of the note, else the card's own. A link with no check stays open: nothing is retired without evidence of level 2.
+- **The merge.** The merge of the ticket's PR records `merged_at` and queues the check, so the next upkeep pass runs it (the merge path never runs a check). The pass then settles every link whose check ran after the merge:
+  - the check flipped: the note is retired by the own action of #1217 (counted against `own_actions_per_week`, undoable) and the card closes as `worked`; the `followthrough_fixed` event carries the check's output. Past the weekly limit the card waits in `your_call` and the next pass tries again once the count allows it;
+  - the check still holds: the card goes back to `your_call` with the `followthrough_not_fixed` event "the fix did not change the fact", and the note stays;
+  - the check errors or times out: it is tried again on the next pass, three times, then the link is settled as `error` and the card stays as it is.
+- **Never twice.** `settled_at` is written once the outcome is applied and a settled link is skipped; a note that is already retired settles the link as `already_retired` with no second action.
+- With the toggle `mifal-1204-challenger` off nothing is linked, queued or settled and the route answers 404.
+
 ## Did it help? (#1219)
 
 A change is not done when it is applied. On accept (`your_call` -> `applied`) code stores the **expected effect** in `challenge_effects`: the number, the direction, the size and the window in days, with the baseline (the number over the window before). Code picks it per kind, not the agent (`EXPECTED` in `server/src/mifal/challenge_effects.py`):
@@ -229,7 +244,7 @@ With the toggle off nothing is stored, nothing runs and the routes answer 404 `f
 
 ## Where it is stored
 
-The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger), `regressions` and `caused_by_events` (the guessed cause of a bug, `docs/triage.md` "Bugs found after merge", routes `/challenges/regressions/{number}`), `fact_checks` and `fact_check_runs` (see Fact checks). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
+The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record above), `challenge_cases` (every case the rules saw; a case with no card is a note on the run's scorecard, and the card rule counts these), `challenge_events` (every change: state, who, why), `rulings` (pattern key, reason, date, cases at the time, revoked or not), `challenge_counters` (`dropped_missing_evidence`) and `challenge_spend` (the budget ledger), `regressions` and `caused_by_events` (the guessed cause of a bug, `docs/triage.md` "Bugs found after merge", routes `/challenges/regressions/{number}`), `fact_checks` and `fact_check_runs` (see Fact checks), `challenge_followups` (see Follow-through). The logic is `server/src/mifal/challenges.py`: `open_challenge` checks every evidence reference by code (a run folder, a step folder, a finding id, a note id), keeps one open card per (kind, subject) and applies the card rule; `transition` is the only writer of the state. Routes: `/api/repos/{repo}/challenges` (list, one, accept, dismiss, `rulings`, `dropped`); CLI: `mifal challenger list | show | accept | dismiss`. An `error: ... next: ...` line is every refusal. Cards in `your_call` and open owner cards are Inbox items of kind `challenge` (`docs/attention.md`). With the toggle off the routes answer 404 `feature_off`, `open_challenge` writes nothing and the Inbox shows nothing.
 
 ## Scorecard rules
 

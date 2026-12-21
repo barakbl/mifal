@@ -1,0 +1,43 @@
+openapi: 3.1.0
+info:
+  title: Challenger follow-through (#1218)
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/challenges/{challenge_id}/ticket:
+    post:
+      summary: Link a card to the ticket the owner created from it
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: challenge_id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket]
+              properties:
+                ticket: {type: integer, minimum: 1}
+            example: {ticket: 1300}
+      responses:
+        '200':
+          description: The card with linked_ticket and followup set
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  state: {type: string}
+                  linked_ticket: {type: integer}
+                  linked_note: {type: string}
+                  followup:
+                    type: object
+                    properties:
+                      ticket: {type: integer}
+                      merged_at: {type: [string, 'null']}
+                      result: {type: [string, 'null']}
+              example: {id: 7, state: applied, linked_ticket: 1300, linked_note: repos/o/r/environment/x, followup: {ticket: 1300, merged_at: null, result: null}}
+        '404': {description: 'error: no such challenge (or the toggle is off) next: mifal challenger list'}
+        '409': {description: 'error: the challenge is closed next: mifal challenger show <id>'}
+        '422': {description: 'error: bad ticket number next: use a ticket number'}

@@ -7,11 +7,12 @@ own. `run` returns an `Outcome`; its `undo` data is what the matching `undo` nee
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from contextvars import ContextVar
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -534,7 +535,24 @@ async def _undo_close(ctx: RepoContext, data: dict[str, Any]) -> str:
 async def _open_ticket(ctx: RepoContext, row: ManagerProblemRow, p: TicketParams, label: str) -> Outcome:
     issue = await asyncio.to_thread(_github(ctx).create_issue, p.title, p.body, [])
     triage_mod.mark_mifal_created(ctx.engine, issue.number)
+    _link_relearning(ctx, row, issue.number)
     return Outcome(f"Opened #{issue.number}: {p.title}", {"kind": "close_new", "ticket": issue.number})
+
+
+def _link_relearning(ctx: RepoContext, row: ManagerProblemRow, ticket: int) -> None:
+    """An "Agents keep re-learning" ticket is linked to its note, so its merge settles the note (#1218). Best effort."""
+    try:
+        from ... import challenger_followthrough
+        from ..brain_recurring import KIND
+
+        detail = json.loads(row.detail_json or "{}")
+        if detail.get("track_record") == KIND and detail.get("ref"):
+            challenger_followthrough.link(
+                ctx.engine, datetime.now(timezone.utc), ticket=ticket, note_id=str(detail["ref"]), source="relearn",
+                home=ctx.project.home,
+            )
+    except Exception as exc:  # noqa: BLE001 - the ticket is open; the link is a bonus
+        log.warning("could not link #%s to its note: %s", ticket, exc)
 
 
 async def _undo_open_ticket(ctx: RepoContext, data: dict[str, Any]) -> str:
