@@ -27,7 +27,8 @@ export interface FromBoard { fromBoard?: boolean }
 
 /** In short, What you get, The risk (#1281): the first thing in the drawer, in plain words. */
 function PlainTexts({ c }: { c: Pick<ChallengeDetail, 'plain'> }) {
-  const rows: [string, string, string][] = [['In short', c.plain.summary, 'plain-summary'], ['What you get', c.plain.gain, 'plain-gain'], ['The risk', c.plain.risk, 'plain-risk']]
+  // #1288: a look card without its own What you get shows no such row; its trade is a cost, shown under What it costs
+  const rows = ([['In short', c.plain.summary, 'plain-summary'], ['What you get', c.plain.gain, 'plain-gain'], ['The risk', c.plain.risk, 'plain-risk']] as [string, string, string][]).filter(([, text]) => text)
   return (
     <dl className="grid gap-3 rounded-xl border bg-muted/30 p-3.5" data-testid="plain-texts">
       {rows.map(([label, text, id]) => (
@@ -190,6 +191,12 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
           runError={runCheck.isError ? msg(runCheck.error) : answerCheck.isError ? msg(answerCheck.error) : null} onRun={() => runCheck.mutate()}
           onAnswer={(allow) => answerCheck.mutate(allow)} answering={answerCheck.isPending}
         />
+        {c.trade && (
+          <section aria-labelledby="tr-h" className="grid gap-2" data-testid="cost">
+            <h2 id="tr-h" className={H}>What it costs</h2>
+            <p className="text-sm break-words" data-testid="cost-trade">{c.trade}</p>
+          </section>
+        )}
         {c.ugly && (
           <section aria-labelledby="ug-h" className="grid gap-2" data-testid="ugly">
             <h2 id="ug-h" className={H}>The ugly part</h2>

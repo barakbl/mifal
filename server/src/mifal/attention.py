@@ -569,9 +569,20 @@ def _stub_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
-def _card_look(ctx: RepoContext, row: Any, now: datetime) -> AttentionChallenger:
+def _card_titles(ctx: RepoContext) -> dict[str, str]:
+    """The titles of the repo's notes, for the title of a brain card (#1288); `{}` when the vault or the index is not there."""
+    from . import challenger_texts
+    from .api import brain_routes
+
+    try:
+        return challenger_texts.note_titles(brain_routes.vault_of(ctx), brain_routes.repo_name(ctx))
+    except Exception:  # noqa: BLE001 - the stored title shows instead
+        return {}
+
+
+def _card_look(ctx: RepoContext, row: Any, now: datetime, titles: dict[str, str] | None = None) -> AttentionChallenger:
     """What the Inbox draws of a card: its question, claim, evidence and cost, and the cases of an owner card."""
-    from . import challenges
+    from . import challenger_texts, challenges
 
     try:
         evidence = json.loads(row.evidence_json or "[]")
@@ -588,7 +599,7 @@ def _card_look(ctx: RepoContext, row: Any, now: datetime) -> AttentionChallenger
             if ticket and ticket not in tickets:
                 tickets.append(ticket)
     return AttentionChallenger(
-        look="owner" if row.target == "owner" else "your_call", challenge_id=row.id, target=row.target, title=row.title,
+        look="owner" if row.target == "owner" else "your_call", challenge_id=row.id, target=row.target, title=challenger_texts.shown_title(row, titles),
         claim=row.claim, evidence_level=row.evidence_level, evidence_count=len(evidence) if isinstance(evidence, list) else 0,
         cost_amount=row.cost_amount, cost_unit=row.cost_unit, cases=tickets[:6], case_count=recent,
     )
@@ -597,16 +608,21 @@ def _card_look(ctx: RepoContext, row: Any, now: datetime) -> AttentionChallenger
 def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """#1208: the Challenger's cards that wait for the owner: `your_call`, and an owner card that is not closed. One
     item per card; nothing while the toggle `mifal-1204-challenger` is off."""
-    from . import challenge_effects, challenges, fact_checks
+    from . import challenge_effects, challenger_texts, challenges, fact_checks
 
     if not challenges.enabled(ctx.project.home):
         return []
     now = datetime.now(timezone.utc)
+    titles = _card_titles(ctx)
+
+    def shown(row: Any) -> str:
+        return challenger_texts.shown_title(row, titles)
+
     items = [
         AttentionItem(
             id=_id("challenge", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
-            summary=f"{row.title} (mifal challenger show {row.id})", since=row.created_at or None,
-            action="review_challenge", link=repo_link(ctx.id, "/challenger"), challenger=_card_look(ctx, row, now),
+            summary=f"{shown(row)} (mifal challenger show {row.id})", since=row.created_at or None,
+            action="review_challenge", link=repo_link(ctx.id, "/challenger"), challenger=_card_look(ctx, row, now, titles),
         )
         for row in challenges.attention_cards(ctx.engine)
     ]
@@ -614,7 +630,7 @@ def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     from .runtime import challenger_requests
 
     for row, n in challenger_requests.cards_with_open_requests(ctx.engine):
-        look = _card_look(ctx, row, now).model_copy(update={"look": "requests", "request_count": n})
+        look = _card_look(ctx, row, now, titles).model_copy(update={"look": "requests", "request_count": n})
         items.append(AttentionItem(
             id=_id("challenge_requests", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
             summary=f"The Challenger asks for {n} thing{'s' if n != 1 else ''}: {row.title} (mifal challenger show {row.id})",
@@ -623,10 +639,10 @@ def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
         ))
     # #1219: a change that did not work is offered for Undo until the owner takes it back
     for eff, row in challenge_effects.offered(ctx.engine):
-        look = _card_look(ctx, row, now).model_copy(update={"look": "did_not_work"})
+        look = _card_look(ctx, row, now, titles).model_copy(update={"look": "did_not_work"})
         items.append(AttentionItem(
             id=_id("challenge_undo", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
-            summary=f"Did not work: {row.title}. Mark as undone: mifal challenger undo {row.id}", since=eff.undo_offered_at,
+            summary=f"Did not work: {shown(row)}. Mark as undone: mifal challenger undo {row.id}", since=eff.undo_offered_at,
             action="review_challenge", link=repo_link(ctx.id, "/challenger"), challenger=look,
         ))
     # #1265: a fact check the Challenger wrote waits for the owner's answer; the item opens the card's page
@@ -637,10 +653,10 @@ def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             card = db.get(ChallengeRow, int(check.subject))
         if card is None or card.state == "closed":
             continue
-        look = _card_look(ctx, card, now).model_copy(update={"look": "fact_check_approval", "action_id": check.id})
+        look = _card_look(ctx, card, now, titles).model_copy(update={"look": "fact_check_approval", "action_id": check.id})
         items.append(AttentionItem(
             id=_id("fact_check", ctx.id, check.id), kind="challenge", repo=ctx.id, repo_name=name,
-            summary=f"A fact check waits for your answer: {check.proves or card.title}", since=check.created_at or None,
+            summary=f"A fact check waits for your answer: {check.proves or shown(card)}", since=check.created_at or None,
             action="review_challenge", link=repo_link(ctx.id, f"/challenger/{card.id}"), challenger=look,
         ))
     return items

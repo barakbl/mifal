@@ -69,6 +69,15 @@ def test_show_prints_the_three_plain_texts(fake):
     assert "the risk: Only 2 cases, so it may be chance." in out.stdout
 
 
+def test_show_prints_the_trade_as_what_it_costs_and_no_gain_when_there_is_none(fake):
+    plain = {"summary": "A note does not help.", "gain": "", "risk": "Only 2 cases."}
+    orig = fake.get
+    fake.get = lambda path: {**orig(path), "plain": plain, "trade": "It relies on the check being right."} if path.startswith("/challenges/") else orig(path)
+    out = runner.invoke(app, ["challenger", "show", "7"])
+    assert "what you get" not in out.stdout
+    assert "what it costs: It relies on the check being right." in out.stdout
+
+
 def test_accept_and_dismiss_post(fake):
     assert runner.invoke(app, ["challenger", "accept", "7"]).exit_code == 0
     out = runner.invoke(app, ["challenger", "dismiss", "7", "--reason", "already decided"])

@@ -7,7 +7,7 @@ import { ACTION_WORDS, cardRef, draftOf } from '../lib'
 
 const H = 'text-xs font-semibold tracking-wide text-muted-foreground uppercase'
 
-/** The proposal, by kind. A ticket draft is shown in full; a setting change shows its trade; a note action says what was done. */
+/** The proposal, by kind. A ticket draft is shown in full; a setting change shows what it costs in the drawer (#1288); a note action says what was done. */
 export function ProposalPanel({ c, repo, ticketError, creating, onRetry }: {
   c: ChallengeDetail
   repo: string
@@ -40,7 +40,6 @@ export function ProposalPanel({ c, repo, ticketError, creating, onRetry }: {
             <dt className="text-muted-foreground">Setting</dt><dd>{c.subject || c.kind}</dd>
             <dt className="text-muted-foreground">Proposed</dt><dd>{c.proposal_text}</dd>
           </dl>
-          {c.trade && <p className="rounded-md bg-muted/60 px-3 py-2 text-sm" data-testid="trade"><span className="font-medium">You get:</span> {c.trade}</p>}
           <p className="text-xs text-muted-foreground" data-testid="setting-note">
             Setup changes are always your decision. mifal doesn&apos;t change it for you: change it in{' '}
             <Link to={repoPath(repo, '/settings')} className="font-medium text-brand underline-offset-2 hover:underline" data-testid="settings-link">Settings</Link>,

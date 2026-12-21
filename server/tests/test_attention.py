@@ -508,6 +508,28 @@ def test_challenge_cards_that_wait_for_the_owner_are_items(client, ctx):
     assert items(client, "challenge") == []
 
 
+def test_a_brain_card_in_the_inbox_is_titled_by_its_note(client, ctx, monkeypatch):
+    from types import SimpleNamespace
+
+    from mifal import brain_index
+    from mifal import challenges as ch
+    from mifal import features
+    from mifal.home import Home, home_dir
+
+    features.set_feature(Home(home_dir()), ch.TOGGLE, "on", by="test")
+    note = "repos/o/r/gotchas/merging-main-x"
+    cid = _challenge_card(ctx, note, "brain", "your_call")
+    with Session(ctx.engine) as s:
+        row = s.get(__import__("mifal.db", fromlist=["ChallengeRow"]).ChallengeRow, cid)
+        row.kind, row.title = "B3", "Does merging-main-x change anything?"
+        s.add(row)
+        s.commit()
+    monkeypatch.setattr(brain_index, "list_notes", lambda vault, repo=None: [SimpleNamespace(id=note, title="Merging main can trip test_states_guard")])
+    [got] = items(client, "challenge")
+    shown = 'Does the note "Merging main can trip test_states_guard" change anything?'
+    assert got["challenger"]["title"] == shown and got["summary"] == f"{shown} (mifal challenger show {cid})"
+
+
 def test_challenge_items_are_hidden_while_the_toggle_is_off(client, ctx):
     from mifal import challenges as ch
     from mifal import features

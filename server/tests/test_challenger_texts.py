@@ -122,18 +122,89 @@ def test_the_texts_name_what_the_buttons_really_do():
         assert "only records your answer" in ct.plain_of(row(kind), TITLES)["risk"]
 
 
-def test_a_card_of_an_older_look_shows_its_claim_trade_and_ugly_under_the_labels():
+def test_a_card_of_an_older_look_has_no_what_you_get_and_its_trade_is_not_a_gain():
     look = row("R1", source="look", claim="Part of the run was done again.", trade="A look costs a little.", ugly="The rework may be needed.", proposal_kind="none")
-    assert ct.plain_of(look) == {"summary": "Part of the run was done again.", "gain": "A look costs a little.", "risk": "The rework may be needed."}
+    assert ct.plain_of(look) == {"summary": "Part of the run was done again.", "gain": "", "risk": "The rework may be needed."}
     empty = ct.plain_of(row("R1", source="look", claim="", trade="", ugly="", proposal_kind="none"))
-    assert all(empty.values())
+    assert empty["summary"] and empty["risk"] and empty["gain"] == ""
 
 
-def test_a_look_card_uses_its_own_fields_and_a_too_long_one_falls_back():
-    own = json.dumps({"summary": "Own summary.", "gain": "g" * 400, "risk": "Own risk."})
+def test_a_look_card_with_its_own_three_texts_shows_them_as_they_are():
+    own = json.dumps({"summary": "Own summary. It has two sentences.", "gain": "Own gain.", "risk": "Own risk."})
+    plain = ct.plain_of(row("R1", source="look", claim="C. " * 100, trade="T.", ugly="U.", plain_json=own))
+    assert plain == {"summary": "Own summary. It has two sentences.", "gain": "Own gain.", "risk": "Own risk."}
+
+
+def test_a_look_card_with_a_too_long_own_text_falls_back_without_a_gain():
+    own = json.dumps({"summary": "Own summary.", "gain": "g" * 400, "risk": "r" * 400})
     plain = ct.plain_of(row("R1", source="look", claim="C.", trade="T.", ugly="U.", plain_json=own))
-    assert plain == {"summary": "Own summary.", "gain": "T.", "risk": "Own risk."}
+    assert plain == {"summary": "Own summary.", "gain": "", "risk": "U."}
     assert ct.plain_of(row("R1", source="look", claim="C.", plain_json="not json"))["summary"] == "C."
+
+
+LONG = "This sentence is written to be rather long, with plenty of words in it, so that two of them cannot fit in one short text."
+CASES = [
+    " ".join([LONG] * 4),
+    "word " * 80 + "end.",
+    "The board.py file changed. It cost $1.5 per run, e.g. in reruns. Third sentence here.",
+    "See board.py and $1.5 and e.g. this one, and " + "x" * 150 + " ok. Next one follows here.",
+    "a" * 400,
+    ("1.5 " * 90).strip(),
+    "Fine. Short.",
+]
+
+
+@pytest.mark.parametrize("text", CASES)
+def test_shorten_is_at_most_220_and_never_cuts_inside_a_word_or_a_number(text):
+    out = ct.shorten(text)
+    assert len(out) <= 220
+    body = out.removesuffix("…")
+    assert text.startswith(body)
+    if text.strip("a") and " " in text:  # a text with no space cannot be cut at a word
+        assert len(body) == len(text) or text[len(body)] in " ,;:-"  # the cut is at the end of a word or a number
+
+
+def test_shorten_keeps_whole_sentences():
+    four = " ".join([LONG] * 4)
+    assert ct.shorten(four) == LONG  # two do not fit in 220
+    short = "First one. Second one. Third one is here." + " x" * 120
+    assert ct.shorten(short) == "First one. Second one."
+    assert ct.shorten("Only this.") == "Only this."
+
+
+def test_shorten_cuts_one_long_sentence_at_a_word():
+    text = ("word " * 80).strip() + "."
+    out = ct.shorten(text)
+    assert out.endswith("…") and len(out) <= 220
+    assert all(w == "word" for w in out.removesuffix("…").split())
+
+
+def test_shorten_does_not_split_at_a_file_name_a_price_or_an_abbreviation():
+    text = "The file board.py costs $1.5 each run, e.g. when it is read twice. It then changes. " + "More words here. " * 3
+    out = ct.shorten(text)
+    assert out.startswith("The file board.py costs $1.5 each run, e.g. when it is read twice.")
+    near = "$1.5 " * 60
+    assert "$1.5" in ct.shorten(near) and not ct.shorten(near).removesuffix("…").endswith(("$", "$1", "$1."))
+
+
+def test_a_stand_in_summary_and_risk_are_shortened_and_the_claim_stays_whole():
+    claim = " ".join([LONG] * 4)
+    look = row("R1", source="look", claim=claim, ugly=claim, proposal_kind="none")
+    plain = ct.plain_of(look)
+    assert plain["summary"] == LONG and plain["risk"] == LONG
+    assert look.claim == claim
+
+
+def test_a_brain_card_is_titled_by_its_note_and_a_missing_note_keeps_its_title():
+    card = row("B3", title="Does merging-main-can-trip-states-guard-test change anything?")
+    titles = {NOTE: "Merging main can trip test_states_guard"}
+    assert ct.shown_title(card, titles) == 'Does the note "Merging main can trip test_states_guard" change anything?'
+    assert ct.shown_title(card, {}) == card.title
+    assert ct.shown_title(card, {"other": "X"}) == card.title
+    assert ct.shown_title(row("R1"), titles) == "Why?"
+    assert ct.shown_title(row("B5"), titles).startswith('Should the note "Merging')
+    assert ct.shown_title(row("B4"), titles) == 'Does the note "Merging main can trip test_states_guard" mislead?'
+    assert ct.shown_title(row("B8"), titles) == 'Why does the note "Merging main can trip test_states_guard" not arrive?'
 
 
 def test_a_rule_card_made_before_sources_existed_still_gets_texts():
@@ -175,8 +246,9 @@ def test_the_api_gives_all_three_texts_for_the_stored_shape_of_todays_cards(clie
     listed = {c["id"]: c for c in client.get(C).json()}
     for cid in (rule, old_look, bare):
         for body in (listed[cid], client.get(f"{C}/{cid}").json()):
-            assert set(body["plain"]) == {"summary", "gain", "risk"} and all(body["plain"].values())
-    assert listed[old_look]["plain"] == {"summary": "Claim.", "gain": "Trade.", "risk": "Ugly."}
+            assert set(body["plain"]) == {"summary", "gain", "risk"} and body["plain"]["summary"] and body["plain"]["risk"]
+    assert listed[old_look]["plain"] == {"summary": "Claim.", "gain": "", "risk": "Ugly."}
+    assert listed[old_look]["trade"] == "Trade."
     assert "doesn't seem to help" in listed[rule]["plain"]["summary"]
     assert "/" not in listed[rule]["plain"]["summary"]
 
@@ -206,7 +278,7 @@ def test_a_look_with_a_missing_or_too_long_field_still_makes_its_card(tmp_path, 
     res = go(cl.look(h.rt, seed_run(h.paths, h.engine, "7", 2.0), LATER))
     assert res.outcome == "card"
     plain = ct.plain_of(ch.get_challenge(h.engine, res.challenge_id))
-    assert all(plain.values())
+    assert plain["summary"] and plain["risk"]  # What you get is the look's own text or none (#1288)
     if field == "risk":
         assert plain["risk"] == "Fake ugly line: the rework may have been needed."
     else:

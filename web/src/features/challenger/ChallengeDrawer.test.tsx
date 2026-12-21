@@ -149,7 +149,7 @@ describe('ChallengeDrawer', () => {
   it('shows the trade of a setting change; "I changed it" only moves the card and mifal changes no setting', async () => {
     m.acceptChallenge.mockResolvedValue(SETTING_DETAIL)
     page(SETTING_DETAIL)
-    expect(await screen.findByTestId('trade')).toHaveTextContent('Fewer round trips')
+    expect(await screen.findByTestId('cost-trade')).toHaveTextContent('Fewer round trips')
     expect(screen.getByTestId('setting-note')).toHaveTextContent("mifal doesn't change it for you")
     expect(screen.getByTestId('settings-link')).toHaveAttribute('href', '/r/widgets/settings')
     expect(screen.getByTestId('accept')).toHaveTextContent('I changed it')
@@ -344,5 +344,20 @@ describe('ChallengeDrawer', () => {
 
   it('check() builds a check without a result', () => {
     expect(check(null).last_at).toBeNull()
+  })
+
+  it('shows no What you get for a look card without its own text, and the trade under What it costs (#1288)', async () => {
+    page({ ...DRAFT_DETAIL, plain: { ...DRAFT_DETAIL.plain, gain: '' }, trade: 'It relies on the check being right.' })
+    const texts = await screen.findByTestId('plain-texts')
+    expect(texts.textContent).not.toContain('What you get')
+    expect(screen.queryByTestId('plain-gain')).toBeNull()
+    expect(screen.getByTestId('cost')).toHaveTextContent('What it costs')
+    expect(screen.getByTestId('cost-trade')).toHaveTextContent('It relies on the check being right.')
+  })
+
+  it('shows the own three texts as they are, and the trade under What it costs (#1288)', async () => {
+    page({ ...DRAFT_DETAIL, trade: 'It costs a day of work.' })
+    expect(await screen.findByTestId('plain-gain')).toHaveTextContent(DRAFT_DETAIL.plain.gain)
+    expect(screen.getByTestId('cost-trade')).toHaveTextContent('It costs a day of work.')
   })
 })

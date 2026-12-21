@@ -167,6 +167,8 @@ def format_challenge(c: dict[str, Any], *, color: bool) -> list[str]:
     for label, key in (("in short", "summary"), ("what you get", "gain"), ("the risk", "risk")):  # #1281
         if plain.get(key):
             lines.append(f"  {label}: {one_line(plain[key], 240)}")
+    if c.get("trade"):  # #1288: the cost, never the gain
+        lines.append(f"  what it costs: {one_line(c['trade'], 240)}")
     if c.get("claim"):
         lines.append(f"  claim: {one_line(c['claim'], 200)}")
     for e in c.get("evidence") or []:

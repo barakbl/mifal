@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from sqlmodel import Session, col, func, select
 
-from .. import time_report
+from .. import challenger_texts, time_report
 from ..agents import name_from_filename
 from ..db import ChallengeEventRow, ChallengeRow, IssueRow, RunRow, TriageRow
 from ..schemas import (
@@ -333,12 +333,26 @@ def _card_line(rt: Runtime, r: RunRow) -> str:
     )
 
 
+def _note_titles(rt: Runtime) -> dict[str, str]:
+    """The titles of the repo's notes, so a brain card is named by its note's title (#1288); `{}` when they cannot be read."""
+    from .. import brain, challenger_texts
+    from ..settings import load_settings
+    from . import librarian
+
+    try:
+        vault = brain.Vault(brain.brain_dir(load_settings(rt.project).brain_dir))
+        return challenger_texts.note_titles(vault, librarian.repo_name(rt._exec_env()))  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - the stored title shows instead
+        return {}
+
+
 def challenger_packet(rt: Runtime, recap: DailyRecap | None) -> str:
     """What the Challenger knows: the scorecards of the runs finished since the last daily and at most 3 open challenges.
     Every title and text is untrusted data."""
     cards = "\n".join(_card_line(rt, r) for r in _finished(rt, recap)) or "(no run finished since the last daily)"
     lines = ["Scorecards of runs finished since the last daily:", untrusted(cards), "", "Open challenges (name at most 3, by id):"]
     open_ = _open_challenges(rt)
+    titles = _note_titles(rt) if open_ else {}
     for c in open_:
         try:
             evidence = "; ".join(f"{e.get('type')} {e.get('ref')}: {e.get('fact', '')}" for e in json.loads(c.evidence_json))
@@ -346,7 +360,7 @@ def challenger_packet(rt: Runtime, recap: DailyRecap | None) -> str:
             evidence = ""
         lines.append(f"Challenge #{c.id} [{c.state}]:")
         lines.append(untrusted(cut(
-            f"{c.title}\nEvidence: {evidence}\nProposal: {c.proposal_text or c.proposal_kind}", 600)))
+            f"{challenger_texts.shown_title(c, titles)}\nEvidence: {evidence}\nProposal: {c.proposal_text or c.proposal_kind}", 600)))
     if not open_:
         lines.append("(none)")
     return project_redactor(rt.project).text("\n".join(lines))
