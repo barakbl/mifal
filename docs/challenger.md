@@ -250,13 +250,13 @@ Code only, no model (`server/src/mifal/runtime/challenger_runs.py`). A rule that
 | R5 | the run passed with a serious finding `open_at_delivery` | the reviewer |
 | R6 | the run failed: the case names the error reason, the first failed step, and whether an earlier run failed with the same text (numbers and ids ignored) | the error reason |
 | R7 | the same `limit:*` reason ended `LIMIT_MIN_HITS` runs or more in the window | the limit |
-| R10 | the run is the ticket's `R10_MIN_RUNS`th or later | `multi_run` |
-| R11 | a check ran `R11_MIN_RUNS` times and never failed, or failed `R11_MIN_NOISE_FAILS` times for a flake or the environment | the check |
+| R10 | the run is the ticket's `R10_MIN_RUNS`th or later (not for `explore` runs: their ticket id is not a ticket number) | `multi_run` |
+| R11 | a check ran `R11_MIN_RUNS` times and never failed, or failed `R11_MIN_NOISE_FAILS` times for a flake or the environment; the card's cost today is the number of runs in 30 days (the case costs $0) | the check |
 | R12 | the run was cancelled; the case says who (`kind:actor` from `cancelled_by`, else `unknown`) | who cancelled |
 | S1 | a reviewer was in `S1_MIN_RUNS` runs and never blocked (no blocking finding, no request-changes verdict) | the reviewer |
 | S2 | a reviewer raised `S2_MIN_SERIOUS` serious findings and `S2_NOT_CONFIRMED_SHARE` of them or more ended not confirmed; the case says how many only it raised (no other reviewer named the same file in that run), the not-confirmed share and the cost per kept finding (fixed or ticketed) | the reviewer |
 | S8 | the same data as R7, about the setting | the limit |
-| S9 | a manager suggestion kind with `S9_MIN_ACTIONS` scored actions and `S9_FAILED_SHARE` of them or more failed | the kind |
+| S9 | a manager suggestion kind (rows with role `manager` only, not the Challenger's) with `S9_MIN_ACTIONS` scored actions and `S9_FAILED_SHARE` of them or more failed; the card's cost today is the number of scored actions in 30 days (the case costs $0) | the kind |
 
 R rules target `run`; S rules target `setup`.
 

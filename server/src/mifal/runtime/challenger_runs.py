@@ -108,11 +108,11 @@ def _open(
 
 def _draft(
     rule: str, target: str, subject: str, title: str, claim: str, evidence: list[dict[str, str]], run_ref: str,
-    cost: float, cost_unit: str, proposal: str = "none",
+    cost: float, cost_unit: str, proposal: str = "none", amount: float | None = None,
 ) -> ChallengeDraft:
     return ChallengeDraft(
         target=target, kind=rule, subject=subject, title=title, claim=claim, evidence=evidence, run_ref=run_ref,
-        cost_usd=round(cost, 6), proposal_kind=proposal, ugly=UGLY[rule], cost_amount=round(cost, 2),
+        cost_usd=round(cost, 6), proposal_kind=proposal, ugly=UGLY[rule], cost_amount=round(cost if amount is None else amount, 2),
         cost_unit=cost_unit,
     )
 
@@ -254,7 +254,7 @@ def _r6(
 
 def _r10(card: dict[str, Any]) -> list[ChallengeDraft]:
     t, n = card["ticket"], card["seq"]
-    if n < R10_MIN_RUNS:
+    if n < R10_MIN_RUNS or not str(t).isdigit():  # explore runs share one ticket id that is not a ticket
         return []
     return [_draft(
         "R10", "run", "multi_run", "Why did this ticket need three runs or more?",
@@ -376,6 +376,7 @@ def _r11(paths: RuntimePaths, cards: list[dict[str, Any]], week: str) -> list[Ch
         out.append(_draft(
             "R11", "run", target, "Does this check ever fail, and when it does, is it noise?", f"{fact}.",
             [_ev(ref["ticket"], ref["seq"], fact)], f"week:{week}", 0.0, f"runs in {WINDOW_DAYS} days",
+            amount=st["runs"],
         ))
     return out
 
@@ -461,7 +462,9 @@ def _s1_s2(
 def _s9(engine: Engine, now: datetime, week: str, ref: dict[str, Any] | None) -> list[ChallengeDraft]:
     since = (now - timedelta(days=WINDOW_DAYS)).isoformat()
     with Session(engine) as s:
-        rows = s.exec(select(SuggestionRow).where(col(SuggestionRow.outcome).in_(("worked", "failed")))).all()
+        rows = s.exec(select(SuggestionRow).where(
+            SuggestionRow.role == "manager", col(SuggestionRow.outcome).in_(("worked", "failed")),
+        )).all()
     kinds: dict[str, list[int]] = {}
     for r in rows:
         if r.at >= since:
@@ -475,6 +478,7 @@ def _s9(engine: Engine, now: datetime, week: str, ref: dict[str, Any] | None) ->
         out.append(_draft(
             "S9", "setup", kind, "Do the manager's actions help?", f"{fact}.", [_ev(ref["ticket"], ref["seq"], fact)],
             f"week:{week}", 0.0, f"actions in {WINDOW_DAYS} days", "setting_change",
+            amount=total,
         ))
     return out
 

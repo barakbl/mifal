@@ -186,6 +186,11 @@ def test_r10_the_third_run_of_a_ticket(paths, engine, home, seq, hit):
     assert len(cases(engine, "R10")) == int(hit)
 
 
+def test_r10_explore_runs_are_not_a_ticket(paths, engine, home):
+    after(paths, engine, home, seed(paths, engine, record(ticket="explore", seq=3)))
+    assert cases(engine, "R10") == []
+
+
 @pytest.mark.parametrize("status,hit", [("cancelled", True), ("failed", False)])
 def test_r12_a_cancelled_run_and_who_cancelled(paths, engine, home, status, hit):
     by = RunActor(kind="owner", actor="owner", action="cancel")
@@ -387,3 +392,35 @@ def test_the_engine_runs_the_rules_after_a_scorecard_and_records_no_request(tmp_
         assert s.exec(select(ScorecardRow)).one().seq == 3
         assert s.get(SettingRow, cr.WEEK_KEY) is not None
     assert h.agents.prompts_seen == []
+
+
+def _drafts(monkeypatch) -> list:
+    got: list = []
+    real = cr.challenges.open_challenge
+
+    def spy(engine, paths, draft, *a, **kw):
+        got.append(draft)
+        return real(engine, paths, draft, *a, **kw)
+
+    monkeypatch.setattr(cr.challenges, "open_challenge", spy)
+    return got
+
+
+def test_s9_counts_only_the_managers_rows(paths, engine, home):
+    seed(paths, engine, record())
+    with Session(engine) as s:
+        for _ in range(10):
+            s.add(SuggestionRow(at=_at(10), kind="R1", outcome="failed", role="challenger"))
+        s.commit()
+    cr.weekly(paths, engine, CLOCK, home)
+    assert cases(engine, "S9") == []
+
+
+def test_r11_and_s9_cards_show_the_number_of_runs_and_actions(paths, engine, home, monkeypatch):
+    got = _drafts(monkeypatch)
+    _checked_runs(paths, engine, cr.R11_MIN_RUNS)
+    _suggestions(engine, "retry", 4, 6)
+    cr.weekly(paths, engine, CLOCK, home)
+    by = {d.kind: d for d in got}
+    assert (by["R11"].cost_usd, by["R11"].cost_amount) == (0.0, cr.R11_MIN_RUNS)
+    assert (by["S9"].cost_usd, by["S9"].cost_amount) == (0.0, 10)

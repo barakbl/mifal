@@ -548,7 +548,7 @@ def _challenge_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
         AttentionItem(
             id=_id("challenge", ctx.id, row.id), kind="challenge", repo=ctx.id, repo_name=name,
             summary=f"{row.title} (mifal challenger show {row.id})", since=row.created_at or None,
-            action="review_challenge", link=repo_link(ctx.id, "/settings"),
+            action="review_challenge", link=repo_link(ctx.id, "/challenger"),
         )
         for row in challenges.attention_cards(ctx.engine)
     ]
