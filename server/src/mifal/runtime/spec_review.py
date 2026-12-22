@@ -586,7 +586,7 @@ def mark_unseen(v: VerdictOutput, body: str, unseen: list[str]) -> VerdictOutput
     rows = []
     for row in v.spec:
         key = _row_key(row, known)
-        text = reqs[key].text.lower() if key in reqs and reqs[key].verify == "screenshot" else ""
+        text = reqs[key].text.lower() if key in reqs and reqs[key].verify in ("screenshot", "plan") else ""
         hit = next((n for n in names if text == n or text.startswith(n + ":") or text.startswith(n + " ")), None)
         if hit is not None and row.stub is None:
             row = row.model_copy(update={

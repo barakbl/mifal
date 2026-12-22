@@ -870,3 +870,13 @@ def test_a_spec_review_with_the_pictures_attached_is_not_asked_again(tmp_path) -
         await h.rt.stop()
 
     run(main())
+
+
+def test_mark_unseen_downgrades_the_surface_row_of_an_unseen_screen() -> None:
+    body = "## Layout\n\n### Ideas\n- Surface: modal\n"
+    reqs = spec_review.surface_reqs(body)
+    assert reqs, "the ticket body must give an [S1] row"
+    out = spec_review.mark_unseen(verdict(met("S1")), body, ["Ideas"])
+    assert [r.verdict for r in out.spec] == ["cant_verify"]
+    kept = spec_review.mark_unseen(verdict(met("S1")), body, ["Other"])
+    assert [r.verdict for r in kept.spec] == ["met"]
