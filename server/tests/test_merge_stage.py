@@ -93,10 +93,6 @@ def stage_env(live, monkeypatch):
     monkeypatch.setattr(merge_stage, "run_shell", shell)
     rt = ctx.runtime
 
-    async def no_tick() -> None:  # the loop's tick could merge a trusted PR before a test has built its base commits
-        return
-
-    monkeypatch.setattr(rt, "_merge_tick", no_tick)
     original_push = rt.ports.git.push
 
     def push(worktree, branch, force_with_lease=True):  # GitHub would now see the rebased branch as mergeable

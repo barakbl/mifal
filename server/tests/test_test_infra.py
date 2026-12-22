@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import asyncio
 import importlib
 import os
 import subprocess
@@ -13,6 +15,58 @@ import repo_template
 import timing
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _moving_or_racing(tree: ast.AST) -> list[tuple[int, str]]:
+    """The two habits that made most of the flaky tests (docs/flaky-tests.md, "What made the tests flaky")."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            given = {k.arg: k.value for k in node.keywords}
+            if name == "Runtime" and "loops" not in given and None not in given:
+                found.append((node.lineno, "Runtime(...) without `loops` runs all of them: name the ones the test needs"))
+            for arg in ("background", "loops", "runtime_loops"):
+                if name in ("Runtime", "Hub", "Harness", "create_app", "app_client") and getattr(given.get(arg), "value", None) is True:
+                    found.append((node.lineno, f"{name}({arg}=True) moves the whole engine: name the loops the test needs"))
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+            for side in (node.left, node.right):
+                if isinstance(side, ast.Call) and getattr(side.func, "attr", "") in ("monotonic", "time", "perf_counter"):
+                    found.append((node.lineno, "a real clock times a factor makes a stalled machine a factor worse: use timing.StillClock"))
+    return found
+
+
+def test_no_test_runs_the_whole_engine_or_a_multiplied_clock() -> None:
+    bad = [f"{path.name}:{line}: {why}" for path in sorted(Path(__file__).parent.glob("*.py"))
+           for line, why in _moving_or_racing(ast.parse(path.read_text()))]
+    assert bad == [], "see docs/flaky-tests.md, \"What made the tests flaky\":\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize("code, hits", [
+    ("Runtime(p, e, b)", 1), ("Runtime(p, e, b, loops=())", 0), ("Runtime(p, e, b, loops=True)", 1),
+    ("app_client(p, d, background=True)", 1), ("app_client(p, d, loops=('scheduler',))", 0),
+    ("f = lambda: time.monotonic() * 1000", 1), ("end = time.monotonic() + 5 * factor", 0),
+])
+def test_the_check_itself_sees_what_it_should(code: str, hits: int) -> None:
+    assert len(_moving_or_racing(ast.parse(code))) == hits
+
+
+def test_a_still_clock_moves_only_when_the_test_lets_it() -> None:
+    clock = timing.StillClock()
+    start = clock.monotonic()
+
+    async def main() -> None:
+        await clock.sleep(30)
+        assert clock.monotonic() == start  # polling costs no time
+        clock.go(minutes=7)
+        for _ in range(5):
+            await clock.sleep(30)
+        assert clock.monotonic() == start + 7 * 60  # and no more than the test allowed
+        clock.go()
+        await clock.sleep(3600)
+        assert clock.monotonic() == start + 7 * 60 + 3600
+
+    asyncio.run(main())
 
 
 def test_git_init_writes_no_sample_hooks(tmp_path: Path) -> None:

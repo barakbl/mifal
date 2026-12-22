@@ -66,8 +66,22 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "756b3db2f9fd7a0fff81534a3b333ae75e1a6f84809c00af16d62490c67bbd3f",  # #827: the Coder tip
         "756e0c8ecf6af2c7d045c744f9e9d1bfa13434ec0e379b4a1931b870e16b5f5f",  # #1061: a design ticket's plan states its layout
     }),
-    "agent-coder.md": frozenset({"f8ae92b50d58b3bd841331a3b065b23a591543307545bb5eed0f95ebfefb883d"}),  # #624: commits the fragment
-    "agent-reviewer.md": frozenset({"d3b8ab0e1771cadbc6ddde71adfb61f7f051d31a09a56cf459d05c4822a0535b"}),  # #624: checks the fragment
+    "agent-coder.md": frozenset({
+        "f8ae92b50d58b3bd841331a3b065b23a591543307545bb5eed0f95ebfefb883d",  # #624: commits the fragment
+        "790d576a0cb90deeb0c41c20ff61d314efcdbaead7d34b674cace620abae2cec",  # what makes a test flaky: the clock and the background jobs
+    }),
+    "agent-reviewer.md": frozenset({
+        # every version since the first: the list began with #624, so a repo set up before it kept its first reviewer for good
+        "474e317a2b6865e1726c22badc24eef4c6c2e1c3d60806960f0bb25e866e26e3",  # shipped 2026-11-18
+        "89e982a6dc3fd4f4f2a1753398922496b67538ba225ec7eb1f33e64315b373f2",  # shipped 2026-11-18
+        "d5868eb05c3fe9e901cd1fc7f56e36c4593c5adda077cbfbc40e2253b6945742",  # shipped 2026-11-24
+        "438f30a43aabfdd664132322dcb9cf71d36d9321de1bf63852419f3afd53b1bb",  # shipped 2026-11-25
+        "956fcc888125a2ad8f11bdb28cc31df53a687fc4e170304b48860dc984c5b16f",  # shipped 2026-11-28
+        "ddbb3ea0cbd24375dc56b7cde96a32be1b34868e877771be646072d7195c7222",  # shipped 2026-11-28
+        "966a24a0f8ae6d2933d4a10d60c54fa397ea5078173a31b6a45c2b2f94cb6ca0",  # shipped 2026-12-04
+        "d3b8ab0e1771cadbc6ddde71adfb61f7f051d31a09a56cf459d05c4822a0535b",  # #624: checks the fragment
+        "e455f99b8d8f13910c9608494b61ded47b0438ee1e8e7ae7ff42e28d2ecd563c",  # what makes a test flaky: the clock and the background jobs
+    }),
     "agent-spec.md": frozenset({
         "ceffe9fdfc1fb6c10389d474953e2361f1315ac372a77504ffdff354d239ec72",  # #624: checks the fragment
         "b27da758136a449b59090fb7e8c7dfb288a56e47e2c6e43df9172009205de446",  # #953: shots not taken are cant_verify, stubs never block
@@ -94,7 +108,8 @@ _SEED_UPDATE_NOTES = {
     "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain; it may also write one fact check, which the owner approves before it runs without network; an own action names its note, and a ticket draft has a title, the problem, the runs and what done means; a look also writes three plain texts for the owner: in short, what you get and the risk",
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
-    "agent-coder.md": "the Coder commits the API contract", "agent-reviewer.md": "the reviewer checks the API contract",
+    "agent-coder.md": "the Coder commits the API contract and knows what makes a test flaky",
+    "agent-reviewer.md": "the reviewer checks feature toggles, the API contract, undeclared placeholders and what makes a test flaky",
     "agent-spec.md": "the Spec review checks the API contract and the plan's layout, and reads a design's shots as .webp or .png, reads the built shots of its run, says what the list left out, and answers the ticket's surface as a requirement",
 }
 

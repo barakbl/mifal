@@ -67,7 +67,8 @@ def test_a_closed_sub_ticket_without_a_merged_pr_is_closed_not_planned(tmp_path)
         await h.rt.start()
         await h.rt.sync_now()
         h.gh.close_issue(b, reason="not_planned")
-        await h.rt.sync_now()
+        await h.rt.sync_now()  # cancels the queued run of the closed ticket
+        await h.rt.sync_now()  # then closes the ticket's row
         card, _ = umbrella_card(h)
         assert {t.number: t.stack_state for t in card.sub_tickets}[b] == "closed_not_planned"
         await h.rt.stop()

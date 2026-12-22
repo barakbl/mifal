@@ -526,8 +526,19 @@ def test_summary_workflows_are_per_active_workflow(tmp_path, home):
     assert (summary.counts.backlog, summary.counts.to_triage, summary.counts.running) == (0, 2, 1)
 
 
+def test_the_loops_of_an_engine_are_named_and_an_unknown_name_is_an_error():
+    from mifal.runtime.engine import LOOPS, loop_names
+
+    assert loop_names(True) == set(LOOPS) and loop_names(False) == loop_names(()) == frozenset()
+    assert loop_names(("sync", "merge")) == {"sync", "merge"} and loop_names("scheduler") == {"scheduler"}
+    with pytest.raises(ValueError, match="unknown loop.*mrege"):  # a typo must not start an engine that stands still
+        loop_names(("mrege",))
+
+
 @pytest.mark.parametrize("background", [True, False])
 def test_background_off_starts_no_loops(tmp_path, home, monkeypatch, background):
+    from mifal.runtime.engine import LOOPS
+
     monkeypatch.setenv("MIFAL_FAKE", "1")
     repo = mk_repo(tmp_path / "dev" / "blog")
 
@@ -544,6 +555,7 @@ def test_background_off_starts_no_loops(tmp_path, home, monkeypatch, background)
 
     hub_tasks, loops = asyncio.run(go())
     if background:
-        assert {"mifal-hub-health", "mifal-hub-attention"} <= hub_tasks and loops
+        assert {"mifal-hub-health", "mifal-hub-attention"} <= hub_tasks
+        assert {t.get_coro().__name__ for t in loops} == {method for method, _ in LOOPS.values()}  # a server runs them all
     else:
         assert hub_tasks == set() and loops == []

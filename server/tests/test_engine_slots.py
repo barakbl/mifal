@@ -17,7 +17,7 @@ def test_two_runtimes_share_one_slot(tmp_path):
         hs = [Harness(tmp_path / n, defaults={}, responses=[slow("Planner", 0.3)]) for n in ("a", "b")]
         rts = []
         for h, name in zip(hs, ("a", "b")):
-            rt = Runtime(h.project, h.engine, h.bus, ports=h.ports, slots=slots, repo_id=name)  # type: ignore[arg-type]
+            rt = Runtime(h.project, h.engine, h.bus, ports=h.ports, slots=slots, loops=("scheduler",), repo_id=name)  # type: ignore[arg-type]
             rt.comment_debounce_s, rt.watch_interval_s, rt.tick_s = 0.0, 0.05, 0.05
             rts.append(rt)
             h.rt = rt
@@ -50,7 +50,7 @@ def test_two_runtimes_share_one_slot(tmp_path):
 
 
 def _runtime(h: Harness, slots: RunSlots, repo_id: str) -> Runtime:
-    rt = Runtime(h.project, h.engine, h.bus, ports=h.ports, slots=slots, repo_id=repo_id)  # type: ignore[arg-type]
+    rt = Runtime(h.project, h.engine, h.bus, ports=h.ports, slots=slots, loops=("scheduler",), repo_id=repo_id)  # type: ignore[arg-type]
     rt.comment_debounce_s, rt.watch_interval_s, rt.tick_s = 0.0, 0.05, 0.05
     h.rt = rt
     return rt

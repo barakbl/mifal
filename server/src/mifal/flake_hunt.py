@@ -1,6 +1,6 @@
 """The nightly flake hunt (docs/flaky-tests.md, "Nightly flake hunt"): `.github/workflows/flake-hunt.yml` runs the whole
-server suite three times without the retry (plain, with the chaos delay, in random order) and uploads one JUnit report
-each. Every test that failed in a pass is recorded in the flaky-test registry as an occurrence with `source: "nightly"`
+server suite without the retry (plain and in random order; a run started by hand adds the chaos delay) and uploads one
+JUnit report each. Every test that failed in a pass is recorded in the flaky-test registry as an occurrence with `source: "nightly"`
 and its failure text, and counts towards the fix ticket like a retry in a PR. The hunt is never required, so a failure
 in it never blocks a PR; this module only reads it."""
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("mifal.flaky")
 
 WORKFLOW = "flake-hunt.yml"
-MODES = ("plain", "chaos", "random")  # the artifacts are `flake-hunt-<mode>` (the JUnit report of that pass)
+MODES = ("plain", "chaos", "random")  # the artifacts are `flake-hunt-<mode>`; a pass that did not run has none
 STATE_KEY = "flake_hunt"  # {"seen": [workflow run ids already read]}
 KEEP_SEEN = 30
 LOOKBACK = 3  # finished runs looked at in one pass

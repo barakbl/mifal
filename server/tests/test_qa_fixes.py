@@ -260,7 +260,7 @@ def test_move_without_github_is_a_clean_409(tmp_path, project: Project, web_dist
 
     def make(ctx, slots, mode):
         ports = Ports(github=None, git=None, agents=FakeAgentRunner(None), checks=None, fake=True)  # type: ignore[arg-type]
-        return Runtime(ctx.project, ctx.engine, ctx.bus, ports=ports, slots=slots, repo_id=ctx.id)
+        return Runtime(ctx.project, ctx.engine, ctx.bus, ports=ports, slots=slots, repo_id=ctx.id, loops=())
 
     with app_client(project, web_dist, runtime_factory=make) as c:
         r = c.post(f"{R}/issues/3/move", json={"to": "ready", "workflow": "default"})

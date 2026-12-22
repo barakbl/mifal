@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from engine_stubs import Harness
+from engine_stubs import Harness, wait_for
 from sqlmodel import Session, select
 
 from mifal.db import RunRow
@@ -171,8 +171,7 @@ def test_note_activity_from_another_thread_kicks_the_loop(tmp_path):
         h, clock = _harness(tmp_path)
         h.rt._loop = asyncio.get_running_loop()  # not started: no loop consumes the kicks
         await asyncio.to_thread(h.rt.note_activity, "thread")
-        await asyncio.sleep(0.05)
-        assert h.rt._sync_kick.is_set() and h.rt._merge_kick.is_set()
+        await wait_for(lambda: h.rt._sync_kick.is_set() and h.rt._merge_kick.is_set())
 
     run(main())
 

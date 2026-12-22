@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from engine_stubs import wait_for
 from prod_helpers import TOKEN, calls, set_mode, setup_prod
 
 from mifal.config import Project
@@ -128,7 +129,7 @@ def test_concurrent_action_is_busy(project: Project, tmp_path: Path):
 
     async def go():
         first = asyncio.create_task(svc.deploy(SHA))
-        await asyncio.sleep(0.5)
+        await wait_for(lambda: calls(state))  # the first deploy's script runs
         with pytest.raises(ProdBusy):
             await svc.deploy(SHA)
         await first

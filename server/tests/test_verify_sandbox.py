@@ -27,6 +27,9 @@ CRASH_UP = sb_script(
     'up) emit failed "the app exited" "Traceback (most recent call last): ValueError: boom" ;;\ndown) emit ok down ;;\nlogs) emit ok "" ;;')
 
 
+pytestmark = pytest.mark.engine("scheduler")  # the scheduler starts the verify run a merge queues
+
+
 def report(ok: bool) -> SmokeReport:
     results = [CheckResult(kind="api", name="health", status="pass")]
     if not ok:

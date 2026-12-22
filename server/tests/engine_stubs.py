@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -117,6 +117,9 @@ class Harness:
     panel: bool = False
     #: issue #622: the board's autonomy default (None = 3, decide for me: the Planner never asks)
     autonomy: int | None = None
+    #: the engine's background loops (`engine.LOOPS`). Only the scheduler, which acts on what the test queued: the others
+    #: act on their own clock and race the test. A test about another loop names it.
+    loops: Collection[str] = ("scheduler",)
 
     def __post_init__(self) -> None:
         self.root = self.tmp / "proj"
@@ -161,7 +164,7 @@ class Harness:
             atomic_write(store._versions_dir(wf_id) / version_file_name(1), _dump(v.model_dump(mode="json")))
 
     def make_runtime(self, mode: str = "ui") -> Runtime:
-        rt = Runtime(self.project, self.engine, self.bus, mode=mode, ports=self.ports)  # type: ignore[arg-type]
+        rt = Runtime(self.project, self.engine, self.bus, mode=mode, ports=self.ports, loops=self.loops)  # type: ignore[arg-type]
         rt._baseline = NullBaseline()  # type: ignore[assignment]
         rt.comment_debounce_s = 0.0
         rt.watch_interval_s = 0.05

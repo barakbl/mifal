@@ -4,6 +4,7 @@ pytest of its own so the suite's own conftest does not get in the way."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,39 @@ def test_thread_is_not_done_yet():
     run().assert_outcomes(passed=1)
     failed = [run("-p", "chaos", "--chaos-delay", "1", "--chaos-seed", str(s)).ret for s in range(3)]
     assert any(failed), "a 0..1 s delay before the thread starts must make a 10 ms wait fail on some seed"
+
+
+def test_chaos_makes_pool_work_and_database_statements_late(sub) -> None:
+    """The two delays that hold a lock for longer: a pool thread starts once, so without them its later work was never late."""
+    pytester, run = sub
+    pytester.makepyfile(test_t='''
+import asyncio, time
+import chaos
+from sqlalchemy import create_engine, text
+
+slept = []
+
+def test_late(monkeypatch):
+    monkeypatch.setattr(chaos.time, "sleep", slept.append)  # count the delays, do not wait for them
+    monkeypatch.setattr(chaos, "LOOP_ODDS", 10**9)
+    async def work():
+        await asyncio.to_thread(int)
+        slept.clear()  # the thread is up: from here only the work items count
+        for _ in range(200):
+            await asyncio.to_thread(int)
+    asyncio.run(work())
+    print("work", len(slept))
+    slept.clear()
+    with create_engine("sqlite://").connect() as c:
+        for _ in range(200):
+            c.execute(text("select 1"))
+    print("sql", len(slept), max(slept, default=0) <= 0.1)
+''')
+    result = run("-p", "chaos", "--chaos-delay", "1", "--chaos-seed", "3", "-s")
+    result.assert_outcomes(passed=1)
+    out = result.stdout.str()
+    work, sql = re.search(r"work (\d+)", out), re.search(r"sql (\d+) (\w+)", out)
+    assert work and int(work.group(1)) > 0 and sql and int(sql.group(1)) > 0 and sql.group(2) == "True", out
 
 
 def test_a_negative_delay_is_refused(sub) -> None:

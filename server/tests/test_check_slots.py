@@ -7,6 +7,9 @@ import os
 import subprocess
 import sys
 import textwrap
+from types import SimpleNamespace
+
+from engine_stubs import wait_for
 
 from mifal.runtime import check_slots
 from mifal.runtime.check_slots import UNSLOTTED_KINDS, check_slot, performance_cores, worker_env, xdist_workers
@@ -199,7 +202,7 @@ def test_a_cheap_check_runs_while_every_slot_is_held(tmp_path, monkeypatch):
                 cheap = await runner.run(request("cheap", False, waited))
             assert cheap.status == "pass" and waited == []
             blocked = asyncio.create_task(runner.run(request("test", True, waited)))
-            await asyncio.sleep(0.2)
+            await wait_for(lambda: waited)
             assert not blocked.done() and waited == ["test"]
         async with asyncio.timeout(5):
             assert (await blocked).status == "pass"
@@ -222,20 +225,25 @@ def test_time_factor_env_scales_with_load(monkeypatch):
 
 def test_on_acquired_reports_the_wait(tmp_path, monkeypatch):
     monkeypatch.setattr(check_slots, "POLL_S", 0.01)
+    now = [100.0]  # the slots' clock: only the test moves it
+    monkeypatch.setattr(check_slots, "time", SimpleNamespace(monotonic=lambda: now[0]))
     waited: list[float] = []
 
     async def main() -> None:
+        queued = asyncio.Event()
+
         async def second() -> None:
-            async with check_slot(tmp_path, 1, on_acquired=waited.append):
+            async with check_slot(tmp_path, 1, on_wait=queued.set, on_acquired=waited.append):
                 pass
 
         async with check_slot(tmp_path, 1, on_acquired=waited.append):
             task = asyncio.create_task(second())
-            await asyncio.sleep(0.1)
+            await queued.wait()
+            now[0] += 7.0
         await task
 
     asyncio.run(main())
-    assert waited[0] < 0.05 and waited[1] >= 0.09
+    assert waited == [0.0, 7.0]
     seen: list[float] = []
 
     async def unlimited() -> None:

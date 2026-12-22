@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 
+import pytest
 from api_helpers import R, ctx_of, write_run
 from test_api_integration import live  # noqa: F401  (fixture)
 from mifal import merge_manager
@@ -13,7 +14,7 @@ from mifal.runtime.runindex import save_record
 from mifal.runtime.ports import GhCheck
 from mifal.schemas import FeedbackRef, PrRef, Risk, RunRecord
 from test_merge_manager import (  # noqa: F401  (fixtures)
-    board_card, merge, fake, merge_on, seed, set_merge, set_state, sha_of, state_of, wait_for_stages, waits,
+    board_card, eventually, merge, fake, merge_on, seed, set_merge, set_state, sha_of, state_of, wait_for_stages, waits,
 )
 
 
@@ -74,9 +75,14 @@ def test_a_tick_does_nothing_while_the_manager_is_off(live):
     assert merge_calls(live) == []
 
 
-def test_the_owner_runs_the_merge_loop(live):
-    names = {t.get_coro().__name__ for t in ctx_of(live).runtime._loops}
-    assert "_merge_loop" in names
+@pytest.mark.engine("merge")
+def test_the_merge_loop_merges_with_nobody_pressing_merge(live):
+    pr = seed(live, 95, "low")
+    rt = ctx_of(live).runtime
+    rt.merge_tick_s = 0.05
+    rt.note_activity("the test seeded a PR")  # the loop's first pass ran before the seed: end its nap of a minute
+    eventually(lambda: state_of(live, pr) == "merged", seen=lambda: board_card(live, 95))
+    wait_for_stages(live)
 
 
 # ---- conflicts are resolved by a conflict run ---------------------------------------------------
