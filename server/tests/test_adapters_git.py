@@ -419,10 +419,65 @@ def test_has_diff_is_one_process_and_sees_outside_commits(repo):
         git.has_diff(wt, "no-such-ref")
 
 
+def test_head_is_read_from_the_files_of_git_and_is_what_git_says(repo):
+    git, project, _ = repo
+    wt = wt_path(project)
+    git.ensure_worktree(wt, "mifal/issue-7", "origin/main")
+
+    def same(checkout):
+        before = git.counts["rev-parse"]
+        sha = git.rev_parse("HEAD", cwd=checkout)
+        assert git.counts["rev-parse"] == before and sha == sh(checkout, "rev-parse", "HEAD").strip()
+        return sha
+
+    first = same(wt)
+    assert same(project)
+    (wt / "a.txt").write_text("x\n")
+    second = git.commit_all(wt, "one")
+    assert second != first and same(wt) == second
+    sh(wt, "commit", "-q", "--amend", "-m", "reworded")
+    amended = same(wt)
+    assert amended != second
+    sh(project, "pack-refs", "--all")  # the branch is only in packed-refs now
+    assert same(wt) == amended
+    sh(wt, "checkout", "-q", "--detach", first)
+    assert same(wt) == first
+    (wt / "sub").mkdir()
+    assert git.rev_parse("HEAD", cwd=wt / "sub") == first  # not the top of a checkout: git is asked
+
+
+def test_head_without_a_commit_or_a_repo_is_still_an_error(tmp_path):
+    sh(tmp_path, "init", "-q", "fresh")
+    for folder in (tmp_path / "fresh", tmp_path):
+        with pytest.raises(GitError):
+            GitCli(folder).rev_parse("HEAD")
+
+
+def test_a_comparison_of_two_commits_is_asked_once_and_of_a_moving_name_every_time(repo):
+    git, project, _ = repo
+    wt = wt_path(project)
+    git.ensure_worktree(wt, "mifal/issue-7", "origin/main")
+    base = git.rev_parse("origin/main")
+    (wt / "a.txt").write_text("x\n")
+    git.commit_all(wt, "one")
+    asks = [lambda b: git.diff_stat(wt, b), lambda b: git.changed_name_status(wt, b), lambda b: git.has_diff(wt, b),
+            lambda b: git.diff_numstat_exact(wt, b), lambda b: git.changed_files(wt, b)]
+    first = [ask(base) for ask in asks]
+    before = git.counts["diff"]
+    assert [ask(base) for ask in asks] == first and git.counts["diff"] == before
+    assert [ask("origin/main") for ask in asks] == first and git.counts["diff"] == before + len(asks)
+    (wt / "b.txt").write_text("y\n")
+    sh(wt, "add", "-A")
+    sh(wt, "commit", "-qm", "outside mifal")
+    assert git.diff_stat(wt, base) == [("a.txt", 1, 0), ("b.txt", 1, 0)] and git.changed_files(wt, base) == ["a.txt", "b.txt"]
+    (wt / ".gitattributes").write_text("a.txt binary\n")  # not committed, and it changes what a diff counts
+    assert git.diff_stat(wt, base) == [("a.txt", 0, 0), ("b.txt", 1, 0)]
+
+
 def test_commit_all_without_changes_is_two_processes_and_still_concludes_a_merge(repo):
     git, project, _ = repo
     wt = wt_path(project)
     git.ensure_worktree(wt, "mifal/issue-7", "origin/main")
     before = git.count
     assert git.commit_all(wt, "nothing") is None
-    assert git.count - before == 3  # add, diff --cached, MERGE_HEAD
+    assert git.count - before == 2  # add, diff --cached

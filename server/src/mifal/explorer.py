@@ -139,9 +139,25 @@ def _git(root: Path, *args: str) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+_ORIGINS: dict[Path, tuple[tuple[int, int], str]] = {}  # checkout -> (stamp of its git config, origin URL)
+
+
+def _origin_url(root: Path) -> str:
+    """Asked once until the repository's git config changes: several calls per run need the name."""
+    try:
+        st = (root / ".git" / "config").stat()
+    except OSError:  # a linked worktree, or no repo
+        return _git(root, "remote", "get-url", "origin")
+    stamp = (st.st_mtime_ns, st.st_size)
+    hit = _ORIGINS.get(root)
+    if hit is None or hit[0] != stamp:
+        hit = _ORIGINS[root] = (stamp, _git(root, "remote", "get-url", "origin"))
+    return hit[1]
+
+
 def repo_name(project: Project) -> str:
     """Repository name from the git origin URL, else the project folder name."""
-    url = _git(project.root, "remote", "get-url", "origin")
+    url = _origin_url(project.root)
     if url:
         tail = re.split(r"[/:]", url.rstrip("/"))[-1]
         tail = tail.removesuffix(".git")

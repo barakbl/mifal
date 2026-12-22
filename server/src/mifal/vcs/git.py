@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections import Counter
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 from ..runtime.ports import GitError
@@ -20,6 +20,55 @@ _REMOTE_PATTERNS = (
     re.compile(r"^git@github\.com:([^/]+)/([^/]+?)(?:\.git)?/?$"),
     re.compile(r"^ssh://(?:[^@/]+@)?github\.com(?::\d+)?/([^/]+)/([^/]+?)(?:\.git)?/?$"),
 )
+
+
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_BETWEEN_MAX = 256  # comparisons kept per GitCli
+
+
+def git_dir(checkout: Path) -> Path | None:
+    """The git dir of the checkout at `checkout` (a linked worktree has a `.git` file that names it), read from disk; None
+    when it is not the top of a checkout, or the environment points git elsewhere: then ask git."""
+    if "GIT_DIR" in os.environ:
+        return None
+    dot = checkout / ".git"
+    try:
+        if dot.is_dir():
+            return dot
+        kind, _, target = dot.read_text(encoding="utf-8").strip().partition(": ")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return checkout / target if kind == "gitdir" and target else None  # an absolute target replaces `checkout`
+
+
+def head_sha(checkout: Path) -> str | None:
+    """The commit HEAD is at, read from the files git keeps it in, without a process; None = cannot tell, ask git (no
+    commit yet, another ref format)."""
+    if (gd := git_dir(checkout)) is None:
+        return None
+    try:
+        head = (gd / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref: "):
+            ref = head[5:]
+            if not ref.startswith("refs/heads/"):
+                return None
+            common = gd / (gd / "commondir").read_text(encoding="utf-8").strip() if (gd / "commondir").exists() else gd
+            try:
+                head = (common / ref).read_text(encoding="utf-8").strip()
+            except FileNotFoundError:  # packed: git writes the packed file before it removes the loose one
+                lines = (common / "packed-refs").read_text(encoding="utf-8").splitlines()
+                head = next((ln[: -len(ref) - 1] for ln in lines if ln.endswith(f" {ref}")), "")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return head if _SHA.fullmatch(head) else None
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
 
 
 def parse_github_remote(url: str) -> str | None:
@@ -71,6 +120,8 @@ class GitCli:
         # one GitCli per `repo` setting (runtime/build.py), so these caches die with a change of the setting
         self._origin: tuple[object, str | None] | None = None  # (config stamp, origin repo)
         self._identity: dict[Path, tuple[object, bool]] = {}  # per worktree: (config stamp, user.name and user.email set)
+        self._between: OrderedDict[tuple[object, ...], subprocess.CompletedProcess[str]] = OrderedDict()
+        self._common_dir: Path | None = None
         self._count_lock = threading.Lock()
         self.count = 0  # the `git` processes this instance started (docs/phase2.md §5)
         self.counts: Counter[str] = Counter()  # the same, by git subcommand
@@ -107,11 +158,7 @@ class GitCli:
     def _config_stamp(self) -> object:
         """Changes when the repository's config file does (`git remote set-url`, `git config user.name`): what the
         caches below are keyed by, so they never outlive the setting they describe. None when it cannot be read."""
-        try:
-            st = (self._root / ".git" / "config").stat()
-        except OSError:
-            return None
-        return (st.st_mtime_ns, st.st_size)
+        return _stamp(self._root / ".git" / "config")
 
     def _has_identity(self, cwd: Path | None) -> bool:
         """user.name and user.email are both set. Read once per worktree: it does not change inside a run."""
@@ -128,6 +175,31 @@ class GitCli:
         found = bool(last.get("user.name") and last.get("user.email"))
         self._identity[key] = (stamp, found)
         return found
+
+    def _compare(self, args: list[str], base: str, head: str, worktree: Path, dots: str = "..",
+                 check: bool = True) -> subprocess.CompletedProcess[str]:
+        """`git diff <args> base..head` of two commits. The answer for two commits never changes, so it is kept, by their
+        full ids (and by git's config and the root `.gitattributes`, which can change what a diff prints). A base that is
+        a name, like `origin/main`, can move: it is asked every time."""
+        def ask(end: str) -> subprocess.CompletedProcess[str]:
+            return self._run(["diff", *args, *([base, end] if dots == " " else [f"{base}{dots}{end}"])], cwd=worktree, check=check)
+
+        sha = head_sha(worktree) if head == "HEAD" else head
+        config = self._config_stamp()
+        if sha is None or config is None or not _SHA.fullmatch(base) or not _SHA.fullmatch(sha):
+            return ask(head)
+        key = (*args, dots, base, sha, config, _stamp(worktree / ".gitattributes"))
+        with self._count_lock:
+            if (hit := self._between.get(key)) is not None:
+                self._between.move_to_end(key)
+                return hit
+        proc = ask(sha)  # by id, not by the name HEAD: a commit made meanwhile must not be kept under the old id
+        if proc.returncode in (0, 1):
+            with self._count_lock:
+                self._between[key] = proc
+                while len(self._between) > _BETWEEN_MAX:
+                    self._between.popitem(last=False)
+        return proc
 
     def _out(self, args: list[str], cwd: Path | None = None) -> str:
         return self._run(args, cwd=cwd).stdout
@@ -147,6 +219,8 @@ class GitCli:
         self._run(["fetch", "origin", branch])
 
     def rev_parse(self, ref: str, cwd: Path | None = None) -> str:
+        if ref == "HEAD" and (sha := head_sha(cwd or self._root)) is not None:
+            return sha
         return self._out(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=cwd).strip()
 
     def save_ref(self, sha: str, ref: str) -> None:
@@ -211,8 +285,9 @@ class GitCli:
         return proc.stdout.strip() if proc.returncode == 0 else None
 
     def _ensure_excluded(self) -> None:
-        common = Path(self._out(["rev-parse", "--path-format=absolute", "--git-common-dir"]).strip())
-        exclude = common / "info" / "exclude"
+        if self._common_dir is None or not self._common_dir.is_dir():
+            self._common_dir = Path(self._out(["rev-parse", "--path-format=absolute", "--git-common-dir"]).strip())
+        exclude = self._common_dir / "info" / "exclude"
         existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
         have = existing.splitlines()
         missing = [line for line in _EXCLUDE_LINES if line not in have]
@@ -398,11 +473,11 @@ class GitCli:
         self._run(["reset", "--hard", ref], cwd=worktree)
 
     def changed_files(self, worktree: Path, base: str) -> list[str]:
-        out = self._run(["diff", "--name-only", "-z", f"{base}...HEAD"], cwd=worktree).stdout
+        out = self._compare(["--name-only", "-z"], base, "HEAD", worktree, "...").stdout
         return [f for f in out.split("\0") if f]
 
     def changed_name_status(self, worktree: Path, base: str) -> list[tuple[str, str, str | None]]:
-        out = self._run(["diff", "--name-status", "-z", "-M", f"{base}...HEAD"], cwd=worktree).stdout
+        out = self._compare(["--name-status", "-z", "-M"], base, "HEAD", worktree, "...").stdout
         parts = out.split("\0")
         res: list[tuple[str, str, str | None]] = []
         i = 0
@@ -498,7 +573,9 @@ class GitCli:
         # a merge the Coder resolved in favour of its own side stages nothing, but it must still be concluded: the
         # merge commit is what puts the other branch's head into this one
         if self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode == 0:
-            merging = self._run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=worktree, check=False).returncode == 0
+            gd = git_dir(worktree)
+            merging = (gd / "MERGE_HEAD").exists() if gd is not None else self._run(
+                ["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=worktree, check=False).returncode == 0
             if not merging:
                 return None
         self._run(["commit", "--allow-empty", "-m", message], cwd=worktree, identity=True)
@@ -508,7 +585,7 @@ class GitCli:
         return self._out(["show", "--format=", "--patch", sha], cwd=worktree)
 
     def diff_stat(self, worktree: Path, base: str, head: str = "HEAD") -> list[tuple[str, int, int]]:
-        out = self._out(["diff", "--numstat", f"{base}..{head}"], cwd=worktree)
+        out = self._compare(["--numstat"], base, head, worktree).stdout
         stats: list[tuple[str, int, int]] = []
         for line in out.splitlines():
             parts = line.split("\t", 2)
@@ -521,7 +598,7 @@ class GitCli:
     def diff_numstat_exact(self, worktree: Path, base: str, head: str = "HEAD") -> list[tuple[str, int, int]]:
         """Like `diff_stat`, but without rename detection and with NUL-separated, unquoted paths, so a path rule
         sees the real new path of every file (a move into `.github/workflows/` is an add there)."""
-        out = self._run(["diff", "--numstat", "--no-renames", "-z", f"{base}..{head}"], cwd=worktree).stdout
+        out = self._compare(["--numstat", "--no-renames", "-z"], base, head, worktree).stdout
         stats: list[tuple[str, int, int]] = []
         for rec in out.split("\0"):
             parts = rec.split("\t", 2)
@@ -532,11 +609,11 @@ class GitCli:
         return stats
 
     def changed_between(self, worktree: Path, base: str, head: str) -> list[str]:
-        out = self._run(["diff", "--name-only", "--no-renames", "-z", f"{base}..{head}"], cwd=worktree).stdout
+        out = self._compare(["--name-only", "--no-renames", "-z"], base, head, worktree).stdout
         return [f for f in out.split("\0") if f]
 
     def deleted_between(self, worktree: Path, base: str, head: str) -> list[str]:
-        out = self._run(["diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", f"{base}..{head}"], cwd=worktree).stdout
+        out = self._compare(["--name-only", "--no-renames", "--diff-filter=D", "-z"], base, head, worktree).stdout
         return [f for f in out.split("\0") if f]
 
     def diff_patch(self, worktree: Path, base: str, head: str = "HEAD") -> str:
@@ -587,7 +664,7 @@ class GitCli:
         return self._out(["diff", "--no-color", "--no-ext-diff", f"{base}..{head}", "--", *paths], cwd=worktree)
 
     def has_diff(self, worktree: Path, base: str) -> bool:
-        proc = self._run(["diff", "--quiet", base, "HEAD"], cwd=worktree, check=False)  # same commit: no diff
+        proc = self._compare(["--quiet"], base, "HEAD", worktree, " ", check=False)  # same commit: no diff
         if proc.returncode in (0, 1):
             return proc.returncode == 1
         raise GitError(f"`git diff --quiet {base} HEAD` failed ({proc.returncode}): {proc.stderr.strip()[-300:]}")
