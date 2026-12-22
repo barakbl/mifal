@@ -266,24 +266,19 @@ def rerun_now(hub: GitHub, engine: Engine) -> BaseHealth:
 
 
 def record_test_times(hub: GitHub, engine: Engine, sha: str, run_id: int) -> None:
-    """Store the test times of the finished CI run of the base head, once per commit (docs/ci.md, "Test time"), and count
-    the push for the flake budget (did a test pass only on its retry? `flake_budget.py`). One report read serves both.
+    """Store the test times of the finished CI run of the base head, once per commit (docs/ci.md, "Test time"): a commit
+    whose times are stored does not read the report again.
     Never raises: a missing report, a bad one or a GitHub error is logged and merging goes on."""
-    from . import flake_budget, merge_ci, test_time
+    from . import merge_ci, test_time
     from .runtime import junit
 
     try:
-        need_times = not test_time.recorded(engine, sha)
-        need_push = not flake_budget.counted(engine, sha)
-        if not (need_times or need_push):
+        if test_time.recorded(engine, sha):
             return
         report = hub.run_report(run_id, merge_ci.TEST_REPORT)
         if report is None:
             return
-        if need_times:
-            test_time.record(engine, sha, junit.parse_times(report))
-        if need_push:
-            flake_budget.record_push(engine, sha, any(r.flaky for r in junit.parse_junit(report)))
+        test_time.record(engine, sha, junit.parse_times(report))
     except (GitHubError, ValueError) as exc:
         log.warning("merge: could not record the test times of %s: %s", sha[:7], exc)
     except Exception:  # noqa: BLE001 - test times never pause or fail the merge manager

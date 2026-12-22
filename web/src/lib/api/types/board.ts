@@ -225,23 +225,6 @@ export interface CardVerify {
   fix_seq: number | null
 }
 
-export interface FlakeBudget {
-  /** pushes to the base branch in the last 7 days whose CI run was read */
-  pushes: number
-  /** ... of which a test passed only on its retry */
-  retried: number
-  /** retried / pushes, 0..1 */
-  share: number
-  /** flaky tests that flaked in the last 7 days and are not quarantined or fixed */
-  active: number
-  banner: boolean
-  /** the server's limits and which one was crossed (absent from an older server) */
-  max_share?: number
-  max_active?: number
-  over_share?: boolean
-  over_active?: boolean
-}
-
 export interface Board {
   repo: string | null
   /** only in the answer to a move: what it did besides moving the card ("Queued 3 of 5 sub-tickets") */
@@ -263,8 +246,6 @@ export interface Board {
   deploys_paused?: boolean
   /** tests quarantined for over 7 days (docs/flaky-tests.md); absent = 0 */
   quarantine_overdue?: number
-  /** How flaky the suite is (docs/flaky-tests.md, "Flake budget"); `banner` is set above 2% of pushes or above 5 tests. */
-  flake_budget?: FlakeBudget | null
   /** The base branch's checks (null/absent until read, or with the merge manager off). */
   base_health?: BaseHealth | null
   /** Set only while free disk space is below the limit: nothing starts (#359). */

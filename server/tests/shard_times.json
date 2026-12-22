@@ -186,7 +186,6 @@
 "tests/test_findings_backfill.py": 0.1,
 "tests/test_findings_check.py": 45.7,
 "tests/test_first_sync_gate.py": 0.3,
-"tests/test_flake_budget.py": 1.6,
 "tests/test_flake_hunt.py": 0.7,
 "tests/test_flake_workflows.py": 0.0,
 "tests/test_flakeguard.py": 11.2,

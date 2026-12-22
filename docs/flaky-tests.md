@@ -331,13 +331,6 @@ for a week, make it required: `docs/ci.md`, "Making the stability job required".
 - `ResourceWarning` for an unclosed SQLite connection is not an error yet: the unclosed connections that remain are listed in
   the ticket (#384) and `filterwarnings = error::ResourceWarning` goes in once they are fixed.
 
-### Flake budget
-
-The board shows a banner above 2% or above 5 tests: the share of `main` pushes in the last 7 days whose CI run held a retried
-test (counted once per push from the `server-junit` report that `base_health.record_test_times` already reads,
-`flake_budget.py`), and the number of active flaky tests (a flake in the last 7 days, not quarantined, dormant or fixed). The banner links
-to the Flaky tests panel.
-
 ### Rules for new tests
 
 No `time.sleep` to wait for something, no assertion on elapsed seconds outside `perf`/`timing`, no hand-written run under a
