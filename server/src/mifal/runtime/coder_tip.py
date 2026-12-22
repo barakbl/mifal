@@ -45,7 +45,11 @@ def coder_tip_line(record: RunRecord) -> str:
         line += ", ran: " + " · ".join(x for x in ran if x)
         te = record.tip_effort
         if te is not None:
-            if te.mode == "compare" and te.hard and te.group == "medium":
+            if te.own_setting:
+                line += " (your setting)"
+            elif te.hard and te.group == "low":
+                line += " (low effort: left out of the comparison)"
+            elif te.mode == "compare" and te.hard and te.group == "medium":
                 line += f" (compare: stays on {te.to})"
             elif te.hard and te.from_ != te.to and te.reason.startswith("raised"):
                 line += " (raised by the tip)"

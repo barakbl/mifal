@@ -63,11 +63,29 @@ def test_on_raises_a_hard_ticket_to_high():
     assert "raised" in rec.reason
 
 
+def record_of(mode, tip, number, configured=None, model=None, effort=None, node_effort=None):
+    return mo.resolve_coder_decision(None, node_effort, meta(configured) if configured else None, settings(mode),
+                                     model, effort, tip, number)[2]
+
+
+def test_the_group_follows_the_effort_that_ran():
+    rec = record_of("compare", OPUS, 5, configured="high")  # odd, already at high: ran high
+    assert rec is not None and (rec.group, rec.own_setting) == ("high", False)
+    rec = record_of("on", OPUS, 3, effort="low")  # the owner's low wins: left out
+    assert rec is not None and (rec.group, rec.own_setting, rec.to) == ("low", True, "low")
+    rec = record_of("on", OPUS, 3, model="sonnet")  # model only, still the ticket's own setting
+    assert rec is not None and (rec.own_setting, rec.group) == (True, "high")
+    rec = record_of("compare", OPUS, 5, configured="low")  # low from the agent file: left out, not the owner
+    assert rec is not None and (rec.group, rec.own_setting) == ("low", False)
+    even, odd = record_of("compare", OPUS, 4), record_of("compare", OPUS, 5)  # nothing configured
+    assert even is not None and odd is not None and (even.group, odd.group) == ("high", "medium")
+
+
 def test_compare_even_runs_high_and_odd_stays():
     assert effort_of("compare", OPUS, 4) == "high"
     assert effort_of("compare", OPUS, 5) == "medium"
     odd = mo.resolve_coder_decision(None, None, None, settings("compare", "low"), None, None, OPUS, 5)[2]
-    assert odd is not None and (odd.group, odd.from_, odd.to, odd.reason) == ("medium", "low", "low", "compare: stays on low")
+    assert odd is not None and (odd.group, odd.from_, odd.to, odd.reason) == ("low", "low", "low", "compare: stays on low")
     assert effort_of("compare", OPUS, 5) == effort_of("compare", OPUS, 5)  # the same number, the same group
 
 

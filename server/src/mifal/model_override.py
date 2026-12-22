@@ -74,17 +74,19 @@ def is_hard(tip: CoderTip | None) -> bool:
 
 def decide_tip_effort(
     tip: CoderTip | None, mode: str, number: int, configured: str | None, override_effort: str | None = None,
+    own_setting: bool = False,
 ) -> tuple[str | None, TipEffortRecord | None]:
     """Issue #1308: the Coder's effort and the record of why, in this one place. `configured` is the effort the node,
     the agent file or the repo default gives (None: none of them). Off: `configured`, no record. On or compare: the tip
     only raises a hard ticket to `high` (compare: even ticket numbers; odd ones stay), never lowers, never beats the
-    ticket's own setting, and a Coder with no effort anywhere starts with `medium` explicitly."""
+    ticket's own setting, and a Coder with no effort anywhere starts with `medium` explicitly. The record's group follows
+    the effort that runs (issue #1326): a hard ticket is `high` (high, xhigh, max), `medium` or `low` (left out).
+    `own_setting`: the ticket has its own model or effort."""
     if mode not in ("on", "compare"):
         return override_effort or configured, None
     hard = is_hard(tip)
     base = configured or "medium"
     wants_high = mode == "on" or number % 2 == 0
-    group = "easy" if not hard else "high" if wants_high else "medium"
     if override_effort:
         effort, reason = override_effort, "the ticket's own setting wins"
     elif tip is None:
@@ -97,7 +99,11 @@ def decide_tip_effort(
         effort, reason = base, f"already at {base}"
     else:
         effort, reason = "high", "raised to high by the tip"
-    return effort, TipEffortRecord(mode=mode, hard=hard, group=group, from_=base, to=effort, reason=reason)  # type: ignore[arg-type]
+    group = "easy" if not hard else "high" if effort in HIGH_EFFORTS else "medium" if effort == "medium" else "low"
+    return effort, TipEffortRecord(
+        mode=mode, hard=hard, group=group, from_=base, to=effort, reason=reason,  # type: ignore[arg-type]
+        own_setting=own_setting or bool(override_effort),
+    )
 
 
 def resolve_coder_decision(
@@ -109,7 +115,8 @@ def resolve_coder_decision(
     file > repo default, each on its own."""
     model = model_id(override_model) or node_model or (meta.model if meta else None) or settings.default_model
     configured = resolve_effort(node_effort, meta, settings.default_effort)
-    effort, record = decide_tip_effort(tip, settings.tip_effort, number, configured, override_effort)
+    effort, record = decide_tip_effort(tip, settings.tip_effort, number, configured, override_effort, bool(override_model or override_effort),
+    )
     return model, effort, record
 
 

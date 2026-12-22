@@ -218,6 +218,12 @@ describe('formatCoderTip', () => {
     expect(formatCoderTip(tip)).toBe('Tip: opus · high')
     expect(formatCoderTip(tip, { model: null, effort: null })).toBe('Tip: opus · high')
   })
+  it('says when the ticket own setting or low effort left the run out (#1326)', () => {
+    const ran = { model: 'claude-sonnet-5-5', effort: 'low' } as const
+    const rec = { mode: 'on', hard: true, group: 'low', from: 'medium', to: 'low', reason: 'r' } as const
+    expect(formatCoderTip(tip, ran, { ...rec, own_setting: true })).toBe('Tip: opus · high, ran: sonnet · low (your setting)')
+    expect(formatCoderTip(tip, ran, rec)).toBe('Tip: opus · high, ran: sonnet · low (low effort: left out of the comparison)')
+  })
   it('says when the tip raised the effort, or the ticket stayed in compare (#1308)', () => {
     const ran = { model: 'claude-sonnet-5-5', effort: 'high' } as const
     const raised = { mode: 'on', hard: true, group: 'high', from: 'medium', to: 'high', reason: 'raised to high by the tip' } as const

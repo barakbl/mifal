@@ -74,6 +74,15 @@ def test_the_plan_comment_shows_the_tip_and_what_ran():
     assert coder_tip_line(record(None)) == ""
 
 
+def test_the_line_says_when_the_ticket_own_setting_or_low_effort_left_the_run_out():
+    from mifal.schemas import TipEffortRecord
+    rec = record(TIP, [coder(1, "claude-sonnet-5-5", "low")])
+    rec.tip_effort = TipEffortRecord(mode="on", hard=True, group="low", own_setting=True, to="low")
+    assert coder_tip_line(rec).endswith("ran: sonnet · low (your setting)")
+    rec.tip_effort = TipEffortRecord(mode="compare", hard=True, group="low", own_setting=False, to="low")
+    assert coder_tip_line(rec).endswith("(low effort: left out of the comparison)")
+
+
 def test_the_run_api_carries_the_tip(client, two):
     a, _ = two
     rec = record(TIP, [coder(1, "claude-sonnet-5-5", "medium")])
