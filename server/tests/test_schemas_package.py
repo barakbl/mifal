@@ -1,4 +1,5 @@
 """Guard for the `mifal.schemas` package: one module per feature, `__init__` only re-exports."""
+# mifal: guard
 
 import ast
 import importlib

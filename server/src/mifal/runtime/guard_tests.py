@@ -1,6 +1,8 @@
 """The repo-wide guard tests (#849): the tests that walk a source tree for a rule (`targeted_tests.is_scan_test`). With
 `tests_in: ci` the Tests step runs only these before the PR: they read files and start no server, so a rule the change
-breaks goes back to the Coder before the PR joins the merge line, not from CI at the end of it."""
+breaks goes back to the Coder before the PR joins the merge line, not from CI at the end of it. A test file can also say it
+is a guard: a comment line `mifal: guard` near its top (`# mifal: guard`, `// mifal: guard`). It is always in the set,
+whatever the text search says, and comes first when the set is cut at `MAX_FILES`."""
 
 from __future__ import annotations
 
@@ -12,6 +14,8 @@ from . import targeted_tests as tt
 
 MAX_FILES = 40  # the safety net: a repo with many scan tests runs the first 40 (sorted), never the suite
 _HEAVY = re.compile(r"\b(?:TestClient|uvicorn|subprocess|run_to_idle|playwright|webServer|chromium|tunnel|rsync)\b")
+_MARK = re.compile(r"^[ \t]*(?:#|//)[ \t]*mifal:[ \t]*guard[ \t]*$", re.M)
+_MARK_LINES = 30  # the comment sits near the top: a docstring or the imports may come first
 _CACHE_MAX = 8
 _cache: dict[str, list[str]] = {}
 _lock = threading.Lock()
@@ -37,7 +41,19 @@ def find(root: Path, changed: list[str] | None = None, *, key: str | None = None
         out.discard(f)
         if (root / f).is_file():
             out.update(_scan(root, [f]))
-    return sorted(out)[:MAX_FILES]
+    ordered = sorted(out)
+    if len(ordered) > MAX_FILES:  # the cut keeps the marked files first
+        marked = [f for f in ordered if is_marked(tt._read(root, f))]
+        ordered = marked + [f for f in ordered if f not in set(marked)]
+        ordered = sorted(ordered[:MAX_FILES])
+    return ordered
+
+
+def is_marked(src: str | None) -> bool:
+    """Whether the source says it is a guard: a `mifal: guard` comment line in its first lines."""
+    if not src:
+        return False
+    return bool(_MARK.search("\n".join(src.splitlines()[:_MARK_LINES])))
 
 
 def _scan(root: Path, files: list[str]) -> list[str]:
@@ -46,7 +62,10 @@ def _scan(root: Path, files: list[str]) -> list[str]:
         if not tt.is_test_file(f):
             continue
         src = tt._read(root, f)
-        if src and tt.is_scan_test(src, f) and not _HEAVY.search(src) and (not f.endswith(".py") or "__file__" in src):
+        if not src:
+            continue
+        scan = tt.is_scan_test(src, f) and not _HEAVY.search(src) and (not f.endswith(".py") or "__file__" in src)
+        if is_marked(src) or scan:
             out.append(f)
     return sorted(out)
 
