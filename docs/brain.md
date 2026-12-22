@@ -639,6 +639,23 @@ Code writes these, never the librarian (`server/src/mifal/brain_gen.py`):
 
 An approval for repo A merges A's notes and A's `log.md`, even when no note is ticked. B's notes, hub and log, any change
 to the root `index.md` or root `log.md` are not merged: B's files are put back on a fresh pending branch unchanged. If main cannot be merged into pending, `ensure_pending` aborts the merge and raises.
+
+### When both branches changed a note
+
+mifal stamps merged notes (`verified`, `last_confirmed`, `runs`) while an edit of the same note waits on the pending
+branch. Two changed lines next to each other are a conflict for git, so one stamp stopped the librarian, and every
+approval, for the whole vault. When git reports a conflict, `Vault._merge` (both directions: main into pending, and an
+approval into main) merges each such note field by field (`server/src/mifal/brain_merge.py`):
+
+- a field only one side changed: that side's value; `verified` and `updated`: the later day; `last_confirmed` and
+  `confirmed_commit`: together, from the side that looked last; lists: both sides' additions and removals; `runs`: both
+  sides' sightings added up;
+- the text: git's own merge of the text alone;
+- a note one side deleted or retired and the other only stamped stays deleted.
+
+Any other field or sentence changed in two ways is a real conflict. Then nothing is merged, both branches stay as they
+were, and the error names the notes. To settle one, make the note the same on both branches, or refuse the waiting edit.
+
 Lint has no orphan or "not listed in index.md" rule (the index lists every note). A note under `repos/A/` that links
 into `repos/B/` is a problem.
 
