@@ -237,7 +237,6 @@ def test_summary_counts_and_runs_active(tmp_path, home):
         summary = hub.summary("a")
         c = summary.counts
         assert (c.backlog, c.ready, c.running, c.failed, c.in_review, c.done) == (0, 1, 1, 1, 1, 0 + 1)
-        assert c.to_triage == 1  # #1 has no board and no run
         [w] = summary.workflows
         assert (w.workflow, w.type, w.active_version) == ("default", "dev", 1)
         assert (w.backlog, w.ready, w.running, w.failed, w.in_review, w.done) == (0, 1, 1, 1, 1, 1)
@@ -523,7 +522,7 @@ def test_summary_workflows_are_per_active_workflow(tmp_path, home):
     assert set(by) == {"default", "second"}  # inactive workflows have no counts
     assert (by["default"].backlog, by["default"].running) == (0, 0)  # an unclaimed ticket is on the Triage page
     assert (by["second"].backlog, by["second"].running) == (1, 1)  # `backlog: all`, filter_labels: only #2 has "bug"
-    assert (summary.counts.backlog, summary.counts.to_triage, summary.counts.running) == (0, 2, 1)
+    assert (summary.counts.backlog, summary.counts.running) == (0, 1)
 
 
 def test_the_loops_of_an_engine_are_named_and_an_unknown_name_is_an_error():
@@ -559,33 +558,3 @@ def test_background_off_starts_no_loops(tmp_path, home, monkeypatch, background)
         assert {t.get_coro().__name__ for t in loops} == {method for method, _ in LOOPS.values()}  # a server runs them all
     else:
         assert hub_tasks == set() and loops == []
-
-
-def test_to_triage_counts_a_ticket_with_an_old_run_like_the_triage_page(tmp_path, home):
-    from datetime import datetime, timedelta, timezone
-
-    from sqlmodel import Session
-
-    from mifal.db import IssueRow, RunRow, TriageRow
-
-    async def main():
-        a = mk_repo(tmp_path / "a")
-        hub = make_hub(home)
-        await hub.add(AddRepoRequest(path=str(a), explore=False))
-        await hub.start()
-        ctx = hub.get("a")
-        arrived = datetime.now(timezone.utc)
-        old = (arrived - timedelta(hours=1)).isoformat()
-        new = (arrived + timedelta(hours=1)).isoformat()
-        with Session(ctx.engine) as s:
-            for n in (1, 2, 3, 4):
-                s.add(IssueRow(number=n, labels_json="[]"))
-                s.add(TriageRow(number=n, arrived_at=arrived))
-            s.add(RunRow(ticket="1", seq=1, kind="issue", status="cancelled", issue_number=1, created_at=old))
-            s.add(RunRow(ticket="2", seq=1, kind="issue", status="cancelled", issue_number=2, created_at=new))
-            s.add(RunRow(ticket="3", seq=1, kind="issue", status="running", issue_number=3, created_at=old))
-            s.commit()
-        assert hub.summary("a").counts.to_triage == 2  # #1 (old run) and #4 (no run); #2 and #3 are settled
-        await hub.stop()
-
-    asyncio.run(main())
