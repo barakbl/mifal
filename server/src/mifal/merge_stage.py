@@ -545,7 +545,7 @@ class MergeStage:
                 conflicted = await self._git(git.merge_in, wt, f"origin/{base}")  # keeps earlier resolutions, replays nothing
             else:
                 conflicted = await self._git(git.rebase, wt, f"origin/{base}")
-        rounds = 0
+        rounds, by_coder = 0, False
         all_conflicted: set[str] = set(conflicted)
         while conflicted:
             if self._publish_record() is not None:  # no Coder to resolve it: the person republishes
@@ -556,9 +556,16 @@ class MergeStage:
             if rounds > MAX_RESOLVE_ROUNDS:
                 await self._abort_rebase()
                 raise StageFailed("conflict", "Could not resolve the conflict in " + ", ".join(conflicted[:10]) + ".")
-            self._step(rebase_step, "running", f"Resolving conflicts in {', '.join(conflicted[:5])} (round {rounds}).")
             try:
-                await self._resolve(conflicted, base, rounds, n)
+                # both sides only added lines: no Coder is needed
+                kept = await self._git(git.keep_both, wt, conflicted, not self.rebuilding)
+                conflicted = [f for f in conflicted if f not in kept]
+                if kept:
+                    self._step(rebase_step, "running", f"Kept the lines both sides added in {', '.join(kept[:5])}.")
+                if conflicted:
+                    self._step(rebase_step, "running", f"Resolving conflicts in {', '.join(conflicted[:5])} (round {rounds}).")
+                    await self._resolve(conflicted, base, rounds, n)
+                    by_coder = True
                 left = await self._git(git.unresolved_conflicts, wt)
                 if left:
                     conflicted = left
@@ -630,7 +637,8 @@ class MergeStage:
             merge_store.move_mark(self.engine, self.req.number, pr.number, self.req.run_seq, new_head)
         elif mark_held:  # the Coder wrote part of this head: a person has not seen it
             merge_store.clear_mark(self.engine, self.req.number)
-            self._step("Review", "running", "The Coder resolved conflicts, so the review mark was withdrawn." if rounds
+            self._step("Review", "running", ("The Coder resolved conflicts" if by_coder else "Conflicts were resolved by keeping both sides")
+                       + ", so the review mark was withdrawn." if rounds
                        else "The Coder changed code after the rebase; review it again.")
         self._step(f"Push{suffix}", "succeeded", f"Pushed {new_head[:7]}.")
         if fixed is not None:

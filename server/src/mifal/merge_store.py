@@ -1,6 +1,6 @@
 """The merge manager's state in the repo database: review marks, merge stages, outcomes, CI recovery, notices.
 
-Every table is keyed by the ticket, and by the run and the commit where the data belongs to one (`db.py`). This is
+Every table is keyed by the ticket, and by the run and the commit where the data belongs to one (`db/merge.py`). This is
 the only module that reads or writes them. Each write is one row (an upsert, or a delete and insert in one
 transaction), so two merge stages writing at the same time never overwrite each other's rows.
 

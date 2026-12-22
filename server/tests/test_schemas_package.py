@@ -31,7 +31,10 @@ def _public_defs(tree: ast.Module) -> set[str]:
 def test_init_holds_one_whole_import_per_name() -> None:
     """A list that every ticket extends on the same lines was in 22 of the 59 tickets that hit a merge conflict in December
     2026. `merge=union` (.gitattributes) keeps both sides' lines, which is only right when each line stands on its own."""
-    text = (PKG_DIR / "__init__.py").read_text()
+    _one_import_per_line((PKG_DIR / "__init__.py").read_text())
+
+
+def _one_import_per_line(text: str) -> None:
     for i, node in enumerate(ast.parse(text).body):
         if i == 0 and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
             continue  # module docstring

@@ -74,7 +74,7 @@ A bad time, an unknown `tz` or an empty window gives `422`.
 ## Live updates
 
 No new event type is needed. A change to any run publishes the existing `run` SSE event (`{type: "run", ticket, seq}`);
-the page invalidates its `dashboard` query when it sees one (`qk.dashboard` in `web/src/lib/api/client.ts`).
+the page invalidates its `dashboard` query when it sees one (`qk.dashboard` in `web/src/lib/api/client/dashboard.ts`).
 
 ## Index columns
 

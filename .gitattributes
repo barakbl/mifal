@@ -1,2 +1,3 @@
 # one re-export per line: two tickets that add names at the same place both keep theirs
 server/src/mifal/schemas/__init__.py merge=union
+server/src/mifal/db/__init__.py merge=union

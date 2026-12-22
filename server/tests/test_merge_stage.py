@@ -31,13 +31,15 @@ def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def conflicting_pr(live, number: int, level: str = "low") -> int:
-    """A PR whose branch changes README.md, `feature.py` and its test, while main changed README.md too: it conflicts."""
+def conflicting_pr(live, number: int, level: str = "low", readme: str = "# demo\nthe old line\n") -> int:
+    """A PR whose branch changes README.md, `feature.py` and its test, while main changed the same line of README.md: it
+    conflicts, and only the Coder can say what the line should be. With `readme="# demo\\n"` both sides only add a line."""
     pr = seed(live, number, level)
     root = ctx_of(live).project.root
     branch = f"mifal/issue-{number}"
     (root / "tests").mkdir(exist_ok=True)
     (root / "tests" / "test_unrelated.py").write_text("def test_unrelated():\n    pass\n")
+    (root / "README.md").write_text(readme)
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "an unrelated test")
     git(root, "push", "-q", "origin", "main")
@@ -186,6 +188,19 @@ def test_an_invalid_merge_tests_value_is_rejected_and_a_valid_one_saves(live):
     ok = live.put(f"{R}/settings", json={"merge_tests": "ci"})
     assert ok.status_code == 200
     assert live.get(f"{R}/settings").json()["overrides"]["merge_tests"] == "ci"
+
+
+def test_lines_that_both_sides_added_are_kept_without_a_coder_and_the_checks_run(live, stage_env):
+    ran = stage_env[0]
+    resolver = Resolver("# demo\nnobody asked me\n")
+    set_resolver(live, resolver)
+    conflicting_pr(live, 313, readme="# demo\n")
+    assert merge(live, 313) == {313: "merged"}
+    root = ctx_of(live).project.root
+    git(root, "fetch", "-q", "origin")
+    assert git(root, "show", "origin/mifal/issue-313:README.md") == "# demo\nfrom main\nfrom the branch"
+    assert resolver.requests == [] and len(ran) == 1  # no Coder; the tests ran on the result
+    assert [s["name"] for s in stage(live, 313)["steps"]] == ["Rebase", "Local checks", "Tests", "Push", "Checks", "Merge"]
 
 
 def test_an_unresolved_conflict_fails_the_stage_and_aborts_the_rebase(live, stage_env, monkeypatch):
@@ -465,6 +480,10 @@ def clean_pr(live, number: int, level: str = "low") -> int:
     root = ctx_of(live).project.root
     branch = f"mifal/issue-{number}"
     git(root, "checkout", "-q", "main")
+    if "the old line" not in (root / "README.md").read_text():
+        (root / "README.md").write_text("# demo\nthe old line\n")
+        git(root, "commit", "-q", "-am", "a line that both sides change")
+        git(root, "push", "-q", "origin", "main")
     git(root, "checkout", "-q", "-b", branch)
     (root / "README.md").write_text(f"# demo\nfrom the branch {number}\n")
     (root / f"feat{number}.py").write_text("VALUE = 1\n")

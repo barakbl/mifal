@@ -122,7 +122,7 @@ Server validates **schema** (pydantic) only; graph rules are the client's job. Y
 docs/phase1.md
 server/            Python package `mifal` (uv, FastAPI, SQLModel, typer CLI, pytest)
 web/               React 19 + Vite + TS + Tailwind v4 + shadcn/ui (base-nova) + React Flow + zustand + TanStack Query
-  src/lib/api/     SHARED CONTRACT (types.ts, client.ts)
+  src/lib/api/     SHARED CONTRACT (types.ts, client/)
   src/app/         shell: providers, router, layout, theme, command palette (commands.ts = SHARED CONTRACT)
   src/features/factories/   factories list page
   src/features/editor/      graph editor (EditorPage at /f/:name)

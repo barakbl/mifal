@@ -567,6 +567,13 @@ def _baseline_state(snap: dict[str, Any], waiting: bool, counts: bool, minutes: 
     return f"running, {minutes} min"
 
 
+_MAIN_MERGES_MAX = 3  # merges of the base branch in one run (`_main_conflict_first`): a busy main must not keep a run going
+
+
+def _kept_text(kept: list[str]) -> str:
+    return f"; kept the lines both sides added in {', '.join(kept[:5])}" if kept else ""
+
+
 FOLLOW_UP_PROMPT_MD = "prompt-missing-rows.md"  # #1161: the second Spec ask; `prompt.md` keeps the first
 
 
@@ -610,6 +617,7 @@ class RunExecutor:
         self._blocked_wait: int | None = None
         #: step id -> the "issue changed" markdown its brief carries
         self._step_change: dict[str, str] = {}
+        self._step_why: dict[str, str] = {}  # Coder step -> why it runs again, when no failed step before it says so
         #: step ids that ended `skipped` (no script for the check kind)
         self._skipped: set[str] = set()
         #: #750: the UI and UX reviewers run together; one makes the run's phone shots, the other finds them made
@@ -820,8 +828,25 @@ class RunExecutor:
             await self._git(git.fast_forward, self.worktree, branch)
         except RunFailure as exc:
             log.info("could not fast-forward %s: %s", branch, exc)  # a local-only commit: merge on top of it
-        self._conflict_files = await self._git(git.merge_in, self.worktree, f"origin/{base}")
-        self._event("info", f"Merged {base} into {branch}: {len(self._conflict_files)} conflicted file(s)")
+        self._conflict_files, kept = await self._merge_main(git, base)
+        self._event("info", f"Merged {base} into {branch}: {len(self._conflict_files)} conflicted file(s){_kept_text(kept)}")
+
+    async def _merge_main(self, git: Any, base: str) -> tuple[list[str], list[str]]:
+        """`git merge origin/<base>` in the worktree, under the caller's git lock: `(files still in conflict, files where
+        both sides only added lines and both were kept)`. With no file left the merge is committed; the caller runs the
+        checks on it. A git error leaves no merge behind."""
+        conflicted = await self._git(git.merge_in, self.worktree, f"origin/{base}")
+        if not conflicted:
+            return [], []
+        try:
+            kept = await self._git(git.keep_both, self.worktree, conflicted)
+            left = [f for f in conflicted if f not in kept]
+            if not left:
+                await self._git(git.commit_all, self.worktree, f"Merge {base}, both sides kept in {', '.join(kept)}")
+        except RunFailure:
+            await self._git(git.merge_abort, self.worktree)
+            raise
+        return left, kept
 
     async def _start_review(self) -> None:
         """Rerun reviews: the issue's worktree and branch as they are, plus whatever was pushed to the PR branch since.
@@ -1208,6 +1233,7 @@ class RunExecutor:
         if any(self._agent_node(a) is not None for a in r.frontier):
             change = await self._issue_gate()
         acts, r.frontier = list(r.frontier), []
+        acts = await self._main_conflict_first(acts)
         held = await self._held_for_criteria(acts, change)
         held += await self._held_for_overlap([a for a in acts if not any(a is h for h in held)])
         held += await self._held_for_screenshots([a for a in acts if not any(a is h for h in held)])
@@ -1231,6 +1257,8 @@ class RunExecutor:
                         carried = "\n\n".join(x for x in (carried, self._node_change.pop(self.INSPECTOR_ANY, "")) if x)
                         self._inspector_notes = {}
                         inspector.clear_pending(self.paths, self.record)
+                    if why and self._role_of(node) == "coder":
+                        self._step_why[step.id] = why
                     if why and step.attempt > 1 and self._role_of(node) == "planner":  # #1206: why the Planner ran again
                         step.rerun = StepRerun(reason=why, via_edge=act.via_edge, note=carried[:RERUN_NOTE_CHARS])
                     if change or carried:
@@ -1245,6 +1273,67 @@ class RunExecutor:
             for _, sid in reviewer_steps:
                 self._gates[sid] = gate
         self._save()
+
+    # ---- the base branch moved and conflicts (docs/workflows.md, "Main moved during the run") --------------------
+
+    async def _main_conflict_first(self, acts: list[Activation]) -> list[Activation]:
+        """What to start instead of `acts` when the base branch moved during the run and the branch conflicts with it. Asked
+        when the Coder is done and when GitHub CI or the reviews are about to start, with nothing else running: found
+        later, the reviews that read the old code are lost. A base branch that merges cleanly is left alone (the merge
+        stage brings it in). Where both sides only added lines both stay and the checks run; the rest goes to the Coder.
+        Once per base sha, `_MAIN_MERGES_MAX` times per run; never raises."""
+        from .stack import carried_anywhere  # local: the stacker imports this module
+
+        r, git = self.record, self.env.ports.git
+        base = r.base_branch
+        if (git is None or self.graph is None or not base or r.stack_on is not None or r.kind not in ("issue", "feedback")
+                or self._tasks or len(r.main_merges) >= _MAIN_MERGES_MAX or not self.worktree.exists()):
+            return acts
+        coder = max((s for s in r.steps if s.role == "coder" and s.node_type == "agent" and s.status == "succeeded"),
+                    key=lambda s: s.index, default=None)
+        if coder is None or coder.outcome != "done":
+            return acts
+        nodes = [self.graph.nodes.get(a.node_id) for a in acts]
+        after_coder = bool(acts) and all(a.parents == [coder.id] for a in acts)
+        if not after_coder and not any(
+            (isinstance(n, CheckNode) and n.check_kind == "ci") or (isinstance(n, AgentNode) and self._role_of(n) == "reviewer")
+            for n in nodes
+        ):
+            return acts
+        if any(isinstance(n, AgentNode) and self._role_of(n) != "reviewer" for n in nodes):
+            return acts  # a Coder or Planner round starts now: it is asked again after that
+        try:
+            async with self.env.git("looking for conflicts with the base"):
+                await self._git(git.fetch, base)
+                main_sha = await self._git(git.rev_parse, f"origin/{base}")
+                if main_sha == r.base_sha or main_sha in r.main_merges:
+                    return acts  # it did not move, or this was asked
+                if not await self._git(git.merge_conflicts, "HEAD", main_sha, self.worktree):
+                    return acts
+                ahead = await self._git(git.commits_ahead, main_sha, "HEAD", self.worktree)
+                if (await self._git(carried_anywhere, git, self.worktree, base, r, ahead))[0]:
+                    return acts  # commits of a merged blocker: the CI step drops them, a merge would keep them
+                behind = await self._git(git.behind_commits, main_sha, "HEAD", self.worktree)
+                r.main_merges.append(main_sha)  # one try per base sha, whatever happens next
+                left, kept = await self._merge_main(git, base)
+        except RunFailure as exc:
+            self._event("warning", f"Could not check the branch against {base}: {exc}")
+            return acts
+        r.base_sha = main_sha  # the diff of the run starts at the new base: main's changes are not this branch's
+        self._diff_snap = None
+        if not left:
+            self._event("info", f"{base} moved and conflicted with this branch{_kept_text(kept)}; the checks run on the result")
+            if after_coder:
+                return acts
+            edges = [e for e in self.graph.out[coder.node_id] if e.outcome == "done"]
+            group = f"{coder.id}:done" if len(edges) > 1 else None
+            return [Activation(node_id=e.target, via_edge=e.id, parents=[coder.id], group=group) for e in edges]
+        self._conflict_files = left
+        self._node_change[coder.node_id] = self._merge_main_task(base, behind, left, [], kept)
+        self._node_why[coder.node_id] = f"`{base}` moved during the run and conflicts with this branch"
+        self._event("info", f"{base} moved and conflicts with this branch in {', '.join(left[:5])}{_kept_text(kept)}: "
+                            "the Coder resolves it before the reviews")
+        return [Activation(node_id=coder.node_id, parents=list(acts[0].parents))]
 
     # ---- issue changes during the run (issue #205) -----------------------------------------
 
@@ -2110,7 +2199,7 @@ class RunExecutor:
         by_id = {s.id: s for s in self.record.steps}
         parent = by_id.get(step.parents[0]) if step.parents else None
         if parent is None or parent.outcome != "fail":
-            return None, []
+            return self._step_why.get(step.id), []
         if parent.node_type == "join":
             findings = self._join_findings(parent)
             blocking = sum(1 for f in findings if f.severity == "blocking")
@@ -3292,6 +3381,7 @@ class RunExecutor:
                 env.engine, int(r.ticket), node.model, node.effort, meta, env.settings,
             )
             self._apply_model_changes(step)
+            await self._unfinished_merge(step)
         stat = await self._diff_stat() if node.paths or role == "reviewer" else None
         if node.paths and stat is not None and not any(matches_paths(name, node.paths) for name, _, _ in stat):
             step.summary = f"No changes under {', '.join(node.paths)}"
@@ -3964,10 +4054,26 @@ class RunExecutor:
         await self._apply_labels(lambda held: on_wait(held))
         self._save(step)
 
+    async def _unfinished_merge(self, step: StepRecord) -> None:
+        """After a restart the Coder's merge task is gone, but the merge in the worktree is not: say it again."""
+        r, git = self.record, self.env.ports.git
+        if (git is None or not r.main_merges or not r.base_branch or self._step_change.get(step.id)
+                or (r.feedback is not None and r.feedback.kind == "conflict") or not self.worktree.exists()):
+            return
+        try:
+            left = await self._git(git.unmerged_files, self.worktree) if await self._git(git.merging, self.worktree) else []
+            behind = await self._git(git.behind_commits, r.main_merges[-1], "HEAD", self.worktree) if left else []
+        except RunFailure as exc:
+            log.info("could not look for an unfinished merge: %s", exc)
+            return
+        if left:
+            self._step_change[step.id] = self._merge_main_task(r.base_branch, behind, left, [], [])
+
     async def _require_conflicts_resolved(self, step: StepRecord) -> None:
-        """Conflict run: never commit (and so push) a merge that still has conflict markers."""
+        """Never commit (and so push) a merge that still has conflict markers: in a conflict run, and in any run whose
+        worktree has a merge that is not finished (`_main_conflict_first`, `_stale_branch`)."""
         fb, git = self.record.feedback, self.env.ports.git
-        if git is None or fb is None or fb.kind != "conflict":
+        if git is None or ((fb is None or fb.kind != "conflict") and not await self._git(git.merging, self.worktree)):
             return
         left = await self._git(git.unresolved_conflicts, self.worktree)
         if left:
@@ -4512,8 +4618,8 @@ class RunExecutor:
         r.main_merges.append(main_sha)  # one try per main sha, whatever happens next
         try:
             async with self.env.git("merging the base into a branch"):
-                conflicted = await asyncio.to_thread(git.merge_in, self.worktree, f"origin/{base}")
-        except GitError as exc:
+                conflicted, kept = await self._merge_main(git, base)
+        except RunFailure as exc:
             self._event("warning", f"Could not merge {base} into the branch: {exc}", step=step.id)
             self._save()
             return False
@@ -4523,7 +4629,7 @@ class RunExecutor:
             r.base_sha = main_sha  # the diff of the run starts at the new base: main's changes are not this branch's
             self._diff_snap = None
             self._event("info", f"{step.node_name}: the failing tests pass on {base}. Merged {base} "
-                                f"({main_sha[:7]}) into the branch; running the check again", step=step.id)
+                                f"({main_sha[:7]}) into the branch{_kept_text(kept)}; running the check again", step=step.id)
             r.frontier.append(Activation(node_id=step.node_id, parents=[step.id]))
             self._flaky_reruns.add(step.id)  # queued here: the fail edge is not followed
             self._save()
@@ -4542,7 +4648,7 @@ class RunExecutor:
         # moves now, before the Coder commits the merge: if the Coder fails or is parked, the diff shows main's changes
         r.base_sha = main_sha
         self._diff_snap = None
-        self._node_change[coder.id] = self._merge_main_task(base, behind, conflicted, run_ids)
+        self._node_change[coder.id] = self._merge_main_task(base, behind, conflicted, run_ids, kept)
         self._event("info", f"{step.node_name}: the failing tests pass on {base}, but merging it conflicts in "
                             f"{len(conflicted)} file(s): the Coder resolves them", step=step.id)
         r.frontier.append(Activation(node_id=coder.id, via_edge=edge.id, parents=[step.id]))
@@ -4552,18 +4658,22 @@ class RunExecutor:
 
     @staticmethod
     def _merge_main_task(
-        base: str, behind: list[tuple[str, str]], conflicted: list[str], failing: list[str],
+        base: str, behind: list[tuple[str, str]], conflicted: list[str], failing: list[str], kept: list[str],
     ) -> str:
-        """The Coder's task for a stale branch whose merge of main conflicts."""
+        """The Coder's task for a branch whose merge of main conflicts: `failing` tests that main fixed, or none."""
         commits = "\n".join(f"- `{sha[:7]}` {subject}" for sha, subject in behind[:15]) +(f"\n- … and {len(behind) - 15} more" if len(behind) > 15 else "")
         names = "\n".join(f"- `{f}`" for f in conflicted)
         tests = "\n".join(f"- `{t}`" for t in failing[:20])
         return (
-            f"**Merge main and resolve the conflicts.** The tests below fail on this branch but pass on current "
-            f"`{base}`: the branch is behind it. mifal started `git merge origin/{base}` in the worktree and it "
-            f"conflicts. Resolve the conflict markers in these files, keep what main fixed, run the tests and "
-            f"commit the merge (do not rebase or reset).\n\nConflicted files:\n{names}\n\n"
-            f"Commits on `{base}` that the branch does not have:\n{commits}\n\nFailing tests:\n{tests}"
+            "**Merge main and resolve the conflicts.** "
+            + (f"The tests below fail on this branch but pass on current `{base}`: the branch is behind it."
+               if failing else f"`{base}` got new commits while you worked, and they conflict with this branch.")
+            + f" mifal started `git merge origin/{base}` in the worktree and it "
+            f"conflicts. Resolve the conflict markers in these files, keep {'what main fixed' if failing else 'the intent of both sides'}, "
+            f"run the tests and commit the merge (do not rebase or reset).\n\nConflicted files:\n{names}\n\n"
+            + ("Resolved already by keeping the lines of both sides, look at them once:\n" + "\n".join(f"- `{f}`" for f in kept) + "\n\n" if kept else "")
+            + f"Commits on `{base}` that the branch does not have:\n{commits}"
+            + (f"\n\nFailing tests:\n{tests}" if failing else "")
         )
 
     async def _baseline(

@@ -146,6 +146,8 @@ class FakeAgentRunner:
                                      str(call.get("output", "")))
         edit_error: str | None = None
         try:
+            if req.role == "coder" and "conflict marker" in req.prompt:
+                _resolve_markers(req.cwd)
             for n, edit in enumerate(plan.edits, 1):
                 if "git" in edit:  # the agent runs git itself (commit, merge, reset)
                     out = _run_git(req.cwd, [str(a) for a in edit["git"]])
@@ -299,6 +301,15 @@ def _run_git(cwd: Path, args: list[str]) -> str:
     if proc.returncode != 0:
         raise FakeScriptError(f"git {' '.join(args)} failed: {proc.stderr.strip()[-300:]}")
     return proc.stdout.strip()
+
+
+def _resolve_markers(cwd: Path) -> None:
+    """A merge was left to the Coder: keep the lines of both sides, as a real one mostly does."""
+    for name in _run_git(cwd, ["diff", "--name-only", "--diff-filter=U"]).splitlines():
+        path = cwd / name
+        if path.is_file():
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            path.write_text("".join(ln for ln in lines if ln[:7] not in ("<<<<<<<", "=======", ">>>>>>>")), encoding="utf-8")
 
 
 def _apply_edit(cwd: Path, edit: dict[str, Any]) -> None:
