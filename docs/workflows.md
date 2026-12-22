@@ -808,7 +808,19 @@ While a run works, other tickets land on the base branch. A clash with one of th
 the merge stage, after the reviewers had already started on code that had to change. Now the run asks at two moments, with
 nothing else running: **when the Coder is done**, and **when GitHub CI or the reviews are about to start**.
 
-- The base branch did not move, or merges cleanly: nothing happens. The merge stage brings it in later.
+- The base branch did not move: nothing happens.
+- It merges cleanly (#1314): main is merged into the branch **before GitHub CI starts on a new head anyway**, so the merge
+  stage finds the branch up to date: no Rebase step and no second CI. The run says it in one line: "Brought in main (4
+  commits: #1305, #1306, #1302, #1310) before CI". It happens right after the Coder (lint, typecheck and the local tests
+  run on the result) and, if main moved again until CI starts, once more at that moment, with no second round of local
+  checks. It never starts a CI run only for this: when CI already passed on the head, or runs on it, or when the reviews
+  are next, the branch stays as it is and the merge stage does its work. Only where the merge stage would do it: the board
+  rule `require_up_to_date` is on and the workflow has a CI step; not for stacked runs or a branch with carried commits.
+  `base_sha` moves with the merge (the diff stays the ticket's own), reviewers that approved are not run again because of it
+  (their `paths` are checked against the ticket's own changes, `StepRecord.reviewed_base`), and when main changed a file the
+  setup installs from (`package-lock.json`, `uv.lock`, ...) the setup runs again before the local checks. A merge that
+  fails is a warning: the run goes on with the branch as it was. Clean merges have their own limit, once per base commit,
+  at most five per run (`RunRecord.clean_merges`); they do not use up the three of the conflicts.
 - It conflicts: mifal merges it into the branch (the run's `base_sha` moves with it, so the diff stays the ticket's own).
   Files where both sides only added lines keep both (docs/merge-stage.md), without a Coder. If that solves everything the
   checks run on the result; otherwise the Coder gets a "Merge main and resolve the conflicts" task with the files and the

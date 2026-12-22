@@ -120,16 +120,6 @@ def test_main_that_moves_while_the_checks_run_is_seen_before_the_reviews(tmp_pat
     assert [s.node_name for s in rec.steps if s.node_type == "check" and s.index > second]  # the checks run again
 
 
-def test_main_that_merges_cleanly_changes_nothing(tmp_path):
-    h = Harness(tmp_path, responses=[coder(1, "mine.txt", "mine\n")])
-    push = someone(h)
-    h.ports.agents = hook = Hooked(h, before=lambda n: push("theirs.txt", "theirs\n"))
-    rec = asyncio.run(finished(h))
-    assert rec.status == "succeeded", rec.error
-    assert rec.main_merges == [] and len(hook.prompts) == 1
-    assert git(h.bare, "rev-list", "--merges", "--count", "main..mifal/issue-1") == "0"
-
-
 def test_a_main_that_keeps_moving_does_not_keep_the_run_going(tmp_path):
     h = Harness(tmp_path, responses=[coder(1, "shared.txt", "mine {attempt}\n")])
     push = someone(h)

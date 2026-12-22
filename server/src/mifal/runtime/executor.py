@@ -14,6 +14,7 @@ import hashlib
 import inspect
 import json
 import logging
+import re
 import shlex
 import sys
 import time
@@ -569,6 +570,7 @@ def _baseline_state(snap: dict[str, Any], waiting: bool, counts: bool, minutes: 
     return f"running, {minutes} min"
 
 
+_CLEAN_MERGES_MAX = 5  # clean merges of the base branch before CI in one run (#1314); conflicts keep `_MAIN_MERGES_MAX`
 _MAIN_MERGES_MAX = 3  # merges of the base branch in one run (`_main_conflict_first`): a busy main must not keep a run going
 
 
@@ -1281,16 +1283,18 @@ class RunExecutor:
     async def _main_conflict_first(self, acts: list[Activation]) -> list[Activation]:
         """What to start instead of `acts` when the base branch moved during the run and the branch conflicts with it. Asked
         when the Coder is done and when GitHub CI or the reviews are about to start, with nothing else running: found
-        later, the reviews that read the old code are lost. A base branch that merges cleanly is left alone (the merge
-        stage brings it in). Where both sides only added lines both stay and the checks run; the rest goes to the Coder.
-        Once per base sha, `_MAIN_MERGES_MAX` times per run; never raises."""
+        later, the reviews that read the old code are lost. Where both sides only added lines both stay and the checks run;
+        the rest goes to the Coder. Once per base sha, `_MAIN_MERGES_MAX` times per run. A base branch that merges cleanly
+        is brought in only when CI is about to start on a new head anyway (`_clean_merge_wanted`, #1314): the merge stage
+        then finds the branch up to date. Once per base sha, `_CLEAN_MERGES_MAX` times per run. Never raises."""
         from .stack import carried_anywhere  # local: the stacker imports this module
 
         r, git = self.record, self.env.ports.git
         base = r.base_branch
         if (git is None or self.graph is None or not base or r.stack_on is not None or r.kind not in ("issue", "feedback")
-                or self._tasks or len(r.main_merges) >= _MAIN_MERGES_MAX or not self.worktree.exists()):
+                or self._tasks or not self.worktree.exists()):
             return acts
+        conflicts_open = len(r.main_merges) < _MAIN_MERGES_MAX
         coder = max((s for s in r.steps if s.role == "coder" and s.node_type == "agent" and s.status == "succeeded"),
                     key=lambda s: s.index, default=None)
         if coder is None or coder.outcome != "done":
@@ -1304,25 +1308,57 @@ class RunExecutor:
             return acts
         if any(isinstance(n, AgentNode) and self._role_of(n) != "reviewer" for n in nodes):
             return acts  # a Coder or Planner round starts now: it is asked again after that
+        ci_next = any(isinstance(n, CheckNode) and n.check_kind == "ci" for n in nodes)
+        clean_ok = (after_coder or ci_next) and len(r.clean_merges) < _CLEAN_MERGES_MAX and await self._clean_merge_wanted()
+        if not clean_ok and not conflicts_open:
+            return acts
+        clean_done: list[tuple[str, str]] | None = None
         try:
             async with self.env.git("looking for conflicts with the base"):
                 await self._git(git.fetch, base)
                 main_sha = await self._git(git.rev_parse, f"origin/{base}")
-                if main_sha == r.base_sha or main_sha in r.main_merges:
+                if main_sha == r.base_sha or main_sha in r.main_merges or main_sha in r.clean_merges:
                     return acts  # it did not move, or this was asked
-                if not await self._git(git.merge_conflicts, "HEAD", main_sha, self.worktree):
+                is_clean = not await self._git(git.merge_conflicts, "HEAD", main_sha, self.worktree)
+                if not (clean_ok if is_clean else conflicts_open):
                     return acts
+                if is_clean and self._ci_pushed_head() == await self._git(git.rev_parse, "HEAD", self.worktree):
+                    return acts  # CI passed on this head: a merge would force a new CI
                 ahead = await self._git(git.commits_ahead, main_sha, "HEAD", self.worktree)
                 if (await self._git(carried_anywhere, git, self.worktree, base, r, ahead))[0]:
                     return acts  # commits of a merged blocker: the CI step drops them, a merge would keep them
                 behind = await self._git(git.behind_commits, main_sha, "HEAD", self.worktree)
-                r.main_merges.append(main_sha)  # one try per base sha, whatever happens next
-                left, kept = await self._merge_main(git, base)
+                if is_clean:
+                    r.clean_merges.append(main_sha)  # one try per base sha, whatever happens next
+                    try:
+                        conflicted = await self._git(git.merge_in, self.worktree, f"origin/{base}")
+                        if conflicted:  # main moved between the check and the merge
+                            raise RunFailure("git_error", f"the merge conflicted in {', '.join(conflicted[:3])}")
+                    except RunFailure as exc:
+                        await self._git(git.merge_abort, self.worktree)
+                        self._event("warning", f"Could not bring in {base} before CI: {exc}")
+                        return acts
+                    clean_done = behind
+                else:
+                    r.main_merges.append(main_sha)  # one try per base sha, whatever happens next
+                    left, kept = await self._merge_main(git, base)
         except RunFailure as exc:
             self._event("warning", f"Could not check the branch against {base}: {exc}")
             return acts
         r.base_sha = main_sha  # the diff of the run starts at the new base: main's changes are not this branch's
         self._diff_snap = None
+        if clean_done is not None:
+            nums = [f"#{m.group(1)}" for _, subj in reversed(clean_done) if (m := re.search(r"\(#(\d+)\)\s*$", subj))]
+            what = f"{len(clean_done)} commit{'s' if len(clean_done) != 1 else ''}" + (f": {', '.join(nums)}" if nums else "")
+            self._event("info", f"Brought in {base} ({what}) before CI")
+            if after_coder:
+                try:
+                    problem = await self._ensure_setup()  # a lock file that came with main: no missing module in the checks
+                except Exception as exc:  # noqa: BLE001 - the run goes on with what it has
+                    problem = (str(exc), "")
+                if problem is not None:
+                    self._event("warning", f"Setup after bringing in {base} failed: {problem[0]}")
+            return acts
         if not left:
             self._event("info", f"{base} moved and conflicted with this branch{_kept_text(kept)}; the checks run on the result")
             if after_coder:
@@ -1336,6 +1372,20 @@ class RunExecutor:
         self._event("info", f"{base} moved and conflicts with this branch in {', '.join(left[:5])}{_kept_text(kept)}: "
                             "the Coder resolves it before the reviews")
         return [Activation(node_id=coder.node_id, parents=list(acts[0].parents))]
+
+    async def _clean_merge_wanted(self) -> bool:
+        """#1314: would the merge stage bring main in itself (rule `require_up_to_date`, a CI step in the workflow)?"""
+        from .. import merge_manager as mm  # late: the merge manager imports the runtime
+
+        r = self.record
+        if self.graph is None or not any(isinstance(n, CheckNode) and n.check_kind == "ci" for n in self.graph.nodes.values()):
+            return False
+        try:
+            rules = await asyncio.to_thread(mm.get_rules, self.env.engine, r.workflow_id or "")
+        except Exception as exc:  # noqa: BLE001 - without the rule, leave it to the merge stage
+            log.warning("could not read the merge rules: %s", exc)
+            return False
+        return bool(rules.require_up_to_date)
 
     # ---- issue changes during the run (issue #205) -----------------------------------------
 
@@ -3340,7 +3390,16 @@ class RunExecutor:
             if not last.reviewed_sha or git is None:
                 return None
             try:
-                stat = list(await asyncio.to_thread(git.diff_stat, self.worktree, last.reviewed_sha, "HEAD"))
+                base = self.record.base_sha
+                if last.reviewed_base and base and last.reviewed_base != base:
+                    # main was merged in since: only the ticket's own changes count (#1314)
+                    then = await asyncio.to_thread(git.diff_stat, self.worktree, last.reviewed_base, last.reviewed_sha)
+                    now = await asyncio.to_thread(git.diff_stat, self.worktree, base, "HEAD")
+                    own = {name for name, _, _ in then} | {name for name, _, _ in now}
+                    moved = await asyncio.to_thread(git.changed_between, self.worktree, last.reviewed_sha, "HEAD")
+                    stat = [(name, 0, 0) for name in moved if name in own]
+                else:
+                    stat = list(await asyncio.to_thread(git.diff_stat, self.worktree, last.reviewed_sha, "HEAD"))
             except Exception as exc:  # noqa: BLE001 - cannot tell what the fix touched: run the reviewer
                 log.warning("could not read the fix's diff stat: %s", exc)
                 return None
@@ -3424,10 +3483,12 @@ class RunExecutor:
                 step.summary = f"Approved in round {rnd}"
                 step.approved_round = rnd
                 step.reviewed_sha = kept.reviewed_sha
+                step.reviewed_base = kept.reviewed_base
                 self._skipped.add(step.id)
                 self._event("info", f"{step.node_name}: {step.summary} (not re-run)", step=step.id)
                 return "done"
             step.reviewed_sha = await self._step_head()
+            step.reviewed_base = self.record.base_sha
         reason, findings = self._upstream(step)
         if role == "coder":
             reason, findings = self._with_open_findings(step, reason, findings)

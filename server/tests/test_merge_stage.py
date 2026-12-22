@@ -766,6 +766,29 @@ def test_a_clean_but_behind_pr_is_rebased_tested_pushed_and_merged(live, stage_e
     assert git(root, "merge-base", "--is-ancestor", "origin/main", "origin/mifal/issue-501") == ""
 
 
+def test_a_branch_that_already_holds_main_is_merged_without_a_rebase_a_push_or_a_new_head(live, stage_env):
+    """#1314: the run brought main in before CI (a merge commit), so the stage finds the branch up to date."""
+    _, _, pushes = stage_env
+    pr = clean_pr(live, 504)
+    land_on_main(live, "another change (#498)")
+    root = ctx_of(live).project.root
+    branch = "mifal/issue-504"
+    git(root, "checkout", "-q", branch)
+    git(root, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-edit", "origin/main")
+    git(root, "push", "-q", "origin", branch)
+    git(root, "checkout", "-q", "main")
+    head = git(root, "rev-parse", f"origin/{branch}")
+    fake(live).set_head_sha(pr, head)
+
+    assert merge(live, 504) == {504: "merged"}
+
+    assert state_of(live, pr) == "merged" and pushes == []  # no push: no new head, so no new CI
+    steps = stage(live, 504)["steps"]
+    assert step_names(live, 504) == ["Rebase", "Checks", "Merge"]
+    assert steps[0]["status"] == "skipped" and steps[0]["detail"] == "The branch is up to date with the base."
+    assert git(root, "rev-parse", f"origin/{branch}") == head
+
+
 def test_with_the_rule_off_a_behind_pr_merges_as_it_is(live, stage_env):
     _, _, pushes = stage_env
     set_rule(live, require_up_to_date=False)
