@@ -190,6 +190,7 @@ class Syncer:
             unblocked = False
             with Session(self.rt.engine) as s:
                 rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+                staged: dict[int, IssueRow] = {}
                 for issue in issues:
                     row = rows.get(issue.number)
                     if row is None or not self._may_touch(issue.number):
@@ -208,6 +209,10 @@ class Syncer:
                         row.blocked_by_json = payload
                         row.blocked_open = open_count
                         s.add(row)
+                        staged[issue.number] = row
+                for n, row in staged.items():  # a move/claim may have started meanwhile (this runs in a thread)
+                    if not self._may_touch(n):
+                        s.expunge(row)
                 s.commit()
             return unblocked
 
@@ -398,6 +403,7 @@ class Syncer:
         locked = load_settings(self.rt.project).labels_locked
         with Session(self.rt.engine) as s:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+            staged: dict[int, IssueRow] = {}
             for issue in issues:
                 if not self._may_touch(issue.number):
                     continue  # a move/claim is changing it: our snapshot of its labels may be stale
@@ -450,6 +456,18 @@ class Syncer:
                     row.ready_since = None
                     row.queue_pos = None
                 s.add(row)
+                staged[issue.number] = row
+            # This runs in a worker thread: a move or claim may have started since the per-row check above (the commit
+            # can wait for the lock). Drop the rows it now owns, so their stale values are not written.
+            dropped = {n for n in staged if not self._may_touch(n)}
+            for n in dropped:
+                s.expunge(staged[n])
+            if dropped:
+                to_label = [x for x in to_label if x[0] not in dropped]
+                self._claim_requests = [x for x in self._claim_requests if x.number not in dropped]
+                self._trigger_removed = [n for n in self._trigger_removed if n not in dropped]
+                self._trigger_added = [n for n in self._trigger_added if n not in dropped]
+                self._first_seen = [i for i in self._first_seen if i.number not in dropped]
             s.commit()
         return to_label
 
@@ -521,11 +539,14 @@ class Syncer:
         """A follow-up with status `ticket` closes by itself when its issue is closed. The open list holds at most 200
         issues, so a ticket missing from it is read from GitHub before the row closes. Never fails the pass."""
         try:
-            with Session(self.rt.engine) as s:
-                numbers = {
-                    r.ticket_number for r in s.exec(select(FollowUp).where(FollowUp.status == "ticket")).all()
-                    if r.ticket_number is not None and r.ticket_number not in open_numbers
-                }
+            def read_tickets() -> set[int]:
+                with Session(self.rt.engine) as s:
+                    return {
+                        r.ticket_number for r in s.exec(select(FollowUp).where(FollowUp.status == "ticket")).all()
+                        if r.ticket_number is not None and r.ticket_number not in open_numbers
+                    }
+
+            numbers = await asyncio.to_thread(read_tickets)
             closed: list[int] = []
             self._ticket_pass = getattr(self, "_ticket_pass", 0) + 1
             misses: dict[int, int] = self.__dict__.setdefault("_ticket_misses", {})
@@ -545,16 +566,19 @@ class Syncer:
                     closed.append(n)
             if not closed:
                 return
-            with Session(self.rt.engine) as s:
-                changed: list[int] = []
-                for row in s.exec(select(FollowUp).where(FollowUp.status == "ticket")).all():
-                    if row.ticket_number in closed:
-                        row.status = "closed"
-                        s.add(row)
-                        if row.id is not None:
-                            changed.append(row.id)
-                s.commit()
-            sync_follow_up_outcomes(self.rt.engine, changed)
+            def close_rows() -> None:
+                with Session(self.rt.engine) as s:
+                    changed: list[int] = []
+                    for row in s.exec(select(FollowUp).where(FollowUp.status == "ticket")).all():
+                        if row.ticket_number in closed:
+                            row.status = "closed"
+                            s.add(row)
+                            if row.id is not None:
+                                changed.append(row.id)
+                    s.commit()
+                sync_follow_up_outcomes(self.rt.engine, changed)
+
+            await asyncio.to_thread(close_rows)
         except Exception:  # noqa: BLE001 - bookkeeping; the pass must not fail on it
             log.warning("could not close the follow-ups of closed tickets", exc_info=True)
 
