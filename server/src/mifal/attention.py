@@ -296,7 +296,7 @@ def _tip_compare_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     from . import tip_compare
 
     state = tip_compare.state(ctx.engine)
-    if state.get("dismissed_at") or not tip_compare.ready(ctx):
+    if state.get("dismissed_at") or not tip_compare.ready(ctx, state):
         return []
     return [AttentionItem(
         id=_id("tip_compare", ctx.id), kind="tip_compare", repo=ctx.id, repo_name=name, action="open_board",
