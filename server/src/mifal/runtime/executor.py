@@ -189,6 +189,7 @@ from .paths import (
     step_id,
 )
 from .ports import (
+    UNFINISHED_TESTS_SUMMARY,
     AgentRequest,
     AgentResult,
     CheckRequest,
@@ -2365,6 +2366,18 @@ class RunExecutor:
             return merge_findings(items)
         return [g.finding for g in self._join_groups(join) if finding_merge.is_active(g)]
 
+    def _earlier_unfinished(self, step: StepRecord, role: str) -> bool:
+        """#1329: the latest earlier step of this Coder node ended before its tests finished."""
+        if role != "coder":
+            return False
+        earlier = [s for s in self.record.steps if s.node_id == step.node_id and s.index < step.index]
+        if not earlier:
+            return False
+        last = max(earlier, key=lambda s: s.index)
+        return UNFINISHED_TESTS_SUMMARY in (last.summary or "") or (
+            last.error is not None and UNFINISHED_TESTS_SUMMARY in last.error.message
+        )
+
     def _previous_findings(self, step: StepRecord) -> list[Finding]:
         """A reviewer's findings from its latest earlier finished step of the same node (a re-review round)."""
         earlier = [
@@ -2453,6 +2466,7 @@ class RunExecutor:
             default_ms, max_ms = repo_profile.bash_timeouts(self._profile(), limits)
         except Exception:  # noqa: BLE001
             default_ms, max_ms = 300_000, min(max(limits.agent_timeout_s * 1000, 600_000), 3_600_000)
+        default_ms = repo_profile.role_bash_default(default_ms, max_ms, role)  # #1329
         env = {
             **self._allowed, **worker_env(self._allowed),
             "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms),
@@ -3133,6 +3147,11 @@ class RunExecutor:
             if not writer.lines and agent is None:
                 step.files.trace = None
         self._account(step, result, agent)
+        if result.unfinished_tests:  # #1329
+            self._event(
+                "warning", f"{node_name} {UNFINISHED_TESTS_SUMMARY}: {'; '.join(result.unfinished_tests)}"[:500],
+                step=step.id,
+            )
         if not follow_up:
             await self._record_context(step, step_dir, brief, sent[0] if sent else 0, result, role, node_name)
         if broker is not None and broker.pending():  # #713: no answer within the hold: the run waits for the owner
@@ -3546,7 +3565,8 @@ class RunExecutor:
         brief_ctx = BriefContext(
             tip_rules=[x.text for x in tip_rules], project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
-            issue_change=self._step_change.pop(step.id, ""), findings=findings, feedback=self._feedback_brief(),
+            issue_change=self._step_change.pop(step.id, ""), unfinished_tests=self._earlier_unfinished(step, role),
+            findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
@@ -3642,6 +3662,8 @@ class RunExecutor:
         else:
             self.redactor.write_text(step_dir / OUTPUT_MD, result.text)
             step.summary = first_line_summary(result.text)
+            if result.unfinished_tests:  # #1329
+                step.summary = f"{step.summary} · {UNFINISHED_TESTS_SUMMARY}"
             if role == "coder":
                 step.handoff = parse_handoff(result.text)  # never raises: a broken block stays plain text
                 await asyncio.to_thread(  # every round: a stub the Coder dropped is removed

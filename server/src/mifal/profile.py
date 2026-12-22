@@ -196,6 +196,18 @@ def bash_timeouts(profile: RepoProfile | None, limits: RuntimeLimits) -> tuple[i
     return default_ms, _clamp(limits.agent_timeout_s * 1000, 600_000, 3_600_000)
 
 
+#: #1329: a foreground command of a role that runs tests gets at least this long before the shell tool moves it
+TEST_ROLE_BASH_MS = 600_000
+TEST_ROLES = ("coder", "repairer")
+
+
+def role_bash_default(default_ms: int, max_ms: int, role: str | None) -> int:
+    """BASH_DEFAULT_TIMEOUT_MS for a role: the Coder and Repair get at least `TEST_ROLE_BASH_MS`, never above the max."""
+    if role in TEST_ROLES:
+        return min(max(default_ms, TEST_ROLE_BASH_MS), max_ms)
+    return default_ms
+
+
 def infer_kind(path: str) -> CheckKind | None:
     """The check kind a script path stands for (`run-tests.sh` → test, `*-lint.sh` → lint, …), else None."""
     name = Path(path).name
