@@ -276,11 +276,16 @@ _LIST_JS = """() => {
   const shown = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && !e.disabled; };
   const norm = (x) => String(x || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const els = [...document.querySelectorAll('a[href^="#screen"], [data-action]')].filter((e) =>
+  // every visible button and link, whatever its attributes are called (#1303): `data-act`, `data-do`, plain `<button>`s
+  const actAttr = (e) => [...e.attributes].find((a) => /^data-/.test(a.name) && /act/.test(a.name) && a.name !== 'data-state');
+  const els = [...document.querySelectorAll('*')].filter((e) =>
+    (e.matches('a[href], button, [role="button"], [onclick]') || actAttr(e)) &&
     shown(e) && !['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName) && !e.closest('[data-mifal-scaffold],.switcher__panel,#state-switcher'));
   window.__flowEls = els;
   return els.map((e, i) => ({
-    i, tag: e.tagName.toLowerCase(), id: e.id || '', shell: !!e.closest('header, nav, [role="navigation"], [role="banner"]'), action: e.dataset.action || 'nav', cls: (e.className || '').toString(),
+    i, tag: e.tagName.toLowerCase(), id: e.id || '', shell: !!e.closest('header, nav, [role="navigation"], [role="banner"]'),
+    action: (actAttr(e) ? actAttr(e).value : '') || ((e.getAttribute('href') || '').startsWith('#screen') ? 'nav' : ''),
+    attr: actAttr(e) ? actAttr(e).name : '', cls: (e.className || '').toString(),
     text: (e.getAttribute('aria-label') || e.innerText || e.textContent || '').trim(),
   }));
 }"""
@@ -320,7 +325,10 @@ async def _playwright_walker(design: Path, option: str, version: str, items: lis
                     await page.close()
                 # one click per kind of element: the rows of a list are the same transition
                 def group(e: dict[str, Any]) -> tuple[str, str, str]:
-                    return (e.get("action", ""), e.get("cls", ""), e.get("id", "") if e.get("shell") or not e.get("cls") else "")
+                    return (
+                        e.get("action", ""), e.get("cls", ""),
+                        (e.get("id", "") or e.get("text", "")) if e.get("shell") or not e.get("cls") else "",
+                    )
 
                 groups: dict[tuple[str, str, str], int] = {}
                 for e in els:
@@ -352,7 +360,9 @@ async def _playwright_walker(design: Path, option: str, version: str, items: lis
                         else _label(e["text"]) or _label(_bem_block(e["cls"])) or describe(e["action"], e.get("id", ""))
                     )
                     selector = (
-                        "" if trigger == "key" else f'{e["tag"]}[data-action="{e["action"]}"]' if repeated or not e["id"] else f'#{e["id"]}'
+                        "" if trigger == "key" else f'{e["tag"]}[{e.get("attr") or "data-action"}="{e["action"]}"]'
+                        if e.get("action") and (repeated or not e["id"]) else f'#{e["id"]}' if e["id"]
+                        else f'{e["tag"]}:has-text("{_label(e["text"]).replace(chr(34), "")}")' if _label(e["text"]) else ""
                     )
                     seen.append({
                         "from": {"screen": "" if e.get("shell") else start[0], "state": "" if e.get("shell") else start[1]}, "to": {"screen": end[0], "state": end[1]},

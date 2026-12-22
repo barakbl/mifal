@@ -11,13 +11,39 @@ import { Textarea } from '@/components/ui/textarea'
 import type { DirectionDraft, StudioState } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
-import { useBrief, useOptionsPlan, useProposeDirections, useStartOptions } from './hooks'
+import { useRepoId } from '@/lib/repo'
+import { useBrief, useDesignProfile, useOptionsPlan, useProposeDirections, useRefreshDesignProfile, useStartOptions } from './hooks'
 import { ProposingDirections } from './ProposingDirections'
 import { nextRadioIndex } from './roving'
 import { pickedCount } from './questions'
 import { activeOptions, canAfford, DEFAULT_OPTIONS, DIRECTIONS_CAP_USD, directionsValid, estimate, MAX_OPTIONS, MIN_BUILD_CAP_USD } from './options'
 
 const blank = (): DirectionDraft => ({ name: '', direction: '' })
+
+/** #1303: the demos take their colors and fonts from the repo's design profile. Without one (or with an old one) say so
+ * before the options are built, with a button that makes it. */
+function ProfileNotice() {
+  const repo = useRepoId()
+  const profile = useDesignProfile(repo)
+  const make = useRefreshDesignProfile(repo)
+  const p = profile.data
+  if (!p) return null
+  const none = !p.exists
+  if (!none && !p.stale) return null
+  const busy = p.running || make.isPending
+  return (
+    <div data-testid="profile-notice" role="note" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+      <p className="min-w-0 flex-1">
+        {none
+          ? "This repo has no design profile, so the demos get neutral colors and fonts (blue buttons), not your app's. The tickets will say so."
+          : "The design profile is older than the app's styling: the demos may not look like the app."}
+      </p>
+      <Button variant="outline" size="sm" className="max-md:h-11" data-testid="make-profile" disabled={busy} onClick={() => make.mutate()}>
+        {busy ? <Loader2Icon className="animate-spin" /> : <WandSparklesIcon />} {none ? 'Make a design profile' : 'Refresh the design profile'}
+      </Button>
+    </div>
+  )
+}
 
 export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
   number: number; state: StudioState; rebuild?: boolean; onStarted?: () => void
@@ -79,6 +105,8 @@ export function OptionsSetup({ number, state, rebuild = false, onStarted }: {
             : 'Each option is built in parallel, with its own direction, so you can compare real alternatives.'}
         </p>
       </div>
+
+      {!rebuild && <ProfileNotice />}
 
       <div className="flex flex-wrap items-center gap-3">
         <span id="options-count-label" className="text-sm font-medium">How many options?</span>

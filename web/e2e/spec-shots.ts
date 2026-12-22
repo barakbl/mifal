@@ -36,7 +36,7 @@ export async function shoot(page: Page, requirement: string, screen: string, sta
       await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished'))
       const file = `${screen}--${state}/${v.name}-${theme}.png`
       fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })
-      await page.screenshot({ path: path.join(SHOTS, file) })
+      await page.screenshot({ path: path.join(SHOTS, file), fullPage: true }) // the whole page, not the first window (#1303)
       record({ requirement, screen, state, viewport: v.name, theme, file })
     }
   }

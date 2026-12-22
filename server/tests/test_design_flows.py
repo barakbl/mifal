@@ -169,3 +169,39 @@ def test_an_element_with_only_template_text_is_labelled_by_aria_label_then_by_a_
     assert [e["label"] for e in flows._elements(bare, False)] == ["Open repo"]
     js = "'<button id=\"open-repo\" data-action=\"open\">Open ${esc(en.repo_id)}${}</button>'"
     assert all("${" not in e["label"] for e in flows._elements(js, True))
+
+
+# -- #1303: the map sees every visible button and link, whatever its attributes are called -----------------------------
+
+PAGE = """<!doctype html><html><body>
+<section data-screen="home" data-state="default" id="home"><h1>Home</h1>{open}</section>
+<section data-screen="detail" data-state="default" id="detail" style="display:none"><h1>Detail</h1></section>
+<script src="app.js"></script></body></html>"""
+
+
+APP_JS = """function go(to) { document.querySelectorAll('[data-screen]').forEach(function (s) { s.style.display = s.id === to ? '' : 'none'; }); }
+document.addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) go('detail'); });
+"""
+
+
+def walk_demo(tmp_path: Path, name: str, button: str) -> list[dict]:
+    import pytest
+
+    from mifal.design_shots import ShotItem
+
+    folder = tmp_path / name / "options" / "a" / "v1"
+    folder.mkdir(parents=True)
+    (folder / "app.js").write_text(APP_JS, encoding="utf-8")
+    (folder / "index.html").write_text(PAGE.format(open=button), encoding="utf-8")
+    try:
+        return run(flows._playwright_walker(tmp_path / name, "a", "v1", [ShotItem("Home", "home", "default", "default")]))
+    except ChromiumMissing:
+        pytest.skip("no Chromium")
+
+
+def test_a_demo_with_data_act_or_a_plain_button_gives_the_same_map_as_data_action(tmp_path):
+    shapes = lambda found: [(t["from"], t["to"], t["element"]["label"], t["trigger"]) for t in found]  # noqa: E731
+    base = walk_demo(tmp_path, "action", '<button data-action="open">Open it</button>')
+    assert shapes(base) and base[0]["to"]["screen"] == "detail"
+    assert shapes(walk_demo(tmp_path, "act", '<button data-act="open">Open it</button>')) == shapes(base)
+    assert shapes(walk_demo(tmp_path, "plain", "<button>Open it</button>")) == shapes(base)

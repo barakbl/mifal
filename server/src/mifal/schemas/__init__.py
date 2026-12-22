@@ -929,6 +929,7 @@ from .studio import FlowEnd as FlowEnd
 from .studio import FlowFrom as FlowFrom
 from .studio import FlowKind as FlowKind
 from .studio import SplitDraft as SplitDraft
+from .studio import NotRequirement as NotRequirement
 from .studio import SplitProposal as SplitProposal
 from .studio import SplitScreen as SplitScreen
 from .studio import FinishResultItem as FinishResultItem
@@ -951,8 +952,8 @@ from .studio import PlannedOption as PlannedOption
 from .studio import StartOptionsRequest as StartOptionsRequest
 from .studio import ApproveBriefRequest as ApproveBriefRequest
 from .studio import BriefState as BriefState
-from .studio import DesignProfileState as DesignProfileState
-from .studio import ProfileScreenshot as ProfileScreenshot
+from .design_profile import DesignProfileState as DesignProfileState
+from .design_profile import ProfileScreenshot as ProfileScreenshot
 from .studio import RaiseBudgetRequest as RaiseBudgetRequest
 from .studio import SaveBriefRequest as SaveBriefRequest
 from .studio import STUDIO_DEFAULT_BUDGET_USD as STUDIO_DEFAULT_BUDGET_USD

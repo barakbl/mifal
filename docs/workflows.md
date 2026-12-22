@@ -565,6 +565,33 @@ bullets under `## Acceptance criteria`.
   board's workflow, with an "Add Spec review" button (`POST /design/workflows/<id>/spec-review`): it publishes a new version with
   the node wired from Run tests `pass` into the join, as in the template, and activates it when the old version was active.
 
+## Design tickets: the picture wins (issue #1303)
+
+For a ticket made from a design the Tickets, the Planner, the Coder and the Spec review use one order (`brief.PICTURE_ORDER`):
+first a `Decided:` line or an answer in the ticket, then the picture of the design, then the ticket's Layout text. When the
+Layout text and the picture differ, the plan says so and follows the picture.
+
+- **Pictures are attached, not only listed.** The Planner and the Coder get the light desktop and light 360 shot of every state
+  the ticket owns (`brief.design_images`, at most 12; the states that did not fit are named, never dropped silently). The Spec
+  review gets one picture per state with the design on the left and the built app on the right (`spec_review.side_by_side`,
+  Pillow, in `<run>/spec-pairs/`), the first state of every screen first, at most 12 (`MAX_PAIR_IMAGES`). A ticket with 18
+  states has all 18 in the Spec review's brief (the image cap and the size of the section grow with the ticket's own states), or
+  the brief names each state it left out, and only the ticket's own. The media type follows the file (`.webp` is
+  `image/webp`).
+- **The Spec review must have seen the screens.** After the verdict, `executor._pictures_seen` checks the trace: a screen of the
+  ticket of which no picture was attached or opened with Read makes the review run once more (`## Pictures you did not open`).
+  A screen it still did not see has its rows set to `cant_verify` (`spec_review.mark_unseen`, "no picture seen"), never `met`,
+  so the review does not approve.
+- **`[S…]` rows are enforced like `[R…]`.** The surface rows of the ticket's `## Layout` (`spec_review.surface_reqs`) count in
+  `missing_ids`, `merge_rows` and `enforce`: an unanswered `[S1]` is a `missing` row with a blocking finding.
+- **Full-page screenshots.** The shared helper `web/e2e/spec-shots.ts` saves the whole page (`fullPage: true`), and the Coder's
+  rule says so.
+- **Design acceptance** attaches both pictures of each pair; a visual review that attached none and opened none ends as
+  "could not run" (`design_acceptance.SawNothing`), never as passed.
+- **Long tickets.** The agents read the first 12 KB of a ticket body. A longer one keeps its Goal, Acceptance criteria, Layout,
+  Requirements and Decisions whole: the picture links of `## Screens and states` go first, then the other sections, last first,
+  and the end of the ticket names what was left out (`brief.cap_ticket`).
+
 ## The review loop: findings the Coder can't fix (issue #1243)
 
 A run can no longer use up its review rounds on findings its Coder cannot fix. Four rules:

@@ -411,6 +411,12 @@ class DesignBuilder:
             "very long text (300+ characters, one word without spaces), many items (50 or more, or paged), optional fields "
             "missing or null, and an error payload.", "",
         ]
+        lines += [
+            "## Buttons and links", "",
+            "Give every button and link that does something a `data-action=\"<verb>\"` attribute (and a `data-screen` for one "
+            "that goes to another screen). mifal reads the flow map of the demo from them; the walk also finds plain buttons, "
+            "but the names make the map readable.", "",
+        ]
         if schemas.text:
             lines += [
                 "Types and schemas found in the repo that match the brief's data section"

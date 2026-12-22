@@ -1,0 +1,2338 @@
+{
+ "pages": 122,
+ "screens": {
+  "Chat": {
+   "states": {
+    "answering": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill, Review and Chat",
+        "side": "right",
+        "width": 537
+       },
+       {
+        "label": "Which files would this touch?",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "empty with example prompts": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill, Review and Chat",
+        "side": "right",
+        "width": 537
+       },
+       {
+        "label": "One chat for this idea. It kno",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "failed": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill, Review and Chat",
+        "side": "right",
+        "width": 537
+       },
+       {
+        "label": "Which files would this touch?",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "proposed brief edit to accept or reject": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill, Review and Chat",
+        "side": "right",
+        "width": 537
+       },
+       {
+        "label": "Which files would this touch?",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    }
+   }
+  },
+  "Files and sketch": {
+   "states": {
+    "AI drawing on the whiteboard": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 800,
+        "label": "Whiteboard \u00b7 One-tap reorder Select Rect",
+        "place": "center",
+        "width": 1280
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 780,
+        "label": "Whiteboard \u00b7 One-tap reorder Select Rect",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "image preview": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 704,
+        "label": "Image preview",
+        "place": "center",
+        "width": 1126
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 624,
+        "label": "Image preview",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "upload": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "upload too large": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "whiteboard open": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 800,
+        "label": "Whiteboard \u00b7 One-tap reorder Select Rect",
+        "place": "center",
+        "width": 1280
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 780,
+        "label": "Whiteboard \u00b7 One-tap reorder Select Rect",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    }
+   }
+  },
+  "Grill me": {
+   "states": {
+    "a question": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "An item from the old order is out of sto",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "done, brief updated": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Brief updated to v2",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "failed": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "The grill stopped",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "picking depth (quick, normal, deep)": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    }
+   }
+  },
+  "Idea detail": {
+   "states": {
+    "Closed": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "In work \u2192 #123": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "Ready suggested": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "Shaping (notes, brief, files, sketch, links)": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "Spark (one line)": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "captured elsewhere (Telegram, a run, Claude or Surprise me) showing its source": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "deleted with undo": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 17,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 5,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "phone": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 356
+       },
+       {
+        "label": "Grill me",
+        "side": "left",
+        "width": 354
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "split into several tickets": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    }
+   }
+  },
+  "Ideas page": {
+   "states": {
+    "200 ideas": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 165,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 40,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "Ask answering": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "Ask with links": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "a few ideas": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "empty (first idea)": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "filtered or grouped by maturity, status and tag": {
+     "desktop": {
+      "columns": [
+       "Active",
+       "Needs you",
+       "Parked",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Active",
+       "Needs you",
+       "Parked",
+       "Closed"
+      ]
+     }
+    },
+    "no matches": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "phone": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "search results": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 3,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    }
+   }
+  },
+  "Move to Triage": {
+   "states": {
+    "GitHub failed": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 709,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat",
+       "Write",
+       "Preview"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat",
+       "Write",
+       "Preview"
+      ]
+     }
+    },
+    "created": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 325,
+        "label": "Move to Triage 3 issues created on Triag",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 430,
+        "label": "Move to Triage 3 issues created on Triag",
+        "place": "bottom",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "issue preview": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 720,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat",
+       "Write",
+       "Preview"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat",
+       "Write",
+       "Preview"
+      ]
+     }
+    },
+    "one ticket": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 638,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat",
+       "Write",
+       "Preview"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 659,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat",
+       "Write",
+       "Preview"
+      ]
+     }
+    },
+    "open questions: Answer, Ask me when it runs, or Coder decides": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 720,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat",
+       "Write",
+       "Preview"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat",
+       "Write",
+       "Preview"
+      ]
+     }
+    },
+    "several tickets": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 689,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Move to Triage GitHub issues in acme/sto",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    }
+   }
+  },
+  "Quick capture": {
+   "states": {
+    "error": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "header quick add from another page": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 146,
+        "label": "Quick add idea",
+        "place": "right",
+        "width": 340
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 146,
+        "label": "Quick add idea",
+        "place": "center",
+        "width": 336
+       }
+      ],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "page box": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "saved with suggested tags": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [],
+      "draggable": 19,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 7,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    }
+   }
+  },
+  "Review": {
+   "states": {
+    "failed": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Review failed",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "findings (overlap with ticket #\u2026 or idea \u2026)": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill, Review and Chat",
+        "side": "right",
+        "width": 537
+       },
+       {
+        "label": "VALUE High Repeat orders are",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "findings applied to the brief": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Applied to the brief: v3",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "running": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Reviewing\u2026",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    }
+   }
+  },
+  "Surprise me": {
+   "states": {
+    "3 more": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed",
+       "Keyboard shortcuts in the admin order li",
+       "Price drop alerts on wishlist items",
+       "Offline-first cart in the app"
+      ],
+      "dialogs": [
+       {
+        "height": 710,
+        "label": "Surprise me Round 1 \u00b7 3 cards \u00b7 1 kept a",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me Round 1 \u00b7 3 cards \u00b7 1 kept a",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "Idea + run queued (the board is at its run limit)": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed",
+       "Show a \"back in stock\" date on sold-out ",
+       "Guest checkout remembers the address wit",
+       "Split shipments: one order ships from tw"
+      ],
+      "dialogs": [
+       {
+        "height": 720,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "Idea + run: the idea saved, its ticket on the suggested board and the run started (In work \u2192 #123, running)": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed",
+       "Show a \"back in stock\" date on sold-out ",
+       "Guest checkout remembers the address wit",
+       "Split shipments: one order ships from tw"
+      ],
+      "dialogs": [
+       {
+        "height": 720,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "Idea: the card kept as a Spark idea": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed",
+       "Show a \"back in stock\" date on sold-out ",
+       "Guest checkout remembers the address wit",
+       "Split shipments: one order ships from tw"
+      ],
+      "dialogs": [
+       {
+        "height": 720,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "Not this: the card saved as a Closed idea, with an optional reason": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed",
+       "Show a \"back in stock\" date on sold-out ",
+       "Guest checkout remembers the address wit",
+       "Split shipments: one order ships from tw"
+      ],
+      "dialogs": [
+       {
+        "height": 720,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "a card's evidence opened (the notes, tickets, runs and files it rests on)": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed",
+       "Show a \"back in stock\" date on sold-out ",
+       "Guest checkout remembers the address wit",
+       "Split shipments: one order ships from tw"
+      ],
+      "dialogs": [
+       {
+        "height": 720,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "failed": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [
+       {
+        "height": 231,
+        "label": "Surprise me Surprise me failed Surprise ",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 273,
+        "label": "Surprise me Surprise me failed Surprise ",
+        "place": "bottom",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "nothing new to suggest": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [
+       {
+        "height": 342,
+        "label": "Surprise me Nothing new to suggest right",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 390,
+        "label": "Surprise me Nothing new to suggest right",
+        "place": "bottom",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "phone": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 736,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 388
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 358
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "the button, with an optional focus box (\"something for onboarding\") and the expected cost": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [
+       {
+        "height": 412,
+        "label": "Surprise me Three new features for acme/",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 510,
+        "label": "Surprise me Three new features for acme/",
+        "place": "bottom",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "thinking (proposing, then the critic)": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ],
+      "dialogs": [
+       {
+        "height": 530,
+        "label": "Surprise me Three new features for acme/",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me Three new features for acme/",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    },
+    "three cards: small, medium, bold": {
+     "desktop": {
+      "columns": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed",
+       "Show a \"back in stock\" date on sold-out ",
+       "Guest checkout remembers the address wit",
+       "Split shipments: one order ships from tw"
+      ],
+      "dialogs": [
+       {
+        "height": 720,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 1120
+       }
+      ],
+      "draggable": 18,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [
+       {
+        "height": 718,
+        "label": "Surprise me SMALL POLISH low risk Show a",
+        "place": "center",
+        "width": 360
+       }
+      ],
+      "draggable": 6,
+      "panes": [],
+      "tabs": [
+       "Spark",
+       "Shaping",
+       "Ready",
+       "In work",
+       "Closed"
+      ]
+     }
+    }
+   }
+  },
+  "The brief": {
+   "states": {
+    "edited by you": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "first version": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "updated after a grill": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Brief updated to v2",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    },
+    "version history and compare": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Notes",
+        "side": "left",
+        "width": 671
+       },
+       {
+        "label": "Grill me",
+        "side": "right",
+        "width": 535
+       }
+      ],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": [
+       "Grill me",
+       "Review",
+       "Chat"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "seconds": 6.9,
+ "version": 1
+}

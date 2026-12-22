@@ -203,6 +203,20 @@ def no_real_browser_for_design_shots(suite_patch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_browser_for_design_facts(suite_patch: pytest.MonkeyPatch) -> None:
+    """Finish reads the facts of a demo in a browser (#1303): a test never starts Chromium for that. Without a browser
+    there are no facts and the Layout is not compared; a test that needs facts saves `layout` facts itself or sets
+    `design_facts.EXTRACTOR`."""
+    from mifal import design_facts
+    from mifal.design_shots import ChromiumMissing
+
+    async def missing(*_args):  # noqa: ANN002
+        raise ChromiumMissing("no browser in the tests")
+
+    suite_patch.setattr(design_facts, "EXTRACTOR", missing)
+
+
+@pytest.fixture(autouse=True)
 def reset_telegram_rate_limit() -> None:
     """`_BLOCKED_UNTIL` is module-level: a 429 provoked by one test would otherwise block the next test that uses the
     same bot token (order-dependent failure under xdist)."""

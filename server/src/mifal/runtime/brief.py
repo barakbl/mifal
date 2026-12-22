@@ -143,6 +143,8 @@ class BriefContext:
     carried_plan: tuple[int, str] | None = None
     #: #1161 (Spec review): the requirement ids the first table left out; the brief asks for those rows only
     missing_rows: list[str] = field(default_factory=list)
+    #: #1303 (Spec review): the screens of which the first review opened no picture; the second ask names them
+    missing_pictures: list[str] = field(default_factory=list)
     #: issue #624: the repo's current API and conventions (rendered inventory) for the planner; the plan's contract fragments
     #: (`ContractFragment`s) for the Coder and the reviewers
     api_inventory: str = ""
@@ -162,6 +164,8 @@ class Brief:
     #: #739 (reviewers): the length of the part of `prompt` every reviewer of a round shares, up to "The change"; the rest
     #: starts at "## Your role". 0 = not split. The SDK sends the two parts as two blocks, the first one cacheable
     shared_len: int = 0
+    #: #1303: pictures attached to the request (a design ticket's own screens for the Planner and the Coder)
+    images: list[Path] = field(default_factory=list)
 
 
 #: several agents and checks run at once on one machine: a full test suite per agent oversubscribed every core
@@ -470,6 +474,18 @@ def _carried_plan_section(ctx: BriefContext) -> str:
     ])
 
 
+def _missing_pictures_section(ctx: BriefContext) -> str:
+    """#1303: the second ask of a Spec review that saw no picture of a screen."""
+    if not ctx.missing_pictures:
+        return ""
+    return "\n".join([
+        "## Pictures you did not open", "",
+        "You opened no picture of these screens: " + "; ".join(ctx.missing_pictures) + ".",
+        "Open the side-by-side picture (design | built) or the design's shot of each with the Read tool, then give your "
+        "table again. A row about a screen you did not see is `cant_verify`, never `met`.",
+    ])
+
+
 def _missing_rows_section(ctx: BriefContext) -> str:
     """#1161: the second ask of the Spec review: only the rows the first table left out."""
     if not ctx.missing_rows:
@@ -768,9 +784,10 @@ def _design_shots(ctx: BriefContext) -> str:
     built = spec_review.built_shots(ctx.run_dir)
     from . import layout_spec
 
-    pairs, omitted = spec_review.pair_shots_report(
-        design, built, _DESIGN_SHOTS_MAX, layout_spec.owned_screens(issue.body) or None
-    )
+    owned = layout_spec.owned_screens(issue.body) or None
+    # #1303: every state the ticket owns fits (its light desktop and 360 shot, design and built); never more than 160 images
+    cap = max(_DESIGN_SHOTS_MAX, min(160, 4 * len(owned or [])))
+    pairs, omitted = spec_review.pair_shots_report(design, built, cap, owned)
     layout = _plan_layout_block(ctx)
     if not pairs:
         return head + (note or "Its folder has no screenshots to compare with. ") + (
@@ -782,10 +799,11 @@ def _design_shots(ctx: BriefContext) -> str:
         "design: report a finding tied to the requirement ID for a deviation in layout, states, copy or a missing element. "
         "A screen × state × viewport marked `NOT BUILT` has no built screenshot. The demo code in that folder is a "
         f"reference, not the implementation. The brief is `{root / 'brief.md'}`; lines that start with `Decided:` are "
-        "settled (rejected: do not raise them). Items under `Carry into implementation` were not rejected: they are "
+        "settled (rejected: do not raise them). " + PICTURE_ORDER + " Items under `Carry into implementation` were not rejected: they are "
         "open work the result should address, and you may raise one that is still missing."
     )
-    budget = 8 * 1024 - 1400 - len(text)  # the note about left-out rows must always fit
+    section_cap = 8 * 1024 + (330 * len(pairs) if owned else 0)  # a ticket's own rows all fit (#1303)
+    budget = section_cap - 1400 - len(text)  # the note about left-out rows must always fit
     lines: list[str] = []
     full = False
     for p in pairs:
@@ -805,11 +823,26 @@ def _design_shots(ctx: BriefContext) -> str:
             if n not in names:
                 names.append(n)
         shown = "; ".join(names)
-        if len(shown) > 1000:
-            kept = shown[:1000].rsplit(";", 1)[0]
+        name_cap = 3000 if owned else 1000  # #1303: a ticket's own left-out states are all named
+        if len(shown) > name_cap:
+            kept = shown[:name_cap].rsplit(";", 1)[0]
             shown = kept + f"; and {len(names) - (kept.count(';') + 1)} more"
         out += ["", f"{len(omitted)} rows left out (limit of {_DESIGN_SHOTS_MAX} images or of this section's size), screens and states: {shown}."]
-    return _cap("\n".join(out), 8 * 1024) + ("\n\n" + layout if layout else "")
+    return _cap("\n".join(out), section_cap) + ("\n\n" + layout if layout else "") + _pairs_note(ctx)
+
+
+def _pairs_note(ctx: BriefContext) -> str:
+    """#1303: the side-by-side pictures (design left, built right) attached to the Spec review, and the states left out."""
+    _, images, left = spec_pictures(ctx, make=False)  # `build_brief` made them
+    if not images and not left:
+        return ""
+    out = ["", "### Side by side"]
+    if images:
+        out += ["", f"{len(images)} pictures come with this message (design on the left, built app on the right), in this order:",
+                *[f"- {p}" for p in images]]
+    if left:
+        out += ["", "Not attached (open the files of the rows above with the Read tool): " + "; ".join(left) + "."]
+    return "\n".join(out)
 
 
 def _plan_layout_block(ctx: BriefContext) -> str:
@@ -840,27 +873,106 @@ def _plan_layout_block(ctx: BriefContext) -> str:
     ]), 6 * 1024)
 
 
-def _layout_rule_section(ctx: BriefContext) -> str:
-    """#1061: the Planner's rule for a design ticket: open the light desktop and light 360 shots of the screens the
-    ticket owns and write a `## Layout` section. "" for any other ticket or role."""
+#: #1303: what counts when the ticket's words and the design's picture differ (Tickets, Planner, Coder, Spec review)
+PICTURE_ORDER = (
+    "What counts, in this order: first a `Decided:` line or an answer in the ticket; then the picture of the design; "
+    "then the ticket's Layout text. When the Layout text and the picture differ, the picture wins: say so and follow it."
+)
+#: the most pictures attached to a Planner or Coder request; the rest are named and opened with Read
+_DESIGN_IMAGES_MAX = 12
+
+
+def design_images(ctx: BriefContext) -> tuple[list[Path], list[str]]:
+    """#1303: the pictures to attach to a design ticket's Planner or Coder request: the light desktop and light 360 shot
+    of every state the ticket owns, in the order of its `## Screens and states`, at most `_DESIGN_IMAGES_MAX`; and the
+    names of the states that did not fit (never left out silently). Nothing for any other ticket or role."""
     from . import layout_spec
 
     issue = ctx.issue
-    if issue is None or ctx.role != "planner" or not layout_spec.is_design_ticket(issue.body):
+    if issue is None or ctx.role not in ("planner", "coder") or not layout_spec.is_design_ticket(issue.body):
+        return [], []
+    images: list[Path] = []
+    left: list[str] = []
+    for sc in layout_spec.owned_screens(issue.body, ctx.worktree):
+        name = sc["screen"] + (f" · {sc['state']}" if sc["state"] else "")
+        files = [Path(sc["shots"][vp]) for vp in layout_spec.VIEWPORTS if vp in sc["shots"]]
+        if len(images) + len(files) > _DESIGN_IMAGES_MAX:
+            left.append(name)
+        else:
+            images.extend(files)
+    return images, left
+
+
+def spec_pictures(ctx: BriefContext, *, make: bool = True) -> tuple[list[dict[str, Any]], list[Path], list[str]]:
+    """#1303: for a Spec review of a design ticket: the pictures of the ticket's own states (`spec_review.state_pictures`),
+    the side-by-side pictures to attach (the first state of every screen first, then the others, at most
+    `spec_review.MAX_PAIR_IMAGES`), and the names of the states that did not fit. Nothing for any other step."""
+    from . import layout_spec, spec_review
+
+    issue = ctx.issue
+    if (
+        issue is None or ctx.role != "reviewer" or not spec_review.is_spec_agent(getattr(ctx.node, "agent", None))
+        or not layout_spec.is_design_ticket(issue.body)
+    ):
+        return [], [], []
+    pics = spec_review.state_pictures(
+        issue.body, ctx.worktree, spec_review.built_shots(ctx.run_dir), ctx.run_dir / "spec-pairs", make
+    )
+    firsts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for p in pics:
+        if p["screen"] not in seen:
+            seen.add(p["screen"])
+            firsts.append(p)
+    order = [*firsts, *(p for p in pics if not any(p is f for f in firsts))]
+    attached = [p for p in order if p["pair"] is not None][: spec_review.MAX_PAIR_IMAGES]
+    left = [
+        p["screen"] + (f" · {p['state']}" if p["state"] else "") for p in pics if not any(p is a for a in attached)
+    ]
+    return pics, [a["pair"] for a in attached], left
+
+
+def _layout_rule_section(ctx: BriefContext) -> str:
+    """#1061: the Planner's rule for a design ticket: open the light desktop and light 360 shots of the screens the
+    ticket owns and write a `## Layout` section. #1303: the Coder gets the same pictures and the same order. "" for any
+    other ticket or role."""
+    from . import layout_spec
+
+    issue = ctx.issue
+    if issue is None or ctx.role not in ("planner", "coder") or not layout_spec.is_design_ticket(issue.body):
         return ""
     screens = layout_spec.owned_screens(issue.body, ctx.worktree)
     if not screens:
         return ""
-    return _cap("\n".join([
-        "## Layout rule", "",
-        "This ticket was made from a design. Before you plan, open these shots with the Read tool (light, desktop and 360):", "",
-        *layout_spec.shot_lines(screens), "",
-        "Write a `## Layout` section in the plan: per screen and viewport, in words, the surface (page, modal, drawer), the "
-        "columns, the panels and what is where. A layout or surface that differs from the shots (a modal instead of a "
-        "full-window surface, say) is a decision with `kind: product` and `risk: high`: list it in `decisions`, so the "
-        "person is asked at autonomy 2 and 1 and the merge waits for approval at 3. The Spec review checks the section "
-        "against the same shots and blocks a missing or mismatching one.",
-    ]), 6 * 1024)
+    images, left = design_images(ctx)
+    attached = [f"- {Path(i).parent.name}/{Path(i).name}" for i in images]
+    out = ["## Layout rule", "", "This ticket was made from a design. " + PICTURE_ORDER, ""]
+    if ctx.role == "planner":
+        out += [
+            "Before you plan, look at these shots (light, desktop and 360). The ones listed under \"Attached\" come with "
+            "this message; open the others with the Read tool:", "",
+        ]
+    else:
+        out += ["Build what the shots show. They are the ticket's own screens (light, desktop and 360):", ""]
+    if left:  # first: this note is never cut
+        out += [f"Not attached (more than {_DESIGN_IMAGES_MAX} pictures; open them with the Read tool): " + "; ".join(left) + ".", ""]
+    if images:
+        out += [f"Attached ({len(images)} pictures, in this order):", *attached, ""]
+    out += [*layout_spec.shot_lines(screens), ""]
+    if ctx.role == "planner":
+        out += [
+            "Write a `## Layout` section in the plan: per screen and viewport, in words, the surface (page, modal, drawer), the "
+            "columns, the panels and what is where. A layout or surface that differs from the shots (a modal instead of a "
+            "full-window surface, say) is a decision with `kind: product` and `risk: high`: list it in `decisions`, so the "
+            "person is asked at autonomy 2 and 1 and the merge waits for approval at 3. The Spec review checks the section "
+            "against the same shots and blocks a missing or mismatching one.",
+        ]
+    else:
+        out += [
+            "The Layout text of the ticket is a summary of the pictures. Where it differs from a picture, build the picture "
+            "and say so in your summary. Screenshots you save for the Spec review show the whole page, not the first window.",
+        ]
+    return _cap("\n".join(out), 6 * 1024 + 400 * len(screens))
 
 
 def _phone_section(ctx: BriefContext) -> str:
@@ -965,7 +1077,8 @@ def _spec_rule_section(ctx: BriefContext) -> str:
         f"fall back to `{spec_review.FALLBACK_SHOTS_DIR}/` when the variable is unset), and list each in "
         f"`index.json` of that folder: `{{\"shots\": [{{\"requirement\": \"R7\", \"screen\": \"inbox\", \"state\": \"empty\", "
         "\"viewport\": \"360\", \"theme\": \"light\", \"file\": \"inbox--empty/360-light.png\"}]}`. Merge into the "
-        "index when it exists (several tests write to it). The tests stay in the repo as regression tests. A requirement "
+        "index when it exists (several tests write to it). Take each screenshot of the whole page (`fullPage: true`; the shared "
+        "helper `web/e2e/spec-shots.ts` does), not only the first window: the design's shots show the whole page. The tests stay in the repo as regression tests. A requirement "
         "without a built screenshot is `missing` in the Spec review when its test ran; Run tests runs the specs the plan "
         "lists for these requirements." % spec_review.SHOTS_ENV
     )
@@ -1107,6 +1220,54 @@ def _cap(text: str, limit: int, note: str = "") -> str:
     return f"{cut}\n… (truncated{note})"
 
 
+#: the sections of a ticket that carry the contract: they are never cut (#1303)
+_KEEP_SECTION = re.compile(r"^(goal|layout|acceptance criteria|requirements|decisions|decided\b.*|flows this ticket wires)\s*$", re.I)
+_PICTURE_LINK = re.compile(r"\[[^\]\n]*\]\([^)\n]*\)")
+
+
+def cap_ticket(body: str, limit: int) -> str:
+    """The ticket body within `limit` bytes without losing its contract (#1303). A body over the limit first loses the
+    picture links of `## Screens and states` (the names stay), then the sections that are not the Layout, the
+    requirements, the acceptance criteria or the decisions, last first; the end names what was left out. A body that
+    fits is returned as `_cap` does. Only when the kept sections alone are over the limit is the text cut, and it says so."""
+    text = body.strip()
+    if len(text.encode("utf-8")) <= limit:
+        return text
+    parts = re.split(r"(?m)^(?=## )", text)
+    head, sections = (parts[0], parts[1:]) if parts and not parts[0].startswith("## ") else ("", parts)
+    named = [(sec.splitlines()[0][3:].strip() if sec.strip() else "", sec) for sec in sections]
+    left: list[str] = []
+
+    def size() -> int:
+        return len((head + "".join(sec for _, sec in named)).encode("utf-8"))
+
+    for i, (name, sec) in enumerate(named):
+        if name.lower().startswith("screens and states") and _PICTURE_LINK.search(sec) and size() > limit:
+            short = "\n".join(re.sub(r":\s*(?:" + _PICTURE_LINK.pattern + r"(?:\s*·\s*)?)+\s*$", ": (picture links left out)", ln) for ln in sec.splitlines())
+            named[i] = (name, short + ("\n" if sec.endswith("\n") else ""))
+            left.append("the picture links of the screens and states (they are in the design folder)")
+    for i in range(len(named) - 1, -1, -1):
+        name, sec = named[i]
+        if size() <= limit:
+            break
+        if not _KEEP_SECTION.match(name) and not name.lower().startswith("screens and states"):
+            left.append(f"the section `## {name}`")
+            named[i] = (name, "")
+    for i in range(len(named) - 1, -1, -1):
+        name, sec = named[i]
+        if size() <= limit:
+            break
+        if sec and name.lower().startswith("screens and states"):
+            left.append("the section `## Screens and states`")
+            named[i] = (name, "")
+    kept = (head + "".join(sec for _, sec in named)).strip()
+    if len(kept.encode("utf-8")) > limit:
+        left.append("the end of the ticket (the kept sections alone are over the limit: split the ticket)")
+        kept = kept.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
+    note = "Left out to fit the limit of %d KB: %s." % (limit // 1024, "; ".join(dict.fromkeys(left)))
+    return f"{kept.rstrip()}\n\n… ({note})"
+
+
 def _tail(text: str, limit: int) -> str:
     raw = text.strip().encode("utf-8")
     if len(raw) <= limit:
@@ -1117,7 +1278,7 @@ def _tail(text: str, limit: int) -> str:
 def _issue_section(issue: GhIssueDetail | None, discarded: bool = False) -> str:
     if issue is None:
         return ""
-    parts = [f"# Issue #{issue.number}: {issue.title}", "", _cap(issue.body, _ISSUE_BODY_CAP) or "_(no description)_"]
+    parts = [f"# Issue #{issue.number}: {issue.title}", "", cap_ticket(issue.body, _ISSUE_BODY_CAP) or "_(no description)_"]
     all_comments = issue.comments
     if discarded:  # the status comments of earlier runs ("run 1 succeeded, PR #3") describe work the branch no longer has
         all_comments = [c for c in all_comments if not c.body.lstrip().startswith("<!-- mifal:run")]
@@ -1666,6 +1827,7 @@ def review_diff_section(patch: str, base: str) -> str:
 
 
 def build_brief(ctx: BriefContext) -> Brief:
+    spec_images = spec_pictures(ctx)[1]  # #1303: the side-by-side pictures are made first; the Design section lists them
     # nice-to-have findings are saved as follow-ups (at review time), not given to the Coder
     ordered = sorted(
         (f for f in ctx.findings if f.severity != "nice_to_have"),
@@ -1738,6 +1900,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("design", "Design", "runtime", _design_section(ctx)),
             ("phone", "Phone audit", "runtime", _phone_section(ctx)),
             ("missing_rows", "Missing rows", "runtime", _missing_rows_section(ctx)),
+            ("missing_pictures", "Missing pictures", "runtime", _missing_pictures_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),
         ]
         shared_t = [("diff", "Diff under review", "git diff", change)]
@@ -1802,7 +1965,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     if ctx.role == "reviewer" and tail:
         head_text = "\n\n".join(head + (["## Progress so far\n\n" + "\n\n".join(full)] if full else []) + research + shared_end) + "\n\n"
         shared = len(head_text) if prompt.startswith(head_text + tail[0]) else 0
-    return Brief(system_prompt=system, prompt=prompt, sections=secs, shared_len=shared)
+    return Brief(system_prompt=system, prompt=prompt, sections=secs, shared_len=shared, images=design_images(ctx)[0] or spec_images)
 
 
 # ---- phase 5: research sub-agents (docs/research-review.md §4) — STUB: S2 implements -----------------

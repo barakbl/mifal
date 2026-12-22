@@ -805,3 +805,78 @@ def test_the_spec_reviews_brief_lists_the_tickets_surface_as_a_requirement(proje
     prompt = build_brief(ctx).prompt
     assert "- [S1] New repo form: surface is side drawer over the board" in prompt
     assert "`should_fix` or worse" in prompt
+
+
+# ---- #1303: the review must have seen a picture of every screen of the ticket ----------------------------------------
+
+
+def seen_body() -> str:
+    """The 1014 ticket with a requirement for each screen it owns (`<screen>: <state>`), as Finish writes them."""
+    from mifal.runtime import layout_spec
+
+    body = layout_body()
+    owned = layout_spec.owned_screens(body)
+    items = [Requirement(id=f"R{i}", text=f"{o['screen']}: {o['state']}" if o["state"] else o["screen"], kind="state", verify="screenshot")
+             for i, o in enumerate(owned, 1)]
+    return apply_requirements(body, items)
+
+
+def commit_design(h: Harness) -> None:
+    """The docs of design 1014 in the harness repo and its origin, so the run's worktree has the pictures of the ticket."""
+    import shutil
+    import subprocess
+
+    src = Path(__file__).resolve().parents[2] / "docs" / "design" / REF_1014 / "screenshots"
+    dst = h.root / "docs" / "design" / REF_1014 / "screenshots"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, dst)
+    for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "design docs"], ["push", "origin", "HEAD"]):
+        subprocess.run(["git", "-C", str(h.root), *args], check=True, capture_output=True)
+
+
+def spec_prompts(h: Harness) -> list[str]:
+    return [p for name, p, _ in h.agents.prompts_seen if name == "Spec review" and "**Spec reviewer**" in p]
+
+
+def test_a_spec_review_that_saw_no_picture_runs_once_more_and_then_the_rows_are_cant_verify(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path)
+        commit_design(h)
+        h.agents.supports_images = False  # nothing is attached: the review must open the files itself, and the fake does not
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=seen_body(), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        rec = h.record(n)
+        asked = [p for p in spec_prompts(h) if "## Pictures you did not open" in p]
+        assert 1 <= len(asked) <= len(steps(rec, "Spec review"))  # once more per review, never more often
+        v = spec_verdicts(h, rec, n)[0]
+        shot_rows = [r for r in v["spec"] if r["verdict"] == "cant_verify"]
+        assert v["verdict"] == "request_changes" and shot_rows and all("no picture seen" in r["why"] for r in shot_rows)
+        assert not any(r["verdict"] == "met" and r["requirement"].startswith("R") for r in v["spec"])
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_spec_review_with_the_pictures_attached_is_not_asked_again(tmp_path) -> None:
+    async def main():
+        h = Harness(tmp_path)
+        commit_design(h)
+        await h.rt.start()
+        h.gh.add_issue("Build", body=seen_body(), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        assert not [p for p in spec_prompts(h) if "## Pictures you did not open" in p]
+        assert any(p.suffix == ".png" and p.parent.name == "spec-pairs" for imgs in h.agents.images_seen for p in imgs)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_mark_unseen_downgrades_the_surface_row_of_an_unseen_screen() -> None:
+    body = "## Layout\n\n### Ideas\n- Surface: modal\n"
+    reqs = spec_review.surface_reqs(body)
+    assert reqs, "the ticket body must give an [S1] row"
+    out = spec_review.mark_unseen(verdict(met("S1")), body, ["Ideas"])
+    assert [r.verdict for r in out.spec] == ["cant_verify"]
+    kept = spec_review.mark_unseen(verdict(met("S1")), body, ["Other"])
+    assert [r.verdict for r in kept.spec] == ["met"]

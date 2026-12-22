@@ -557,7 +557,12 @@ async def _check(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, r
         pairs = walk_pairs(walk, design, out)
         compared = len(walk.shots)
     reached = spec_run is None and any(s.get("reached") for s in walk.shots)
-    findings = await _review(rt, pairs, design, out, settings.acceptance_max_cost_usd, always=reached)
+    try:
+        findings = await _review(rt, pairs, design, out, settings.acceptance_max_cost_usd, always=reached)
+    except SawNothing as exc:  # #1303: "saw nothing" is "could not run", never "passed"
+        if not _accepted(rt, number):
+            await _unavailable(rt, gh, umbrella, source, round_no, str(exc), inbox=True, closed=closed)
+        return
     findings = [f for f in findings if f.severity in SEVERITIES][:MAX_FINDINGS]
     failing = [Finding("blocking", f, "", "this screenshot test failed in the worktree at the base branch (see the spec run's output)") for f in failed_specs]
     findings = [*failing, *findings, *missing]
@@ -1001,22 +1006,41 @@ def design_shot(design: Path, file: str) -> Path | None:
     return None
 
 
+class SawNothing(RuntimeError):
+    """#1303: the visual review opened no picture. That is no pass: the check could not run."""
+
+
+#: the most pictures attached to the visual review of one group of pairs; the others it opens with Read
+ATTACH_MAX = 24
+
+
 async def _agent_reviewer(rt: Runtime, pairs: list[dict[str, Any]], design: Path, out: Path, max_cost: float) -> list[Finding]:
     from .runtime.ports import AgentRequest
 
     if not pairs:
         return []
-    lines = ["Pairs to compare (app first, design second):", ""]
+    lines = ["Pairs to compare (app first, design second). The first pictures are attached; open the others with Read:", ""]
     lines += [f"- {p['screen']} / {p['state'] or 'default'} / {p['viewport']} {p['theme']}: `{p['app']}` and `{p['design']}`" for p in pairs]
+    shown = [Path(f) for p in pairs for f in (p["app"], p["design"])]
+    attach = shown[:ATTACH_MAX] if getattr(rt.ports.agents, "supports_images", False) else []
+    opened: set[str] = set()
+
+    def on_trace(entry: Any) -> None:
+        if getattr(entry, "kind", "") == "tool_use" and getattr(entry, "tool", "") == "Read":
+            opened.add(str((getattr(entry, "input", None) or {}).get("file_path", "")))
+
     with tempfile.TemporaryDirectory(prefix="mifal-acceptance-") as tmp:
         req = AgentRequest(
             step_dir=Path(tmp), cwd=design.parents[2], role="reviewer", agent_file=None, node_name="Design acceptance",
             system_prompt=REVIEW_SYSTEM, prompt="\n".join(lines), model=REVIEW_MODEL, tools=["Read"], max_turns=REVIEW_TURNS,
             timeout_s=900, max_budget_usd=max_cost, output_schema=REVIEW_SCHEMA, read_dirs=[out, design], ticket="acceptance",
+            images=attach,
         )
-        result = await rt.ports.agents.run(req, lambda _entry: None)
+        result = await rt.ports.agents.run(req, on_trace)
     if result.status != "ok" or not isinstance(result.structured, dict):
         raise RuntimeError(f"the visual review failed ({result.status}: {result.error or result.limit or 'no structured answer'})")
+    if not attach and not opened & {str(f) for f in shown}:  # a review that opened nothing reports nothing: not a pass
+        raise SawNothing("the visual review opened no screenshot of the app or of the design")
     by_file = {p["file"]: p for p in pairs}
     found: list[Finding] = []
     for raw in result.structured.get("findings") or []:
