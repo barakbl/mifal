@@ -315,10 +315,19 @@ like a retry in a PR. The hunt's jobs never count for main's health (`base_healt
 The `stability` job of `ci.yml` (pull requests only, `continue-on-error`, not in the `test` gate) runs every added or
 changed `server/tests/test_*.py` 5 times with `--reruns 0` and once with the chaos delay, in parallel (`-n auto`,
 `scripts/stability.py`), and uploads `stability-report`. It has 12 minutes: a PR that changes many test files gets the rounds
-that fit, and the report says how many ran. mifal's merge never waits for it: running, failed or timed out,
+that fit, and the report says how many ran. `perf` and `quarantine` tests are left out of every round, the chaos round too (as in the `test` job: `-m "not quarantine and not perf"`):
+the chaos delay would only fail a speed test. A file with only such tests is not a failure. mifal's merge never waits for it: running, failed or timed out,
 it is not a counted check (`merge_manager.OPTIONAL_CHECKS`, like `quarantine`). When a test failed in any run, mifal posts one comment per PR head (`<!-- mifal:stability:... -->`,
 like the test-time warning) and the run's Merge section shows "Not stable: ...". The merge is not blocked. When the job has been quiet
 for a week, make it required: `docs/ci.md`, "Making the stability job required".
+
+### A short number or word in a dump that holds random ids and times
+
+`assert "83" not in json.dumps(pm)` failed about 13% of the time (1.6% after the CI retry): the dump also holds a random hex
+id and timestamps with microseconds, and any of them can contain "83". The stability job found it twice
+(`test_tip_postmortem.py::test_a_number_the_model_states_is_not_a_result`). Assert on the texts the page shows (`answer_1`,
+the patterns' and rules' `text`), not on a whole JSON dump or page. A test that needs the chance to be zero sets the id and
+the time itself, to values that hold the digits. A long unique marker (`SECRET`, a token, a path) is fine in a dump.
 
 ### No leaks between tests, and a timeout
 

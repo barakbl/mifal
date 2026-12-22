@@ -24,16 +24,31 @@ def git(cwd: Path, *args: str) -> None:
                         "GIT_COMMITTER_EMAIL": "t@x", "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(cwd)})
 
 
-def pr_repo(tmp_path: Path, test_source: str) -> Path:
-    """A repo whose `main` has one stable test and whose branch adds `tests/test_new.py`."""
+# a stand-in for server/tests/chaos.py: the plugin only marks the process, so a test can fail in the chaos round alone
+CHAOS_STUB = '''
+import os
+
+def pytest_addoption(parser):
+    parser.addoption("--chaos-delay", type=float, default=0.0)
+
+def pytest_configure(config):
+    os.environ["STUB_CHAOS"] = "1"
+'''
+
+
+def pr_repo(tmp_path: Path, test_source: str, **more: str) -> Path:
+    """A repo whose `main` has one stable test and whose branch adds `tests/test_new.py` and the `more` files (name: source)."""
     repo = tmp_path / "repo"
     (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "chaos.py").write_text(CHAOS_STUB)
     (repo / "tests" / "test_old.py").write_text("def test_old():\n    pass\n")
     git(repo, "init", "-q", "-b", "main")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "base")
     git(repo, "checkout", "-q", "-b", "pr")
     (repo / "tests" / "test_new.py").write_text(test_source)
+    for name, source in more.items():
+        (repo / "tests" / name).write_text(source)
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "add a test")
     return repo
@@ -80,6 +95,56 @@ def test_a_pr_without_a_changed_test_runs_nothing(tmp_path: Path) -> None:
     git(repo, "commit", "-qm", "drop")
     _, report = run_script(repo)
     assert report["files"] == [] and report["failures"] == []
+
+
+PERF_FAILS = '''
+import pytest
+
+@pytest.mark.perf
+def test_slow():
+    assert False, "too slow"
+'''
+
+PERF_FAILS_AND_NORMAL_PASSES = PERF_FAILS + "\ndef test_fine():\n    pass\n"
+
+FAILS_IN_CHAOS_ONLY = '''
+import os
+
+def test_breaks_under_chaos():
+    assert "STUB_CHAOS" not in os.environ, "broke under chaos"
+'''
+
+
+def test_a_perf_test_that_fails_is_left_out_in_every_round_chaos_included(tmp_path: Path) -> None:
+    repo = pr_repo(tmp_path, PERF_FAILS_AND_NORMAL_PASSES)
+    proc, report = run_script(repo, "--chaos-delay", "0.01")
+    assert proc.returncode == 0 and report["failures"] == []
+    assert report["runs"] == 4 and report["chaos_delay"] == 0.01  # the rounds did run
+
+
+def test_a_quarantine_test_that_fails_is_left_out_too(tmp_path: Path) -> None:
+    source = "import pytest\n\n@pytest.mark.quarantine\ndef test_q():\n    assert False\n\ndef test_ok():\n    pass\n"
+    _, report = run_script(pr_repo(tmp_path, source), "--chaos-delay", "0.01")
+    assert report["failures"] == []
+
+
+def test_a_file_with_only_perf_tests_is_no_failure_and_the_other_files_still_run(tmp_path: Path) -> None:
+    repo = pr_repo(tmp_path, PERF_FAILS, **{"test_other.py": RACY})
+    proc, report = run_script(repo)
+    assert proc.returncode == 0
+    assert [(f["nodeid"], f["mode"]) for f in report["failures"]] == [("tests/test_other.py::test_racy", "plain")]
+
+
+def test_a_file_with_only_perf_tests_alone_gives_no_failure(tmp_path: Path) -> None:
+    proc, report = run_script(pr_repo(tmp_path, PERF_FAILS), "--chaos-delay", "0.01")
+    assert proc.returncode == 0 and report["failures"] == [] and report["runs"] == 4
+
+
+def test_a_normal_test_that_fails_in_the_chaos_round_is_still_reported(tmp_path: Path) -> None:
+    repo = pr_repo(tmp_path, FAILS_IN_CHAOS_ONLY, **{"test_perf.py": PERF_FAILS})
+    _, report = run_script(repo, "--chaos-delay", "0.01")
+    assert [(f["nodeid"], f["mode"]) for f in report["failures"]] == [("tests/test_new.py::test_breaks_under_chaos", "chaos")]
+    assert "broke under chaos" in report["failures"][0]["text"]
 
 
 def load_script():

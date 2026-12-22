@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from api_helpers import R, app_client, ctx_of
 from cli_helpers import make_git_repo
 from tip_helpers import make_run
 
-from mifal import dashboard_effort
+from mifal import dashboard_effort, tip_postmortem
 from mifal.config import load_project
 from mifal.runtime.ports import AgentResult
 
@@ -133,13 +135,38 @@ def test_at_most_five_rules(client, agent):
     assert len(pm["rules"]) == 5
 
 
-def test_a_number_the_model_states_is_not_a_result(client, agent):
+def shown_texts(pm: dict) -> list[str]:
+    """The texts the page shows: not the id or the dates, which are random or time and may hold any digits."""
+    return [pm["answer_1"], pm["next_text"], *(p["text"] for p in pm["patterns"]), *(r["text"] for r in pm["rules"])]
+
+
+@pytest.fixture
+def digits_83_in_id_and_time(monkeypatch):
+    """The post-mortem's id and its timestamp both hold "83", as they do by chance now and then."""
+    monkeypatch.setattr(tip_postmortem, "uuid", SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="a83b83c83d83e83f")))
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 18, 21, 11, 36, 833483, tzinfo=tz)
+
+    monkeypatch.setattr(tip_postmortem, "datetime", Clock)
+
+
+def test_a_number_the_model_states_is_not_a_result(client, agent, digits_83_in_id_and_time):
     seed(client)
     pm = pm_of(client, agent, {
         "patterns": [], "rules": [], "next": "keep", "answer_1": "High effort helped by 83%", "q1": "83% better",
     })
-    assert "83" not in json.dumps(pm) and "helped" not in pm["answer_1"]
+    assert "83" in json.dumps(pm)  # the id and the time do hold it; only the shown texts count
+    assert not any("83" in t for t in shown_texts(pm)) and "helped" not in pm["answer_1"]
     assert pm["answer_1"].startswith("Not enough runs yet")
+
+
+def test_a_number_the_model_states_in_a_pattern_is_found_in_the_shown_texts(client, agent):
+    seed(client)
+    pm = pm_of(client, agent, {"patterns": [pattern(text="High effort was 83% better")], "rules": [], "next": "keep"})
+    assert any("83" in t for t in shown_texts(pm))
 
 
 def test_under_twenty_runs_in_a_hard_group_is_not_enough_runs_yet(client, agent):

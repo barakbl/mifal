@@ -2,7 +2,8 @@
 """Run the server test files a pull request adds or changes several times without the retry: `stability.py --base REF`.
 
 A new flaky test is found before it merges: each changed `tests/test_*.py` runs `--runs` times with `--reruns 0`, and once
-more with the chaos delay (`-p chaos --chaos-delay S`, server/tests/chaos.py). The result is written to `--out` as
+more with the chaos delay (`-p chaos --chaos-delay S`, server/tests/chaos.py). `perf` and `quarantine` tests are left
+out of every round. The result is written to `--out` as
 
     {"files": [...], "runs": 10, "chaos_delay": 0.3, "failures": [{"nodeid", "run", "mode", "text"}]}
 
@@ -63,8 +64,12 @@ def failures_of(report: Path, run: int, mode: str) -> list[dict]:
 
 def run_pytest(runner: list[str], files: list[str], extra: list[str], report: Path, env: dict[str, str],
                timeout_s: float | None = None) -> bool:
-    """One round over the files; False when it was stopped after `timeout_s` (it then leaves no report)."""
-    cmd = [*runner, *files, "-q", "--reruns", "0", "-p", "no:randomly", "-p", "no:cacheprovider", f"--junitxml={report}", *extra]
+    """One round over the files; False when it was stopped after `timeout_s` (it then leaves no report).
+
+    `perf` and `quarantine` tests are left out, as in the required CI job. Exit code 5 (nothing left to run) is not a
+    failure: only the report is read."""
+    cmd = [*runner, *files, "-q", "--reruns", "0", "-p", "no:randomly", "-p", "no:cacheprovider",
+           "-m", "not perf and not quarantine", f"--junitxml={report}", *extra]
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         proc.wait(timeout_s)
