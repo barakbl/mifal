@@ -10,14 +10,22 @@ commit. mifal reads that result to pause merging while `main` is red (`docs/merg
 |---|---|---|
 | `lint` | web lint and typecheck, Python lint | `cd web && npm run lint && npm run typecheck`; `cd server && uv run ruff check src tests ../scripts` |
 | `changes` | which of `server/` and `web/` a pull request touches (`git diff` against the base). A change to `ci.yml` or `scripts/` counts as both; anything but a pull request runs everything | |
-| `server (1)`..`server (4)` | one fourth of the server test files each (`pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine and not perf"`); artifact `server-junit-shard-I-a<attempt>` (the attempt is in the name so a rerun of the failed jobs keeps the failing report) Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`) and the `perf` tests as another (artifact `perf-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/4` (omit `--shard` for everything) |
+| `server (1)`..`server (6)` | a sixth of the server test time each, whole files ("Balanced shards" below; `pytest --shard I/N`, `-n auto`, one in-job retry, `-m "not quarantine and not perf"`); artifact `server-junit-shard-I-a<attempt>` (the attempt is in the name so a rerun of the failed jobs keeps the failing report) Shard 1 also checks that every test is in exactly one shard (`scripts/check_shards.py`) and runs the quarantined tests as a non-blocking step (artifact `quarantine-junit`) and the `perf` tests as another (artifact `perf-junit`). Skipped when no `server/**` file changed; then the quarantine step is skipped too and no `quarantine-junit` is uploaded | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n auto --shard 2/6` (omit `--shard` for everything) |
 | `web (1)`, `web (2)` | vitest, half of the test files each (`--shard=I/2`). Skipped when no `web/**` file changed | `cd web && npm test` |
 | `stability` | pull requests only: each added or changed `server/tests/test_*.py` runs 5 times with `--reruns 0` and once with `-p chaos --chaos-delay 0.3`, in parallel (`-n auto`, `scripts/stability.py`); artifact `stability-report`. `continue-on-error`, not in `test`'s `needs`, and mifal's merge does not wait for it (`merge_manager.OPTIONAL_CHECKS`), so it never blocks. mifal comments once per head when a test fails (`docs/flaky-tests.md`) | `cd server && python3 ../scripts/stability.py --runner "uv run pytest -n auto" --base origin/main --runs 5` |
 | `phone-audit` | web pull requests only (`web/**` changed): the Playwright project `phone-audit` visits every router page at 360, 390 and 768 px in light and dark and fails with `page size theme rule` for a new violation. Artifact `phone-audit` (screenshots, `report.json`, `contact-sheet.html`); a PR comment links it. `continue-on-error`, not in `test`'s `needs`, and mifal's merge does not wait for it (`merge_manager.OPTIONAL_CHECKS`) | `cd web && npx playwright test --project=phone-audit` |
 | `test` | the aggregate, always runs: merges the shard reports into the one artifact `server-junit` (`scripts/merge_junit.py`; retried cases are kept, and of an older attempt of a shard only its failed cases) and fails when any job it needs failed or was cancelled. A job skipped by a path filter passes | |
 
-Shards split the test **files** by a stable hash of the file name (`server/tests/shard.py`), so no durations file has
-to be kept up to date. If shards get unbalanced, switch to recorded durations (pytest-split). `test` is the one
+**Balanced shards.** A pull request waits for the slowest shard, so the test **files** are dealt out by the time they take
+in CI (`server/tests/shard.py`): the longest first, each to the shard with the least so far. The times are in
+`server/tests/shard_times.json`, the mean of a few green runs on `main`; a file that is not in it yet counts as an average
+one. Old numbers only make the shards uneven, they never drop a test (shard 1 checks that every test is in exactly one).
+When the slowest shard takes 1.5 times as long as the fastest, write them again with `scripts/shard_times.py` (its
+docstring has the commands). Splitting by a hash of the name, as before 22 Dec 2026, gave shards of 250 to 409 s.
+Six shards and not eight: a pull request that also changes `web/` then runs at most 10 long jobs at once, so two of them
+fit under the 20 jobs that GitHub's free plan runs at a time.
+
+`test` is the one
 required check for the tests; `server (N)`, `web (N)` and `changes` are not required. "Re-run failed jobs" reruns
 only the failed shards and `test`; the other shards' reports stay from the earlier attempt, so the merged report stays
 complete.
@@ -150,7 +158,7 @@ without changing what a test checks:
   `test_followers_start_at_the_timeout` uses a 1.5 s leader delay instead of 6 s.
 - **Not done yet:** fake clocks for the remaining real waits (`time.sleep` in `test_prod_verify_run`,
   `test_phase5_runtime`), a prepared repo per module for `test_stacked_runs` / `test_env_problem_ticket` (13 `git`
-  processes per test come from product code), and shards balanced by recorded duration.
+  processes per test come from product code).
 - **Measured (ticket 385).** `scripts/test_speed.py -- --reruns 0` on a busy Mac (other mifal runs active, load 8 to 10, so
   not the idle figure): 1,505 s wall, 46,862 `git` processes (13.5 per test), 3,464 passed. The baseline of the issue
   (idle Mac, 4 Dec) was 581 s wall, so the two are not comparable and the cut itself is not shown; an idle re-run is
@@ -199,7 +207,7 @@ not count, so a file that tests only import is in no list. Fixtures run inside e
 `hub.py` are in most lists; the replay shows what that costs. Paths are repo-relative, as `git diff --name-only` prints
 them, and the lists are sorted.
 
-**How CI builds it.** The nightly run (`TEST_MAP_EVENT: schedule`; a run on `main` is plain, so it has the timing of the PR run that gated it: coverage made the same test 1.5x slower) runs the four server shards with
+**How CI builds it.** The nightly run (`TEST_MAP_EVENT: schedule`; a run on `main` is plain, so it has the timing of the PR run that gated it: coverage made the same test 1.5x slower) runs the six server shards with
 `--cov --cov-context=test` (`COVERAGE_CORE=ctrace`, `core = "ctrace"` in `server/pyproject.toml`: the default `sysmon`
 core of Python 3.14 records a line for too few of the tests that run it). This is the same run, not a second one. Each
 shard uploads `coverage-shard-N`; the `test` job merges them, runs `scripts/test_map.py` and uploads the artifact

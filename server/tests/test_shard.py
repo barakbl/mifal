@@ -4,13 +4,14 @@ and the shard reports merge into one JUnit file that mifal still reads (docs/ci.
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from shard import parse_shard, shard_of
+from shard import SHARD_1_EXTRA_S, deal, parse_shard, shard_of
 
 from mifal.runtime import junit
 
@@ -41,6 +42,36 @@ def test_shard_of_is_stable_and_in_range():
         assert 1 <= shard_of(f, 4) <= 4
         assert shard_of(f, 4) == shard_of(f, 4)
     assert {shard_of(f, 4) for f in files} == {1, 2, 3, 4}  # all four shards get files
+
+
+def test_the_files_are_dealt_out_by_time_and_every_file_lands_once():
+    times = {f"tests/test_{i}.py": float(i) for i in range(1, 400)}
+    files = [*times, "tests/test_new.py"]  # no recorded time: it counts as an average file
+    plan = deal(files, times, 6)
+    assert sorted(plan) == sorted(files) and set(plan.values()) == {1, 2, 3, 4, 5, 6}
+    assert plan == deal(files[::-1], times, 6)  # the order of the listing does not matter: every machine gets the same split
+    load = {n: sum(times.get(f, 200.0) for f, s in plan.items() if s == n) for n in range(1, 7)}
+    assert load.pop(1) + SHARD_1_EXTRA_S == pytest.approx(max(load.values()), rel=0.01)  # shard 1 also runs the checks
+    assert max(load.values()) - min(load.values()) <= 0.01 * max(load.values())
+
+
+def test_the_split_needs_no_times_at_all():
+    files = [f"tests/test_{i}.py" for i in range(12)]
+    assert sorted(deal(files, {}, 3).values()) == [1] * 4 + [2] * 4 + [3] * 4
+    assert shard_of("somewhere/test_else.py", 4) in {1, 2, 3, 4}  # a file outside tests/
+
+
+def test_the_times_come_from_the_ci_reports(tmp_path, monkeypatch):
+    script = load_script("shard_times")
+    assert script.file_of("tests.test_a.TestB") == "tests/test_a.py" and script.file_of("pytest") is None
+    monkeypatch.setattr(script, "OUT", tmp_path / "tests" / "shard_times.json")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").touch()
+    case = '<testsuite><testcase classname="tests.test_a" name="x" time="{}"/><testcase classname="tests.test_gone" name="y" time="9"/></testsuite>'
+    for n, seconds in enumerate((1.0, 4.0)):
+        (tmp_path / f"{n}.xml").write_text(case.format(seconds))
+    assert script.main([str(tmp_path / "0.xml"), str(tmp_path / "1.xml")]) == 0
+    assert json.loads(script.OUT.read_text()) == {"tests/test_a.py": 2.5}  # the mean; a deleted file is left out
 
 
 def test_parse_shard():

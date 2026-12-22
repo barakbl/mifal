@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
 from engine_stubs import wait_for
-from mifal.runtime import finding_merge
+from mifal.runtime import ci_node, finding_merge
 from mifal.schemas import Finding
 from test_ci_node import RUN, checks, ci_harness, ci_steps, finish, pr_of, run, xml
 
 FAST = {"delay_s": 0.001}
+
+
+@pytest.fixture(autouse=True)
+def github_shows_a_push_at_once(monkeypatch):
+    """The CI step looks every 2 s whether GitHub shows the new head: 32 of the 46 s of one test here."""
+    monkeypatch.setattr(ci_node, "_SYNC_S", 0.005)
+
+
 SUMMARY = "is_scaffold_finding treats any text with 'unreachable' as scaffolding"
 
 
