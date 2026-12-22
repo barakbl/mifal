@@ -1252,8 +1252,8 @@ class SdkAgentRunner:
             # still runs: the session goes on, so the agent gets its outcome. The step's own time limit bounds this.
             if state.results and state.awaited():
                 async for msg in client.receive_messages():
-                    if self._see(msg, mapper, on_trace, state) and not state.awaited():
-                        break
+                    if self._see(msg, mapper, on_trace, state) and (msg.is_error or not state.awaited()):
+                        break  # an error result (usage limit, max turns, abort) ends the step whatever still runs
             return state.results[-1] if state.results else None
         finally:
             with contextlib.suppress(BaseException):

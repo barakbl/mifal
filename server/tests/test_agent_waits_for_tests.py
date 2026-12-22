@@ -151,6 +151,14 @@ def test_a_test_command_the_agent_backgrounded_itself_holds_the_step(tmp_path: P
     assert "receive_messages" in client.instances[0].events and res.cost_usd == pytest.approx(0.52)
 
 
+def test_an_error_result_ends_the_step_while_a_test_command_still_runs(tmp_path: Path, client: type[Client]) -> None:
+    client.first = [call("t1", "Bash", "pytest"), started("k1", "t1", "pytest"), moved("t1"), result_msg()]
+    client.rest = [result_msg(subtype="error_during_execution", is_error=True, total_cost_usd=0.1, result=None)]
+    res, _ = run(tmp_path)
+    assert res.status != "ok" and res.unfinished_tests == ["pytest"]
+    assert client.instances[0].events[-1] == "disconnect"
+
+
 def test_a_command_that_never_ends_stops_at_the_time_limit(tmp_path: Path, client: type[Client]) -> None:
     client.never_ends = True
     client.first = [call("t1", "Bash", "pytest"), started("k1", "t1", "pytest"), moved("t1"), result_msg()]
