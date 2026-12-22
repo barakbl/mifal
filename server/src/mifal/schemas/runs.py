@@ -296,6 +296,8 @@ class StepRecord(StepOriginFields):
     approved_round: int | None = None
     #: #213: HEAD when a reviewer step ran (or, for a kept approval, when its approval was given)
     reviewed_sha: str | None = None
+    #: #1314: the run's `base_sha` when `reviewed_sha` was taken: a merge of main moves it, the ticket's own diff does not
+    reviewed_base: str | None = None
     #: #249: a Coder step's handover; None = it gave none (or a broken block)
     handoff: Handoff | None = None
     #: #351: a check step's wait for a machine-wide check slot, the 1-minute load average when the slot was held and when
@@ -450,6 +452,8 @@ class RunRecord(WebRunState, RunOriginFields):
     #: #520: heads the `ci` step already judged red in this run: a later CI step on the same head re-runs, not re-reads
     ci_red_heads: list[str] = Field(default_factory=list)
     main_merges: list[str] = Field(default_factory=list)  # #370: main shas merged in because the failing tests pass on main
+    #: #1314: main shas brought in cleanly before CI (own limit; `main_merges` is for conflicts and stale branches)
+    clean_merges: list[str] = Field(default_factory=list)
     conflict_rounds: dict[str, int] = Field(default_factory=dict)  # #579: branch head + conflicted files -> times sent to the Coder
     retro: RetroRecord | None = None
     #: `verify` runs only

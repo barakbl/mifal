@@ -253,6 +253,9 @@ default **on**, also for boards saved before it existed; Merge manager dialog) c
   poll while it waits for checks, and **again right before the merge call** (once it has the turn). GitHub's conflict
   states still count too. On: a PR merges only when its head contains the base **and** the checks GitHub reports belong
   to that head (the stage merges only the head it pushed or started on, and waits out the push grace). Off: as before.
+- **A run that brought main in.** Before GitHub CI starts on a new head, the run merges a moved base into the branch
+  (docs/workflows.md, "Main moved during the run"). The branch then contains the base, the check passes with "The branch is
+  up to date with the base", and the stage goes on without a Rebase step and without a new CI.
 - **Honest steps.** "The branch is up to date with the base." is written only after the ancestry check passed. When the
   rule makes the stage rebase, the step says why: `Rebase: 2 commits behind main (#199, #204)` (the PR numbers come from the
   `(#n)` of the commit subjects). When the base moves during the wait: `Rebase (2): main moved, #199 merged`, then Tests,
