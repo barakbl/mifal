@@ -8,7 +8,7 @@ An umbrella with open stubs does not close.
 A stub whose ticket can no longer merge (it does not exist, is the run's own ticket, or was closed without a merged PR)
 is `orphaned` (issue #651): it asks the owner (attention item `stub`) to turn it into a ticket, re-point it or drop it.
 Statuses: `open | resolving | resolved | orphaned | dropped`. An orphaned stub keeps the umbrella open too.
-`resolving` is the claim on a stub while its follow-up ticket is created: it is never retried, so a crash between the
+`resolving` is the claim on a stub while its follow-up ticket (or the group's feedback run) is created: it is never retried, so a crash between the
 created ticket and the mark leaves a missing follow-up rather than a duplicate one.
 """
 
@@ -241,9 +241,20 @@ async def _resolve_group(rt: Runtime, gh: GitHub, rows: list[StubRow]) -> int:
                     kind="stub", pr_number=pr_number, review_id=0,
                     reviewer="mifal", submitted_at=utcnow().isoformat(), note=_note(rows),
                 )
-                record = rt.create_run("feedback", row.run_ticket, detail, workflow_id=workflow_id, feedback=feedback)
-            for r in rows:
-                await _mark(rt, r, f"feedback run #{record.ticket}/{record.seq}", None)
+                ids = [r.id for r in rows]
+                if not await asyncio.to_thread(_claim_all, rt, ids, "open", "resolving"):
+                    return 0  # somebody took one of them meanwhile
+                try:
+                    record = rt.create_run("feedback", row.run_ticket, detail, workflow_id=workflow_id, feedback=feedback)
+                except BaseException:
+                    await asyncio.shield(asyncio.to_thread(_claim_all, rt, ids, "resolving", "open"))
+                    raise
+            try:
+                await asyncio.to_thread(_mark_all, rt, ids, f"feedback run #{record.ticket}/{record.seq}")
+            except Exception:
+                log.error("stubs of #%s: feedback run #%s/%s created but the stubs could not be marked; they stay resolving",
+                          row.run_ticket, record.ticket, record.seq, exc_info=True)
+                raise
             return len(rows)
         if pr_number is not None:
             return 0  # its workflow is not active: tried again on the next pass
@@ -292,6 +303,26 @@ async def _follow_up(
     except Exception as exc:  # noqa: BLE001 - the comment is best effort; the stub is linked on the row
         log.info("could not link the stub follow-up on #%s: %s", owner, exc)
     return created.number
+
+
+def _claim_all(rt: Runtime, ids: list[int | None], old: str, new: str) -> bool:
+    """`status old -> new` for all the rows in ONE transaction; False (nothing changed) when one is not in `old`."""
+    with Session(rt.engine) as s:
+        result = s.execute(update(StubRow).where(col(StubRow.id).in_(ids), col(StubRow.status) == old).values(status=new))
+        if result.rowcount != len(ids):
+            s.rollback()
+            return False
+        s.commit()
+        return True
+
+
+def _mark_all(rt: Runtime, ids: list[int | None], resolution: str) -> None:
+    """All the stubs resolved in ONE transaction (all or none)."""
+    with Session(rt.engine) as s:
+        for fresh in s.exec(select(StubRow).where(col(StubRow.id).in_(ids))).all():
+            fresh.status, fresh.resolution, fresh.resolved_ticket, fresh.resolved_at = "resolved", resolution, None, utcnow()
+            s.add(fresh)
+        s.commit()
 
 
 def _set_status(rt: Runtime, stub_id: int | None, old: str, new: str) -> bool:

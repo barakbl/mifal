@@ -131,6 +131,52 @@ def test_rows_of_other_tickets_stay_open_and_two_owners_get_one_run_each(tmp_pat
     run(main())
 
 
+def test_a_failed_mark_after_create_run_starts_no_second_run(tmp_path, monkeypatch):
+    async def main():
+        h, spy, n = await owner_with_pr(tmp_path)
+        add_row(h, n, 1, 9100)
+        add_row(h, n, 2, 9100, "other")
+        merge_blocker(h, 9100)
+
+        def boom(*a, **k):
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(stubs_mod, "_mark_all", boom)
+        before = h.record(n).seq
+        assert await stubs_mod.on_merged(h.rt, h.gh, 9100) == 0  # the failure is logged, not raised
+        assert h.record(n).seq == before + 1 and h.record(n).kind == "feedback"
+        assert [r.status for r in rows(h)] == ["resolving", "resolving"]
+        await h.run_to_idle()
+        assert await stubs_mod.on_merged(h.rt, h.gh, 9100) == 0
+        await h.run_to_idle()
+        assert h.record(n).seq == before + 1  # no second run for the same stubs
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_failed_create_run_gives_the_stubs_back(tmp_path, monkeypatch):
+    async def main():
+        h, spy, n = await owner_with_pr(tmp_path)
+        add_row(h, n, 1, 9100)
+        add_row(h, n, 2, 9100, "other")
+        merge_blocker(h, 9100)
+        real = h.rt.create_run
+
+        def boom(*a, **k):
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(h.rt, "create_run", boom)
+        assert await stubs_mod.on_merged(h.rt, h.gh, 9100) == 0
+        assert [r.status for r in rows(h)] == ["open", "open"]
+        monkeypatch.setattr(h.rt, "create_run", real)
+        assert await stubs_mod.on_merged(h.rt, h.gh, 9100) == 2
+        await h.run_to_idle()
+        await h.rt.stop()
+
+    run(main())
+
+
 # ---- the own umbrella ----------------------------------------------------------------------------------------------
 
 

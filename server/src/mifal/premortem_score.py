@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -223,10 +224,25 @@ def _put(
     s.add(row)
 
 
+_LOCKS: dict[tuple[str, int], threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _ticket_lock(engine: Engine, issue: int) -> threading.Lock:
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault((str(engine.url), issue), threading.Lock())
+
+
 def score_ticket(project: Project, engine: Engine, issue: int, now: datetime) -> int:
     """Score the Premortem of `issue` once its runs have ended; returns how many rows were written or settled. Does
     nothing while a run of the ticket is queued or running, or when the ticket has no stored risks. Safe to call again:
-    a settled row is never changed; an `after_merge` risk stays `pending` until the merge's 7 days are over."""
+    a settled row is never changed; an `after_merge` risk stays `pending` until the merge's 7 days are over.
+    Two scorings of one ticket run one after the other (a lock per ticket), so a `(role, problem_key)` is written once."""
+    with _ticket_lock(engine, issue):
+        return _score_ticket(project, engine, issue, now)
+
+
+def _score_ticket(project: Project, engine: Engine, issue: int, now: datetime) -> int:
     ticket = str(issue)
     with Session(engine) as s:
         risks = _latest_risks(s, issue)

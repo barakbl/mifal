@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import sqlalchemy
 from api_helpers import app_client, ctx_of
 from cli_helpers import make_git_repo
 from engine_stubs import Harness
@@ -224,6 +226,43 @@ def test_the_card_is_stored_once_and_rebuilt_on_a_new_version(paths, engine, mon
     monkeypatch.setattr(scorecard, "VERSION", scorecard.VERSION + 1)
     rebuilt = scorecard.ensure(paths, engine, "101", 1)
     assert calls == [1] and rebuilt.version == scorecard.VERSION
+    with Session(engine) as s:
+        assert len(s.exec(select(ScorecardRow)).all()) == 1
+
+
+def test_two_builds_of_one_run_at_once_both_get_the_card(paths, engine):
+    seed(paths, engine, run(clean_steps()))
+    both_ready = threading.Barrier(2, timeout=30)
+    seen = threading.local()
+
+    @sqlalchemy.event.listens_for(engine, "before_cursor_execute")
+    def _meet(conn, cursor, statement, *a):  # both builds are past their read before either one inserts
+        if statement.lstrip().upper().startswith("INSERT INTO SCORECARD") and not getattr(seen, "waited", False):
+            seen.waited = True
+            try:
+                both_ready.wait()
+            except threading.BrokenBarrierError:
+                pass
+
+    out: list = []
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            out.append(scorecard.ensure(paths, engine, "101", 1))
+        except BaseException as exc:  # noqa: BLE001 - reported by the assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, name="run-scorecard-test") for _ in range(2)]
+    try:
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(60)
+    finally:
+        sqlalchemy.event.remove(engine, "before_cursor_execute", _meet)
+    assert not any(th.is_alive() for th in threads)
+    assert errors == [] and len(out) == 2 and all(c is not None for c in out)
     with Session(engine) as s:
         assert len(s.exec(select(ScorecardRow)).all()) == 1
 

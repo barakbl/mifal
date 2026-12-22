@@ -5,6 +5,7 @@ goes back into the prompt. Run files are built in the test; the clock is the `no
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -174,6 +175,39 @@ def test_a_sign_that_comes_after_the_first_run_turns_a_false_alarm_into_a_hit(pr
     assert premortem_score.settle_pending(project, engine, later) == 2
     assert _outcomes(engine) == [("merge_conflict", "hit"), ("send_back", "hit")]
     assert premortem_score.settle_pending(project, engine, later) == 0  # a hit is final
+
+
+def test_two_scorings_of_one_ticket_at_once_write_each_row_once(project, monkeypatch):
+    engine = _engine(project, [_run(steps=[_step(1, check_kind="lint", **FAILED)])])
+    _risks(engine, "check_failed:lint", "merge_conflict")
+    meet = threading.Barrier(2, timeout=3)
+    real = premortem_score._signs_of
+
+    def signs(*a, **k):  # without a lock both scorings reach this point before either one writes
+        try:
+            meet.wait()
+        except threading.BrokenBarrierError:
+            pass  # the other scoring is held back by the lock: it comes after this one
+        return real(*a, **k)
+
+    monkeypatch.setattr(premortem_score, "_signs_of", signs)
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            premortem_score.score_ticket(project, engine, 200, NOW)
+        except BaseException as exc:  # noqa: BLE001 - reported by the assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, name="run-premortem-test") for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(60)
+    assert not any(th.is_alive() for th in threads)
+    assert errors == []
+    keys = [(r.role, r.problem_key) for r in _rows(engine)]
+    assert len(keys) == 2 and len(set(keys)) == 2
 
 
 def test_scoring_twice_changes_nothing(project):

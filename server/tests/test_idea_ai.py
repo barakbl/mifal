@@ -149,6 +149,27 @@ def test_review_drops_unknown_targets_and_apply_adds_only_the_checked(client, sp
     assert versions[-1]["by"] == "review"
 
 
+def test_applying_the_same_findings_twice_changes_nothing_and_a_new_one_adds_only_itself(client, spy):
+    seed_tickets(client)
+    add(client, "Offline cache")
+    n = add(client)
+    client.put(url(n, "/brief"), json={"text": "## Problem\nOne\n\n## Risks\nOld risk"})
+    findings = client.post(url(n, "/review")).json()["findings"]
+    one, two = [f for f in findings if f["kind"] in ("missing", "overlap", "code")][:2]
+    first = client.post(url(n, "/review/apply"), json={"finding_ids": [one["id"]]}).json()
+    brief, versions = idea(client, n)["brief"], client.get(url(n, "/brief/versions")).json()["versions"]
+    again = client.post(url(n, "/review/apply"), json={"finding_ids": [one["id"]]})
+    assert again.status_code == 200
+    assert again.json() == first and again.json()["applied_ids"] == [one["id"]]
+    assert idea(client, n)["brief"] == brief
+    assert client.get(url(n, "/brief/versions")).json()["versions"] == versions
+    more = client.post(url(n, "/review/apply"), json={"finding_ids": [one["id"], two["id"]]}).json()
+    assert more["applied_ids"] == [one["id"], two["id"]]
+    after = idea(client, n)["brief"]
+    assert after.count(one["title"]) == brief.count(one["title"]) and two["title"] in after
+    assert len(client.get(url(n, "/brief/versions")).json()["versions"]) == len(versions) + 1
+
+
 def test_review_apply_refuses_an_unknown_finding(client, spy):
     n = add(client)
     client.post(url(n, "/review"))
