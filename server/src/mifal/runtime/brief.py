@@ -127,6 +127,8 @@ class BriefContext:
     autonomy: int = 3
     #: issue #205: what a person changed in the issue since the run started (body diff and new comments, markdown)
     issue_change: str = ""
+    #: #1329 (coder steps): the Coder's earlier round ended while its tests still ran
+    unfinished_tests: bool = False
     #: issue #218 (coder steps): the workflow has a `test` check after the Coder, which runs the full suite
     test_after_coder: bool = False
     #: issue #206 (planner steps): the other mifal tickets in flight (open PRs and active runs), newest first
@@ -178,7 +180,15 @@ TEST_SCOPE_RULE = (
 COMPLETE_TESTS_RULE = (
     "Before you finish, run the test files for what you changed (and the ones that import it) with pytest in the "
     "worktree, in the foreground, and wait for them to finish; mifal reuses a clean pass on the final code instead of "
-    "running them again. Do not run the whole suite (CI runs it), and do not leave tests running in the background."
+    "running them again. Do not run the whole suite (CI runs it), and do not leave tests running in the background. "
+    "If a command is moved to the background (\"was moved to the background\"), wait for its completion notice "
+    "before you end; never end your turn while it runs."
+)
+#: #1329: the Coder's earlier round ended while its tests still ran
+UNFINISHED_TESTS_BRIEF = (
+    "## Your last round ended before its tests finished\n\nIn your previous round the step ended while a test command "
+    "you started was still running, so nobody saw its result. Run the tests again now, in the foreground, and read the "
+    "result before you end. If the command is moved to the background, wait for its completion notice."
 )
 RANK_RULE = (
     "Rank every `nice_to_have` so the team can pick the best follow-ups first: set `impact`, `effort` and "
@@ -1861,6 +1871,8 @@ def build_brief(ctx: BriefContext) -> Brief:
     head_t = [
         ("issue", "Issue and comments", issue_src, _issue_section(ctx.issue, ctx.run.discarded)),
         ("issue_changed", "Issue changed during the run", "runtime", _issue_changed_section(ctx.issue_change)),
+        ("unfinished_tests", "Earlier round ended before its tests finished", "runtime",
+         UNFINISHED_TESTS_BRIEF if ctx.unfinished_tests and ctx.role == "coder" else ""),
         ("worktree", "Worktree and branch", "runtime", _worktree_section(ctx)),
         ("repo_context", "Repository context", _repo_context_source(ctx.project), _repo_context(ctx.project)),
         ("brain", "Brain briefing", ctx.brain_vault or "brain", brain),

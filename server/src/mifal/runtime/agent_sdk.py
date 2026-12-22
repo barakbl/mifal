@@ -26,6 +26,10 @@ from claude_agent_sdk import (
     Message,
     RateLimitEvent,
     ResultMessage,
+    TERMINAL_TASK_STATUSES,
+    TaskNotificationMessage,
+    TaskStartedMessage,
+    TaskUpdatedMessage,
     SystemMessage,
     TextBlock,
     ThinkingBlock,
@@ -40,7 +44,7 @@ from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
 from .coder_tip import SYNTHETIC_MODEL
 from . import usage_limit
-from .ports import AgentRequest, AgentResult, TraceSink
+from .ports import UNFINISHED_TESTS_SUMMARY, AgentRequest, AgentResult, TraceSink
 from .read_only_shell import is_read_only
 from .roles import DENIED_TOOLS, READ_ONLY_TOOLS, builtin_tools
 from . import web_access as _web
@@ -1000,6 +1004,23 @@ def result_from_message(rm: ResultMessage, text: str, model: str | None) -> Agen
     return AgentResult(status="ok", structured=structured, **common)
 
 
+def result_from_messages(results: Sequence[ResultMessage], text: str, model: str | None) -> AgentResult:
+    """#1329: the last result, with the cost, tokens, turns and time of the earlier ones of the session added."""
+    last = result_from_message(results[-1], text, model)
+    for rm in results[:-1]:
+        earlier = result_from_message(rm, "", model)
+        last.cost_usd += earlier.cost_usd
+        last.tokens = _add_tokens(last.tokens, earlier.tokens)
+        last.duration_ms += earlier.duration_ms
+        if last.num_turns is not None or earlier.num_turns is not None:
+            last.num_turns = (last.num_turns or 0) + (earlier.num_turns or 0)
+    return last
+
+
+def _add_tokens(a: TokenUsage, b: TokenUsage) -> TokenUsage:
+    return TokenUsage(**{f: getattr(a, f) + getattr(b, f) for f in type(a).model_fields})
+
+
 def _result_error(rm: ResultMessage) -> str:
     detail = "; ".join(rm.errors or []) or (rm.result or "")
     if rm.subtype == "error_max_structured_output_retries":
@@ -1089,6 +1110,15 @@ def _brain_plugins() -> list[Any]:
 # --------------------------------------------------------------------------------------------
 
 
+#: #1329: a background command that runs tests is waited for even when the agent started it in the background itself
+TEST_COMMAND_RE = re.compile(
+    r"\b(pytest|vitest|playwright|npm (run )?test|npx (vitest|playwright|jest)|cargo test|go test|scripts/stability)\b"
+)
+#: the shell tool's answer when a foreground command passed its limit
+MOVED_TO_BACKGROUND = "moved to the background"
+UNFINISHED_TESTS_TEXT = f"The step {UNFINISHED_TESTS_SUMMARY}"
+
+
 @dataclass
 class _State:
     #: a rate-limit event with status "rejected": when the limit resets (the SDK's own reading of the header)
@@ -1101,6 +1131,26 @@ class _State:
     #: #714: the init message's payload and every `commands_changed` payload, for the Context tab
     init: dict[str, Any] | None = None
     commands_changed: list[Any] = field(default_factory=list)
+    #: #1329: tool calls by id (name, command), the ids of calls the shell tool moved to the background, and the
+    #: background tasks still open (task id -> label) that the step waits for
+    tool_calls: dict[str, tuple[str, str]] = field(default_factory=dict)
+    moved: set[str] = field(default_factory=set)
+    open_tasks: dict[str, tuple[str | None, str]] = field(default_factory=dict)
+    #: every `ResultMessage` of the session, in order (the step's cost is their sum)
+    results: list[ResultMessage] = field(default_factory=list)
+    unfinished: list[str] = field(default_factory=list)
+
+    def awaited(self) -> list[str]:
+        """Labels of the open background tasks the step waits for: moved by the shell limit, or running tests. A Monitor
+        and a command meant to keep running (a dev server) never hold the step."""
+        out = []
+        for task_id, (tool_use_id, label) in self.open_tasks.items():
+            name, command = self.tool_calls.get(tool_use_id or "", ("", ""))
+            if name == "Monitor":
+                continue
+            if (tool_use_id in self.moved) or TEST_COMMAND_RE.search(command or label):
+                out.append((command or label)[:200])
+        return out
 
     def session(self) -> dict[str, Any] | None:
         if self.init is None and not self.commands_changed:
@@ -1196,31 +1246,57 @@ class SdkAgentRunner:
             await client.connect()
             await client.query(_prompt_input(req))
             async for msg in client.receive_response():
-                if isinstance(msg, SystemMessage) and msg.subtype == "commands_changed":
-                    state.commands_changed.append(msg.data)
-                if isinstance(msg, SystemMessage) and msg.subtype == "init":
-                    state.init = dict(msg.data or {})
-                    state.billing = billing_from_key_source((msg.data or {}).get("apiKeySource")) or state.billing
-                if isinstance(msg, RateLimitEvent) and msg.rate_limit_info.status == "rejected":
-                    at = msg.rate_limit_info.resets_at
-                    state.reset_at = datetime.fromtimestamp(at, timezone.utc) if at else state.reset_at
-                if isinstance(msg, AssistantMessage):
-                    if msg.model and msg.model != SYNTHETIC_MODEL:  # #1308: Claude Code's own message, not a model
-                        state.model = msg.model
-                    texts = [b.text for b in msg.content if isinstance(b, TextBlock)]
-                    if texts:
-                        state.last_text = "\n".join(texts)
-                    for b in msg.content:
-                        if isinstance(b, ToolUseBlock):
-                            state.last_tool = last_tool_label(b.name, b.input)
-                for entry in mapper.map(msg):
-                    on_trace(entry)
-                if isinstance(msg, ResultMessage):
-                    return msg
-            return None
+                if self._see(msg, mapper, on_trace, state):
+                    break
+            # #1329: the result came while a command the agent started (moved by the shell limit, or running tests)
+            # still runs: the session goes on, so the agent gets its outcome. The step's own time limit bounds this.
+            if state.results and state.awaited():
+                async for msg in client.receive_messages():
+                    if self._see(msg, mapper, on_trace, state) and (msg.is_error or not state.awaited()):
+                        break  # an error result (usage limit, max turns, abort) ends the step whatever still runs
+            return state.results[-1] if state.results else None
         finally:
             with contextlib.suppress(BaseException):
                 await asyncio.shield(client.disconnect())
+
+    @staticmethod
+    def _see(msg: Any, mapper: TraceMapper, on_trace: TraceSink, state: _State) -> bool:
+        """Take one message of the session into `state` and the trace; True for a `ResultMessage`."""
+        if isinstance(msg, SystemMessage) and msg.subtype == "commands_changed":
+            state.commands_changed.append(msg.data)
+        if isinstance(msg, SystemMessage) and msg.subtype == "init":
+            state.init = dict(msg.data or {})
+            state.billing = billing_from_key_source((msg.data or {}).get("apiKeySource")) or state.billing
+        if isinstance(msg, TaskStartedMessage):
+            state.open_tasks[msg.task_id] = (msg.tool_use_id, msg.description or "")
+        elif isinstance(msg, TaskNotificationMessage):
+            state.open_tasks.pop(msg.task_id, None)
+        elif isinstance(msg, TaskUpdatedMessage) and (msg.status or msg.patch.get("status")) in TERMINAL_TASK_STATUSES:
+            state.open_tasks.pop(msg.task_id, None)
+        if isinstance(msg, RateLimitEvent) and msg.rate_limit_info.status == "rejected":
+            at = msg.rate_limit_info.resets_at
+            state.reset_at = datetime.fromtimestamp(at, timezone.utc) if at else state.reset_at
+        if isinstance(msg, UserMessage) and isinstance(msg.content, list):
+            for b in msg.content:
+                if isinstance(b, ToolResultBlock) and MOVED_TO_BACKGROUND in str(b.content):
+                    state.moved.add(b.tool_use_id)
+        if isinstance(msg, AssistantMessage):
+            if msg.model and msg.model != SYNTHETIC_MODEL:  # #1308: Claude Code's own message, not a model
+                state.model = msg.model
+            texts = [b.text for b in msg.content if isinstance(b, TextBlock)]
+            if texts:
+                state.last_text = "\n".join(texts)
+            for b in msg.content:
+                if isinstance(b, ToolUseBlock):
+                    state.last_tool = last_tool_label(b.name, b.input)
+                    command = b.input.get("command") if isinstance(b.input, dict) else None
+                    state.tool_calls[b.id] = (b.name, command if isinstance(command, str) else "")
+        for entry in mapper.map(msg):
+            on_trace(entry)
+        if isinstance(msg, ResultMessage):
+            state.results.append(msg)
+            return True
+        return False
 
     async def _on_timeout(
         self, client: ClaudeSDKClient, driver: asyncio.Task[ResultMessage | None], req: AgentRequest,
@@ -1237,10 +1313,16 @@ class SdkAgentRunner:
             with contextlib.suppress(BaseException):
                 await driver
         msg = f"Agent step timed out after {req.timeout_s}s"
+        if state.awaited():
+            msg += f"; {UNFINISHED_TESTS_SUMMARY}"
         on_trace(TraceEntry(seq=0, ts="", kind="limit", text=msg, data={"limit": "agent_timeout"}))
-        base = result_from_message(rm, state.last_text, state.model) if rm is not None else AgentResult(
+        results = list(state.results)
+        if rm is not None and (not results or rm is not results[-1]):
+            results.append(rm)
+        base = result_from_messages(results, state.last_text, state.model) if results else AgentResult(
             status="ok", text=state.last_text, model=state.model,
         )
+        self._note_unfinished(base, state, on_trace)
         base.status, base.limit, base.error, base.structured = "limit", "agent_timeout", msg, None
         base.billing = state.billing
         base.session = state.session()
@@ -1252,7 +1334,8 @@ class SdkAgentRunner:
     ) -> AgentResult:
         if rm is None:
             return self._fail("The Claude process ended without a result.", on_trace, started, state)
-        result = result_from_message(rm, state.last_text, state.model)
+        result = result_from_messages(state.results or [rm], state.last_text, state.model)
+        self._note_unfinished(result, state, on_trace)
         if result.status == "usage_limited":
             result.limit_until = state.reset_at or usage_limit.parse_reset(result.error, datetime.now(timezone.utc))
             on_trace(TraceEntry(seq=0, ts="", kind="error", text=result.error))
@@ -1266,6 +1349,17 @@ class SdkAgentRunner:
         result.billing = state.billing
         result.session = state.session()
         return result
+
+    @staticmethod
+    def _note_unfinished(result: AgentResult, state: _State, on_trace: TraceSink) -> None:
+        """#1329: the step ends while a command it waited for still runs: say so (trace note + the result)."""
+        labels = state.awaited()
+        if not labels:
+            return
+        result.unfinished_tests = labels
+        on_trace(TraceEntry(
+            seq=0, ts="", kind="system", text=UNFINISHED_TESTS_TEXT, data={"unfinished_tests": labels},
+        ))
 
     def _fail(self, message: str, on_trace: TraceSink, started: float, state: _State) -> AgentResult:
         on_trace(TraceEntry(seq=0, ts="", kind="error", text=message))

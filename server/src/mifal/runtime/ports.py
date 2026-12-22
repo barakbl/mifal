@@ -702,6 +702,10 @@ class AgentRequest:
     attempt: int = 1
 
 
+#: #1329: what a step says when it ended while a command it waited for (moved by the shell limit, or running tests) ran
+UNFINISHED_TESTS_SUMMARY = "ended before its tests finished"
+
+
 @dataclass
 class AgentResult:
     status: Literal["ok", "error", "limit", "cancelled", "usage_limited"]
@@ -720,6 +724,8 @@ class AgentResult:
     limit_until: datetime | None = None
     #: #714: what the session loaded, from its system messages: {"init": <init data>, "commands_changed": [<data>, …]}
     session: dict[str, Any] | None = None
+    #: #1329: commands the step waited for (moved by the shell limit, or running tests) that still ran when it ended
+    unfinished_tests: list[str] = field(default_factory=list)
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,
