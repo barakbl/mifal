@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -225,10 +226,13 @@ async def write(
     ctx: RepoContext, agents: AgentRunner, from_: str | None, to: str | None, tz: str | None, cost: list[float],
 ) -> Postmortem:
     """One post-mortem for the repo's runs in the dates. Raises GrillError when the call fails (nothing is stored)."""
-    items, lo, hi = items_of(ctx, from_, to, tz)
-    rows = tip_verdict.rows_for(items, tip_verdict.corrections(ctx.engine))
-    cmp = dashboard_effort.effort_comparison(items)
-    rules = tip_rules.load(ctx.engine)
+    def gather():
+        items, lo, hi = items_of(ctx, from_, to, tz)
+        rows = tip_verdict.rows_for(items, tip_verdict.corrections(ctx.engine))
+        rules = tip_rules.load(ctx.engine)
+        return lo, hi, rows, dashboard_effort.effort_comparison(items), rules, [tip_rules.effect(r, rows) for r in rules]
+
+    lo, hi, rows, cmp, rules, effects = await asyncio.to_thread(gather)  # blocking file and database work stays off the event loop
     text, enough = answer_1(cmp)
     pm = Postmortem(
         id=uuid.uuid4().hex[:10], **{"from": lo, "to": hi}, created_at=datetime.now(timezone.utc).isoformat(),
@@ -238,7 +242,7 @@ async def write(
         raise GrillError("There is no run with a tip in these dates")
     raw, red, run_dir = await _call(
         ctx.project, agents, area="tip-postmortem", ticket="tip-postmortem", node_name="Tip post-mortem", role="planner",
-        system=SYSTEM, prompt=_prompt(rows, cmp, rules, [tip_rules.effect(r, rows) for r in rules]), schema=SCHEMA,
+        system=SYSTEM, prompt=_prompt(rows, cmp, rules, effects), schema=SCHEMA,
         model=MODEL, tools=[], max_turns=MAX_TURNS, timeout_s=TIMEOUT_S, budget=BUDGET_USD, effort="low", cost=cost,
     )
     try:
@@ -254,7 +258,7 @@ async def write(
     pm.next_text = NEXT_TEXT[pm.next]
     pm.cost_usd = round(sum(cost), 6)
     red.write_text(run_dir / OUTPUT_MD, pm.answer_1 + "\n" + "\n".join(p.text for p in pm.patterns))
-    _store(ctx.engine, [pm, *load(ctx.engine)])
+    await asyncio.to_thread(lambda: _store(ctx.engine, [pm, *load(ctx.engine)]))
     return pm
 
 
