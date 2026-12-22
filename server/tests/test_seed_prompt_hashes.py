@@ -5,6 +5,7 @@ A repo's copy of a seed prompt that still equals an earlier shipped version was 
 changed the Planner prompt without listing the one it replaced, so a repo with an unedited Planner never got its Layout
 instruction. `CURRENT` pins every seed prompt: a change fails here until the old version is registered."""
 
+# mifal: guard
 from __future__ import annotations
 
 import hashlib

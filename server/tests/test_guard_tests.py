@@ -40,6 +40,43 @@ def test_the_list_is_capped(tmp_path):
     assert len(guard_tests.find(tmp_path)) == guard_tests.MAX_FILES
 
 
+def test_a_marked_test_file_is_a_guard_whatever_the_text_search_says(tmp_path):
+    write(tmp_path, {"server/tests/test_m.py": "# mifal: guard\nimport subprocess\n\ndef test_m(): pass\n",
+                     "server/tests/test_u.py": "import subprocess\n\ndef test_u(): pass\n",
+                     "web/src/m.test.ts": "// mifal: guard\nit('x', () => {})\n",
+                     "web/src/u.test.ts": "it('x', () => {})\n",
+                     "server/src/helper.py": "# mifal: guard\n"})
+    assert guard_tests.find(tmp_path) == ["server/tests/test_m.py", "web/src/m.test.ts"]
+
+
+def test_a_file_that_gains_the_mark_joins_and_one_that_loses_it_leaves(tmp_path):
+    marked = "# mifal: guard\ndef test_x(): pass\n"
+    write(tmp_path, {"server/tests/test_a.py": "def test_a(): pass\n", "server/tests/test_b.py": marked,
+                     "server/tests/test_c.py": "# mifal: guard\n" + PY_GUARD})
+    assert guard_tests.find(tmp_path, key="sha-1330-a") == ["server/tests/test_b.py", "server/tests/test_c.py"]
+    write(tmp_path, {"server/tests/test_a.py": marked, "server/tests/test_b.py": "def test_b(): pass\n",
+                     "server/tests/test_c.py": PY_GUARD})  # c loses the mark but the text search still finds it
+    changed = ["server/tests/test_a.py", "server/tests/test_b.py", "server/tests/test_c.py"]
+    assert guard_tests.find(tmp_path, changed, key="sha-1330-a") == ["server/tests/test_a.py", "server/tests/test_c.py"]
+
+
+def test_the_marked_files_are_kept_when_the_list_is_cut(tmp_path):
+    write(tmp_path, {f"server/tests/test_g{i:03d}.py": PY_GUARD for i in range(guard_tests.MAX_FILES + 5)})
+    write(tmp_path, {"server/tests/test_zz1.py": "# mifal: guard\n", "server/tests/test_zz2.py": "# mifal: guard\n"})
+    found = guard_tests.find(tmp_path)
+    assert len(found) == guard_tests.MAX_FILES
+    assert "server/tests/test_zz1.py" in found and "server/tests/test_zz2.py" in found
+    assert found == sorted(found)
+
+
+def test_the_three_known_quick_rule_tests_of_this_repo_are_guards():
+    root = Path(__file__).resolve().parents[2]
+    found = guard_tests.find(root)
+    for f in ("server/tests/test_seed_prompt_hashes.py", "server/tests/test_schemas_package.py",
+              "web/src/phone-routes.test.ts"):
+        assert f in found
+
+
 def test_the_summary_names_the_files_and_the_time():
     text = guard_tests.summary(["server/tests/test_a.py", "web/src/b.test.ts"], 1.234)
     assert text == "Ran 2 repo-wide guard test files in 1.2 s: test_a.py, b.test.ts. CI runs the rest"
