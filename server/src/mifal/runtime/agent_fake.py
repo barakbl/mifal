@@ -1392,6 +1392,25 @@ def _idea_fake(req: AgentRequest) -> _Base:
     return _Base(text="", structured={"answer": f"{len(ids)} ideas look related.", "idea_ids": ids})
 
 
+def _tip_postmortem_fake(req: AgentRequest) -> _Base:
+    """A post-mortem built from the runs in the prompt: one pattern from the first three runs that share a wrong verdict
+    (when there are three), and one rule for it. `[fake:fail]` anywhere in the prompt makes the call fail."""
+    if "[fake:fail]" in req.prompt:
+        return _Base(text="", error="Fake post-mortem failure")
+    by_verdict: dict[str, list[str]] = {}
+    for ref, verdict in re.findall(r'"ref": "([^"]+)",(?:.|\n)*?"verdict": "([a-z_]+)"', req.prompt):
+        by_verdict.setdefault(verdict, []).append(ref)
+    patterns: list[dict[str, Any]] = []
+    rules: list[dict[str, Any]] = []
+    for verdict in ("too_low", "too_high"):
+        refs = by_verdict.get(verdict, [])
+        if len(refs) >= 3:
+            patterns.append({"text": f"Fake pattern: tips that were {verdict.replace('_', ' ')}", "verdict": verdict, "tickets": refs[:3]})
+            rules.append({"text": "Fake rule: look at the number of files before the tip.", "pattern_index": len(patterns) - 1,
+                          "wrong_tickets": refs[:3], "right_tickets": by_verdict.get("right", [])[:1]})
+    return _Base(text="", structured={"patterns": patterns, "rules": rules, "next": "longer"})
+
+
 def _grill_finish_default(req: AgentRequest) -> dict[str, Any]:
     out: dict[str, Any] = {"summary": "You chose to keep things simple.", "suggestions": ["Add a test for the edge case", "State the expected behaviour"]}
     m = _DRAFT_TITLE_RE.search(req.prompt)
@@ -1473,6 +1492,8 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
     ]
     if req.ticket in ("idea-grill-finish", "idea-review", "idea-chat", "idea-ask"):
         return _idea_fake(req)
+    if req.ticket == "tip-postmortem":  # the post-mortem of the Planner's tips (tip_postmortem.py)
+        return _tip_postmortem_fake(req)
     if req.ticket == "grill-questions":
         return _Base(text="", structured=_grill_questions_default(req))
     if req.ticket == "skill-summary":

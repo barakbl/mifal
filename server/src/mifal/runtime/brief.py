@@ -121,6 +121,8 @@ class BriefContext:
     where_to_look: str = ""
     #: the reviewers' `## Declared stubs` section (issue #532)
     stubs: str = ""
+    #: issue #1309 (planner steps): the owner-accepted rules for the Coder tip of this repo (text only)
+    tip_rules: list[str] = field(default_factory=list)
     #: issue #622 (planner steps): the ticket's autonomy level (3 decide for me, 2 ask when it matters, 1 ask everything)
     autonomy: int = 3
     #: issue #205: what a person changed in the issue since the run started (body diff and new comments, markdown)
@@ -375,7 +377,7 @@ def _planner_contract(ctx: BriefContext) -> str:
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
-    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _coder_tip_planning(), "", _files_planning(), "", _decisions_planning(), "", _contract_planning()]
+    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _coder_tip_planning(ctx.tip_rules), "", _files_planning(), "", _decisions_planning(), "", _contract_planning()]
     lines += ["", _autonomy_planning(ctx)]
     return "\n".join(lines)
 
@@ -612,9 +614,10 @@ def _overlap_planning(ctx: BriefContext) -> str:
     ])
 
 
-def _coder_tip_planning() -> str:
-    """Planner rules for the `coder_tip` field of the structured result (issue #827; advice only)."""
-    return "\n".join([
+def _coder_tip_planning(rules: list[str] | None = None) -> str:
+    """Planner rules for the `coder_tip` field of the structured result (issue #827; advice only). `rules`: the rules the
+    owner accepted for this repo from a post-mortem of the tips (issue #1309), as written."""
+    lines = [
         "Set `coder_tip` to `{model, effort, why}`: your advice for the Coder's model (`sonnet` or `opus`) and "
         "effort (`low`, `medium`, `high`, `xhigh`, `max`). It is shown and stored; when the repo turns on 'Use the Planner\'s effort tip', a hard ticket (`opus`, or effort `high`, `xhigh`, `max`) runs the Coder at `high` (only the effort changes, never the model). `why` is one "
         "short, concrete reason, for example \"opus, high: changes the merge-stage state machine; concurrency in 6 files\".",
@@ -622,7 +625,10 @@ def _coder_tip_planning() -> str:
         "- `opus` or `high` effort is worth it for: concurrency, state machines, wide refactors (many files), "
         "security-sensitive code, and a ticket that failed before (a feedback or an earlier run exists).",
         "- `sonnet` and `medium` fit local, well-tested changes, docs and UI polish.",
-    ])
+    ]
+    if rules:
+        lines += ["", "Rules the owner accepted for the tip in this repo, from earlier tips that were wrong:", *[f"- {r}" for r in rules]]
+    return "\n".join(lines)
 
 
 def _toggle_planning(ctx: BriefContext) -> str:

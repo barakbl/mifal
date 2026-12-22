@@ -290,6 +290,21 @@ def _design_check_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
+def _tip_compare_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """#1309: one item when the repo's effort comparison (#1308) has 40 finished runs in each hard group. Once per
+    comparison: dismissing it (`tip_compare.dismiss`) keeps it away."""
+    from . import tip_compare
+
+    state = tip_compare.state(ctx.engine)
+    if state.get("dismissed_at") or not tip_compare.ready(ctx, state):
+        return []
+    return [AttentionItem(
+        id=_id("tip_compare", ctx.id), kind="tip_compare", repo=ctx.id, repo_name=name, action="open_board",
+        title="Effort comparison", summary="The effort comparison has enough runs: look at the result.",
+        link=f"/dashboard?repo={ctx.id}#model-tips",
+    )]
+
+
 def _web_item(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> AttentionItem | None:
     """#713: one item for the run's open web access requests. The id carries the open hosts, so a new host is a new item."""
     try:
@@ -784,7 +799,8 @@ def build_repo(
     `raw` is the plain list the board manager's detectors read: no `manager` items, and no plain item hidden. The
     displayed list shows a manager item instead of the plain item of the same cause."""
     out: list[AttentionItem] = []
-    for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("design checks", lambda: _design_check_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
+    for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("design checks", lambda: _design_check_items(ctx, name)),
+                      ("tip compare", lambda: _tip_compare_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
                       ("setup", lambda: _setup_items(ctx, name)),
                       ("base", lambda: _base_items(ctx, name)),
                       ("base_red", lambda: _base_red_items(ctx, name)),

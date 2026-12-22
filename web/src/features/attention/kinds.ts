@@ -24,6 +24,7 @@ const PHRASE: Record<AttentionKind, [string, string]> = {
   design_check: ['missing design check', 'missing design checks'],
   challenge: ['challenge', 'challenges'],
   challenger_action: ['Challenger action', 'Challenger actions'],
+  tip_compare: ['effort comparison to look at', 'effort comparisons to look at'],
 }
 
 /** "1 merge failed · 2 need review": the kinds behind a count, in the inbox order. */

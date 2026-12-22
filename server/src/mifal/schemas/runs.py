@@ -427,6 +427,7 @@ class RunRecord(WebRunState, RunOriginFields):
     coder_tip: CoderTip | None = None  # issue #827: the Planner's model/effort advice for the Coder (advice only)
     tip_effort: TipEffortRecord | None = None  # issue #1308: what the effort tip decided for the Coder
     model_changes: list[ModelChange] = Field(default_factory=list)  # issue #832: the owner's Coder model/effort changes
+    tip_rule_ids: list[str] = Field(default_factory=list)  # issue #1309: the owner-accepted tip rules this run's Planner had
     waiting_step: str | None = None
     #: design runs: studio jobs and the run budget they are counted against (docs/design-studio.md)
     studio_jobs: list[StudioJob] = Field(default_factory=list)
@@ -434,8 +435,7 @@ class RunRecord(WebRunState, RunOriginFields):
     #: #398: `usage_limit` = paused for the Claude limit until `wait_until`
     wait_reason: Literal["usage_limit"] | None = None
     wait_until: str | None = None
-    #: phase 5: time spent parked at User reviews (finished waits) and the start of the current wait;
-    #: `duration_ms` excludes both (working time only)
+    #: phase 5: time parked at User reviews (finished waits) and the start of the current wait; `duration_ms` excludes both
     waited_ms: int = 0
     waiting_since: str | None = None
     #: phase 6 (docs/repo-knowledge.md §2, §4, §6, §9)

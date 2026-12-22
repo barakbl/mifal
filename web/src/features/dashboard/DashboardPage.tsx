@@ -23,6 +23,8 @@ import { dayRange } from './lib/series'
 import { MobileList } from './MobileList'
 import { EffortComparison } from './EffortComparison'
 import { ModelTipsTable } from './ModelTipsTable'
+import { TipPostmortem } from './TipPostmortem'
+import { useScrollToModelTips } from './useScrollToModelTips'
 import { ReviewersTable } from './ReviewersTable'
 import { RunDrawer, runHref } from './RunDrawer'
 import { EmptyWindow, ErrorState, PanelsSkeleton, TimelineSkeleton } from './states'
@@ -74,6 +76,7 @@ export default function DashboardPage() {
   const reset = useCallback(() => update(emptyFilters()), [update])
 
   const data = q.data
+  useScrollToModelTips(!!data)
   const sel = parseSelection(filters.run)
   const selLane = data && sel ? data.lanes.find((l) => l.repo === sel.repo && laneTicket(l) === sel.ticket) ?? null : null
   const selRun = selLane && sel ? selLane.runs.find((r) => r.seq === sel.seq) ?? null : null
@@ -190,7 +193,13 @@ export default function DashboardPage() {
             {contextRepo && data.lanes.length > 0 && <ContextPanel repo={contextRepo} />}
             {data.breakdowns.reviewers && data.lanes.length > 0 && <ReviewersTable reviewers={data.breakdowns.reviewers} />}
             {data.breakdowns.effort_comparison && data.lanes.length > 0 && <EffortComparison comparison={data.breakdowns.effort_comparison} />}
-            {data.breakdowns.model_tips && data.breakdowns.model_tips.length > 0 && <ModelTipsTable groups={data.breakdowns.model_tips} />}
+            <div id="model-tips" className="flex min-w-0 scroll-mt-20 flex-col gap-4" data-testid="model-tips-section">
+              {data.breakdowns.model_tips && data.breakdowns.model_tips.length > 0 && <ModelTipsTable groups={data.breakdowns.model_tips} />}
+              {contextRepo && <TipPostmortem repo={contextRepo} from={apiParams.from} to={apiParams.to} tz={apiParams.tz} />}
+              {!contextRepo && repoOptions.length > 1 && (
+                <p className="rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground" data-testid="tip-pick-repo">Pick one repo in the filter to see the post-mortem of its Planner tips.</p>
+              )}
+            </div>
             <ChallengerSection from={win.from} to={win.to} repos={filters.repos} repoOptions={repoOptions} tz={apiParams.tz} />
           </>
         )}

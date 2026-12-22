@@ -1,4 +1,4 @@
-import { BookOpenIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, GitPullRequestArrowIcon, GlobeIcon, HourglassIcon, LoaderCircleIcon, MessageSquareIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, ChartNoAxesGanttIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, GitPullRequestArrowIcon, GlobeIcon, HourglassIcon, LoaderCircleIcon, MessageSquareIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
@@ -37,6 +37,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   design_check: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
   challenge: { icon: CircleHelpIcon, cls: 'text-brand' },
   challenger_action: { icon: CircleHelpIcon, cls: 'text-brand' },
+  tip_compare: { icon: ChartNoAxesGanttIcon, cls: 'text-brand' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
@@ -60,6 +61,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
 }
 
 export function actionLabel(item: AttentionItem): string {
+  if (item.kind === 'tip_compare') return 'Look at the result'
   if (item.action === 'fix_deploy' && /\/settings(\/|\?|#|$)/.test(item.link)) return 'Open settings'
   return ACTION_LABEL[item.action]
 }
@@ -221,6 +223,30 @@ function Promotion({ item, btn }: { item: AttentionItem; btn: string }) {
   )
 }
 
+/** The effort comparison reminder (#1309): open the section, or dismiss it for good. */
+function TipCompareActions({ item, btn }: { item: AttentionItem; btn: string }) {
+  const qc = useQueryClient()
+  const dismiss = useMutation({
+    mutationFn: () => api.dismissTipCompare(item.repo),
+    onSuccess: () => {
+      toast.success('Dismissed', { description: 'The reminder does not come back.' })
+      void qc.invalidateQueries({ queryKey: qk.attention })
+    },
+    onError: (e) => toast.error('Could not dismiss it', { description: e instanceof Error ? e.message : undefined }),
+  })
+  return (
+    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center">
+      <Button variant="outline" className={btn} nativeButton={false} render={<Link to={item.link} data-testid="inbox-action" aria-label={nameFor(item, 'Look at the result')} />}>
+        Look at the result
+      </Button>
+      <Button type="button" variant="ghost" data-testid="tip-compare-dismiss" className={btn} disabled={dismiss.isPending} aria-busy={dismiss.isPending || undefined} aria-label={nameFor(item, 'Dismiss')} onClick={() => dismiss.mutate()}>
+        {dismiss.isPending && <LoaderCircleIcon aria-hidden className="animate-spin" />}
+        Dismiss
+      </Button>
+    </div>
+  )
+}
+
 interface Props {
   item: AttentionItem
   now: number
@@ -312,6 +338,8 @@ function PlainRow({ item, now, state, onRun, onApplied, discussing: openProp, on
           <p data-testid="inbox-info" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
             <HourglassIcon aria-hidden className="size-4" />{until ? `Waiting until ${until}` : 'Waiting for the limit to reset'}
           </p>
+        ) : item.kind === 'tip_compare' ? (
+          <TipCompareActions item={item} btn={btn} />
         ) : isOneClick(item) ? (
           <Hint text={ACTION_HINT[item.action]} focusable={false}>
             <Button type="button" variant="outline" data-testid="inbox-action" className={btn} disabled={pending} aria-busy={pending || undefined} aria-label={nameFor(item, label)} onClick={() => onRun(item)}>
