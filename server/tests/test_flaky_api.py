@@ -45,6 +45,7 @@ def test_the_board_counts_tests_quarantined_for_over_a_week(live):
     engine = ctx_of(live).engine
     board = lambda: live.get(f"{R}/workflows/default/board").json()  # noqa: E731
     assert board()["quarantine_overdue"] == 0
+    assert "flake_budget" not in board()
     for test_id, days in (("t.py::old", 8), ("t.py::new", 3), ("t.py::older", 30)):
         flaky.record_flake(engine, test_id, pr=1, head=test_id, run_url="", source="rerun")
         flaky.quarantine(engine, test_id, datetime.now(timezone.utc) - timedelta(days=days))

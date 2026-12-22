@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { usePauseResume } from '@/hooks/use-runtime'
 import { api, qk } from '@/lib/api/client'
-import type { BaseHealth, DiskBanner as DiskBannerInfo, FlakeBudget, RuntimeStatus, SetupNeed } from '@/lib/api/types'
+import type { BaseHealth, DiskBanner as DiskBannerInfo, RuntimeStatus, SetupNeed } from '@/lib/api/types'
 import { formatRelative, useNow } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
@@ -128,39 +128,6 @@ export function QuarantineBanner({ overdue }: { overdue: number }) {
   )
 }
 
-/** What crossed the flake budget, from the server's limits ("6 active flaky tests; the limit is 5"). Never "0% of pushes". */
-export function flakeBudgetText(b: FlakeBudget): { title: string; detail: string } {
-  const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
-  const tests = (n: number) => `${n} active flaky ${n === 1 ? 'test' : 'tests'}`
-  const share = `${percent(b.share)} of main pushes in 7 days needed a retry`
-  const maxShare = b.max_share != null ? `; the limit is ${percent(b.max_share)}` : ''
-  const maxActive = b.max_active != null ? `; the limit is ${b.max_active}` : ''
-  const overShare = b.over_share ?? (b.share > 0 && b.active <= (b.max_active ?? Infinity))
-  const overActive = b.over_active ?? (b.max_active != null && b.active > b.max_active)
-  if (overActive && !overShare) return { title: `${tests(b.active)}${maxActive}.`, detail: `${share}${b.max_share != null ? ` (limit ${percent(b.max_share)})` : ''}.` }
-  if (overShare && !overActive) return { title: `${share}${maxShare}.`, detail: `${tests(b.active)}${b.max_active != null ? ` (limit ${b.max_active})` : ''}.` }
-  return { title: `${share}${maxShare}.`, detail: `${tests(b.active)}${maxActive}.` }
-}
-
-/** "Flaky tests: 6 active flaky tests; the limit is 5": the flake budget is spent; the limits come from the server. */
-export function FlakeBudgetBanner({ budget }: { budget: FlakeBudget | null | undefined }) {
-  const repo = useRepoId()
-  if (!budget || !budget.banner) return null
-  const text = flakeBudgetText(budget)
-  return (
-    <div data-testid="flake-budget-banner" className="flex flex-col gap-2">
-      <Banner
-        tone="warn"
-        icon={<TriangleAlertIcon className="size-4" />}
-        action={<Link to={repoPath(repo, '/logs#flaky-tests')} className="text-sm font-medium underline underline-offset-4 touch-target-inline">Flaky tests</Link>}
-      >
-        <strong className="font-medium">Flaky tests: {text.title}</strong>{' '}
-        <span className="text-muted-foreground">{text.detail}</span>
-      </Banner>
-    </div>
-  )
-}
-
 function CheckNames({ names }: { names: string[] }) {
   return (
     <>
@@ -268,9 +235,9 @@ export function DiskBanner({ disk }: { disk: DiskBannerInfo | null | undefined }
 }
 
 /** Paused, sync error, setup, verify and quarantine banners above the board. `no_active_workflow` is handled by onboarding. */
-export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, disk, flakeBudget, workflow = 'default' }: {
+export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, disk, workflow = 'default' }: {
   runtime: RuntimeStatus; quarantineOverdue?: number; baseHealth?: BaseHealth | null; disk?: DiskBannerInfo | null
-  flakeBudget?: FlakeBudget | null; workflow?: string
+  workflow?: string
 }) {
   return (
     <>
@@ -279,7 +246,6 @@ export function BoardBanners({ runtime, quarantineOverdue = 0, baseHealth, disk,
       <DiskBanner disk={disk} />
       <BaseRedBanner health={baseHealth} workflow={workflow} />
       <QuarantineBanner overdue={quarantineOverdue} />
-      <FlakeBudgetBanner budget={flakeBudget} />
     </>
   )
 }

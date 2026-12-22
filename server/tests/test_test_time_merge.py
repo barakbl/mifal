@@ -182,3 +182,16 @@ def test_a_missing_or_unreadable_report_stores_nothing_and_raises_nothing(live):
     fake(live).set_run_report(9001, merge_ci.TEST_REPORT, "not xml")
     assert base_health.evaluate(fake(live), engine(live), MergeRules()).state == "green"
     assert test_time.base(engine(live)) is None
+
+
+def test_record_test_times_stores_a_commit_once_and_does_not_read_its_report_again(live):
+    sha = fake(live).get_ref_sha("main")
+    fake(live).set_run_report(9001, merge_ci.TEST_REPORT, report(BASE))
+    reads: list[int] = []
+    real = fake(live).run_report
+    fake(live).run_report = lambda run_id, artifact: (reads.append(run_id), real(run_id, artifact))[1]
+    base_health.record_test_times(fake(live), engine(live), sha, 9001)
+    base_health.record_test_times(fake(live), engine(live), sha, 9001)
+    assert reads == [9001]
+    assert test_time.recorded(engine(live), sha)
+    assert test_time.base(engine(live)).files == {"tests/test_a.py": 10.0, "tests/test_b.py": 5.0}

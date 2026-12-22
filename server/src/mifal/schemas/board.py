@@ -218,8 +218,6 @@ class Board(BaseModel):
     deploys_paused: bool = False
     #: tests quarantined for over 7 days (docs/flaky-tests.md): the board shows a warning
     quarantine_overdue: int = 0
-    #: how flaky the suite is (docs/flaky-tests.md, "Flake budget"): the board shows a banner when `banner` is set
-    flake_budget: "FlakeBudget | None" = None
     #: the base branch's checks, while the merge manager is on (None until they were read)
     base_health: "BaseHealth | None" = None
     #: #359: the repo's volume has less free space than the limit, so nothing starts (None when space is fine)
@@ -227,18 +225,6 @@ class Board(BaseModel):
     #: how long the last merge turns of this repo took (seconds, oldest first; start to merge, or to the end of Prod
     #: verify): the ETA of the merge line
     merge_turn_seconds: list[float] = Field(default_factory=list)
-
-
-class FlakeBudget(BaseModel):
-    pushes: int = 0  # pushes to the base branch in the last 7 days whose CI run was read
-    retried: int = 0  # ... of which a test passed only on its retry
-    share: float = 0.0  # retried / pushes, 0..1
-    active: int = 0  # flaky tests that flaked in the last 7 days and are not quarantined or fixed
-    banner: bool = False  # above 2% or above 5 tests
-    max_share: float = 0.02  # the limits the server uses, so the board never hard-codes them
-    max_active: int = 5
-    over_share: bool = False  # which limit was crossed
-    over_active: bool = False
 
 
 class DiskBanner(BaseModel):

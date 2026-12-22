@@ -223,7 +223,6 @@ from .board import CreateIssuesRequest as CreateIssuesRequest
 from .board import CreatedIssue as CreatedIssue
 from .board import CreatedIssues as CreatedIssues
 from .board import DiskBanner as DiskBanner
-from .board import FlakeBudget as FlakeBudget
 from .board import IssueComment as IssueComment
 from .board import IssueDetail as IssueDetail
 from .board import MoveIssueRequest as MoveIssueRequest
