@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -390,13 +391,76 @@ def test_github_refusal_is_reported_not_raised(live, monkeypatch):
     assert "405" in board_card(live, 21)["merge_detail"]
 
 
-def test_busy_run_is_rejected(live):
+def test_busy_run_is_rejected(live, monkeypatch, caplog):
+    monkeypatch.setattr(merge_manager, "LOCK_WAIT_S", 0)
     lock = merge_manager.run_lock(ctx_of(live).project)
     assert lock.acquire(blocking=False)
     try:
-        assert live.post(f"{R}/workflows/default/merge", json={}).status_code == 409
+        with caplog.at_level("WARNING", logger="mifal.api"):
+            r = live.post(f"{R}/workflows/default/merge", json={})
     finally:
         lock.release()
+    assert r.status_code == 409, r.text
+    assert merge_manager.BUSY_MESSAGE == "mifal is still checking the merge line. Try again in a minute."
+    assert merge_manager.BUSY_MESSAGE in r.text and "merge_busy" in r.text
+    assert any("merge_busy" in rec.getMessage() and "still held after" in rec.getMessage() for rec in caplog.records)
+
+
+def _post_in_thread(live, body: dict) -> tuple[threading.Thread, dict]:
+    out: dict = {}
+
+    def go() -> None:
+        out["r"] = live.post(f"{R}/workflows/default/merge", json=body)
+
+    t = threading.Thread(target=go, name="run-merge-post")
+    t.start()
+    return t, out
+
+
+def test_a_merge_waits_for_the_lock_and_the_loop_stays_free(live):
+    pr = seed(live, 23, "low")
+    project = ctx_of(live).project
+    lock = merge_manager.run_lock(project)
+    assert lock.acquire(blocking=False)
+    t = None
+    try:
+        t, out = _post_in_thread(live, {"number": 23})
+        assert eventually(lambda: merge_manager.waiting(project) == 1, seen=lambda: merge_manager.waiting(project))
+        assert live.get("/api/health").status_code == 200  # another request is answered meanwhile
+        assert "r" not in out
+    finally:
+        lock.release()
+        if t is not None:
+            t.join(timeout=limit(30))
+    assert out["r"].status_code == 200, out["r"].text
+    wait_for_stages(live)
+    assert state_of(live, pr) == "merged"
+    assert merge_manager.waiting(project) == 0
+
+
+def test_two_merges_at_once_both_answer_and_one_holds_the_turn(live):
+    seed(live, 24, "low")
+    seed(live, 25, "low")
+    threads = [_post_in_thread(live, {"number": n}) for n in (24, 25)]
+    for t, _ in threads:
+        t.join(timeout=limit(30))
+    assert [o["r"].status_code for _, o in threads] == [200, 200]
+    holders = {n for _, o in threads for oc in o["r"].json()["outcomes"] for n in [oc["number"]] if oc["outcome"] == "merging"}
+    assert len(holders) <= 1
+    wait_for_stages(live)
+
+
+def test_the_tick_skips_a_held_lock_without_waiting(live):
+    from test_merge_auto import run_tick
+
+    seed(live, 26, "low")
+    lock = merge_manager.run_lock(ctx_of(live).project)
+    assert lock.acquire(blocking=False)
+    try:
+        run_tick(live)  # a wait would hang here until the pytest timeout
+    finally:
+        lock.release()
+    assert merge_manager.waiting(ctx_of(live).project) == 0
 
 
 def test_a_run_in_another_repo_does_not_block(live, tmp_path):
@@ -607,13 +671,14 @@ def test_chat_merge_and_reviewed(live, chat):
     assert chat("/reviewed").startswith("Usage")
 
 
-def test_chat_merge_reports_a_busy_run(live, chat):
+def test_chat_merge_reports_a_busy_run(live, chat, monkeypatch):
+    monkeypatch.setattr(merge_manager, "LOCK_WAIT_S", 0)
     seed(live, 33, "low")
     chat("/repo test")
     lock = merge_manager.run_lock(ctx_of(live).project)
     assert lock.acquire(blocking=False)
     try:
-        assert "already in progress" in chat("/merge")
+        assert "still checking the merge line" in chat("/merge")
     finally:
         lock.release()
 

@@ -8,6 +8,13 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
 
 ## The merge line: one PR at a time per repo and base branch
 
+- **One run at a time, and a person waits.** A merge run holds the repo's `run_lock`; the minute check holds it while it
+  asks GitHub about each PR. A merge that a person or the board manager asked for (Start merging, Retry merge, `/merge`,
+  the manager's "retry merge"; all through `run_merge_manager`) waits for the lock up to `merge_manager.LOCK_WAIT_S`
+  (30 s) in a worker thread, so other requests are answered meanwhile, and reads the board after it got the lock. If the
+  lock is still taken, the answer is 409 `merge_busy` ("mifal is still checking the merge line. Try again in a
+  minute.") and the server log has a warning with the reason and how long it waited. The minute tick never waits: it
+  skips the board and comes back a minute later.
 - **One line per `(repo, base branch)`**, shared by every board of the repo (`Runtime.line_holders`, keyed by the base).
   At most one PR of a line is in its turn; the others run nothing: no rebase, no CI wait, no polling.
 - **Joining.** A card that passes the gates (`_decide(..., stage=True)`) gets a position at the **bottom** of its line:
