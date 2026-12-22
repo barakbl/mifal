@@ -8,7 +8,7 @@ function inline(text: string, onLink: (target: string) => void, key: string): Re
   return text.split(INLINE).filter(Boolean).map((part, i) => {
     const k = `${key}-${i}`
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return <strong key={k}>{part.slice(2, -2)}</strong>
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) return <code key={k} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{part.slice(1, -1)}</code>
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) return <code key={k} className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] [overflow-wrap:anywhere]">{part.slice(1, -1)}</code>
     if (part.startsWith('[[') && part.endsWith(']]')) {
       const target = part.slice(2, -2).split(/[|#]/)[0].trim()
       const label = part.slice(2, -2).split('|').pop()!.trim()
@@ -51,11 +51,11 @@ export function parseBlocks(md: string): Block[] {
 
 export function NoteMarkdown({ text, onLink, className = '' }: { text: string; onLink: (target: string) => void; className?: string }) {
   return (
-    <div className={`space-y-2.5 text-sm leading-relaxed ${className}`}>
+    <div className={`min-w-0 space-y-2.5 text-sm [overflow-wrap:anywhere] leading-relaxed ${className}`}>
       {parseBlocks(text).map((b, i) => {
         const key = `b${i}`
         if (b.kind === 'h') return <p key={key} role="heading" aria-level={b.level + 1} className={b.level === 1 ? 'pt-1 text-base font-semibold' : 'pt-1 text-sm font-semibold'}>{inline(b.text, onLink, key)}</p>
-        if (b.kind === 'code') return <pre key={key} className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{b.text}</pre>
+        if (b.kind === 'code') return <pre key={key} className="max-w-full overflow-x-auto whitespace-pre rounded-md bg-muted p-3 font-mono text-xs [overflow-wrap:normal]">{b.text}</pre>
         if (b.kind === 'ul' || b.kind === 'ol') {
           const Tag = b.kind
           return <Tag key={key} className={`space-y-1 pl-5 ${b.kind === 'ul' ? 'list-disc' : 'list-decimal'}`}>{b.items.map((it, j) => <li key={j}>{inline(it, onLink, `${key}-${j}`)}</li>)}</Tag>
