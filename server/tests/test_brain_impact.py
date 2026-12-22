@@ -158,12 +158,11 @@ def test_a_switched_off_note_is_chosen_by_failure_or_files_but_not_as_filler(bra
     assert by_failure.reasons == {WARNS: "failure"}
 
 
-def test_the_owner_switch_restores_filler_use(brain_dir: Path, engine) -> None:
+def test_the_owner_switch_restores_filler_state(brain_dir: Path, engine) -> None:
     vault = make_vault(brain_dir, updated="2026-10-01")
     brain_impact.turn_filler_on(engine, OTHER, NOW)
     off = brain_impact.filler_off_set(engine, vault, R, NOW)
     assert OTHER not in off and WARNS in off
-    assert OTHER in brain_pack.select(vault, R, "coder", [], "", filler_off=off).ids
     assert OTHER in brain_impact.filler_off_set(engine, vault, R, NOW + timedelta(days=31))  # the 30 days count again
 
 

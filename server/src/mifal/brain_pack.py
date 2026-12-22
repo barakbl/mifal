@@ -1,4 +1,4 @@
-"""The scoped brain pack of a prompt: a short core and 6 to 8 full notes chosen by the files the step touches
+"""The scoped brain pack of a prompt: a short core and up to 8 full notes chosen by the files the step touches
 (docs/brain.md, "Scoped pack"; toggle `mifal-260-brain-pack`).
 
 Pure: no clock, no randomness, no network. The same vault, files, texts and counters give the same pack.
@@ -15,10 +15,16 @@ from . import brain_index
 from .brain import Vault, hub_for_repo, truncate_words, word_count
 
 MAX_NOTES = 8
-MIN_NOTES = 6
 SECTION_CAP = 8 * 1024  # bytes, the whole brain section
 CORE_MAX_WORDS = 300
 _QUERY_TERMS = 40
+# A text match needs `TEXT_MIN_RARE_TERMS` different rare words of the issue in the note, or one rare word in its title.
+# A word is rare when at most max(RARE_MIN_DOCS, RARE_SHARE of the notes) contain it.
+TEXT_MIN_RARE_TERMS = 2
+RARE_SHARE = 0.10
+RARE_MIN_DOCS = 3
+_MANAGER_NOTE_PREFIX = "how-the-owner-handles-"
+_TOKEN = re.compile(r"[a-z][a-z0-9_]{2,}")
 
 # lower = earlier, per role and note folder
 _RANK = {
@@ -45,7 +51,7 @@ class Pack:
     core: str = ""
     notes: list[tuple[str, str]] = field(default_factory=list)  # (note id, full body)
     #: why each note was picked: `failure` (names the failing test or error), `paths` (its `paths` match the files),
-    #: `text` (full-text score only) or `filler` (filled up to the minimum with no match)
+    #: or `text` (a qualified text match). `filler` (no match, filled up) only appears in the runs from before #720
     reasons: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -98,6 +104,46 @@ def _query(text: str) -> str:
         if len(seen) >= _QUERY_TERMS:
             break
     return " ".join(seen)
+
+
+def _stem(tok: str) -> str:
+    """A light stem so `handles` and `handle`, `parsers` and `parser` are one word (the full-text index stems too)."""
+    for suffix in ("ing", "es", "s"):
+        if tok.endswith(suffix) and len(tok) - len(suffix) >= 3:
+            return tok[: -len(suffix)]
+    return tok
+
+
+def _tokens(text: str) -> set[str]:
+    return {_stem(t) for t in _TOKEN.findall((text or "").lower())}
+
+
+def roles_of_note(n: dict) -> list[str]:
+    """The roles a note is for: its `roles` field; a `how-the-owner-handles-*` note without one is the manager's."""
+    roles = list(n.get("roles") or [])
+    if not roles and Path(n["path"]).name.startswith(_MANAGER_NOTE_PREFIX):
+        return ["manager"]
+    return roles
+
+
+def _text_matches(candidates: list[dict], terms: list[str]) -> set[str]:
+    """Ids of the notes that match the issue's words well enough: at least TEXT_MIN_RARE_TERMS different rare words in
+    the title or body, or one rare word in the title. One common word is not a match."""
+    if not terms or not candidates:
+        return set()
+    term_set = {_stem(t) for t in terms}
+    seen = {n["id"]: (_tokens(n["title"]), _tokens(n["body"])) for n in candidates}
+    df = {t: 0 for t in term_set}
+    for title, body in seen.values():
+        for t in term_set & (title | body):
+            df[t] += 1
+    limit = max(RARE_MIN_DOCS, int(RARE_SHARE * len(candidates)))
+    rare = {t for t, c in df.items() if 0 < c <= limit}
+    out: set[str] = set()
+    for nid, (title, body) in seen.items():
+        if rare & title or len(rare & (title | body)) >= TEXT_MIN_RARE_TERMS:
+            out.add(nid)
+    return out
 
 
 def _folder(path: str) -> str:
@@ -173,13 +219,16 @@ def select(
     use: dict[str, int] | None = None, project_root: Path | None = None, cap: int = SECTION_CAP,
     filler_off: frozenset[str] | set[str] = frozenset(),
 ) -> Pack:
-    """Choose the notes for one step. Order: notes naming the failure (a failed check), notes whose `paths` match
-    `files`, the role's kind of note, the full-text score (against the failing tests and errors, else the issue text),
-    the use counters (`use`; reviewers pass None so one round's prompts stay identical), the id.
-    Whole notes only: one that does not fit the cap is skipped. Core and framing count against `cap`.
-    `Pack.reasons` says why each note went in. Notes in `filler_off` are never taken as filler (the fill-up with no
-    match); they still go in when they match a failure, the files or the text score."""
-    candidates = brain_index.pack_candidates(vault, repo)
+    """Choose the notes for one step. Only relevant notes are candidates: one that names the failure (a failed check),
+    one whose `paths` match `files`, or one that matches the words of the failing tests and errors (else of the issue
+    text) well enough (`_text_matches`). Order: names the failure, matches the files, the full-text score, the role's
+    kind of note (a tie-breaker), the use counters (`use`; reviewers pass None so one round's prompts stay identical),
+    the id. Nothing pads the pack: 0 to MAX_NOTES notes. A note whose `roles` do not include `role` is never picked
+    (`how-the-owner-handles-*` is the manager's without the field). Whole notes only: one that does not fit the cap
+    is skipped. Core and framing count against `cap`. `Pack.reasons` says why each note went in.
+    `filler_off` is kept for callers: filler is no longer picked, so it has no effect."""
+    candidates = [n for n in brain_index.pack_candidates(vault, repo)
+                  if not (roles_of_note(n) and role not in roles_of_note(n))]
     core = core_for(vault, repo, project_root)
     tests, errors = brain_index.failure_query(failure_text) if failure_text.strip() else ([], [])
     query = _query(" ".join([*tests, *errors]) if tests or errors else issue_text)
@@ -190,35 +239,28 @@ def select(
                 scores[hit.id] = hit.score
         except (sqlite3.Error, OSError):
             pass
+    by_text = _text_matches(candidates, query.split())
     ranks = _RANK.get(role, _RANK["coder"])
     other = _OTHER_RANK.get(role, 1)
     use = use or {}
 
-    def relevant(n: dict) -> tuple[bool, bool]:
-        return _failure_match(n["body"], tests, errors), path_match(n["paths"], files)
-
-    flags = {n["id"]: relevant(n) for n in candidates}
-    candidates.sort(key=lambda n: (
-        not flags[n["id"]][0], not flags[n["id"]][1], ranks.get(_folder(n["path"]), other),
-        -scores.get(n["id"], 0.0), -use.get(n["id"], 0), n["id"],
+    flags = {n["id"]: (_failure_match(n["body"], tests, errors), path_match(n["paths"], files)) for n in candidates}
+    relevant = [n for n in candidates if any(flags[n["id"]]) or n["id"] in by_text]
+    relevant.sort(key=lambda n: (
+        not flags[n["id"]][0], not flags[n["id"]][1], -scores.get(n["id"], 0.0),
+        ranks.get(_folder(n["path"]), other), -use.get(n["id"], 0), n["id"],
     ))
     budget = cap - len(render(role=role, pack=Pack(core=core), vault=str(vault.path), repo=repo, search=True).encode("utf-8")) - 300
     chosen: list[tuple[str, str]] = []
     reasons: dict[str, str] = {}
-    for pass_relevant in (True, False):
-        for n in candidates:
-            if len(chosen) >= MAX_NOTES or (not pass_relevant and len(chosen) >= MIN_NOTES):
-                break
-            is_rel = any(flags[n["id"]]) or n["id"] in scores
-            if is_rel != pass_relevant or any(n["id"] == c for c, _ in chosen):
-                continue
-            if not is_rel and n["id"] in filler_off:
-                continue
-            size = len(f"\n\n### [[{n['id']}]]\n\n{n['body']}".encode("utf-8"))
-            if size > budget:
-                continue
-            chosen.append((n["id"], n["body"]))
-            fail, by_paths = flags[n["id"]]
-            reasons[n["id"]] = "failure" if fail else "paths" if by_paths else "text" if is_rel else "filler"
-            budget -= size
+    for n in relevant:
+        if len(chosen) >= MAX_NOTES:
+            break
+        size = len(f"\n\n### [[{n['id']}]]\n\n{n['body']}".encode("utf-8"))
+        if size > budget:
+            continue
+        chosen.append((n["id"], n["body"]))
+        fail, by_paths = flags[n["id"]]
+        reasons[n["id"]] = "failure" if fail else "paths" if by_paths else "text"
+        budget -= size
     return Pack(core=core, notes=chosen, reasons=reasons)

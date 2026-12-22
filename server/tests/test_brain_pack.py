@@ -26,8 +26,10 @@ def vault(brain_dir: Path) -> Vault:
     return Vault(brain_dir).ensure()
 
 
-def _note(kind: str, body: str, paths: list[str] | None = None) -> str:
+def _note(kind: str, body: str, paths: list[str] | None = None, roles: list[str] | None = None) -> str:
     meta: dict = {"type": kind, "repos": [R], "sources": []}
+    if roles is not None:
+        meta["roles"] = roles
     if paths is not None:
         meta["paths"] = paths
     return brain.make_note(meta, body)
@@ -107,13 +109,13 @@ def test_failure_names_the_test_over_command_words(vault: Vault) -> None:
 
 def test_role_order_of_kinds(vault: Vault) -> None:
     _merge(vault, {
-        **_gotcha("g", "# G\n\ngotcha"),
-        f"repos/{R}/decisions/d.md": _note("decision", "# D\n\ndecision"),
-        f"repos/{R}/conventions/c.md": _note("convention", "# C\n\nconvention"),
+        **_gotcha("g", "# G\n\ngotcha", ["web/**"]),
+        f"repos/{R}/decisions/d.md": _note("decision", "# D\n\ndecision", ["web/**"]),
+        f"repos/{R}/conventions/c.md": _note("convention", "# C\n\nconvention", ["web/**"]),
     })
 
     def kinds(role: str) -> list[str]:
-        return [i.split("/")[3] for i in _select(vault, role=role, files=[]).ids]
+        return [i.split("/")[3] for i in _select(vault, role=role).ids]
 
     assert kinds("planner") == ["decisions", "conventions", "gotchas"]
     assert kinds("coder")[0] == "gotchas" and kinds("reviewer")[0] == "conventions"
@@ -214,7 +216,6 @@ def test_each_chosen_note_gets_a_reason(vault: Vault) -> None:
     _merge(vault, {
         **_gotcha("names-test", "# Flaky\n\n`test_merge_stage_after_rebase` needs `npm ci` first.", ["docs/**"]),
         **_gotcha("scoped", "# Scoped\n\nweb stuff", ["web/**"]),
-        **_gotcha("texty", "# Texty\n\nthe quokka parser misreads tokens", ["docs/**"]),
         **_gotcha("filler", "# Filler\n\nnothing alike", ["docs/**"]),
     })
     tail = "FAILED tests/test_merge.py::test_merge_stage_after_rebase - assert 1 == 2"
@@ -222,18 +223,18 @@ def test_each_chosen_note_gets_a_reason(vault: Vault) -> None:
     base = f"repos/{R}/gotchas/"
     assert pack.reasons[base + "names-test"] == "failure"
     assert pack.reasons[base + "scoped"] == "paths"
-    assert pack.reasons[base + "filler"] == "filler"
+    assert base + "filler" not in pack.ids
     assert set(pack.reasons) == set(pack.ids)
-    assert set(pack.reasons.values()) <= {"failure", "paths", "text", "filler"}
+    assert set(pack.reasons.values()) <= {"failure", "paths", "text"}
 
 
-def test_a_step_without_a_failure_has_only_paths_and_filler_reasons(vault: Vault) -> None:
+def test_a_step_without_a_failure_has_only_paths_reasons(vault: Vault) -> None:
     _merge(vault, {**_gotcha("scoped", "# Scoped\n\nweb", ["web/**"]), **_gotcha("other", "# Other\n\nzzz", ["docs/**"])})
     pack = _select(vault)
-    assert set(pack.reasons.values()) == {"paths", "filler"}
+    assert pack.reasons == {f"repos/{R}/gotchas/scoped": "paths"}
 
 
-def test_filler_off_skips_filler_but_keeps_matches(vault: Vault) -> None:
+def test_filler_off_changes_nothing_because_filler_is_never_picked(vault: Vault) -> None:
     base = f"repos/{R}/gotchas/"
     _merge(vault, {
         **_gotcha("scoped", "# Scoped\n\nweb", ["web/**"]),
@@ -241,13 +242,108 @@ def test_filler_off_skips_filler_but_keeps_matches(vault: Vault) -> None:
         **_gotcha("other", "# Other\n\nzzz", ["docs/**"]),
     })
     off = frozenset({base + "stale"})
-    pack = _select(vault, filler_off=off)
-    assert base + "stale" not in pack.ids and base + "other" in pack.ids and base + "scoped" in pack.ids
-    by_failure = _select(vault, filler_off=off, failure_text="FAILED tests/t.py::test_x_stale")
-    assert by_failure.reasons[base + "stale"] == "failure"
-    by_files = _select(vault, filler_off=off, files=["docs/a.md"])
-    assert by_files.reasons[base + "stale"] == "paths"
-    assert base + "stale" in _select(vault).ids
+    assert _select(vault, filler_off=off) == _select(vault) and _select(vault).ids == [base + "scoped"]
+    assert _select(vault, filler_off=off, failure_text="FAILED tests/t.py::test_x_stale").reasons[base + "stale"] == "failure"
+    assert _select(vault, filler_off=off, files=["docs/a.md"]).reasons[base + "stale"] == "paths"
+
+
+# ---- relevance, minimum, no padding, roles (#720) ---------------------------------------------------------
+
+
+def test_planner_gets_the_relevant_convention_and_no_unrelated_decision(vault: Vault) -> None:
+    base = f"repos/{R}"
+    _merge(vault, {
+        f"{base}/decisions/d1.md": _note("decision", "# Parking\n\nA workflow parks refuses conflict"),
+        f"{base}/decisions/d2.md": _note("decision", "# Phone audit\n\nTime limit per side settings"),
+        f"{base}/decisions/d3.md": _note("decision", "# Partial create\n\nDialog stays open with notice"),
+        f"{base}/conventions/c.md": _note("convention", "# Quokka tokens\n\nThe quokka parser reads tokens in order"),
+    })
+    pack = _select(vault, role="planner", files=[], issue="Make the quokka parser read tokens faster")
+    assert pack.ids == [f"{base}/conventions/c"]
+
+
+def test_failure_and_paths_stay_first_over_text_and_kind(vault: Vault) -> None:
+    base = f"repos/{R}"
+    _merge(vault, {
+        f"{base}/gotchas/by-failure.md": _note("gotcha", "# Misc\n\n`test_zeta_case` is flaky", ["docs/**"]),
+        f"{base}/gotchas/by-path.md": _note("gotcha", "# Other\n\nnothing alike", ["web/**"]),
+        f"{base}/decisions/texty.md": _note("decision", "# Quokka parser tokens\n\nquokka parser tokens everywhere"),
+    })
+    pack = _select(vault, role="planner", issue="quokka parser tokens", failure_text="FAILED tests/t.py::test_zeta_case")
+    assert pack.ids == [f"{base}/gotchas/by-failure", f"{base}/gotchas/by-path"]  # the failure's words are the text query
+    pack = _select(vault, role="planner", issue="quokka parser tokens")
+    assert pack.ids == [f"{base}/gotchas/by-path", f"{base}/decisions/texty"]
+    assert pack.reasons == {f"{base}/gotchas/by-path": "paths", f"{base}/decisions/texty": "text"}
+
+
+def test_one_common_word_is_not_a_text_match(vault: Vault) -> None:
+    base = f"repos/{R}/gotchas/"
+    files = {f"{base}n{i}.md": _note("gotcha", f"# Note {i}\n\nThe pipeline word appears here {i}") for i in range(10)}
+    _merge(vault, files)
+    assert _select(vault, files=[], issue="pipeline changes").ids == []  # in every note: not rare, not in a title
+    _merge(vault, {f"{base}rare.md": _note("gotcha", "# Rare\n\nzebra stripes pipeline")})
+    assert _select(vault, files=[], issue="zebra pipeline").ids == []  # one rare word only
+    assert _select(vault, files=[], issue="zebra stripes pipeline").ids == [f"{base}rare"]  # two rare words
+
+
+def test_a_common_word_in_the_titles_is_not_a_text_match(vault: Vault) -> None:
+    base = f"repos/{R}/gotchas/"
+    _merge(vault, {f"{base}c{i}.md": _note("gotcha", f"# Workflow page {i}\n\nbody {i}") for i in range(10)})
+    assert _select(vault, files=[], issue="workflow trouble").ids == []
+
+
+def test_plural_and_singular_are_one_word(vault: Vault) -> None:
+    base = f"repos/{R}/gotchas/"
+    _merge(vault, {f"{base}t.md": _note("gotcha", "# Zebra crossing\n\nbody"), f"{base}u.md": _note("gotcha", "# Other\n\nbody")})
+    assert _select(vault, files=[], issue="the zebras problem").ids == [f"{base}t"]
+
+
+def test_a_word_of_the_title_is_a_text_match(vault: Vault) -> None:
+    base = f"repos/{R}/gotchas/"
+    _merge(vault, {f"{base}t.md": _note("gotcha", "# Zebra crossing\n\nbody"), f"{base}u.md": _note("gotcha", "# Other\n\nbody")})
+    assert _select(vault, files=[], issue="the zebra problem").ids == [f"{base}t"]
+
+
+def test_two_relevant_notes_make_a_pack_of_two(vault: Vault) -> None:
+    base = f"repos/{R}/gotchas/"
+    _merge(vault, {
+        **{f"{base}x{i}.md": _note("gotcha", f"# X{i}\n\nunrelated {i}") for i in range(7)},
+        f"{base}a.md": _note("gotcha", "# A\n\nscoped", ["web/**"]),
+        f"{base}b.md": _note("gotcha", "# B\n\nscoped too", ["web/**"]),
+    })
+    assert len(_select(vault).notes) == 2
+
+
+@pytest.mark.parametrize("role", ["planner", "coder", "reviewer", "repairer"])
+def test_manager_notes_reach_no_other_role(vault: Vault, role: str) -> None:
+    base = f"repos/{R}"
+    _merge(vault, {
+        f"{base}/conventions/how-the-owner-handles-ci.md": _note("convention", "# How the owner handles ci\n\nweb", ["web/**"]),
+        f"{base}/conventions/m.md": _note("convention", "# M\n\nweb", ["web/**"], roles=["manager"]),
+        f"{base}/conventions/both.md": _note("convention", "# Both\n\nweb", ["web/**"], roles=["Manager", role]),
+        f"{base}/conventions/ok.md": _note("convention", "# Ok\n\nweb", ["web/**"]),
+    })
+    assert _select(vault, role=role).ids == [f"{base}/conventions/both", f"{base}/conventions/ok"]
+    ids = {n["id"] for n in brain_index.pack_candidates(vault, R)}
+    assert f"{base}/conventions/m" in ids and f"{base}/conventions/how-the-owner-handles-ci" in ids  # the index keeps them
+
+
+def test_roles_of_reads_a_string_or_a_list() -> None:
+    assert brain_index.roles_of({"roles": "Manager"}) == ["manager"]
+    assert brain_index.roles_of({"roles": ["planner", " Coder "]}) == ["planner", "coder"]
+    assert brain_index.roles_of({}) == [] and brain_index.roles_of({"roles": 3}) == []
+
+
+def test_a_round_of_reviewers_gets_the_same_section_byte_for_byte(vault: Vault) -> None:
+    base = f"repos/{R}/gotchas/"
+    _merge(vault, {
+        f"{base}a.md": _note("gotcha", "# A\n\nalpha", ["web/**"]), f"{base}b.md": _note("gotcha", "# B\n\nbeta", ["web/**"]),
+        f"{base}c.md": _note("gotcha", "# Quokka parser\n\nquokka parser"),
+    })
+    def section() -> str:
+        pack = _select(vault, role="reviewer", use=None, issue="quokka parser")
+        return brain_pack.render(role="reviewer", pack=pack, vault=str(vault.path), repo=R, search=True)
+    assert section() == section() and "quokka" in section()
 
 
 # ---- the one-time pass ---------------------------------------------------------------------------
