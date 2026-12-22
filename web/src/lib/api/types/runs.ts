@@ -152,7 +152,7 @@ export interface Activation { node_id: string; via_edge: string | null; parents:
 export interface JoinState { arrived: string[] }
 
 /** #1308: the effort tip's decision, kept in run.json */
-export interface TipEffortRecord { mode: 'on' | 'compare'; hard: boolean; group: 'high' | 'medium' | 'easy'; from: string | null; to: string | null; reason: string }
+export interface TipEffortRecord { mode: 'on' | 'compare'; hard: boolean; group: 'high' | 'medium' | 'easy' | 'low'; own_setting?: boolean | null; from: string | null; to: string | null; reason: string }
 
 export interface RunRecord {
   schema_version: 1

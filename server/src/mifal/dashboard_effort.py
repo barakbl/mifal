@@ -1,6 +1,9 @@
 """Effort comparison (issue #1308, docs/dashboard.md "Model tips"): hard tickets on high against hard tickets on medium
 against easy ones. Counted by code from the `run.json` files; no model runs.
 
+A run is put in its group by the effort that ran (issue #1326); a hard run at low effort, and every run where the
+ticket's own model or effort was in force, are left out (older records: `model_changes` and the reason decide).
+
 Older runs have no `tip_effort`: the Planner's tip and the effort the Coder ran at give the group, and a Coder with no
 recorded effort counts as medium ("default effort")."""
 
@@ -60,8 +63,13 @@ def parse_run(data: dict) -> _Run | None:
     record = data.get("tip_effort")
     default_effort = False
     group: str | None
-    if isinstance(record, dict) and record.get("group") in ("high", "medium", "easy"):
-        group = {"high": "hard_high", "medium": "hard_medium", "easy": "easy"}[record["group"]]
+    if isinstance(record, dict) and record.get("group") in ("high", "medium", "easy", "low"):
+        group = {"high": "hard_high", "medium": "hard_medium", "easy": "easy", "low": None}[record["group"]]
+        own = record.get("own_setting")
+        if own is None:  # stored before #1326
+            own = bool(data.get("model_changes")) or record.get("reason") == "the ticket's own setting wins"
+        if own:
+            group = None
     elif not _is_hard_tip(tip):
         group = "easy"
     else:

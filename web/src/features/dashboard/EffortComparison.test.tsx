@@ -24,7 +24,7 @@ describe('EffortComparison', () => {
     expect(screen.queryByTestId('effort-few-hard_high')).toBeNull()
   })
 
-  it('counts the runs left out because the owner changed the model or effort', () => {
+  it('counts the runs left out set by hand or at low effort', () => {
     renderWithProviders(<EffortComparison comparison={makeEffortComparison()} />)
     expect(screen.getByTestId('effort-excluded')).toHaveTextContent('2 runs left out')
   })

@@ -75,7 +75,7 @@ export function EffortComparison({ comparison }: { comparison: DashEffortCompari
           </div>
           {comparison.owner_excluded > 0 && (
             <p className="text-xs text-muted-foreground" data-testid="effort-excluded">
-              {comparison.owner_excluded} {comparison.owner_excluded === 1 ? 'run' : 'runs'} left out: you changed the model or effort.
+              {comparison.owner_excluded} {comparison.owner_excluded === 1 ? 'run' : 'runs'} left out: set by hand, or ran at low effort.
             </p>
           )}
         </div>

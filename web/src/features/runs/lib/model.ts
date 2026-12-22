@@ -436,7 +436,9 @@ export function formatCoderTip(tip: CoderTip, ran?: Pick<StepRecord, 'model' | '
   const parts = ran ? [ran.model ? modelFamily(ran.model) : null, ran.effort ?? null].filter(Boolean) : []
   if (parts.length === 0) return base
   let suffix = ''
-  if (applied?.hard && applied.mode === 'compare' && applied.group === 'medium') suffix = ` (compare: stays on ${applied.to ?? 'medium'})`
+  if (applied?.own_setting) suffix = ' (your setting)'
+  else if (applied?.hard && applied.group === 'low') suffix = ' (low effort: left out of the comparison)'
+  else if (applied?.hard && applied.mode === 'compare' && applied.group === 'medium') suffix = ` (compare: stays on ${applied.to ?? 'medium'})`
   else if (applied?.hard && applied.from !== applied.to && applied.reason.startsWith('raised')) suffix = ' (raised by the tip)'
   return `${base}, ran: ${parts.join(' · ')}${suffix}`
 }

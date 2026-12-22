@@ -26,6 +26,14 @@ def run(tip_model="opus", tip_effort="high", *, group=None, ran=None, rounds=1, 
     return data
 
 
+def stored(group, *, own=None, reason="r", **kw) -> dict:
+    data = run(group=group, **kw)
+    data["tip_effort"]["reason"] = reason
+    if own is not None:
+        data["tip_effort"]["own_setting"] = own
+    return data
+
+
 def parsed(*runs: dict):
     return [de.parse_run(r) for r in runs]
 
@@ -62,6 +70,29 @@ def test_an_old_run_without_an_effort_counts_as_medium_and_is_marked():
 def test_an_owner_change_is_left_out_and_counted():
     cmp = de.compare(parsed(run(group="high", changes=True), run(group="high"), run("sonnet", "low", group="easy", changes=True)))
     assert cmp.owner_excluded == 2 and groups(cmp)["hard_high"].runs == 1 and groups(cmp)["easy"].runs == 0
+
+
+def test_both_cases_of_the_table_are_grouped_by_the_effort_that_ran():
+    # compare, odd ticket, the Coder already at high: the record now says high
+    assert parsed(stored("high", own=False, ran="high"))[0].group == "hard_high"
+    # a retry of a hard ticket the owner set to low: left out
+    assert parsed(stored("low", own=True, ran="low"))[0].group is None
+
+
+def test_an_owners_model_on_a_retry_is_left_out_without_model_changes():
+    assert parsed(stored("high", own=True))[0].group is None  # no model_changes in this run.json
+
+
+def test_a_hard_run_at_low_effort_is_left_out_even_without_the_owner():
+    assert parsed(stored("low", own=False, ran="low"))[0].group is None
+
+
+def test_a_stored_run_without_the_new_field_reads_as_before():
+    assert parsed(stored("high"))[0].group == "hard_high"
+    assert parsed(stored("medium"))[0].group == "hard_medium"
+    assert parsed(stored("easy"))[0].group == "easy"
+    assert parsed(stored("high", changes=True))[0].group is None
+    assert parsed(stored("high", reason="the ticket's own setting wins"))[0].group is None
 
 
 def test_runs_without_a_tip_or_unfinished_do_not_count():

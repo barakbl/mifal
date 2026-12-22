@@ -37,7 +37,9 @@ class TipEffortRecord(BaseModel):
 
     mode: Literal["on", "compare"]
     hard: bool
-    group: Literal["high", "medium", "easy"]  # medium = a hard ticket that stayed
+    # the effort that ran: high = hard on high, medium = hard on medium, low = hard below medium (left out)
+    group: Literal["high", "medium", "easy", "low"]
+    own_setting: bool | None = None  # the ticket's own model or effort was in force (None: stored before #1326)
     from_: str | None = Field(None, alias="from")  # the effort without the tip
     to: str | None = None  # the effort the Coder started with
     reason: str = ""
