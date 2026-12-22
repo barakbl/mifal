@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from engine_stubs import wait_for
 from fastapi.testclient import TestClient
 
 from mifal import self_update
@@ -461,8 +462,7 @@ def test_force_applies_with_a_running_merge_stage(repos, tools):
     async def go():
         await u.check()
         await u.apply()
-        await asyncio.sleep(0.05)
-        assert u.state().status == "waiting"
+        await wait_for(lambda: u.state().status == "waiting")
         await u.apply(force=True)
         await settle(u)
 
@@ -479,8 +479,7 @@ def test_force_applies_with_running_runs(repos, tools):
     async def go():
         await u.check()
         await u.apply()
-        await asyncio.sleep(0.05)
-        assert u.state().status == "waiting"
+        await wait_for(lambda: u.state().status == "waiting")
         await u.apply(force=True)
         await settle(u)
 

@@ -161,7 +161,7 @@ def test_sync_now_does_not_wait_for_the_first_syncs(tmp_path):
     from engine_stubs import Harness, wait_for
 
     async def main():
-        h = Harness(tmp_path)
+        h = Harness(tmp_path, loops=("sync", "scheduler", "merge"))
         gate = FirstSyncGate(places=1, call_later=FakeTimers())
         gate.begin()
         rt = h.rt

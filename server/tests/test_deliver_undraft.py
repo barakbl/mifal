@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from test_ci_node import checks, ci_harness, fast_waits, finish, pr_of, run  # noqa: F401  (fast_waits: fixture)
+from test_ci_node import checks, ci_harness, still_clock, finish, pr_of, run  # noqa: F401  (still_clock: fixture)
 
 from mifal.github import undraft as undraft_mod
 from mifal.runtime.ports import GitHubGraphQLError

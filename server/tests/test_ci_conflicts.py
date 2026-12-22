@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from engine_stubs import wait_for
-from test_ci_node import ci_harness, ci_steps, fast_waits, finish, pr_of as first_pr  # noqa: F401 - autouse clock
+from test_ci_node import ci_harness, ci_steps, still_clock, finish, pr_of as first_pr  # noqa: F401 - autouse clock
 from test_ci_stacked import ci_outcomes, run_with_green_ci
 from test_stacked_runs import Clone, coder, make, remote, stack_events
 
@@ -159,7 +159,7 @@ def test_a_mergeable_that_is_not_computed_yet_is_waited_out(tmp_path):
     asyncio.run(main())
 
 
-def test_no_checks_after_the_limit_is_said_in_the_summary_and_an_event_and_ci_then_goes_on(tmp_path):
+def test_no_checks_after_the_limit_is_said_in_the_summary_and_an_event_and_ci_then_goes_on(tmp_path, still_clock):
     async def main():
         h = ci_harness(tmp_path)
         await h.rt.start()
@@ -167,6 +167,8 @@ def test_no_checks_after_the_limit_is_said_in_the_summary_and_an_event_and_ci_th
 
         async def driver():
             pr = await first_pr(h)
+            await wait_for(lambda: ci_steps(h, n))
+            still_clock.go(minutes=30)  # well past the 10 minutes without a check, well before the end of the wait (60)
             step = await wait_for(lambda: (s := ci_steps(h, n)) and s[0].summary.startswith("No CI started on") and s[0])
             assert step.summary.startswith(f"No CI started on {pr.head_sha[:7]} after 10 min")
             await asyncio.sleep(0.05)  # later polls keep the text while it is still empty

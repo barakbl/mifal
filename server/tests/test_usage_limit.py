@@ -146,7 +146,7 @@ def _harness(tmp_path, **kw) -> tuple[Harness, Clock, LimitedAgent]:
 async def settle(h: Harness) -> None:
     """Sync and let the scheduler work until no run task is left; a run held back by the limit stays queued."""
     await h.rt.sync_now()
-    await asyncio.sleep(0.5)
+    await h.rt.tick()  # one pass of the scheduler: what may start has started
     await wait_for(lambda: not h.rt._run_tasks)
 
 

@@ -15,7 +15,7 @@ import logging
 import shutil
 import threading
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Collection
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -251,15 +251,42 @@ FLAKY_CLEANED = "flaky_registry_cleaned_614"  # the one-time cleanup of the 7-8 
 FLAKY_CLEANED_726 = "flaky_registry_cleaned_726"  # the second one: the 7-10 Dec base records with no text (#726)
 
 
+#: The background loops and one-time backfills an owner starts, by name (`Runtime(loops=...)`), in start order. Each one
+#: acts on its own clock: `scheduler` starts queued runs, `sync` reads GitHub, `merge` presses Merge on every board.
+LOOPS: dict[str, tuple[str, str | None]] = {  # name -> (coroutine method, task name)
+    "sync": ("_sync_loop", None),
+    "scheduler": ("_scheduler_loop", None),
+    "merge": ("_merge_loop", None),
+    "follow_up_backfill": ("_follow_up_backfill", None),  # one-time; cancelled with the loops
+    "follow_up_duplicates": ("_follow_up_duplicates", None),  # one-time duplicate merge
+    "findings_backfill": ("_findings_backfill", None),  # one-time, no agent calls
+    "disk": ("_disk_loop", None),
+    "leftovers": ("_leftover_loop", "mifal-leftovers"),
+    "manager": ("_manager_loop", "mifal-manager"),
+    "scorecard_backfill": ("_scorecard_backfill", "mifal-scorecard-backfill"),  # one-time
+    "challenger": ("_challenger_loop", "mifal-challenger"),
+}
+
+
+def loop_names(loops: bool | Collection[str]) -> frozenset[str]:
+    """`Runtime(loops=...)` as names: True is all of them, False none. An unknown name is an error, not a silent no-op."""
+    if isinstance(loops, bool):
+        return frozenset(LOOPS) if loops else frozenset()
+    names = frozenset([loops] if isinstance(loops, str) else loops)
+    if unknown := names - LOOPS.keys():
+        raise ValueError(f"unknown loop(s) {', '.join(sorted(unknown))}; known: {', '.join(LOOPS)}")
+    return names
+
+
 class Runtime:
     def __init__(
         self, project: Project, engine: Engine, bus: Bus, *, mode: Literal["ui", "headless"] = "ui",
         ports: Ports | None = None, slots: RunSlots | None = None, repo_id: str | None = None,
-        loops: bool = True, usage_limit: UsageLimit | None = None,
+        loops: bool | Collection[str] = True, usage_limit: UsageLimit | None = None,
     ) -> None:
-        #: False: `start` takes the lock and recovers, but runs no background loop or backfill (frozen tests drive
-        #: `sync_now` / `tick` themselves)
-        self._loops_on = loops
+        #: Which of `LOOPS` run after `start` (True: all, what a server does). With none, `start` takes the lock and
+        #: recovers and nothing moves by itself: tests drive `sync_now` / `tick`, or name the one loop they need.
+        self._loops_on = loop_names(loops)
         self.project = project
         self.engine = engine
         self.bus = bus
@@ -504,20 +531,11 @@ class Runtime:
                     self.bus.runtime()
                     self.bus.board()
                     return
-                if self.first_sync_gate is not None:
+                if self.first_sync_gate is not None and "sync" in self._loops_on:
                     self.first_sync_gate.expect(self.repo_key)
                 self._loops = [
-                    asyncio.create_task(self._sync_loop()),
-                    asyncio.create_task(self._scheduler_loop()),
-                    asyncio.create_task(self._merge_loop()),
-                    asyncio.create_task(self._follow_up_backfill()),  # one-time; cancelled with the loops
-                    asyncio.create_task(self._follow_up_duplicates()),  # one-time duplicate merge
-                    asyncio.create_task(self._findings_backfill()),  # one-time, no agent calls
-                    asyncio.create_task(self._disk_loop()),
-                    asyncio.create_task(self._leftover_loop(), name="mifal-leftovers"),
-                    asyncio.create_task(self._manager_loop(), name="mifal-manager"),
-                    asyncio.create_task(self._scorecard_backfill(), name="mifal-scorecard-backfill"),  # one-time
-                    asyncio.create_task(self._challenger_loop(), name="mifal-challenger"),
+                    asyncio.create_task(getattr(self, method)(), name=task_name)
+                    for name, (method, task_name) in LOOPS.items() if name in self._loops_on
                 ]
                 log.info("runtime started (%s) for %s", self.mode, self.project.root)
             else:

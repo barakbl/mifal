@@ -33,6 +33,41 @@ Run it while another suite runs, because load is what exposes timing bugs.
 
 No test is skipped by the local suite. CI retries server tests once and mifal records every retry: see "Flaky tests in CI" below.
 
+## What made the tests flaky
+
+From 28 Nov to 21 Dec 2026, 1,511 full CI runs held 221 flakes (failed, then passed on the same commit) in 92 different
+tests. Fixing them one test at a time did not converge: each fix was right, but most of the new ones (26 of 37 on 18-21 Dec)
+came from two habits of the shared fixtures (the first two below), which hit another test each time. The other 11 had causes of their own.
+`test_test_infra.py::test_no_test_runs_the_whole_engine_or_a_multiplied_clock` now rejects those two.
+
+### A still engine
+
+The `live` fixture and the engine `Harness` ran the whole production engine: every background loop (sync, merge, manager,
+backfills...) on its own clock, while the test wrote rows and pressed buttons. Two drivers of one engine collide now and
+then, each time in another test: "a merge run is already in progress" alone was 24 flakes in 22 tests.
+
+Now an engine in a test stands still. `Runtime(loops=...)` takes the names of the loops to start (`engine.LOOPS`;
+production starts all of them), and a test names what it needs:
+
+- `live` / `app_client`: no loop. A test that needs one says so: `@pytest.mark.engine("scheduler")` (or `pytestmark`).
+- `Harness`: only `scheduler`, which starts the queued runs. Set `h.loops` for more.
+- Everything else is a call: `sync_now()`, `tick(live)`, `run_to_idle()`. A pass happens when the test asks for it.
+- One test runs every loop, `test_a_server_with_every_loop_running_takes_a_ticket_to_done_by_itself`, and asserts only the end.
+
+### Time that stands still
+
+The "fake" clocks were the real one times 1,000 or 5,000, so a runner that stalled for a second lost 16 or 83 "minutes"
+and a limit expired. `timing.StillClock` does not move while the code polls. A test about time passing says how much:
+`still_clock.go(minutes=30)`, or `go()` for no end. The minutes count from the call, not from the start of the code's own
+wait, so wait for that first or pick a number well between two limits.
+
+### A home of its own
+
+`monkeypatch.undo()` in the middle of a test also took back the suite's own patches: its `MIFAL_HOME`, its brain, no process
+scan. The rest of the test ran in a home that all xdist workers shared, so another worker's setting could stop it. The
+suite's patches are now in `suite_patch` (`tests/conftest.py`), which `undo()` does not reach. An autouse fixture uses
+`suite_patch`, a test uses `monkeypatch`.
+
 ## Flaky tests in CI
 
 A red GitHub check on a task's PR used to need a person. Five layers now deal with a flaky test, in this order. A flaky
@@ -246,7 +281,9 @@ machine for 40 minutes, and the `pgrep -f` pattern matched the waiting shell's o
 ### Hunting a race: `-p chaos`
 
 `server/tests/chaos.py` is a pytest plugin that makes timing worse on purpose: with `--chaos-delay S` it sleeps a random
-0..S seconds before a started thread begins to run and at one event-loop turn in twenty. A test that depends on "that
+0..S seconds before a started thread begins to run, at one event-loop turn in twenty and before one pool work item in
+twenty, and a tenth of that before one database statement in twenty. The last two make the code hold its locks for longer;
+without them the plugin could not see two drivers of one engine collide. A test that depends on "that
 thread is surely done by now" breaks the way a loaded CI runner breaks it. The header prints the seed; `--chaos-seed N`
 replays the delays. Off (the default) it does nothing.
 
@@ -262,8 +299,10 @@ replace the variable: in a mifal agent's shell `PYTHONPATH` already holds the te
 ### Nightly flake hunt
 
 `.github/workflows/flake-hunt.yml` runs on a schedule (02:17 UTC) and by hand (`workflow_dispatch`), never for a pull
-request, so it cannot fail one. The whole suite runs three times with `--reruns 0`: plain, with `-p chaos --chaos-delay 0.3`, and in
-random order (`-p randomly`, `pytest-randomly`; the seed is printed in the log: rerun with `-p randomly --randomly-seed=N`).
+request, so it cannot fail one. The whole suite runs with `--reruns 0`: plain, and in random order (`-p randomly`,
+`pytest-randomly`; the seed is printed in the log: rerun with `-p randomly --randomly-seed=N`). A run started by hand adds a
+pass with `-p chaos --chaos-delay 0.3`. It left the schedule on 22 Dec 2026: it took an hour a night, and the main
+causes of the flakes are fixed at the root ("What made the tests flaky").
 The normal runs keep random order off (`addopts = -p no:randomly`). Artifacts: `flake-hunt-plain`, `flake-hunt-chaos`,
 `flake-hunt-random` (the JUnit reports) and `flake-hunt-rerun-text-<mode>` (empty with no retries).
 
@@ -275,7 +314,8 @@ like a retry in a PR. The hunt's jobs never count for main's health (`base_healt
 
 The `stability` job of `ci.yml` (pull requests only, `continue-on-error`, not in the `test` gate) runs every added or
 changed `server/tests/test_*.py` 5 times with `--reruns 0` and once with the chaos delay, in parallel (`-n auto`,
-`scripts/stability.py`), and uploads `stability-report`. mifal's merge never waits for it: running, failed or timed out,
+`scripts/stability.py`), and uploads `stability-report`. It has 12 minutes: a PR that changes many test files gets the rounds
+that fit, and the report says how many ran. mifal's merge never waits for it: running, failed or timed out,
 it is not a counted check (`merge_manager.OPTIONAL_CHECKS`, like `quarantine`). When a test failed in any run, mifal posts one comment per PR head (`<!-- mifal:stability:... -->`,
 like the test-time warning) and the run's Merge section shows "Not stable: ...". The merge is not blocked. When the job has been quiet
 for a week, make it required: `docs/ci.md`, "Making the stability job required".
@@ -301,7 +341,8 @@ to the Flaky tests panel.
 ### Rules for new tests
 
 No `time.sleep` to wait for something, no assertion on elapsed seconds outside `perf`/`timing`, no hand-written run under a
-live runtime (use `run_to_idle`), a fake clock for anything timed, no task or thread left running. They are in `CLAUDE.md`, in the
+live runtime (use `run_to_idle`), no whole engine (name the loops), `timing.StillClock` for anything timed and never a real
+clock times a factor, no task or thread left running. They are in `CLAUDE.md`, in the
 Coder's rules and in the reviewer's brief (`seeds/agents`).
 ## What a flake costs (#383)
 

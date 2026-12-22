@@ -15,6 +15,9 @@ from test_merge_manager import eventually, fake, merge_on, state_of, wait_for_st
 from mifal import merge_manager
 
 
+pytestmark = pytest.mark.engine("scheduler")  # the scheduler starts the publish run
+
+
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 

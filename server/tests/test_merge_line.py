@@ -50,7 +50,6 @@ def second_board(live) -> None:
 
 
 def seed_on(live, number: int, workflow: str) -> int:
-    # one commit with the right board: a second commit would leave a window for the background sync to write the old one back
     return seed(live, number, "low", workflow=workflow)
 
 

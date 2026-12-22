@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -21,8 +22,10 @@ from api_helpers import (
     write_run,
 )
 from conftest import minimal_graph, wf_body
+from engine_stubs import wait_for_sync
 
 from sqlmodel import Session
+from timing import limit
 
 from mifal.config import Project
 from mifal.db import IssueRow
@@ -658,14 +661,18 @@ def test_events_stream_delivers_published_events_and_ends_on_shutdown(api):
 
     t = threading.Thread(target=reader)
     t.start()
-    deadline = time.time() + 5
-    while not bus._subs and time.time() < deadline:
-        time.sleep(0.01)
+    wait_for_sync(lambda: bus._subs)
     bus.publish({"type": "board"})
     bus.step("42", 1, "02-planner")
-    time.sleep(0.2)
+
+    async def delivered() -> None:  # on the app's loop, so after the two puts: the stream has taken both events
+        async with asyncio.timeout(limit(30)):
+            while any(not q.empty() for q in bus._subs):
+                await asyncio.sleep(0.005)
+
+    api.portal.call(delivered)
     api.portal.call(api.app.state.stopping.set)  # the lifespan does this on shutdown
-    t.join(5)
+    t.join(limit(30))
     assert not t.is_alive()
     assert headers["content-type"].startswith("text/event-stream")
     assert headers["cache-control"] == "no-cache" and headers["x-accel-buffering"] == "no"

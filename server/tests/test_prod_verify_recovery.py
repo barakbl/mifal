@@ -22,6 +22,9 @@ from mifal.runtime.verify_recovery import bundle_text, decide, failed_pass_of, l
 from mifal.smoke.models import CheckResult, PassResult, SmokeReport, Summary
 
 
+pytestmark = pytest.mark.engine("scheduler")  # the scheduler starts the verify and fix runs
+
+
 @pytest.fixture
 def policy(live, merge_on, prod, svc, monkeypatch):
     """Prod verify in Auto mode, the toggle service and a `logs` command in prod.yaml, the git side of the revert PR

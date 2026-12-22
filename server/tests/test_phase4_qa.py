@@ -342,8 +342,8 @@ def test_hub_and_workflow_mutations_answer_fast_while_a_run_is_active_and_a_sync
 
     def factory(ctx, slots, mode):
         if ctx.project.root.resolve() != h.root.resolve():
-            return Runtime(ctx.project, ctx.engine, ctx.bus, mode=mode, ports=Ports(github=None, git=None, agents=None, checks=None, fake=True), slots=slots, repo_id=ctx.id)  # type: ignore[arg-type]
-        rt = Runtime(ctx.project, ctx.engine, ctx.bus, mode=mode, ports=slow_ports, slots=slots, repo_id=ctx.id)
+            return Runtime(ctx.project, ctx.engine, ctx.bus, mode=mode, ports=Ports(github=None, git=None, agents=None, checks=None, fake=True), slots=slots, repo_id=ctx.id, loops=())  # type: ignore[arg-type]
+        rt = Runtime(ctx.project, ctx.engine, ctx.bus, mode=mode, ports=slow_ports, slots=slots, repo_id=ctx.id, loops=("sync", "scheduler"))
         rt.comment_debounce_s, rt.watch_interval_s, rt.tick_s = 0.0, 0.05, 0.05
         return rt
 

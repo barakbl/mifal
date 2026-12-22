@@ -1,5 +1,5 @@
 """The stability job of a pull request (docs/flaky-tests.md, "Stability of changed tests"): CI runs each added or changed
-server test file 10 times without the retry, and once with the chaos delay (`scripts/stability.py`). A failure in any run
+server test file several times without the retry, and once with the chaos delay (`scripts/stability.py`). A failure in any run
 is a test that is not stable; mifal comments once per PR head and shows a line in the Merge section. A warning only.
 No I/O."""
 
@@ -61,7 +61,7 @@ def comment_body(report: Report, head: str) -> str:
     n = len(report.failures)
     lines = [f"{MARKER}{head[:7]} -->",
              f"**{n} test{'s' if n != 1 else ''} in this PR {'are' if n != 1 else 'is'} not stable.** "
-             f"Each changed test file ran {report.runs} times without a retry"
+             f"Each changed test file ran {report.runs} time{'s' if report.runs != 1 else ''} without a retry"
              + (f", and once with a random delay of up to {report.chaos_delay:g} s (`-p chaos`)." if report.chaos_delay else "."), ""]
     for tid, where in list(report.failures.items())[:TOP]:
         lines.append(f"- `{tid}`: failed in {len(where)} run{'s' if len(where) != 1 else ''} ({', '.join(where[:4])})")

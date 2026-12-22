@@ -3,6 +3,8 @@ required, and the retried-attempt file is uploaded."""
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import yaml
@@ -27,9 +29,11 @@ def test_the_nightly_hunt_runs_on_a_schedule_and_by_hand_and_never_for_a_pr() ->
     assert wf["permissions"] == {"contents": "read"}
 
 
-def test_the_hunt_has_three_passes_without_retries_and_uploads_each_report_and_the_retried_attempt_file() -> None:
+def test_the_hunt_runs_two_passes_a_night_and_chaos_by_hand_without_retries_and_uploads_each_report() -> None:
     job = load(flake_hunt.WORKFLOW)["jobs"]["hunt"]
-    assert job["strategy"]["matrix"]["mode"] == list(flake_hunt.MODES)
+    nightly, by_hand = re.findall(r"'(\[.*?\])'", job["strategy"]["matrix"]["mode"])
+    assert "github.event_name == 'schedule' &&" in job["strategy"]["matrix"]["mode"]
+    assert json.loads(nightly) == ["plain", "random"] and json.loads(by_hand) == list(flake_hunt.MODES)
     run = next(s["run"] for s in job["steps"] if s.get("name", "").startswith("Server tests"))
     assert "--reruns 0" in run and "-p chaos --chaos-delay 0.3" in run and "-p randomly --randomly-seed=" in run
     assert "echo" in run and "seed" in run  # the seed is printed

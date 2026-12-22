@@ -12,8 +12,8 @@ import pytest
 from api_helpers import R, ctx_of
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_manager import (  # noqa: F401  (fixtures and helpers)
-    board_card, eventually, fake, fast_clock, merge_manager, merge_on, merge_started, outcome_of, seed, set_max_wait, set_state,
-    sha_of, stage_of, wait_for_stages, waits,
+    board_card, eventually, fake, merge_manager, merge_on, merge_started, outcome_of, seed, set_max_wait, set_state,
+    sha_of, stage_of, still_clock, wait_for_stages, waits,
 )
 
 from mifal import flaky, merge_ci, merge_stage, merge_store
@@ -828,11 +828,12 @@ def test_the_aggregate_test_job_and_lint_do_not_hold_the_coder_back(live, waits,
     assert stage_of(live, 111)["category"] == "checks_feedback" and len(feedback_calls) == 1
 
 
-def test_a_stage_waiting_for_the_other_jobs_still_respects_the_ceiling(live, waits, fast_clock, feedback_calls):
+def test_a_stage_waiting_for_the_other_jobs_still_respects_the_ceiling(live, still_clock, feedback_calls):
     pr = _wait_all_jobs(live, 112, 1120)
     set_max_wait(live, 5)
     _jobs(live, pr, 1120, **{"server_(1)": "failure", "server_(2)": "pending", "test": "pending"})
     start(live, 112)
+    still_clock.go()
     wait_for_stages(live)
     rec = stage_of(live, 112)
     assert feedback_calls == [] and rec["category"] == "timeout" and rec["detail"].startswith("Stepped aside: ")

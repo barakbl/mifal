@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from engine_stubs import Harness, sh
+from engine_stubs import Harness, sh, wait_for
 from test_phase6_runtime import Checks, harness, set_profile
 
 from mifal import explorer, merge_manager
@@ -164,10 +164,10 @@ def test_the_verify_test_check_waits_for_a_slot_when_two_are_busy(tmp_path):
             task = asyncio.create_task(explorer.verify(
                 h.project, detected(test="echo tests", lint="echo lint"), tmp_path, ports, {}, tmp_path / "s", 60,
                 mode="verify", slots=slots))
-            await asyncio.sleep(1.5)
+            await wait_for(lambda: waits)
             assert not task.done() and waits == ["test"]  # the test check waits, lint is not slotted
         res = await asyncio.wait_for(task, 30)
-        assert {r.kind: r.status for r in res} == {"test": "pass", "lint": "pass"}
+        assert {r.kind: r.status for r in res} == {"test": "pass", "lint": "pass"} and waits == ["test"]
 
     run(main())
 

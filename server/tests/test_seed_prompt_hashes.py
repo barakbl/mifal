@@ -15,7 +15,7 @@ from mifal.initialize import OLD_AGENT_SEED_HASHES, _seed_files
 #: `OLD_AGENT_SEED_HASHES[name]` (and a line to `_SEED_UPDATE_NOTES`), then set the pin to the new hash.
 CURRENT: dict[str, str] = {
     "agent-challenger.md": "2060a89476795d40a81f5b2cc86fe1b492b94c32da3fffde0c6235b512002493",
-    "agent-coder.md": "790d576a0cb90deeb0c41c20ff61d314efcdbaead7d34b674cace620abae2cec",
+    "agent-coder.md": "f18de606d919a5fca8681f95b2121827eaebaeea5597b9e4a2e7a3d4ed219ffe",
     "agent-data.md": "654f186f51e4640fa00f5d255114678814614074351d7410faed3fbbebdf8179",
     "agent-designer.md": "2bdb43f09f01992ba2a362103faa9b291a02809e92f709d5ad93cf090bcf3e4c",
     "agent-docs.md": "242c29ce986e2844296ebf3a0fee934c4986a49489b2dd5ac87aef18cd8f9b26",
@@ -29,7 +29,7 @@ CURRENT: dict[str, str] = {
     "agent-researcher-solo.md": "fec64f601504c9929b791c897d01e7e274f69a4ad31fc2982466fabf686854da",
     "agent-researcher-writer.md": "6e15ac748e1227d0ae69da65aea74c547281fd383da5585ce2e3cdcc060beac9",
     "agent-researcher.md": "61ed15b4afb31d77ea038215f316ba407b80b26b89dbeb992650ca418c5f9ac2",
-    "agent-reviewer.md": "e455f99b8d8f13910c9608494b61ded47b0438ee1e8e7ae7ff42e28d2ecd563c",
+    "agent-reviewer.md": "4d4faa1f962fd6078e1715fc75e2f07f82d41f7b46fa451c5af7ff50ec5dfba0",
     "agent-scrum-master.md": "710ee39ec8db7472085651112461febd4470fc16f4103758f827e06d9b782a29",
     "agent-security.md": "74b1043f6a562cabcbfa32f7873d405626ef6db07e77c1934118d6e99d646286",
     "agent-spec.md": "a89a17740625e0ad6f5f8e723d34ba9b0b8cd4ef9ae3ea287f27eb8359f99d03",
@@ -60,3 +60,10 @@ def test_no_current_seed_prompt_is_listed_as_an_old_one():
 
 def test_the_planner_prompt_that_1061_replaced_is_registered():
     assert "756e0c8ecf6af2c7d045c744f9e9d1bfa13434ec0e379b4a1931b870e16b5f5f" in OLD_AGENT_SEED_HASHES["agent-planner.md"]
+
+
+def test_a_repo_set_up_in_november_gets_the_current_reviewer():
+    """The list began at the #624 version, so the reviewers of 18 Nov to 4 Dec were never replaced: no toggle, contract or
+    flaky-test check reached those repos."""
+    november_24 = "d5868eb05c3fe9e901cd1fc7f56e36c4593c5adda077cbfbc40e2253b6945742"
+    assert november_24 in OLD_AGENT_SEED_HASHES["agent-reviewer.md"]
