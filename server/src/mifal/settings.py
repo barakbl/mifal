@@ -98,6 +98,7 @@ def effective_settings(
         max_concurrent=repo.max_concurrent if repo.max_concurrent is not None else DEFAULT_REPO_MAX_CONCURRENT,
         default_model=repo.default_model or global_.default_model,
         default_effort=repo.default_effort or global_.default_effort,
+        tip_effort=repo.tip_effort or global_.tip_effort,
         limits=limits,
         env_allow=list(dict.fromkeys(repo.env_allow)),
         learn_from_runs=repo.learn_from_runs if repo.learn_from_runs is not None else global_.learn_from_runs,

@@ -13,7 +13,7 @@ from .retro import RetroRecord
 from .decisions import PlannerQuestion
 from .common import AgentRole, BoardColumn, Effort, ProdVerifyMode, ProfileStatus, ReviewKind, RunKind, RunStatus, StepStatus, TokenUsage, ValidationIssue, Verdict, WorkflowId
 from .merge import MergeStageRecord
-from .model_override import ModelChange
+from .model_override import ModelChange, TipEffortRecord
 from .risk import DiffRisk, EffectiveRisk
 from .run_origin import RunOriginFields, StepOriginFields
 from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
@@ -232,10 +232,8 @@ class ReusedTest(BaseModel):
     """A test file the Run tests check did not run because an agent session already passed it on this exact code (#395)."""
 
     file: str
-    #: the agent session (`agent-tests/<n>.json` in the run folder)
-    session: int
-    #: the tree hash of the code it passed on
-    tree: str
+    session: int  # the agent session (`agent-tests/<n>.json` in the run folder)
+    tree: str  # the tree hash of the code it passed on
 
 
 class StepRecord(StepOriginFields):
@@ -266,6 +264,7 @@ class StepRecord(StepOriginFields):
     repair: RepairRecord | None = None
     role: AgentRole | None = None
     model: str | None = None
+    model_started: str | None = None  # #1308: the model the step was started with, kept when `model` is replaced by the one that answered
     effort: Effort | None = None  # phase 5
     status: StepStatus = "pending"
     outcome: Outcome | None = None
@@ -428,6 +427,7 @@ class RunRecord(WebRunState, RunOriginFields):
     #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
     risk: Risk | None = None
     coder_tip: CoderTip | None = None  # issue #827: the Planner's model/effort advice for the Coder (advice only)
+    tip_effort: TipEffortRecord | None = None  # issue #1308: what the effort tip decided for the Coder
     model_changes: list[ModelChange] = Field(default_factory=list)  # issue #832: the owner's Coder model/effort changes
     waiting_step: str | None = None
     #: design runs: studio jobs and the run budget they are counted against (docs/design-studio.md)
@@ -500,7 +500,7 @@ class RunEvent(BaseModel):
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "warning", "info",
         "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "run.held", "run.released", "usage_limit.hit", "usage_limit.paused",
-        "usage_limit.resumed", "label.request", "label.reverted", "model.changed", "model.applied",
+        "usage_limit.resumed", "label.request", "label.reverted", "model.changed", "model.applied", "tip.effort",
         "inspector.note", "inspector.note_hidden",
     ]
     message: str

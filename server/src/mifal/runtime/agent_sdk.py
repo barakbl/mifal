@@ -38,6 +38,7 @@ from ..schemas import TokenUsage, TraceEntry, TraceResultData
 from .bash_guard import PATH_HINT, UNKNOWN_CWD, command_denial, strip_quoted_heredocs
 from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
+from .coder_tip import SYNTHETIC_MODEL
 from . import usage_limit
 from .ports import AgentRequest, AgentResult, TraceSink
 from .read_only_shell import is_read_only
@@ -1196,7 +1197,8 @@ class SdkAgentRunner:
                     at = msg.rate_limit_info.resets_at
                     state.reset_at = datetime.fromtimestamp(at, timezone.utc) if at else state.reset_at
                 if isinstance(msg, AssistantMessage):
-                    state.model = msg.model or state.model
+                    if msg.model and msg.model != SYNTHETIC_MODEL:  # #1308: Claude Code's own message, not a model
+                        state.model = msg.model
                     texts = [b.text for b in msg.content if isinstance(b, TextBlock)]
                     if texts:
                         state.last_text = "\n".join(texts)

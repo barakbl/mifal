@@ -790,6 +790,7 @@ class MergeStage:
             ])
         coder_model, coder_effort = model_override.resolve_for_ticket(  # issue #832: the ticket's own model and effort
             self.engine, self.req.number, None, None, None, settings,
+            model_override.tip_of_ticket(self.engine, self.project, self.req.number, self.req.run_seq),  # issue #1308
         )
         writer = TraceWriter(step_dir, redactor_for(allowed), lambda n: None)
         (step_dir / "prompt.md").write_text(_SYSTEM_PROMPT + "\n\n---\n\n" + prompt, encoding="utf-8")
@@ -1064,6 +1065,7 @@ class MergeStage:
         ])
         coder_model, coder_effort = model_override.resolve_for_ticket(  # issue #832: the ticket's own model and effort
             self.engine, self.req.number, None, None, None, settings,
+            model_override.tip_of_ticket(self.engine, self.project, self.req.number, self.req.run_seq),  # issue #1308
         )
         writer = TraceWriter(step_dir, redactor_for(allowed), lambda n: None)
         (step_dir / "prompt.md").write_text(_FIX_SYSTEM_PROMPT + "\n\n---\n\n" + prompt, encoding="utf-8")

@@ -25,7 +25,7 @@ export function OverrideBadge({ overridden }: { overridden: boolean }) {
   )
 }
 
-function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+export function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <Button type="button" variant="ghost" size="sm" data-testid="override-reset" aria-label={`Reset ${label} to inherited`} className="shrink-0 text-muted-foreground max-md:h-11 md:h-9" onClick={onClick}>
       <RotateCcwIcon /> <span className="max-sm:sr-only">Reset</span>

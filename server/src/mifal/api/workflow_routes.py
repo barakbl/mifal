@@ -561,7 +561,8 @@ def _issue_model(ctx: RepoContext, number: int) -> IssueModel:
     if row is None:
         raise HTTPException(404, f"issue #{number} not found")
     settings = settings_mod.load_settings(ctx.project)
-    d_model, d_effort = model_mod.default_for(ctx.project, row.workflow_id, ctx.workflows, settings)
+    tip = model_mod.tip_of_ticket(ctx.engine, ctx.project, number) if settings.tip_effort != "off" else None
+    d_model, d_effort = model_mod.default_for(ctx.project, row.workflow_id, ctx.workflows, settings, tip, number)
     fam, effort = model_mod.get_ticket(ctx.engine, number)
     return IssueModel(
         model=fam, effort=effort,  # type: ignore[arg-type]

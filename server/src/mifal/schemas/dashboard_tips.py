@@ -34,3 +34,30 @@ class DashTipGroup(BaseModel):
     avg_review_rounds: float | None = None
     avg_cost_usd: float | None = None
     runs: list[DashTipRun] = Field(default_factory=list)
+
+
+class DashEffortGroup(BaseModel):
+    """One group of the effort comparison (issue #1308). `key`: hard_high | hard_medium | easy."""
+
+    key: str
+    label: str
+    runs: int = 0
+    default_effort_runs: int = 0  # older runs with no recorded effort, counted as medium
+    enough: bool = False  # at least 20 runs: fewer is "not enough runs yet"
+    one_round_share: float | None = None
+    avg_coder_rounds: float | None = None
+    median_coder_cost_usd: float | None = None
+    median_run_cost_usd: float | None = None
+    median_coder_ms: int | None = None
+    median_run_ms: int | None = None
+    failed_share: float | None = None  # failed or cancelled
+
+
+class DashEffortComparison(BaseModel):
+    """Hard on high against hard on medium against easy, counted by code (no model runs)."""
+
+    groups: list[DashEffortGroup] = Field(default_factory=list)
+    owner_excluded: int = 0  # runs left out because the owner changed the model or effort
+    #: the one-round share of the two hard groups: not_enough | more_than_chance | could_be_chance
+    difference: str = "not_enough"
+    difference_points: float | None = None  # hard on high minus hard on medium, in percentage points

@@ -26,6 +26,7 @@ import {
 } from './forms'
 import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, useScrollSpy } from './layout'
 import { ChallengerSection } from './ChallengerSection'
+import { TipEffortRow } from './TipEffortRow'
 import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, TextRow } from './rows'
 import { ManagerAutoWarning } from './ManagerAutoWarning'
 import { ManagerSection } from './ManagerSection'
@@ -203,6 +204,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <NumRow spec={SPECS.baseline_timeout_min} values={values} set={set} errors={errors} />
             <ModelRow values={values} set={set} errors={errors} />
             <EffortRow values={values} set={set} />
+            <TipEffortRow values={values} set={set} />
             <LearnRow values={values} set={set} />
             <MergeManagerRow values={values} set={set} />
             <PauseDeploysRow values={values} set={set} />

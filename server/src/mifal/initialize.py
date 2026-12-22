@@ -65,6 +65,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "316f61e4e0e594032e1c51267646c3d4809ca040dcaa1f4bc46f4c4d7cf31c7b",  # #624: and writes an API contract
         "756b3db2f9fd7a0fff81534a3b333ae75e1a6f84809c00af16d62490c67bbd3f",  # #827: the Coder tip
         "756e0c8ecf6af2c7d045c744f9e9d1bfa13434ec0e379b4a1931b870e16b5f5f",  # #1061: a design ticket's plan states its layout
+        "cc2bd30b6983bb0e1c5cf8a96bfbb81ed3e875ca70f1a0bf5c421b76a4c1ce45",  # #1308: the Coder tip is applied when the setting is on
     }),
     "agent-coder.md": frozenset({
         "f8ae92b50d58b3bd841331a3b065b23a591543307545bb5eed0f95ebfefb883d",  # #624: commits the fragment

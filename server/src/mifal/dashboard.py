@@ -26,6 +26,7 @@ from sqlalchemy import or_
 from sqlmodel import Session, col, func, select
 
 from .dashboard_tips import model_tip_groups
+from .dashboard_effort import effort_comparison
 from .runtime.states import LISTED_ACTIVE, is_finished
 from . import features
 from . import home as home_mod
@@ -690,6 +691,9 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         failure_reasons=[DashFailureReason(reason=k, count=v) for k, v in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))],
         attention=attention,
         reviewers=_reviewer_rows(current),
+        effort_comparison=effort_comparison([
+            (RuntimePaths(r.repo.project), r.run.ticket, r.run.seq) for r in current if r.run.kind != "explore"
+        ]),
         model_tips=model_tip_groups([
             (RuntimePaths(r.repo.project), r.repo.id, r.repo.name, r.run.ticket, r.run.seq, r.run.pr_state == "merged")
             for r in current if r.run.kind != "explore"

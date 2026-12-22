@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .runtime.coder_tip import family
+from .runtime.coder_tip import family, real_model
 from .runtime.paths import RuntimePaths
 from .runtime.states import is_succeeded_or_failed
 from .schemas.dashboard_tips import DashTipGroup, DashTipRun
@@ -30,6 +30,11 @@ GROUPS = (
 def _fmt(model: str | None, effort: str | None) -> str | None:
     parts = [p for p in (family(model), effort) if p]
     return " · ".join(parts) or None
+
+
+def _step_model(step: dict) -> str | None:
+    """The model a stored step ran: `<synthetic>` is Claude Code's own message, so the started model stands in (else none)."""
+    return real_model(step.get("model")) or real_model(step.get("model_started"))
 
 
 _TIP_CACHE_MAX = 4096
@@ -84,7 +89,7 @@ def _parse_tip_run(path: Path) -> tuple[DashTipRun, str | None] | None:
     coder = [s for s in steps if s.get("role") == "coder"]
     ran_step = next(
         (s for s in sorted(coder, key=lambda s: (s.get("index") or 0, s.get("attempt") or 1), reverse=True)
-         if s.get("model") or s.get("effort")), None,
+         if _step_model(s) or s.get("effort")), None,
     )
     rounds = {(s.get("node_id"), s.get("attempt")) for s in steps if s.get("role") == "reviewer" and s.get("verdict")}
     pr = data.get("pr") or {}
@@ -93,7 +98,7 @@ def _parse_tip_run(path: Path) -> tuple[DashTipRun, str | None] | None:
     row = DashTipRun(
         repo="", repo_name="", ticket="", seq=0, title=title if isinstance(title, str) else None,
         tip=_fmt(tip.get("model"), tip.get("effort")) or "", why=str(tip.get("why") or ""),
-        ran=_fmt(ran_step.get("model"), ran_step.get("effort")) if ran_step else None,
+        ran=_fmt(_step_model(ran_step), ran_step.get("effort")) if ran_step else None,
         coder_rounds=sum(is_succeeded_or_failed(s.get("status")) for s in coder),
         ci_failures=sum(s.get("check_kind") == "ci" and s.get("status") == "failed" for s in steps),
         review_rounds=len(rounds), cost_usd=round(float(data.get("cost_usd") or 0.0), 6),
@@ -104,7 +109,7 @@ def _parse_tip_run(path: Path) -> tuple[DashTipRun, str | None] | None:
         to = last.get("to") if isinstance(last.get("to"), dict) else {}
         row.owner_change = _fmt(to.get("model"), to.get("effort")) or "Default"
         row.followed_tip = last.get("followed_tip") if isinstance(last.get("followed_tip"), bool) else None
-    return row, family(ran_step.get("model")) if ran_step else None
+    return row, family(_step_model(ran_step)) if ran_step else None
 
 
 def _group_key(tip: str, ran: str | None, owner_change: str | None = None) -> str:

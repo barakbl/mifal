@@ -151,6 +151,9 @@ export interface ReviewDepth {
 export interface Activation { node_id: string; via_edge: string | null; parents: string[]; group: string | null }
 export interface JoinState { arrived: string[] }
 
+/** #1308: the effort tip's decision, kept in run.json */
+export interface TipEffortRecord { mode: 'on' | 'compare'; hard: boolean; group: 'high' | 'medium' | 'easy'; from: string | null; to: string | null; reason: string }
+
 export interface RunRecord {
   schema_version: 1
   ticket: string
@@ -180,6 +183,8 @@ export interface RunRecord {
   risk_effective?: EffectiveRisk | null
   /** #827: the Planner's model and effort advice for the Coder */
   coder_tip?: CoderTip | null
+  /** #1308: what the effort tip decided for the Coder (only when the setting was on) */
+  tip_effort?: TipEffortRecord | null
   /** #832: the owner's changes of the Coder's model and effort */
   model_changes?: ModelChange[]
   waiting_step?: string | null

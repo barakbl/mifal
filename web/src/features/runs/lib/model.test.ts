@@ -218,6 +218,14 @@ describe('formatCoderTip', () => {
     expect(formatCoderTip(tip)).toBe('Tip: opus · high')
     expect(formatCoderTip(tip, { model: null, effort: null })).toBe('Tip: opus · high')
   })
+  it('says when the tip raised the effort, or the ticket stayed in compare (#1308)', () => {
+    const ran = { model: 'claude-sonnet-5-5', effort: 'high' } as const
+    const raised = { mode: 'on', hard: true, group: 'high', from: 'medium', to: 'high', reason: 'raised to high by the tip' } as const
+    expect(formatCoderTip(tip, ran, raised)).toBe('Tip: opus · high, ran: sonnet · high (raised by the tip)')
+    const stays = { mode: 'compare', hard: true, group: 'medium', from: 'medium', to: 'medium', reason: 'compare: stays on medium' } as const
+    expect(formatCoderTip(tip, { model: 'claude-sonnet-5-5', effort: 'medium' }, stays)).toBe('Tip: opus · high, ran: sonnet · medium (compare: stays on medium)')
+    expect(formatCoderTip(tip, ran, { ...raised, reason: 'already at high', from: 'high' })).toBe('Tip: opus · high, ran: sonnet · high')
+  })
   it('picks the last Coder step that ran', () => {
     expect(lastCoderRun(steps.filter((s) => s.role !== 'coder'))).toBeNull()
   })

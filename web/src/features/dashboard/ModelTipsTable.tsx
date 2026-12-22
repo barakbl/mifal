@@ -16,7 +16,7 @@ export function ModelTipsTable({ groups }: { groups: DashTipGroup[] }) {
     <PanelShell
       testid="model-tips-panel"
       title="Model tips"
-      hint="The Planner's advice for the Coder's model and effort against what ran, and the runs where you chose the model yourself. The tip is advice only: nothing applies it."
+      hint="The Planner's advice for the Coder's model and effort against what ran, and the runs where you chose the model yourself. The tip only changes the effort, and only when the Use the Planner's effort tip setting is on."
     >
       <div className="space-y-4">
         {groups.map((g) => (

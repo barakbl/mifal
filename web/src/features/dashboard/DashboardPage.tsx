@@ -21,6 +21,7 @@ import { ceilMinute, emptyFilters, parseFilters, parseSelection, selectionKey, t
 import { laneTicket } from './lib/layout'
 import { dayRange } from './lib/series'
 import { MobileList } from './MobileList'
+import { EffortComparison } from './EffortComparison'
 import { ModelTipsTable } from './ModelTipsTable'
 import { ReviewersTable } from './ReviewersTable'
 import { RunDrawer, runHref } from './RunDrawer'
@@ -188,6 +189,7 @@ export default function DashboardPage() {
             )}
             {contextRepo && data.lanes.length > 0 && <ContextPanel repo={contextRepo} />}
             {data.breakdowns.reviewers && data.lanes.length > 0 && <ReviewersTable reviewers={data.breakdowns.reviewers} />}
+            {data.breakdowns.effort_comparison && data.lanes.length > 0 && <EffortComparison comparison={data.breakdowns.effort_comparison} />}
             {data.breakdowns.model_tips && data.breakdowns.model_tips.length > 0 && <ModelTipsTable groups={data.breakdowns.model_tips} />}
             <ChallengerSection from={win.from} to={win.to} repos={filters.repos} repoOptions={repoOptions} tz={apiParams.tz} />
           </>

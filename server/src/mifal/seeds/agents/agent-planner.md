@@ -60,7 +60,7 @@ When the plan adds or changes an endpoint, a stream or a message, set `contracts
 
 ## Coder tip
 
-Set `coder_tip` to `{model, effort, why}`: your advice for the Coder's model (`sonnet` or `opus`) and effort (`low`, `medium`, `high`, `xhigh`, `max`). It is shown on the plan and in a report; nothing applies it. `why` is one short, concrete reason, for example "opus, high: changes the merge-stage state machine; concurrency in 6 files".
+Set `coder_tip` to `{model, effort, why}`: your advice for the Coder's model (`sonnet` or `opus`) and effort (`low`, `medium`, `high`, `xhigh`, `max`). It is shown on the plan and in a report; when the repo turns on "Use the Planner's effort tip", a hard ticket (`opus`, or effort `high`, `xhigh`, `max`) runs the Coder at `high` (only the effort changes, never the model). `why` is one short, concrete reason, for example "opus, high: changes the merge-stage state machine; concurrency in 6 files".
 
 - `opus` or `high` effort is worth it for concurrency, state machines, wide refactors (many files), security-sensitive code, and a ticket that failed before (a feedback or an earlier run exists).
 - `sonnet` and `medium` fit local, well-tested changes, docs and UI polish.

@@ -30,6 +30,19 @@ class ModelChange(BaseModel):
     followed_tip: bool | None = None  # the new setting equals the Planner's tip (None: no tip)
 
 
+class TipEffortRecord(BaseModel):
+    """Issue #1308: what the Planner's effort tip decided for the run's Coder, kept in `run.json` (`tip_effort`)."""
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    mode: Literal["on", "compare"]
+    hard: bool
+    group: Literal["high", "medium", "easy"]  # medium = a hard ticket that stayed
+    from_: str | None = Field(None, alias="from")  # the effort without the tip
+    to: str | None = None  # the effort the Coder started with
+    reason: str = ""
+
+
 class IssueModelBody(BaseModel):
     """`PUT /issues/{n}/model`: null = Default."""
 

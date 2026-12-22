@@ -10,6 +10,7 @@ from .manager import ACTION_NAMES
 from .publish import PublishSettings
 from .common import BRANCH_PATTERN, GitHubLogin, RiskLevel, ENV_NAME_PATTERN, Effort, GITHUB_SLUG_PATTERN, MODEL_PATTERN, NODE_NAME_PATTERN
 
+TipEffort = Literal["off", "on", "compare"]  # #1308
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
@@ -39,6 +40,8 @@ class RuntimeSettings(BaseModel):
     baseline_timeout_min: int = Field(20, ge=1, le=600)
     default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     default_effort: Effort | None = None  # phase 5
+    #: #1308: off | on | compare: the Coder runs at high on a ticket the Planner's tip calls hard
+    tip_effort: TipEffort = "off"
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
     #: phase 6 (docs/repo-knowledge.md §8, §9)
     env_allow: list[str] = Field(default_factory=list)
@@ -291,6 +294,7 @@ class GlobalSettings(BaseModel):
     baseline_timeout_min: int = Field(20, ge=1, le=600)
     default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
     default_effort: Effort | None = None  # phase 5
+    tip_effort: TipEffort = "off"  # #1308
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
     learn_from_runs: bool = True  # phase 6: the post-run retro proposes learnings
     brain_dir: str = Field("", max_length=1000)  # phase 7: "" = <mifal home>/brain
@@ -413,6 +417,7 @@ class RepoSettings(BaseModel):
     max_concurrent: int | None = Field(None, ge=1, le=10)  # None = DEFAULT_REPO_MAX_CONCURRENT
     default_model: str | None = Field(None, pattern=MODEL_PATTERN)
     default_effort: Effort | None = None  # phase 5; None = inherit
+    tip_effort: TipEffort | None = None  # #1308; None = inherit
     limits: RuntimeLimitsOverride = Field(default_factory=RuntimeLimitsOverride)
     #: phase 4: takes bare-trigger-label issues when several workflows share the label; None = first active `dev`
     default_workflow: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
