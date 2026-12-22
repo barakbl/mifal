@@ -19,19 +19,27 @@ the global `/api/events` stream.
 |---|---|
 | `mifal issue status N [--json] [--step ID]` | Latest run: status, steps with their status, and the waiting step with its review kind, instructions and numbered questions. `--json` prints the raw run detail; `--step ID` prints that step's output (the step a review reads). |
 | `mifal issue watch N [--trace]` | One line per meaningful change, until the run ends (see below). |
-| `mifal issue answer N --answer TEXT … [--note TEXT]` | Answers the waiting review. `--answer` is repeatable, in question order; `""` skips a question. An environment review needs no answer (empty = "Retry"). |
-| `mifal issue close N [--note TEXT]` | Closes the review ("nothing to do") and the issue. |
-| `mifal issue cancel N` | Cancels the active run. |
-| `mifal issue retry N [--mode resume\|scratch]` | Retries the last run (default `resume`). |
+| `mifal issue answer N --answer TEXT … [--note TEXT] [--dry-run]` | Answers the waiting review. `--answer` is repeatable, in question order; `""` skips a question. An environment review needs no answer (empty = "Retry"). |
+| `mifal issue close N [--note TEXT] [--yes] [--dry-run]` | Closes the review ("nothing to do") and the issue. Needs `--yes` without a terminal. |
+| `mifal issue cancel N [--yes] [--dry-run]` | Cancels the active run. Needs `--yes` without a terminal. |
+| `mifal issue retry N [--mode resume\|scratch] [--dry-run]` | Retries the last run (default `resume`). A resume is refused (exit 5, `retries_exhausted`) when the run used up its review rounds: use `send-back` (needs an open PR) or `--mode scratch` instead. |
+| `mifal issue send-back N --note TEXT [--model M] [--effort E] [--dry-run]` | Starts a feedback run on the same branch and PR, with the note as the request and a full retry budget. Needs an open PR and no run in progress. |
+| `mifal issue accept-design N --reason TEXT [--yes] [--dry-run]` | Closes a design umbrella with the reason. Needs `--yes` without a terminal. |
+| `mifal issue check-design N [--dry-run]` | Runs the design check of a design umbrella again (open or closed); the result is a comment on the umbrella. |
 
-Exit codes: `0` ok, `1` error (also a failed or cancelled run for `watch`), `2` the run is not waiting
-(`answer`/`close`), or a bad `--mode`, `3` refused inside a mifal agent.
+Exit codes (the table is in [cli.md](cli.md#exit-codes)): `0` ok, `1` the command ran and the result is a failure
+(for `watch`: a failed or cancelled run), `2` bad usage, also a missing `--yes` without a terminal, `3` `mifal serve`
+is not reachable, `4` not found (repo, issue, workflow), `5` refused in this state: the run is not waiting, or the
+call came from inside a mifal agent. (`watch` retries an unreachable server and never exits `3`.)
 
 ### Safety
 
-When `MIFAL_AGENT=1` is set (mifal's own agents set it) `answer`, `close`, `cancel` and `retry` refuse with exit
-code 3 without calling the server; `status` and `watch` still work. The plugin is never loaded into mifal's
+When `MIFAL_AGENT=1` is set (mifal's own agents set it) `answer`, `close`, `cancel`, `retry`, `send-back` and
+`accept-design` refuse with exit code 5 without calling the server; `status` and `watch` still work. The plugin is never loaded into mifal's
 agents (`agent_sdk._brain_plugins` loads only `mifal-brain`), so an agent cannot answer its own review.
+
+An agent's shell has no terminal, so after the user agrees to `cancel` or `close` the command runs with `--yes`;
+without it the command exits 2.
 
 ## `watch` line format
 
@@ -76,7 +84,7 @@ PR: https://github.com/acme/widgets/pull/7
 `mifal issue status`, starts `mifal issue watch` under the Monitor tool (re-armed when it expires, no polling),
 and handles each wait: `questions` (ask the user, or answer from the code when asked to), `verify` and `approval`
 (summarize the source step, then answer with a note or close), `environment` (explain; an empty answer retries).
-It confirms with the user before `cancel` or `close`, and before answering on their behalf unless they asked
+It confirms with the user before `cancel` or `close` (and then runs it with `--yes`), and before answering on their behalf unless they asked
 Claude to answer.
 
 Not covered: messaging a running agent outside review gates.
