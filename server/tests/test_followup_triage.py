@@ -166,6 +166,65 @@ def test_a_deleted_file_closes_the_row_with_its_reason(tmp_path):
     assert (row.status, row.closed_reason, row.closed_by) == ("closed", "file removed", "triage")
 
 
+def _during_second_judge(monkeypatch, action) -> None:
+    """Runs `action()` when git is asked about the second row of a pass (the first was already judged)."""
+    real, calls = ft._judge, []
+
+    def judge(*args, **kw):
+        calls.append(1)
+        if len(calls) == 2:
+            action()
+        return real(*args, **kw)
+
+    monkeypatch.setattr(ft, "_judge", judge)
+
+
+def test_git_runs_without_the_write_lock(tmp_path, monkeypatch):
+    import sqlite3
+
+    r = Repo(tmp_path)
+    first, second = r.row(), add(r.engine, "two", file="src/a.py", line=21, pr_number=12)
+    commit(r.root, {"src/a.py": None}, "Remove a")
+    outcome: list[str] = []
+
+    def write_elsewhere() -> None:
+        con = sqlite3.connect(tmp_path / "db.sqlite", timeout=0, isolation_level=None)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            outcome.append("wrote")
+            con.execute("ROLLBACK")
+        except sqlite3.OperationalError as exc:
+            outcome.append(str(exc))
+        finally:
+            con.close()
+
+    _during_second_judge(monkeypatch, write_elsewhere)
+    assert r.run() == {"closed_removed": 2, "closed_changed": 0}
+    assert outcome == ["wrote"]
+    assert get(r.engine, first).status == get(r.engine, second).status == "closed"
+
+
+def test_a_row_the_owner_changed_during_the_pass_keeps_the_owners_change(tmp_path, monkeypatch):
+    r = Repo(tmp_path)
+    first, second = r.row(), add(r.engine, "two", file="src/a.py", line=21, pr_number=12)
+    commit(r.root, {"src/a.py": None}, "Remove a")
+
+    def owner() -> None:
+        with Session(r.engine) as s:
+            a, b = s.get(FollowUp, first), s.get(FollowUp, second)
+            a.status, a.closed_by = "closed", "owner"
+            b.status = "ticket"
+            s.add(a)
+            s.add(b)
+            s.commit()
+
+    _during_second_judge(monkeypatch, owner)
+    assert r.run() == {"closed_removed": 0, "closed_changed": 0}
+    a, b = get(r.engine, first), get(r.engine, second)
+    assert (a.status, a.closed_by, a.closed_reason) == ("closed", "owner", None)
+    assert (b.status, b.closed_by) == ("ticket", None)
+
+
 def test_lines_changed_after_the_merge_close_the_row(tmp_path):
     r = Repo(tmp_path)
     near, far = r.row(), add(r.engine, "far", file="src/a.py", line=2, pr_number=12)

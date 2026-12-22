@@ -136,8 +136,8 @@ class Syncer:
         await self._ensure_labels(gh, active)
         self._started = time.monotonic()
         issues = await asyncio.to_thread(gh.list_open_issues, 200)
-        claim_adds = self._upsert(issues, active)
-        self._triage_intake()
+        claim_adds = await asyncio.to_thread(self._upsert, issues, active)  # a write may wait for the lock (#1307)
+        self._triage_intake()  # not in a thread: it spawns asyncio side jobs
         await self._refresh_blockers(gh, issues)
         await umbrella_mod.sync_pass(rt, gh, issues, self._may_touch)
         await net_intake.sync_pass(rt, gh, issues, self._may_touch)
@@ -146,7 +146,7 @@ class Syncer:
         await self._cancel_closed_queued(gh, closed, len(issues))
         await self._refresh_closed(gh, closed, len(issues))
         await self._close_ticketed_follow_ups(gh, {i.number for i in issues})
-        self._refresh_snapshots(issues)
+        await asyncio.to_thread(self._refresh_snapshots, issues)
         await self._collect_answers(gh)
         await rt._release_inactive()
         for number, workflow_id in claim_adds:
@@ -186,28 +186,32 @@ class Syncer:
                 failed.append(f"#{issue.number}: {exc}")
         if failed:
             log.warning("could not read blockers of %d issue(s), keeping the last known state: %s", len(failed), "; ".join(failed))
-        unblocked = False
-        with Session(self.rt.engine) as s:
-            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
-            for issue in issues:
-                row = rows.get(issue.number)
-                if row is None or not self._may_touch(issue.number):
-                    continue
-                if issue.blocked_by_total <= 0:
-                    blockers: list[GhBlocker] = []
-                elif issue.number in fetched:
-                    blockers = fetched[issue.number]
-                else:
-                    continue  # the call failed: keep what we had
-                open_count = sum(1 for b in blockers if b.state == "open")
-                payload = json.dumps([b.model_dump() for b in blockers])
-                if row.blocked_open > 0 and open_count == 0:
-                    unblocked = True
-                if row.blocked_by_json != payload or row.blocked_open != open_count:
-                    row.blocked_by_json = payload
-                    row.blocked_open = open_count
-                    s.add(row)
-            s.commit()
+        def write() -> bool:
+            unblocked = False
+            with Session(self.rt.engine) as s:
+                rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+                for issue in issues:
+                    row = rows.get(issue.number)
+                    if row is None or not self._may_touch(issue.number):
+                        continue
+                    if issue.blocked_by_total <= 0:
+                        blockers: list[GhBlocker] = []
+                    elif issue.number in fetched:
+                        blockers = fetched[issue.number]
+                    else:
+                        continue  # the call failed: keep what we had
+                    open_count = sum(1 for b in blockers if b.state == "open")
+                    payload = json.dumps([b.model_dump() for b in blockers])
+                    if row.blocked_open > 0 and open_count == 0:
+                        unblocked = True
+                    if row.blocked_by_json != payload or row.blocked_open != open_count:
+                        row.blocked_by_json = payload
+                        row.blocked_open = open_count
+                        s.add(row)
+                s.commit()
+            return unblocked
+
+        unblocked = await asyncio.to_thread(write)
         if unblocked:
             self.rt._wake.set()
 
