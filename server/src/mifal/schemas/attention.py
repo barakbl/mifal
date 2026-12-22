@@ -11,6 +11,7 @@ AttentionKind = Literal[
     "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit",
     "manager", "stub", "web_access", "umbrella_stuck", "brain_recurring", "challenge", "design_check",
     "challenger_action",  # #1217: the Challenger did something itself; Undo is the action
+    "tip_compare",  # #1309: the effort comparison has enough runs in each hard group
 ]
 AttentionAction = Literal[
     "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",

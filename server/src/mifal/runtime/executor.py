@@ -35,6 +35,7 @@ from .. import api_inventory, contract_diff, net_check
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
 from .. import ticket_questions
+from .. import tip_rules as tip_rules_mod
 from .. import triage as triage_mod
 from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
@@ -3537,8 +3538,11 @@ class RunExecutor:
                     inspector.notes_for_ticket, env.engine, env.index, self.paths, int(r.ticket))
             if wants_api_inventory(issue_text):  # #739: left out when the issue names neither
                 plan_ctx["api_inventory"] = await asyncio.to_thread(self._api_inventory_text)
+        tip_rules = tip_rules_mod.load(env.engine) if planner else []  # issue #1309: this repo's accepted tip rules only
+        if planner:
+            r.tip_rule_ids = [x.id for x in tip_rules]  # what this Planner had, for the next post-mortem
         brief_ctx = BriefContext(
-            project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
+            tip_rules=[x.text for x in tip_rules], project=env.project, run=r, run_dir=self.run_dir, workflow=self.workflow, node=node, step=step, role=role,
             agent_body=meta.body if meta else "", issue=self._issue, worktree=self.worktree, reason=reason,
             issue_change=self._step_change.pop(step.id, ""), findings=findings, feedback=self._feedback_brief(),
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
