@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from api_helpers import R, StubRuntime, add_issue, app_client, ctx_of, save_workflow
 from sqlmodel import Session, SQLModel, create_engine, inspect
 
+from mifal import triage
 from mifal.db import REPO_TABLES, IssueRow, TriageRow, create_tables
-from mifal.schemas import MoveIssueRequest
+from mifal.schemas import MoveIssueRequest, RecentTriage, TriageList
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -83,6 +85,24 @@ def test_the_global_list_has_the_repo_and_a_repo_filter(api):
     assert body["untriaged_count"] == 2 and {t["repo"] for t in body["items"]} == {"test"}
     assert api.get("/api/triage", params={"repo": "test"}).json()["untriaged_count"] == 2
     assert api.get("/api/triage", params={"repo": "nope"}).status_code == 404
+
+
+def test_the_global_list_keeps_the_last_recent_ones_of_all_repos_together(api, monkeypatch):
+    def one_repo(rt, repo, **_kw):
+        old = [
+            RecentTriage(repo=repo, number=n, title="T", triaged_at=NOW - timedelta(days=n), undo_available=False, seconds_left=0)
+            for n in range(2, 2 + triage.MIN_RECENT)
+        ]
+        return TriageList(untriaged_count=0, recent=old)
+
+    ctx = ctx_of(api)
+    other = SimpleNamespace(id="other", runtime=ctx.runtime)
+    monkeypatch.setattr(triage, "list_tickets", one_repo)
+    monkeypatch.setattr(type(api.app.state.hub), "contexts", lambda self: [ctx, other])
+    recent = api.get("/api/triage").json()["recent"]
+    assert len(recent) == triage.MIN_RECENT
+    assert [r["number"] for r in recent] == [n for n in range(2, 2 + triage.MIN_RECENT // 2) for _ in range(2)]
+    assert {r["repo"] for r in recent} == {"test", "other"}
 
 
 def test_triage_then_undo_and_the_errors(api, stub):

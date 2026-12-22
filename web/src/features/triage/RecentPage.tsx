@@ -9,7 +9,7 @@ import { RecentList } from './RecentList'
 import { TriageShell } from './TriageShell'
 import { UNDO_MINUTES } from './lib'
 
-/** Recently triaged: the last 24 hours, undo while the window is open. */
+/** Recently triaged: the last 24 hours and at least the last 20 tickets, undo while the window is open. */
 export default function RecentPage() {
   usePageTitle(['Recently triaged'])
   const repo = useSearchParams()[0].get('repo') || null
@@ -32,7 +32,7 @@ export default function RecentPage() {
           </Button>
         </div>
       ) : (
-        <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} listTo={repo ? `/triage?repo=${encodeURIComponent(repo)}` : '/triage'} />
+        <RecentList items={q.data?.recent ?? []} now={now} fetchedAt={q.dataUpdatedAt} repo={repo} />
       )}
     </TriageShell>
   )

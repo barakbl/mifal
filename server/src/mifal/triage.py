@@ -31,8 +31,10 @@ log = logging.getLogger(__name__)
 
 #: how long a triage can be undone
 UNDO_WINDOW = timedelta(minutes=10)
-#: how long a triaged ticket stays in "Recently triaged"
+#: "Recently triaged" has every ticket triaged within the window, and never fewer than the last `MIN_RECENT`: a quiet
+#: day must not empty the list
 RECENT_WINDOW = timedelta(hours=24)
+MIN_RECENT = 20
 #: below this confidence Haiku is "unsure": no suggestion is stored
 MIN_CONFIDENCE = 0.5
 #: runner-up boards are listed above this confidence only, at most `MAX_RUNNER_UPS`
@@ -465,10 +467,17 @@ def _numbers_with_runs(rt: Any, numbers: list[int]) -> set[int]:
     return out
 
 
+def keep_recent[T: (TriageRow, RecentTriage)](triaged: list[T], now: datetime) -> list[T]:
+    """What "Recently triaged" shows of `triaged`, newest first (`RECENT_WINDOW`, `MIN_RECENT`)."""
+    dated = [(_aware(t.triaged_at), t) for t in triaged if t.triaged_at is not None]
+    dated.sort(key=lambda d: d[0], reverse=True)
+    return [t for i, (at, t) in enumerate(dated) if i < MIN_RECENT or now - at <= RECENT_WINDOW]
+
+
 def list_tickets(
     rt: Any, repo: str, *, min_age_days: float | None = None, max_age_days: float | None = None,
 ) -> TriageList:
-    """Untriaged tickets (oldest first; closed ones are left out) and the recently triaged ones (newest first).
+    """Untriaged tickets (oldest first; closed ones are left out) and the recently triaged ones (`keep_recent`).
     `min_age_days` / `max_age_days` filter the untriaged ones on how long ago they arrived."""
     now = rt.triage_clock()
     items: list[TriageTicket] = []
@@ -492,19 +501,20 @@ def list_tickets(
                     labels=[x for x in json.loads(issue.labels_json) if not x.startswith("mifal:")],
                     arrived_at=_aware(row.arrived_at), suggestion=_suggestion_of(row),
                 ))
-            elif row.triaged_at is not None and now - _aware(row.triaged_at) <= RECENT_WINDOW:
-                left = _seconds_left(row, now)
-                if row.via and row.via != "closed":
-                    left, blocked = 0, f"decided {_VIA_TEXT.get(row.via, 'elsewhere')}"
-                else:
-                    blocked = _moved_on(rt, row, issue) if left > 0 else "the undo window has passed"
-                recent.append(RecentTriage(
-                    repo=repo, number=row.number, title=issue.title if issue else "", board=row.board,
-                    priority=row.priority, labels=json.loads(row.labels_json), triaged_at=_aware(row.triaged_at),
-                    batch=row.batch, undo_available=blocked is None, seconds_left=left, undo_blocked=blocked,
-                    via=row.via if row.via in ("board", "run", "github", "closed") else None,  # type: ignore[arg-type]
-                ))
-    recent.sort(key=lambda r: r.triaged_at, reverse=True)
+        for row in keep_recent([r for r in rows if r.state != "untriaged"], now):
+            issue = issues.get(row.number)
+            left = _seconds_left(row, now)
+            if row.via and row.via != "closed":
+                left, blocked = 0, f"decided {_VIA_TEXT.get(row.via, 'elsewhere')}"
+            else:
+                blocked = _moved_on(rt, row, issue) if left > 0 else "the undo window has passed"
+            recent.append(RecentTriage(
+                # the sync drops the cached issue, and its title, once it is closed and never had a run
+                repo=repo, number=row.number, title=issue.title if issue else "Closed ticket", board=row.board,
+                priority=row.priority, labels=json.loads(row.labels_json), triaged_at=_aware(row.triaged_at),  # type: ignore[arg-type]
+                batch=row.batch, undo_available=blocked is None, seconds_left=left, undo_blocked=blocked,
+                via=row.via if row.via in ("board", "run", "github", "closed") else None,  # type: ignore[arg-type]
+            ))
     return TriageList(untriaged_count=waiting, items=items, recent=recent)
 
 
