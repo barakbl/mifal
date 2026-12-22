@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from pathlib import Path
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -144,11 +145,11 @@ def check_evidence(
             return f"evidence {i} ({kind}) has no reference"
         if kind == "run":
             ticket, seq = _split_run(ref)
-            if seq is None or not paths.run_dir(ticket, seq).is_dir():
+            if seq is None or not _inside_runs(paths, ticket, lambda: paths.run_dir(ticket, seq), ticket):
                 return f"the run {ref} does not exist"
         elif kind == "step":
             ticket, seq, step = _split_step(ref)
-            if seq is None or not paths.step_dir(ticket, seq, step).is_dir():
+            if seq is None or not _inside_runs(paths, ticket, lambda: paths.step_dir(ticket, seq, step), ticket, step):
                 return f"the step {ref} does not exist"
         elif kind == "finding":
             if not ref.isdigit():
@@ -159,6 +160,14 @@ def check_evidence(
         elif kind == "note" and not note_exists(ref):
             return f"the note {ref} does not exist"
     return None
+
+
+def _inside_runs(paths: RuntimePaths, ticket: str, folder: Callable[[], Path], *names: str) -> bool:
+    """The folder a reference points at exists, every name in it is one plain folder name, and it lies inside the runs folder."""
+    if not all(n and n not in (".", "..") and "/" not in n and "\\" not in n for n in names):
+        return False
+    path = folder()
+    return path.resolve().is_relative_to(paths.root.resolve()) and path.is_dir()
 
 
 def _split_run(ref: str) -> tuple[str, int | None]:
@@ -415,6 +424,7 @@ def adopt_proposal(
         row = _get(s, challenge_id)
         if row.state not in ("new", "testing", "your_call") or row.proposal_kind != "none":
             return False
+        waited, target = row.state == "your_call" and row.source == "rule", row.target
         row.proposal_kind, row.proposal_text = kind, text
         row.action, row.action_note = (action, action_note) if kind == "own_action" else ("", "")
         if trade:
@@ -429,6 +439,9 @@ def adopt_proposal(
         _event(s, challenge_id, now, "proposal_added", who, text[:300], data={"proposal_kind": kind})
         if row.state in ("new", "testing"):
             _move(s, row, "your_call", now, who, "a look proposed a change", None)
+        if waited:  # its waiting place is free now: the next card of the target moves up
+            s.flush()
+            _promote_waiting(s, target, now)
         s.commit()
         return True
 
