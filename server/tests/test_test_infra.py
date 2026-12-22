@@ -36,6 +36,18 @@ def _moving_or_racing(tree: ast.AST) -> list[tuple[int, str]]:
     return found
 
 
+def test_undo_takes_back_the_tests_patches_and_not_the_suites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that called `monkeypatch.undo()` halfway went on in a home shared by every worker, with the real brain."""
+    from mifal.runtime import leftovers
+
+    own = {name: os.environ[name] for name in ("MIFAL_HOME", "MIFAL_BRAIN_DIR", "MIFAL_CLAUDE_DIR")}
+    assert all(value.startswith(str(tmp_path)) for value in own.values())
+    monkeypatch.setenv("MIFAL_HOME", "elsewhere")
+    monkeypatch.setattr(leftovers, "list_processes", lambda: ["the test's"])
+    monkeypatch.undo()
+    assert {name: os.environ[name] for name in own} == own and leftovers.list_processes() == []
+
+
 def test_no_test_runs_the_whole_engine_or_a_multiplied_clock() -> None:
     bad = [f"{path.name}:{line}: {why}" for path in sorted(Path(__file__).parent.glob("*.py"))
            for line, why in _moving_or_racing(ast.parse(path.read_text()))]

@@ -13,7 +13,7 @@ from sqlmodel import Session, select
 
 from mifal import features
 from mifal import home as home_mod
-from mifal.db import ToggleHistoryRow, ToggleRow
+from mifal.db import ToggleHistoryRow, ToggleRow, make_engine
 from mifal.home import Home, home_dir, home_engine
 from mifal.runtime.brief import build_brief
 from mifal.settings import get_setting, set_setting
@@ -53,6 +53,21 @@ def test_set_state_history_and_cache(home):
     assert h[0].description == "Edited"
     row = features.get_feature(home, name)
     assert row.state == "on" and row.changed_by == "ui" and row.description == "Edited"
+
+
+def test_turning_on_what_another_process_turned_on_is_seen_here(home):
+    """The row is On already, so nothing changes in the DB, but this process still had its old copy: Off until a restart."""
+    name = NAMES[0]
+    assert features.is_on(name, home) is False  # cached
+    other = make_engine(home.db_path)
+    with Session(other) as s:
+        row = s.get(ToggleRow, name)
+        row.state = "on"
+        s.add(row)
+        s.commit()
+    other.dispose()
+    assert features.set_feature(home, name, "on").state == "on"
+    assert features.is_on(name, home) is True
 
 
 def test_a_path_home_sees_a_change_made_through_home(home, tmp_path):

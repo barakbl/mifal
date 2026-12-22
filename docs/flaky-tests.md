@@ -37,8 +37,8 @@ No test is skipped by the local suite. CI retries server tests once and mifal re
 
 From 28 Nov to 21 Dec 2026, 1,511 full CI runs held 221 flakes (failed, then passed on the same commit) in 92 different
 tests. Fixing them one test at a time did not converge: each fix was right, but most of the new ones (26 of 37 on 18-21 Dec)
-came from two habits of the shared fixtures, which hit another test each time. The other 11 had causes of their own.
-`test_test_infra.py::test_no_test_runs_the_whole_engine_or_a_multiplied_clock` now rejects both habits.
+came from two habits of the shared fixtures (the first two below), which hit another test each time. The other 11 had causes of their own.
+`test_test_infra.py::test_no_test_runs_the_whole_engine_or_a_multiplied_clock` now rejects those two.
 
 ### A still engine
 
@@ -60,6 +60,13 @@ The "fake" clocks were the real one times 1,000 or 5,000, so a runner that stall
 and a limit expired. `timing.StillClock` does not move while the code polls. A test about time passing says how much:
 `still_clock.go(minutes=30)`, or `go()` for no end. The minutes count from the call, not from the start of the code's own
 wait, so wait for that first or pick a number well between two limits.
+
+### A home of its own
+
+`monkeypatch.undo()` in the middle of a test also took back the suite's own patches: its `MIFAL_HOME`, its brain, no process
+scan. The rest of the test ran in a home that all xdist workers shared, so another worker's setting could stop it. The
+suite's patches are now in `suite_patch` (`tests/conftest.py`), which `undo()` does not reach. An autouse fixture uses
+`suite_patch`, a test uses `monkeypatch`.
 
 ## Flaky tests in CI
 

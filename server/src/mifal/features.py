@@ -100,9 +100,9 @@ def clear_cache() -> None:
 
 
 def _refresh(engine: Engine, root: Path) -> dict[str, bool]:
-    with Session(engine) as s:
-        values = {r.name: r.state == "on" for r in s.exec(select(ToggleRow)).all()}
-    with _cache_lock:
+    with _cache_lock:  # around the read too: a slow reader must not store what it read before another thread's change
+        with Session(engine) as s:
+            values = {r.name: r.state == "on" for r in s.exec(select(ToggleRow)).all()}
         _cache[root] = values
     return values
 
@@ -203,8 +203,8 @@ def set_feature(
             s.commit()
         s.refresh(row)
         view = _view(row, _declared())
-    if changed:
-        _refresh(engine, _root(home))
+    # also when the row had this state already: another process may have written it, and then only our copy is old
+    _refresh(engine, _root(home))
     return view
 
 

@@ -30,20 +30,18 @@ def _scratch(prefix: str) -> str:
 os.environ["GIT_TEMPLATE_DIR"] = _scratch("mifal-test-gittpl-")
 
 # Hard guard: before anything from mifal is imported, MIFAL_HOME must point at a scratch dir, so no test (or broken
-# import) can ever reach the real ~/.mifal. The autouse fixture below still gives every test its own home.
-if not os.environ.get("MIFAL_HOME"):
-    os.environ["MIFAL_HOME"] = _scratch("mifal-test-home-")
+# import) can ever reach the real ~/.mifal. Always, also when the shell has these set (a mifal agent's shell points at the
+# real brain), and one per xdist worker. The autouse fixture below still gives every test its own home.
+os.environ["MIFAL_HOME"] = _scratch("mifal-test-home-")
 # Same for the Claude config dir (memory notes, docs/repo-knowledge.md §9): even a test that undoes the fixture's
-# monkeypatch, or code that runs at import, never reaches the real ~/.claude.
-if not os.environ.get("MIFAL_CLAUDE_DIR"):
-    os.environ["MIFAL_CLAUDE_DIR"] = _scratch("mifal-test-claude-")
+# patch, or code that runs at import, never reaches the real ~/.claude.
+os.environ["MIFAL_CLAUDE_DIR"] = _scratch("mifal-test-claude-")
 
 # Typer forces a colour terminal under GITHUB_ACTIONS/FORCE_COLOR: help text then carries ANSI codes and the CLI
 # tests can't match plain option names. Read once, when typer.rich_utils is imported, so set it before mifal is.
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
-if not os.environ.get("MIFAL_BRAIN_DIR"):
-    os.environ["MIFAL_BRAIN_DIR"] = _scratch("mifal-test-brain-")
+os.environ["MIFAL_BRAIN_DIR"] = _scratch("mifal-test-brain-")
 
 import pytest
 import repo_template
@@ -134,14 +132,29 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     items[:] = keep
 
 
+@pytest.fixture
+def suite_patch():
+    """The suite's own patches (its own home, brain, no process scan...). Not the test's `monkeypatch`: a test that calls
+    `monkeypatch.undo()` halfway would take these away too, and go on with a home that every xdist worker shares."""
+    with pytest.MonkeyPatch.context() as mp:
+        yield mp
+
+
+@pytest.fixture
+def monkeypatch(suite_patch: pytest.MonkeyPatch):
+    """pytest's own, made after `suite_patch` so that it is undone first."""
+    with pytest.MonkeyPatch.context() as mp:
+        yield mp
+
+
 @pytest.fixture(autouse=True)
-def no_ui_process_markers(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_ui_process_markers(suite_patch: pytest.MonkeyPatch) -> None:
     """Tests started from inside `mifal serve` (a check or an agent on this repo) must not inherit its process markers:
     with them the test apps start the self-updater and the Host check. Tests that need one set it themselves."""
     from mifal.runtime.childenv import PROCESS_MARKERS
 
     for name in PROCESS_MARKERS:
-        monkeypatch.delenv(name, raising=False)
+        suite_patch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -159,16 +172,16 @@ def fresh_process_caches() -> None:
 
 
 @pytest.fixture(autouse=True)
-def no_real_process_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_real_process_scan(suite_patch: pytest.MonkeyPatch) -> None:
     """The step and runtime cleanup (#487) looks at the machine's processes; a test never does. Tests of the scan itself
     call `leftovers.read_processes`, and the engine tests that need a table set `leftovers.list_processes`."""
     from mifal.runtime import leftovers
 
-    monkeypatch.setattr(leftovers, "list_processes", lambda: [])
+    suite_patch.setattr(leftovers, "list_processes", lambda: [])
 
 
 @pytest.fixture(autouse=True)
-def no_real_browser_for_design_shots(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_real_browser_for_design_shots(suite_patch: pytest.MonkeyPatch) -> None:
     """The designer's self-check and the approvals' screenshot diff (#612) take screenshots inside a build or an Apply:
     a test never starts Chromium for that. This shooter writes the same tiny PNG for every shot; a test that needs other
     pictures (or Chromium missing, or a failure) sets `design_shots.SHOOTER` itself."""
@@ -186,7 +199,7 @@ def no_real_browser_for_design_shots(monkeypatch: pytest.MonkeyPatch) -> None:
             })
         return made
 
-    monkeypatch.setattr(design_shots, "SHOOTER", tiny)
+    suite_patch.setattr(design_shots, "SHOOTER", tiny)
 
 
 @pytest.fixture(autouse=True)
@@ -205,33 +218,33 @@ CHECK_ENV = ("MIFAL_TEST_CMD", "MIFAL_LINT_CMD", "MIFAL_TYPECHECK_CMD", "MIFAL_B
 
 
 @pytest.fixture(autouse=True)
-def no_outer_check_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_outer_check_env(suite_patch: pytest.MonkeyPatch) -> None:
     for name in CHECK_ENV:
-        monkeypatch.delenv(name, raising=False)
+        suite_patch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)
-def mifal_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def mifal_home(tmp_path: Path, suite_patch: pytest.MonkeyPatch):
     """Every test gets its own MIFAL_HOME; the real ~/.mifal is never touched."""
     home = tmp_path / "mifal-home"
-    monkeypatch.setenv("MIFAL_HOME", str(home))
+    suite_patch.setenv("MIFAL_HOME", str(home))
     yield home
     home_mod.dispose_home_engines()
 
 
 @pytest.fixture(autouse=True)
-def claude_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def claude_dir(tmp_path: Path, suite_patch: pytest.MonkeyPatch) -> Path:
     """Every test gets its own Claude config dir; the real ~/.claude is never written (docs/repo-knowledge.md §9)."""
     d = tmp_path / "claude-config"
-    monkeypatch.setenv("MIFAL_CLAUDE_DIR", str(d))
+    suite_patch.setenv("MIFAL_CLAUDE_DIR", str(d))
     return d
 
 
 @pytest.fixture(autouse=True)
-def brain_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def brain_dir(tmp_path: Path, suite_patch: pytest.MonkeyPatch) -> Path:
     """Every test gets its own brain vault; the real one is never written (docs/brain.md; brain.py refuses otherwise)."""
     d = tmp_path / "brain-vault"
-    monkeypatch.setenv("MIFAL_BRAIN_DIR", str(d))
+    suite_patch.setenv("MIFAL_BRAIN_DIR", str(d))
     return d
 
 
@@ -310,11 +323,11 @@ def real_auto_review() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_auto_review(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_auto_review(request: pytest.FixtureRequest, suite_patch: pytest.MonkeyPatch) -> None:
     """The review after an Apply starts reviewers by itself: the other design tests count jobs and versions, so it is off
     unless the test asks for `real_auto_review`."""
     if "real_auto_review" in request.fixturenames:
         return
     from mifal import design_auto_review as aur
 
-    monkeypatch.setattr(aur, "start_if_on", lambda *_a, **_k: None)
+    suite_patch.setattr(aur, "start_if_on", lambda *_a, **_k: None)
