@@ -24,31 +24,29 @@ from mifal.workflows import WorkflowStore
 GREEN = [GhCheck(name="server", state="success", url="")]
 
 
-class PushToMainWhenCoderStarts:
-    """When the Coder first starts, someone pushes `path` to main: the branch the Coder then builds conflicts with it."""
+class CoderPrompts:
+    """Keeps what the Coder of `ticket` was asked."""
 
-    def __init__(self, h: Any, ticket: int, path: str, content: str) -> None:
-        self.h, self.inner, self.ticket, self.edit, self.done = h, h.agents, str(ticket), (path, content), False
+    def __init__(self, h: Any, ticket: int) -> None:
+        self.inner, self.ticket = h.agents, str(ticket)
         self.prompts: list[str] = []
 
     async def run(self, req: Any, on_trace: Any) -> Any:
         if req.role == "coder" and req.ticket == self.ticket:
             self.prompts.append(req.prompt)
-            if not self.done:
-                self.done = True
-                Clone(self.h).push_commit("main", *self.edit)
         return await self.inner.run(req, on_trace)
 
 
 def test_a_conflicting_pr_goes_back_to_the_coder_with_the_files_without_waiting_for_the_limit(tmp_path):
     async def main():
         h = ci_harness(tmp_path, responses=[coder(1, "shared.txt", "mine\n")])
-        h.ports.agents = hook = PushToMainWhenCoderStarts(h, 1, "shared.txt", "theirs\n")  # type: ignore[assignment]
+        h.ports.agents = hook = CoderPrompts(h, 1)  # type: ignore[assignment]
         await h.rt.start()
         n = h.issue()
 
         async def driver():
             pr = await first_pr(h)
+            Clone(h).push_commit("main", "shared.txt", "theirs\n")  # main moves while GitHub CI is waited for
             h.gh.state.conflicts.append(pr.number)  # GitHub: CONFLICTING / DIRTY, and no check ever starts
             step = await wait_for(lambda: (s := ci_steps(h, n)) and s[0].outcome == "fail" and s[0])
             assert step.summary == f"PR #{pr.number} conflicts with main in: shared.txt"

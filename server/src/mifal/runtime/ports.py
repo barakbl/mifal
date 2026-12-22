@@ -501,6 +501,15 @@ class Git(Protocol):
         up to date). A conflicted merge is left in place for the caller to resolve, never aborted."""
         ...
 
+    def keep_both(self, worktree: Path, files: list[str], rebasing: bool = False) -> list[str]:
+        """Of the unmerged `files`, those where both sides only added lines: written with both and staged. `rebasing`: git's
+        sides are swapped, as in every rebase."""
+        ...
+
+    def merging(self, worktree: Path) -> bool:
+        """A merge was started in the worktree and is not committed yet."""
+        ...
+
     def merge_abort(self, worktree: Path) -> None:
         """`git merge --abort`; a no-op when no merge is in progress."""
         ...

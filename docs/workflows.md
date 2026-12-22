@@ -794,6 +794,22 @@ Behind the same toggle (`mifal-167-umbrellas`); with it off every field below is
 
 The web (`web/src/features/board/stack.tsx`, `features/runs/StackStrip.tsx`) draws the tree on the umbrella card and preview, the "on #N" badge on a stacked run's card (in place of "Blocked by"), the slot hint (`waiting_for_slot`, linked to the repo's concurrency setting), the paused panel (retry blocker, rebase onto main, cancel stack with a confirmation) and the run page's stack strip. The preview of an umbrella that is not started shows "Start stack".
 
+## Main moved during the run
+
+While a run works, other tickets land on the base branch. A clash with one of them used to show up in the GitHub CI step or in
+the merge stage, after the reviewers had already started on code that had to change. Now the run asks at two moments, with
+nothing else running: **when the Coder is done**, and **when GitHub CI or the reviews are about to start**.
+
+- The base branch did not move, or merges cleanly: nothing happens. The merge stage brings it in later.
+- It conflicts: mifal merges it into the branch (the run's `base_sha` moves with it, so the diff stays the ticket's own).
+  Files where both sides only added lines keep both (docs/merge-stage.md), without a Coder. If that solves everything the
+  checks run on the result; otherwise the Coder gets a "Merge main and resolve the conflicts" task with the files and the
+  new commits, and the run goes on through lint, typecheck and tests as after any Coder round.
+- Once per base commit, at most three times per run (`RunRecord.main_merges`, shared with the stale branch check in
+  docs/repo-knowledge.md). A restart in the middle tells the Coder again; markers that are still there fail the step.
+- Not asked for stacked runs (the restack does it), or for a branch that carries commits of a merged blocker (the CI step
+  drops them first).
+
 ## What each agent got (issue #714)
 
 Every agent step writes `context.json` (the prompt by section, what the session loaded, the context size per turn) and shows it in a Context tab. See [context.md](context.md).
