@@ -204,6 +204,56 @@ class Vault:
         )
         return proc.returncode
 
+    def _merge(self, ref: str, *args: str, cwd: Path | None = None) -> str | None:
+        """Merge `ref` into the branch checked out in `cwd`. None when it is in, else why not, with the merge undone.
+        A note both sides changed is merged field by field where git sees a conflict (`brain_merge`)."""
+        if self.git_rc("merge", "-q", "--no-edit", *args, ref, cwd=cwd) == 0:
+            return None
+        paths = [p for p in self.git("diff", "--name-only", "-z", "--diff-filter=U", cwd=cwd, check=False).split("\0") if p]
+        left = [p for p in paths if not self._merge_path(p, cwd or self.path)]
+        if paths and not left and self.git_rc("commit", "-q", "--no-edit", "--cleanup=strip", cwd=cwd) == 0:
+            return None
+        self.git("merge", "--abort", cwd=cwd, check=False)  # a conflict must not leave the worktree half merged
+        if not left:
+            return "git could not merge"
+        more = f" and {len(left) - 3} more" if len(left) > 3 else ""
+        return f"merge conflict in {', '.join(left[:3])}{more}"
+
+    def _merge_path(self, rel: str, cwd: Path) -> bool:
+        """Settle one conflicted note in the index and the worktree. False when a person must look."""
+        from . import brain_merge
+
+        if not rel.endswith(".md"):
+            return False
+        stages = {
+            line.split()[2] for line in self.git("ls-files", "-u", "--", rel, cwd=cwd, check=False).splitlines()
+        }
+        base, ours, theirs = (
+            self.git("show", f":{n}:{rel}", cwd=cwd) if n in stages else None for n in ("1", "2", "3")
+        )
+        if base is None or (ours is None and theirs is None):
+            return False
+        kept = theirs if ours is None else ours
+        if ours is None or theirs is None:  # one side deleted or moved the note, the other only stamped it
+            assert kept is not None
+            if not brain_merge.only_stamped(base, kept):
+                return False
+            return self.git_rc("rm", "-q", "-f", "--", rel, cwd=cwd) == 0
+        merged = brain_merge.merge_note(base, ours, theirs, self._merge_text)
+        if merged is None:
+            return False
+        (cwd / rel).write_text(merged, encoding="utf-8")
+        return self.git_rc("add", "--", rel, cwd=cwd) == 0
+
+    def _merge_text(self, base: str, ours: str, theirs: str) -> str | None:
+        with tempfile.TemporaryDirectory(prefix="mifal-brain-") as tmp:
+            files = [Path(tmp) / name for name in ("ours", "base", "theirs")]
+            for f, text in zip(files, (ours, base, theirs), strict=True):
+                f.write_text(text, encoding="utf-8")
+            if self.git_rc("merge-file", "-q", *(str(f) for f in files)) != 0:  # writes the result to `ours`
+                return None
+            return files[0].read_text(encoding="utf-8")
+
     def _commit_all(self, message: str, cwd: Path | None = None) -> bool:
         self.git("add", "-A", cwd=cwd)
         if not self.git("status", "--porcelain", cwd=cwd).strip():
@@ -405,9 +455,8 @@ class Vault:
                 self.git("worktree", "prune")
                 wt.parent.mkdir(parents=True, exist_ok=True)
                 self.git("worktree", "add", "-q", str(wt), PENDING)
-            elif self.git_rc("merge", "-q", "--no-edit", MAIN, cwd=wt) != 0:
-                self.git("merge", "--abort", cwd=wt, check=False)  # a conflict must not leave the worktree half merged
-                raise BrainError("the pending branch cannot be brought up to date with main (merge conflict)")
+            elif (why := self._merge(MAIN, cwd=wt)) is not None:
+                raise BrainError(f"the pending branch cannot be brought up to date with main ({why})")
             return wt
 
     @property
@@ -611,11 +660,11 @@ class Vault:
             merged = [n.id for n in full.notes if n.id in accepted]
             self._ensure_main()
             if self.git("diff", "--name-only", f"{MAIN}...{PENDING}").strip():
-                if self.git_rc("merge", "-q", "--no-ff", "-m", f"Approve {len(merged)} note(s)", PENDING) != 0:
-                    self.git("merge", "--abort", check=False)
+                why = self._merge(PENDING, "--no-ff", "-m", f"Approve {len(merged)} note(s)")
+                if why is not None:
                     # put the notes the drop commit removed back, so none of the waiting notes is lost
                     self.git("reset", "-q", "--hard", tip, cwd=self.worktree)
-                    raise BrainError("the approved notes cannot be merged into main (merge conflict)")
+                    raise BrainError(f"the approved notes cannot be merged into main ({why})")
             brain_gen.regenerate(self, [repo] if repo else None)
             self.discard_pending()
             if keep:  # other repos' pending notes and logs go back onto a fresh pending branch
