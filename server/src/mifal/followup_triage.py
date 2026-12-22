@@ -281,17 +281,28 @@ def close_changed(engine: Engine, root: Path, ref: str, now: datetime | None = N
         return counts
     merge_of: dict[int, str | None] = {}
     memo: dict[tuple[Any, ...], Any] = {}
+    # Read and detach first, so git runs with no session (and so no write lock) open (#1307).
     with Session(engine) as s:
-        for row in s.exec(select(FollowUp).where(FollowUp.status == "pending", col(FollowUp.file).is_not(None))).all():
-            issue = s.get(IssueRow, int(row.run_ticket)) if row.run_ticket.isdigit() else None
-            if issue is None or issue.state != "closed":
-                continue
-            reason = _judge(root, ref, head, row, merge_of, memo)
-            if reason is None:
-                continue
-            row.status, row.closed_reason, row.closed_by, row.closed_at = "closed", reason, "triage", now
-            s.add(row)
-            counts["closed_removed" if reason == REASON_REMOVED else "closed_changed"] += 1
+        rows = list(s.exec(select(FollowUp).where(FollowUp.status == "pending", col(FollowUp.file).is_not(None))).all())
+        closed = {n for n in (int(r.run_ticket) for r in rows if r.run_ticket.isdigit())
+                  if (i := s.get(IssueRow, n)) is not None and i.state == "closed"}
+        s.expunge_all()
+    verdicts: list[tuple[int, str]] = []
+    for row in rows:
+        if not row.run_ticket.isdigit() or int(row.run_ticket) not in closed or row.id is None:
+            continue
+        reason = _judge(root, ref, head, row, merge_of, memo)
+        if reason is not None:
+            verdicts.append((row.id, reason))
+    if not verdicts:
+        return counts
+    with Session(engine) as s:
+        for row_id, reason in verdicts:
+            # only a row that is still pending: the owner may have closed or ticketed it meanwhile
+            res = s.exec(sa_update(FollowUp).where(col(FollowUp.id) == row_id, col(FollowUp.status) == "pending").values(
+                status="closed", closed_reason=reason, closed_by="triage", closed_at=now))
+            if res.rowcount == 1:
+                counts["closed_removed" if reason == REASON_REMOVED else "closed_changed"] += 1
         s.commit()
     return counts
 

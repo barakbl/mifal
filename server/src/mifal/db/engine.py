@@ -64,6 +64,8 @@ HOME_TABLES = _tables(
 
 #: how long a connection waits for another writer's lock before "database is locked" (seconds). The default of 5 s
 #: was too short with several runs, the sync and the merge loop writing at once (4 Dec 2026).
+#: The rule: no git, network or agent call while a session has unsaved changes. The first flushed row takes the one
+#: write lock, and it is held until the commit (#1307).
 BUSY_TIMEOUT_S = 30
 
 
