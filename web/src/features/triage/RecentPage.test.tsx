@@ -42,12 +42,15 @@ describe('Recently triaged', () => {
     expect(empty).toHaveTextContent('Nothing triaged yet')
     expect(empty).toHaveTextContent('10 minutes')
     expect(screen.getByTestId('recent-go-list')).toHaveAttribute('href', '/triage')
+    expect(screen.queryByTestId('recent-all-repos')).not.toBeInTheDocument()
   })
 
   it('?repo= filters the list, and the tabs and the empty state keep it', async () => {
     m.getTriage.mockResolvedValue(makeTriage([]))
     open('?repo=widgets')
-    expect(await screen.findByTestId('recent-empty')).toBeInTheDocument()
+    const empty = await screen.findByTestId('recent-empty')
+    await waitFor(() => expect(empty).toHaveTextContent('Nothing triaged in Widgets yet')) // the filter empties it: say so
+    expect(screen.getByTestId('recent-all-repos')).toHaveAttribute('href', '/triage/recent')
     expect(m.getTriage).toHaveBeenCalledWith({ repo: 'widgets' })
     expect(screen.getByTestId('recent-go-list')).toHaveAttribute('href', '/triage?repo=widgets')
     expect(screen.getByTestId('triage-tab-list')).toHaveAttribute('href', '/triage?repo=widgets')

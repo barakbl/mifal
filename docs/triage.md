@@ -59,7 +59,9 @@ tools, 60 s) for `{board, reason, confidence, runner_ups}` given the ticket text
   untriaged list (the suggestion is kept), removes the labels triage added and the claim, and restores the priority.
   Refused (409) when the window passed (`undo_expired`) or the ticket moved on: a run started, it is in Ready, or it is
   on another board (`moved_on`).
-- Tickets triaged in the last 24 hours are listed as *recent* with `undo_available`, `seconds_left` and `undo_blocked`.
+- *Recent* lists every ticket triaged in the last 24 hours, and at least the last 20 however old they are
+  (`triage.keep_recent`; with all repos, the last 20 of them together), with `undo_available`, `seconds_left` and
+  `undo_blocked`. A closed ticket that never had a run is listed as "Closed ticket": its title is no longer cached.
 
 ## What leaves the list (#522)
 

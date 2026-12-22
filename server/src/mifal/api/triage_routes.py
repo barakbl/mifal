@@ -87,9 +87,11 @@ async def list_all(
     if repo is not None:
         hub.get(repo)  # unknown repo -> 404 like every repo route
     out = TriageList(untriaged_count=0)
+    now = None
     for ctx in hub.contexts():
         if ctx.runtime is None or (repo is not None and ctx.id != repo):
             continue
+        now = ctx.runtime.triage_clock()
         one = await asyncio.to_thread(
             triage.list_tickets, ctx.runtime, ctx.id, min_age_days=min_age_days, max_age_days=max_age_days,
         )
@@ -97,5 +99,6 @@ async def list_all(
         out.items += one.items
         out.recent += one.recent
     out.items.sort(key=lambda t: (t.arrived_at, t.repo, t.number))
-    out.recent.sort(key=lambda r: r.triaged_at, reverse=True)
+    if now is not None:
+        out.recent = triage.keep_recent(out.recent, now)  # each repo sent its last ones: keep the last of them all
     return out

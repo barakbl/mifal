@@ -449,6 +449,35 @@ def test_the_age_filters_and_closed_issues(tmp_path):
     run(main())
 
 
+def _settled(h: Harness, number: int, at: datetime, title: str | None = "Ticket") -> None:
+    """A ticket triaged at `at`; `title=None`: its cached issue is gone (closed, never had a run)."""
+    with Session(h.engine) as s:
+        s.add(TriageRow(number=number, state="triaged", board="docs", arrived_at=at, triaged_at=at))
+        if title is not None:
+            s.add(IssueRow(number=number, title=title, state="closed"))
+        s.commit()
+
+
+def test_recent_keeps_the_last_ones_after_a_quiet_day_and_all_of_a_busy_one(tmp_path):
+    h, clock = _harness(tmp_path)
+    old = triage.MIN_RECENT + 5
+    for n in range(1, old + 1):  # the higher the number, the later it was triaged; all of them days ago
+        _settled(h, n, clock.now - timedelta(days=3) + timedelta(minutes=n))
+    recent = triage.list_tickets(h.rt, "r").recent
+    assert [r.number for r in recent] == list(range(old, old - triage.MIN_RECENT, -1))
+    assert not any(r.undo_available or r.seconds_left for r in recent)  # listed longer, undone no longer
+    busy = [100 + n for n in range(triage.MIN_RECENT + 3)]
+    for n in busy:
+        _settled(h, n, clock.now - timedelta(hours=2) + timedelta(minutes=n - 100))
+    assert [r.number for r in triage.list_tickets(h.rt, "r").recent] == busy[::-1]
+
+
+def test_a_recent_ticket_whose_issue_is_no_longer_cached_still_has_a_title(tmp_path):
+    h, clock = _harness(tmp_path)
+    _settled(h, 1, clock.now - timedelta(days=2), title=None)
+    assert [(r.number, r.title) for r in triage.list_tickets(h.rt, "r").recent] == [(1, "Closed ticket")]
+
+
 def test_the_suggestion_is_stored_as_json_the_schema_reads(tmp_path):
     async def main():
         h, _ = _harness(tmp_path)
