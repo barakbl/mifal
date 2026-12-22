@@ -167,6 +167,7 @@ class Syncer:
 
         try:
             triage.backfill(self.rt)  # once per repo, before intake sets the arrival watermark
+            triage.restore_hidden(self.rt)  # once per repo (#1311): tickets an old run hid
             triage.intake(self.rt, self._first_seen)
             triage.reconcile(self.rt)  # a claim label seen on GitHub, a claim or run a hook missed
         except Exception:  # noqa: BLE001 - triage is an extra: a failure must not stop the sync

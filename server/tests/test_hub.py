@@ -559,3 +559,33 @@ def test_background_off_starts_no_loops(tmp_path, home, monkeypatch, background)
         assert {t.get_coro().__name__ for t in loops} == {method for method, _ in LOOPS.values()}  # a server runs them all
     else:
         assert hub_tasks == set() and loops == []
+
+
+def test_to_triage_counts_a_ticket_with_an_old_run_like_the_triage_page(tmp_path, home):
+    from datetime import datetime, timedelta, timezone
+
+    from sqlmodel import Session
+
+    from mifal.db import IssueRow, RunRow, TriageRow
+
+    async def main():
+        a = mk_repo(tmp_path / "a")
+        hub = make_hub(home)
+        await hub.add(AddRepoRequest(path=str(a), explore=False))
+        await hub.start()
+        ctx = hub.get("a")
+        arrived = datetime.now(timezone.utc)
+        old = (arrived - timedelta(hours=1)).isoformat()
+        new = (arrived + timedelta(hours=1)).isoformat()
+        with Session(ctx.engine) as s:
+            for n in (1, 2, 3, 4):
+                s.add(IssueRow(number=n, labels_json="[]"))
+                s.add(TriageRow(number=n, arrived_at=arrived))
+            s.add(RunRow(ticket="1", seq=1, kind="issue", status="cancelled", issue_number=1, created_at=old))
+            s.add(RunRow(ticket="2", seq=1, kind="issue", status="cancelled", issue_number=2, created_at=new))
+            s.add(RunRow(ticket="3", seq=1, kind="issue", status="running", issue_number=3, created_at=old))
+            s.commit()
+        assert hub.summary("a").counts.to_triage == 2  # #1 (old run) and #4 (no run); #2 and #3 are settled
+        await hub.stop()
+
+    asyncio.run(main())

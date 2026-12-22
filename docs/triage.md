@@ -70,7 +70,10 @@ settles the ticket, so it leaves the untriaged list:
 
 - triage on the Triage page (the New ticket form's board step too);
 - a board claim or move to Ready (`claim_issue`, `/issues/{n}/move`; Backlog keeps the board and Triage is an explicit action (`{to: "triage"}`));
-- a run starting for the issue (`create_run`);
+- a run that decides (`create_run`, and the sync pass for one a hook missed): one that is active, or was created after
+  the row's `arrived_at` (#1311). A run from before the ticket came back to Triage is history: it never settles the
+  ticket, never blocks assigning, closing or undoing it, and stays in the ticket's run history. `triage.run_decides` is
+  the one rule; the Repos page count (`to_triage`) uses the same;
 - a `mifal:wf:*` claim label added on GitHub (seen by the sync pass);
 - the issue closing.
 
@@ -80,12 +83,17 @@ run / GitHub" with **no undo** (`undo_available=false`, `undo_one` answers 409 `
 decisions (`via` empty).
 
 The list also checks itself on read: `list_tickets` (and so the count, the board chip and the toasts) skips an untriaged
-row whose issue has a claim, a run or is closed, so a missed hook cannot show a stale ticket. The next sync pass
+row whose issue has a claim, a deciding run (see above) or is closed, so a missed hook cannot show a stale ticket. The next sync pass
 (`triage.reconcile`) fixes the row.
 
 One time on update (`triage.backfill`, guarded by the setting `triage_backfill_done`): every open issue with no claim
 label, no run and no row gets an untriaged row and a suggestion job; every untriaged row whose issue is already claimed
 or has a run is marked `triaged via board`.
+
+One time on update (`triage.restore_hidden`, guarded by the setting `triage_restore_hidden_done`, #1311): an open
+ticket with no board and no active run, whose row was settled "via run" with no board by a run created before its
+`arrived_at`, is untriaged again. It keeps its `arrived_at` and its suggestion (without one, Haiku is asked as usual);
+the log lists the tickets that came back.
 
 ## Close (#587)
 

@@ -16,9 +16,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from . import regression
+from .runtime import states
 from .db import IssueRow, TriageRow
 from .runtime.ports import AgentRequest, AgentResult, GhIssue, TraceEntry
 from .schemas import (
@@ -50,6 +51,8 @@ CREATED_KEY = "triage_mifal_created"
 MAX_CREATED = 500
 #: set once the one-time step of #522 (`backfill`) has run for this repo
 BACKFILL_KEY = "triage_backfill_done"
+#: set once the one-time step of #1311 (`restore_hidden`) has run for this repo
+RESTORE_KEY = "triage_restore_hidden_done"
 
 
 class TriageError(Exception):
@@ -71,6 +74,23 @@ def _parse(stamp: str) -> datetime | None:
         return _aware(datetime.fromisoformat(stamp))
     except ValueError:
         return None
+
+
+def run_decides_at(run: Any, arrived_at: datetime | None) -> bool:
+    """The one rule (#1311): a run decides about an untriaged ticket only when it is active, or was created after the
+    ticket's `arrived_at`. A run from before the ticket came (back) to Triage is history, not a decision."""
+    if run is None:
+        return False
+    if states.is_active(run.status):
+        return True
+    if arrived_at is None:
+        return True
+    created = _parse(run.created_at or "")
+    return created is None or created > _aware(arrived_at)  # an unreadable stamp keeps the old rule: it decides
+
+
+def run_decides(rt: Any, number: int, arrived_at: datetime | None) -> bool:
+    return run_decides_at(rt.index.latest_for_issue(number), arrived_at)
 
 
 # ---- intake -------------------------------------------------------------------------------------------------
@@ -373,7 +393,7 @@ def reconcile(rt: Any, claim_source: str | None = None) -> int:
         if issue.workflow_id is not None:
             source = claim_source or ("github" if _claim_from_github(issue) else "board")
             changed += decided_elsewhere(rt.engine, row.number, issue.workflow_id, source, now=rt.triage_clock())
-        elif rt.index.latest_for_issue(row.number) is not None:
+        elif run_decides(rt, row.number, row.arrived_at):
             changed += decided_elsewhere(rt.engine, row.number, None, "run", now=rt.triage_clock())
     if changed:
         rt.bus.triage()
@@ -417,6 +437,51 @@ def backfill(rt: Any) -> None:
         rt._spawn_side_job(suggest(rt, n))
 
 
+def restore_hidden(rt: Any) -> None:
+    """One time on update (guarded by a setting, #1311): an open ticket with no board and no active run, whose row was
+    settled "via run" with no board by a run from before it came back to Triage, is untriaged again. It keeps its
+    `arrived_at` and its suggestion; one without a suggestion gets a job. Never raises."""
+    try:
+        if get_setting(rt.engine, RESTORE_KEY, False):
+            return
+        with Session(rt.engine) as s:
+            rows = s.exec(
+                select(TriageRow).where(TriageRow.state == "triaged", TriageRow.via == "run", col(TriageRow.board).is_(None))
+            ).all()
+            issues = {r.number: s.get(IssueRow, r.number) for r in rows}
+        back: list[int] = []
+        need: list[int] = []
+        for row in rows:
+            issue = issues.get(row.number)
+            if issue is None or issue.state != "open" or issue.workflow_id is not None:
+                continue
+            run = rt.index.latest_for_issue(row.number)
+            if run is None or states.is_active(run.status):
+                continue
+            created = _parse(run.created_at or "")
+            if created is None or created >= _aware(row.arrived_at):
+                continue
+            with Session(rt.engine) as s:
+                fresh = s.get(TriageRow, row.number)
+                if fresh is None or fresh.state != "triaged":
+                    continue
+                fresh.state, fresh.board, fresh.via, fresh.batch = "untriaged", None, None, None
+                fresh.triaged_at = fresh.undo_json = fresh.priority = fresh.undone_at = None
+                s.add(fresh)
+                s.commit()
+                if not fresh.suggestion_json:
+                    need.append(row.number)
+            back.append(row.number)
+        set_setting(rt.engine, RESTORE_KEY, True)
+        if back:
+            log.info("triage: %d ticket(s) back in Triage after an old run hid them: %s", len(back), ", ".join(f"#{n}" for n in back))
+            rt.bus.triage()
+        for n in need:
+            rt._spawn_side_job(suggest(rt, n))
+    except Exception:  # noqa: BLE001 - an extra step: a failure must not stop the sync (it runs again next pass)
+        log.warning("triage: could not restore the hidden tickets", exc_info=True)
+
+
 # ---- listing ------------------------------------------------------------------------------------------------
 
 
@@ -444,7 +509,7 @@ def _moved_on(rt: Any, row: TriageRow, issue: IssueRow | None) -> str | None:
         return "the ticket was moved to another board"
     if issue.ready_since is not None:
         return "the ticket is in Ready"
-    if rt.index.latest_for_issue(row.number) is not None:
+    if run_decides(rt, row.number, row.triaged_at):  # a run from before the decision does not block the undo
         return "a run was started"
     return None
 
@@ -456,11 +521,12 @@ def _decided(rt: Any, issue: IssueRow | None, has_run: set[int]) -> bool:
     return issue.workflow_id is not None or issue.number in has_run
 
 
-def _numbers_with_runs(rt: Any, numbers: list[int]) -> set[int]:
+def _numbers_with_runs(rt: Any, rows: list[TriageRow]) -> set[int]:
     out: set[int] = set()
-    for n in numbers:
+    for r in rows:
+        n = r.number
         try:
-            if rt.index.latest_for_issue(n) is not None:
+            if run_decides(rt, n, r.arrived_at):
                 out.add(n)
         except Exception:  # noqa: BLE001 - a run index that cannot answer must not hide the list
             log.warning("triage: could not look up the runs of #%s", n, exc_info=True)
@@ -486,7 +552,7 @@ def list_tickets(
     with Session(rt.engine) as s:
         issues = {i.number: i for i in s.exec(select(IssueRow)).all()}
         rows = s.exec(select(TriageRow).order_by(TriageRow.arrived_at, TriageRow.number)).all()  # type: ignore[arg-type]
-        has_run = _numbers_with_runs(rt, [r.number for r in rows if r.state == "untriaged"])
+        has_run = _numbers_with_runs(rt, [r for r in rows if r.state == "untriaged"])
         for row in rows:
             issue = issues.get(row.number)
             if row.state == "untriaged":
@@ -562,9 +628,10 @@ async def triage_one(
         had = json.loads(issue.labels_json)
         low_before = issue.low_priority
         autonomy_before = issue.autonomy
+        arrived_at = row.arrived_at
     if board not in {b.id for b in rt.active_workflows()}:
         raise TriageError(422, f"{board!r} is not an active board", "bad_board")
-    if rt.index.latest_for_issue(number) is not None:
+    if run_decides(rt, number, arrived_at):
         raise TriageError(409, f"#{number} already has a run", "moved_on")
     added = [x for x in labels if x not in had]
     try:
@@ -624,7 +691,7 @@ async def close_one(
             raise TriageError(404, f"#{number} is not a ticket to triage", "not_found")
         if row.state != "untriaged":
             raise TriageError(409, f"#{number} is already triaged", "already_triaged")
-        if issue.state != "open" or issue.workflow_id is not None or rt.index.latest_for_issue(number) is not None:
+        if issue.state != "open" or issue.workflow_id is not None or run_decides(rt, number, row.arrived_at):
             raise TriageError(409, f"#{number} has moved on: it is closed, claimed or has a run", "moved_on")
     parts = [(comment or "").strip()]
     if reason == "duplicate" and duplicate_of is not None:
