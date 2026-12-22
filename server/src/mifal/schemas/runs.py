@@ -292,13 +292,10 @@ class StepRecord(StepOriginFields):
     #: reviewer steps (issue #25): still shallow after the retry; the depth measured from the trace
     shallow: bool = False
     depth: ReviewDepth | None = None
-    #: #213: a reviewer skipped because its earlier approval was kept (the round it approved in)
-    approved_round: int | None = None
-    #: #213: HEAD when a reviewer step ran (or, for a kept approval, when its approval was given)
-    reviewed_sha: str | None = None
+    approved_round: int | None = None  # #213: reviewer skipped, its earlier approval kept (round it approved in)
+    reviewed_sha: str | None = None  # #213: HEAD when a reviewer ran (kept approval: when approved)
     reviewed_base: str | None = None  # #1314: run's base_sha at reviewed_sha
-    #: #249: a Coder step's handover; None = it gave none (or a broken block)
-    handoff: Handoff | None = None
+    handoff: Handoff | None = None  # #249: a Coder step's handover; None = none (or a broken block)
     #: #351: a check step's wait for a machine-wide check slot, the 1-minute load average when the slot was held and when
     #: the check ended, and the CPU count; None = not recorded (steps from before, steps that are not checks)
     slot_wait_ms: int | None = None
