@@ -660,6 +660,9 @@ function BrainBody({ view }: { view: BrainView }) {
         </Button></Hint>
       </div>
 
+      {view.vault_problem && (
+        <p role="alert" data-testid="vault-problem" className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm break-words"><AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden /> {view.vault_problem}</p>
+      )}
       {view.pending.error && (
         <p role="alert" className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm"><AlertTriangleIcon className="mt-0.5 size-4 shrink-0" aria-hidden /> {view.pending.error}</p>
       )}

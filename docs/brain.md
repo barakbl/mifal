@@ -14,6 +14,28 @@ page. The pending diff replaced the phase 6 inbox, which is gone.
 repo (branch `main` = merged notes). `.mifal/` is in this repo's `.gitignore`. Tests set `MIFAL_BRAIN_DIR` to a temp
 folder; under pytest `brain.py` refuses any other location (like `claude_memory`).
 
+**One vault (issue #715).** The vault of the running service is the only one. The service publishes it in
+`GET /api/health` (`brain_dir`), and `mifal brain path`, `brain search`, `brain scope-notes` and the `mifal-brain` hooks
+resolve it the same way (`brain_resolve.resolve`): the service's vault, else (service down) `$MIFAL_BRAIN_DIR`, else the
+`brain_dir` setting, else `<mifal home>/brain`. A `MIFAL_BRAIN_DIR` that points somewhere else than a running service's
+vault is not followed: `mifal brain path` prints the service's vault on stdout and a `note: ... next: ...` line on
+stderr (`--json`: `source`, `stale_env`), and the SessionStart hook adds one line to the briefing. The hooks call
+`mifal brain path --json`; without the `mifal` command they fall back to `$MIFAL_BRAIN_DIR`, then `~/.mifal/brain`.
+
+**Bringing an older vault back.** `mifal brain import-vault <old vault> [--dry-run]` copies the merged notes (`main` of
+the old vault) that the live vault does not have, by path and then by title, to the live vault's *pending* branch, with
+`sources: ["imported from <old vault>"]`, so they go through the normal approval diff (never straight to `main`).
+Retired notes and notes whose title was refused are skipped; `kind` and `paths` come from the usual passes
+(`scope-notes`, the kind migration). `raw/sessions/` notes are copied as they are, so the librarian sees them. It is
+safe to run again (a note already pending or merged is skipped). Nothing is deleted from the old vault; a run that finds
+everything merged writes `MOVED.md` into it, naming the live vault.
+
+**The doctor check** `brain_vault` ("one brain vault", `mifal doctor`) fails when a known repo's `.mifal/brain` holds
+merged notes the live vault lacks (and has no `MOVED.md`), or when `MIFAL_BRAIN_DIR`, in the environment or in the `env`
+block of `~/.claude/settings.json`, names another folder than the live vault. The message names both paths and the fix
+(remove the `MIFAL_BRAIN_DIR` line, run the import). The Knowledge page shows the vault's path and, when the check
+fails, the same message as a banner (`BrainView.vault_problem`).
+
 ```
 <brain_dir>/
   BRAIN.md   index.md (generated)   repos/<o>/<n>/log.md
@@ -321,8 +343,8 @@ Edit or a grep do not count (see section 11, "A real search"). There is no embed
 **Install for interactive Claude Code:** the repo root is a local marketplace (`.claude-plugin/marketplace.json`).
 Run `/plugin marketplace add <path to this repo>`, then `/plugin install mifal-brain@mifal`; it then loads in every
 session. For a single session without installing, start Claude Code with
-`claude --plugin-dir <this repo>/plugins/mifal-brain`. The hooks find the vault via `$MIFAL_BRAIN_DIR`, else
-`mifal brain path`, else `~/.mifal/brain`.
+`claude --plugin-dir <this repo>/plugins/mifal-brain`. The hooks find the vault with `mifal brain path --json` (the service's vault, also with a stale
+`$MIFAL_BRAIN_DIR`, which they say so), else `$MIFAL_BRAIN_DIR`, else `~/.mifal/brain`.
 
 ## 6. Read scope
 

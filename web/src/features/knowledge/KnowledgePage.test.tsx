@@ -40,6 +40,20 @@ beforeEach(() => {
 
 const STATS = { proposed: 12, dropped: 3, candidates: 4, expired: 1, notes: 5 }
 
+describe('Knowledge page: one brain vault (#715)', () => {
+  it('shows the vault path and, when the doctor check fails, a banner with its message', async () => {
+    renderPage(view([], { vault_problem: 'a second brain vault at /old has 3 note(s) the live vault /vault lacks. Fix: mifal brain import-vault /old' }))
+    expect(await screen.findByTestId('vault-problem')).toHaveTextContent('mifal brain import-vault /old')
+    expect(screen.getByTestId('brain-dir')).toHaveTextContent('/vault')
+  })
+
+  it('has no banner when the check passes', async () => {
+    renderPage(view([], { vault_problem: null }))
+    expect(await screen.findByTestId('brain-dir')).toBeInTheDocument()
+    expect(screen.queryByTestId('vault-problem')).toBeNull()
+  })
+})
+
 describe('Knowledge page: evidence and the learning counter (mifal-153-brain-evidence)', () => {
   const EVIDENCED = pnote({ trigger: 'observation', runs: 2, evidence: ['server/app.py:42', '`uv run pytest` → 3 passed', '04-coder'] })
 

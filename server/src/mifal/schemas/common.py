@@ -32,6 +32,8 @@ class Health(BaseModel):
     disk_free_gb: float | None = None
     #: the worst lag of the server's event loop in the last 5 minutes, in ms (#1118)
     loop_lag_max_ms: float | None = None
+    #: the brain vault this service uses: the CLI and the mifal-brain hooks follow it (#715)
+    brain_dir: str | None = None
 
 
 #: phase 5: `waiting` = parked at a User review node (no slot, no executor; answer → queued again)

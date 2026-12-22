@@ -77,6 +77,8 @@ export interface BrainApproveRequest { accepted: string[]; reasons?: Record<stri
 export interface BrainAutoMerged { id: string; path: string; title: string; kind: string; merged_at: string }
 export interface BrainView {
   brain_dir: string
+  /** the doctor's "one brain vault" message when that check fails (a second vault, a stale MIFAL_BRAIN_DIR) */
+  vault_problem?: string | null
   pending: BrainPending
   notes: BrainNote[]
   raw_waiting: number
