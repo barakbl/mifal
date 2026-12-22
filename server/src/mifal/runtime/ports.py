@@ -459,6 +459,10 @@ class Git(Protocol):
         """The best common ancestor of `a` and `b` (`git merge-base`); GitError when there is none."""
         ...
 
+    def patch_id(self, base: str, head: str, cwd: Path | None = None) -> str:
+        """What `head` changes since it left `base`, as one id that a clean rebase keeps; "" when it changes nothing."""
+        ...
+
     def is_ancestor(self, ancestor: str, ref: str, cwd: Path | None = None) -> bool:
         """True when `ancestor` is reachable from `ref` (`git merge-base --is-ancestor`)."""
         ...

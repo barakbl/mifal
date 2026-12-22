@@ -169,6 +169,7 @@ class Harness:
         rt.comment_debounce_s = 0.0
         rt.watch_interval_s = 0.05
         rt.tick_s = 0.05
+        rt.stack_wait_s = 0.0  # a stack starts at once; the tests of the wait set it
         return rt
 
     # ---- helpers ----
