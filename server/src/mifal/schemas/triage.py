@@ -58,6 +58,8 @@ class RecentTriage(BaseModel):
     seconds_left: int
     #: why undo is not available (None while it is)
     undo_blocked: str | None = None
+    #: issue #581: saved with "Save & Ready": it is in Ready and cannot be undone
+    ready: bool = False
     #: set when the ticket was decided on the board, by a run or on GitHub (never undoable); None = Triage page
     via: TriageVia | None = None
 
@@ -73,6 +75,7 @@ class TriageRequest(BaseModel):
     priority: TriagePriority = "normal"
     labels: list[str] = Field(default_factory=list, max_length=20)
     autonomy: Literal[1, 2, 3] | None = None  # issue #622: the ticket's own level (None = leave as it is)
+    ready: bool = False  # issue #581: also move the ticket to Ready on the board ("Save & Ready")
 
 
 class CloseRequest(BaseModel):
@@ -94,6 +97,7 @@ class BulkApplyRequest(BaseModel):
 
     numbers: list[int] = Field(min_length=1, max_length=200)
     autonomy: Literal[1, 2, 3] | None = None  # issue #623: one level for every ticket (None = each one's suggestion)
+    ready: bool = False  # issue #581: also move each ticket to Ready
 
 
 class TriageSkipped(BaseModel):
@@ -123,6 +127,20 @@ class TriageResult(BaseModel):
     undo_available: bool = False
     seconds_left: int = 0
     via: TriageVia | None = None
+    #: issue #581: the ticket was also moved to Ready (it cannot be undone); `ready_error` = the move failed, the ticket is in Backlog
+    ready: bool = False
+    ready_error: str | None = None
+
+
+class RepoLabel(BaseModel):
+    name: str
+    color: str = "ededed"
+
+
+class RepoLabels(BaseModel):
+    """The repo's existing GitHub labels, without the `mifal:` ones (issue #581)."""
+
+    labels: list[RepoLabel] = Field(default_factory=list)
 
 
 class UndoBatchResult(BaseModel):

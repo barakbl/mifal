@@ -31,7 +31,9 @@ export function RecentRow({ item, repoName, now, fetchedAt }: { item: RecentTria
   const expired = item.undo_available ? left === 0 : item.seconds_left <= 0
 
   let control: React.ReactNode
-  if (item.via && item.via !== 'closed') {
+  if (item.ready) {
+    control = <p data-testid="recent-no-undo" className="text-xs text-muted-foreground">In Ready, a run has started: it can't be undone</p>
+  } else if (item.via && item.via !== 'closed') {
     control = <p data-testid="recent-no-undo" className="text-xs text-muted-foreground">{VIA_NOTE[item.via] ?? 'Decided elsewhere'}, nothing to undo</p>
   } else if (undo.isPending) {
     control = <Button data-testid="undo-button" variant="outline" disabled aria-busy="true" className="w-full max-md:h-11"><LoaderCircleIcon className="animate-spin" aria-hidden />Undoing…</Button>

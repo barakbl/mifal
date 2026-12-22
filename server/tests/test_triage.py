@@ -424,6 +424,88 @@ def test_undo_is_refused_once_the_ticket_moved_on(tmp_path):
     run(main())
 
 
+# ---- Save & Ready (issue #581) ------------------------------------------------------------------------------
+
+
+def test_save_and_ready_triages_then_moves_to_ready_and_cannot_be_undone(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        res = await triage.triage_one(h.rt, n, "docs", "normal", [], ready=True)
+        assert res.state == "triaged" and res.ready and res.ready_error is None and not res.undo_available
+        with Session(h.engine) as s:
+            assert s.get(IssueRow, n).ready_since is not None  # type: ignore[union-attr]
+        recent = triage.list_tickets(h.rt, "r").recent[0]
+        assert not recent.undo_available and recent.undo_blocked == triage.READY_NO_UNDO
+        with pytest.raises(triage.TriageError) as err:
+            await triage.undo_one(h.rt, n)
+        assert err.value.status == 409 and err.value.reason == "moved_on" and triage.READY_NO_UNDO in err.value.detail
+
+    run(main())
+
+
+def test_a_plain_triage_stays_in_backlog_and_can_be_undone(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+        res = await triage.triage_one(h.rt, n, "docs", "normal", [])
+        assert not res.ready and res.undo_available
+        with Session(h.engine) as s:
+            assert s.get(IssueRow, n).ready_since is None  # type: ignore[union-attr]
+
+    run(main())
+
+
+def test_a_failed_move_to_ready_keeps_the_backlog_save_and_the_undo(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        n = _new(h)
+        await h.run_to_idle()
+
+        async def boom(*_a, **_k):
+            raise RuntimeError("no luck")
+
+        h.rt.move_issue = boom  # type: ignore[method-assign]
+        res = await triage.triage_one(h.rt, n, "docs", "normal", [], ready=True)
+        assert res.state == "triaged" and not res.ready and res.ready_error == "no luck" and res.undo_available
+        assert _row(h, n).board == "docs"  # type: ignore[union-attr]
+
+    run(main())
+
+
+def test_bulk_apply_with_ready_moves_every_ticket_to_ready(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        a = _new(h, "A", body="[fake:board=docs]")
+        await h.run_to_idle()
+        res = await triage.apply_suggestions(h.rt, [a], ready=True)
+        assert res.applied == [a]
+        with Session(h.engine) as s:
+            assert s.get(IssueRow, a).ready_since is not None  # type: ignore[union-attr]
+
+    run(main())
+
+
+def test_repo_labels_lists_names_and_colours_and_never_mifal_labels(tmp_path):
+    async def main():
+        h, _ = _harness(tmp_path)
+        await _ready(h)
+        h.gh.add_labels(_new(h), ["Bug", "mifal:docs-ready", "MIFAL:x", "area"])
+        out = await triage.repo_labels(h.rt)
+        names = [x.name for x in out.labels]
+        assert "Bug" in names and "area" in names
+        assert not [x for x in names if x.lower().startswith("mifal:")]
+        assert names == sorted(names, key=str.lower) and all(x.color for x in out.labels)
+
+    run(main())
+
+
 # ---- listing ------------------------------------------------------------------------------------------------
 
 

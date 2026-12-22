@@ -23,7 +23,7 @@ from .runtime import states
 from .db import IssueRow, TriageRow
 from .runtime.ports import AgentRequest, AgentResult, GhIssue, TraceEntry
 from .schemas import (
-    BulkApplyResult, MoveIssueRequest, RecentTriage, TriageList, TriageResult, TriageRunnerUp, TriageSkipped,
+    BulkApplyResult, MoveIssueRequest, RecentTriage, RepoLabel, RepoLabels, TriageList, TriageResult, TriageRunnerUp, TriageSkipped,
     TriageSuggestion, TriageTicket, UndoBatchResult,
 )
 from .settings import get_setting, set_setting
@@ -500,6 +500,17 @@ def _seconds_left(row: TriageRow, now: datetime) -> int:
     return max(0, int((_aware(row.triaged_at) + UNDO_WINDOW - now).total_seconds()))
 
 
+#: shown instead of Undo on a ticket saved with "Save & Ready": moving it to Ready queues a run at once
+READY_NO_UNDO = "Saved to Ready: it can't be undone"
+
+
+def _saved_ready(row: TriageRow) -> bool:
+    try:
+        return bool(json.loads(row.undo_json or "{}").get("ready"))
+    except ValueError:
+        return False
+
+
 def _moved_on(rt: Any, row: TriageRow, issue: IssueRow | None) -> str | None:
     """Why an undo would be wrong: the ticket has been worked on since (a run, Ready, another board). A ticket closed
     from Triage (`via == "closed"`) is closed on purpose: only a run or a board claim since then blocks the undo."""
@@ -507,6 +518,8 @@ def _moved_on(rt: Any, row: TriageRow, issue: IssueRow | None) -> str | None:
         return "the ticket is closed"
     if issue.workflow_id != row.board:
         return "the ticket was moved to another board"
+    if _saved_ready(row):
+        return READY_NO_UNDO
     if issue.ready_since is not None:
         return "the ticket is in Ready"
     if run_decides(rt, row.number, row.triaged_at):  # a run from before the decision does not block the undo
@@ -572,6 +585,8 @@ def list_tickets(
             left = _seconds_left(row, now)
             if row.via and row.via != "closed":
                 left, blocked = 0, f"decided {_VIA_TEXT.get(row.via, 'elsewhere')}"
+            elif _saved_ready(row):
+                left, blocked = 0, READY_NO_UNDO
             else:
                 blocked = _moved_on(rt, row, issue) if left > 0 else "the undo window has passed"
             recent.append(RecentTriage(
@@ -579,6 +594,7 @@ def list_tickets(
                 repo=repo, number=row.number, title=issue.title if issue else "Closed ticket", board=row.board,
                 priority=row.priority, labels=json.loads(row.labels_json), triaged_at=_aware(row.triaged_at),  # type: ignore[arg-type]
                 batch=row.batch, undo_available=blocked is None, seconds_left=left, undo_blocked=blocked,
+                ready=_saved_ready(row) and not row.via,
                 via=row.via if row.via in ("board", "run", "github", "closed") else None,  # type: ignore[arg-type]
             ))
     return TriageList(untriaged_count=waiting, items=items, recent=recent)
@@ -601,7 +617,7 @@ def _clean_labels(labels: list[str]) -> list[str]:
 
 
 def _result(row: TriageRow, now: datetime) -> TriageResult:
-    left = _seconds_left(row, now) if row.state == "triaged" and (not row.via or row.via == "closed") else 0
+    left = _seconds_left(row, now) if row.state == "triaged" and (not row.via or row.via == "closed") and not _saved_ready(row) else 0
     return TriageResult(
         number=row.number, state="triaged" if row.state == "triaged" else "untriaged", board=row.board,
         priority=row.priority, labels=json.loads(row.labels_json), batch=row.batch, undo_available=left > 0,
@@ -611,10 +627,12 @@ def _result(row: TriageRow, now: datetime) -> TriageResult:
 
 async def triage_one(
     rt: Any, number: int, board: str, priority: str, labels: list[str], *, batch: str | None = None,
-    autonomy: int | None = None,
+    autonomy: int | None = None, ready: bool = False,
 ) -> TriageResult:
     """Assign `board`, `priority` and `labels` to an untriaged ticket (the claim label and the labels go to GitHub,
-    the ticket lands in the board's Backlog; no run starts). A GitHub failure leaves the ticket untriaged."""
+    the ticket lands in the board's Backlog; no run starts). A GitHub failure leaves the ticket untriaged. With `ready`
+    (issue #581) the ticket is then moved to Ready, which queues a run: that cannot be undone. When only that move fails
+    the ticket stays triaged in Backlog and the result carries `ready_error`."""
     labels = _clean_labels(labels)
     gh = rt.ports.github
     if gh is None:
@@ -664,11 +682,29 @@ async def triage_one(
         row.state, row.triaged_at, row.undone_at, row.via = "triaged", _aware(now), None, None
         row.board, row.priority, row.labels_json = board, priority, json.dumps(labels)
         row.batch = batch or uuid.uuid4().hex[:12]
-        row.undo_json = json.dumps({"added_labels": added, "low_priority": low_before, "autonomy": autonomy_before})
+        row.undo_json = json.dumps({
+            "added_labels": added, "low_priority": low_before, "autonomy": autonomy_before, **({"ready": True} if ready else {}),
+        })
         s.add(row)
         s.commit()
         result = _result(row, now)
     rt.bus.triage()
+    if ready:
+        try:
+            await rt.move_issue(number, MoveIssueRequest(to="ready", workflow=board))
+        except Exception as exc:  # noqa: BLE001 - the triage stands; the caller is told the move failed
+            log.warning("triage: #%s is triaged but could not move to Ready: %s", number, exc)
+            with Session(rt.engine) as s:  # still in Backlog: undo works as for a plain save
+                row = s.get(TriageRow, number)
+                if row is not None:
+                    row.undo_json = json.dumps({**json.loads(row.undo_json or "{}"), "ready": False})
+                    s.add(row)
+                    s.commit()
+                    result = _result(row, now)
+            result.ready_error = str(exc) or exc.__class__.__name__
+        else:
+            result.ready = True
+        rt.bus.triage()
     if regression.has_bug_label([*had, *added]) and regression.enabled(rt.project.home):  # #1215: which merged ticket caused this bug (off with the toggle)
         rt._spawn_side_job(regression.guess(rt, number, now))
     return result
@@ -720,7 +756,7 @@ async def close_one(
     return result
 
 
-async def apply_suggestions(rt: Any, numbers: list[int], autonomy: int | None = None) -> BulkApplyResult:
+async def apply_suggestions(rt: Any, numbers: list[int], autonomy: int | None = None, ready: bool = False) -> BulkApplyResult:
     """Triage each ticket onto its stored suggestion (priority normal, no labels), as one batch. A ticket without a
     suggestion, or one that is refused, is skipped with its reason. `autonomy` (issue #623) sets one level on every
     ticket; without it each ticket gets the level its suggestion carries."""
@@ -737,7 +773,7 @@ async def apply_suggestions(rt: Any, numbers: list[int], autonomy: int | None = 
             out.skipped.append(TriageSkipped(number=number, reason="no suggestion"))
         else:
             try:
-                await triage_one(rt, number, suggestion.board, "normal", [], batch=out.batch, autonomy=autonomy if autonomy is not None else suggestion.autonomy)
+                await triage_one(rt, number, suggestion.board, "normal", [], batch=out.batch, autonomy=autonomy if autonomy is not None else suggestion.autonomy, ready=ready)
                 out.applied.append(number)
             except TriageError as exc:
                 out.skipped.append(TriageSkipped(number=number, reason=exc.detail))
@@ -815,3 +851,15 @@ async def undo_batch(rt: Any, batch: str) -> UndoBatchResult:
         except TriageError as exc:
             out.skipped.append(TriageSkipped(number=number, reason=exc.detail))
     return out
+
+
+async def repo_labels(rt: Any) -> RepoLabels:
+    """The repo's existing GitHub labels for the label picker (issue #581), without the `mifal:` ones (they are refused
+    by `_clean_labels`). Empty when GitHub is not configured."""
+    gh = rt.ports.github
+    if gh is None:
+        return RepoLabels()
+    found = await asyncio.to_thread(gh.list_labels)
+    labels = [RepoLabel(name=n, color=c.lstrip("#") or "ededed") for n, c in found if not n.lower().startswith("mifal:")]
+    labels.sort(key=lambda x: x.name.lower())
+    return RepoLabels(labels=labels)

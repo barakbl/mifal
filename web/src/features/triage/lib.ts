@@ -1,4 +1,4 @@
-import type { Autonomy, RecentTriage, TriageFilters, TriagePriority, TriageSuggestion, TriageTicket, WorkflowSummary } from '@/lib/api/types'
+import type { Autonomy, RecentTriage, RepoLabel, TriageFilters, TriagePriority, TriageSuggestion, TriageTicket, WorkflowSummary } from '@/lib/api/types'
 import { HttpError } from '@/lib/api/client'
 
 export type Step = 'board' | 'priority' | 'labels'
@@ -75,6 +75,8 @@ export interface ActionLabels {
   primaryTip: string
   /** the board step's second button; null on the other steps */
   customise: { label: string; tip: string } | null
+  /** "Save & Ready": save, then move the ticket to Ready; null on the priority step (it only goes on) */
+  secondary: { label: string; tip: string } | null
 }
 
 /**
@@ -82,18 +84,21 @@ export interface ActionLabels {
  * `accepting` = the board step with the suggested board picked: one click saves it with normal priority and no labels.
  */
 export function actionLabels(step: Step, o: { accepting: boolean; isLast: boolean }): ActionLabels {
+  const secondary = { label: 'Save & Ready', tip: "Save and move it to Ready now. A run starts, so it can't be undone" }
   if (step === 'board') {
     return {
       primary: o.accepting ? 'Accept & save' : 'Save',
       primaryTip: o.accepting ? 'Save the suggested board with normal priority and no labels' : 'Save this board with normal priority and no labels',
       customise: { label: 'Customise', tip: 'Set priority and labels before saving' },
+      secondary,
     }
   }
-  if (step === 'priority') return { primary: 'Next: labels', primaryTip: 'Go on to the labels', customise: null }
+  if (step === 'priority') return { primary: 'Next: labels', primaryTip: 'Go on to the labels', customise: null, secondary: null }
   return {
     primary: o.isLast ? 'Save' : 'Save & next',
     primaryTip: o.isLast ? 'Save this ticket. It is the last one' : 'Save and open the next ticket',
     customise: null,
+    secondary,
   }
 }
 
@@ -210,4 +215,22 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 export function numberList(nums: number[], max = 5): string {
   const shown = nums.slice(0, max).map((n) => `#${n}`).join(', ')
   return nums.length > max ? `${shown} +${nums.length - max} more` : shown
+}
+
+/** exact match first, then names that start with the text, then the rest */
+const rank = (name: string, q: string): number => (name.toLowerCase() === q ? 0 : name.toLowerCase().startsWith(q) ? 1 : 2)
+
+/** The repo's labels that match `query` (case-insensitive, anywhere in the name), without `mifal:` ones and the ones already chosen. */
+export function filterLabels(all: RepoLabel[], query: string, chosen: string[]): RepoLabel[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return []
+  return all
+    .filter((l) => !l.name.toLowerCase().startsWith('mifal:') && !chosen.includes(l.name) && l.name.toLowerCase().includes(q))
+    .sort((a, b) => rank(a.name, q) - rank(b.name, q) || a.name.localeCompare(b.name))
+}
+
+/** True when `query` names no existing label of the repo (it would create a new one on GitHub). */
+export function isNewLabel(all: RepoLabel[], query: string): boolean {
+  const q = query.trim().toLowerCase()
+  return !!q && !all.some((l) => l.name.toLowerCase() === q)
 }

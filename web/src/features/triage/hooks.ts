@@ -36,6 +36,14 @@ export function useUndoableCount(repo?: string | null): number {
   return useTriage(repo ? { repo } : {}).data?.recent.filter((r) => r.undo_available).length ?? 0
 }
 
+/** The repo's existing GitHub labels, fetched once per session: the picker filters them locally, no call per keystroke. */
+export function useRepoLabels(repo: string) {
+  return useQuery({
+    queryKey: qk.repoLabels(repo), queryFn: () => api.getRepoLabels(repo), staleTime: Infinity, gcTime: Infinity,
+    refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false,
+  })
+}
+
 export interface AppliedBatch { repo: string; batch: string; numbers: number[]; at: number }
 export interface ApplyOutcome {
   batches: AppliedBatch[]
@@ -49,9 +57,9 @@ export interface ApplyOutcome {
 export function useApplyTriage() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ groups, autonomy }: { groups: Map<string, number[]>; autonomy?: Autonomy }): Promise<ApplyOutcome> => {
+    mutationFn: async ({ groups, autonomy, ready }: { groups: Map<string, number[]>; autonomy?: Autonomy; ready?: boolean }): Promise<ApplyOutcome> => {
       const entries = [...groups]
-      const results = await Promise.allSettled(entries.map(([repo, numbers]) => (autonomy ? api.applyTriage(repo, numbers, autonomy) : api.applyTriage(repo, numbers))))
+      const results = await Promise.allSettled(entries.map(([repo, numbers]) => (ready ? api.applyTriage(repo, numbers, autonomy, true) : autonomy ? api.applyTriage(repo, numbers, autonomy) : api.applyTriage(repo, numbers))))
       const out: ApplyOutcome = { batches: [], skipped: [], failed: [] }
       results.forEach((res, i) => {
         const repo = entries[i][0]

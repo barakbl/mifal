@@ -83,14 +83,16 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, leve
     })
   }
 
-  const doSave = () => {
+  const doSave = (ready = false) => {
     if (!draft.board || saving) return
     const board = draft.board
     save.mutate(
-      { number: ticket.number, body: { board, priority: draft.priority, labels: draft.labels, ...(draft.autonomy ? { autonomy: draft.autonomy } : {}) } },
+      { number: ticket.number, body: { board, priority: draft.priority, labels: draft.labels, ...(draft.autonomy ? { autonomy: draft.autonomy } : {}), ...(ready ? { ready } : {}) } },
       {
-        onSuccess: () => {
-          toast.success(`Triaged #${ticket.number} to ${boardName(boards, board)}`, { description: 'You can undo it from Recently triaged.' })
+        onSuccess: (res) => {
+          if (res.ready_error) toast.warning(`Triaged #${ticket.number} to ${boardName(boards, board)}, but it did not move to Ready`, { description: `${res.ready_error}. It is in Backlog; start it from the board.` })
+          else if (ready) toast.success(`Triaged #${ticket.number} and moved it to Ready`, { description: "It can't be undone: a run has started." })
+          else toast.success(`Triaged #${ticket.number} to ${boardName(boards, board)}`, { description: 'You can undo it from Recently triaged.' })
           if (next) navigate(triageTicketPath(repo, next.number), { state: { queue, age, ...(level ? { level } : {}) } })
           else navigate(exit)
         },
@@ -101,6 +103,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, leve
   const accepting = step === 'board' && !!ticket.suggestion && draft.board === ticket.suggestion.board
   const labels = actionLabels(step, { accepting, isLast: !next })
   const primary = () => (step === 'priority' ? setStep('labels') : doSave())
+  const secondary = () => { if (step !== 'priority') doSave(true) }
   const canPrimary = step === 'priority' || !!draft.board
 
   const pick = (i: number) => {
@@ -117,6 +120,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, leve
   }
   const keys = !saving && !closeOpen
   useHotkey('enter', (e) => { if (!popupOpen(e) && !controlFocused() && canPrimary) primary() }, { enabled: keys, preventDefault: false })
+  useHotkey('shift+enter', (e) => { if (!popupOpen(e) && !controlFocused() && canPrimary) secondary() }, { enabled: keys, preventDefault: false })
   useHotkey('s', (e) => { if (!popupOpen(e)) goNext() }, { enabled: keys })
   useHotkey('x', (e) => { if (!popupOpen(e)) setCloseOpen(true) }, { enabled: keys })
   useHotkey('escape', (e) => { if (!popupOpen(e)) navigate(exit) }, { enabled: keys, preventDefault: false })
@@ -150,7 +154,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, leve
               <p className="font-medium text-destructive">Triage not saved</p>
               <p className="break-words text-muted-foreground">{save.error instanceof Error && save.error.message ? save.error.message : 'The server refused.'} Your choices are kept.</p>
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={doSave} className="max-md:h-11 max-md:px-4">Retry</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => doSave(save.variables?.body.ready ?? false)} className="max-md:h-11 max-md:px-4">Retry</Button>
           </div>
         )}
         <div className="flex flex-col gap-4 pb-2">
@@ -162,7 +166,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, leve
             />
           )}
           {step === 'priority' && <PriorityStep priority={draft.priority} onPick={(priority: TriagePriority) => setDraft((d) => ({ ...d, priority }))} />}
-          {step === 'labels' && <LabelsStep labels={draft.labels} suggested={ticket.labels} onChange={(l) => setDraft((d) => ({ ...d, labels: l }))} />}
+          {step === 'labels' && <LabelsStep repo={repo} labels={draft.labels} suggested={ticket.labels} onPrimary={() => { if (canPrimary) primary() }} onSecondary={() => { if (canPrimary) secondary() }} onChange={(l) => setDraft((d) => ({ ...d, labels: l }))} />}
           <ShortcutHint step={step} />
         </div>
       </div>
@@ -177,6 +181,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, leve
         canPrimary={canPrimary}
         canBack={step !== 'board'}
         onPrimary={primary}
+        onSecondary={secondary}
         onSkip={goNext}
         onClose={() => { setCloseError(null); setCloseOpen(true) }}
         onCustomise={() => setStep('priority')}
