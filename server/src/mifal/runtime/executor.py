@@ -3131,7 +3131,7 @@ class RunExecutor:
                 step.files.trace = None
         self._account(step, result, agent)
         if not follow_up:
-            self._record_context(step, step_dir, brief, sent[0] if sent else 0, result, role, node_name)
+            await self._record_context(step, step_dir, brief, sent[0] if sent else 0, result, role, node_name)
         if broker is not None and broker.pending():  # #713: no answer within the hold: the run waits for the owner
             if result.session_id:
                 r.web_sessions[step.node_id] = result.session_id
@@ -3173,15 +3173,17 @@ class RunExecutor:
         step.summary = "Paused: Claude usage limit" + (f", resumes at {clock_text(until)}" if until else "")
         return RunFailure("usage_limit", step.summary, step.id)
 
-    def _record_context(
+    async def _record_context(
         self, step: StepRecord, step_dir: Path, brief: Brief, total_chars: int, result: AgentResult, role: AgentRole,
         node_name: str,
     ) -> None:
         """Write the step's `context.json` (docs/context.md): the prompt by section, what the session loaded, the
-        context per turn. Never fails a step."""
+        context per turn. The file work runs in a worker thread (it listed and read every report of the repo on the
+        event loop, #1328). Never fails a step."""
         if not total_chars:
             return
-        try:
+
+        def work() -> None:
             project = self.paths.project
             now = context_report.now_utc()
             report = context_report.build(
@@ -3193,6 +3195,9 @@ class RunExecutor:
             history = context_report.scan(self.paths.root, now=now, role=role, exclude=step_dir / CONTEXT_JSON)
             report.warnings = context_report.warnings(report, history, context_report.warn_threshold(project))
             self.redactor.write_text(step_dir / CONTEXT_JSON, report.model_dump_json(indent=1))
+
+        try:
+            await asyncio.to_thread(work)
         except Exception as exc:  # noqa: BLE001 - the report is a courtesy
             log.warning("could not write the context report of step %s: %s", step.id, exc)
 
