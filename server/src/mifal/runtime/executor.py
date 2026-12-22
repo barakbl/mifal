@@ -2942,14 +2942,15 @@ class RunExecutor:
         agent: ResearchAgentRecord | None = None, tools: list[str] | None = None,
         disallowed: list[str] | None = None, retry_note: str = REPAIR_NOTE, invalid_message: str | None = None,
         depth: Callable[[int], ReviewDepth] | None = None, brain_shown: BrainShown | None = None,
-        caps: tuple[int, int, float] | None = None, follow_up: bool = False,
+        caps: tuple[int, int, float] | None = None, follow_up: bool = False, second_ask: bool = True,
     ) -> tuple[AgentResult, Any | None]:
         """Run the agent (with one repair retry when a structured result is required but invalid).
 
         With `invalid_message`, a result that is still invalid after the retry fails the step with `invalid_output`.
 
         `depth` (reviewers) measures a result's trace from a line offset: a shallow review is retried once with
-        the extra brief text, and stays flagged (`step.shallow`) when the retry is still shallow.
+        the extra brief text, and stays flagged (`step.shallow`) when the retry is still shallow. Without `second_ask` the
+        depth is only recorded.
 
         `agent` targets a research sub-agent of `step`: its own folder, trace and accounting (also summed into the
         step and the run).
@@ -3050,6 +3051,8 @@ class RunExecutor:
                 parsed = parse(result.structured) if result.status == "ok" else None
             if depth is not None and parsed is not None and result.status == "ok":
                 measured = await asyncio.to_thread(depth, start)
+                if not second_ask:
+                    measured = measured.model_copy(update={"shallow": False})
                 if measured.shallow:
                     self._event("info", f"{node_name} review was shallow; retrying once")
                     start = writer.lines
@@ -3485,6 +3488,8 @@ class RunExecutor:
                 extra["depth"] = lambda start: trace_depth(  # noqa: E731
                     trace_file, diff_files, changed, worktree=self.worktree, offset=start,
                 )
+                # the docs reviewer only comments: in a week 85 second asks brought no finding that had to be fixed
+                extra["second_ask"] = review_panel.panel_name(node.agent) != "docs"
         else:
             parse = _parse_planner
         head_before = await self._head_before(role)

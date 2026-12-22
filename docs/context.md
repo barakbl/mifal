@@ -36,8 +36,8 @@ The SDK runner keeps the `init` system message (model, tools, MCP servers, slash
 - **mifal**: the Claude Code built-in tools and skills, and the plugins mifal passes (`mifal-brain`).
 - **repo**: the repo's `.claude/` skills, commands and agents, its MCP servers (`.mcp.json`), CLAUDE.md and settings files.
 
-Mifal passes `setting_sources=["project"]`, yet a session can still load personal items. This ticket only records and flags
-it; whether to stop it is a separate decision. Plugins are tagged by their path, so a plugin installed under the repo is `repo`.
+Mifal passes `setting_sources=["project"]` and turns the claude.ai connectors off (below), yet a session can still load
+personal items; they are recorded and flagged. Plugins are tagged by their path, so a plugin installed under the repo is `repo`.
 
 ## Per-turn usage
 
@@ -95,8 +95,13 @@ so workflow steps, chats, the manager, Studio and the librarian all get it. `Str
 
 Measured, one turn on Sonnet: reviewer 20.6k to 8.8k tokens (25 tools to 4), Coder 12.6k.
 
-Not done yet: replacing the preset system prompt (most of what remains), and keeping the owner's personal skills, agents and
-connectors out of agent sessions (`skills` and `strict_mcp_config` do not do it). The `personal_setup` warning still reads the
+**No personal connectors.** Every agent session gets `ENABLE_CLAUDEAI_MCP_SERVERS=false` (`agent_sdk.connectors_off`). In a
+week of runs the owner's claude.ai connectors were in most sessions (about 4k tokens) and were never called; because they
+come and go between sessions they also broke the prompt cache that the reviewers of a round share. An agent file whose
+`tools:` names a `mcp__claude_ai_...` tool keeps them.
+
+Not done yet: replacing the preset system prompt (most of what remains), and keeping the owner's personal skills and agents
+out of agent sessions (`skills` and `strict_mcp_config` do not do it). The `personal_setup` warning still reads the
 init message's plugins, MCP servers, skills and agents.
 
 ## Files and API
