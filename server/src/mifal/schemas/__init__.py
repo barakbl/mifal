@@ -724,6 +724,7 @@ from .publish import RELATIVE_PATH_PATTERN as RELATIVE_PATH_PATTERN
 from .publish import ShotsInfo as ShotsInfo
 from .publish import check_relative_path as check_relative_path
 from .settings import ChatServiceStatus as ChatServiceStatus
+from .settings import TipEffort as TipEffort
 from .settings import ChatSettings as ChatSettings
 from .settings import ChatStatus as ChatStatus
 from .settings import DEFAULT_AUTO_TAKE_AUTHORS as DEFAULT_AUTO_TAKE_AUTHORS

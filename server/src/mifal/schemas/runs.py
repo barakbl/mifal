@@ -232,10 +232,8 @@ class ReusedTest(BaseModel):
     """A test file the Run tests check did not run because an agent session already passed it on this exact code (#395)."""
 
     file: str
-    #: the agent session (`agent-tests/<n>.json` in the run folder)
-    session: int
-    #: the tree hash of the code it passed on
-    tree: str
+    session: int  # the agent session (`agent-tests/<n>.json` in the run folder)
+    tree: str  # the tree hash of the code it passed on
 
 
 class StepRecord(StepOriginFields):
