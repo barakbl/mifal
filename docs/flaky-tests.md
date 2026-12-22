@@ -307,7 +307,8 @@ like a retry in a PR. The hunt's jobs never count for main's health (`base_healt
 
 The `stability` job of `ci.yml` (pull requests only, `continue-on-error`, not in the `test` gate) runs every added or
 changed `server/tests/test_*.py` 5 times with `--reruns 0` and once with the chaos delay, in parallel (`-n auto`,
-`scripts/stability.py`), and uploads `stability-report`. mifal's merge never waits for it: running, failed or timed out,
+`scripts/stability.py`), and uploads `stability-report`. It has 12 minutes: a PR that changes many test files gets the rounds
+that fit, and the report says how many ran. mifal's merge never waits for it: running, failed or timed out,
 it is not a counted check (`merge_manager.OPTIONAL_CHECKS`, like `quarantine`). When a test failed in any run, mifal posts one comment per PR head (`<!-- mifal:stability:... -->`,
 like the test-time warning) and the run's Merge section shows "Not stable: ...". The merge is not blocked. When the job has been quiet
 for a week, make it required: `docs/ci.md`, "Making the stability job required".
