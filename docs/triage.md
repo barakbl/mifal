@@ -73,7 +73,7 @@ settles the ticket, so it leaves the untriaged list:
 - a run that decides (`create_run`, and the sync pass for one a hook missed): one that is active, or was created after
   the row's `arrived_at` (#1311). A run from before the ticket came back to Triage is history: it never settles the
   ticket, never blocks assigning, closing or undoing it, and stays in the ticket's run history. `triage.run_decides` is
-  the one rule; the Repos page count (`to_triage`) uses the same;
+  the one rule;
 - a `mifal:wf:*` claim label added on GitHub (seen by the sync pass);
 - the issue closing.
 

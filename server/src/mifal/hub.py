@@ -29,7 +29,7 @@ from . import attention as attention_mod
 from . import toggles as toggles_mod
 from . import toggles_setup
 from .config import Project, load_project
-from .db import IssueRow, RepoRow, RunRow, TriageRow, create_tables, make_engine, utcnow
+from .db import IssueRow, RepoRow, RunRow, create_tables, make_engine, utcnow
 from .home import Home, get_last_repo, home_engine, load_global_settings
 from .home import set_last_repo as _set_last_repo
 from .initialize import refreshed_seed_agent_names, seed_repo, write_missing_seed_agents
@@ -99,19 +99,6 @@ HUB_WORKERS = 4
 DEFAULT_WORKFLOW = "default"  # the workflow `seed_repo` creates
 COMPLETE_SCAN_MAX = 5000  # directory entries `complete_path` looks at per call
 log = logging.getLogger("mifal.hub")
-
-
-def _run_hides_triage(latest: tuple[int, str, str] | None, arrived_at: Any) -> bool:
-    """The Triage rule of #1311 on the rows `_counts` already read: the latest run settles an unclaimed ticket only
-    when it is active or was created after the ticket's `arrived_at` (no triage row: any run does)."""
-    if latest is None:
-        return False
-    from .triage import run_decides_at
-
-    class _Run:
-        status, created_at = latest[1], latest[2]
-
-    return run_decides_at(_Run, arrived_at)
 
 
 class RepoNotFound(LookupError):
@@ -905,24 +892,18 @@ class Hub:
             run_rows = s.exec(
                 select(
                     RunRow.issue_number, RunRow.seq, RunRow.status, RunRow.pr_number, RunRow.workflow_id,
-                    RunRow.started_at, RunRow.risk_json, RunRow.risk_diff_json, RunRow.wait_reason, RunRow.created_at,
+                    RunRow.started_at, RunRow.risk_json, RunRow.risk_diff_json, RunRow.wait_reason,
                 ).where(
                     col(RunRow.issue_number).is_not(None), RunRow.kind != "verify"  # after the merge: not a task state
                 )
             ).all()
-            arrived = {
-                n: a for n, a in s.exec(select(TriageRow.number, TriageRow.arrived_at).where(TriageRow.state == "untriaged")).all()
-            }
         # latest run per (issue, workflow); like the board, a claimed issue only counts runs of its own workflow
         # (or pre-workflow runs, workflow None): a run from before it was moved here is not this board's history
         latest_by: dict[tuple[int, str | None], tuple[int, str, int | None, str | None]] = {}
-        created_by: dict[tuple[int, str | None], tuple[int, str, str]] = {}  # (seq, raw status, created_at)
-        for number, seq, status, pr, wid, started_at, risk_json, risk_diff_json, wait_reason, created_at in run_rows:
+        for number, seq, status, pr, wid, started_at, risk_json, risk_diff_json, wait_reason in run_rows:
             if number is None:
                 continue
             key = (number, wid)
-            if key not in created_by or seq > created_by[key][0]:
-                created_by[key] = (seq, status, created_at)
             if is_review_run(status, started_at, wait_reason):  # the board's Review column rule (waiting or continuing)
                 status = "waiting"
             if key not in latest_by or seq > latest_by[key][0]:
@@ -938,7 +919,6 @@ class Hub:
         triggers = {m.id: t for m, t in active}
         filters = {m.id: set(m.filter_labels) for m, _ in active}
         backlog_all = {m.id: m.backlog == "all" for m, _ in active}
-        to_triage = 0
         claimed_backlog = dict.fromkeys(per, 0)
         merge_view = attention_mod.MergeView(ctx)  # read once per repo, not per issue
         for number, state, labels_json, claim, author in issues:
@@ -947,8 +927,6 @@ class Hub:
             except ValueError:
                 labels = []
             if claim is None or claim not in per:
-                if claim is None and state == "open" and not _run_hides_triage(created_by.get((number, None)), arrived.get(number)):
-                    to_triage += 1  # waits on the Triage page (#522)
                 if claim is None and state == "open":
                     for wid, c in per.items():
                         if backlog_all[wid] and filters[wid] <= set(labels):  # `backlog: all` boards list it too
@@ -982,7 +960,7 @@ class Hub:
             else:  # backlog: an open issue with no run
                 c.backlog += 1
                 claimed_backlog[claim] += 1
-        total = RepoCounts(backlog=sum(claimed_backlog.values()), to_triage=to_triage)
+        total = RepoCounts(backlog=sum(claimed_backlog.values()))
         for c in per.values():
             total.ready += c.ready
             total.running += c.running
