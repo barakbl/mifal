@@ -166,7 +166,8 @@ def test_restore_hidden_brings_back_only_the_tickets_an_old_run_hid(tmp_path, ca
         row = _row(h, hidden)
         assert row.state == "untriaged" and row.via is None and row.arrived_at.replace(tzinfo=None) == arrived.replace(tzinfo=None)
         assert row.suggestion_json == '{"board": "docs"}'
-        assert f"#{hidden}" in caplog.text and f"#{late}" not in caplog.text
+        said = " ".join(r.getMessage() for r in caplog.records if r.name == "mifal.triage")
+        assert f"#{hidden}" in said and f"#{late}" not in said
         for n, was in before.items():
             assert _row(h, n).model_dump() == was
         after = _row(h, hidden).model_dump()
