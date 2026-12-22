@@ -36,7 +36,7 @@ async def run_with_ci(h: Harness, first_red: bool = False, on_start: Any = None)
     async def ci() -> None:
         while not stop.is_set():
             for pr in h.gh.state.prs:
-                real = await asyncio.to_thread(subprocess.run, ["git", "rev-parse", "--verify", "-q", f"mifal/issue-1"],
+                real = await asyncio.to_thread(subprocess.run, ["git", "rev-parse", "--verify", "-q", "mifal/issue-1"],
                                                cwd=h.bare, capture_output=True, text=True)
                 if real.returncode == 0 and real.stdout.strip() != pr.head_sha:
                     h.gh.set_head_sha(pr.number, real.stdout.strip())  # what GitHub does when the branch is pushed
@@ -89,7 +89,8 @@ def test_like_1308_main_moves_during_the_run_ci_fails_the_coder_fixes_and_ci_run
         h.ports.agents = hook = Hooked(h)
 
         def move_main(head: str) -> None:  # main moves once the first CI runs: seen when the fix is done
-            moved.append(push("theirs.txt", "theirs\n"))
+            if not moved:
+                moved.append(push("theirs.txt", "theirs\n"))
 
         heads = await run_with_ci(h, first_red=True, on_start=move_main)
         rec = h.record(1)
@@ -178,7 +179,6 @@ def test_three_clean_merges_leave_the_limit_for_conflicts_untouched(tmp_path):
         h = ci_harness(tmp_path, responses=[coder(1, "mine.txt", "mine {attempt}\n")])
         push = someone(h)
         h.ports.agents = Hooked(h, before=lambda n: push(f"theirs{n}.txt", "x\n"))
-        heads = [None]
         await run_with_ci(h, first_red=True)
         rec = h.record(1)
         await h.rt.stop()
@@ -264,7 +264,7 @@ def test_the_setup_runs_again_only_when_main_changed_a_file_it_installs_from(tmp
         h = ci_harness(tmp_path, responses=[coder(1, "mine.txt", "mine\n")])
         push = someone(h)
         repo_profile.save_profile(h.project, RepoProfile(
-            status="ok", install=VerifiedCommand(kind="install", command="echo installed"),  # type: ignore[arg-type]
+            status="verified", install=VerifiedCommand(kind="install", command="echo installed"),  # type: ignore[arg-type]
         ))
         h.ports.agents = Hooked(h, before=lambda n: push("package-lock.json" if lock else "theirs.txt", "{}\n"))
         await run_with_ci(h)
@@ -295,13 +295,15 @@ def put(cwd: Path, path: str, text: str, msg: str) -> str:
 
 
 def reviewer_stub(repo: Path, reviewed_base: str, reviewed_sha: str, base_sha: str, paths: list[str] | None):
-    ex = object.__new__(RunExecutor)
+    class Stub(RunExecutor):
+        worktree = repo  # type: ignore[assignment]
+
+    ex = object.__new__(Stub)
     step = SimpleNamespace(node_id="rev", index=2)
     last = SimpleNamespace(node_id="rev", index=1, status="succeeded", verdict="approve", approved_round=1, attempt=1,
                            reviewed_sha=reviewed_sha, reviewed_base=reviewed_base)
     ex.record = SimpleNamespace(kind="issue", steps=[last, step], base_sha=base_sha)  # type: ignore[assignment]
     ex.env = SimpleNamespace(ports=SimpleNamespace(git=GitCli(repo)))  # type: ignore[assignment]
-    ex.worktree = repo  # type: ignore[assignment]
     ex._join_after = lambda node_id: SimpleNamespace(lean_review_rounds=True)  # type: ignore[method-assign]
     return ex, step, SimpleNamespace(paths=paths)
 

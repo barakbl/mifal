@@ -3393,9 +3393,11 @@ class RunExecutor:
                 base = self.record.base_sha
                 if last.reviewed_base and base and last.reviewed_base != base:
                     # main was merged in since: only the ticket's own changes count (#1314)
-                    then = set(await asyncio.to_thread(git.diff_stat, self.worktree, last.reviewed_base, last.reviewed_sha))
-                    now = set(await asyncio.to_thread(git.diff_stat, self.worktree, base, "HEAD"))
-                    stat = list(then ^ now)
+                    then = await asyncio.to_thread(git.diff_stat, self.worktree, last.reviewed_base, last.reviewed_sha)
+                    now = await asyncio.to_thread(git.diff_stat, self.worktree, base, "HEAD")
+                    own = {name for name, _, _ in then} | {name for name, _, _ in now}
+                    moved = await asyncio.to_thread(git.changed_between, self.worktree, last.reviewed_sha, "HEAD")
+                    stat = [(name, 0, 0) for name in moved if name in own]
                 else:
                     stat = list(await asyncio.to_thread(git.diff_stat, self.worktree, last.reviewed_sha, "HEAD"))
             except Exception as exc:  # noqa: BLE001 - cannot tell what the fix touched: run the reviewer
