@@ -24,7 +24,7 @@ from .runtime.paths import OUTPUT_MD, RuntimePaths
 from .runtime.ports import AgentRunner
 from .util import iso
 from .schemas import (
-    DashEffortComparison, Postmortem, PostmortemPattern, PostmortemRule, TipCorrection, TipReport, TipRule, TipVerdictRow,
+    DashEffortComparison, Postmortem, PostmortemPattern, PostmortemRule, TipReport, TipRule, TipVerdictRow,
 )
 
 KEY = "tip_postmortems"
