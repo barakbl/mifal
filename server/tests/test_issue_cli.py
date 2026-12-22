@@ -447,3 +447,21 @@ def test_watch_404_exits_4_and_other_client_errors_exit_1():
         out = io.StringIO()
         assert ic.watch(Stub(status), 12, out) == expected
         assert "error: no such issue" in out.getvalue()
+
+
+def test_every_issue_command_has_a_row_in_cli_runs_doc() -> None:
+    import typer.main
+
+    doc = (Path(__file__).resolve().parents[2] / "docs" / "cli-runs.md").read_text()
+    rows = [line for line in doc.splitlines() if line.startswith("| `mifal issue ")]
+    group = typer.main.get_command(app).commands["issue"]  # type: ignore[attr-defined]
+    tracked = {"--yes", "--dry-run", "--note", "--mode", "--model", "--effort", "--reason", "--trace", "--step"}
+    problems: list[str] = []
+    for name, cmd in group.commands.items():
+        row = next((r for r in rows if r.startswith(f"| `mifal issue {name} ")), None)
+        if row is None:
+            problems.append(f"docs/cli-runs.md has no table row for `mifal issue {name}`")
+            continue
+        flags = {o for p in cmd.params for o in getattr(p, "opts", []) if o in tracked}
+        problems += [f"row of `mifal issue {name}` misses {f}" for f in sorted(flags) if f not in row]
+    assert not problems, "\n".join(problems)

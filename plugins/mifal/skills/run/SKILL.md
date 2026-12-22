@@ -68,15 +68,15 @@ Read the review kind from the wait lines, then act:
 - **screenshots**: the design screenshots could not be taken (no Node, Playwright or Chromium). Tell the user what is missing. After they install it, `mifal issue answer <n> --answer retry`. To deliver without screenshots, only the user decides: `mifal issue answer <n> --answer accept --note "why"` (the note is required and logged).
 - **no_change**: the Coder changed nothing for blocking findings the check confirmed, so the reviews did not run again. Show the user the findings and the Coder's own reason (`mifal issue status <n>`). Answers: `again` (one more Coder round, `--note` goes to it), `ticket_changed` (the user edited the ticket), `stop` (the run fails with the findings left). Only the user may accept the findings: `mifal issue answer <n> --answer accept --note "why"` (the note is required and logged with their name). Never accept for them.
 
-If `answer` or `close` exits with code 2 the run is not waiting (somebody answered elsewhere); run `mifal issue status <n>` and carry on from there.
+If `answer` or `close` exits with code 5 the run is not waiting (somebody answered elsewhere); run `mifal issue status <n>` and carry on from there.
 
 ## 4. When it ends
 
-On the final line, report the result: succeeded, failed (with the error) or cancelled, and the PR URL if there is one. For a failed run offer `mifal issue retry <n> --mode resume` (continue at the failed step) or `--mode scratch` (a fresh run). When it failed with `retries_exhausted` and has an open PR, resume is refused: offer `mifal issue send-back <n> --note "..."` (one more round on the same PR, with a full retry budget) or `--mode scratch`.
+On the final line, report the result: succeeded, failed (with the error) or cancelled, and the PR URL if there is one. For a failed run offer `mifal issue retry <n> --mode resume` (continue at the failed step) or `--mode scratch` (a fresh run). When it failed with `retries_exhausted` and has an open PR, resume is refused: offer `mifal issue send-back <n> --note "..."` (`--note` is required; `--dry-run` shows it first; one more round on the same PR, with a full retry budget) or `--mode scratch`.
 
 ## Safety rules
 
-- **Confirm with the user before `mifal issue cancel` or `mifal issue close`.** Always.
+- **Confirm with the user before `mifal issue cancel` or `mifal issue close`.** Always. After the user agrees, run it with `--yes`: your shell has no terminal, so without it the command exits 2.
 - Confirm before answering a review on the user's behalf, unless they asked you to answer.
-- Never run `answer`, `close`, `cancel` or `retry` unless the user asked you to drive the run. `status` and `watch` are always fine.
-- Inside mifal's own agents (`MIFAL_AGENT=1`) the CLI refuses those four commands (exit code 3). Do not try to get around it: an agent must not answer its own review.
+- Never run `answer`, `close`, `cancel`, `retry` or `send-back` unless the user asked you to drive the run. `status` and `watch` are always fine.
+- Inside mifal's own agents (`MIFAL_AGENT=1`) the CLI refuses `answer`, `close`, `cancel`, `retry`, `send-back` and `accept-design` (exit code 5). Do not try to get around it: an agent must not answer its own review.
