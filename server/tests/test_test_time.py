@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine
-from sqlmodel import Session, select
+from sqlmodel import Session, SQLModel, select
 
 from mifal import db, test_time
 from mifal.runtime import junit
@@ -27,7 +27,7 @@ def times(cases) -> list[junit.CaseTime]:
 @pytest.fixture()
 def engine(tmp_path):
     eng = create_engine(f"sqlite:///{tmp_path / 'm.db'}")
-    db.SQLModel.metadata.create_all(eng, tables=db.REPO_TABLES)
+    SQLModel.metadata.create_all(eng, tables=db.REPO_TABLES)
     return eng
 
 

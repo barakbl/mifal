@@ -12,6 +12,7 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 
 from ..runtime.ports import GitError
+from .keep_both import keep_both
 
 _EXCLUDE_LINES = ("/.mifal/runtime/", "/.mifal/prod/", "/.mifal/sandbox/")  # private to the operator (docs/prod.md, docs/sandbox.md)
 _MIFAL_IDENTITY = ["-c", "user.name=mifal", "-c", "user.email=mifal@users.noreply.github.com"]
@@ -388,6 +389,47 @@ class GitCli:
             raise GitError(f"`git merge {ref}` failed ({proc.returncode}): {tail}")
         return conflicted
 
+    def keep_both(self, worktree: Path, files: list[str], rebasing: bool = False) -> list[str]:
+        """Of the unmerged `files`, those where both sides only added lines (`vcs/keep_both.py`): written with both, the
+        base branch's first, and staged. The others are not touched. In a rebase git's sides are swapped: "ours" is the
+        base branch."""
+        done: list[str] = []
+        with tempfile.TemporaryDirectory(prefix="mifal-keep-both-") as tmp:
+            for name in files:
+                target = worktree / name
+                sides: list[str] = []
+                try:
+                    if target.is_symlink() or b"\r" in target.read_bytes():
+                        continue  # git's output is read as text here, which would change the line ends
+                    for label, stage in (("ours", 3 if rebasing else 2), ("base", 1), ("theirs", 2 if rebasing else 3)):
+                        proc = self._run(["show", f":{stage}:{name}"], cwd=worktree, check=False)
+                        if proc.returncode != 0:
+                            break  # added or deleted on one side
+                        side = Path(tmp) / label
+                        side.write_text(proc.stdout, encoding="utf-8")
+                        sides.append(str(side))
+                    if len(sides) != 3:
+                        continue
+                    proc = self._run(["merge-file", "-p", "--diff3", *sides], cwd=worktree, check=False)
+                except (OSError, UnicodeError):
+                    continue
+                if not 0 < proc.returncode < 128:  # the number of conflicts; anything else is an error
+                    continue
+                merged = keep_both(name, proc.stdout)
+                if merged is None:
+                    continue
+                target.write_text(merged, encoding="utf-8")
+                self._run(["add", "--", name], cwd=worktree)
+                done.append(name)
+        return done
+
+    def merging(self, worktree: Path) -> bool:
+        """A merge was started in the worktree and is not committed yet."""
+        gd = git_dir(worktree)
+        if gd is not None:
+            return (gd / "MERGE_HEAD").exists()
+        return self._run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=worktree, check=False).returncode == 0
+
     def merge_abort(self, worktree: Path) -> None:
         self._run(["merge", "--abort"], cwd=worktree, check=False)
 
@@ -573,10 +615,7 @@ class GitCli:
         # a merge the Coder resolved in favour of its own side stages nothing, but it must still be concluded: the
         # merge commit is what puts the other branch's head into this one
         if self._run(["diff", "--cached", "--quiet"], cwd=worktree, check=False).returncode == 0:
-            gd = git_dir(worktree)
-            merging = (gd / "MERGE_HEAD").exists() if gd is not None else self._run(
-                ["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=worktree, check=False).returncode == 0
-            if not merging:
+            if not self.merging(worktree):
                 return None
         self._run(["commit", "--allow-empty", "-m", message], cwd=worktree, identity=True)
         return self.rev_parse("HEAD", cwd=worktree)

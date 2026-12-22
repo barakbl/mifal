@@ -60,7 +60,11 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
 
 1. **Rebase**, when the PR conflicts with its base or is behind it (with the rule `require_up_to_date`, also when its
    head lacks a commit of the base, see "A head that contains the base"). `git rebase origin/<base>` runs in the task's
-   worktree. While files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
+   worktree. **Lines that both sides only added** (two tests at the end of one file, two rows of a table) are kept without
+   a Coder, the base branch's first (`vcs/keep_both.py`): only when neither side changed or removed a line there, they do
+   not add the same line or the same name, brackets balance, and Python and JSON still parse; lock files never. Everything
+   after a conflict stays the same: the local checks, the tests, a new score of the diff, and a withdrawn review mark.
+   While other files are conflicted the Coder resolves them and stages them (at most 5 rounds over the whole
    rebase); mifal runs `rebase --continue`. The rounds are recorded as one step, Resolve conflict (Coder). If the conflict is still there after that, the rebase is aborted and the
    stage **fails** with the conflicted files (category `conflict`). A person resolves it by hand.
    The rebase needs the runtime's git lock, which every git operation of the runtime shares. The lock is held only for
@@ -84,7 +88,7 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
    patch-id as a commit on the base, or a change that reverses cleanly on the base's tree (what a squash merge of
    the blocker leaves behind). The CI step does the same when it cannot drop carried commits with `rebase --onto`
    (docs/ci.md): it never leaves them in the history.
-   **Local checks after a conflict fix.** When the Coder wrote code in the stage (it resolved conflicts), the stage runs
+   **Local checks after a conflict fix.** When a conflict was resolved in the stage (by the Coder, or by keeping both sides), the stage runs
    cheap checks before the tests and before the push, as the step "Local checks": the repo's **lint** and **typecheck**
    commands from the profile (only those verified `pass`; none = skipped), and a **duplicate-definition guard**
    (`dup_guard.py`) over the files the branch changes against the base: a Python `def`/`class` at module or class
