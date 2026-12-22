@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { CheckCircle2Icon, FlameIcon, LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { useAutoFocus } from '@/hooks/use-mobile'
+import { HttpError } from '@/lib/api/client/http'
 import type { GrillAnswer, GrillDepth, GrillQuestion, GrillRound, Idea, IdeaGrillFinishRes } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { ACTION_BTN } from '../detail/touch'
@@ -11,11 +13,17 @@ import { useEstimates, useGrillFinish, useGrillQuestions } from './hooks'
 
 type Phase = 'pick' | 'asking' | 'working' | 'done' | 'failed'
 
-interface Failure { message: string; retry: () => void; resumeAt: number | null }
+interface Failure { message: string; retry: () => void; resumeAt: number | null; briefChanged: boolean }
+
+/** 409 `brief_changed`: the brief moved on while the person answered; the same request fails the same way again. */
+function isBriefChanged(e: unknown): boolean {
+  return e instanceof HttpError && e.status === 409 && (e.body as { reason?: string } | null | undefined)?.reason === 'brief_changed'
+}
 
 /** Grill me on one idea: pick a depth, answer one question at a time, and the answers are written into the brief as a new
  *  version. Nothing starts before the person clicks Start, and the cost is shown before it and after every call. */
 export function GrillPanel({ idea, onClose, onCompare }: { idea: Idea; onClose: () => void; onCompare: (from: number, to: number) => void }) {
+  const autoFocusOk = useAutoFocus()
   const estimates = useEstimates().data ?? DEFAULT_ESTIMATES
   const questionsCall = useGrillQuestions(idea.id)
   const finishCall = useGrillFinish(idea.id)
@@ -32,17 +40,21 @@ export function GrillPanel({ idea, onClose, onCompare }: { idea: Idea; onClose: 
   const [text, setText] = useState('')
   const [failure, setFailure] = useState<Failure | null>(null)
   const [result, setResult] = useState<IdeaGrillFinishRes | null>(null)
+  const [confirmClose, setConfirmClose] = useState(false)
 
   const asked = rounds.reduce((n, r) => n + r.questions.length, 0)
   const answered = rounds.reduce((n, r) => n + r.answers.length, 0) + answers.length
-  const fail = (message: string, retry: () => void, resumeAt: number | null) => { setFailure({ message, retry, resumeAt }); setPhase('failed') }
+  const fail = (message: string, retry: () => void, resumeAt: number | null, briefChanged = false) => { setFailure({ message, retry, resumeAt, briefChanged }); setPhase('failed') }
+  // answers that are not in the brief yet: closing now would lose them
+  const unsaved = answered > 0 && phase !== 'done'
+  const requestClose = () => { if (unsaved) setConfirmClose(true); else onClose() }
 
   const finish = (all: GrillAnswer[], open: string[], d: GrillDepth, version: number) => {
     if (all.length === 0) { onClose(); return }
     setPhase('working')
     finishCall.mutate({ depth: d, answers: all, open_questions: open, base_version: version }, {
       onSuccess: (r) => { setCost((c) => c + r.cost_usd); setResult(r); setPhase('done') },
-      onError: (e) => fail(e.message, () => finish(all, open, d, version), null),
+      onError: (e) => fail(e.message, () => finish(all, open, d, version), null, isBriefChanged(e)),
     })
   }
 
@@ -54,7 +66,7 @@ export function GrillPanel({ idea, onClose, onCompare }: { idea: Idea; onClose: 
         if (res.questions.length === 0) { finish(done.flatMap((r) => r.answers), [], d, version); return }
         setQuestions(res.questions); setQi(0); setAnswers([]); setRoundDone(res.done); setPhase('asking')
       },
-      onError: (e) => fail(e.message, () => fetchRound(d, done, version), done.length ? done.reduce((n, r) => n + r.questions.length, 0) + 1 : null),
+      onError: (e) => fail(e.message, () => fetchRound(d, done, version), done.length ? done.reduce((n, r) => n + r.questions.length, 0) + 1 : null, isBriefChanged(e)),
     })
   }
 
@@ -121,14 +133,26 @@ export function GrillPanel({ idea, onClose, onCompare }: { idea: Idea; onClose: 
   } else if (phase === 'failed' && failure) {
     footer = (
       <div className="flex flex-wrap gap-2">
-        <Button type="button" className={ACTION_BTN} onClick={failure.retry}>{failure.resumeAt ? `Resume at question ${failure.resumeAt}` : 'Try again'}</Button>
-        <Button type="button" variant="outline" className={ACTION_BTN} onClick={reset}>Start over</Button>
+        {!failure.briefChanged && <Button type="button" className={ACTION_BTN} onClick={failure.retry}>{failure.resumeAt ? `Resume at question ${failure.resumeAt}` : 'Try again'}</Button>}
+        <Button type="button" variant={failure.briefChanged ? 'default' : 'outline'} className={ACTION_BTN} onClick={reset}>Start over</Button>
+      </div>
+    )
+  }
+
+  if (confirmClose) {
+    footer = (
+      <div role="alertdialog" aria-label="Close Grill me?" data-testid="grill-close-confirm" className="flex flex-col gap-2">
+        <p className="text-sm">You have {answered} {answered === 1 ? 'answer' : 'answers'} that {answered === 1 ? 'is' : 'are'} not in the brief yet. Closing now loses {answered === 1 ? 'it' : 'them'}.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" autoFocus={autoFocusOk} className={ACTION_BTN} onClick={() => setConfirmClose(false)}>Keep going</Button>
+          <Button type="button" variant="outline" className={ACTION_BTN} onClick={onClose}>Close and lose answers</Button>
+        </div>
       </div>
     )
   }
 
   return (
-    <AiSurface kind="dialog" testId="grill-panel" title="Grill me" description="Answer a few questions; the answers go into the brief." onClose={onClose} footer={footer}>
+    <AiSurface kind="dialog" testId="grill-panel" title="Grill me" description="Answer a few questions; the answers go into the brief." onClose={onClose} onRequestClose={requestClose} footer={footer}>
       {phase === 'pick' && (
         <div className="flex flex-col gap-4">
           <p className="text-sm">Pick how deep to go. You can stop at any question and keep what you answered.</p>
@@ -219,7 +243,7 @@ export function GrillPanel({ idea, onClose, onCompare }: { idea: Idea; onClose: 
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-red-600" aria-hidden />
           <div className="min-w-0">
             <p className="font-medium">The grill stopped</p>
-            <p className="break-words">{failure.message}</p>
+            <p className="break-words">{failure.briefChanged ? 'The brief changed while you were answering, so the same request would fail again. Start over to grill the new version.' : failure.message}</p>
             {answered > 0 && <p className="text-muted-foreground">Your {answered} answers are kept. {usd(cost)} so far.</p>}
           </div>
         </div>

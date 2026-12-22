@@ -75,7 +75,7 @@ function WhyLine({ why, recommended }: { why: string; recommended: boolean }) {
   )
 }
 
-function Options({ item, pending, pendingOption, onOption, expander }: Pick<ReviewCardProps, 'item' | 'pending' | 'pendingOption' | 'onOption'> & { expander?: { index: number; open: boolean } }) {
+function Options({ item, pending, pendingOption, onOption, expander, loadingIndex }: Pick<ReviewCardProps, 'item' | 'pending' | 'pendingOption' | 'onOption'> & { expander?: { index: number; open: boolean }; loadingIndex?: number }) {
   const label = (text: string) => (item.issue_number != null ? `${text} for #${item.issue_number}` : `${text}: ${item.title}`)
   return (
     <div data-testid="manager-options" className="flex flex-col gap-2">
@@ -85,12 +85,13 @@ function Options({ item, pending, pendingOption, onOption, expander }: Pick<Revi
           <div key={o.index} className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
             <Button
               type="button" variant={o.recommended ? 'default' : 'outline'} data-testid="manager-option" data-recommended={o.recommended ? 'true' : undefined}
-              className="min-h-11 w-full sm:w-auto sm:min-h-8 sm:shrink-0" disabled={pending} aria-label={label(o.label)} aria-busy={pendingOption === o.index || undefined}
+              className="min-h-11 w-full sm:w-auto sm:min-h-8 sm:shrink-0" disabled={pending || loadingIndex === o.index} aria-label={label(o.label)} aria-busy={pendingOption === o.index || undefined}
               aria-expanded={expander?.index === o.index ? expander.open : undefined}
               onClick={() => onOption(o.index)}
             >
               {pendingOption === o.index && <LoaderCircleIcon aria-hidden className="animate-spin" />}
               {o.label}
+              {loadingIndex === o.index && <span data-testid="manager-option-loading" className="inline-flex items-center gap-1 text-xs font-normal"><LoaderCircleIcon aria-hidden className="animate-spin" />Loading the Coder model…</span>}
             </Button>
             <div className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
               {o.unable && <span data-testid="manager-unable" className="w-fit rounded border border-status-fail/40 px-1.5 py-0.5 font-medium text-status-fail-text">Unable</span>}
@@ -113,7 +114,7 @@ const asEffort = (e: string | null | undefined): Effort => ((EFFORTS as readonly
 function SendBackToCoder({ item, noteStart, onSend, disabled }: { item: AttentionItem; noteStart: string; onSend: ReviewCardProps['onSend']; disabled?: boolean }) {
   const repo = item.repo
   const n = item.issue_number as number
-  const preset = useQuery({ queryKey: qk.coderPreset(repo, n), queryFn: () => api.getCoderModelPreset(repo, n), retry: false })
+  const preset = useQuery({ queryKey: qk.coderPreset(repo, n), queryFn: () => api.getCoderModelPreset(repo, n), retry: false, retryOnMount: false })
   const [edit, setEdit] = useState<{ model?: ModelFamily; effort?: Effort }>({})
   const [noteEdit, setNoteEdit] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -200,11 +201,14 @@ export function ReviewCard({ item, pending, pendingOption, onOption, onSend, chi
   const send = sendBackOption(item)
   const sendable = !!send && item.issue_number != null
   // the preset says whether a "not done" review waits: without it (409, no network) the option applies as before
-  const probe = useQuery({ queryKey: qk.coderPreset(item.repo, item.issue_number ?? 0), queryFn: () => api.getCoderModelPreset(item.repo, item.issue_number as number), retry: false, enabled: sendable })
+  const probe = useQuery({ queryKey: qk.coderPreset(item.repo, item.issue_number ?? 0), queryFn: () => api.getCoderModelPreset(item.repo, item.issue_number as number), retry: false, retryOnMount: false, enabled: sendable })
   const notWaiting = probe.error instanceof HttpError && probe.error.status === 409
   const [open, setOpen] = useState(false)
-  const expands = sendable && !notWaiting && !!probe.data
+  // while the preset loads the option waits; after any failure but a 409 the panel opens with its error and Retry
+  const loading = sendable && probe.isPending
+  const expands = sendable && !notWaiting && !loading
   const onPick = (index: number) => {
+    if (loading && send && index === send.index) return
     if (expands && send && index === send.index) setOpen((o) => !o)
     else onOption(index)
   }
@@ -212,7 +216,7 @@ export function ReviewCard({ item, pending, pendingOption, onOption, onSend, chi
     <div data-testid="review-card" className="flex min-w-0 flex-col gap-3">
       <WhatHappened text={item.summary} testId={summaryTestId} />
       <CauseChip cause={item.cause} />
-      <Options item={item} pending={pending} pendingOption={pendingOption} onOption={onPick} expander={expands && send ? { index: send.index, open } : undefined} />
+      <Options item={item} pending={pending} pendingOption={pendingOption} onOption={onPick} expander={expands && send ? { index: send.index, open } : undefined} loadingIndex={loading && send ? send.index : undefined} />
       <UsualChoiceHint text={item.usual_choice} />
       {expands && open && <SendBackToCoder item={item} noteStart={send?.note ?? ''} onSend={onSend} disabled={pending} />}
       {children && <div className="flex flex-col gap-2">{children}</div>}

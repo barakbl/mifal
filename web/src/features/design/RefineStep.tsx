@@ -284,8 +284,8 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
         <FeedbackChat
           imp={loaded} pins={pins} editable={editable} busy={decide.isPending || refine.isPending} refiningId={refiningId}
           onApprove={(p) => decide.mutate({ id: p.id, body: { action: 'approve' } })}
-          onDecline={(p, reason) => decide.mutate({ id: p.id, body: { action: 'reject', reason } })}
-          onRefine={(p, text) => { setRefiningId(p.id); refine.mutate({ pin: p.id, text }, { onSettled: () => setRefiningId(null) }) }}
+          onDecline={async (p, reason) => { await decide.mutateAsync({ id: p.id, body: { action: 'reject', reason } }) }}
+          onRefine={async (p, text) => { setRefiningId(p.id); try { await refine.mutateAsync({ pin: p.id, text }) } finally { setRefiningId(null) } }}
           onShow={(p) => { setSel({ screen: p.screen ?? '', state: p.state ?? '' }); setFocused(p.id); setChatOpen(false) }}
           onClose={() => setChatOpen(false)}
         />

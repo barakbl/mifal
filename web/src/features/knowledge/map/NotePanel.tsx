@@ -43,6 +43,8 @@ function Body({ d, titles, onOpen, noteId }: { d: BrainNoteDetail; titles: Recor
   const [tab, setTab] = useState<Tab>('overview')
   const [full, setFull] = useState(false)
   const [ask, setAsk] = useState(false)
+  // once opened, Ask stays mounted (hidden) so an unsent or failed question survives Back; another note remounts Body
+  const [askedOnce, setAskedOnce] = useState(false)
   const recheck = useRecheckNote()
   const base = useId()
   const n = d.note
@@ -54,9 +56,10 @@ function Body({ d, titles, onOpen, noteId }: { d: BrainNoteDetail; titles: Recor
     if (id) onOpen(id)
   }
   const counts: Partial<Record<Tab, number>> = { usage: n.opened + n.cited, links: d.links_out.filter((l) => !l.broken).length + d.links_in.length }
-  if (ask) return <NoteAsk d={d} noteId={noteId} onBack={() => setAsk(false)} onLink={link} />
   return (
-    <div className="grid gap-4">
+    <>
+    {askedOnce && <div hidden={!ask}><NoteAsk d={d} noteId={noteId} onBack={() => setAsk(false)} onLink={link} /></div>}
+    <div className="grid gap-4" hidden={ask}>
       <header className="grid gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium" style={{ ['--tc' as string]: clusterColor(cluster) }}>
@@ -74,7 +77,7 @@ function Body({ d, titles, onOpen, noteId }: { d: BrainNoteDetail; titles: Recor
           {n.opened + n.cited === 0 && <Badge tone="muted">never opened</Badge>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" className="max-md:h-11" data-testid="note-ask-open" onClick={() => setAsk(true)}><SparklesIcon />Ask about this note</Button>
+          <Button size="sm" className="max-md:h-11" data-testid="note-ask-open" onClick={() => { setAskedOnce(true); setAsk(true) }}><SparklesIcon />Ask about this note</Button>
           {n.obsidian_url && (
             <a href={n.obsidian_url} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'max-md:h-11')}><ExternalLinkIcon />Open in Obsidian</a>
           )}
@@ -113,6 +116,7 @@ function Body({ d, titles, onOpen, noteId }: { d: BrainNoteDetail; titles: Recor
         </>
       )}
     </div>
+    </>
   )
 }
 
