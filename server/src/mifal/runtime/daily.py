@@ -53,6 +53,29 @@ NO_PARTICIPANTS = "No agent has an active ticket or run in this repo, and nothin
 M = TypeVar("M", bound=BaseModel)
 
 
+_NOT = r"(?:do not|don't|would not|wouldn't|should not|shouldn't|will not|won't|can not|cannot|can't|never|not)"
+_COMMAND = re.compile(
+    rf"(?P<neg>{_NOT}\s+)?\b(?P<verb>accept|dismiss)\s+(?P<ids>#\d+(?:(?:\s*,\s*and\s+|\s*,\s*|\s+and\s+)#\d+)*)(?!\d)")
+_LEAD = re.compile(r"(?:^|[,;.:!]\s*|\band\s+|\bthen\s+)(?:(?:yes|ok|okay|please|i|no)\s*,?\s*)*$")
+
+
+def _says(text: str, action: str, challenge_id: int) -> bool | None:
+    """What a message (lowercase, straight apostrophes) says about `action` on the card: True when it tells mifal to do it,
+    False when it says not to, None when it does not speak of it (a question never does)."""
+    if text.rstrip().endswith("?"):
+        return None
+    found: bool | None = None
+    for m in _COMMAND.finditer(text):
+        if m["verb"] != action or not _LEAD.search(text[: m.start()]):
+            continue
+        if str(challenge_id) not in (n.lstrip("0") or "0" for n in re.findall(r"#(\d+)", m["ids"])):
+            continue
+        if m["neg"]:
+            return False
+        found = True
+    return found
+
+
 class DailyError(Exception):
     """A refused call: `status` is the HTTP status, `reason` a machine-readable word the clients show text for."""
 
@@ -561,17 +584,21 @@ class DailyService:
             self._say(live, "system", "", f"Challenge #{a.id} {done}", data={"challenge": a.id, "action": a.action, "applied": True})
 
     def _said_by(self, live: _Live, a: ChallengeAnswerOut) -> str | None:
-        """Who asked for this answer: a person's message after the Challenger's report that names `#id` and the action
-        (and, for a dismissal, carries the reason). None when no one did: a model's word alone changes no card."""
+        """Who asked for this answer: a person's message after the Challenger's report that tells mifal to do it (`accept #5`,
+        `dismiss #5: reason`). A negation or a question does not count, and the newest message that says the action or its
+        refusal for the card decides. None when no one did: a model's word alone changes no card."""
         entries = self._transcript(live)
         start = max((i for i, e in enumerate(entries) if e.kind == "agent_report" and "challenges" in (e.data or {})), default=-1)
         reason = " ".join(a.reason.lower().split())
         for e in reversed(entries[start + 1:]):
             if e.kind != "user":
                 continue
-            text = " ".join(e.text.lower().split())
-            if not re.search(rf"#{a.id}(?!\d)", text) or a.action not in text:
+            text = " ".join(e.text.lower().replace("\u2019", "'").replace("\u2018", "'").split())
+            said = _says(text, a.action, a.id)
+            if said is None:
                 continue
+            if not said:
+                return None
             if a.action == "dismiss" and (not reason or reason not in text):
                 continue
             return e.speaker or "stand-up"
