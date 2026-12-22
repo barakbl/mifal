@@ -16,13 +16,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .runtime.paths import RuntimePaths
-from .runtime.states import is_succeeded_or_failed
+from .runtime.states import is_failed_or_cancelled, is_succeeded_or_failed
 from .schemas.dashboard_tips import DashEffortComparison, DashEffortGroup
 
 MIN_RUNS = 20  # fewer runs in a group: "not enough runs yet"
 HIGH = ("high", "xhigh", "max")
 GROUPS = (("hard_high", "Hard, on high"), ("hard_medium", "Hard, on medium"), ("easy", "Easy"))
-FINAL = ("succeeded", "failed", "cancelled")
 
 
 @dataclass(frozen=True)
@@ -54,7 +53,7 @@ def _is_hard_tip(tip: dict) -> bool:
 def parse_run(data: dict) -> _Run | None:
     """The numbers of one run.json; None for a run without a Coder tip or one that has not finished."""
     tip = data.get("coder_tip")
-    if not isinstance(tip, dict) or not tip.get("model") or data.get("status") not in FINAL:
+    if not isinstance(tip, dict) or not tip.get("model") or not (is_succeeded_or_failed(data.get("status")) or is_failed_or_cancelled(data.get("status"))):
         return None
     steps = [s for s in data.get("steps") or [] if isinstance(s, dict)]
     coder = [s for s in steps if s.get("role") == "coder"]
@@ -80,7 +79,7 @@ def parse_run(data: dict) -> _Run | None:
         coder_rounds=sum(is_succeeded_or_failed(s.get("status")) for s in coder),
         coder_cost=sum(num(s.get("cost_usd")) for s in coder), run_cost=num(data.get("cost_usd")),
         coder_ms=int(sum(num(s.get("duration_ms")) for s in coder)), run_ms=int(num(data.get("duration_ms"))),
-        failed=data.get("status") in ("failed", "cancelled"),
+        failed=is_failed_or_cancelled(data.get("status")),
     )
 
 
