@@ -72,7 +72,8 @@ def record_choice(
         lines = [
             f"# The owner's choice on a {row.kind} problem ({how})", "",
             f"Fold this into `{note_path(repo, row.kind)}`, titled \"{note_title(row.kind)}\": what the owner usually "
-            "picks for this kind of problem and why. Keep the earlier lines of that note.", "",
+            "picks for this kind of problem and why. Keep the earlier lines of that note. "
+            "Give the note `roles: [manager]` in its frontmatter.", "",
             f"- Kind of problem: {row.kind}", f"- Cause: {_cut(row.summary)}", f"- What the owner did: {how}",
             f"- The choice: {_cut(choice) or '-'}",
             "- Options offered: " + ("; ".join(
@@ -139,7 +140,8 @@ def write_lesson(ctx: RepoContext, kind: str, text: str, redactor: Redactor | No
     body = "\n".join([
         f"# The recommendations for {kind} problems missed", "",
         f"Fold this into `{note_path(repo, kind)}`, titled \"{note_title(kind)}\": what the manager recommended and "
-        "what worked instead, so the next recommendation for this kind of problem fits. Keep the earlier lines of that note.",
+        "what worked instead, so the next recommendation for this kind of problem fits. Keep the earlier lines of that note. "
+        "Give the note `roles: [manager]` in its frontmatter.",
         "", text,
     ])
     librarian.vault_of(env).write_raw("feedback", f"manager misses {kind}", body, repo=repo, redactor=redactor or default_redactor())

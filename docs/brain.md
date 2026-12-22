@@ -485,7 +485,7 @@ repairers) writes `brain.json` in its step folder when it ends, also when it fai
 | `shown` | notes listed in the prompt's note menu, plus the repo's hub (`repos/<repo>/_hub`) |
 | `inlined` | notes put into the prompt after a failed check (the failure notes) |
 | `injected` | with the scoped pack on (§12): the notes put into the prompt in full (they are also in `shown`, so the counters keep working) |
-| `reasons` | with the scoped pack on: why each injected note was picked, `{id: reason}`: `failure` (names the failing test or an error line), `paths` (its `paths` match the step's files), `text` (only its full-text score) or `filler` (filled up to the minimum with no match). Steps from before this field have none: they count as delivered, not relevant |
+| `reasons` | with the scoped pack on: why each injected note was picked, `{id: reason}`: `failure` (names the failing test or an error line), `paths` (its `paths` match the step's files), `text` (it meets the text minimum) or `filler` (steps from before #720 only: filled up to 6 with no match). Steps from before this field have none: they count as delivered, not relevant |
 | `bytes` | the size of the prompt's brain section (core and notes), for the "brain per prompt" average |
 | `opened` | vault notes the agent read: a `Read`, or a Bash `cat`/`head`/`tail`/`sed`/… of a file in the vault, from `trace.jsonl`. `raw/`, `.index.db` and `.git` do not count |
 | `cited` | notes named in the step's final output as `[[id]]` or by their vault path; only notes that exist |
@@ -528,7 +528,7 @@ on the runtime chooses the notes and puts them in the prompt in full. **Off** (t
 menu of §5, byte for byte.
 
 **What a prompt gets** (Planner, Coder, reviewers, repairer; research steps keep the hub and menu): the *core*, the
-line that says where the brain is and how to search it, 6 to 8 full notes and one sentence of guidance. No hub, no
+line that says where the brain is and how to search it, up to 8 full notes (none when nothing is relevant) and one sentence of guidance. No hub, no
 menu. The whole section is at most 8 KB (`brain_pack.SECTION_CAP`); a note that does not fit the room left is skipped,
 never cut.
 
@@ -537,19 +537,26 @@ link lists, code blocks and any line with a command, plus pointers to the files 
 from the repo profile (the "Commands (detected)" table of the repository context), so they appear once.
 
 **Selection** (`brain_pack.select`, pure: the same input gives the same notes). Candidates are the merged notes of the
-repo and `topics/`, never the hub, `how-to-run` or the index. Sorted by, in order:
+repo and `topics/`, never the hub, `how-to-run` or the index, and never a note meant for other roles (`roles`, below).
+Only *relevant* notes can be picked: one that names the failure, one whose `paths` match the files, or one that matches
+the text (the minimum below). Relevant notes are sorted by, in order:
 1. the note names the failing test or an error line (a failed check only; matched on the output tail, never on the
    command);
 2. the note's `paths` globs match the step's files;
-3. the role's kind of note: Planner decisions, conventions, topics; Coder gotchas, how-tos, conventions; reviewers
-   conventions, gotchas; repairer gotchas;
-4. the full-text score (bm25, any word) against the failing test names and error lines, else the issue text;
+3. the full-text score (bm25, any word) against the failing test names and error lines, else the issue text;
+4. the role's kind of note, only as a tie-breaker: Planner decisions, conventions, topics; Coder gotchas, how-tos,
+   conventions; reviewers conventions, gotchas; repairer gotchas;
 5. the use counters of §11 (opened + cited); the reviewers do not use them, because the reviewers of a round must get
    the same prompt (#214) and the counters change while they run;
 6. the note id.
 
-Notes that are relevant (a failure or path match, or any word in common) come first; if fewer than 6 are, the rest of
-the order fills up to 6. At most 8 notes.
+**The minimum for a text match** (`brain_pack._text_matches`). One common word is not a match. A word of the query (the
+failing test names and error lines, else the issue text) is *rare* when at most 10% of the candidate notes (and at least
+3 notes) contain it in title or body (`RARE_SHARE`, `RARE_MIN_DOCS`). A note matches by text when at least 2 different
+rare words are in its title or body (`TEXT_MIN_RARE_TERMS`), or one rare word of the query is in its title (a common word in a title does not count). Words are compared after a light stem (`handles` = `handle`). A note below that
+is *filler* and is not picked.
+
+**No padding.** The pack is never filled up: it has 0 to 8 relevant notes (`MAX_NOTES`), as many as fit the room.
 
 **The step's files**: the plan's `files` for the Planner's and the first Coder step (the paths named in the issue text
 when the plan has none; for the Planner, the issue's paths and the branch diff), the branch diff for fix rounds and
@@ -557,20 +564,26 @@ reviewers; for the repairer the paths in the failing output and the issue. After
 chosen by the output tail and the separate "Notes that match this failure" section is not added.
 
 **`paths`** is a list of globs in a note's frontmatter (`server/src/mifal/brain*.py`, `web/**`); a note without it is
-unscoped and only ranks by kind and text. The librarian is asked to write `paths` on new notes. For existing notes,
+unscoped and can only be picked by a failure or the text. The librarian is asked to write `paths` on new notes. For existing notes,
 `mifal brain scope-notes --repo <owner/name> [--repo-dir <repo>]` (`brain_migration.scope_notes`) fills `paths` from the
 code a note's evidence cites and the existing files named in backticks in its text (three or more files in one folder
 become `folder/**`). The edits go to the pending branch and through the normal approval diff. A note that already has
 `paths` or cites no existing file is skipped, so the command can run again safely.
+
+**`roles`** is a list in a note's frontmatter (`planner`, `coder`, `reviewer`, `repairer`, `manager`): the note goes
+only to those roles. A note without it goes to all roles of the pack, except a note named `how-the-owner-handles-*`,
+which counts as `roles: [manager]`: the board manager writes it for itself and reads it as before (`runtime/manager/learn.py`),
+and no pack gets it. New manager notes are written with the field (the raw entry asks the librarian for it). The index
+stores it (`notes.roles`, schema version 5).
 
 `brain.json` lists the notes put in the prompt in `injected` (§11), with the reason of each in `reasons`.
 
 ### Why a note was picked, and whether it helps (issue #1192)
 
 **Reasons.** `brain_pack.select` returns `Pack.reasons`: per chosen note, `failure` (it names the failing test or an
-error line, `brain_pack.failure_match`), else `paths` (its `paths` match the files), else `text` (picked in the relevant
-pass only by its full-text score), else `filler` (the fill-up to 6 with no match). `filler` and `text` are not
-*relevant* deliveries (§11).
+error line, `brain_pack.failure_match`), else `paths` (its `paths` match the files), else `text` (it meets the text minimum). `filler` (the old fill-up to 6
+with no match) only appears in `brain.json` of steps before #720; `select` no longer picks filler. `filler` and `text`
+are not *relevant* deliveries (§11).
 
 **Impact measure** (`runtime/brain_impact.py`; derived from the step folders and the counters, recomputable, no agent call).
 A note *warns about* a failed check when it would match the check's output the way the pack does
@@ -592,7 +605,8 @@ since the last daily; nothing when there were none (docs/daily.md).
 **Automatic actions.** The measure only watches what agents get, except for three things; none edits a note.
 1. **Filler off.** A note with no relevant delivery for 30 days (`last_relevant`, else its own date) that is itself older
    than 30 days (its `updated` or `verified` day, else its file's time) is no longer taken as filler
-   (`select(filler_off=…)`). It still goes in when it matches a failure or the step's files. The Impact view and the
+   (`select(filler_off=…)`; since #720 the pack picks no filler, so this has no effect on it and the flag only keeps
+   describing older deliveries). The Impact view and the
    note's Usage tab say "Not used as filler since <day>" with a "Turn filler back on" button (`POST …/filler`,
    table `brain_filler_override`); the 30 days then count from that day.
    The Challenger may also turn a note's filler off by hand (#1217, table `brain_filler_off`): it holds until a later "on".
