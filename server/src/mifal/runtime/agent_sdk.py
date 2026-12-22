@@ -40,7 +40,8 @@ from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
 from . import usage_limit
 from .ports import AgentRequest, AgentResult, TraceSink
-from .roles import DENIED_TOOLS, builtin_tools
+from .read_only_shell import is_read_only
+from .roles import DENIED_TOOLS, READ_ONLY_TOOLS, builtin_tools
 from . import web_access as _web
 from .web_access import WebAccess
 
@@ -760,14 +761,17 @@ def bash_only_denial(name: str, tool_input: dict[str, Any], prefix: str) -> str 
 def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
     web: WebAccess | None = None, asker: Any = None, nonomatch: bool = True,
-    open_dirs: Sequence[Path] = (), deny_secrets: bool = False, bash_only: str = "",
+    open_dirs: Sequence[Path] = (), deny_secrets: bool = False, bash_only: str = "", reads_shell: bool = False,
 ) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
 
     With `web` (#709) it also records a refusal for a host outside the allowlist (the executor stops the run on it),
     and adds the size cap and timeout to an allowed `curl` / `wget`. With `asker` (#713, a `WebBroker`) and `web.ask`, a
     host that is not allowed yet is asked for instead: the call is held for the owner's answer; allowed, it goes on
-    in the same session; denied or parked it is refused with the reason the agent reads."""
+    in the same session; denied or parked it is refused with the reason the agent reads.
+
+    With `reads_shell` (the roles that only read) a joined command that `read_only_shell` can prove harmless is allowed:
+    Claude Code refuses `cd server && git diff` although each half may run."""
 
     shell = {"cwd": cwd}  # where the Bash tool's shell is: it keeps its directory between calls (`cd web` sticks)
 
@@ -804,6 +808,10 @@ def make_pre_tool_use_hook(
                     )
                 live = asker.current()
                 reason, after = denial(name, tool_input, live)
+        proven = (
+            reads_shell and not bash_only and reason is None and name == "Bash" and shell["cwd"] is not UNKNOWN_CWD
+            and is_read_only(str(tool_input.get("command", "")), cwd, shell["cwd"])
+        )
         if reason is None and name == "Bash":  # a Monitor script runs in its own process
             shell["cwd"] = after
         if reason is None:
@@ -817,7 +825,7 @@ def make_pre_tool_use_hook(
                 final = cap_web_command(command)
             if name == "Bash" and nonomatch:
                 final = with_nonomatch(final)  # last, so the web cap above sees the agent's own command
-            if final == command:
+            if final == command and not proven:
                 return {}
             return {
                 "hookSpecificOutput": {
@@ -1033,6 +1041,13 @@ def _hook_timeout(req: AgentRequest) -> float | None:
     return float(req.web.hold_minutes * 60 * _MAX_ASKS + 60)  # one call may hold for up to _MAX_ASKS hosts in turn
 
 
+def connectors_off(tools: Sequence[str]) -> dict[str, str]:
+    """No personal claude.ai connectors (mail, calendar, docs ...) for an agent, unless its `tools` name one. They belong to
+    the person who is logged in, not to the repository; nothing used them, and since they come and go between sessions
+    they broke the prompt cache that the reviewers of a round share."""
+    return {} if any(t.startswith("mcp__claude_ai_") for t in tools) else {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+
+
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
     extra: dict[str, Any] = {"effort": req.effort} if req.effort is not None else {}
     plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
@@ -1054,8 +1069,8 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         setting_sources=["project"],
         plugins=_brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
-        env={**masked_markers(), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only)], timeout=_hook_timeout(req))]},
+        env={**masked_markers(), **connectors_off(req.tools), **req.env, "MIFAL_AGENT": "1"},
+        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only, reads_shell="Bash" not in req.tools and set(READ_ONLY_TOOLS) <= set(req.tools))], timeout=_hook_timeout(req))]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
         **extra,

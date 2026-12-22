@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 from mifal.config import Project
 from mifal.runtime import brief as brief_mod
@@ -181,12 +184,81 @@ def test_reviewer_without_diff_is_told_to_read_it_all(project: Project, tmp_path
     assert "## The change" not in p and "`git diff abc123` (all of it, not only `--stat`)" in p
 
 
-def test_review_diff_cap_lists_the_rest_in_order() -> None:
-    big = "diff --git a/b.py b/b.py\n+++ b/b.py\n" + "+y\n" * (brief_mod.REVIEW_DIFF_CAP // 3)
-    section = brief_mod.review_diff_section(_PATCH_A + big + _PATCH_A.replace("a.py", "c.py"), "abc")
-    assert "+x = 2" in section and "+y\n" not in section
-    assert "- `b.py` (too large to show" in section and "- `src/c.py` (too large to show" in section
+def _patch(path: str, kb: float = 0.1) -> str:
+    return f"diff --git a/{path} b/{path}\n+++ b/{path}\n" + f"+{path[:20]:20}\n" * int(kb * 1024 / 22)
+
+
+def _files_shown(section: str) -> list[str]:
+    return re.findall(r"^diff --git a/(\S+)", section, re.M)
+
+
+def test_review_diff_shows_code_first_then_tests_then_docs() -> None:
+    patch = _patch("docs/a.md") + _patch("server/b.py") + _patch("server/tests/test_b.py") + _patch("web/src/c.tsx")
+    assert _files_shown(brief_mod.review_diff_section(patch, "abc")) == [
+        "server/b.py", "web/src/c.tsx", "server/tests/test_b.py", "docs/a.md"]
+
+
+def test_review_diff_cap_lists_what_does_not_fit_and_still_shows_the_small_files_after_it() -> None:
+    patch = _patch("a.py", 40) + _patch("b.py", 40) + _patch("c.py")
+    section = brief_mod.review_diff_section(patch, "abc")
+    assert _files_shown(section) == ["a.py", "c.py"]
+    assert "- `b.py` (too large to show, " in section
     assert len(section.encode()) < brief_mod.REVIEW_DIFF_CAP + 2048
+
+
+@pytest.mark.parametrize(("agent", "paths", "own"), [
+    ("agent-ui.md", [], ["web/src/c.tsx"]),
+    ("agent-ux-mifal.md", [], ["web/src/c.tsx"]),
+    ("agent-docs.md", [], ["docs/a.md"]),
+    ("agent-ui-ux.md", ["web/**"], ["web/src/c.tsx", "web/src/c.test.tsx"]),  # the node's own files
+    ("agent-reviewer.md", [], []),
+])
+def test_a_reviewer_gets_its_own_files_that_did_not_fit(agent: str, paths: list[str], own: list[str]) -> None:
+    """The shared part is the same for all, so a big server change used to leave the UI reviewer without one web file."""
+    patch = _patch("docs/a.md", 5) + _patch("server/b.py", 54) + _patch("web/src/c.test.tsx", 5) + _patch("web/src/c.tsx", 5)
+    assert _files_shown(brief_mod.review_diff_section(patch, "abc")) == ["server/b.py"]
+    assert _files_shown(brief_mod.own_diff_section(patch, "abc", agent, paths)) == own
+
+
+def test_own_files_have_a_limit_too_and_none_are_repeated() -> None:
+    patch = _patch("server/b.py", 54) + _patch("web/a.tsx", 20) + _patch("web/b.tsx", 20)
+    own = brief_mod.own_diff_section(patch, "abc", "agent-ui.md", [])
+    assert _files_shown(own) == ["web/a.tsx"] and "too large to show" in own and "`web/b.tsx`" in own
+    assert brief_mod.own_diff_section(_patch("web/a.tsx"), "abc", "agent-ui.md", []) == ""  # it was shown to all
+
+
+def test_the_shared_part_stays_the_same_when_a_reviewer_gets_its_own_files(project: Project, tmp_path: Path) -> None:
+    ctx = replace(_site_change_ctx(project, tmp_path), review_diff=_patch("server/b.py", 54) + _patch("web/a.tsx", 20))
+    code, ui = (build_brief(replace(ctx, step=ctx.step.model_copy(update={"agent": a}))) for a in ("agent-reviewer.md", "agent-ui.md"))
+    assert code.prompt[: code.shared_len] == ui.prompt[: ui.shared_len] and code.shared_len
+    assert "## Your part of the change" in ui.prompt[ui.shared_len:] and "## Your part of the change" not in code.prompt
+    assert "(details omitted)" not in ui.prompt  # the larger diff does not push the earlier steps out
+
+
+def test_the_coder_reads_each_finding_once_and_no_nice_to_have(project: Project, tmp_path: Path) -> None:
+    from mifal.runtime import finding_merge
+
+    ctx = make_ctx(project, tmp_path)
+    steps = [step(2, "Code review", "agent", role="reviewer", node_id="rev"), step(3, "UX review", "agent", role="reviewer", node_id="ux"),
+             step(4, "All reviews", "join", node_id="join", outcome="fail")]
+    said = Finding(severity="should_fix", summary="The timer is never cleared", file="a.ts", line=4, fix="Clear it on unmount.")
+    same = Finding(severity="should_fix", summary="A timer that is never cleared", file="a.ts", line=5)
+    other = Finding(severity="blocking", summary="Nobody passed this one on")
+    nice = Finding(severity="nice_to_have", summary="Rename the hook")
+    for s, found in ((steps[0], [said, nice]), (steps[1], [same, other])):
+        (ctx.run_dir / "steps" / s.id).mkdir(parents=True)
+        (ctx.run_dir / "steps" / s.id / "verdict.json").write_text(VerdictOutput(
+            verdict="request_changes", summary=f"{s.node_name} read it all.", findings=found).model_dump_json())
+    (ctx.run_dir / "steps" / steps[2].id).mkdir(parents=True)
+    finding_merge.save(ctx.run_dir / "steps" / steps[2].id, [
+        finding_merge.MergedFinding(finding=said, members=[(steps[0].id, 0), (steps[1].id, 0)])])
+    run = ctx.run.model_copy(update={"steps": steps})
+    p = build_brief(replace(ctx, run=run, step=ctx.step.model_copy(update={"index": 5}), findings=[said])).prompt
+    assert p.count("The timer is never cleared") == 1 and p.count("Clear it on unmount.") == 1  # under Requested changes
+    assert "A timer that is never cleared" not in p  # the same problem in other words
+    assert "Nobody passed this one on" in p  # nothing is lost
+    assert "Rename the hook" not in p
+    assert "Code review read it all." in p and p.count("1 finding(s) to fix: see Requested changes.") == 2
 
 
 def test_review_diff_fence_outgrows_backticks_in_the_patch() -> None:

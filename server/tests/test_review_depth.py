@@ -100,7 +100,8 @@ def test_agent_node_paths_default_none():
 
 
 def reviewers(rec):
-    return [s for s in rec.steps if s.role == "reviewer" and s.status == "succeeded"]
+    """The reviewers that are asked again: every one but docs, which only comments."""
+    return [s for s in rec.steps if s.role == "reviewer" and s.status == "succeeded" and s.agent != "agent-docs.md"]
 
 
 def test_shallow_review_is_retried_once_and_then_passes(tmp_path: Path):
@@ -137,6 +138,9 @@ def test_still_shallow_keeps_the_verdict_and_is_flagged_everywhere(tmp_path: Pat
         assert "approve · shallow review" in pr_body(env, rec)  # type: ignore[arg-type]
         digest = retro.run_digest(rec, h.paths.run_dir(str(n), 1), [])
         assert "## Review depth" in digest and "shallow: yes" in digest
+        docs = next(s for s in rec.steps if s.agent == "agent-docs.md")
+        prompt = (h.paths.step_dir(str(n), 1, docs.id) / "prompt.md").read_text()
+        assert docs.status == "succeeded" and docs.depth is not None and not docs.shallow and "Your review read only" not in prompt
         await h.rt.stop()
 
     run(main())

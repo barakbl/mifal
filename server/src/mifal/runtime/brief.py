@@ -25,13 +25,17 @@ from ..schemas import (
     VerdictOutput,
     WorkflowGraph,
 )
+from .depth import is_test_path, matches_paths
+from .finding_outcomes import normalise
 from .in_flight import InFlight, overlap_line, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment
 from . import context_report, finding_merge
+from .review_panel import panel_name
 from .roles import STRUCTURED_RULE, brain_search_prefix, render_review_md, render_verdict_md
 
 MAX_PROMPT_BYTES = 60 * 1024
+REVIEWER_MAX_PROMPT_BYTES = 116 * 1024  # 60 KB held a diff of 28; it may be 56, and 28 more of the reviewer's own files
 _MAX_COMMENTS = 20
 _ISSUE_BODY_CAP = 12 * 1024
 _COMMENT_CAP = 1536
@@ -181,9 +185,15 @@ RANK_RULE = (
     "performance, naming, a11y, docs, security or errors. "
 )
 
+READ_SHELL_RULE = (
+    "Your shell only reads: `git` (log, diff, show, status, blame, grep), `ls`, `grep`, `rg`, `find`, `cat`, `head`, `tail`, "
+    "`wc` and `sed -n '10,40p'`, alone or joined with `cd`, `&&`, `;` and `|`. Tests, scripts, `python` and shell variables "
+    "are refused."
+)
 TEST_SCOPE_REVIEW_RULE = (
     "The runtime runs the repository's checks on this change; when they ran before you, their results are in the "
-    "progress above. Do not run the test suite; run a single test file only when you need it to confirm a finding."
+    "progress above. You cannot run tests or the code: when a finding depends on a result you did not see, say so in the "
+    "finding. " + READ_SHELL_RULE
 )
 
 _ROLE_RULES: dict[str, str] = {
@@ -193,7 +203,7 @@ _ROLE_RULES: dict[str, str] = {
         "`risk` (`level` low, medium or high, and a `note` of one short sentence saying why) and `next` "
         "(what happens after this plan; the step description below lists your options). Rank the risk by blast "
         "radius and uncertainty: low = small, local and well covered; medium = shared code, some unknowns or new "
-        "tests needed; high = migrations, security, payments, data loss or a public interface."
+        "tests needed; high = migrations, security, payments, data loss or a public interface. " + READ_SHELL_RULE
     ),
     "coder": (
         "Make the changes directly in the working directory. The runtime commits your changes after the step; "
@@ -1231,6 +1241,8 @@ def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
         if step.node_type == "agent" and verdict_path.is_file():
             v = VerdictOutput.model_validate_json(verdict_path.read_text(encoding="utf-8"))
             gone = _not_confirmed_members(ctx)
+            if ctx.role == "coder":
+                return f"{head}\n\n{_cap(_verdict_for_coder(ctx, step, v, gone), _OUTPUT_CAP)}\n\nFull verdict: `{verdict_path}`", short
             if gone:  # the checker did not confirm these: the Coder is not shown them
                 v = v.model_copy(update={"findings": [f for i, f in enumerate(v.findings) if (step.id, i) not in gone]})
             return f"{head}\n\n{_cap(render_verdict_md(v), _OUTPUT_CAP)}\n\nFull verdict: `{verdict_path}`", short
@@ -1248,6 +1260,22 @@ def _progress_entry(ctx: BriefContext, step: StepRecord) -> tuple[str, str]:
     except (OSError, ValueError):
         pass
     return f"{head}\n\n{step.summary or step.status}", short
+
+
+def _verdict_for_coder(ctx: BriefContext, step: StepRecord, v: VerdictOutput, gone: set[tuple[str, int]]) -> str:
+    """A review as the Coder sees it: its summary, and only the findings that nothing else in the brief says. Those to fix
+    are under "Requested changes" (one entry for all reviewers that said the same); nice-to-haves are follow-ups."""
+    asked = {normalise(f.summary) for f in ctx.findings}
+    merged = {
+        member for s in ctx.run.steps if s.node_type == "join"
+        for g in finding_merge.load(ctx.run_dir / "steps" / s.id) or [] if normalise(g.finding.summary) in asked
+        for member in g.members
+    }
+    hard = [(i, f) for i, f in enumerate(v.findings) if f.severity != "nice_to_have" and (step.id, i) not in gone]
+    left = [f for i, f in hard if (step.id, i) not in merged and normalise(f.summary) not in asked]
+    there = len(hard) - len(left)
+    summary = v.summary.strip() + (f"\n\n{there} finding(s) to fix: see Requested changes." if there else "")
+    return render_verdict_md(v.model_copy(update={"findings": left, "summary": summary}))
 
 
 def _not_confirmed_members(ctx: BriefContext) -> set[tuple[str, int]]:
@@ -1508,8 +1536,12 @@ def _step_section(ctx: BriefContext) -> str:
     return "\n".join(lines) + f"\n\n{contract}"
 
 
-#: reviewers get the change itself (a review used to stop at `git diff --stat`); the rest is listed by path
-REVIEW_DIFF_CAP = 28 * 1024
+#: reviewers get the change itself (a review used to stop at `git diff --stat`); the rest is listed by path. In a week of
+#: reviews 28 KB held all of the code in 34% of them, 56 KB with the code first does in 84%
+REVIEW_DIFF_CAP = 56 * 1024
+OWN_DIFF_CAP = 28 * 1024  # on top, for one reviewer: the files of its area that the shared part has no room for
+_UI_SUFFIXES = frozenset({".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss", ".less", ".html", ".astro"})
+_DOC_SUFFIXES = frozenset({".md", ".mdx", ".rst", ".txt"})
 _LOCKFILES = frozenset({
     "uv.lock", "poetry.lock", "Pipfile.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb",
     "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum",
@@ -1534,30 +1566,88 @@ def _fence(text: str) -> str:
     return "`" * max(3, longest + 1)
 
 
-def review_diff_section(patch: str, base: str) -> str:
-    """`## The change`: the diff (lockfiles and binaries left out, capped at REVIEW_DIFF_CAP), then what was left out."""
-    blocks = _diff_blocks(patch)
-    if not blocks:
-        return ""
-    shown: list[str] = []
-    left_out: list[tuple[str, str]] = []
-    used, full = 0, False
-    for path, block in blocks:
+def _is_doc(path: str) -> bool:
+    return path.startswith("docs/") or Path(path).suffix.lower() in _DOC_SUFFIXES
+
+
+def _diff_order(path: str) -> int:
+    """Code first, then tests, then docs: what a review is about must not lose its place to a file that sorts before it."""
+    return 2 if _is_doc(path) else 1 if is_test_path(path) else 0
+
+
+def _split_change(patch: str) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]]]:
+    """(the files that every reviewer is shown, the others as `(path, block, why)`), each `_diff_order` in patch order. A
+    file that does not fit does not keep the smaller ones after it out."""
+    shown: list[tuple[str, str]] = []
+    left_out: list[tuple[str, str, str]] = []
+    used = 0
+    for path, block in sorted(_diff_blocks(patch), key=lambda b: _diff_order(b[0])):
         size = len(block.encode("utf-8"))
         if Path(path).name in _LOCKFILES:
-            left_out.append((path, "lockfile"))
+            left_out.append((path, "", "lockfile"))
         elif "\nBinary files " in block or "\nGIT binary patch" in block:
-            left_out.append((path, "binary"))
-        elif full or used + size > REVIEW_DIFF_CAP:
-            full = True  # keep patch order: once one file does not fit, the rest are listed, not interleaved
-            left_out.append((path, f"too large to show, {max(size // 1024, 1)} KB"))
+            left_out.append((path, "", "binary"))
+        elif used + size > REVIEW_DIFF_CAP:
+            left_out.append((path, block, f"too large to show, {max(size // 1024, 1)} KB"))
+        else:
+            shown.append((path, block))
+            used += size
+    return shown, left_out
+
+
+def _in_area(path: str, agent_file: str | None, paths: list[str]) -> bool:
+    """Whether a changed file is this reviewer's own business: what its node's `paths` say, else what its role is about."""
+    if paths:
+        return matches_paths(path, paths)
+    panel = panel_name(agent_file)
+    if panel == "docs":
+        return _is_doc(path)
+    if panel in ("ui", "ux", "ui-ux"):
+        return Path(path).suffix.lower() in _UI_SUFFIXES and not is_test_path(path) and not _is_doc(path)
+    return False  # code, security, spec: theirs is what the shared part starts with
+
+
+def own_diff_section(patch: str, base: str, agent_file: str | None, paths: list[str]) -> str:
+    """`## Your part of the change`: the files of this reviewer's area that the shared part only lists (OWN_DIFF_CAP). It
+    comes after the shared part, which stays the same for every reviewer of the round (one prompt cache for all)."""
+    shown: list[str] = []
+    listed: list[str] = []
+    used = 0
+    for path, block, _ in _split_change(patch)[1]:
+        if not block or not _in_area(path, agent_file, paths):
+            continue
+        size = len(block.encode("utf-8"))
+        if used + size > OWN_DIFF_CAP:
+            listed.append(path)
         else:
             shown.append(block)
             used += size
+    if not shown and not listed:
+        return ""
+    parts = ["## Your part of the change", "",
+             "These files are what you review; the change above had no room for them. Read them first."]
+    if shown:
+        body = "".join(shown).rstrip("\n")
+        fence = _fence(body)
+        parts += ["", f"{fence}diff", body, fence]
+    if listed:
+        parts += ["", f"Yours too, but too large to show (read each with `git diff {base} -- <path>`): "
+                  + ", ".join(f"`{p}`" for p in listed)]
+    return "\n".join(parts)
+
+
+def review_diff_section(patch: str, base: str) -> str:
+    """`## The change`: the diff, code first (lockfiles and binaries left out, capped at REVIEW_DIFF_CAP), then what was
+    left out."""
+    files, hidden = _split_change(patch)
+    if not files and not hidden:
+        return ""
+    shown = [block for _, block in files]
+    left_out = [(path, why) for path, _, why in hidden]
     parts = [
         "## The change",
         "",
-        f"`git diff {base}`, {len(blocks)} file(s). Read every hunk, then the code it plugs into.",
+        f"`git diff {base}`, {len(files) + len(hidden)} file(s). Read every hunk, then the code it plugs into.",
     ]
     if shown:
         body = "".join(shown).rstrip("\n")
@@ -1622,6 +1712,8 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("curl_rule", "Web access rule", "runtime", CURL_REVIEWER_RULE if getattr(ctx.node, "allow_curl", False) else ""),
             ("files", "Your files", "runtime",
              "## Your files\n\nYou review the files under: " + ", ".join(f"`{x}`" for x in paths) + "." if paths else ""),
+            ("own_diff", "Your part of the change", "git diff",
+             own_diff_section(ctx.review_diff, ctx.run.base_sha or "HEAD~1", ctx.step.agent, paths)),
             ("findings", "Findings to fix", "findings", requested),
             ("failure_notes", "Notes that match this failure", "brain", failure_notes_section(ctx.failure_notes)),
             ("previous_review", "Your previous review", "findings", previous),
@@ -1681,13 +1773,14 @@ def build_brief(ctx: BriefContext) -> Brief:
     full = [p[0] for p in progress]
     shortened = 0
     prompt = assemble(full)
-    while len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES and shortened < len(progress):
+    limit = REVIEWER_MAX_PROMPT_BYTES if ctx.role == "reviewer" else MAX_PROMPT_BYTES
+    while len(prompt.encode("utf-8")) > limit and shortened < len(progress):
         full[shortened] = progress[shortened][1]  # drop the oldest detail first
         shortened += 1
         prompt = assemble(full)
-    if len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES:  # keep the closing sections intact
+    if len(prompt.encode("utf-8")) > limit:  # keep the closing sections intact
         closing = "\n\n".join(tail) + "\n"
-        room = max(MAX_PROMPT_BYTES - len(closing.encode("utf-8")), 0)
+        room = max(limit - len(closing.encode("utf-8")), 0)
         prompt = _cap(assemble(full).removesuffix(closing), room, " to fit the prompt limit") + "\n\n" + closing
     # the sections, in prompt order; `progress` is cut when an older entry was shortened
     for sid, title, src, text in head_t:

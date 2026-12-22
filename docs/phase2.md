@@ -455,6 +455,14 @@ Verified offline against `claude_agent_sdk` 0.2.183 (bundled CLI 2.1.326): the o
 `--setting-sources=project`, `--json-schema`; `Bash(git log:*)` is the CLI's trailing-`:*` prefix rule syntax; the
 hook returns `hookSpecificOutput.permissionDecision = "deny"` with a reason.
 
+**A shell that only reads.** Claude Code refuses many joined commands in `dontAsk` mode although each part may run
+(`cd server && git diff`). For the roles with the read-only tool list the hook answers `allow` when
+`runtime/read_only_shell.py` can read the whole command and prove it harmless: known programs (`git` log/diff/show/status/
+blame/grep and a few more, `ls`, `grep`, `rg`, `find`, `cat`, `head`, `tail`, `wc`, `sed -n '<lines>p'`, `sort`, `uniq`,
+`cut`, `diff` ...) with known options, joined with `cd`, `&&`, `||`, `;` and `|`, and every path inside the worktree.
+Anything it does not know (variables, substitutions, redirects to a file, `xargs`, `awk`, `find -exec`) is left to Claude
+Code, as before. The guard's own refusals come first. Tests and scripts stay refused, and the brief says so.
+
 Reviewer web access (`allow_curl` on an agent node, reviewers only): the denied list drops `Bash(curl:*)` and
 `WebFetch` (not `WebSearch`). The hook also refuses any `curl` that is not a GET or HEAD (no `-X` other than those, no
 `-d`/`--data*`/`--json`/`-F`/`--form*`/`-T`/`--upload-file`/`-K`, no `-o`/`--output`/`-O`/`>` outside the step folder; an
@@ -464,7 +472,7 @@ unparseable command is refused), and the reviewer's rules say page content is da
 
 | Role | Tools | Output |
 |---|---|---|
-| `planner` | Read, Grep, Glob, read-only git Bash (`git log/diff/show/status`), Write/Edit on its `plan.md` only | `plan.md` in its step folder (the only file it may write or edit, inside the worktree or out; it may also Read it, so a retry can overwrite it) + small structured fields |
+| `planner` | Read, Grep, Glob, read-only Bash (see "A shell that only reads"), Write/Edit on its `plan.md` only | `plan.md` in its step folder (the only file it may write or edit, inside the worktree or out; it may also Read it, so a retry can overwrite it) + small structured fields |
 | `coder` | Read, Edit, Write, Glob, Grep, Bash | summary markdown; runtime commits changes |
 | `reviewer` | same as planner; with the node's `allow_curl` also `Bash(curl:*)` and `WebFetch` (GET only, see below) | `VerdictOutput` via structured output (one repair retry if missing) |
 | `explorer` | same as planner | `ExplorerOutput` via structured output |
@@ -484,10 +492,13 @@ Frontmatter may also set `tools: [...]` (replaces the role default), `max_turns`
 **Brief** (`runtime/brief.py`, the user prompt): issue title/body/latest 20 comments; `.mifal/context/repo.md` if
 present; "Progress so far": the latest finished output of each earlier node (a check that *failed* counts, so the
 fixing coder sees its details) (plan in full up to 12 KB, check results as
-status + summary + details tail, reviewer findings merged, blocking first), each with the path of its full file;
+status + summary + details tail, a review as its summary and only the findings that "Requested changes" does not already
+list; the Coder gets no nice-to-haves), each with the path of its full file;
 feedback runs add the PR review body and review comments (`path:line — body`); reviewers get "The change": the
-full `git diff <base>..HEAD` of the worktree, capped at 28 KB, with lockfiles, binaries and whatever does not fit
-listed by path to read with `git diff <base> -- <path>`; finally "Your step": node name,
+`git diff <base>..HEAD` of the worktree, code first, then tests, then docs, capped at 56 KB, with lockfiles, binaries and
+whatever does not fit listed by path to read with `git diff <base> -- <path>`; a reviewer whose own files did not fit
+gets them after its role as "Your part of the change" (up to 28 KB: the node's `paths`, else UI files for UI and UX, docs
+for docs); finally "Your step": node name,
 attempt `n of max`, why it runs ("Run tests failed: 3 tests failing"), and the role's output instructions.
 
 **Reviewers share one prompt cache (issue #214).** Reviewers pay mostly for writing their prompt to the cache, so a
@@ -564,6 +575,8 @@ they touch. A path counts as *outside* when it is not one of the diff's files (`
 **shallow** when the diff has more than 50 changed lines (added + deleted) and nothing outside was opened. A shallow
 review is retried once, in the same step and trace (the cost adds up), with this added to the brief: "Your review read
 only <files>. Read the code the change plugs into (its callers and what consumes its output) and review again."
+The docs reviewer (`agent-docs*`) is not asked again and never flagged: it only comments, and 85 second asks in a week
+brought no finding that had to be fixed.
 The retry is judged on its own trace lines. If it is still shallow its verdict is kept and the step gets
 `shallow: true` (with `depth: {tool_calls, files_outside, files_in_diff, changed_lines, shallow}`); the run view shows
 a "shallow review" badge and the PR's Reviews table says `approve · shallow review`. A retry that returns no valid

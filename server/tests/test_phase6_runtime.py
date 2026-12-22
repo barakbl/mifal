@@ -267,8 +267,9 @@ def test_coders_and_reviewers_are_told_not_to_rerun_the_whole_suite(project):
         return _system_prompt(SimpleNamespace(role=role, project=project, agent_body="", node=None))  # type: ignore[arg-type]
 
     assert "Run only the tests that cover what you changed" in system("coder")
-    assert "Do not run the test suite" in system("reviewer")
-    assert "whole suite" not in system("planner") and "Do not run the test suite" not in system("planner")
+    assert "You cannot run tests or the code" in system("reviewer")  # the guard refuses it: no promise it breaks
+    assert "Your shell only reads" in system("reviewer") and "Your shell only reads" in system("planner")
+    assert "whole suite" not in system("planner") and "You cannot run tests" not in system("planner")
 
 
 def _rec() -> RunRecord:
