@@ -147,7 +147,7 @@ from .runindex import (
 from .slots import RunSlots
 from .first_sync import FirstSyncGate
 from .usage_limit import UsageLimit
-from .stack import Stacker, open_blockers, stackable_blocker
+from .stack import STACK_WAIT_S, Stacker, open_blockers, stackable_blocker
 from .status_comment import StatusComment
 from . import integration, leftovers, spec_shots, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
@@ -316,6 +316,7 @@ class Runtime:
         self.issue_clock: Callable[[], float] = time.monotonic
         self.watch_interval_s = 1.0
         self.tick_s = SCHEDULER_TICK_S
+        self.stack_wait_s = STACK_WAIT_S
         self.merge_tick_s = MERGE_TICK_S
         #: idle polling (#259): the clock tests replace, when anything last happened, and the loops' wake-up events
         self.idle_clock: Callable[[], float] = time.monotonic
@@ -1730,7 +1731,7 @@ class Runtime:
                 row = rows.get(int(r.ticket))  # run as one: no stacking; a blocker merged into the branch is done
                 blockers = [b.number for b in open_blockers(row.blocked_by_json)] if row is not None else []
                 return not integration.sub_unblocked(self.engine, self.index, int(r.ticket), blockers)
-            blocker = stackable_blocker(self.index, rows, settings, r, self._repo or settings.repo)
+            blocker = stackable_blocker(self.index, rows, settings, r, self._repo or settings.repo, self.stack_wait_s)
             if blocker is None:
                 return True
             stacking[(r.ticket, r.seq)] = blocker

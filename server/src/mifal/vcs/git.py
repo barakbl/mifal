@@ -134,14 +134,14 @@ class GitCli:
     # ------------------------------------------------------------------ transport
 
     def _run(self, args: list[str], cwd: Path | None = None, check: bool = True,
-             identity: bool = False) -> subprocess.CompletedProcess[str]:
+             identity: bool = False, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         with self._count_lock:
             self.count += 1
             self.counts[next((a for a in args if not a.startswith("-") and "=" not in a), "?")] += 1
         cmd = [self._git, *(_MIFAL_IDENTITY if identity and not self._has_identity(cwd) else []), *args]
         try:
             proc = subprocess.run(cmd, cwd=cwd or self._root, capture_output=True, text=True, timeout=self._timeout,
-                                  env=self._env())
+                                  env=self._env(), input=stdin)
         except FileNotFoundError as e:
             raise GitError("git is not installed") from e
         except subprocess.TimeoutExpired as e:
@@ -319,6 +319,12 @@ class GitCli:
 
     def merge_base(self, a: str, b: str, cwd: Path | None = None) -> str:
         return self._out(["merge-base", a, b], cwd=cwd).strip()
+
+    def patch_id(self, base: str, head: str, cwd: Path | None = None) -> str:
+        """What `head` changes since it left `base`, as one id that a clean rebase keeps (`git patch-id --stable`: no line
+        numbers, no whitespace); "" when it changes nothing."""
+        patch = self._out(["diff", "--no-color", "--no-ext-diff", f"{base}...{head}"], cwd=cwd)
+        return self._run(["patch-id", "--stable"], cwd=cwd, stdin=patch).stdout.partition(" ")[0].strip()
 
     def is_ancestor(self, ancestor: str, ref: str, cwd: Path | None = None) -> bool:
         """True when `ancestor` is reachable from `ref` (`git merge-base --is-ancestor`)."""

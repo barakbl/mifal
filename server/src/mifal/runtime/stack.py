@@ -27,13 +27,14 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, select
 
 from .. import disk
 from .states import is_failed_or_cancelled, is_live
-from ..db import IssueRow
+from ..db import IssueRow, utcnow
 from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
 from .executor import HOLD_REASONS
 from ..settings import load_settings
@@ -57,15 +58,29 @@ def open_blockers(blocked_by_json: str) -> list[BlockerRef]:
     return [b for b in found if b.state == "open"]
 
 
+#: how long a sub-ticket waits for its blocker to merge before it starts on the blocker's branch instead. A stack costs a
+#: move onto main and often a conflict (40% of the 67 stacked tickets of 10-21 Dec 2026, 8% of those that waited), and most
+#: blockers merge within minutes of passing review: 53 of the 67 had saved less than this.
+STACK_WAIT_S = 15 * 60.0
+
+
+def _passed_for(run: RunRecord) -> float:
+    """Seconds since the run ended; endless when the record does not say."""
+    try:
+        return (utcnow() - datetime.fromisoformat(run.finished_at or "")).total_seconds()
+    except (ValueError, TypeError):
+        return float("inf")
+
+
 def stackable_blocker(
-    index: Any, rows: dict[int, IssueRow], settings: Any, record: RunRecord, repo: str | None,
+    index: Any, rows: dict[int, IssueRow], settings: Any, record: RunRecord, repo: str | None, wait_s: float = STACK_WAIT_S,
 ) -> int | None:
     """The blocker `record` (a queued, fresh issue run) would stack on, or None when it waits as today.
 
     All of: `stack_umbrellas` on (and umbrellas on); the ticket is a sub-ticket of an umbrella without `mifal:no-stack`;
     exactly one blocker is open, a sibling under the same umbrella, in this repo and the same workflow; and that
     blocker's latest run passed every review with green checks (it succeeded: it is at the merge stage or waiting for
-    one) and still has its PR open."""
+    one) at least `wait_s` ago and still has its PR open."""
     if record.kind != "issue" or record.status != "queued" or record.started_at or not record.ticket.isdigit():
         return None
     if not (settings.umbrellas and settings.stack_umbrellas):
@@ -89,7 +104,7 @@ def stackable_blocker(
     if (
         latest is None or latest.kind not in ("issue", "feedback") or latest.status != "succeeded"
         or latest.workflow_id != record.workflow_id or latest.stack_hold is not None or not latest.branch
-        or latest.pr is None or latest.pr.state not in (None, "open")
+        or latest.pr is None or latest.pr.state not in (None, "open") or _passed_for(latest) < wait_s
     ):
         return None
     return blocker.number
@@ -208,6 +223,8 @@ class Stacker:
         #: (ticket, sha) of restacks and retargets that failed on that head: not tried again until it moves (memory only:
         #: a restart tries once more)
         self._failed: dict[tuple[str, str], None] = {}  # insertion order: the oldest go first
+        #: ticket -> the blocker's head that is the old one rebased: this ticket stays where it is (memory only)
+        self._same: dict[str, str] = {}
         #: tickets whose worktree a restack or retarget is using right now, with the git lock released for the tests
         self._working: set[str] = set()
         #: executor tasks signalled to pause for a stack hold, not yet waited for (up to 30 s, never under `_lock`)
@@ -518,7 +535,9 @@ class Stacker:
 
     async def restack(self, rec: RunRecord) -> bool:
         """The blocker's branch head moved since `stack_base_sha`: rebase this branch onto the new head. True when the
-        branch was restacked. Waits (False) while the run's own executor or merge stage is active.
+        branch was restacked. Waits (False) while the run's own executor or merge stage is active. A blocker that was only
+        rebased (its merge stage does that each time main moves) changes nothing here: this branch then moves once, onto
+        the base branch, when the blocker merged.
 
         The git lock covers only git: fetch, worktree, rebase, reset and push. The targeted tests run between two lock
         holds, in the ticket's own worktree, which `_working` keeps free of every other writer (#345)."""
@@ -538,7 +557,10 @@ class Stacker:
             async with rt.git(holder):  # nothing to do for most polls: do not take a check slot for those
                 await asyncio.to_thread(git.fetch, blocker_branch)
                 head = await asyncio.to_thread(git.rev_parse, f"origin/{blocker_branch}")
-                if head == old or (rec.ticket, head) in self._failed:
+                if head == old or (rec.ticket, head) in self._failed or self._same.get(rec.ticket) == head:
+                    return False
+                if await self._only_rebased(rec, old, head):
+                    self._same[rec.ticket] = head
                     return False
             mine = stepped = False
             try:
@@ -614,6 +636,19 @@ class Stacker:
         self._event(fresh, "stack.restacked", f"Restacked on {head[:7]}", sha=head, head=new_head)
         rt._wake.set()
         return True
+
+    async def _only_rebased(self, rec: RunRecord, old: str, head: str) -> bool:
+        """`head` makes the same change to the base branch as `old`. Call under the git lock."""
+        rt = self.rt
+        git, gh = rt.ports.git, rt.ports.github
+        assert git is not None and gh is not None
+        base = load_settings(rt.project).base_branch or (await asyncio.to_thread(gh.repo)).default_branch
+        try:
+            was, now = [await asyncio.to_thread(git.patch_id, f"origin/{base}", sha) for sha in (old, head)]
+        except GitError as exc:  # the old head is gone from this clone: restack, as for any change
+            log.info("stack: could not compare %s with %s for #%s: %s", old[:7], head[:7], rec.ticket, exc)
+            return False
+        return bool(was) and was == now
 
     async def _conflict_run(self, rec: RunRecord, files: list[str], blocker_branch: str) -> None:
         """The restack conflicts: the Coder resolves it in a `conflict` feedback run (the blocker's branch is merged

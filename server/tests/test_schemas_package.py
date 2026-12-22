@@ -3,6 +3,7 @@
 import ast
 import importlib
 import pkgutil
+import subprocess
 from pathlib import Path
 
 import mifal.schemas as schemas
@@ -27,26 +28,51 @@ def _public_defs(tree: ast.Module) -> set[str]:
     return {n for n in names if not n.startswith("_")}
 
 
-def test_init_holds_only_imports_and_all() -> None:
-    tree = ast.parse((PKG_DIR / "__init__.py").read_text())
-    for i, node in enumerate(tree.body):
+def test_init_holds_one_whole_import_per_name() -> None:
+    """A list that every ticket extends on the same lines was in 22 of the 59 tickets that hit a merge conflict in December
+    2026. `merge=union` (.gitattributes) keeps both sides' lines, which is only right when each line stands on its own."""
+    text = (PKG_DIR / "__init__.py").read_text()
+    for i, node in enumerate(ast.parse(text).body):
         if i == 0 and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
             continue  # module docstring
-        if isinstance(node, ast.ImportFrom):
-            assert node.level == 1 and node.module, "use `from .module import ...`"
-            continue
-        is_all = (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and node.targets[0].id == "__all__"
-        )
-        assert is_all, f"__init__.py may only hold imports and __all__, found {type(node).__name__} at line {node.lineno}"
+        assert isinstance(node, ast.ImportFrom), f"__init__.py may only hold imports, found {type(node).__name__} at line {node.lineno}"
+        assert node.level == 1 and node.module, "use `from .module import X as X`"
+        assert len(node.names) == 1 and node.names[0].asname == node.names[0].name and node.lineno == node.end_lineno, (
+            f"line {node.lineno}: one line per name, `from .{node.module} import X as X`")
+
+
+def _exported() -> list[str]:
+    tree = ast.parse((PKG_DIR / "__init__.py").read_text())
+    return [node.names[0].name for node in tree.body if isinstance(node, ast.ImportFrom)]
+
+
+def test_two_tickets_that_add_names_at_the_same_place_merge_by_themselves(tmp_path: Path) -> None:
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@x", *args], cwd=tmp_path, check=True,
+                              capture_output=True, text=True).stdout
+
+    target = tmp_path / "server/src/mifal/schemas/__init__.py"
+    target.parent.mkdir(parents=True)
+    base = (PKG_DIR / "__init__.py").read_text()
+    target.write_text(base)
+    (tmp_path / ".gitattributes").write_text((PKG_DIR.parents[3] / ".gitattributes").read_text())
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    added = {"one": ["from .one import One as One", "from .one import OneList as OneList"], "two": ["from .two import Two as Two"]}
+    for branch, lines in added.items():
+        git("checkout", "-q", "-b", branch, "main")
+        target.write_text(base + "\n".join(lines) + "\n")
+        git("commit", "-qam", branch)
+    assert git("merge-tree", "--write-tree", "--name-only", "one", "two").strip().count("\n") == 0  # what mifal asks first
+    git("rebase", "-q", "one")
+    assert target.read_text() == base + "\n".join(added["one"] + added["two"]) + "\n"
 
 
 def test_every_public_name_of_every_module_is_exported() -> None:
-    exported = set(schemas.__all__)
-    assert len(schemas.__all__) == len(exported), "duplicate entries in __all__"
+    names = _exported()
+    exported = set(names)
+    assert len(names) == len(exported), "a name is exported twice"
     missing: list[str] = []
     for mod in _submodules():
         tree = ast.parse((PKG_DIR / f"{mod}.py").read_text())
@@ -56,8 +82,6 @@ def test_every_public_name_of_every_module_is_exported() -> None:
             else:
                 assert getattr(schemas, name) is getattr(importlib.import_module(f"mifal.schemas.{mod}"), name)
     assert not missing, f"not exported from mifal.schemas: {missing}"
-    for name in schemas.__all__:
-        assert hasattr(schemas, name), name
 
 
 def test_names_are_defined_once() -> None:
