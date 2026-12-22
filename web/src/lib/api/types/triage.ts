@@ -56,6 +56,8 @@ export interface RecentTriage {
   seconds_left: number
   /** why undo is not available (null while it is) */
   undo_blocked: string | null
+  /** saved with "Save & Ready": in Ready, cannot be undone */
+  ready?: boolean
   /** set when the ticket was decided on the board, by a run or on GitHub (never undoable); null = the Triage page */
   via: TriageVia | null
 }
@@ -71,7 +73,12 @@ export interface TriageRequest {
   priority: TriagePriority
   labels: string[]
   autonomy?: 1 | 2 | 3
+  /** "Save & Ready": also move the ticket to Ready */
+  ready?: boolean
 }
+
+/** An existing GitHub label of the repo (never a `mifal:` one). */
+export interface RepoLabel { name: string; color: string }
 
 export interface TriageFilters {
   repo?: string
@@ -94,4 +101,8 @@ export interface TriageResult {
   batch: string | null
   undo_available: boolean
   seconds_left: number
+  /** moved to Ready too (cannot be undone) */
+  ready?: boolean
+  /** the move to Ready failed: the ticket is saved in Backlog */
+  ready_error?: string | null
 }

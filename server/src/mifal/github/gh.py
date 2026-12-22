@@ -309,6 +309,10 @@ class GhCliGitHub:
         data = self._run("POST", f"repos/{repo}/issues", {"title": title, "body": body})
         return self._issue(data)
 
+    def list_labels(self) -> list[tuple[str, str]]:
+        raw = self._get(self._repo_path(f"labels?per_page={_PER_PAGE}"), paginate=True)
+        return [(str(d["name"]), str(d.get("color") or "ededed")) for d in raw or [] if isinstance(d, dict) and d.get("name")]
+
     def add_labels(self, number: int, labels: list[str]) -> None:
         if labels:
             self._run("POST", self._repo_path(f"issues/{number}/labels"), {"labels": labels})

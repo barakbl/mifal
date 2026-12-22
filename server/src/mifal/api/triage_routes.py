@@ -10,7 +10,7 @@ from fastapi import Path as PathParam
 
 from .. import triage
 from ..schemas import (
-    BulkApplyRequest, BulkApplyResult, CloseRequest, TriageList, TriageRequest, TriageResult, UndoBatchRequest, UndoBatchResult,
+    BulkApplyRequest, BulkApplyResult, CloseRequest, RepoLabels, TriageList, TriageRequest, TriageResult, UndoBatchRequest, UndoBatchResult,
 )
 from .deps import ApiError, ctx_of, get_hub, resolve_ctx
 from .runtime_routes import _runtime
@@ -40,7 +40,16 @@ async def list_repo(
 # the fixed paths come before `/{number}`
 @router.post("/apply")
 async def apply(body: BulkApplyRequest, request: Request) -> BulkApplyResult:
-    return await triage.apply_suggestions(_runtime(request), body.numbers, body.autonomy)
+    return await triage.apply_suggestions(_runtime(request), body.numbers, body.autonomy, body.ready)
+
+
+@router.get("/labels")
+async def repo_labels(request: Request) -> RepoLabels:
+    """The repo's GitHub labels (name, colour) for the label picker; never the `mifal:` ones."""
+    try:
+        return await triage.repo_labels(_runtime(request))
+    except Exception as exc:  # noqa: BLE001 - the picker falls back to free text
+        raise ApiError(502, f"Could not read the repo's labels: {exc}", "github_failed") from exc
 
 
 @router.post("/undo-batch")
@@ -55,7 +64,7 @@ async def undo_batch(body: UndoBatchRequest, request: Request) -> UndoBatchResul
 async def triage_ticket(number: NumberParam, body: TriageRequest, request: Request) -> TriageResult:
     try:
         return await triage.triage_one(
-            _runtime(request), number, body.board, body.priority, body.labels, autonomy=body.autonomy,
+            _runtime(request), number, body.board, body.priority, body.labels, autonomy=body.autonomy, ready=body.ready,
         )
     except triage.TriageError as exc:
         raise _refused(exc) from exc

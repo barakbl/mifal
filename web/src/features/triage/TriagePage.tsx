@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { CheckIcon, FilterXIcon, ListChecksIcon, PlusIcon, RotateCwIcon, SearchXIcon, TriangleAlertIcon } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router'
+import { toast } from 'sonner'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -159,12 +160,18 @@ export default function TriagePage() {
   }
   const rowQueue = (t: TriageTicket) => items.filter((x) => x.repo === t.repo).map((x) => x.number)
 
-  const onApply = () => {
+  const onApply = (ready = false) => {
     const groups = groupByRepo(items, new Set(applicableSelected.map(ticketKey)))
     setUndoError(null)
-    apply.mutate({ groups, autonomy: bulkLevel ?? undefined }, {
+    apply.mutate({ groups, autonomy: bulkLevel ?? undefined, ready }, {
       onSuccess: (outcome) => {
         setPicked(new Set())
+        if (ready) { // in Ready a run has started: nothing to undo, so no undo bar
+          const moved = outcome.batches.reduce((n, b) => n + b.numbers.length, 0)
+          if (moved) toast.success(`Moved ${moved} ${moved === 1 ? 'ticket' : 'tickets'} to Ready`, { description: "It can't be undone: runs have started." })
+          setApplied(outcome.skipped.length + outcome.failed.length > 0 ? { outcome, batches: [] } : null)
+          return
+        }
         setApplied({ outcome, batches: outcome.batches })
       },
     })
@@ -317,8 +324,11 @@ export default function TriagePage() {
           <Button variant="ghost" size="sm" data-testid="bulk-clear" className="max-md:h-11" onClick={() => setPicked(new Set())}>Clear</Button>
           <Button variant="outline" size="sm" data-testid="bulk-triage" className="max-md:h-11" onClick={() => open(items.filter((t) => selected.has(ticketKey(t))))}>{(() => { const p = partial(items.filter((t) => selected.has(ticketKey(t)))); return p ? `Triage ${p}` : 'Triage selected' })()}</Button>
           <Button variant="outline" size="sm" data-testid="bulk-close" className="max-md:h-11" onClick={() => { setClosedCount(null); setClosing(items.filter((t) => selected.has(ticketKey(t)))) }}>Close selected</Button>
-          <Button size="sm" data-testid="bulk-apply" className="max-md:h-11" disabled={apply.isPending || applicableSelected.length === 0} onClick={onApply}>
+          <Button size="sm" data-testid="bulk-apply" className="max-md:h-11" disabled={apply.isPending || applicableSelected.length === 0} onClick={() => onApply()}>
             {apply.isPending ? 'Applying…' : `Apply suggestions (${applicableSelected.length})`}
+          </Button>
+          <Button variant="outline" size="sm" data-testid="bulk-apply-ready" className="max-md:h-11" disabled={apply.isPending || applicableSelected.length === 0} onClick={() => onApply(true)}>
+            Apply &amp; Ready ({applicableSelected.length})
           </Button>
         </div>
       )}

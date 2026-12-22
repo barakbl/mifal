@@ -6,11 +6,11 @@ import { api, HttpError } from '@/lib/api/client'
 import type { TriageList, TriageTicket, WorkflowSummary } from '@/lib/api/types'
 import TicketTriagePage from './TicketTriagePage'
 
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getRepoTriage: vi.fn(), listWorkflows: vi.fn(), triageTicket: vi.fn(), closeTriage: vi.fn(), listRepos: vi.fn(), getAutonomy: vi.fn() } }
+  return { ...mod, api: { getRepoTriage: vi.fn(), listWorkflows: vi.fn(), triageTicket: vi.fn(), getRepoLabels: vi.fn(), closeTriage: vi.fn(), listRepos: vi.fn(), getAutonomy: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -32,6 +32,7 @@ beforeEach(() => {
   m.listWorkflows.mockResolvedValue(BOARDS)
   m.getRepoTriage.mockResolvedValue(list([ticket(7), ticket(8)]))
   m.triageTicket.mockResolvedValue({ number: 7, state: 'triaged' })
+  m.getRepoLabels.mockResolvedValue({ labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'bugfix-later', color: '0e8a16' }, { name: 'docs', color: '0075ca' }, { name: 'mifal:ready', color: 'ededed' }] })
 })
 
 const open = (n = 7) => renderApp(<TicketTriagePage />, { path: `/r/widgets/triage/${n}`, route: '/r/:repo/triage/:number' })
@@ -313,5 +314,124 @@ describe('autonomy level (#623)', () => {
     await userEvent.click(screen.getByTestId('autonomy-1'))
     await userEvent.click(primary())
     await waitFor(() => expect(m.triageTicket).toHaveBeenCalledWith('widgets', 7, { board: 'checkout', priority: 'normal', labels: [], autonomy: 1 }))
+  })
+})
+
+describe('Save & Ready (#581)', () => {
+  it('the button triages with ready:true and the toast says there is no undo', async () => {
+    const { router } = open()
+    await loaded()
+    m.triageTicket.mockResolvedValue({ number: 7, state: 'triaged', ready: true })
+    await userEvent.click(screen.getByTestId('triage-ready'))
+    await waitFor(() => expect(m.triageTicket).toHaveBeenCalledWith('widgets', 7, { board: 'checkout', priority: 'normal', labels: [], ready: true }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/triage/8'))
+  })
+
+  it('Shift+Enter saves and moves to Ready; Enter saves to Backlog without the flag', async () => {
+    open()
+    await loaded()
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
+    await waitFor(() => expect(m.triageTicket).toHaveBeenCalledTimes(1))
+    expect(m.triageTicket).toHaveBeenLastCalledWith('widgets', 7, { board: 'checkout', priority: 'normal', labels: [], ready: true })
+    await loaded(8)
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(m.triageTicket).toHaveBeenCalledTimes(2))
+    expect(m.triageTicket).toHaveBeenLastCalledWith('widgets', 8, { board: 'checkout', priority: 'normal', labels: [] })
+  })
+
+  it('is there on the last step, not on the priority step, and both keys are in the hint', async () => {
+    open()
+    await loaded()
+    await userEvent.click(screen.getByTestId('triage-step-priority'))
+    expect(screen.queryByTestId('triage-ready')).toBeNull()
+    await userEvent.click(screen.getByTestId('triage-step-labels'))
+    expect(screen.getByTestId('triage-ready')).toHaveTextContent('Save & Ready')
+    expect(screen.getByTestId('triage-shortcuts')).toHaveTextContent(/Enter\s*save to Backlog/)
+    expect(screen.getByTestId('triage-shortcuts')).toHaveTextContent(/Shift\+Enter\s*save & move to Ready/)
+  })
+})
+
+describe('labels of the repo (#581)', () => {
+  const toLabels = async () => {
+    open()
+    await loaded()
+    await userEvent.click(screen.getByTestId('triage-step-labels'))
+    return screen.getByLabelText('Add a label')
+  }
+
+  it('typing filters the repo labels, never offers mifal: ones, and fetches them once', async () => {
+    const box = await toLabels()
+    await userEvent.type(box, 'bu')
+    const options = await screen.findAllByTestId('label-option')
+    expect(options.map((o) => o.textContent)).toEqual(['Add "bu"new label', 'bug', 'bugfix-later'])
+    await userEvent.clear(box)
+    await userEvent.type(box, 'mifal:')
+    expect(screen.queryAllByTestId('label-option')).toHaveLength(0)
+    expect(screen.queryByText('mifal:ready')).toBeNull()
+    expect(m.getRepoLabels).toHaveBeenCalledTimes(1)
+  })
+
+  it('arrows and Enter pick; a click picks too', async () => {
+    const box = await toLabels()
+    await userEvent.type(box, 'bu')
+    await screen.findAllByTestId('label-option')
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}')
+    expect(screen.getByRole('button', { name: 'Remove label bugfix-later' })).toBeInTheDocument()
+    await userEvent.type(box, 'doc')
+    await userEvent.click(await screen.findByRole('option', { name: /docs/ }))
+    expect(screen.getByRole('button', { name: 'Remove label docs' })).toBeInTheDocument()
+    expect(box).toHaveValue('')
+  })
+
+  it('an unknown name is marked as a new label and Enter adds it', async () => {
+    const box = await toLabels()
+    await userEvent.type(box, 'brand-new')
+    const option = await screen.findByTestId('label-option')
+    expect(option).toHaveTextContent('Add "brand-new"')
+    expect(option).toHaveTextContent('new label')
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: 'Remove label brand-new' })).toBeInTheDocument()
+  })
+
+  it('an existing name is not marked new', async () => {
+    const box = await toLabels()
+    await userEvent.type(box, 'docs')
+    expect(await screen.findByTestId('label-option')).not.toHaveTextContent('new label')
+  })
+
+  it('1-9 still toggle the ticket chips', async () => {
+    await toLabels()
+    await userEvent.keyboard('1')
+    expect(screen.getAllByTestId('triage-label-chip')[0]).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+describe('the label box does not trap the keyboard (#581)', () => {
+  it('Esc leaves the box without leaving the page; the next Esc goes back to the list', async () => {
+    const { router } = open()
+    await loaded()
+    await userEvent.click(screen.getByTestId('triage-step-labels'))
+    const box = screen.getByLabelText('Add a label')
+    await userEvent.click(box)
+    await userEvent.keyboard('{Escape}')
+    expect(box).not.toHaveFocus()
+    expect(router.state.location.pathname).toBe('/r/widgets/triage/7')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
+  })
+
+  it('Enter on an empty box saves, with no validation message; Shift+Enter saves & readies', async () => {
+    open()
+    await loaded()
+    await userEvent.click(screen.getByTestId('triage-step-labels'))
+    await userEvent.click(screen.getByLabelText('Add a label'))
+    await userEvent.keyboard('{Enter}')
+    expect(screen.queryByText('Type a label first.')).toBeNull()
+    await waitFor(() => expect(m.triageTicket).toHaveBeenCalledWith('widgets', 7, { board: 'checkout', priority: 'normal', labels: [] }))
+    await loaded(8)
+    await userEvent.click(screen.getByTestId('triage-step-labels'))
+    await userEvent.click(screen.getByLabelText('Add a label'))
+    await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
+    await waitFor(() => expect(m.triageTicket).toHaveBeenLastCalledWith('widgets', 8, { board: 'checkout', priority: 'normal', labels: [], ready: true }))
   })
 })

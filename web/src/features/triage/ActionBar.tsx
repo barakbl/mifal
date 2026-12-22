@@ -26,6 +26,7 @@ export function ActionBar(p: {
   canPrimary: boolean
   canBack: boolean
   onPrimary: () => void
+  onSecondary: () => void
   onSkip: () => void
   onClose: () => void
   onCustomise: () => void
@@ -63,6 +64,11 @@ export function ActionBar(p: {
           {labels.customise && (
             <Tip tip={labels.customise.tip}>
               <Button type="button" variant="outline" disabled={p.saving || !p.canPrimary} onClick={p.onCustomise} className="max-md:h-11">{labels.customise.label}</Button>
+            </Tip>
+          )}
+          {labels.secondary && (
+            <Tip tip={labels.secondary.tip}>
+              <Button type="button" variant="outline" data-testid="triage-ready" disabled={p.saving || !p.canPrimary} onClick={p.onSecondary} className="max-md:h-11">{labels.secondary.label}</Button>
             </Tip>
           )}
           <Tip tip={labels.primaryTip}>

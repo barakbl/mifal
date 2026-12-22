@@ -238,6 +238,10 @@ class GitHub(Protocol):
         URL that shows the file in an issue (GitHub has no upload API for issue images). Raises GitHubError."""
         ...
 
+    def list_labels(self) -> list[tuple[str, str]]:
+        """Every label of the repo as (name, colour hex without `#`)."""
+        ...
+
     def add_labels(self, number: int, labels: list[str]) -> None: ...
 
     def remove_labels(self, number: int, labels: list[str]) -> None:

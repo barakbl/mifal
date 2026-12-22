@@ -59,6 +59,11 @@ tools, 60 s) for `{board, reason, confidence, runner_ups}` given the ticket text
   untriaged list (the suggestion is kept), removes the labels triage added and the claim, and restores the priority.
   Refused (409) when the window passed (`undo_expired`) or the ticket moved on: a run started, it is in Ready, or it is
   on another board (`moved_on`).
+- **Save & Ready** (#581): `ready: true` on `POST .../triage/{number}` (and on `apply`) triages as above and then moves the
+  ticket to Ready on the chosen board, which queues a run at once. It **cannot be undone**: `undo_available=false`,
+  `undo_blocked="Saved to Ready: it can't be undone"`, `undo_one` answers 409 `moved_on`, and Recently triaged says so
+  (`ready: true`). If only the move fails, the ticket stays triaged in Backlog (undo works as for a plain save) and the
+  result carries `ready_error`; the web shows a warning.
 - *Recent* lists every ticket triaged in the last 24 hours, and at least the last 20 however old they are
   (`triage.keep_recent`; with all repos, the last 20 of them together), with `undo_available`, `seconds_left` and
   `undo_blocked`. A closed ticket that never had a run is listed as "Closed ticket": its title is no longer cached.
@@ -124,8 +129,9 @@ run or a board claim exists.
 | `GET /api/triage?repo=&min_age_days=&max_age_days=` | all repos (or one): `untriaged_count` (all open untriaged tickets, ignoring the age filters), `items`, `recent` |
 | `GET /api/repos/{repo}/triage` | the same for one repo, same filters |
 | `POST /api/repos/{repo}/issues/suggest-board` | `{title, body}`: Haiku's suggestion for a ticket not created yet -> `{suggestion}` (null when unsure) |
-| `POST /api/repos/{repo}/triage/{number}` | `{board, priority, labels}` -> triaged (404, 409 already triaged, 422 bad board/label) |
-| `POST /api/repos/{repo}/triage/apply` | `{numbers, autonomy?}`: apply each stored suggestion as one batch (with `autonomy` 1, 2 or 3 every ticket gets that level, else its suggestion's) -> `{batch, applied, skipped}` |
+| `GET /api/repos/{repo}/triage/labels` | the repo's existing GitHub labels `{labels: [{name, color}]}`, without `mifal:` ones (502 when GitHub fails) |
+| `POST /api/repos/{repo}/triage/{number}` | `{board, priority, labels, ready?}` -> triaged (404, 409 already triaged, 422 bad board/label) |
+| `POST /api/repos/{repo}/triage/apply` | `{numbers, autonomy?, ready?}`: apply each stored suggestion as one batch (with `autonomy` 1, 2 or 3 every ticket gets that level, else its suggestion's) -> `{batch, applied, skipped}` |
 | `POST /api/repos/{repo}/triage/{number}/close` | `{reason, comment, duplicate_of}`: close on GitHub -> triaged `via: "closed"` (404, 409 triaged / moved on, 422, 502 GitHub refused) |
 | `POST /api/repos/{repo}/triage/{number}/undo` | undo one (409 expired / moved on); reopens a closed ticket |
 | `POST /api/repos/{repo}/triage/undo-batch` | `{batch}`: undo every ticket of the batch that still can be -> `{undone, skipped}` |
@@ -139,8 +145,17 @@ Three steps (Board, Priority, Labels); "Accept & save" on the board step posts t
 labels, "Customise" goes through priority and labels, "Save & next" saves and opens the next ticket of the queue (the list's
 order, or `location.state.queue`). The action bar is `sticky` as the last element of the page, so nothing is hidden under it,
 and the "Will save" line is part of it. Saving disables the controls; a failure shows one alert with the server's detail and
-a Retry, and keeps the draft. Shortcuts: `1`-`9` pick, `Enter` saves or continues, `S` skips, `Esc` goes back to the triage list; a
-phone shows the equivalent hint. The list and Recently triaged screens are separate.
+a Retry, and keeps the draft. Shortcuts: `1`-`9` pick, `Enter` saves to Backlog or continues, `Shift+Enter` saves and moves to Ready
+(same as the **Save & Ready** button, beside the primary button on the board and labels steps), `S` skips, `Esc` goes back to
+the triage list; a phone shows the equivalent hint. "Triage selected" opens this wizard, so it has both buttons; the bulk bar
+also has **Apply & Ready** next to "Apply suggestions" (no undo bar: those tickets are in Ready).
+
+**Labels step.** *Add a label* is a combobox over the repo's existing GitHub labels (name and colour; `mifal:` ones are never
+offered). The list is fetched once per session (`GET .../triage/labels`, react-query `staleTime: Infinity`) and filtered
+in the browser, so a keystroke makes no GitHub call. Arrow keys and `Enter` pick; a name no label has is offered first as
+`Add "<text>"` with a **new label** badge. `1`-`9` still toggle the ticket's own label chips. The page hotkeys ignore inputs, so the
+box handles its own keys: `Esc` leaves the box (the next `Esc`, outside it, goes back to the list), and `Enter` (`Shift+Enter`)
+on an empty box saves (and moves to Ready), like outside the box. If the labels cannot be fetched, the box is plain free text. The list and Recently triaged screens are separate.
 
 ## Bugs found after merge
 

@@ -259,6 +259,10 @@ class FakeGitHub:
             s.outside_issues.append({"repo": repo, "title": title, "body": body})
             return GhIssue(number=len(s.outside_issues), title=title, body=body, url=f"https://github.com/{repo}/issues/{len(s.outside_issues)}")
 
+    def list_labels(self) -> list[tuple[str, str]]:
+        with self._mutate() as s:
+            return list(s.labels.items())
+
     def add_labels(self, number: int, labels: list[str]) -> None:
         with self._mutate(f"add_labels {number} {' '.join(labels)}") as s:
             issue = self._issue(s, number)

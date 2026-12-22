@@ -155,6 +155,8 @@ from .triage import BulkApplyResult as BulkApplyResult
 from .triage import CloseReason as CloseReason
 from .triage import CloseRequest as CloseRequest
 from .triage import RecentTriage as RecentTriage
+from .triage import RepoLabel as RepoLabel
+from .triage import RepoLabels as RepoLabels
 from .triage import TriageList as TriageList
 from .triage import TriagePriority as TriagePriority
 from .triage import TriageRequest as TriageRequest

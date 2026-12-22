@@ -195,6 +195,17 @@ describe('Triage list', () => {
     expect(m.applyTriage).toHaveBeenCalledWith('api', [2], 1)
   })
 
+  it('"Apply & Ready" applies with ready:true and offers no undo bar (#581)', async () => {
+    m.getTriage.mockResolvedValue(makeTriage([makeTicket({ repo: 'widgets', number: 1 })]))
+    m.applyTriage.mockResolvedValue({ batch: 'b1', applied: [1], skipped: [] })
+    open()
+    await screen.findAllByTestId('triage-row')
+    await userEvent.click(screen.getByTestId('triage-select-all'))
+    await userEvent.click(screen.getByTestId('bulk-apply-ready'))
+    await waitFor(() => expect(m.applyTriage).toHaveBeenCalledWith('widgets', [1], undefined, true))
+    expect(screen.queryByTestId('undo-all')).toBeNull()
+  })
+
   it('"Triage selected" hands the chosen level to the wizard', async () => {
     m.getTriage.mockResolvedValue(makeTriage([makeTicket({ repo: 'widgets', number: 1 }), makeTicket({ repo: 'widgets', number: 4 })]))
     const r = open()

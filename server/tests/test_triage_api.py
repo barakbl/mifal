@@ -110,7 +110,7 @@ def test_triage_then_undo_and_the_errors(api, stub):
     assert ok.status_code == 200
     assert ok.json() | {"batch": None} == {
         "number": 1, "state": "triaged", "board": "default", "priority": "high", "labels": ["bug"], "batch": None,
-        "undo_available": True, "seconds_left": 600, "via": None,
+        "undo_available": True, "seconds_left": 600, "via": None, "ready": False, "ready_error": None,
     }
     assert ("claim", (1, "default")) in stub[0].calls
     assert api.post(f"{R}/triage/1", json={"board": "default"}).status_code == 409
@@ -123,6 +123,18 @@ def test_triage_then_undo_and_the_errors(api, stub):
     assert api.post(f"{R}/triage/1/undo").json()["state"] == "untriaged"
     assert api.post(f"{R}/triage/1/undo").status_code == 409
     assert api.get(f"{R}/triage").json()["untriaged_count"] == 2
+
+
+def test_the_ready_flag_moves_to_ready_and_blocks_undo(api, stub):
+    res = api.post(f"{R}/triage/1", json={"board": "default", "ready": True}).json()
+    assert res["ready"] is True and res["undo_available"] is False
+    assert [(n, r.to, r.workflow) for k, (n, r) in stub[0].calls if k == "move"] == [(1, "ready", "default")]
+    assert api.post(f"{R}/triage/1/undo").status_code == 409
+
+
+def test_the_labels_route_comes_before_a_ticket_number(api, stub):
+    res = api.get(f"{R}/triage/labels")
+    assert res.status_code == 200 and "labels" in res.json()
 
 
 def test_apply_and_undo_batch(api):
