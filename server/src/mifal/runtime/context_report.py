@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import statistics
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -355,6 +356,8 @@ def warnings(
 # ---- history (step folders of the repo) ----------------------------------------------------------
 
 _CACHE: dict[str, tuple[float, ContextReport | None]] = {}
+#: steps that end together scan in worker threads (#1328): the dict is only touched under this lock, files are read outside it
+_CACHE_LOCK = threading.Lock()
 
 
 def _load(path: Path) -> tuple[float, ContextReport | None]:
@@ -363,14 +366,16 @@ def _load(path: Path) -> tuple[float, ContextReport | None]:
     except OSError:
         return 0.0, None
     key = str(path)
-    hit = _CACHE.get(key)
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
     if hit is not None and hit[0] == mtime:
         return hit
     try:
         report: ContextReport | None = ContextReport.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         report = None
-    _CACHE[key] = (mtime, report)
+    with _CACHE_LOCK:
+        _CACHE[key] = (mtime, report)
     return mtime, report
 
 
@@ -382,8 +387,9 @@ def scan(runtime_root: Path, *, now: datetime, days: int = HISTORY_DAYS, role: s
     paths = list(runtime_root.glob(f"*/runs/*/steps/*/{CONTEXT_JSON}"))
     if role is None and exclude is None:  # a full scan: drop cache entries of reports no longer on disk
         live = {str(p) for p in paths}
-        for key in [k for k in _CACHE if k not in live and k.startswith(str(runtime_root))]:
-            del _CACHE[key]
+        with _CACHE_LOCK:
+            for key in [k for k in _CACHE if k not in live and k.startswith(str(runtime_root))]:
+                del _CACHE[key]
     for path in paths:
         if exclude is not None and path == exclude:
             continue
