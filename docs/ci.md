@@ -307,12 +307,21 @@ does not fail Run tests. A screenshot requirement that ends without a shot block
 ### Guard tests before the PR (#849)
 
 With `tests_in: ci` the Run tests step is not empty (it is the only local test gate; CI follows in the same run): it runs the repo-wide guard tests, the test files that walk a source
-tree for a rule (`runtime/targeted_tests.is_scan_test`: `rglob`, `os.walk`, `readdirSync`, `import.meta.glob`), python and web,
+tree for a rule (`runtime/targeted_tests.is_scan_test`: `rglob`, `os.walk`, `readdirSync`, `import.meta.glob`) or are marked
+`mifal: guard`, python and web,
 after lint and typecheck and before the reviewers. They read files and start no server (a file that uses `TestClient`,
 `subprocess` and the like is left out; at most 40 files), so a clean run takes seconds. The list is cached per base commit; the
 scan tests the branch adds or changes join it. A failure is a normal check failure and goes to the Coder, like lint, with no
 base comparison or flake rerun. The step summary says which files ran and how long it took. With no guard test the step still
 reads "Tests run in CI". The merge turn collects every failing job of CI in one Coder round: docs/merge-stage.md.
+
+**Mark a file as a guard (#1330).** The text search misses tests that read their files another way (`pkgutil`, a helper
+that lists the seed files). Such a test says it is a guard with a comment line near its top (the first 30 lines):
+`# mifal: guard` in Python, `// mifal: guard` in TypeScript. A marked test file is always in the set, whatever the text
+search says (a `subprocess` word or a missing `__file__` do not leave it out), in every repo. When the set is cut at 40
+files the marked ones are kept first. A file that gets the comment on the branch joins the set, and one that loses it
+leaves unless the text search still finds it. Mark a test only when it checks a rule over the source, starts no server
+and takes a few seconds at most: the mark is your promise, and the Tests step waits for it.
 
 ## Same head, nothing changed (#520)
 
