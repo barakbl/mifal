@@ -146,6 +146,12 @@ Symptom: `fact_check_isolation` is `warn`: "fact checks cannot run isolated". A 
 Cause: fact check scripts run with no network and no access to the home folder, and writes only in their own copy. That needs `sandbox-exec` (macOS, part of the system) or `bwrap` (Linux, the package `bubblewrap`), and it must be able to start (not inside another sandbox, user namespaces allowed). There is no way to run a script without it.
 Fix: on Linux install it (`sudo apt-get install -y bubblewrap`, needs a person), then run `mifal doctor` again. On macOS run mifal outside another sandbox.
 
+## brain_vault
+
+Symptom: `brain_vault` ("one brain vault") is `error`: a second brain vault holds notes the live vault lacks, or `MIFAL_BRAIN_DIR` (the environment, or `env` in `~/.claude/settings.json`) names another folder than the vault of the running service. Claude Code and `mifal brain search` then read an old vault.
+Cause: the service uses `brain_dir` (else `<mifal home>/brain`); an older vault, often `<repo>/.mifal/brain`, was never moved.
+Fix: remove the `MIFAL_BRAIN_DIR` line it names, then run `mifal brain import-vault <old vault>`, approve the notes on the Knowledge page, and run the same command again (it writes `MOVED.md` into the old vault). Nothing is deleted. `mifal brain path` shows the vault that counts.
+
 ## server-unreachable
 
 Symptom: a command such as `mifal issue status` says the server is unreachable.

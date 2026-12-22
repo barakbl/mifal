@@ -17,7 +17,8 @@ def main() -> int:
         return 0
     event = brainlib.read_event()
     cwd = str(event.get("cwd") or Path.cwd())
-    repo, vault = brainlib.repo_of(cwd), brainlib.brain_dir()
+    repo = brainlib.repo_of(cwd)
+    vault, note = brainlib.resolve_brain()
     if not repo or vault is None:
         return 0
     try:
@@ -29,7 +30,8 @@ def main() -> int:
     words = text.split()
     if len(words) > MAX_WORDS:
         text = " ".join(words[:MAX_WORDS])
-    print(f"# Brain briefing for {repo}\n\n{text.strip()}\n\n"
+    warning = f"Note: {note}\n\n" if note else ""
+    print(f"# Brain briefing for {repo}\n\n{warning}{text.strip()}\n\n"
           f"(More: {vault}/repos/{repo}/ and topics/. Search: mifal brain search \"<words>\" --repo {repo})")
     return 0
 

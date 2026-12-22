@@ -967,6 +967,19 @@ if __name__ == "__main__":
     app()
 
 
+def _resolved_brain(home: str | None):
+    """The vault the service uses (else the env var, the setting, the default); a stale $MIFAL_BRAIN_DIR is said on stderr."""
+    from . import brain_resolve
+
+    try:
+        resolved = brain_resolve.resolve(_open_home(home))
+    except Exception:  # noqa: BLE001 - no home yet: the env var or default decides
+        resolved = brain_resolve.resolve()
+    if note := brain_resolve.stale_note(resolved):
+        typer.echo(f"note: {note}", err=True)
+    return resolved
+
+
 @brain_app.command("search")
 @doc(changes="nothing (read-only)", needs="a brain folder", output="text: path: title, then a snippet; --json: {schema, results[{path,title,snippet}]}", example="mifal brain search \"worktree\" --repo owner/name", exit="0 ok, 1 no brain yet")
 def brain_search(
@@ -982,12 +995,7 @@ def brain_search(
     if vault_dir:
         vault = brain.Vault(Path(vault_dir))
     else:
-        setting = ""
-        try:
-            setting = load_global_settings(_open_home(home)).brain_dir
-        except Exception:  # noqa: BLE001 - no home yet: the env var or default decides
-            pass
-        vault = brain.Vault(brain.brain_dir(setting))
+        vault = brain.Vault(_resolved_brain(home).path)
     if not (vault.path / ".git").exists():
         fail(f"no brain at {vault.path} yet", "mifal serve (it makes the brain), or pass --vault", 1)
     hits = brain_index.search(vault, query, repo, limit)
@@ -1014,12 +1022,7 @@ def brain_scope_notes(
     if vault_dir:
         vault = brain.Vault(Path(vault_dir))
     else:
-        setting = ""
-        try:
-            setting = load_global_settings(_open_home(home)).brain_dir
-        except Exception:  # noqa: BLE001 - no home yet: the env var or default decides
-            pass
-        vault = brain.Vault(brain.brain_dir(setting))
+        vault = brain.Vault(_resolved_brain(home).path)
     if not (vault.path / ".git").exists():
         fail(f"no brain at {vault.path} yet", "mifal serve (it makes the brain), or pass --vault", 1)
     project = load_project(repo_dir or Path.cwd())
@@ -1069,20 +1072,46 @@ def brain_rebuild_usage(
 
 
 @brain_app.command("path")
-@doc(changes="nothing (read-only)", needs="", output="the brain folder path, one line; --json: {schema, path}", example="mifal brain path", exit="0 ok")
+@doc(changes="nothing (read-only)", needs="", output="the brain folder path, one line (a stale MIFAL_BRAIN_DIR is noted on stderr); --json: {schema, path, source, stale_env}", example="mifal brain path", exit="0 ok")
 def brain_path(home: HomeOpt = None) -> None:
-    """Print the brain folder ($MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain)."""
-    from . import brain
-
-    setting = ""
-    try:
-        setting = load_global_settings(_open_home(home)).brain_dir
-    except Exception:  # noqa: BLE001
-        pass
+    """Print the brain folder: the running service's vault, else $MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain."""
+    resolved = _resolved_brain(home)
     if cli_json.active():
-        cli_json.emit({"path": str(brain.brain_dir(setting))})
+        cli_json.emit({"path": str(resolved.path), "source": resolved.source, "stale_env": resolved.stale_env})
         return
-    typer.echo(str(brain.brain_dir(setting)))
+    typer.echo(str(resolved.path))
+
+
+@brain_app.command("import-vault")
+@doc(changes="local files: notes of an older vault go to the live vault's pending branch (nothing is deleted; MOVED.md is added to the old vault once all is merged)", needs="an older brain folder", output="text: one path per imported note and a summary; --json: {schema, ok, imported[paths], skipped{path: reason}, sessions[paths], moved}", example="mifal brain import-vault ~/dev/mifal/.mifal/brain", exit="0 ok, 1 failed")
+def brain_import_vault(
+    old: Annotated[Path, typer.Argument(help="The older brain folder (its merged notes are imported).")],
+    vault_dir: Annotated[Optional[str], typer.Option("--vault", help="The live brain folder (default: the service's).")] = None,
+    dry_run: DryRunOpt = False,
+    home: HomeOpt = None,
+) -> None:
+    """Copy the merged notes the live vault lacks (by path, then by title) to its pending branch, to approve like any
+    librarian change; copy the session notes to raw/sessions/. Safe to run again."""
+    from . import brain, brain_import
+
+    live = Path(vault_dir).expanduser() if vault_dir else _resolved_brain(home).path
+    try:
+        res = brain_import.import_vault(live, old, dry_run=dry_run)
+    except brain.BrainError as e:
+        fail(str(e), "check the folder, or pass --vault <the live brain folder>", 1)
+    if dry_run:
+        dry_run_report([f"import the note {rel} into {live}" for rel in res.imported] + [f"copy {rel}" for rel in res.sessions]
+                       or ["import nothing (the live vault has every note)"])
+        return
+    if cli_json.active():
+        cli_json.emit({"ok": True, "imported": res.imported, "skipped": res.skipped, "sessions": res.sessions, "moved": res.moved})
+        return
+    for rel in res.imported:
+        typer.echo(rel)
+    typer.echo(f"Imported {len(res.imported)} note(s), skipped {len(res.skipped)}, copied {len(res.sessions)} session note(s)."
+               + (" Approve the notes on the Knowledge page." if res.imported else ""))
+    if res.moved:
+        typer.echo(f"All notes are merged: wrote MOVED.md into {old}.")
 
 
 # -- mifal issue ---------------------------------------------------------------------------------

@@ -551,9 +551,63 @@ def _check_fact_check_isolation() -> DoctorCheck:
     return _check("fact_check_isolation", label, "warn", f"{st.detail}. Fact checks do not run until this is fixed.", st.fix, True)
 
 
+def _claude_settings_brain_dir() -> str | None:
+    """`env.MIFAL_BRAIN_DIR` of Claude Code's settings.json (read only), None when absent or unreadable."""
+    from .claude_memory import claude_dir
+
+    try:
+        data = json.loads((claude_dir() / "settings.json").read_text(encoding="utf-8"))
+        value = data.get("env", {}).get("MIFAL_BRAIN_DIR")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def registered_roots(root: Path) -> list[Path]:
+    """The checkouts in the registry of the home `root` (empty when the registry cannot be read)."""
+    from sqlmodel import Session, select
+
+    from .db import RepoRow
+    from .home import Home, home_engine
+
+    try:
+        with Session(home_engine(Home(root))) as s:
+            return [Path(r.path) for r in s.exec(select(RepoRow)).all()]
+    except Exception:  # noqa: BLE001 - an unreadable home is reported by mifal_home
+        return []
+
+
+def check_one_vault(live: Path, repo_roots: list[Path]) -> DoctorCheck:
+    """Issue #715: one brain vault. Fails when a second vault (`<repo>/.mifal/brain`) holds notes the live one lacks, or
+    when $MIFAL_BRAIN_DIR (this process, or Claude Code's settings.json) names another folder than the live vault."""
+    from . import brain, brain_import
+
+    label = "one brain vault"
+    problems: list[str] = []
+    fixes: list[str] = []
+    same = lambda a, b: Path(a).expanduser().resolve() == Path(b).expanduser().resolve()  # noqa: E731
+    for root in dict.fromkeys(repo_roots):
+        old = root / ".mifal" / "brain"
+        if not old.is_dir() or same(old, live) or (old / brain_import.MOVED).exists():
+            continue
+        missing = brain_import.missing_notes(live, old)
+        if missing:
+            problems.append(f"a second brain vault at {old} has {len(missing)} note(s) the live vault {live} lacks")
+            fixes.append(f"mifal brain import-vault {shlex.quote(str(old))}  # then approve the notes on the Knowledge page and run it again")
+    for where, value in (("the environment", os.environ.get(brain.ENV_DIR)), ("~/.claude/settings.json", _claude_settings_brain_dir())):
+        if value and not same(value, live):
+            problems.append(f"MIFAL_BRAIN_DIR in {where} is {value}, not the live vault {live}")
+            fixes.append(f"remove the MIFAL_BRAIN_DIR line from {where}")
+    if problems:
+        return _check("brain_vault", label, "error", "; ".join(problems) + ".", "; ".join(fixes))
+    return _check("brain_vault", label, "ok", f"One brain vault: {live}.")
+
+
 def run_local(root: Path) -> DoctorReport:
     """The checks `mifal doctor` runs (ticket order): the tools, PATH, home, server and port, then the rest of the
     machine checks. Not used by `GET /api/doctor`: the server must not probe itself from a request handler."""
+    from . import brain_resolve
+
     gh = _check_gh()
     sdk, cli = _check_sdk()
     checks = [
@@ -561,7 +615,7 @@ def run_local(root: Path) -> DoctorReport:
         _check_uv(), _check_node(), _which_fix("npm", "npm", "npm", "node@20", "npm"), _check_claude_on_path(),
         _check_path(), _check_mifal_home(root), _check_server(root), _check_port(root),
         *gh[2:], sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale(),
-        _check_fact_check_isolation(),
+        _check_fact_check_isolation(), check_one_vault(brain_resolve.resolve(root).path, registered_roots(root)),
     ]
     return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
 

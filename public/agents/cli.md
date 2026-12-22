@@ -23,7 +23,8 @@ commands:
   brain search         Full-text search of the merged notes; with --repo only its folder, topics/ and index.md are searched.
   brain scope-notes    Give `paths` to the notes that cite code, on the pending branch (approve them like any librarian change).
   brain rebuild-usage  Recompute the note usage counters (shown, opened, cited) from the step folders' brain.json and traces.
-  brain path           Print the brain folder ($MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain).
+  brain path           Print the brain folder: the running service's vault, else $MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain.
+  brain import-vault   Copy the merged notes the live vault lacks (by path, then by title) to its pending branch, to approve like any librarian change; copy the session notes to raw/sessions/.
   issue status         Print the latest run of an issue: status, steps and, when waiting, the review's questions.
   issue watch          Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled).
   issue answer         Answer the User review a run waits at.
@@ -398,14 +399,33 @@ example: mifal brain rebuild-usage
 
 ```text
 mifal brain path [--home PATH] [--json]
-Print the brain folder ($MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain).
+Print the brain folder: the running service's vault, else $MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain.
 options:
   --home  path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json        Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: the brain folder path, one line; --json: {schema, path}
+output: the brain folder path, one line (a stale MIFAL_BRAIN_DIR is noted on stderr); --json: {schema, path, source, stale_env}
 exit: 0 ok
 changes: nothing (read-only)
 example: mifal brain path
+```
+
+## mifal brain import-vault
+
+```text
+mifal brain import-vault PATH [--vault VAULT_DIR] [--dry-run] [--home PATH] [--json]
+Copy the merged notes the live vault lacks (by path, then by title) to its pending branch, to approve like any librarian change; copy the session notes to raw/sessions/.
+args:
+  PATH  path, required  The older brain folder (its merged notes are imported).
+options:
+  --vault    str   The live brain folder (default: the service's).
+  --dry-run        Print what it would do and change nothing.
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: one path per imported note and a summary; --json: {schema, ok, imported[paths], skipped{path: reason}, sessions[paths], moved}
+exit: 0 ok, 1 failed
+changes: local files: notes of an older vault go to the live vault's pending branch (nothing is deleted; MOVED.md is added to the old vault once all is merged)
+needs: an older brain folder
+example: mifal brain import-vault ~/dev/mifal/.mifal/brain
 ```
 
 ## mifal issue status

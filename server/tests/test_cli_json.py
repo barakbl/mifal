@@ -229,6 +229,9 @@ def _setup_vault(tmp_path: Path) -> Path:
 
 def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
     """(argv, keys the document must have). `None` keys: only the schema and ok/lines."""
+    old = vault.parent / "old-vault" / "repos" / "o" / "r" / "gotchas"
+    old.mkdir(parents=True, exist_ok=True)
+    (old / "a.md").write_text("# A gotcha\n\nbody\n", encoding="utf-8")
     return [
         (["version"], {"version": cli.__version__}),
         (["report", "time"], {"tickets": []}),
@@ -246,6 +249,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["repo", "remove", "proj2", "--yes"], {"ok": True, "removed": "proj2"}),
         (["doctor"], {}),
         (["brain", "path"], {}),
+        (["brain", "import-vault", str(old.parents[3]), "--vault", str(vault)], {"ok": True, "imported": ["repos/o/r/gotchas/a.md"]}),
         (["brain", "search", "index", "--vault", str(vault)], {"results": []}),
         (["brain", "scope-notes", "--repo", "o/r", "--repo-dir", str(root), "--vault", str(vault)], {"ok": True, "changed": []}),
         (["brain", "rebuild-usage", "--repo-dir", str(root)], {"ok": True, "steps": 0}),

@@ -262,6 +262,14 @@ def brain_dir(tmp_path: Path, suite_patch: pytest.MonkeyPatch) -> Path:
     return d
 
 
+@pytest.fixture(autouse=True)
+def no_live_service(suite_patch: pytest.MonkeyPatch) -> None:
+    """The brain resolver asks the service on the home's port: a test never talks to the developer's real service (#715)."""
+    from mifal import brain_resolve
+
+    suite_patch.setattr(brain_resolve, "service_vault", lambda root: None)
+
+
 @pytest.fixture
 def project(tmp_path: Path) -> Project:
     project = load_project(tmp_path / "proj")

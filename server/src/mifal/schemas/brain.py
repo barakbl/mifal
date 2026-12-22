@@ -190,6 +190,8 @@ class BrainCandidate(BaseModel):
 
 class BrainView(BaseModel):
     brain_dir: str
+    #: the doctor's "one brain vault" message when it fails (a second vault with notes, or a stale MIFAL_BRAIN_DIR), else None
+    vault_problem: str | None = None
     pending: BrainPending
     notes: list[BrainNote] = Field(default_factory=list)
     raw_waiting: int = 0

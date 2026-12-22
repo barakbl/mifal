@@ -40,16 +40,30 @@ def repo_of(cwd: str) -> str | None:
     return f"{m.group(1)}/{m.group(2)}" if m else None
 
 
-def brain_dir() -> Path | None:
-    """$MIFAL_BRAIN_DIR, else `mifal brain path` (the brain_dir setting), else ~/.mifal/brain."""
+def resolve_brain() -> tuple[Path | None, str | None]:
+    """(the vault, a note about a stale $MIFAL_BRAIN_DIR or None). `mifal brain path` decides: it asks the running
+    service, so a stale MIFAL_BRAIN_DIR in the session's environment is not followed (it says so in `stale_env`).
+    Without the `mifal` command: $MIFAL_BRAIN_DIR, else ~/.mifal/brain."""
+    try:
+        out = subprocess.run(["mifal", "brain", "path", "--json"], capture_output=True, text=True, timeout=10, check=False)
+        data = json.loads(out.stdout) if out.returncode == 0 and out.stdout.strip() else {}
+        if isinstance(data, dict) and data.get("path"):
+            path = Path(str(data["path"])).expanduser()
+            stale = data.get("stale_env")
+            note = (
+                f"MIFAL_BRAIN_DIR={stale} is not the service's vault; using {path}. "
+                "Remove the MIFAL_BRAIN_DIR line from ~/.claude/settings.json."
+            ) if stale else None
+            return path, note
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
     env = os.environ.get("MIFAL_BRAIN_DIR")
     if env:
-        return Path(env).expanduser()
-    try:
-        out = subprocess.run(["mifal", "brain", "path"], capture_output=True, text=True, timeout=10, check=False)
-        if out.returncode == 0 and out.stdout.strip():
-            return Path(out.stdout.strip()).expanduser()
-    except (OSError, subprocess.SubprocessError):
-        pass
+        return Path(env).expanduser(), None
     fallback = Path(os.environ.get("MIFAL_HOME") or Path.home() / ".mifal") / "brain"
-    return fallback if fallback.is_dir() else None
+    return (fallback if fallback.is_dir() else None), None
+
+
+def brain_dir() -> Path | None:
+    """The vault the service uses (see `resolve_brain`)."""
+    return resolve_brain()[0]

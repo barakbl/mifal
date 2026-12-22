@@ -122,17 +122,27 @@ def _candidates(vault: brain.Vault, repo: str) -> list[BrainCandidate]:
     return sorted(out, key=lambda c: (c.runs_left, c.expires_at))
 
 
+def _vault_problem(ctx: RepoContext, vault: brain.Vault) -> str | None:
+    """The doctor's "one brain vault" message when that check fails (issue #715)."""
+    from .. import doctor
+
+    roots = doctor.registered_roots(ctx.project.home) if ctx.project.home else []
+    check = doctor.check_one_vault(vault.path, [ctx.project.root, *roots])
+    return None if check.status == "ok" else f"{check.detail} Fix: {check.fix}"
+
+
 def _view(ctx: RepoContext) -> BrainView:
     vault = vault_of(ctx)
     repo = repo_name(ctx)
+    problem = _vault_problem(ctx, vault)
     if not (vault.path / ".git").exists():
-        return BrainView(brain_dir=str(vault.path), pending=BrainPending())
+        return BrainView(brain_dir=str(vault.path), pending=BrainPending(), vault_problem=problem)
     pending = vault.pending(repo)
     pending.updating = bool(repo and librarian.repo_updating(repo))
     notes = _with_use(ctx, brain_index.list_notes(vault, repo)) if repo else []
     gating = learning_gate.enabled(ctx.project.home)  # toggle mifal-153-brain-evidence
     return BrainView(
-        brain_dir=str(vault.path), pending=pending, notes=notes,
+        brain_dir=str(vault.path), vault_problem=problem, pending=pending, notes=notes,
         raw_waiting=len(vault.waiting(repo)) if repo else 0,
         lint=brain_index.lint(vault, ctx.project.root if gating else None, repo) if repo else [],
         learning_stats=learning_gate.stats(vault, repo) if gating and repo else None,

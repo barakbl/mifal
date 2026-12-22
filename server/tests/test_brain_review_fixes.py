@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from brain_vault_helpers import fake_mifal
 
 from mifal import brain, brain_index
 from mifal.brain import Vault
@@ -77,6 +78,7 @@ def test_brain_hooks_do_nothing_for_mifal_agents(tmp_path: Path, brain_dir: Path
     repo = _git_repo(tmp_path / "work")
     event = json.dumps({"cwd": str(repo), "session_id": "abc123", "transcript_path": str(tmp_path / "t.jsonl")})
     base = {k: v for k, v in os.environ.items() if k != "MIFAL_AGENT"} | {"MIFAL_BRAIN_DIR": str(brain_dir)}
+    base["PATH"] = str(fake_mifal(tmp_path / "bin", brain_dir)) + os.pathsep + base.get("PATH", "")
 
     def run(env: dict[str, str]) -> str:
         return subprocess.run([sys.executable, str(PLUGIN / script)], input=event, env=env, capture_output=True,

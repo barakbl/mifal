@@ -88,11 +88,13 @@ router = APIRouter(prefix="/api")
 @router.get("/health")
 def health(request: Request) -> Health:
     from .. import disk
-    from ..home import home_dir
+    from .. import brain
+    from ..home import home_dir, load_global_settings
 
     watchdog = getattr(request.app.state, "watchdog", None)
     return Health(
         version=__version__,
+        brain_dir=str(brain.brain_dir(load_global_settings(get_hub(request).home).brain_dir)),
         disk_free_gb=round(disk.free_gb(home_dir()), 1),
         loop_lag_max_ms=watchdog.max_lag_ms() if watchdog is not None else 0.0,
     )
