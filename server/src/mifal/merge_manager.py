@@ -70,8 +70,19 @@ _run_locks_guard = threading.Lock()
 _store_lock = threading.Lock()
 
 
+#: how long a merge a person or the board manager asked for waits for the repo's run lock (the minute check holds it
+#: while it asks GitHub); the minute tick itself never waits
+LOCK_WAIT_S = 30.0
+BUSY_MESSAGE = "mifal is still checking the merge line. Try again in a minute."
+_waiting: dict[str, int] = {}  # per repo: calls now waiting for the run lock (under `_run_locks_guard`)
+
+
 class MergeBusy(RuntimeError):
-    """Another merge run is in progress."""
+    """Another merge run is in progress (the lock stayed taken); `waited_s` is how long the call waited."""
+
+    def __init__(self, message: str = BUSY_MESSAGE, waited_s: float = 0.0) -> None:
+        super().__init__(message)
+        self.waited_s = waited_s
 
 
 class MergeUnavailable(RuntimeError):
@@ -103,6 +114,32 @@ def run_lock(project: Project) -> threading.Lock:
     key = str(project.root)
     with _run_locks_guard:
         return _run_locks.setdefault(key, threading.Lock())
+
+
+def waiting(project: Project) -> int:
+    """How many calls wait for the repo's run lock right now."""
+    with _run_locks_guard:
+        return _waiting.get(str(project.root), 0)
+
+
+def _acquire_run_lock(project: Project, wait_s: float) -> threading.Lock:
+    lock = run_lock(project)
+    if wait_s <= 0:
+        if lock.acquire(blocking=False):
+            return lock
+        raise MergeBusy(BUSY_MESSAGE, 0.0)
+    key = str(project.root)
+    started = time.monotonic()
+    with _run_locks_guard:
+        _waiting[key] = _waiting.get(key, 0) + 1
+    try:
+        got = lock.acquire(timeout=wait_s)
+    finally:
+        with _run_locks_guard:
+            _waiting[key] -= 1
+    if not got:
+        raise MergeBusy(BUSY_MESSAGE, time.monotonic() - started)
+    return lock
 
 
 def rules_key(workflow_id: str) -> str:
@@ -1058,7 +1095,7 @@ def turn_history(engine: Engine) -> list[dict[str, Any]]:
 
 def run(
     project: Project, engine: Engine, runtime: Any, workflow_id: str, only: int | None = None, bus: Any = None,
-    by_person: bool = False,
+    by_person: bool = False, wait_s: float = 0.0,
 ) -> MergeRunResult:
     """Blocking (GitHub calls): callers use `asyncio.to_thread`. Raises MergeOff, MergeBusy, MergeUnavailable and the
     board's WorkflowNotFound / WorkflowInactive.
@@ -1068,14 +1105,13 @@ def run(
     lowest `merge_pos` gets a merge stage (outcome `merging`); the others wait (`train`: "In line, #n"). `only` is a
     person pressing Retry merge on one task: a stage that failed on the same PR head is always started again.
     `by_person` is the dialog's Start merging (no `only`): a failed stage is retried when something changed
-    (`_retry_reason`). The minute tick retries only after the checks went green, once per head."""
+    (`_retry_reason`). The minute tick retries only after the checks went green, once per head.
+    `wait_s` is how long to wait for the run lock (a person's press); 0 (the tick) refuses at once with MergeBusy."""
     ensure_enabled(project)
     hub = runtime.ports.github
     if hub is None:
         raise MergeUnavailable("this repo is not connected to GitHub")
-    lock = run_lock(project)
-    if not lock.acquire(blocking=False):
-        raise MergeBusy("a merge run is already in progress")
+    lock = _acquire_run_lock(project, wait_s)
     try:
         board = board_mod.build_board(project, engine, runtime, workflow_id)
         rules = get_rules(engine, workflow_id, viewer_login(hub), global_defaults(project))

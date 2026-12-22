@@ -680,10 +680,12 @@ async def run_merge_manager(ctx: RepoContext, workflow_id: str, only: int | None
     ctx.workflows.meta(workflow_id)  # 404
     try:
         result = await asyncio.to_thread(merge_manager.run, ctx.project, ctx.engine, runtime, workflow_id, only,
-                                        ctx.bus, True)
+                                        ctx.bus, True, merge_manager.LOCK_WAIT_S)
     except merge_manager.MergeOff as exc:
         raise ApiError(409, str(exc), "merge_off") from exc
     except merge_manager.MergeBusy as exc:
+        log.warning("merge refused: merge_busy, run lock still held after %.1f s (limit %.1f s), workflow=%s, only=%s",
+                    exc.waited_s, merge_manager.LOCK_WAIT_S, workflow_id, only)
         raise ApiError(409, str(exc), "merge_busy") from exc
     except merge_manager.MergeUnavailable as exc:
         raise ApiError(409, str(exc), "no_repo") from exc
