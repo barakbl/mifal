@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import subprocess
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ import pytest
 from engine_stubs import Harness, sh, wait_for
 from sqlmodel import Session
 
-from mifal.db import IssueRow
+from mifal.db import IssueRow, utcnow
 from mifal import features
 from mifal.home import load_global_settings, open_home, save_global_settings
 from mifal.runtime.runindex import now_iso, save_record
@@ -273,6 +274,75 @@ def test_a_blocker_push_restacks_the_branch_without_a_new_review(tmp_path):
         assert [e["message"] for e in events] == [f"Restacked on {new_head[:7]}"]
         await h.rt.stack.tick()  # idempotent
         assert len(stack_events(h, b, "stack.restacked")) == 1
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_sub_ticket_waits_for_its_blocker_to_merge_before_it_stacks(tmp_path):
+    """Most blockers merge within minutes of passing review, and a ticket that waited has no move onto main and no conflict."""
+    async def main():
+        h = make(tmp_path)
+        h.rt.stack_wait_s = 900.0
+        umbrella(h, 2)
+        a, b = 2, 3
+        await h.rt.start()
+        await first_done(h, a)
+        await h.rt.tick()
+        assert h.record(b).status == "queued" and h.record(b).stack_on is None  # it could stack, and waits
+        rec = h.record(a)
+        rec.finished_at = (utcnow() - timedelta(seconds=901)).isoformat()  # 15 minutes later it still has not merged
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        await h.run_to_idle()
+        assert h.record(b).status == "succeeded" and h.record(b).stack_on == a
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_sub_ticket_whose_blocker_merged_while_it_waited_starts_from_main(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        h.rt.stack_wait_s = 900.0
+        umbrella(h, 2)
+        a, b = 2, 3
+        await h.rt.start()
+        await first_done(h, a)
+        Clone(h).squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        h.gh.close_issue(a)
+        await h.run_to_idle()
+        rb = h.record(b)
+        assert rb.status == "succeeded" and rb.stack_on is None and rb.base_branch == "main"
+        assert not stack_events(h, b, "stack.retargeted") and branch_files(h, f"mifal/issue-{b}", "main") == [f"f-{b}.txt"]
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_blocker_that_was_only_rebased_moves_nothing_and_the_ticket_moves_once_when_it_merged(tmp_path):
+    """The merge stage rebases the blocker each time main moves: #1041 was restacked four times for nothing."""
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        before = h.record(b)
+        clone = Clone(h)
+        for n in (1, 2):
+            clone.push_commit("main", f"other-{n}.txt", "someone else\n")
+            git(clone.dir, "fetch", "-q", "origin")
+            git(clone.dir, "checkout", "-q", "-B", f"mifal/issue-{a}", f"origin/mifal/issue-{a}")
+            git(clone.dir, "rebase", "-q", "origin/main")
+            git(clone.dir, "push", "-q", "--force", "origin", f"mifal/issue-{a}")
+            git(h.root, "fetch", "-q", "origin", "main")  # what the merge stage does before its rebase
+            await h.rt.stack.tick()
+            await h.rt.stack.tick()
+        rb = h.record(b)
+        assert not stack_events(h, b, "stack.restacked") and h.paths.list_seqs(str(b)) == [1]
+        assert rb.stack_base_sha == before.stack_base_sha and remote(h, "rev-parse", f"mifal/issue-{b}") == before.verified_sha
+        clone.squash_merge(h, f"mifal/issue-{a}", pr_of(h, a).number)
+        await h.rt.stack.tick()
+        assert len(stack_events(h, b, "stack.retargeted")) == 1 and h.record(b).stack_on is None
+        assert branch_files(h, f"mifal/issue-{b}", "main") == [f"f-{b}.txt"] and pr_of(h, b).base == "main"
         await h.rt.stop()
 
     asyncio.run(main())
@@ -897,6 +967,31 @@ def test_a_run_started_from_a_record_whose_base_is_gone_starts_on_the_base_branc
         assert rb.kind == "feedback" and rb.status == "succeeded"
         assert rb.stack_on is None and rb.base_branch == "main"
         assert f"mifal/issue-{a}" not in fetched
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def test_a_base_that_goes_away_between_the_look_and_the_fetch_is_no_failure(tmp_path):
+    """#1211 run 2: the branch was there when the run looked, then the blocker merged and GitHub deleted it."""
+    async def main():
+        h = await stacked_pair(tmp_path)
+        a, b = 2, 3
+        gone = f"mifal/issue-{a}"
+        real = h.git.remote_branch_exists
+
+        def look(branch: str) -> bool:
+            there = real(branch)
+            if there and branch == gone:
+                remote(h, "branch", "-D", gone)
+            return there
+
+        h.git.remote_branch_exists = look  # type: ignore[method-assign]
+        await h.rt.send_back(b, "change X <!-- mifal:fake -->")
+        await h.rt.run_until_idle(60)
+        rb = h.record(b, 2)
+        assert rb.status == "succeeded", rb.error
+        assert rb.stack_on is None and rb.base_branch == "main"
         await h.rt.stop()
 
     asyncio.run(main())

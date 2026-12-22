@@ -865,25 +865,24 @@ class RunExecutor:
                 raise RunFailure("github_error", "No GitHub repository is configured")
             git, gh = ports.git, ports.github
             assert r.issue is not None
-            if r.stack_on is not None and r.kind in ("issue", "feedback"):
-                gone = issue_branch(r.stack_on)
-                async with self.env.git("checking a stacked base branch"):
-                    still_there = await self._git(git.remote_branch_exists, gone)
-                if not still_there:  # the base merged and its branch is deleted: start on the base branch
-                    self._event("info", f"Base #{r.stack_on} is gone ({gone} no longer exists): starting on the base branch")
-                    r.stack_on = r.stack_base_sha = r.stack_pr = None
-            stacked = r.stack_on is not None and r.kind in ("issue", "feedback")
-            if stacked:  # stacked umbrellas: the blocker's branch is the base of this ticket
-                assert r.stack_on is not None
-                base = issue_branch(r.stack_on)
-            else:
-                base = (
-                    integration.target_base(self.env.engine, r.issue.number)  # a sub-ticket of an umbrella run as one
-                    if r.kind in ("issue", "feedback") else None
-                ) or self.env.settings.base_branch or (await self._gh(gh.repo)).default_branch
+            own_base = (
+                integration.target_base(self.env.engine, r.issue.number)  # a sub-ticket of an umbrella run as one
+                if r.kind in ("issue", "feedback") else None
+            ) or self.env.settings.base_branch or (await self._gh(gh.repo)).default_branch
             branch = integration.final_branch(self.env.engine, r.issue.number) or issue_branch(r.issue.number)
             async with self.env.git("fetching the base for a run"):
-                await self._git(git.fetch, base)
+                stacked = r.stack_on is not None and r.kind in ("issue", "feedback")
+                # looked up under the lock of the fetch: the wait for the lock can take a minute, and the blocker merges
+                # (and GitHub deletes its branch) meanwhile
+                if stacked and not await self._fetch_stacked_base(git, issue_branch(r.stack_on)):  # type: ignore[arg-type]
+                    self._event("info", f"Base #{r.stack_on} is gone ({issue_branch(r.stack_on)} no longer exists): "  # type: ignore[arg-type]
+                                        "starting on the base branch")
+                    r.stack_on = r.stack_base_sha = r.stack_pr = None
+                    stacked = False
+                # stacked umbrellas: the blocker's branch is the base of this ticket
+                base = issue_branch(r.stack_on) if stacked else own_base  # type: ignore[arg-type]
+                if not stacked:
+                    await self._git(git.fetch, base)
                 if r.kind == "feedback":
                     try:  # the PR branch may have moved on GitHub; best effort
                         await asyncio.to_thread(git.fetch, branch)
@@ -927,6 +926,18 @@ class RunExecutor:
         r.started_at = now_iso()
         self._event("run.started", f"Run {r.seq} started")
         self._save()
+
+    async def _fetch_stacked_base(self, git: Any, branch: str) -> bool:
+        """Fetch the blocker's branch; False when it no longer exists (merged, and GitHub deleted it)."""
+        if not await self._git(git.remote_branch_exists, branch):
+            return False
+        try:
+            await self._git(git.fetch, branch)
+        except RunFailure:
+            if await self._git(git.remote_branch_exists, branch):
+                raise
+            return False
+        return True
 
     def _warn_without_spec_review(self) -> None:
         """#940: a design ticket on a workflow with no Spec review is never compared with the design: say so."""
