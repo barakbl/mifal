@@ -114,7 +114,7 @@ const asEffort = (e: string | null | undefined): Effort => ((EFFORTS as readonly
 function SendBackToCoder({ item, noteStart, onSend, disabled }: { item: AttentionItem; noteStart: string; onSend: ReviewCardProps['onSend']; disabled?: boolean }) {
   const repo = item.repo
   const n = item.issue_number as number
-  const preset = useQuery({ queryKey: qk.coderPreset(repo, n), queryFn: () => api.getCoderModelPreset(repo, n), retry: false })
+  const preset = useQuery({ queryKey: qk.coderPreset(repo, n), queryFn: () => api.getCoderModelPreset(repo, n), retry: false, retryOnMount: false })
   const [edit, setEdit] = useState<{ model?: ModelFamily; effort?: Effort }>({})
   const [noteEdit, setNoteEdit] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -201,7 +201,7 @@ export function ReviewCard({ item, pending, pendingOption, onOption, onSend, chi
   const send = sendBackOption(item)
   const sendable = !!send && item.issue_number != null
   // the preset says whether a "not done" review waits: without it (409, no network) the option applies as before
-  const probe = useQuery({ queryKey: qk.coderPreset(item.repo, item.issue_number ?? 0), queryFn: () => api.getCoderModelPreset(item.repo, item.issue_number as number), retry: false, enabled: sendable })
+  const probe = useQuery({ queryKey: qk.coderPreset(item.repo, item.issue_number ?? 0), queryFn: () => api.getCoderModelPreset(item.repo, item.issue_number as number), retry: false, retryOnMount: false, enabled: sendable })
   const notWaiting = probe.error instanceof HttpError && probe.error.status === 409
   const [open, setOpen] = useState(false)
   // while the preset loads the option waits; after any failure but a 409 the panel opens with its error and Retry

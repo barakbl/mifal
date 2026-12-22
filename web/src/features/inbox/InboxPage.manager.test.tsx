@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import { makeAttention, makeItem } from './fixtures'
 import InboxPage from './InboxPage'
 import { resetManagerChatHistory } from './ManagerChat'
@@ -19,6 +19,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   stubMatchMedia()
   m.listRepos.mockResolvedValue(makeList([makeRepo()]))
+  m.getCoderModelPreset.mockRejectedValue(new HttpError(409, 'not waiting'))
 })
 
 const suggestion = () =>
