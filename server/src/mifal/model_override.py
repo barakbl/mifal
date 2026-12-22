@@ -13,15 +13,15 @@ from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Engine
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from .agents import AgentMeta, load_agent_meta
 from .config import Project
-from .db import IssueRow
+from .db import IssueRow, RunRow
 from .runtime.coder_tip import family
 from .runtime.paths import RuntimePaths
 from .runtime.roles import resolve_effort, resolve_role
-from .schemas import AgentNode, ModelChange, ModelEffort, ModelEstimate, RuntimeSettings
+from .schemas import AgentNode, CoderTip, ModelChange, ModelEffort, ModelEstimate, RuntimeSettings, TipEffortRecord
 from .settings import get_setting, load_settings, set_setting
 from .util import iso
 
@@ -63,26 +63,108 @@ def set_ticket(engine: Engine, number: int, fam: str | None, effort: str | None)
     return True
 
 
+#: the efforts that count as "high or more" (issue #1308)
+HIGH_EFFORTS: tuple[str, ...] = ("high", "xhigh", "max")
+
+
+def is_hard(tip: CoderTip | None) -> bool:
+    """A ticket is hard when the Planner's tip says `opus`, or an effort of high, xhigh or max."""
+    return tip is not None and (tip.model == "opus" or tip.effort in HIGH_EFFORTS)
+
+
+def decide_tip_effort(
+    tip: CoderTip | None, mode: str, number: int, configured: str | None, override_effort: str | None = None,
+) -> tuple[str | None, TipEffortRecord | None]:
+    """Issue #1308: the Coder's effort and the record of why, in this one place. `configured` is the effort the node,
+    the agent file or the repo default gives (None: none of them). Off: `configured`, no record. On or compare: the tip
+    only raises a hard ticket to `high` (compare: even ticket numbers; odd ones stay), never lowers, never beats the
+    ticket's own setting, and a Coder with no effort anywhere starts with `medium` explicitly."""
+    if mode not in ("on", "compare"):
+        return override_effort or configured, None
+    hard = is_hard(tip)
+    base = configured or "medium"
+    wants_high = mode == "on" or number % 2 == 0
+    group = "easy" if not hard else "high" if wants_high else "medium"
+    if override_effort:
+        effort, reason = override_effort, "the ticket's own setting wins"
+    elif tip is None:
+        effort, reason = base, "no tip: unchanged"
+    elif not hard:
+        effort, reason = base, "easy tip: unchanged"
+    elif not wants_high:
+        effort, reason = base, f"compare: stays on {base}"
+    elif base in HIGH_EFFORTS:
+        effort, reason = base, f"already at {base}"
+    else:
+        effort, reason = "high", "raised to high by the tip"
+    return effort, TipEffortRecord(mode=mode, hard=hard, group=group, from_=base, to=effort, reason=reason)  # type: ignore[arg-type]
+
+
+def resolve_coder_decision(
+    node_model: str | None, node_effort: str | None, meta: AgentMeta | None, settings: RuntimeSettings,
+    override_model: str | None = None, override_effort: str | None = None,
+    tip: CoderTip | None = None, number: int = 0,
+) -> tuple[str, str | None, TipEffortRecord | None]:
+    """The Coder's (model id, effort, tip record): override > the Planner's tip (effort only) > workflow node > agent
+    file > repo default, each on its own."""
+    model = model_id(override_model) or node_model or (meta.model if meta else None) or settings.default_model
+    configured = resolve_effort(node_effort, meta, settings.default_effort)
+    effort, record = decide_tip_effort(tip, settings.tip_effort, number, configured, override_effort)
+    return model, effort, record
+
+
 def resolve_coder(
     node_model: str | None, node_effort: str | None, meta: AgentMeta | None, settings: RuntimeSettings,
     override_model: str | None = None, override_effort: str | None = None,
+    tip: CoderTip | None = None, number: int = 0,
 ) -> tuple[str, str | None]:
-    """The Coder's (model id, effort): override > workflow node > agent file > repo default, each on its own."""
-    model = model_id(override_model) or node_model or (meta.model if meta else None) or settings.default_model
-    effort = override_effort or resolve_effort(node_effort, meta, settings.default_effort)
+    model, effort, _ = resolve_coder_decision(
+        node_model, node_effort, meta, settings, override_model, override_effort, tip, number,
+    )
     return model, effort
+
+
+def tip_of_run(project: Project, ticket: str | int, seq: int) -> CoderTip | None:
+    """The Planner's tip stored in a run's `run.json`; None when there is none or the file is unreadable."""
+    try:
+        data = json.loads(RuntimePaths(project).run_json(str(ticket), seq).read_text(encoding="utf-8"))
+        raw = data.get("coder_tip")
+        return CoderTip.model_validate(raw) if raw else None
+    except (OSError, ValueError):
+        return None
+
+
+def tip_of_ticket(engine: Engine, project: Project, number: int, seq: int | None = None) -> CoderTip | None:
+    """The tip of the ticket's run `seq`, or of its latest run (no new column: the tip already lives in `run.json`)."""
+    if seq is None:
+        with Session(engine) as s:
+            latest = s.exec(select(RunRow).where(RunRow.ticket == str(number)).order_by(col(RunRow.seq).desc())).first()
+        if latest is None:
+            return None
+        seq = latest.seq
+    return tip_of_run(project, number, seq)
 
 
 def resolve_for_ticket(
     engine: Engine, number: int, node_model: str | None, node_effort: str | None, meta: AgentMeta | None,
-    settings: RuntimeSettings,
+    settings: RuntimeSettings, tip: CoderTip | None = None,
 ) -> tuple[str, str | None]:
+    return resolve_for_ticket_decision(engine, number, node_model, node_effort, meta, settings, tip)[:2]
+
+
+def resolve_for_ticket_decision(
+    engine: Engine, number: int, node_model: str | None, node_effort: str | None, meta: AgentMeta | None,
+    settings: RuntimeSettings, tip: CoderTip | None = None,
+) -> tuple[str, str | None, TipEffortRecord | None]:
     fam, effort = get_ticket(engine, number)
-    return resolve_coder(node_model, node_effort, meta, settings, fam, effort)
+    return resolve_coder_decision(node_model, node_effort, meta, settings, fam, effort, tip, number)
 
 
-def default_for(project: Project, workflow_id: str | None, workflows: Any, settings: RuntimeSettings) -> tuple[str, str | None]:
-    """What Default resolves to: the workflow's first Coder node, then its agent file, then the repo default."""
+def default_for(
+    project: Project, workflow_id: str | None, workflows: Any, settings: RuntimeSettings,
+    tip: CoderTip | None = None, number: int = 0,
+) -> tuple[str, str | None]:
+    """What Default resolves to: the workflow's first Coder node, then its agent file, then the repo default (and the tip)."""
     node, meta = None, None
     try:
         version = workflows.active(workflow_id) if workflow_id else None
@@ -96,7 +178,9 @@ def default_for(project: Project, workflow_id: str | None, workflows: Any, setti
             if resolve_role(n, version.graph, m) == "coder":
                 node, meta = n, m
                 break
-    return resolve_coder(node.model if node else None, node.effort if node else None, meta, settings)
+    return resolve_coder(
+        node.model if node else None, node.effort if node else None, meta, settings, tip=tip, number=number,
+    )
 
 
 def current_pair(engine: Engine, project: Project, workflows: Any, number: int) -> ModelEffort | None:
@@ -105,7 +189,9 @@ def current_pair(engine: Engine, project: Project, workflows: Any, number: int) 
         row = s.get(IssueRow, number)
     if row is None:
         return None
-    d_model, d_effort = default_for(project, row.workflow_id, workflows, load_settings(project))
+    settings = load_settings(project)
+    tip = tip_of_ticket(engine, project, number) if settings.tip_effort != "off" else None
+    d_model, d_effort = default_for(project, row.workflow_id, workflows, settings, tip, number)
     fam, effort = get_ticket(engine, number)
     return ModelEffort(model=fam or family(d_model) or d_model, effort=effort or d_effort)
 

@@ -18,6 +18,7 @@ export interface RuntimeSettings {
   max_concurrent: number
   default_model: string
   default_effort: Effort | null
+  tip_effort?: 'off' | 'on' | 'compare'
   limits: RuntimeLimits
   /** phase 6 */
   env_allow?: string[]

@@ -121,6 +121,8 @@ export interface DashBreakdowns {
   reviewers: DashReviewer[]
   /** #827: the Coder tip against what ran; empty when no run in the window has a tip */
   model_tips?: DashTipGroup[]
+  /** #1308: hard on high against hard on medium against easy */
+  effort_comparison?: DashEffortComparison
 }
 export interface DashboardResponse {
   from: string
@@ -214,4 +216,30 @@ export interface DashTipGroup {
   avg_review_rounds: number | null
   avg_cost_usd: number | null
   runs: DashTipRun[]
+}
+
+/** #1308: one group of the effort comparison */
+export interface DashEffortGroup {
+  key: 'hard_high' | 'hard_medium' | 'easy'
+  label: string
+  runs: number
+  /** older runs with no recorded effort, counted as medium */
+  default_effort_runs: number
+  /** at least 20 runs */
+  enough: boolean
+  one_round_share: number | null
+  avg_coder_rounds: number | null
+  median_coder_cost_usd: number | null
+  median_run_cost_usd: number | null
+  median_coder_ms: number | null
+  median_run_ms: number | null
+  failed_share: number | null
+}
+export interface DashEffortComparison {
+  groups: DashEffortGroup[]
+  /** runs left out because the owner changed the model or effort */
+  owner_excluded: number
+  difference: 'not_enough' | 'more_than_chance' | 'could_be_chance'
+  /** hard on high minus hard on medium, in percentage points */
+  difference_points: number | null
 }

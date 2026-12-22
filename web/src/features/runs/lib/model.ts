@@ -1,7 +1,7 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
   ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, StepNodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
-  BoardCard, MergeStageRecord, Board, CoderTip,
+  BoardCard, MergeStageRecord, Board, CoderTip, TipEffortRecord,
 } from '@/lib/api/types'
 import { MERGE_OUTCOME, mergeBadge } from '@/features/board/merge'
 
@@ -430,11 +430,15 @@ export function modelFamily(model: string): string {
   return m.includes('opus') ? 'opus' : m.includes('sonnet') ? 'sonnet' : model
 }
 
-/** "Tip: opus · high, ran: sonnet · medium"; without "ran" until a Coder step has a model or effort. Advice only. */
-export function formatCoderTip(tip: CoderTip, ran?: Pick<StepRecord, 'model' | 'effort'> | null): string {
+/** "Tip: opus · high, ran: sonnet · high (raised by the tip)"; without "ran" until a Coder step has a model or effort. */
+export function formatCoderTip(tip: CoderTip, ran?: Pick<StepRecord, 'model' | 'effort'> | null, applied?: TipEffortRecord | null): string {
   const base = `Tip: ${tip.model} · ${tip.effort}`
   const parts = ran ? [ran.model ? modelFamily(ran.model) : null, ran.effort ?? null].filter(Boolean) : []
-  return parts.length > 0 ? `${base}, ran: ${parts.join(' · ')}` : base
+  if (parts.length === 0) return base
+  let suffix = ''
+  if (applied?.hard && applied.mode === 'compare' && applied.group === 'medium') suffix = ` (compare: stays on ${applied.to ?? 'medium'})`
+  else if (applied?.hard && applied.from !== applied.to && applied.reason.startsWith('raised')) suffix = ' (raised by the tip)'
+  return `${base}, ran: ${parts.join(' · ')}${suffix}`
 }
 
 /** The last Coder step that has a model or an effort. */

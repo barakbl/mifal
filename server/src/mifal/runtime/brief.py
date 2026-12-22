@@ -616,7 +616,7 @@ def _coder_tip_planning() -> str:
     """Planner rules for the `coder_tip` field of the structured result (issue #827; advice only)."""
     return "\n".join([
         "Set `coder_tip` to `{model, effort, why}`: your advice for the Coder's model (`sonnet` or `opus`) and "
-        "effort (`low`, `medium`, `high`, `xhigh`, `max`). It is shown and stored; nothing applies it. `why` is one "
+        "effort (`low`, `medium`, `high`, `xhigh`, `max`). It is shown and stored; when the repo turns on 'Use the Planner\'s effort tip', a hard ticket (`opus`, or effort `high`, `xhigh`, `max`) runs the Coder at `high` (only the effort changes, never the model). `why` is one "
         "short, concrete reason, for example \"opus, high: changes the merge-stage state machine; concurrency in 6 files\".",
         "",
         "- `opus` or `high` effort is worth it for: concurrency, state machines, wide refactors (many files), "

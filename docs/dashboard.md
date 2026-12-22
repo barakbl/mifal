@@ -140,11 +140,15 @@ repo's `findings` table (docs/phase2.md "Findings and their outcomes").
 
 On a phone the table scrolls sideways and the reviewer name column stays fixed. Rows are ordered by cost.
 
+## Effort comparison (issue #1308)
+
+`breakdowns.effort_comparison`, above the Model tips: **Hard, on high**, **Hard, on medium** and **Easy** (the Planner's tip says whether a ticket is hard; `run.json` `tip_effort.group` says what ran). For each group: runs, the share finished in one Coder round, Coder rounds (mean), Coder cost and run cost (medians), Coder time and run time (medians) and the share that failed or was cancelled. Only finished runs with a tip count. A run from before the setting has no recorded effort: it counts as medium and is marked "default effort", so the date filter can read the time before the setting. Runs where the owner changed the model or effort are left out and counted in one line. A group under 20 runs says "not enough runs yet". Between the two hard groups it says whether the difference in the one-round share is **more than chance** (larger than 2 × √(p₁(1−p₁)/n₁ + p₂(1−p₂)/n₂)) or **could be chance**. All counted by code; no model runs. A step recorded with the model `<synthetic>` (Claude Code's own message) is ignored: the model the step was started with stands in, or none.
+
 ## Model tips (issue #827)
 
 `breakdowns.model_tips`: one block per group over the runs of the filters (not only the returned lanes) that have a Planner Coder tip. The page hides the section when there is none. Built from the step records of `run.json` (the run index has no model column). Each group has `count`, the averages of Coder rounds, CI failures, review rounds and cost (null for none), and a row per run: the tip (`opus · high`), what ran (the last Coder step's model family and effort, null before the Coder ran), Coder rounds (finished Coder steps), CI failures (failed `ci` check steps), review rounds (reviewer steps with a verdict, per node and attempt), cost and outcome (the run status, `merged` once its PR is).
 
-Groups are exclusive, in this order: `tip_opus_ran_sonnet` ("tip opus, ran sonnet"), `tip_sonnet_ran_sonnet` ("tip sonnet, ran sonnet"), `matched` ("tip matched": the same model family in any other pair, such as opus and opus) and `other` (the rest: tip sonnet but ran opus, or no Coder step with a model yet). The tip is advice only; the report only shows whether it was right.
+Groups are exclusive, in this order: `tip_opus_ran_sonnet` ("tip opus, ran sonnet"), `tip_sonnet_ran_sonnet` ("tip sonnet, ran sonnet"), `matched` ("tip matched": the same model family in any other pair, such as opus and opus) and `other` (the rest: tip sonnet but ran opus, or no Coder step with a model yet). The report shows whether the tip was right (the tip changes only the effort, when "Use the Planner's effort tip" is on).
 
 A run where the owner changed the Coder's model or effort (issue #832, `model_changes` in `run.json`) is listed even without a tip and goes to a first group, `owner_chose` ("owner chose"); its row shows the owner's setting and whether it followed the tip.
 

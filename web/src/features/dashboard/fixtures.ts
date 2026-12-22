@@ -1,4 +1,4 @@
-import type { DashKpiWindow, DashTipGroup, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
+import type { DashEffortComparison, DashKpiWindow, DashTipGroup, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -80,4 +80,17 @@ export function makeTipGroups(): DashTipGroup[] {
     { key: 'matched', label: 'tip matched', count: 1, avg_coder_rounds: 1, avg_ci_failures: 0, avg_review_rounds: 1, avg_cost_usd: null,
       runs: [{ ...run, ticket: '14', seq: 2, tip: 'sonnet · low', ran: 'sonnet · low', coder_rounds: 1 }] },
   ]
+}
+
+/** #1308: a made-up effort comparison: hard on high (enough runs), hard on medium (older runs, default effort) and easy */
+export function makeEffortComparison(over: Partial<DashEffortComparison> = {}): DashEffortComparison {
+  const base = { default_effort_runs: 0, enough: true, one_round_share: 0.5, avg_coder_rounds: 1.6, median_coder_cost_usd: 0.9, median_run_cost_usd: 2.4, median_coder_ms: 540000, median_run_ms: 1500000, failed_share: 0.1 }
+  return {
+    groups: [
+      { ...base, key: 'hard_high', label: 'Hard, on high', runs: 24, one_round_share: 0.5 },
+      { ...base, key: 'hard_medium', label: 'Hard, on medium', runs: 30, default_effort_runs: 12, one_round_share: 0.25, avg_coder_rounds: 2.3 },
+      { ...base, key: 'easy', label: 'Easy', runs: 8, enough: false, one_round_share: 0.75 },
+    ],
+    owner_excluded: 2, difference: 'more_than_chance', difference_points: 25, ...over,
+  }
 }

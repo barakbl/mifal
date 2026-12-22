@@ -157,6 +157,19 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).default_effort).toBe('high')
   })
 
+  it('has a "Use the Planner\'s effort tip" select (Off, On, Compare) and saves the choice (#1308)', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const trigger = await screen.findByTestId('settings-tip-effort')
+    expect(trigger).toHaveTextContent('Off')
+    await userEvent.click(trigger)
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Off', 'On', 'Compare'])
+    await userEvent.click(screen.getByRole('option', { name: 'Compare' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).tip_effort).toBe('compare')
+  })
+
   it('has a Learn from runs switch (on by default) and saves it off', async () => {
     m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })

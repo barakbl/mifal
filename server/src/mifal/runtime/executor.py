@@ -39,6 +39,7 @@ from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, FollowUp, IssueRow
 from ..schemas import (
+    TipEffortRecord,
     AcceptedFinding,
     ShotsWaiver,
     SETUP_TARGET,
@@ -135,6 +136,7 @@ from .envcheck import classify_base, classify_failure
 from .bus import Bus
 from . import layout_spec, no_change as no_change_mod, origin, spec_review, spec_shots
 from ..schemas.run_origin import RerunReason, RunActor, StepRerun
+from .coder_tip import real_model
 from . import web_access as web_access_mod
 from . import web_requests as web_req
 from . import stubs as stubs_mod
@@ -3179,7 +3181,8 @@ class RunExecutor:
         r.cost_usd += result.cost_usd
         r.billing = _pick_billing(r.billing, result.billing)
         if agent is None:
-            step.model = result.model or step.model
+            step.model_started = step.model_started or step.model  # #1308: what the step was started with
+            step.model = real_model(result.model) or step.model
 
     def _planner_options(self, node: AgentNode) -> tuple[list[str], int, int]:
         """(next options, research rounds left, question cap) of a planner node (docs/research-review.md §3)."""
@@ -3354,6 +3357,20 @@ class RunExecutor:
                 gate.leave(step.id)
                 self._gates.pop(step.id, None)
 
+    def _record_tip_effort(self, step: StepRecord, record: TipEffortRecord | None) -> None:
+        """Issue #1308: keep what the effort tip decided in `run.json`; say it once when it raised the effort."""
+        r = self.record
+        if record is None or (r.tip_effort is not None and r.tip_effort.model_dump() == record.model_dump()):
+            return
+        first = r.tip_effort is None
+        r.tip_effort = record
+        efforts = model_override.EFFORTS
+        if first and record.to in efforts and record.from_ in efforts and efforts.index(record.to) > efforts.index(record.from_):
+            self._event(
+                "tip.effort", f"{step.node_name}: the Coder runs at {record.to} (raised from {record.from_} by the tip)",
+                step=step.id, mode=record.mode, **{"from": record.from_, "to": record.to},
+            )
+
     def _apply_model_changes(self, step: StepRecord) -> None:
         """Issue #832: the owner's changes made since the last Coder step first apply to this step; record them."""
         r = self.record
@@ -3377,9 +3394,10 @@ class RunExecutor:
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
         step.effort = resolve_effort(node.effort, meta, env.settings.default_effort)  # type: ignore[assignment]
         if role == "coder":  # issue #832: the ticket's own model and effort win, from this step on
-            step.model, step.effort = model_override.resolve_for_ticket(  # type: ignore[assignment]
-                env.engine, int(r.ticket), node.model, node.effort, meta, env.settings,
+            step.model, step.effort, tip_record = model_override.resolve_for_ticket_decision(  # type: ignore[assignment]
+                env.engine, int(r.ticket), node.model, node.effort, meta, env.settings, r.coder_tip,
             )
+            self._record_tip_effort(step, tip_record)
             self._apply_model_changes(step)
             await self._unfinished_merge(step)
         stat = await self._diff_stat() if node.paths or role == "reviewer" else None

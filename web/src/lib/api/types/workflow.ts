@@ -46,6 +46,8 @@ export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
 
 /** phase 5: reasoning effort (Agent SDK EffortLevel); null = not passed (model default) */
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+/** #1308: "Use the Planner's effort tip": off | on | compare */
+export type TipEffort = 'off' | 'on' | 'compare'
 export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 export const RESEARCH_DEFAULT_MODEL = 'claude-opus-5-5'
 

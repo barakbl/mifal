@@ -12,6 +12,8 @@ from .design_publish import PublishedDemo as PublishedDemo
 from .design_publish import PublishedList as PublishedList
 from .design_publish import UnpublishResult as UnpublishResult
 from .dashboard_tips import DashTipGroup as DashTipGroup
+from .dashboard_tips import DashEffortComparison as DashEffortComparison
+from .dashboard_tips import DashEffortGroup as DashEffortGroup
 from .dashboard_tips import DashTipRun as DashTipRun
 from .challenger_numbers import ChallengerGains as ChallengerGains
 from .challenger_numbers import ChallengerOwn as ChallengerOwn
@@ -631,6 +633,7 @@ from .model_override import CoderModelPreset as CoderModelPreset
 from .model_override import IssueModel as IssueModel
 from .model_override import IssueModelBody as IssueModelBody
 from .model_override import ModelChange as ModelChange
+from .model_override import TipEffortRecord as TipEffortRecord
 from .model_override import ModelEffort as ModelEffort
 from .model_override import ModelEstimate as ModelEstimate
 from .model_override import ModelFamily as ModelFamily
