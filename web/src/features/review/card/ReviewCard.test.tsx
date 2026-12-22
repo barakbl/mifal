@@ -86,6 +86,28 @@ describe('ReviewCard', () => {
   })
 })
 
+describe('Send back before the preset is known', () => {
+  it('while the preset loads the option is disabled, says so, and sends nothing', async () => {
+    m.getCoderModelPreset.mockReturnValue(new Promise(() => undefined))
+    const { onOption } = setup(item())
+    const btn = screen.getByRole('button', { name: 'Send back to the Coder for #7' })
+    expect(btn).toBeDisabled()
+    expect(screen.getByTestId('manager-option-loading')).toHaveTextContent(/loading/i)
+    await userEvent.click(btn)
+    expect(onOption).not.toHaveBeenCalled()
+  })
+
+  it('after a failure other than 409 the click opens the panel with its error and Retry, and sends nothing', async () => {
+    m.getCoderModelPreset.mockRejectedValue(new HttpError(500, 'boom'))
+    const { onOption } = setup(item())
+    await waitFor(() => expect(screen.queryByTestId('manager-option-loading')).toBeNull())
+    await userEvent.click(screen.getByRole('button', { name: 'Send back to the Coder for #7' }))
+    expect(await screen.findByTestId('review-card-send-error')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
+    expect(onOption).not.toHaveBeenCalled()
+  })
+})
+
 describe('Send back to the Coder', () => {
   const open = async (it = item()) => {
     const ctl = setup(it)

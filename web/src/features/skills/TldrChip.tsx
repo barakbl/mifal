@@ -12,7 +12,7 @@ export function TldrChip({ repo, chat, className }: { repo: string; chat: SkillC
   if (!rules.data || resolveState(rules.data, 'tldr', { repo, chat }).state !== 'on') return null
   return (
     <div className={cn('flex', className)}>
-      <Badge variant="secondary" render={<Link to={`/skills?repo=${encodeURIComponent(repo)}`} />} data-testid="tldr-chip" className="max-md:h-11 max-md:px-3 max-md:text-sm" aria-label="TL;DR on. Replies end with a TL;DR. Open Skills to turn it off.">
+      <Badge variant="secondary" render={<Link to={`/skills?repo=${encodeURIComponent(repo)}`} target="_blank" rel="noopener" />} data-testid="tldr-chip" className="max-md:h-11 max-md:px-3 max-md:text-sm" aria-label="TL;DR on. Replies end with a TL;DR. Open Skills to turn it off. Opens in a new tab.">
         TL;DR on
       </Badge>
     </div>

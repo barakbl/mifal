@@ -4,7 +4,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ResponsiveModal } from '@/components/responsive-modal'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { useAutoFocus } from '@/hooks/use-mobile'
+import { toast } from 'sonner'
+import { useAutoFocus, useIsMobile } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
 import { useRepoId } from '@/lib/repo'
 import { useCreateIdea } from './hooks'
@@ -18,13 +19,17 @@ export function QuickAddDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const autoFocusOk = useAutoFocus()
+  const mobile = useIsMobile()
   const create = useCreateIdea()
   const close = (next: boolean) => {
     if (!next) setError(null)
     onOpenChange(next)
   }
   const saveTags = (id: number, tags: string[]) => {
-    api.patchIdea(repo, id, { tags }).then(() => qc.invalidateQueries({ queryKey: qk.ideas(repo) })).catch((e: Error) => { console.error('idea tags', e) })
+    api.patchIdea(repo, id, { tags }).then(() => qc.invalidateQueries({ queryKey: qk.ideas(repo) })).catch((e: Error) => {
+      console.error('idea tags', e)
+      toast.error(`The tags were not saved: ${e.message}. The idea is saved.`)
+    })
   }
   const save = () => {
     if (!text.trim()) {
@@ -46,7 +51,7 @@ export function QuickAddDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         <Textarea
           value={text}
           onChange={(e) => { setText(e.target.value); if (error) setError(null) }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); save() } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !mobile && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); save() } }}
           placeholder="Drop an idea…"
           aria-label="New idea"
           aria-invalid={error ? true : undefined}

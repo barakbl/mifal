@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
+import { HttpError } from '@/lib/api/client/http'
 import type { IdeaChatState, IdeaReview } from '@/lib/api/types'
 import { makeIdea } from '../fixtures'
 import { AskAnswer, AskBox } from './AskPanel'
@@ -96,6 +97,58 @@ describe('Grill me', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByTestId('grill-done')).toHaveTextContent('Brief updated to v2')
     expect(m.ideaGrillFinish).toHaveBeenCalledTimes(2)
+  })
+
+  const answerOne = async () => {
+    await userEvent.click(await screen.findByRole('button', { name: /Start normal grill/ }))
+    await userEvent.click(await screen.findByLabelText(/Phone only/))
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }))
+  }
+
+  it('asks before closing when an answer is not in the brief yet, and closes at once with none', async () => {
+    m.ideaGrillQuestions.mockResolvedValue({ questions: [QUESTION, { ...QUESTION, id: 'q2', text: 'Which sizes?' }], round: 1, done: false, cost_usd: 0.1 })
+    const onClose = vi.fn()
+    on(<GrillPanel idea={idea} onClose={onClose} onCompare={() => undefined} />)
+    // no answers: Escape closes at once
+    await screen.findByRole('button', { name: /Start normal grill/ })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    onClose.mockClear()
+    await userEvent.click(screen.getByRole('button', { name: /Start normal grill/ }))
+    await userEvent.click(await screen.findByLabelText(/Phone only/))
+    await userEvent.click(screen.getByRole('button', { name: 'Answer' }))
+    await screen.findByText(/Question 2 of/)
+    await userEvent.keyboard('{Escape}')
+    const confirm = await screen.findByTestId('grill-close-confirm')
+    expect(confirm).toHaveTextContent('1 answer')
+    expect(onClose).not.toHaveBeenCalled()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Keep going' }))
+    expect(screen.queryByTestId('grill-close-confirm')).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Close and lose answers' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('after a 409 brief_changed there is no button that repeats the request; Start over is offered', async () => {
+    m.ideaGrillQuestions.mockResolvedValue({ questions: [QUESTION], round: 1, done: true, cost_usd: 0.1 })
+    m.ideaGrillFinish.mockRejectedValue(new HttpError(409, 'The brief changed', { reason: 'brief_changed' }))
+    on(<GrillPanel idea={idea} onClose={() => undefined} onCompare={() => undefined} />)
+    await answerOne()
+    const failed = await screen.findByTestId('grill-failed')
+    expect(failed).toHaveTextContent(/brief changed/i)
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Resume at question/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
+  })
+
+  it('another 409 or a 500 keeps Try again', async () => {
+    m.ideaGrillQuestions.mockResolvedValue({ questions: [QUESTION], round: 1, done: true, cost_usd: 0.1 })
+    m.ideaGrillFinish.mockRejectedValue(new HttpError(409, 'busy', { reason: 'other' }))
+    on(<GrillPanel idea={idea} onClose={() => undefined} onCompare={() => undefined} />)
+    await answerOne()
+    await screen.findByTestId('grill-failed')
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 })
 

@@ -26,6 +26,15 @@ describe('TldrChip', () => {
     expect(chip).toHaveAttribute('href', '/skills?repo=acme%2Fapp')
   })
 
+  it('opens Skills in a new tab, so a draft on the page is not lost, and says so', async () => {
+    m.listSkillRules.mockResolvedValue([rule({})])
+    renderApp(<TldrChip repo="acme/app" chat="run" />, { path: '/', route: '/' })
+    const chip = await screen.findByTestId('tldr-chip')
+    expect(chip).toHaveAttribute('target', '_blank')
+    expect(chip.getAttribute('rel')).toContain('noopener')
+    expect(chip.getAttribute('aria-label')).toMatch(/new tab/)
+  })
+
   it('shows nothing when a more specific rule turns it off', async () => {
     m.listSkillRules.mockResolvedValue([rule({}), rule({ scope: 'chat', repo: 'acme/app', chat_type: 'run', state: 'off' })])
     renderApp(<TldrChip repo="acme/app" chat="run" />, { path: '/', route: '/' })

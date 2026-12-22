@@ -102,6 +102,28 @@ describe('Ask about this note', () => {
     await userEvent.click(within(ask).getByRole('button', { name: /close ask/i }))
     expect(await screen.findByTestId('note-overview')).toBeInTheDocument()
   })
+  it('keeps an unsent question after Back and Ask again on the same note', async () => {
+    const ask = await openAsk()
+    await userEvent.type(await within(ask).findByLabelText('Your question'), 'half a thought')
+    await userEvent.click(within(ask).getByRole('button', { name: 'Close Ask' }))
+    expect(screen.queryByRole('button', { name: 'Close Ask' })).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: /ask about this note/i }))
+    expect(await screen.findByLabelText('Your question')).toHaveValue('half a thought')
+  })
+
+  it('keeps a failed question and its Retry after Back and Ask again', async () => {
+    m.askBrainNote.mockRejectedValueOnce(new HttpError(502, 'The assistant could not answer: boom'))
+    m.askBrainNote.mockResolvedValueOnce(askChat([askMsg({ role: 'user', content: 'Why?', cost_usd: null }), askMsg()]))
+    const ask = await openAsk()
+    await userEvent.type(await within(ask).findByLabelText('Your question'), 'Why?{Enter}')
+    await within(ask).findByRole('alert')
+    await userEvent.click(within(ask).getByRole('button', { name: 'Close Ask' }))
+    await userEvent.click(await screen.findByRole('button', { name: /ask about this note/i }))
+    const err = await screen.findByRole('alert')
+    expect(err).toHaveTextContent('boom')
+    await userEvent.click(within(err).getByRole('button', { name: /retry/i }))
+    expect(m.askBrainNote).toHaveBeenLastCalledWith('widgets', ID, 'Why?')
+  })
 })
 
 describe('lineDiff', () => {

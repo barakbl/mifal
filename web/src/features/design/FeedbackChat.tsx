@@ -30,12 +30,20 @@ function CommentRow({ c, unresolved, scope = '' }: { c: ReviewComment; unresolve
 
 function Change({ pin, comments, unresolved, editable, busy, refining, onApprove, onDecline, onRefine, onShow }: {
   pin: Pin; comments: ReviewComment[]; unresolved: Set<string>; editable: boolean; busy: boolean; refining: boolean
-  onApprove: () => void; onDecline: (reason: string) => void; onRefine: (text: string) => void; onShow: () => void
+  onApprove: () => void; onDecline: (reason: string) => void | Promise<void>; onRefine: (text: string) => void | Promise<void>; onShow: () => void
 }) {
   const autoFocusOk = useAutoFocus()
   const [mode, setMode] = useState<'decline' | 'refine' | null>(null)
   const [reason, setReason] = useState('')
   const [reply, setReply] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const run = async (act: () => void | Promise<void>, verb: string, clear: () => void) => {
+    setError(null)
+    setSending(true)
+    try { await act(); setMode(null); clear() } catch (e) { setError(`Could not ${verb}: ${e instanceof Error ? e.message : 'the request failed'}. Your text is kept; try again.`) } finally { setSending(false) }
+  }
+  const cancel = () => { setError(null); setMode(null) }
   const open = pin.status === 'proposed'
   const done = mode === null
   return (
@@ -70,13 +78,14 @@ function Change({ pin, comments, unresolved, editable, busy, refining, onApprove
           <label htmlFor={`fb-why-${pin.id}`} className="text-xs font-medium">Why decline it? One line.</label>
           <Input
             id={`fb-why-${pin.id}`} data-testid={`fb-reason-${pin.id}`} autoFocus={autoFocusOk} value={reason} maxLength={200} className="max-md:h-11"
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => { setReason(e.target.value); setError(null) }}
           />
+          {error && <p role="alert" data-testid={`fb-error-${pin.id}`} className="text-xs text-status-fail-text">{error}</p>}
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" className="max-md:h-11" onClick={() => setMode(null)}>Cancel</Button>
+            <Button variant="ghost" size="sm" className="max-md:h-11" onClick={cancel}>Cancel</Button>
             <Button
-              size="sm" className="max-md:h-11" data-testid={`fb-decline-confirm-${pin.id}`} disabled={!validReason(reason) || busy}
-              onClick={() => { onDecline(reason.trim()); setMode(null); setReason('') }}
+              size="sm" className="max-md:h-11" data-testid={`fb-decline-confirm-${pin.id}`} disabled={!validReason(reason) || busy || sending}
+              onClick={() => void run(() => onDecline(reason.trim()), 'decline it', () => setReason(''))}
             >Decline</Button>
           </div>
         </div>
@@ -86,13 +95,14 @@ function Change({ pin, comments, unresolved, editable, busy, refining, onApprove
           <label htmlFor={`fb-reply-${pin.id}`} className="text-xs font-medium">What should it say instead?</label>
           <Textarea
             id={`fb-reply-${pin.id}`} data-testid={`fb-reply-${pin.id}`} autoFocus={autoFocusOk} rows={3} value={reply} maxLength={2000}
-            onChange={(e) => setReply(e.target.value)}
+            onChange={(e) => { setReply(e.target.value); setError(null) }}
           />
+          {error && <p role="alert" data-testid={`fb-error-${pin.id}`} className="text-xs text-status-fail-text">{error}</p>}
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" className="max-md:h-11" onClick={() => setMode(null)}>Cancel</Button>
+            <Button variant="ghost" size="sm" className="max-md:h-11" onClick={cancel}>Cancel</Button>
             <Button
-              size="sm" className="max-md:h-11" data-testid={`fb-refine-send-${pin.id}`} disabled={!reply.trim() || busy}
-              onClick={() => { onRefine(reply.trim()); setMode(null); setReply('') }}
+              size="sm" className="max-md:h-11" data-testid={`fb-refine-send-${pin.id}`} disabled={!reply.trim() || busy || sending}
+              onClick={() => void run(() => onRefine(reply.trim()), 'send it', () => setReply(''))}
             >Send</Button>
           </div>
         </div>
@@ -110,8 +120,9 @@ export function FeedbackChat({ imp, pins, editable, busy, refiningId, onApprove,
   busy: boolean
   refiningId: string | null
   onApprove: (pin: Pin) => void
-  onDecline: (pin: Pin, reason: string) => void
-  onRefine: (pin: Pin, text: string) => void
+  /** a promise that rejects keeps the form open with the typed text */
+  onDecline: (pin: Pin, reason: string) => void | Promise<void>
+  onRefine: (pin: Pin, text: string) => void | Promise<void>
   onShow: (pin: Pin) => void
   onClose: () => void
 }) {

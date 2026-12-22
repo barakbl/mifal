@@ -1,5 +1,5 @@
 // The tester review chat (#1095): the warning, the unresolved marks, and Approve / Decline / Refine per proposed change.
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Pin, ReviewComment, ReviewImport } from '@/lib/api/types'
@@ -28,7 +28,38 @@ function setup(over: { imp?: Partial<ReviewImport>; pins?: Pin[]; editable?: boo
   return on
 }
 
+function setupAsync(over: { onDecline?: () => Promise<void>; onRefine?: () => Promise<void> }) {
+  const on = { onApprove: vi.fn(), onDecline: vi.fn(over.onDecline ?? (() => Promise.resolve())), onRefine: vi.fn(over.onRefine ?? (() => Promise.resolve())), onShow: vi.fn(), onClose: vi.fn() }
+  render(<FeedbackChat imp={imp()} pins={[pin('p1')]} editable busy={false} refiningId={null} {...on} />)
+  return on
+}
+
 describe('FeedbackChat', () => {
+  it('a failed Decline keeps the form open with the reason; a later success closes it', async () => {
+    const on = setupAsync({})
+    on.onDecline.mockRejectedValueOnce(new Error('server is down'))
+    await userEvent.click(screen.getByTestId('fb-decline-p1'))
+    await userEvent.type(screen.getByTestId('fb-reason-p1'), 'not now')
+    await userEvent.click(screen.getByTestId('fb-decline-confirm-p1'))
+    expect(await screen.findByTestId('fb-error-p1')).toHaveTextContent('server is down')
+    expect(screen.getByTestId('fb-reason-p1')).toHaveValue('not now')
+    await userEvent.click(screen.getByTestId('fb-decline-confirm-p1'))
+    await waitFor(() => expect(screen.queryByTestId('fb-reason-p1')).toBeNull())
+    expect(on.onDecline).toHaveBeenCalledTimes(2)
+  })
+
+  it('a failed Refine keeps the form open with the reply; a later success closes it', async () => {
+    const on = setupAsync({})
+    on.onRefine.mockRejectedValueOnce(new Error('agent busy'))
+    await userEvent.click(screen.getByTestId('fb-refine-p1'))
+    await userEvent.type(screen.getByTestId('fb-reply-p1'), 'make it a tab bar')
+    await userEvent.click(screen.getByTestId('fb-refine-send-p1'))
+    expect(await screen.findByTestId('fb-error-p1')).toHaveTextContent('agent busy')
+    expect(screen.getByTestId('fb-reply-p1')).toHaveValue('make it a tab bar')
+    await userEvent.click(screen.getByTestId('fb-refine-send-p1'))
+    await waitFor(() => expect(screen.queryByTestId('fb-reply-p1')).toBeNull())
+  })
+
   it('shows the agent message, the older-version warning and the unresolved comments with a mark', async () => {
     setup()
     expect(screen.getByTestId('feedback-message')).toHaveTextContent('Testers liked the layout.')
