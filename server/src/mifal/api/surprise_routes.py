@@ -87,9 +87,12 @@ def _card(ctx: RepoContext, card_id: str) -> tuple[dict, SurpriseCard]:
 
 
 def _make_idea(ctx: RepoContext, rnd: dict, card: SurpriseCard, closed_reason: str | None = None, close: bool = False) -> int:
-    """The card kept as an idea: Spark, its brief is the card, the source is Surprise me. Its share of the round's cost is on it."""
+    """The card kept as an idea: Spark, its brief is the card, the source is Surprise me. Its share of the round's cost is on it.
+    The card is marked taken as soon as the idea row exists, so a failure after it cannot lead to a second idea."""
     with Session(ctx.engine) as s:
         row = ideas.create_idea(s, surprise.card_note(card), [card.size], "surprise", card.title)
+        assert row.id is not None
+        surprise.mark_taken(ctx.project, card.id, row.id)  # at once: a later step that fails leaves the card taken, never a second idea
         ideas.save_brief(s, row, surprise.render_brief(card), "surprise me")
         share = float(rnd.get("cost_usd") or 0) / max(1, len(rnd.get("cards", [])))
         row.cost_usd += share

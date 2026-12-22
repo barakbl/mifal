@@ -7,11 +7,11 @@ import json
 import pytest
 from api_helpers import R, app_client, ctx_of
 from cli_helpers import make_git_repo
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from mifal import surprise, ticket_questions
+from mifal import ideas, surprise, ticket_questions
 from mifal.config import load_project
-from mifal.db import IssueRow, RunRow
+from mifal.db import IdeaRow, IssueRow, RunRow
 from mifal.runtime.ports import AgentResult
 
 S = f"{R}/surprise"
@@ -186,6 +186,39 @@ def test_idea_keeps_a_spark_with_the_card_as_its_brief(client, agents):
     assert idea["total_cost_usd"] > 0
     assert client.post(f"{S}/cards/r1-1/take", json={}).status_code == 409
     assert client.post(f"{S}/cards/r1-1/reject", json={}).status_code == 409
+
+
+def _post_failing(client, path: str, body: dict) -> None:
+    """The request ends in an error (a 500 answer or the raised server error), never a 2xx."""
+    try:
+        r = client.post(path, json=body)
+    except RuntimeError:
+        return
+    assert r.status_code >= 500
+
+
+def _idea_count(client) -> int:
+    with Session(ctx_of(client).engine) as s:
+        return len(s.exec(select(IdeaRow)).all())
+
+
+@pytest.mark.parametrize("step", ["save_brief", "close_idea"])
+def test_a_failure_halfway_then_a_second_take_leaves_one_idea(client, agents, monkeypatch, step):
+    three(agents, client)
+    suggest(client)
+
+    def boom(*a, **k):
+        raise RuntimeError("db down")
+
+    real = getattr(ideas, step)
+    monkeypatch.setattr(ideas, step, boom)
+    path, body = ("take", {}) if step == "save_brief" else ("reject", {"reason": "no"})
+    _post_failing(client, f"{S}/cards/r1-1/{path}", body)
+    assert _idea_count(client) == 1
+    monkeypatch.setattr(ideas, step, real)
+    assert client.post(f"{S}/cards/r1-1/take", json={}).status_code == 409
+    assert client.post(f"{S}/cards/r1-1/reject", json={}).status_code == 409
+    assert _idea_count(client) == 1
 
 
 def test_not_this_saves_a_closed_idea_with_its_reason(client, agents):

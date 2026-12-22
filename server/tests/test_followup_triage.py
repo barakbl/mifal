@@ -459,6 +459,28 @@ def test_failed_github_puts_the_rows_back(tmp_path):
         assert {r.status for r in s.exec(select(FollowUp)).all()} == {"pending"}
 
 
+def test_a_failed_mark_after_create_issue_opens_no_second_ticket(tmp_path, monkeypatch):
+    h = Harness(tmp_path)
+    seed_pending(h.engine)
+    ft.run_pass(h.rt, MON)
+
+    def boom(engine, number):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(ft.triage_mod, "mark_mifal_created", boom)
+    created = len(h.gh._state.issues)
+    ft.tick_blocking(h.rt, MON)
+    assert len(h.gh._state.issues) == created + 1
+    first = ft._state(h.engine)["cleanup_ticket"]
+    assert first is not None
+    ft.tick_blocking(h.rt, MON)  # the next tick opens no second ticket
+    assert len(h.gh._state.issues) == created + 1
+    with Session(h.engine) as s:
+        linked = s.exec(select(FollowUp).where(FollowUp.group_ticket == first)).all()
+        assert len(linked) == 12 and {r.status for r in linked} == {"ticket"}
+        assert not s.exec(select(FollowUp).where(FollowUp.status == "pending", FollowUp.group_ticket == first)).all()
+
+
 # ---- summary and the one-shot job ------------------------------------------------------------
 
 

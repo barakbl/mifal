@@ -158,10 +158,14 @@ def apply_review(idea_id: IdeaParam, body: IdeaReviewApply, request: Request) ->
         known = {f.id for f in result.findings}
         if not set(body.finding_ids) <= known:
             raise ApiError(422, "error: a finding is not in the last review. next: run the review again", "unknown_finding")
-        brief, ids = idea_ai.apply_findings(row, result, body.finding_ids)
+        applied = json.loads(rec.applied_ids_json or "[]")
+        fresh = [i for i in body.finding_ids if i not in applied]  # a finding applied before is not added to the brief again
+        if not fresh:
+            return _review_view(rec)
+        brief, ids = idea_ai.apply_findings(row, result, fresh)
         version = ideas.save_brief(s, row, brief, "review")
         rec.applied_version = version.version if version else ideas.brief_versions_of(s, idea_id)
-        rec.applied_ids_json = json.dumps(ids)
+        rec.applied_ids_json = json.dumps(applied + [i for i in ids if i not in applied])
         s.add(rec)
         s.commit()
         return _review_view(rec)

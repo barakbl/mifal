@@ -414,7 +414,6 @@ def weekly_ticket(rt: Runtime, state: dict[str, Any], now: datetime) -> int | No
     title = f"Follow-up cleanup: {label}"[:200]
     try:
         issue = github.create_issue(title, cleanup_body(rows), labels)
-        triage_mod.mark_mifal_created(rt.engine, issue.number)
     except Exception:  # noqa: BLE001 - back to pending, tried again on the next tick today
         log.warning("could not open the cleanup ticket", exc_info=True)
         with Session(rt.engine) as s:
@@ -434,6 +433,10 @@ def weekly_ticket(rt: Runtime, state: dict[str, Any], now: datetime) -> int | No
         s.exec(sa_update(FollowUp).where(col(FollowUp.id).in_(ids)).values(  # type: ignore[call-overload]
             ticket_number=issue.number, ticket_url=issue.url, group_ticket=issue.number))
         s.commit()
+    try:  # the issue exists and is saved: a failure here must never put the follow-ups back
+        triage_mod.mark_mifal_created(rt.engine, issue.number)
+    except Exception:  # noqa: BLE001
+        log.warning("could not mark the cleanup ticket as created by mifal", exc_info=True)
     return issue.number
 
 

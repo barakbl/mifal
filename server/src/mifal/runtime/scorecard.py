@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from ..db import ManagerEventRow, RunRow, ScorecardRow, SettingRow, utcnow
@@ -319,7 +320,15 @@ def ensure(paths: RuntimePaths, engine: Engine, ticket: str, seq: int) -> Scorec
             row = ScorecardRow(ticket=ticket, seq=seq, version=VERSION, data_json=data)
         row.version, row.data_json, row.built_at = VERSION, data, utcnow()
         s.add(row)
-        s.commit()
+        try:
+            s.commit()
+        except IntegrityError:  # another build of the same run won the insert (uq_scorecards_run): its row is the card
+            s.rollback()
+            row = s.exec(select(ScorecardRow).where(ScorecardRow.ticket == ticket, ScorecardRow.seq == seq)).first()
+            if row is None:
+                raise
+            s.expunge(row)
+            return row
         s.refresh(row)
         s.expunge(row)
         return row
