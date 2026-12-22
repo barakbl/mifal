@@ -15,7 +15,7 @@ import re
 import subprocess
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -277,9 +277,12 @@ class Hub:
         bus: EventBus | None = None,
         updater: SelfUpdater | None = None,
         background: bool = True,
+        runtime_loops: bool | Collection[str] | None = None,
     ) -> None:
         #: False (tests): `start` runs no loop of its own and the default runtimes run none either
         self.background = background
+        #: the loops of the default runtimes (`runtime.engine.LOOPS`): all or none with `background`, unless named here
+        self.runtime_loops: bool | Collection[str] = background if runtime_loops is None else runtime_loops
         self.home = home
         self.mode = mode
         self.bus = bus or EventBus()
@@ -385,7 +388,7 @@ class Hub:
 
                 ctx.runtime = Runtime(
                     ctx.project, ctx.engine, ctx.bus, mode=self.mode, slots=self.slots, repo_id=ctx.id,
-                    loops=self.background,
+                    loops=self.runtime_loops,
                 )
             if ctx.runtime is not None and hasattr(ctx.runtime, "usage_limit"):
                 ctx.runtime.usage_limit = self.usage_limit  # type: ignore[union-attr]

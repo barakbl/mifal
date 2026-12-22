@@ -1,9 +1,9 @@
 name: Flake hunt
 
-# A nightly hunt for flaky server tests (docs/flaky-tests.md, "Nightly flake hunt"). The whole suite runs three times
-# without the in-job retry (`--reruns 0`): as it is, with a random delay before threads start and at event-loop turns
-# (`-p chaos --chaos-delay 0.3`, server/tests/chaos.py), and in random order (`-p randomly`, the seed is printed). Every
-# test that fails in a pass becomes an occurrence in mifal's flaky-test registry (source `nightly`).
+# A nightly hunt for flaky server tests (docs/flaky-tests.md, "Nightly flake hunt"). The whole suite runs without the
+# in-job retry (`--reruns 0`): as it is, and in random order (`-p randomly`, the seed is printed). A run started by hand
+# adds a pass with random delays (`-p chaos --chaos-delay 0.3`, server/tests/chaos.py). Every test that fails in a pass
+# becomes an occurrence in mifal's flaky-test registry (source `nightly`).
 #
 # Never required and never run for a pull request: the triggers are the schedule and a manual run, so it cannot fail a PR.
 on:
@@ -26,7 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [plain, chaos, random]
+        # the chaos pass takes an hour: only by hand (docs/flaky-tests.md, "Nightly flake hunt")
+        mode: ${{ fromJSON(github.event_name == 'schedule' && '["plain","random"]' || '["plain","chaos","random"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

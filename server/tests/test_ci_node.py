@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 
 import pytest
 from engine_stubs import Harness, wait_for
+from timing import StillClock
 
 from mifal import flaky
 from mifal import merge_manager as mm
@@ -27,11 +27,13 @@ def run(coro):
 
 
 @pytest.fixture(autouse=True)
-def fast_waits(monkeypatch):
-    monkeypatch.setattr(mm, "_WAIT_INTERVAL_S", 0.01)
-    monkeypatch.setattr(ci_node, "_SYNC_S", 0.0)
-    # an accelerated clock: one minute of `wait_max_min` is a few milliseconds
-    monkeypatch.setattr(ci_node, "_clock", lambda: time.monotonic() * 5000)
+def still_clock(monkeypatch) -> StillClock:
+    """The CI step polls with no real wait on a clock that stands still: `wait_max_min`, "no CI started" and the wait after
+    a re-run pass only after `still_clock.go()`."""
+    clock = StillClock()
+    monkeypatch.setattr(ci_node, "_clock", clock.monotonic)
+    monkeypatch.setattr(ci_node, "_sleep", clock.sleep)
+    return clock
 
 
 def xml(*cases: tuple[str, str, str | None]) -> str:
@@ -148,7 +150,7 @@ VITEST_LINE = ("2026-12-14T10:46:36.7910832Z \x1b[41m\x1b[1m FAIL \x1b[22m\x1b[4
 VITEST_ID = "src/lib/no-info-title.test.ts > no informational title= > every native title repeats an aria-label"
 
 
-def _web_only_failure(tmp_path, log: str):
+def _web_only_failure(tmp_path, clock: StillClock, log: str):
     """A red `web` job with no `server-junit` artifact (the server shards were skipped): the job log is all there is."""
     async def main():
         h = ci_harness(tmp_path)
@@ -159,7 +161,10 @@ def _web_only_failure(tmp_path, log: str):
             pr = await pr_of(h)
             checks(h, pr.head_sha, web="failure")
             h.gh.set_run_log(RUN, log)
-            await wait_for(lambda: any(s.outcome == "fail" for s in ci_steps(h, n)))
+            failed = lambda: any(s.outcome == "fail" for s in ci_steps(h, n))  # noqa: E731
+            await wait_for(lambda: failed() or h.gh.state.reruns)  # a job that failed with no named test is re-run first
+            clock.go(minutes=5)  # past the wait for the re-run to show
+            await wait_for(failed)
             checks(h, "fixed0001", web="success")
             h.gh.set_head_sha(pr.number, "fixed0001")
 
@@ -172,18 +177,18 @@ def _web_only_failure(tmp_path, log: str):
     return run(main())
 
 
-def test_a_web_only_vitest_failure_reaches_the_coder_with_the_test_id_and_an_excerpt(tmp_path):
+def test_a_web_only_vitest_failure_reaches_the_coder_with_the_test_id_and_an_excerpt(tmp_path, still_clock):
     log = f"2026-12-14T10:46:30.0000000Z > vitest run\n{VITEST_LINE}\n2026-12-14T10:46:37.0000000Z ##[error]Process completed with exit code 1.\n"
-    result = _web_only_failure(tmp_path, log)
+    result = _web_only_failure(tmp_path, still_clock, log)
     details = result.get("details", result)
     assert [f["test"] for f in details["failing"]] == [VITEST_ID]
     assert "no-info-title" in details["failing"][0]["message"]
     assert details["excerpt"].strip() and "2026-12-14T" not in details["excerpt"]
 
 
-def test_a_failed_job_whose_log_names_no_test_still_gives_an_excerpt(tmp_path):
+def test_a_failed_job_whose_log_names_no_test_still_gives_an_excerpt(tmp_path, still_clock):
     log = "2026-12-14T10:46:30.0000000Z building\n2026-12-14T10:46:37.0000000Z ##[error]Process completed with exit code 2.\n"
-    result = _web_only_failure(tmp_path, log)
+    result = _web_only_failure(tmp_path, still_clock, log)
     details = result.get("details", result)
     assert details["failing"] == []
     assert "Process completed with exit code 2" in details["excerpt"]
@@ -194,9 +199,7 @@ def _no_change_coder(h: Harness) -> None:
     h.responses.insert(0, {"match": {"role": "coder", "attempt": 2}, "edits": [], "text": "It does not reproduce."})
 
 
-def test_a_failure_the_coder_did_not_change_is_rerun_on_the_same_head_and_the_flake_is_recorded(tmp_path, monkeypatch):
-    monkeypatch.setattr(ci_node, "_clock", lambda: time.monotonic() * 100)
-
+def test_a_failure_the_coder_did_not_change_is_rerun_on_the_same_head_and_the_flake_is_recorded(tmp_path):
     async def main():
         h = ci_harness(tmp_path)
         _no_change_coder(h)
@@ -230,7 +233,7 @@ def test_a_failure_the_coder_did_not_change_is_rerun_on_the_same_head_and_the_fl
     run(main())
 
 
-def test_a_failure_that_stays_red_after_the_rerun_stops_the_run_naming_the_head(tmp_path):
+def test_a_failure_that_stays_red_after_the_rerun_stops_the_run_naming_the_head(tmp_path, still_clock):
     async def main():
         h = ci_harness(tmp_path)
         _no_change_coder(h)
@@ -241,6 +244,7 @@ def test_a_failure_that_stays_red_after_the_rerun_stops_the_run_naming_the_head(
             pr = await pr_of(h)
             checks(h, pr.head_sha, server="failure")
             h.gh.set_run_report(RUN, "server-junit", xml(("tests.test_a", "test_race", "boom")))
+            still_clock.go()  # past the wait for the re-run to show
 
         await finish(h, n, driver())
         rec = h.record(n)
@@ -254,10 +258,7 @@ def test_a_failure_that_stays_red_after_the_rerun_stops_the_run_naming_the_head(
     run(main())
 
 
-def test_a_known_flaky_failure_is_rerun_once_and_the_flake_is_recorded(tmp_path, monkeypatch):
-    # the driver waits 0.2 s of real time while a check is pending: a slower clock keeps that well inside `wait_max_min`
-    monkeypatch.setattr(ci_node, "_clock", lambda: time.monotonic() * 100)
-
+def test_a_known_flaky_failure_is_rerun_once_and_the_flake_is_recorded(tmp_path):
     async def main():
         h = ci_harness(tmp_path)
         flaky.record_flake(h.engine, "tests/test_a.py::test_race", pr=1, head="old", run_url="", source="retry")
@@ -294,7 +295,7 @@ def test_a_known_flaky_failure_is_rerun_once_and_the_flake_is_recorded(tmp_path,
     run(main())
 
 
-def test_an_infrastructure_failure_is_rerun_once_and_a_second_red_fails_the_step(tmp_path):
+def test_an_infrastructure_failure_is_rerun_once_and_a_second_red_fails_the_step(tmp_path, still_clock):
     async def main():
         h = ci_harness(tmp_path)
         await h.rt.start()
@@ -305,7 +306,7 @@ def test_an_infrastructure_failure_is_rerun_once_and_a_second_red_fails_the_step
             sha = pr.head_sha
             checks(h, sha, server="failure")  # no JUnit report, no failed test in the log: setup, timeout or runner
             await wait_for(lambda: h.gh.state.reruns)
-            await asyncio.sleep(0.2)  # still red after the re-run
+            still_clock.go(minutes=5)  # still red once the wait for the re-run to show is over
             await wait_for(lambda: any(s.outcome == "fail" for s in ci_steps(h, n)))
             checks(h, sha, server="success")
 
@@ -320,7 +321,9 @@ def test_an_infrastructure_failure_is_rerun_once_and_a_second_red_fails_the_step
     run(main())
 
 
-def test_ci_that_never_starts_fails_with_the_reason_and_the_fix_rounds_run_out(tmp_path):
+def test_ci_that_never_starts_fails_with_the_reason_and_the_fix_rounds_run_out(tmp_path, still_clock):
+    still_clock.go()
+
     async def main():
         h = ci_harness(tmp_path)
         await h.rt.start()
@@ -337,13 +340,14 @@ def test_ci_that_never_starts_fails_with_the_reason_and_the_fix_rounds_run_out(t
     run(main())
 
 
-def test_ci_that_no_workflow_covers_fails_after_the_short_wait_with_the_reason(tmp_path, monkeypatch):
+def test_ci_that_no_workflow_covers_fails_after_the_short_wait_with_the_reason(tmp_path, monkeypatch, still_clock):
     """#954: the workflows run for PRs to `release` only: the step fails as an environment failure after the no-checks wait."""
     from mifal.runtime import ci_triggers
 
     monkeypatch.setattr(
         ci_triggers, "pr_workflows", lambda d: [ci_triggers.PrTrigger("ci.yml", branches=("release",))],
     )
+    still_clock.go()
 
     async def main():
         h = ci_harness(tmp_path)

@@ -18,6 +18,7 @@ from claude_agent_sdk import (
     ToolUseBlock,
     UserMessage,
 )
+from engine_stubs import wait_for
 from runner_helpers import Collector, agent_request
 
 from mifal.runtime import agent_sdk
@@ -284,7 +285,7 @@ def test_runner_cancellation_interrupts_and_reraises(tmp_path: Path, fake_client
 
     async def main() -> list[str]:
         task = asyncio.create_task(SdkAgentRunner().run(agent_request(tmp_path), Collector()))
-        await asyncio.sleep(0.2)
+        await wait_for(lambda: fake_client.instances and any(e.startswith("query:") for e in fake_client.instances[0].events))
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

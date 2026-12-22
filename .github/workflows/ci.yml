@@ -216,9 +216,10 @@ jobs:
         run: uv sync --frozen
         working-directory: server
       - name: Run the changed tests repeatedly
+        # the budget is under the job's limit: a PR that changes many files gets the rounds that fit, not a cancelled job
         env:
           BASE_REF: ${{ github.base_ref }}
-        run: env -u MIFAL_BIND_HOST python3 ../scripts/stability.py --runner "uv run pytest -n auto" --base "origin/$BASE_REF" --runs 5 --chaos-delay 0.3 --out ../stability.json
+        run: env -u MIFAL_BIND_HOST python3 ../scripts/stability.py --runner "uv run pytest -n auto" --base "origin/$BASE_REF" --runs 5 --chaos-delay 0.3 --budget-minutes 12 --out ../stability.json
         working-directory: server
       - name: Upload the stability report
         if: always()

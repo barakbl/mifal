@@ -97,7 +97,9 @@ def comments(h: Harness, n: int) -> list[str]:
 
 
 async def finish(h: Harness, u: int) -> dict:
-    await wait_for(lambda: (da.state(h.rt, u) or {}).get("status") not in (None, da.RUNNING))
+    # the whole side job, not only its status: "failed" is saved before the fix ticket is linked under the umbrella
+    await wait_for(lambda: (da.state(h.rt, u) or {}).get("status") not in (None, da.RUNNING)
+                   and (str(h.rt.project.root), u) not in da._ACTIVE)
     return da.state(h.rt, u)
 
 

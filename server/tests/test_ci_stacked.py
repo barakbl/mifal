@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from engine_stubs import Harness
-from test_ci_node import fast_waits  # noqa: F401 - autouse: the CI step's clock and waits
+from test_ci_node import still_clock  # noqa: F401 - autouse: the CI step's clock and waits
 from test_stacked_runs import Clone, coder, make, pr_of, remote, stack_events, umbrella
 
 from mifal.github.transport import api_error, gh_error

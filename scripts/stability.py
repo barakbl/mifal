@@ -7,7 +7,9 @@ more with the chaos delay (`-p chaos --chaos-delay S`, server/tests/chaos.py). T
     {"files": [...], "runs": 10, "chaos_delay": 0.3, "failures": [{"nodeid", "run", "mode", "text"}]}
 
 and the exit code is 0 whatever the tests do: the job is not required, mifal reads the report and comments on the PR
-(docs/flaky-tests.md). Standard library only. Run it from the folder that holds `pyproject.toml` (`server/`)."""
+(docs/flaky-tests.md). `--budget-minutes M` ends it in time on a PR that changes many files: a round starts only when it
+should fit, and `runs` and `chaos_delay` in the report say what really ran. Standard library only. Run it from the folder
+that holds `pyproject.toml` (`server/`)."""
 
 from __future__ import annotations
 
@@ -16,9 +18,11 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -57,9 +61,18 @@ def failures_of(report: Path, run: int, mode: str) -> list[dict]:
     return out
 
 
-def run_pytest(runner: list[str], files: list[str], extra: list[str], report: Path, env: dict[str, str]) -> None:
+def run_pytest(runner: list[str], files: list[str], extra: list[str], report: Path, env: dict[str, str],
+               timeout_s: float | None = None) -> bool:
+    """One round over the files; False when it was stopped after `timeout_s` (it then leaves no report)."""
     cmd = [*runner, *files, "-q", "--reruns", "0", "-p", "no:randomly", "-p", "no:cacheprovider", f"--junitxml={report}", *extra]
-    subprocess.run(cmd, env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        proc.wait(timeout_s)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)  # the runner's pytest and its workers too, not only the runner
+        proc.wait()
+        return False
+    return True
 
 
 def main(argv: list[str]) -> int:
@@ -69,21 +82,35 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--chaos-delay", type=float, default=0.3, help="0 skips the chaos run")
     ap.add_argument("--runner", default=f"{shlex.quote(sys.executable)} -m pytest", help="the pytest command")
     ap.add_argument("--out", default="stability.json")
+    ap.add_argument("--budget-minutes", type=float, default=None, help="stop in time and report the rounds that ran (default: no limit)")
     args = ap.parse_args(argv)
     runner = shlex.split(args.runner)
     files = changed_tests(args.base)
     result: dict = {"files": [os.path.relpath(f) for f in files], "runs": args.runs, "chaos_delay": args.chaos_delay, "failures": []}
     if files:
+        rounds = [("plain", run, []) for run in range(1, args.runs + 1)]
+        if args.chaos_delay > 0:
+            rounds.append(("chaos", 1, ["-p", "chaos", "--chaos-delay", str(args.chaos_delay)]))
+        end = None if args.budget_minutes is None else time.monotonic() + args.budget_minutes * 60
+        done: list[str] = []
+        longest = 0.0
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, ["tests", os.environ.get("PYTHONPATH", "")]))}
         with tempfile.TemporaryDirectory() as tmp:
-            for run in range(1, args.runs + 1):
-                report = Path(tmp) / f"plain-{run}.xml"
-                run_pytest(runner, files, [], report, env)
-                result["failures"] += failures_of(report, run, "plain")
-            if args.chaos_delay > 0:
-                report = Path(tmp) / "chaos.xml"
-                run_pytest(runner, files, ["-p", "chaos", "--chaos-delay", str(args.chaos_delay)], report, env)
-                result["failures"] += failures_of(report, 1, "chaos")
+            for mode, run, extra in rounds:
+                started = time.monotonic()
+                if end is not None and end - started < longest:
+                    break
+                report = Path(tmp) / f"{mode}-{run}.xml"
+                if not run_pytest(runner, files, extra, report, env, None if end is None else max(end - started, 0.0)):
+                    break
+                longest = max(longest, time.monotonic() - started)
+                done.append(mode)
+                result["failures"] += failures_of(report, run, mode)
+        result["runs"] = done.count("plain")
+        result["chaos_delay"] = args.chaos_delay if "chaos" in done else 0.0
+        if len(done) < len(rounds):
+            print(f"{'::notice::' if os.environ.get('GITHUB_ACTIONS') else ''}stability: {len(done)} of {len(rounds)} rounds over "
+                  f"{len(files)} file(s) fit in {args.budget_minutes:g} minutes")
     Path(args.out).write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(f"stability: {len(files)} file(s), {len(result['failures'])} failure(s)")
     for f in result["failures"]:

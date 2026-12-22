@@ -182,8 +182,8 @@ def test_a_sub_ticket_with_two_open_blockers_waits(tmp_path):
         h.gh.set_blockers(b, [a, extra])
         await h.rt.start()
         await first_done(h, a)
-        await asyncio.sleep(0.4)
-        assert row(h, b).blocked_open == 2
+        await wait_for(lambda: row(h, b).blocked_open == 2)
+        await asyncio.sleep(0.4)  # time for a wrong start
         rb = h.record(b)
         assert rb.status == "queued" and not rb.started_at and rb.stack_on is None
         # one is left: it stacks

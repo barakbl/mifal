@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Collection
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlmodel import Session
@@ -53,16 +55,25 @@ def git_init(path: Path) -> None:
 @contextmanager
 def app_client(
     project: Project, web_dist: Path, *, repo_id: str = "test", runtime_factory=None, start_runtime: bool | None = None,
-    register: bool = True, background: bool = False,
+    register: bool = True, background: bool = False, loops: Collection[str] = (),
 ):
     """A TestClient on a fresh app (home from $MIFAL_HOME) with `project` registered as `repo_id`. Frozen by default:
-    no hub or runtime loop runs (`background=True` for a moving engine), so the test's own seeding is never raced."""
+    no hub or runtime loop runs, so nothing races the test's own seeding and requests. `loops` names the engine loops the
+    test needs (`loops=("scheduler",)` to start queued runs); `background=True` is the whole moving server."""
     git_init(project.root)
-    app = create_app(web_dist=web_dist, runtime_factory=runtime_factory, start_runtime=start_runtime, background=background)
+    app = create_app(web_dist=web_dist, runtime_factory=runtime_factory, start_runtime=start_runtime, background=background,
+                     runtime_loops=True if background else loops)
     with TestClient(app) as c:
         if register and repo_id not in app.state.hub.ids():
             c.portal.call(app.state.hub.add, AddRepoRequest(path=str(project.root), id=repo_id, explore=False))
         yield c
+
+
+def engine_loops(request: pytest.FixtureRequest) -> tuple[str, ...]:
+    """The loops the test asked for with `@pytest.mark.engine("scheduler", ...)` (docs/flaky-tests.md, "A still engine");
+    none without the marker. The marker closest to the test wins, so a test can override its file's `pytestmark`."""
+    marker = request.node.get_closest_marker("engine")
+    return tuple(marker.args) if marker is not None else ()
 
 
 def ctx_of(client: TestClient, repo_id: str = "test") -> RepoContext:

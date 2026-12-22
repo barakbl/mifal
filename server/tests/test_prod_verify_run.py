@@ -25,6 +25,9 @@ from mifal.runtime.runindex import RunIndex, now_iso, save_record
 from mifal.schemas import PrRef, ProdResult, Risk, StepRecord
 
 
+pytestmark = pytest.mark.engine("scheduler")  # the scheduler starts the verify run a merge queues
+
+
 @pytest.fixture
 def svc():
     s = FakeService().start()

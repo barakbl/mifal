@@ -86,6 +86,7 @@ def test_new_without_a_chosen_repo_asks_for_one(live, chat, monkeypatch):
     assert "No repo chosen" in chat("/new something")
 
 
+@pytest.mark.engine("scheduler")
 def test_retry_failed_run_and_errors(live, chat):
     chat("/repo test")
     assert "no runs" in chat("/retry 3").lower() or "has no" in chat("/retry 3").lower()

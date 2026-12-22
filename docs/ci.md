@@ -322,7 +322,7 @@ docs/skills.md, "Built-ins on skills-hub.ai".
 
 ## Nightly flake hunt and making the stability job required
 
-`.github/workflows/flake-hunt.yml` (schedule and `workflow_dispatch` only) runs the suite three times without retries;
+`.github/workflows/flake-hunt.yml` (schedule and `workflow_dispatch` only) runs the suite without retries, plain and in random order (by hand also with the chaos delay);
 see `docs/flaky-tests.md`. Server tests also upload `server-rerun-text-shard-N` (merged by `test` into `server-rerun-text`): the failure
 text of the retried attempts.
 

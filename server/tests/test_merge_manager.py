@@ -10,9 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 from api_helpers import R, ctx_of
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
-from timing import limit
+from timing import StillClock, limit
 from test_api_integration import live  # noqa: F401  (fixture)
 
 from mifal import merge_manager, merge_stage
@@ -22,6 +21,8 @@ from mifal.runtime.ports import GhCheck, GitHubError
 from mifal.schemas import MergeRules
 
 ALLOWED = "111"
+#: how often the merge stage looks again in production, before `merge_on` makes it fast
+PROD_WAIT_INTERVAL_S = merge_manager._WAIT_INTERVAL_S
 ME = "mifal-bot"  # the fake GitHub's viewer: the account mifal runs as
 
 
@@ -51,21 +52,12 @@ def seed(live, number: int, risk: str | None, *, status: str = "succeeded", auth
     subprocess.run(["git", "push", "-q", "origin", f"main:refs/heads/mifal/issue-{number}"], cwd=ctx.project.root,
                    check=True, capture_output=True)
     risk_json = f'{{"level": "{risk}", "note": ""}}' if risk else None
-    # the live runtime's background sync may insert the issue row between `add_issue` and here: merge, and once more
-    # if the sync wins the get-then-insert gap (the row then exists, so the retry updates it)
-    for attempt in (1, 2):
-        try:
-            with Session(ctx.engine) as s:
-                s.merge(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id=workflow,
-                                 author=author))
-                s.add(RunRow(ticket=str(number), seq=1, kind="issue", status=status, issue_number=number,
-                             pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id=workflow))
-                s.commit()
-            write_run_json(live, number, 1, status)
-            break
-        except IntegrityError:
-            if attempt == 2:
-                raise
+    with Session(ctx.engine) as s:
+        s.merge(IssueRow(number=number, title=f"Task {number}", labels_json="[]", workflow_id=workflow, author=author))
+        s.add(RunRow(ticket=str(number), seq=1, kind="issue", status=status, issue_number=number,
+                     pr_number=pr.number, pr_url=pr.url, risk_json=risk_json, workflow_id=workflow))
+        s.commit()
+    write_run_json(live, number, 1, status)
     return pr.number
 
 
@@ -398,7 +390,7 @@ def test_github_refusal_is_reported_not_raised(live, monkeypatch):
     assert "405" in board_card(live, 21)["merge_detail"]
 
 
-def test_busy_run_is_rejected(live, no_auto_merge):
+def test_busy_run_is_rejected(live):
     lock = merge_manager.run_lock(ctx_of(live).project)
     assert lock.acquire(blocking=False)
     try:
@@ -407,7 +399,7 @@ def test_busy_run_is_rejected(live, no_auto_merge):
         lock.release()
 
 
-def test_a_run_in_another_repo_does_not_block(live, tmp_path, no_auto_merge):
+def test_a_run_in_another_repo_does_not_block(live, tmp_path):
     from types import SimpleNamespace
 
     other = merge_manager.run_lock(SimpleNamespace(root=tmp_path / "elsewhere"))  # type: ignore[arg-type]
@@ -615,7 +607,7 @@ def test_chat_merge_and_reviewed(live, chat):
     assert chat("/reviewed").startswith("Usage")
 
 
-def test_chat_merge_reports_a_busy_run(live, chat, no_auto_merge):
+def test_chat_merge_reports_a_busy_run(live, chat):
     seed(live, 33, "low")
     chat("/repo test")
     lock = merge_manager.run_lock(ctx_of(live).project)
@@ -626,7 +618,7 @@ def test_chat_merge_reports_a_busy_run(live, chat, no_auto_merge):
         lock.release()
 
 
-def test_chat_merge_of_an_unknown_task(live, chat, no_auto_merge):
+def test_chat_merge_of_an_unknown_task(live, chat):
     chat("/repo test")
     assert "has no finished PR" in chat("/merge 4040")
 
@@ -684,18 +676,6 @@ def waits(live, monkeypatch):
     monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", 0.02)
 
 
-@pytest.fixture
-def no_auto_merge(live, monkeypatch):
-    """Silence the runtime loop's merge tick, so the test's own POSTs are the only merge runs (a tick holding the
-    project's lock makes a POST answer 409 merge_busy), and wait for a tick already in flight to let go."""
-    async def no_tick() -> None:
-        return
-
-    monkeypatch.setattr(ctx_of(live).runtime, "_merge_tick", no_tick)
-    lock = merge_manager.run_lock(ctx_of(live).project)
-    eventually(lambda: not lock.locked(), seen=lambda: "the merge lock is still held")
-
-
 def eventually(cond, timeout: float = 30.0, seen=None) -> bool:
     """Wait for a state, not for a fixed time: returns as soon as `cond()` holds, so the generous bound costs a passing
     test nothing. On timeout it raises, naming the state last seen (`seen()` when given)."""
@@ -749,7 +729,7 @@ def test_a_failed_check_is_named_and_wins_over_a_running_one(live):
     assert o["outcome"] == "checks" and o["detail"] == "CI failed: test."
 
 
-def test_a_red_quarantine_job_never_blocks_the_merge(live, waits, no_auto_merge):
+def test_a_red_quarantine_job_never_blocks_the_merge(live, waits):
     """The quarantine step of `server (1)` may fail (it is not required): `unstable` with only it red still merges."""
     live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})  # with recovery on, Retry merge reruns
     pr = seed(live, 77, "low")
@@ -765,7 +745,7 @@ def test_a_red_quarantine_job_never_blocks_the_merge(live, waits, no_auto_merge)
 
 
 
-def test_the_stability_job_is_never_waited_for_and_never_blocks_the_merge(live, waits, no_auto_merge):
+def test_the_stability_job_is_never_waited_for_and_never_blocks_the_merge(live, waits):
     """`stability` only warns (ci.yml, docs/flaky-tests.md): running, timed out (cancelled) or red, a PR whose other checks
     passed merges; a real failure next to it is still named."""
     live.put(f"{R}/workflows/default/merge-rules", json={"auto_ci_recovery": False})  # with recovery on, Retry merge reruns
@@ -941,10 +921,14 @@ def test_a_second_press_does_not_start_a_second_stage(live, waits, monkeypatch):
 
 
 @pytest.fixture
-def fast_clock(monkeypatch):
-    """The merge stage's clock runs 1000x: a 0.02s poll is 20s for it, so minutes of waiting take a second."""
-    monkeypatch.setattr(merge_stage, "time", SimpleNamespace(monotonic=lambda: time.monotonic() * 1000))
-    monkeypatch.setattr(merge_stage, "_GH_BACKOFF_S", (0.01, 0.01, 0.01))
+def still_clock(waits, monkeypatch) -> StillClock:
+    """The merge stage on a clock that stands still: it polls without a real wait, and its limits (the ceiling, the idle
+    limit) expire only after `still_clock.go()`. Every poll and back-off takes its production time on that clock."""
+    clock = StillClock()
+    monkeypatch.setattr(merge_manager, "_WAIT_INTERVAL_S", PROD_WAIT_INTERVAL_S)
+    monkeypatch.setattr(merge_stage, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(merge_stage, "asyncio", clock.asyncio())
+    return clock
 
 
 def set_max_wait(live, minutes: int) -> None:
@@ -960,7 +944,7 @@ def tick(live):
     return merge_manager.run(ctx.project, ctx.engine, ctx.runtime, "default")
 
 
-def test_no_check_ever_starts_the_stage_steps_aside_then_fails_on_its_retry(live, waits, fast_clock, monkeypatch):
+def test_no_check_ever_starts_the_stage_steps_aside_then_fails_on_its_retry(live, still_clock, monkeypatch):
     monkeypatch.setattr(merge_manager, "_CHECKS_IDLE_S", 100.0)
     pr = seed_running(live, 88)
     outcome_of(live, 88)
@@ -969,6 +953,7 @@ def test_no_check_ever_starts_the_stage_steps_aside_then_fails_on_its_retry(live
     # GitHub does not say mergeable yet: patch this first, or the stage can read the empty checks with a computed state
     monkeypatch.setattr(gh, "get_pr", lambda n: real(n).model_copy(update={"mergeable": None}))
     gh.set_checks(sha_of(live, pr), [])  # nothing is running any more
+    still_clock.go()
     wait_for_stages(live)
     # the idle limit gives up the turn but keeps the place: "Stepped aside", the head is marked as retried
     rec = stage_of(live, 88)
@@ -989,17 +974,17 @@ def test_no_check_ever_starts_the_stage_steps_aside_then_fails_on_its_retry(live
     assert [r.number for r in merge_manager.line_rows(ctx_of(live).engine, "main")] == []
 
 
-def test_checks_running_longer_than_the_old_limit_do_not_time_out(live, waits, fast_clock):
-    set_max_wait(live, 240)  # the ceiling is 3.6 s of wall time at the default 60 min: a slow runner would reach it
+def test_checks_running_longer_than_the_old_limit_do_not_time_out(live, still_clock):
     pr = seed_running(live, 93)
     outcome_of(live, 93)
 
-    def minutes() -> int:  # each poll now fetches, so the detail lags the clock: wait for it to pass the old limit
+    def minutes() -> int:  # the detail is written on the poll after the clock moved
         rec = stage_of(live, 93)
         assert rec["status"] == "running", rec  # fail early and clearly if the stage stepped aside
         m = re.search(r"running (\d+)m", rec["detail"] or "")
         return int(m.group(1)) if m else 0
 
+    still_clock.go(minutes=40)  # well past the old limit of 15, well before the ceiling of 60
     assert eventually(lambda: minutes() >= 16, seen=lambda: stage_of(live, 93))
     assert stage_of(live, 93)["status"] == "running"
     go_green(live, pr)
@@ -1007,10 +992,11 @@ def test_checks_running_longer_than_the_old_limit_do_not_time_out(live, waits, f
     assert state_of(live, pr) == "merged" and stage_of(live, 93)["status"] == "succeeded"
 
 
-def test_checks_still_running_at_the_ceiling_wait_for_ci_and_the_tick_merges(live, waits, fast_clock):
+def test_checks_still_running_at_the_ceiling_wait_for_ci_and_the_tick_merges(live, still_clock):
     set_max_wait(live, 5)
     pr = seed_running(live, 94)
     outcome_of(live, 94)
+    still_clock.go()
     wait_for_stages(live)
     stage = stage_of(live, 94)
     assert stage["waiting"] is True and stage["category"] == "timeout" and stage["detail"].startswith(
@@ -1018,7 +1004,7 @@ def test_checks_still_running_at_the_ceiling_wait_for_ci_and_the_tick_merges(liv
     assert merge_manager.merge_states(ctx_of(live).engine)[94] == "pending"
     assert re.fullmatch(r"Stepped aside: Waiting for CI: test · \d+m\. Retries at its next turn\.",
                           board_card(live, 94)["merge_detail"])
-    assert board_card(live, 94)["merge_step"] == "stepped_aside" and board_card(live, 94)["merge_line_pos"] == 1  # `fast_clock`: minutes pass
+    assert board_card(live, 94)["merge_step"] == "stepped_aside" and board_card(live, 94)["merge_line_pos"] == 1
     assert comments_of(live) == 0
     go_green(live, pr)
     tick(live)
@@ -1027,7 +1013,7 @@ def test_checks_still_running_at_the_ceiling_wait_for_ci_and_the_tick_merges(liv
     assert stage_of(live, 94)["steps"][0]["name"] == "Retry after stepping aside"
 
 
-def test_one_github_timeout_in_the_wait_is_retried(live, waits, fast_clock, monkeypatch):
+def test_one_github_timeout_in_the_wait_is_retried(live, still_clock, monkeypatch):
     pr = seed_running(live, 95)
     outcome_of(live, 95)
     assert eventually(lambda: stage_of(live, 95).get("steps"), seen=lambda: stage_of(live, 95))
@@ -1047,7 +1033,7 @@ def test_one_github_timeout_in_the_wait_is_retried(live, waits, fast_clock, monk
     assert left["n"] == 0 and state_of(live, pr) == "merged"
 
 
-def test_three_github_timeouts_fail_the_stage_and_the_tick_retries_it_once(live, waits, fast_clock, monkeypatch):
+def test_three_github_timeouts_fail_the_stage_and_the_tick_retries_it_once(live, still_clock, monkeypatch):
     pr = seed_running(live, 96)
     outcome_of(live, 96)
     assert eventually(lambda: stage_of(live, 96).get("steps"), seen=lambda: stage_of(live, 96))
@@ -1124,7 +1110,7 @@ def test_a_second_interruption_on_the_same_head_waits_for_a_person(live, waits):
     assert state_of(live, pr) != "merged"
 
 
-def test_a_permanent_github_error_fails_at_once(live, waits, fast_clock, monkeypatch):
+def test_a_permanent_github_error_fails_at_once(live, still_clock, monkeypatch):
     seed_running(live, 98)
     outcome_of(live, 98)
     assert eventually(lambda: stage_of(live, 98).get("steps"), seen=lambda: stage_of(live, 98))
@@ -1144,7 +1130,7 @@ def test_the_real_adapter_messages_are_classified_as_the_stage_expects():
     assert not merge_stage._GH_PERMANENT.search(str(transient))
 
 
-def test_a_rate_limit_in_the_wait_loop_waits_and_goes_on(live, waits, fast_clock, monkeypatch):
+def test_a_rate_limit_in_the_wait_loop_waits_and_goes_on(live, still_clock, monkeypatch):
     from datetime import datetime, timedelta, timezone
 
     from mifal.runtime.ports import GitHubRateLimited
@@ -1168,10 +1154,11 @@ def test_a_rate_limit_in_the_wait_loop_waits_and_goes_on(live, waits, fast_clock
     assert left["n"] == 0 and state_of(live, pr) == "merged"
 
 
-def test_waiting_for_ci_then_red_checks_take_the_checks_path(live, waits, fast_clock):
+def test_waiting_for_ci_then_red_checks_take_the_checks_path(live, still_clock):
     set_max_wait(live, 5)
     pr = seed_running(live, 100)
     outcome_of(live, 100)
+    still_clock.go()
     wait_for_stages(live)
     assert stage_of(live, 100)["waiting"] is True and comments_of(live) == 0
     fake(live).set_check_state(sha_of(live, pr), "test", "failure")

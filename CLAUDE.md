@@ -5,7 +5,12 @@
 - No `time.sleep` to wait for something: wait for the event, or poll with a deadline.
 - No assertion on elapsed seconds outside a `perf` / `timing` test.
 - No hand-written run under a live runtime: use the harness's `run_to_idle` (`server/tests/engine_stubs.py`).
-- A fake clock for anything timed.
+- The engine stands still in tests: name the loops a test needs (`@pytest.mark.engine("scheduler")`, `Harness.loops`), and
+  ask for the rest (`sync_now()`, `tick(live)`). Never start all of them.
+- `timing.StillClock` for anything timed; never a real clock times a factor (`monotonic() * 1000`).
+- Fixing a flaky test: look for the same failure text in other tests first. On 18-21 Dec 2026, 26 of 37
+  flakes came from two habits of the shared fixtures (docs/flaky-tests.md, "What made the tests flaky"), not from the tests
+  that failed. Never settle for "passes on a rerun".
 - Leave no `asyncio` task or `mifal-*` / `run-*` thread running: the suite fails the test that does, with the name
   (`server/tests/flakeguard.py`; `@pytest.mark.leaks_ok` opts a test out).
 - A test that hangs fails after 120 s with its stack (`pytest-timeout`); `@pytest.mark.timeout(N)` for the rare longer one.
@@ -15,7 +20,7 @@
   command in the foreground, or in the background and wait for the tool's completion notice.
 
 To hunt a race: `cd server && PYTHONPATH="tests${PYTHONPATH:+:$PYTHONPATH}" uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py`
-(random delays before threads start and at event-loop turns; `--chaos-seed N` replays). Add `tests` to `PYTHONPATH`,
+(random delays before threads, event-loop turns, pool work and database statements; `--chaos-seed N` replays). Add `tests` to `PYTHONPATH`,
 never replace it: a mifal agent's shell keeps its test plugin there, and without it pytest stops with "Error importing
 plugin mifal_agent_tests". The same file ten times without the retry: `scripts/stability.py`. Random order: `-p randomly`.
 

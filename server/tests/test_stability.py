@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from engine_stubs import wait_for_sync
+from test_runner_checks import assert_gone
 
 from mifal import stability
 
@@ -74,6 +80,62 @@ def test_a_pr_without_a_changed_test_runs_nothing(tmp_path: Path) -> None:
     git(repo, "commit", "-qm", "drop")
     _, report = run_script(repo)
     assert report["files"] == [] and report["failures"] == []
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location("stability_script", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize("round_minutes, budget, ran", [
+    (1, 12, ["plain"] * 5 + ["chaos"]),  # an ordinary PR: everything fits
+    (5, 12, ["plain", "plain"]),  # the third round would not end in time, so it does not start
+    (20, 12, []),  # not even one round: it is stopped, and the report says that nothing ran
+    (20, None, ["plain"] * 5 + ["chaos"]),
+])
+def test_the_budget_ends_the_job_in_time_and_the_report_says_what_ran(tmp_path, monkeypatch, capsys, round_minutes, budget, ran):
+    script = load_script()
+    now = [1000.0]
+    seen: list[str] = []
+
+    def one_round(runner, files, extra, report, env, timeout_s=None):
+        if timeout_s is not None and round_minutes * 60 > timeout_s:
+            now[0] += timeout_s
+            return False
+        now[0] += round_minutes * 60
+        seen.append("chaos" if "chaos" in extra else "plain")
+        return True
+
+    monkeypatch.setattr(script, "run_pytest", one_round)
+    monkeypatch.setattr(script, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(script, "changed_tests", lambda base: ["tests/test_new.py"])
+    out = tmp_path / "s.json"
+    argv = ["--base", "main", "--runs", "5", "--chaos-delay", "0.3", "--out", str(out)]
+    assert script.main(argv if budget is None else [*argv, "--budget-minutes", str(budget)]) == 0
+    report = json.loads(out.read_text())
+    assert seen == ran and report["runs"] == ran.count("plain") and report["chaos_delay"] == (0.3 if "chaos" in ran else 0.0)
+    assert budget is None or now[0] - 1000.0 <= budget * 60
+    assert ("rounds over 1 file(s) fit in" in capsys.readouterr().out) == (len(ran) < 6)
+
+
+def test_a_round_that_hangs_is_stopped_with_its_children(tmp_path: Path, monkeypatch) -> None:
+    pid = tmp_path / "pid"
+
+    class TimesOutOnceTheChildRuns(subprocess.Popen):
+        def wait(self, timeout=None):
+            if timeout is None:
+                return super().wait()
+            wait_for_sync(pid.exists)
+            raise subprocess.TimeoutExpired(self.args, timeout)
+
+    script = load_script()
+    monkeypatch.setattr(script.subprocess, "Popen", TimesOutOnceTheChildRuns)
+    runner = ["/bin/sh", "-c", f"sleep 600 & echo $! > {pid}.tmp && mv {pid}.tmp {pid}; wait"]
+    assert script.run_pytest(runner, [], [], tmp_path / "r.xml", {"PATH": "/usr/bin:/bin"}, timeout_s=60.0) is False
+    assert_gone(int(pid.read_text()))
 
 
 def test_the_report_becomes_a_comment_and_a_stage_line() -> None:
