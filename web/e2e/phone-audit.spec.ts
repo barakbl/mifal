@@ -28,7 +28,7 @@ let seeded: Seeded = { dailyId: null, notes: [] }
 
 test.beforeAll(async ({ baseURL }) => {
   if (LIVE) return
-  test.setTimeout(300_000) // the seed waits for a fake run
+  test.setTimeout(480_000) // the seed waits for fake runs: 405 s when every one of its waits runs out
   fs.mkdirSync(PHONE_DIR, { recursive: true })
   // two workers: the first one seeds, the other waits for its seed file (a poll with a deadline, never a fixed sleep)
   let fd: number | null = null
@@ -46,7 +46,7 @@ test.beforeAll(async ({ baseURL }) => {
       fs.closeSync(fd)
     }
   } else {
-    await expect.poll(() => fs.existsSync(SEED_FILE), { timeout: 180_000 }).toBe(true)
+    await expect.poll(() => fs.existsSync(SEED_FILE), { timeout: 450_000 }).toBe(true) // longer than the seed's own waits together
     seeded = JSON.parse(fs.readFileSync(SEED_FILE, 'utf8')) as Seeded
   }
 })

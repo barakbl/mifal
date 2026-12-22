@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import { IOTA, makeRepo, seedFakeGithub } from './global-setup'
-import { api, readFakeGithub, wp } from './helpers'
+import { api, editFakeGithub, readFakeGithub, wp } from './helpers'
 
 // Stacked umbrellas end to end (fake agent, fake GitHub): an umbrella with a three-ticket chain is started with
 // "Start stack"; its card lists the sub-tickets as a tree with their state, the second ticket stacks on the first
@@ -49,10 +49,7 @@ test.describe('stacked umbrella', () => {
     fs.rmSync(IOTA.origin, { recursive: true, force: true })
     makeRepo(IOTA, '# stacks\n\nA repo with a stacked umbrella (e2e).\n')
     seedFakeGithub(IOTA, TITLES)
-    const state = readFakeGithub(IOTA)
-    state.sub_issues = { 1: [2, 3, 4] }
-    state.blocked_by = { 3: [2], 4: [3] }
-    fs.writeFileSync(IOTA.fakeGithub, JSON.stringify(state, null, 2))
+    editFakeGithub({ sub_issues: { 1: [2, 3, 4] }, blocked_by: { 3: [2], 4: [3] } }, IOTA)
     const res = await request.post('/api/repos', { data: { path: IOTA.dir, id: 'iota', name: 'iota', explore: false }, timeout: 120_000 })
     expect(res.status(), await res.text()).toBe(201)
     fs.appendFileSync(path.join(IOTA.dir, '.mifal', 'config.yaml'), `runtime:\n  repo: ${IOTA.slug}\n`)

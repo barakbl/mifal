@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { ALPHA, type E2ERepo } from './global-setup'
@@ -106,15 +107,47 @@ export function readFakeGithub(repo: E2ERepo = ALPHA): FakeState {
   return JSON.parse(fs.readFileSync(repo.fakeGithub, 'utf8')) as FakeState
 }
 
+/**
+ * Change the fake GitHub's file while the server runs. The server reads, changes and writes the same file under
+ * `flock` on `<file>.lock`; Node has no flock, so a few lines of Python take the same lock and swap the file in one
+ * step. Without it one side erases what the other just wrote: an issue that never reaches the board, a lost label.
+ */
+const EDIT = `
+import fcntl, json, os, sys
+path, change = sys.argv[1], json.loads(sys.argv[2])
+with open(path + ".lock", "a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(path, encoding="utf-8") as fh:
+        state = json.load(fh)
+    state["issues"] += change.pop("issues", [])
+    state.update(change)
+    tmp = f"{path}.e2e-{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=2)
+    os.replace(tmp, path)
+`
+
+/** `issues` are added; any other key replaces the one in the file. */
+export function editFakeGithub(change: Partial<FakeState>, repo: E2ERepo = ALPHA): void {
+  execFileSync('python3', ['-I', '-c', EDIT, repo.fakeGithub, JSON.stringify(change)], { stdio: ['ignore', 'ignore', 'inherit'] })
+}
+
+export interface NewFakeIssue { number: number; title: string; labels?: string[] }
+
+/** Add issues to the fake GitHub in one write (picked up on the next 1 s sync). */
+export function addFakeIssues(issues: NewFakeIssue[], repo: E2ERepo = ALPHA): void {
+  const now = new Date().toISOString()
+  editFakeGithub({
+    issues: issues.map(({ number, title, labels = [] }) => ({
+      number, title, body: `${title}\n\nAdded by an e2e test.`, state: 'open', url: `https://github.com/${repo.slug}/issues/${number}`,
+      author: 'octocat', labels, assignees: [], comments_count: 0, created_at: now, updated_at: now, comments: [],
+    })),
+  }, repo)
+}
+
 /** Add an issue to the fake GitHub (picked up on the next 1 s sync). Returns its number. */
 export function addFakeIssue(number: number, title: string, labels: string[] = [], repo: E2ERepo = ALPHA): number {
-  const s = readFakeGithub(repo)
-  const now = new Date().toISOString()
-  s.issues.push({
-    number, title, body: `${title}\n\nAdded by an e2e test.`, state: 'open', url: `https://github.com/${repo.slug}/issues/${number}`,
-    author: 'octocat', labels, assignees: [], comments_count: 0, created_at: now, updated_at: now, comments: [],
-  })
-  fs.writeFileSync(repo.fakeGithub, JSON.stringify(s, null, 2))
+  addFakeIssues([{ number, title, labels }], repo)
   return number
 }
 

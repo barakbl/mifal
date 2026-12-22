@@ -2,7 +2,7 @@
 // Alpha issues 70-89 belong to the audit (see the ownership list in global-setup.ts). Every step is best effort and
 // reports what it could not seed: a missing seed makes a page emptier, it does not fail the audit.
 import { type APIRequestContext, type Page } from '@playwright/test'
-import { addFakeIssue, api, readFakeGithub } from './helpers'
+import { addFakeIssues, api, readFakeGithub, type NewFakeIssue } from './helpers'
 
 export interface Seeded { dailyId: string | null; notes: string[] }
 
@@ -24,10 +24,12 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   // 70: finished by the fake agent (a run with every step kind of the default workflow); 71-73: more runs, so the
   // board has cards in several columns; 74-79: long titles and many labels; 80-89: plain backlog cards
   const titles: Record<number, string> = { 70: 'Phone audit: a run with every step kind', 71: 'Phone audit: second run', 72: 'Phone audit: third run', 73: LONG }
+  const add: NewFakeIssue[] = []
   for (let n = 70; n <= 89; n++) {
     if (have.has(n)) continue
-    addFakeIssue(n, titles[n] ?? (n < 80 ? `Phone audit: ${LONG.slice(0, 60 + n)}` : `Phone audit backlog card ${n}`), n % 2 ? ['bug', 'ui', 'help wanted', 'documentation'] : ['enhancement'])
+    add.push({ number: n, title: titles[n] ?? (n < 80 ? `Phone audit: ${LONG.slice(0, 60 + n)}` : `Phone audit backlog card ${n}`), labels: n % 2 ? ['bug', 'ui', 'help wanted', 'documentation'] : ['enhancement'] })
   }
+  addFakeIssues(add)
   // the server picks the new issues up on its next sync
   const seen = await waitFor(async () => (await request.post(`${api()}/issues/70/move`, { data: { to: 'ready', workflow: 'default' } })).status() < 300)
   if (!seen) notes.push('issue 70 never reached the board: no run to look at')
