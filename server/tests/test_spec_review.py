@@ -863,7 +863,7 @@ def test_a_spec_review_with_the_pictures_attached_is_not_asked_again(tmp_path) -
         h = Harness(tmp_path)
         commit_design(h)
         await h.rt.start()
-        n = h.gh.add_issue("Build", body=seen_body(), labels=("mifal:ready",)).number
+        h.gh.add_issue("Build", body=seen_body(), labels=("mifal:ready",)).number
         await h.run_to_idle()
         assert not [p for p in spec_prompts(h) if "## Pictures you did not open" in p]
         assert any(p.suffix == ".png" and p.parent.name == "spec-pairs" for imgs in h.agents.images_seen for p in imgs)
