@@ -362,7 +362,10 @@ $5 cost and 2 h wall clock. The per-step SDK `max_budget_usd` = remaining run bu
 **`git` processes** (#257): `GitCli.count` / `GitCli.counts` count the processes it starts (the brain's `Vault.git_calls`
 does the same). A step records the number it saw in `git_calls`, the run record keeps the total, and the server log has
 one line per run. The origin repo and the git identity are cached per `.git/config` stamp, and a step's diff is read once
-per HEAD (`_DiffSnap`); `tests/test_git_ceiling.py` fails when a simple fake run starts more than a fixed number.
+per HEAD (`_DiffSnap`); `tests/test_git_ceiling.py` fails when a simple fake run starts more than a fixed number. The commit
+HEAD is at is read from git's own files (`vcs.git.head_sha`; git is asked when they do not say), and a comparison of two
+commits is kept by their full ids (`GitCli._compare`). Nothing that depends on the working files or on a name that can
+move, like `origin/main`, is kept.
 
 ### Issue changes during a run
 
