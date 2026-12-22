@@ -17,7 +17,7 @@ from test_stacked_runs import coder, git
 
 from mifal import merge_manager as mm
 from mifal.runtime import executor as executor_mod
-from mifal.runtime.executor import _CLEAN_MERGES_MAX, _MAIN_MERGES_MAX, RunExecutor
+from mifal.runtime.executor import RunExecutor
 from mifal.runtime.ports import GhCheck
 from mifal.schemas import VerifiedCommand
 from mifal.schemas.repos import RepoProfile
@@ -27,8 +27,8 @@ RED = [GhCheck(name="server", state="failure", url="")]
 GREEN = [GhCheck(name="server", state="success", url="")]
 
 
-async def run_with_ci(h: Harness, first_red: bool = False, on_start: Any = None) -> list[str]:
-    """CI of the fake repo: every PR head gets checks as soon as it exists (the first one red with `first_red`).
+async def run_with_ci(h: Harness, reds: int = 0, on_start: Any = None) -> list[str]:
+    """CI of the fake repo: every PR head gets checks as soon as it exists (the first `reds` of them red).
     `on_start(head)` runs when the checks of a head are set. Returns the heads that got checks."""
     heads: list[str] = []
     stop = asyncio.Event()
@@ -44,7 +44,7 @@ async def run_with_ci(h: Harness, first_red: bool = False, on_start: Any = None)
                     heads.append(pr.head_sha)
                     if on_start:
                         await asyncio.to_thread(on_start, pr.head_sha)
-                    h.gh.set_checks(pr.head_sha, RED if first_red and len(heads) == 1 else GREEN)
+                    h.gh.set_checks(pr.head_sha, RED if len(heads) <= reds else GREEN)
             await asyncio.sleep(0.005)
 
     task = asyncio.create_task(ci())
@@ -92,7 +92,7 @@ def test_like_1308_main_moves_during_the_run_ci_fails_the_coder_fixes_and_ci_run
             if not moved:
                 moved.append(push("theirs.txt", "theirs\n"))
 
-        heads = await run_with_ci(h, first_red=True, on_start=move_main)
+        heads = await run_with_ci(h, reds=1, on_start=move_main)
         rec = h.record(1)
         await h.rt.stop()
         return h, rec, heads, moved, hook
@@ -178,22 +178,33 @@ def test_three_clean_merges_leave_the_limit_for_conflicts_untouched(tmp_path):
     async def main():
         h = ci_harness(tmp_path, responses=[coder(1, "mine.txt", "mine {attempt}\n")])
         push = someone(h)
-        h.ports.agents = Hooked(h, before=lambda n: push(f"theirs{n}.txt", "x\n"))
-        await run_with_ci(h, first_red=True)
+        h.ports.agents = Hooked(h, before=lambda n: push(f"theirs{n}.txt", "x\n"))  # main moves before every round
+        await run_with_ci(h, reds=2)
         rec = h.record(1)
         await h.rt.stop()
         return rec
 
     rec = asyncio.run(main())
     assert rec.status == "succeeded", rec.error
-    assert len(rec.clean_merges) >= 2 and rec.main_merges == []
-    assert _CLEAN_MERGES_MAX > _MAIN_MERGES_MAX - 1  # own budget
+    assert len(rec.clean_merges) == 3 and rec.main_merges == []
 
 
-def test_clean_merges_are_limited_per_run(tmp_path):
-    ex = object.__new__(RunExecutor)
-    ex.record = SimpleNamespace(clean_merges=["a"] * _CLEAN_MERGES_MAX)  # type: ignore[assignment]
-    assert len(ex.record.clean_merges) >= _CLEAN_MERGES_MAX
+def test_clean_merges_are_limited_per_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(executor_mod, "_CLEAN_MERGES_MAX", 1)
+
+    async def main():
+        h = ci_harness(tmp_path, responses=[coder(1, "mine.txt", "mine {attempt}\n")])
+        push = someone(h)
+        h.ports.agents = Hooked(h, before=lambda n: push(f"theirs{n}.txt", "x\n"))
+        await run_with_ci(h, reds=1)
+        rec = h.record(1)
+        await h.rt.stop()
+        return h, rec
+
+    h, rec = asyncio.run(main())
+    assert rec.status == "succeeded", rec.error
+    assert len(rec.clean_merges) == 1 and rec.main_merges == []  # the second main stays for the merge stage
+    assert git(h.bare, "rev-list", "--count", "mifal/issue-1..main") == "1"
 
 
 @pytest.mark.parametrize("off", ["rule", "no_ci"])
