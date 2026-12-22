@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-RequirementKind = Literal["screen", "state", "constraint", "data", "flow", "carry"]
+RequirementKind = Literal["screen", "state", "constraint", "data", "flow", "carry", "layout"]
 Verify = Literal["screenshot", "e2e", "unit", "manual"]
 
 

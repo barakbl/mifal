@@ -10,3 +10,5 @@ export interface Restated {
   line: string
 }
 export interface RestatedCheck { restated: Restated[] }
+/** #1303: a line of the brief the split marked "not a requirement"; undo = a ticket owns it again */
+export interface NotRequirement { id: string; text: string; reason: string; owner: string }

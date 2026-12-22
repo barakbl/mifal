@@ -75,6 +75,20 @@ def parse_requirements(body: str) -> list[Req]:
     return out
 
 
+def surface_reqs(body: str) -> list[Req]:
+    """#1303: the `[S1]` rows the Spec review answers, one per screen of the ticket's `## Layout` that has a surface line
+    (the brief lists them the same way). They are checked against the plan and the built screenshot, not by a shot of
+    their own (`verify: plan`)."""
+    from .layout_spec import surface_lines
+
+    return [Req(f"S{i}", f"{scr}: surface is {sv}", "plan") for i, (scr, sv) in enumerate(surface_lines(body), 1)]
+
+
+def all_reqs(body: str) -> list[Req]:
+    """The `[R…]` requirements of the ticket and its `[S…]` surface rows: every id the table must answer."""
+    return [*parse_requirements(body), *surface_reqs(body)]
+
+
 def acceptance_bullets(body: str) -> list[str]:
     """The bullets under `## Acceptance criteria` (the fallback for a ticket without `## Requirements`); the line that
     only points at the requirement IDs is not one."""
@@ -327,14 +341,21 @@ def _tied(f: Finding, row: SpecRow, key: str | None) -> bool:
 
 def missing_ids(v: VerdictOutput, body: str) -> list[str]:
     """#1161: the requirement ids the verdict's table has no row for (the ones `enforce` would report as no verdict)."""
-    known = [r.id for r in parse_requirements(body)]
+    known = [r.id for r in all_reqs(body)]
     have = {k for k in (_row_key(row, known) for row in v.spec) if k is not None}
     return [k for k in known if k not in have]
 
 
+def same_row(a: SpecRow, b: SpecRow, body: str) -> bool:
+    """Whether two rows answer the same requirement id."""
+    known = [r.id for r in all_reqs(body)]
+    ka = _row_key(a, known)
+    return ka is not None and ka == _row_key(b, known)
+
+
 def merge_rows(v: VerdictOutput, extra: VerdictOutput, wanted: list[str], body: str) -> VerdictOutput:
     """#1161: `v` plus the rows (and findings) of the second answer `extra` for the ids in `wanted`; any other row is ignored."""
-    known = [r.id for r in parse_requirements(body)]
+    known = [r.id for r in all_reqs(body)]
     want = set(wanted)
     rows = list(v.spec)
     seen: set[str] = set()
@@ -361,7 +382,7 @@ def enforce(
     `failed` / `error` block and go to the Coder, `no_runner` / `no_chromium` need the person (`cant_verify`, exempt)
     until `waived`. `declared` (#1243): requirement id (lower case) -> the open ticket a stub the Coder declared waits on; it counts like a
     `Stub:` line of the plan. `layout_gap` (#1061): a design ticket's plan has no `## Layout` section: one blocking finding for the Planner."""
-    reqs = parse_requirements(body)
+    reqs = all_reqs(body)
     known = [r.id for r in reqs]
     rows = list(v.spec)
     by_key: dict[str, int] = {}
@@ -474,3 +495,107 @@ def copy_fallback_shots(worktree: Path, run_dir: Path) -> bool:
         return False
     shutil.copytree(src, dst, dirs_exist_ok=True)
     return True
+
+
+# ---- the pictures the review must see (#1303) ----------------------------------------------------------------------
+
+#: the most side-by-side pictures attached to a Spec review request; the other states are opened with Read
+MAX_PAIR_IMAGES = 12
+
+
+def side_by_side(design: Path | None, built: Path | None, out: Path) -> Path | None:
+    """One picture of the design (left) and the built screen (right), scaled to the same height, saved as PNG at `out`.
+    A side with no picture is a grey panel marked in the file name only. None when no side can be read."""
+    from PIL import Image
+
+    sides: list[Any] = []
+    for src in (design, built):
+        if src is None:
+            continue
+        try:
+            with Image.open(src) as im:
+                sides.append(im.convert("RGB"))
+        except (OSError, ValueError, Image.DecompressionBombError):
+            continue
+    if not sides:
+        return None
+    height = min(max(i.height for i in sides), 2400)
+    scaled = [i.resize((max(1, round(i.width * height / i.height)), height)) for i in sides]
+    sheet = Image.new("RGB", (sum(i.width for i in scaled) + 12 * (len(scaled) - 1), height), (128, 128, 128))
+    x = 0
+    for i in scaled:
+        sheet.paste(i, (x, 0))
+        x += i.width + 12
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out, "PNG")
+    return out
+
+
+def state_pictures(
+    body: str, worktree: Path, built: list[dict[str, Any]], pairs_dir: Path | None = None, make: bool = True,
+) -> list[dict[str, Any]]:
+    """`[{screen, state, paths: [str], pair: Path | None}]` per state the ticket owns: every picture that shows it (the
+    design's light shots, the built shots of the same screen and state, the side-by-side picture). With `pairs_dir` the
+    side-by-side pictures (light desktop, else light 360) are made there. Only the ticket's own states."""
+    from . import layout_spec
+
+    out: list[dict[str, Any]] = []
+    for n, sc in enumerate(layout_spec.owned_screens(body, worktree)):
+        mine = [b for b in built if _owned_index([sc], b["screen"], b["state"]) is not None]
+        paths = [*sc["shots"].values(), *(str(b["path"]) for b in mine)]
+        pair = None
+        if pairs_dir is not None:
+            vp = "desktop" if "desktop" in sc["shots"] else next(iter(sc["shots"]))
+            built_one = next((b["path"] for b in mine if b["viewport"] == vp and b["theme"] == "light"), None)
+            target = pairs_dir / f"{n + 1:02d}-{slug(sc['screen'])}-{slug(sc['state']) or 'default'}.png"
+            pair = side_by_side(Path(sc["shots"][vp]), built_one, target) if make else target if target.is_file() else None
+            if pair is not None:
+                paths.append(str(pair))
+        out.append({"screen": sc["screen"], "state": sc["state"], "paths": paths, "pair": pair})
+    return out
+
+
+def opened_paths(trace: Path, wanted: set[str]) -> set[str]:
+    """The wanted files the step's trace shows a `Read` of."""
+    from .trace import read_trace
+
+    entries, _ = read_trace(trace, 0, 100_000)
+    return {
+        p for e in entries if e.kind == "tool_use" and e.tool == "Read"
+        if (p := str((e.input or {}).get("file_path", ""))) in wanted
+    }
+
+
+def unseen_screens(pictures: list[dict[str, Any]], seen: set[str]) -> list[str]:
+    """The screens of the ticket of which the review saw no picture at all (`seen`: the files it was given as images or
+    read), in the order of the ticket. A screen counts as seen when one picture of any of its states was seen."""
+    by_screen: dict[str, bool] = {}
+    for p in pictures:
+        by_screen[p["screen"]] = by_screen.get(p["screen"], False) or any(x in seen for x in p["paths"])
+    return [s for s, ok in by_screen.items() if not ok]
+
+
+def mark_unseen(v: VerdictOutput, body: str, unseen: list[str]) -> VerdictOutput:
+    """#1303: the rows about a screen the review never saw are `cant_verify`, never `met` (`enforce` then gives each a
+    finding, so the review does not approve). A row belongs to a screen when its requirement text opens with the name."""
+    if not unseen:
+        return v
+    reqs = {r.id: r for r in all_reqs(body)}
+    known = list(reqs)
+    names = [u.lower() for u in unseen]
+    rows = []
+    for row in v.spec:
+        key = _row_key(row, known)
+        text = reqs[key].text.lower() if key in reqs and reqs[key].verify == "screenshot" else ""
+        hit = next((n for n in names if text == n or text.startswith(n + ":") or text.startswith(n + " ")), None)
+        if hit is not None and row.stub is None:
+            row = row.model_copy(update={
+                "verdict": "cant_verify",
+                "why": f"The review opened no picture of {hit!r} (the design's or the built one). {NOT_SEEN_MARK}",
+            })
+        rows.append(row)
+    return v.model_copy(update={"spec": rows})
+
+
+#: in the `why` of a row the review gave no picture for
+NOT_SEEN_MARK = "(no picture seen)"

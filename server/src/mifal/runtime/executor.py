@@ -124,6 +124,7 @@ from .brief import (
     RepairBriefContext,
     ResearchBriefContext,
     build_brief,
+    spec_pictures,
     build_findings_check_brief,
     build_repair_brief,
     build_research_brief,
@@ -3076,6 +3077,7 @@ class RunExecutor:
                 env=self._agent_env(role, step), read_dirs=self._step_read_dirs(step, agent),
                 web=web, web_asker=broker, resume_session=resume,
                 prompt_shared=brief.shared_len if not resume and agent is None else 0,
+                images=list(brief.images) if getattr(self.env.ports.agents, "supports_images", False) else [],  # #1303
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
@@ -3611,6 +3613,10 @@ class RunExecutor:
                         again = None
                     if again is not None:
                         verdict = spec_review.merge_rows(verdict, again, absent, body)
+                verdict, missed = await self._pictures_seen(
+                    verdict, step, brief_ctx, brief, role=role, meta=meta, schema=schema, parse=parse, tools=tools,
+                    curl=curl, web=web, extra=extra,
+                )
                 verdict = spec_review.enforce(
                     verdict, self._issue.body if self._issue is not None else "",
                     spec_review.built_shots(self.run_dir), self._latest_plan_md(),
@@ -3618,6 +3624,7 @@ class RunExecutor:
                     layout_gap=layout_spec.has_layout_gap(self._latest_plan_md(), self._issue.body if self._issue is not None else ""),
                     declared=self._declared_stubs(),
                 )
+                verdict = spec_review.mark_unseen(verdict, self._issue.body if self._issue is not None else "", missed)  # the reason stays
             if (spec_review.is_spec_agent(node.agent) and verdict.verdict == "request_changes"
                     and any(row.stub is not None for row in verdict.spec)
                     and not any(f.severity in ("blocking", "should_fix") for f in verdict.findings)):
@@ -3658,6 +3665,45 @@ class RunExecutor:
                 step.summary = step.summary or "No changes"
                 outcome = "no_changes"
         return outcome
+
+    async def _pictures_seen(
+        self, verdict: VerdictOutput, step: StepRecord, brief_ctx: BriefContext, brief: Brief, *, role: str, meta: Any,
+        schema: Any, parse: Any, tools: Any, curl: bool, web: Any, extra: dict[str, Any],
+    ) -> tuple[VerdictOutput, list[str]]:
+        """#1303: a Spec review of a design ticket must have seen a picture of every screen the ticket owns (attached to
+        the request or opened with Read). One that missed a screen is asked again, once; if it still did not see it, the
+        rows about that screen are `cant_verify`, never `met`, and the review does not approve."""
+        pics, _, _ = spec_pictures(brief_ctx)
+        if not pics:
+            return verdict, []
+        body = self._issue.body if self._issue is not None else ""
+        step_dir = self.paths.step_dir(self.record.ticket, self.record.seq, step.id)
+        wanted = {x for p in pics for x in p["paths"]}
+        attached = {str(p) for p in brief.images} if getattr(self.env.ports.agents, "supports_images", False) else set()
+
+        def unseen() -> list[str]:
+            return spec_review.unseen_screens(pics, attached | spec_review.opened_paths(step_dir / TRACE_JSONL, wanted))
+
+        missed = unseen()
+        if missed:
+            self._event("info", f"{step.node_name}: saw no picture of {', '.join(missed[:5])}; asked again", step=step.id)
+            try:
+                _, again = await self._call_agent(
+                    step, brief=build_brief(replace(brief_ctx, missing_pictures=missed)), role=role, meta=meta,
+                    cwd=self.worktree, schema=schema, parse=parse, tools=tools,
+                    disallowed=denied_tools_for(role, allow_curl=curl, web=web), brain_shown=None, follow_up=True, **extra,
+                )
+            except RunFailure as exc:  # the second ask failed: the screens stay unseen and their rows `cant_verify`
+                if exc.reason != "step_error" and not exc.reason.startswith("limit:"):
+                    raise
+                self._event("warning", f"{step.node_name}: the second ask failed: {exc}", step=step.id)
+                again = None
+            if again is not None:
+                verdict = again.model_copy(update={"spec": [
+                    *again.spec, *(r for r in verdict.spec if not any(spec_review.same_row(r, a, body) for a in again.spec)),
+                ]})
+            missed = unseen()
+        return spec_review.mark_unseen(verdict, body, missed), missed
 
     async def _finish_planner(
         self, step: StepRecord, step_dir: Path, result: AgentResult, parsed: PlannerOutput | None,

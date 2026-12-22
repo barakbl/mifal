@@ -142,6 +142,59 @@ def build_requirements(brief: DesignBrief, flows: list[Flow], carry: list[str]) 
     return out
 
 
+_LAYOUT_HEAD = re.compile(r"^## Layout[ \t]*$", re.M)
+_LAYOUT_LINE = re.compile(r"^\s*[-*]\s+(Look|Interactions)\s*:\s*(\S.*?)\s*$", re.I)
+
+
+def layout_lines(body: str) -> list[tuple[str, str, str]]:
+    """`(screen, "Look" | "Interactions", text)` for each such line of the ticket's `## Layout`, in order. A screen that
+    only points at another ticket's entry (`- From: ... (same screen)`) has none: the other ticket owns them."""
+    m = _LAYOUT_HEAD.search(body or "")
+    if m is None:
+        return []
+    nxt = re.search(r"^## ", body[m.end():], re.M)
+    text = body[m.end(): m.end() + nxt.start() if nxt else len(body)]
+    out: list[tuple[str, str, str]] = []
+    screen, shared = "", False
+    pending: list[tuple[str, str, str]] = []
+    for line in text.splitlines():
+        h = re.match(r"^###\s+(.+?)\s*$", line)
+        if h:
+            if not shared:
+                out += pending
+            screen, shared, pending = " ".join(h.group(1).split()), False, []
+            continue
+        if re.match(r"^\s*[-*]\s+From\s*:", line, re.I):
+            shared = True
+            continue
+        item = _LAYOUT_LINE.match(line)
+        if item and screen:
+            pending.append((screen, item.group(1).capitalize(), " ".join(item.group(2).split())))
+    if not shared:
+        out += pending
+    return out
+
+
+def layout_requirements(tickets: list[Any], start: int) -> tuple[list[Requirement], dict[str, list[str]]]:
+    """#1303: every Look and Interactions line of the Layout of the tickets is a requirement (`R<start+1>`…), owned by the
+    ticket whose Layout has the line. Look is verified by a screenshot, Interactions by a test. Returns the requirements
+    and the ids per ticket key."""
+    out: list[Requirement] = []
+    owners: dict[str, list[str]] = {}
+    for t in tickets:
+        if getattr(t, "backend", False):
+            continue
+        for screen, kind, text in layout_lines(getattr(t, "body", "") or ""):
+            look = kind == "Look"
+            r = Requirement(
+                id=f"R{start + len(out) + 1}", text=clip(f"{screen} {kind.lower()}: {text}", 1000), kind="layout",
+                screen=screen if look else None, source=f"layout: {screen} ({t.key})", verify="screenshot" if look else "e2e",
+            )
+            out.append(r)
+            owners.setdefault(t.key, []).append(r.id)
+    return out, owners
+
+
 def shotless(reqs: list[Requirement], shots: list[dict[str, Any]], overrides: dict[str, str] | None = None) -> list[Requirement]:
     """The requirements marked `verify: screenshot` that name a screen (and a state) no reached shot shows. A state the
     owner overrode (`"<screen>::<state>"` -> reason) needs none. A requirement without a screen has nothing to shoot."""

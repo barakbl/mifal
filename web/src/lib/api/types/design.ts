@@ -333,7 +333,7 @@ export interface Flow {
   ambiguous: boolean
   note: string
 }
-export type RequirementKind = 'screen' | 'state' | 'constraint' | 'data' | 'flow' | 'carry'
+export type RequirementKind = 'screen' | 'state' | 'constraint' | 'data' | 'flow' | 'carry' | 'layout'
 /** One item of the brief (`spec.json`): every requirement belongs to exactly one ticket. */
 export interface Requirement {
   id: string
@@ -376,7 +376,7 @@ export interface SplitProposal {
   flows: Flow[]
   flows_note: string
   /** every item of the brief with an id (`spec.json`) */
-  requirements: Requirement[]; warnings?: string[]; restated?: import('./restated').Restated[]; version?: string | null // #1150 warnings: repairs; #1155 restated criteria
+  requirements: Requirement[]; not_requirements?: import('./restated').NotRequirement[]; layout_problems?: Record<string, string[]> /* #1303: screen -> what its Layout gets wrong against the demo */; warnings?: string[]; restated?: import('./restated').Restated[]; version?: string | null // #1150 warnings: repairs; #1155 restated criteria
 }
 export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[]; requirements: string[]; backend?: boolean }
 export interface FinishRequest {
@@ -384,7 +384,7 @@ export interface FinishRequest {
   version?: string | null
   tickets: FinishTicket[]
   umbrella_title?: string | null
-  docs_pr: boolean
+  docs_pr: boolean; layout_overrides?: Record<string, string> // #1303: screen -> why its Layout differs from the demo on purpose
 }
 export interface FinishRef { number: number; url: string }
 export interface FinishResultItem { key: string; number: number | null; url: string; started: boolean; error: string | null; warning: string | null }

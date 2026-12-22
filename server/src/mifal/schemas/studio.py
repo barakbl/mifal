@@ -486,35 +486,6 @@ class BulkDecisionResult(BaseModel):
     skipped: list[dict[str, str]] = Field(default_factory=list)
 
 
-class ProfileScreenshot(BaseModel):
-    """An image of the real app the person uploaded for the design profile."""
-
-    id: str
-    name: str = ""
-    bytes: int = 0
-
-
-class DesignProfileState(BaseModel):
-    """`GET /design/profile`: the repo's design profile as the settings card shows it."""
-
-    exists: bool
-    #: `missing` | `ok` | `neutral`
-    status: str = "missing"
-    made_at: str | None = None
-    #: the styling files (or the screenshots) changed since the profile was made: offer a refresh
-    stale: bool = False
-    changed_files: list[str] = Field(default_factory=list)
-    note: str = ""
-    summary: str = ""
-    css_bytes: int = 0
-    screenshots: list[ProfileScreenshot] = Field(default_factory=list)
-    running: bool = False
-    error: str | None = None
-    #: false: the repo has no styling mifal recognises (the profile is neutral)
-    recognisable: bool = True
-    cost_usd: float = 0.0
-
-
 # -- finish: docs PR, split editor, tickets (design_finish.py) ---------------------------------------------------
 
 
@@ -577,6 +548,17 @@ class SplitDraft(BaseModel):
     backend: bool = False
 
 
+class NotRequirement(BaseModel):
+    """#1303: a line of the brief the split marked "not a requirement", with its reason. The owner sees it in the Finish
+    dialog and can undo it (put `id` back into the `requirements` of the ticket `owner`)."""
+
+    id: str
+    text: str = ""
+    reason: str = ""
+    #: the key of the ticket that would own it again
+    owner: str = ""
+
+
 class SplitProposal(BaseModel):
     """`POST /issues/{n}/design/split/propose`: the tickets mifal proposes from the brief and the demo."""
 
@@ -599,6 +581,11 @@ class SplitProposal(BaseModel):
     flows_note: str = ""
     #: every item of the brief as a requirement (`spec.json`), each owned by one ticket (`SplitDraft.requirements`)
     requirements: list[Requirement] = Field(default_factory=list)
+    #: #1303: screen -> what its Layout leaves out or gets wrong against the facts of the demo (`layout.json`); Finish refuses
+    #: while one is open, unless the owner writes a reason for the screen
+    layout_problems: dict[str, list[str]] = Field(default_factory=dict)
+    #: lines of the brief the split marked "not a requirement" (#1303): shown with their reason; undo = own it again
+    not_requirements: list[NotRequirement] = Field(default_factory=list)
     #: what was repaired in the agent's split ("3 joined states split", "2 states had no ticket: added to T5")
     warnings: list[str] = Field(default_factory=list)
     #: criteria that restate a finding the design review decided (#1155): Finish refuses while one is open
@@ -628,6 +615,8 @@ class FinishRequest(BaseModel):
     umbrella_title: str | None = Field(None, max_length=200)
     #: open the docs PR (the no-UI path offers it: the brief is kept only when asked)
     docs_pr: bool = True
+    #: screen name -> why its Layout may differ from what the demo shows (#1303); the check passes for that screen
+    layout_overrides: dict[str, str] = Field(default_factory=dict, max_length=200)
 
 
 class FinishResultItem(BaseModel):

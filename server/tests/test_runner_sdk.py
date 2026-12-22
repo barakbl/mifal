@@ -411,6 +411,22 @@ def test_images_go_into_a_streaming_user_message_and_none_means_plain_text(tmp_p
     assert _prompt_input(req) == req.prompt
 
 
+def test_a_webp_picture_goes_out_as_image_webp_and_a_png_as_image_png(tmp_path: Path) -> None:
+    """#1303: the pictures of `docs/design` are WebP; the API rejects them when they are sent as image/png."""
+    from mifal.runtime.agent_sdk import _prompt_input
+
+    req = agent_request(tmp_path)
+    (tmp_path / "a.webp").write_bytes(b"RIFF....WEBP")
+    (tmp_path / "b.png").write_bytes(b"\x89PNG")
+    req.images = [tmp_path / "a.webp", tmp_path / "b.png"]
+
+    async def first() -> dict[str, Any]:
+        return await anext(_prompt_input(req))
+
+    content = asyncio.run(first())["message"]["content"]
+    assert [c["source"]["media_type"] for c in content[1:]] == ["image/webp", "image/png"]
+
+
 def test_a_shared_part_is_its_own_cached_block_and_the_role_part_follows(tmp_path: Path) -> None:
     """#739: reviewers of a round share the first `prompt_shared` characters; they go in a block with a cache breakpoint."""
     from mifal.runtime.agent_sdk import _prompt_input

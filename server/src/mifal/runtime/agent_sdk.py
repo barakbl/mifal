@@ -1125,6 +1125,14 @@ def billing_from_key_source(src: Any) -> Literal["api", "subscription"] | None:
 CACHE_BREAKPOINT = {"type": "ephemeral", "ttl": "1h"}
 
 
+#: the media type the API needs for a picture: the pictures of `docs/design` are WebP, the shots of a run PNG (#1303)
+IMAGE_TYPES = {".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif"}
+
+
+def image_media_type(path: Path) -> str:
+    return IMAGE_TYPES.get(path.suffix.lower(), "image/png")
+
+
 def _prompt_input(req: AgentRequest) -> Any:
     """The prompt as text, or (#612) a streaming user message with the images attached as base64 blocks. An image that
     cannot be read is left out (its path is in the prompt text); with none left the prompt is plain text."""
@@ -1135,7 +1143,7 @@ def _prompt_input(req: AgentRequest) -> Any:
             data = base64.b64encode(path.read_bytes()).decode("ascii")
         except OSError:
             continue
-        blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}})
+        blocks.append({"type": "image", "source": {"type": "base64", "media_type": image_media_type(path), "data": data}})
     if not blocks and not shared:
         return req.prompt
     # #739: the part the reviewers of a round share is its own block with a cache breakpoint; the role part follows

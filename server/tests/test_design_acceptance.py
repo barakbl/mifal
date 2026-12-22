@@ -607,3 +607,64 @@ def test_an_app_shot_pairs_with_a_design_shot_in_either_format(tmp_path):
     pairs = acc._pairs(walk, design, out)
     assert [(s["file"], d.name) for s, _a, d in pairs] == [("a.png", "a.webp"), ("b.png", "b.png")]
     assert acc.design_shot(design, "zzz.png") is None
+
+
+# -- #1303: a visual review that saw nothing could not run -------------------------------------------------------------
+
+
+def test_a_visual_review_that_saw_nothing_is_could_not_run_and_never_passed(tmp_path):
+    async def main():
+        h = make(tmp_path)
+        da.WALKER = walker(set())
+
+        async def saw_nothing(rt, pairs, design, out, max_cost):
+            raise da.SawNothing("the visual review opened no screenshot of the app or of the design")
+
+        da.REVIEWER = saw_nothing
+        _, u = await last_child_closes(h)
+        st = await finish(h, u)
+        assert st["status"] == da.UNAVAILABLE and "opened no screenshot" in st["note"]
+        assert any("could not run" in c for c in comments(h, u))
+        assert not any("passed" in c for c in comments(h, u) if da.ACCEPTANCE_MARKER in c)
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
+def pair_files(tmp_path):
+    app, design = tmp_path / "app.png", tmp_path / "design.webp"
+    app.write_bytes(b"png")
+    design.write_bytes(b"webp")
+    return [{"screen": "Triage list", "state": "", "viewport": "360", "theme": "light", "file": "360-light/x.png", "app": app, "design": design}]
+
+
+def fake_rt(agents):
+    return type("Rt", (), {"ports": type("P", (), {"agents": agents})()})()
+
+
+class OneAgent:
+    """An agent that answers with no findings; `reads` are the files it opens first, `supports_images` its capability."""
+
+    def __init__(self, supports_images: bool, reads: list[str]) -> None:
+        self.supports_images, self.reads, self.request = supports_images, reads, None
+
+    async def run(self, req, sink):
+        from mifal.runtime.ports import AgentResult
+        from mifal.runtime.trace import TraceEntry
+
+        self.request = req
+        for path in self.reads:
+            sink(TraceEntry(seq=1, ts="t", kind="tool_use", tool="Read", input={"file_path": path}))
+        return AgentResult(status="ok", structured={"findings": []}, text="")
+
+
+def test_the_visual_review_gets_both_pictures_attached_and_a_review_that_opened_none_is_refused(tmp_path):
+    pairs = pair_files(tmp_path)
+    agent = OneAgent(True, [])
+    assert asyncio.run(da._agent_reviewer(fake_rt(agent), pairs, tmp_path / "a" / "b" / "design", tmp_path, 1.0)) == []
+    assert agent.request.images == [pairs[0]["app"], pairs[0]["design"]]  # attached, so it saw them
+    blind = OneAgent(False, [])  # cannot take pictures and read none
+    with pytest.raises(da.SawNothing):
+        asyncio.run(da._agent_reviewer(fake_rt(blind), pairs, tmp_path / "a" / "b" / "design", tmp_path, 1.0))
+    reader = OneAgent(False, [str(pairs[0]["app"])])
+    assert asyncio.run(da._agent_reviewer(fake_rt(reader), pairs, tmp_path / "a" / "b" / "design", tmp_path, 1.0)) == []

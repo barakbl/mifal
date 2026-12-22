@@ -743,6 +743,42 @@ span screens with no owner, findings cut mid-word). Code: `design_spec.py`, `sch
   tickets. A cap exists only at 1,000 characters (`design_brief.clip`): it cuts at a word and ends with `…`. The dismiss
   **reason** the person types keeps its 200-character limit.
 
+### The contract comes from the demo (#1303)
+
+Four designs (#1014, #867, #1197, #976) were built flat because the ticket's words were written by a job that never looked at
+the design, and nothing compared them with it. Code: `design_facts.py`, `design_layout_check.py`, `design_finish.py`.
+
+- **Facts, no model** (`design_facts.py`). Finish opens every screen × state × size of the demo (desktop 1280 and phone 360,
+  eight pages at a time, at most 120 s) and reads what is visible: column headings, tabs, side panes, dialogs (place, size)
+  and how many things can be dragged. They are saved per version (`<design>/facts/<option>/<version>.json`) and go into the
+  docs folder as **`layout.json`** (`{version, pages, seconds, screens: {name: {states: {state: {desktop, phone}}}}}`; counts and
+  prices are cut from the names). On #976: 122 pages in 6.3 s. A browser that is missing, or a read that fails, gives no
+  facts: the comparison is skipped and everything else works. A design from before this file has none either.
+- **The split sees the design.** Its prompt has a `## Facts read from the demo` section, and a light desktop and a light 360
+  picture of every screen are attached (`MAX_SPLIT_IMAGES` 40). A job that saw too few screens (`design_review.coverage_gaps`:
+  not attached and not opened with Read) is failed and runs once more with the missing ones attached and named
+  (`retry_shots`), never a third time; what it still missed is a warning. Each `layout` entry also has **`look`** and
+  **`interactions`** lines.
+- **The picked option is part of the contract.** `Picked option: Option B: <name>. Direction: <direction>` is in the README of
+  the design and, as `## The picked option`, in every UI ticket, word for word. A repo with no design profile (or a neutral
+  one) adds "The colors and fonts of the demo are neutral, not the app's" to the tickets, and the **Build options** step shows
+  a notice before the options are built, with a **Make a design profile** button (**Refresh** for an old one).
+- **Look and Interactions lines are requirements.** Each `- Look:` / `- Interactions:` line of a ticket's `## Layout` is a
+  requirement `R<n+1>`… (`kind: layout`; Look is `verify: screenshot`, Interactions `verify: e2e`) owned by the ticket that has
+  the line (a screen that only points at another ticket's entry has none). They are made again from the bodies at Finish, so
+  edits in the editor count.
+- **Not a requirement.** The split may list the id of a `Data shown`, `Constraints` or `Carry` line with a reason (`not_requirements`):
+  it is kept out of the tickets and shown in the Finish dialog under **Not a requirement**, with an **Undo** that gives it to
+  a ticket again. A screen, a state or a flow can never be one.
+- **Finish compares the Layout with the facts.** For each screen a ticket owns it names every column or tab the demo shows (in
+  more than one state) that the Layout does not mention, a side pane the Layout leaves out, a modal, drawer, sheet or popover
+  where no state of the screen has a dialog, and the other way round (a dialog in every state, the Layout says nothing of
+  it). The proposal lists them (`layout_problems`); Finish refuses (`bad_layout`) until the text is right or the owner writes a
+  reason for the screen (`FinishRequest.layout_overrides`, one text field per screen in the dialog).
+- **The flow map** lists every visible button and link, whatever its attributes are called (`data-action`, `data-act`, plain
+  `<button>`), within the same walk limits. The Designer is told to give buttons a `data-action`.
+- **Nothing is cut silently.** Finish warns when a ticket body is over 12 KB (what the agents read) and says to split it.
+
 ### Design acceptance
 
 The umbrella Finish makes does not close when its last ticket does. A design acceptance run walks the transitions of `flows.json` in the real app, compares the app's screenshots with the design's, and either closes the umbrella or opens one fix ticket (docs/workflows.md, "Design acceptance"). A design with no `flows.json` (one screen whose states change in place) still gets the check when it has `screenshots/index.json`: the walk is skipped and every state is shot and compared. An umbrella that is not checked (no design folder on main, or the setting off) gets one comment saying why before it closes (#940).

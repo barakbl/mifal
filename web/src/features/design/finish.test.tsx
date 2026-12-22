@@ -661,6 +661,47 @@ describe('the requirements panel', () => {
   })
 })
 
+describe('the contract from the demo (#1303)', () => {
+  const reqs = [req('R1', 'Mobile first'), req('R2', 'Nothing here is final design or final tech')]
+
+  it('shows a line the split marked "not a requirement" with its reason, and Undo gives it to a ticket again', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({
+      requirements: reqs, tickets: [draft('t1', { requirements: ['R1'] }), draft('t2')],
+      not_requirements: [{ id: 'R2', text: reqs[1].text, reason: 'a note about the process', owner: 't2' }],
+    }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('not-requirement-R2')).toHaveTextContent('Reason: a note about the process')
+    expect(screen.queryByTestId('requirement-R2')).not.toBeInTheDocument() // nobody has to own it
+    expect(screen.getByTestId('finish-create')).toBeEnabled()
+    await user.click(screen.getByTestId('undo-not-requirement-R2'))
+    expect(screen.queryByTestId('not-requirements')).not.toBeInTheDocument()
+    expect(screen.getByTestId('requirement-owner-R2')).toHaveValue('t2')
+    await user.click(screen.getByTestId('finish-create'))
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    expect(m.finishDesign.mock.calls[0][2].tickets.map((t: { requirements: string[] }) => t.requirements)).toEqual([['R1'], ['R2']])
+  })
+
+  it('names what the Layout gets wrong against the demo and sends the reason the person writes', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({
+      layout_problems: { 'Ideas page': ["'Ideas page': the Layout leaves out the columns Ready, Closed that the demo shows"] },
+    }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('layout-problem-Ideas page')).toHaveTextContent('leaves out the columns Ready, Closed')
+    await user.type(screen.getByTestId('layout-reason-Ideas page'), '  four columns on purpose ')
+    await user.click(screen.getByTestId('finish-create'))
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    expect(m.finishDesign.mock.calls[0][2].layout_overrides).toEqual({ 'Ideas page': 'four columns on purpose' })
+  })
+
+  it('sends no layout_overrides when no reason is written', () => {
+    expect(buildFinishRequest('a', [draft('t1')], true, '', { 'Ideas page': '  ' })).not.toHaveProperty('layout_overrides')
+  })
+})
+
 describe('the open questions', () => {
   const md = '# T\n\n## Open questions\n- Which label source?\n- Undo window?\n\n## Answers\n- Undo window? → Coder decides: 10 s\n'
 

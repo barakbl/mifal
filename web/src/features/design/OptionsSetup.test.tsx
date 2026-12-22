@@ -4,13 +4,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StudioState } from '@/lib/api/types'
 import { OptionsSetup } from './OptionsSetup'
 
-const h = vi.hoisted(() => ({ propose: vi.fn(), toast: vi.fn(), plan: undefined as unknown }))
+const h = vi.hoisted(() => ({ propose: vi.fn(), toast: vi.fn(), plan: undefined as unknown, profile: undefined as unknown, make: vi.fn() }))
+vi.mock('@/lib/repo', () => ({ useRepoId: () => 'acme/shop' }))
 vi.mock('sonner', () => ({ toast: h.toast }))
 vi.mock('./hooks', () => ({
   useBrief: () => ({ data: { approved: true, has_ui: true } }),
   useOptionsPlan: () => ({ data: h.plan }),
   useProposeDirections: () => ({ mutate: h.propose, isPending: false }),
   useStartOptions: () => ({ mutate: vi.fn(), isPending: false }),
+  useDesignProfile: () => ({ data: h.profile }),
+  useRefreshDesignProfile: () => ({ mutate: h.make, isPending: false }),
 }))
 
 const state = { status: 'waiting', remaining_usd: 20, paused: false } as unknown as StudioState
@@ -19,6 +22,7 @@ const PROPOSED = { options: [{ name: 'Dense table', direction: 'One table' }, { 
 beforeEach(() => {
   vi.resetAllMocks()
   h.plan = undefined
+  h.profile = undefined
   h.propose.mockImplementation((_n: number, o: { onSuccess: (p: typeof PROPOSED) => void }) => o.onSuccess(PROPOSED))
 })
 
@@ -78,5 +82,35 @@ describe('Rebuild and the count radios', () => {
     expect(screen.getByTestId('count-3')).toHaveAttribute('aria-checked', 'true')
     await userEvent.keyboard('{ArrowRight}')
     expect(screen.getByTestId('count-1')).toHaveAttribute('aria-checked', 'true')
+  })
+})
+
+describe('The design profile notice (#1303)', () => {
+  it('says there is no profile before the options are built, with a button that makes one', async () => {
+    h.profile = { exists: false, stale: false, running: false }
+    render(<OptionsSetup number={9} state={state} />)
+    expect(screen.getByTestId('profile-notice')).toHaveTextContent('no design profile')
+    await userEvent.click(screen.getByTestId('make-profile'))
+    expect(h.make).toHaveBeenCalled()
+  })
+
+  it('says the profile is old, and shows nothing for a current one or while the profile is unknown', () => {
+    h.profile = { exists: true, stale: true, running: false }
+    const { unmount } = render(<OptionsSetup number={9} state={state} />)
+    expect(screen.getByTestId('make-profile')).toHaveTextContent('Refresh the design profile')
+    unmount()
+    h.profile = { exists: true, stale: false, running: false }
+    const second = render(<OptionsSetup number={9} state={state} />)
+    expect(screen.queryByTestId('profile-notice')).toBeNull()
+    second.unmount()
+    h.profile = undefined
+    render(<OptionsSetup number={9} state={state} />)
+    expect(screen.queryByTestId('profile-notice')).toBeNull()
+  })
+
+  it('does not show it in the rebuild dialog', () => {
+    h.profile = { exists: false, stale: false, running: false }
+    render(<OptionsSetup number={9} state={state} rebuild />)
+    expect(screen.queryByTestId('profile-notice')).toBeNull()
   })
 })

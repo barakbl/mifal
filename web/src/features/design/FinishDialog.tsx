@@ -14,7 +14,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Hint } from '@/components/hint'
 import { HttpError } from '@/lib/api/client'
-import type { FinishRequest, FinishResult, Flow, Requirement, Restated, SplitDraft, SplitProposal } from '@/lib/api/types'
+import type { FinishRequest, FinishResult, Flow, NotRequirement, Requirement, Restated, SplitDraft, SplitProposal } from '@/lib/api/types'
 import { useAddSpecReview, useDecideFinding, useFinishDesign, useProposeSplit, useRestatedCheck, useSavedSplit } from './hooks'
 import { dropCriterion, RestatedCriteria, withoutDecided } from './RestatedCriteria'
 
@@ -97,8 +97,10 @@ export function freeKey(tickets: SplitDraft[]): string {
   return `t${n}`
 }
 
-export function buildFinishRequest(option: string, tickets: SplitDraft[], docsPr: boolean, umbrellaTitle: string): FinishRequest {
+export function buildFinishRequest(option: string, tickets: SplitDraft[], docsPr: boolean, umbrellaTitle: string, layoutReasons: Record<string, string> = {}): FinishRequest {
+  const reasons = Object.fromEntries(Object.entries(layoutReasons).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v !== ''))
   return {
+    ...(Object.keys(reasons).length > 0 ? { layout_overrides: reasons } : {}),
     option, docs_pr: docsPr, umbrella_title: tickets.length > 1 ? umbrellaTitle.trim() || null : null,
     tickets: tickets.map((t) => ({
       key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start, flows: t.flows, requirements: t.requirements, backend: t.backend ?? false,
@@ -400,6 +402,52 @@ function FlowsPanel({ flows, note, tickets, onToggle }: {
   )
 }
 
+/** #1303: lines of the brief the split marked "not a requirement", with its reason; Undo gives the line to a ticket again. */
+function NotRequirements({ items, onUndo }: { items: NotRequirement[]; onUndo: (n: NotRequirement) => void }) {
+  if (items.length === 0) return null
+  return (
+    <section aria-label="Not requirements" data-testid="not-requirements" className="space-y-2 rounded-xl border p-3.5">
+      <div>
+        <h3 className="text-sm font-medium">Not a requirement</h3>
+        <p className="text-xs text-muted-foreground">The split left these lines of the brief out of the tickets. Undo one to make it a requirement again.</p>
+      </div>
+      <ul className="space-y-2">
+        {items.map((n) => (
+          <li key={n.id} data-testid={`not-requirement-${n.id}`} className="flex flex-wrap items-start gap-2 rounded-lg bg-muted/30 p-2.5 text-sm">
+            <p className="min-w-0 flex-1 break-words"><span className="font-mono text-xs">{n.id}</span> {n.text}<span className="block text-xs text-muted-foreground">Reason: {n.reason}</span></p>
+            <Button variant="outline" size="sm" className="max-md:h-11" data-testid={`undo-not-requirement-${n.id}`} onClick={() => onUndo(n)}>Undo</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** #1303: where a ticket's Layout leaves out or gets wrong what the demo shows. Finish refuses until the text is right or a reason is written. */
+function LayoutProblems({ problems, reasons, onReason }: {
+  problems: Record<string, string[]>; reasons: Record<string, string>; onReason: (screen: string, text: string) => void
+}) {
+  const screens = Object.keys(problems)
+  if (screens.length === 0) return null
+  return (
+    <section aria-label="Layout and demo differ" data-testid="layout-problems" className="space-y-2.5 rounded-xl border border-status-fail-text/30 p-3.5">
+      <div>
+        <h3 className="text-sm font-medium">The Layout does not match the demo</h3>
+        <p className="text-xs text-muted-foreground">Fix the Layout text of the ticket, or write why a screen differs on purpose. A reason lets Finish go on.</p>
+      </div>
+      {screens.map((screen) => (
+        <div key={screen} data-testid={`layout-problem-${screen}`} className="space-y-1.5 rounded-lg bg-muted/30 p-2.5 text-sm">
+          <ul className="list-disc space-y-0.5 pl-5">{problems[screen].map((p) => <li key={p} className="break-words">{p}</li>)}</ul>
+          <Input
+            aria-label={`Reason the Layout of ${screen} differs`} data-testid={`layout-reason-${screen}`} placeholder="Why it differs, or leave empty and fix the text"
+            value={reasons[screen] ?? ''} maxLength={300} onChange={(e) => onReason(screen, e.target.value)} className="max-md:h-11"
+          />
+        </div>
+      ))}
+    </section>
+  )
+}
+
 function RequirementsPanel({ requirements, tickets, onMove }: {
   requirements: Requirement[]; tickets: SplitDraft[]; onMove: (id: string, key: string) => void
 }) {
@@ -526,6 +574,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const [result, setResult] = useState<FinishResult | null>(null)
   const [specAdded, setSpecAdded] = useState<string[]>([])
   const [restated, setRestated] = useState<Restated[]>([])
+  const [layoutReasons, setLayoutReasons] = useState<Record<string, string>>({})
   const { mutate: ask, isPending: asking, isError: askFailed } = propose
   const loadingSaved = !proposal && saved !== 'done' && !asking
   const drafting = !loadingSaved && (asking || (!proposal && !askFailed && !savedError))
@@ -536,6 +585,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
     setProposal(p)
     setTickets(p.tickets)
     setRestated(p.restated ?? [])
+    setLayoutReasons({})
     setDocsPr(p.has_ui)
     setUmbrella(p.umbrella_title)
   }, [])
@@ -565,7 +615,10 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const noSpec = [...new Set(tickets.map((t) => t.workflow ?? proposal?.default_workflow ?? ''))]
     .filter((w) => w !== '' && (proposal?.no_spec_review ?? []).includes(w) && !specAdded.includes(w))
   const problems = flowProblems(flowList, tickets)
-  const reqList = proposal?.requirements ?? []
+  const notReqs = proposal?.not_requirements ?? []
+  const ownedIds = new Set(tickets.flatMap((t) => t.requirements))
+  const hiddenReqs = new Set(notReqs.filter((n) => !ownedIds.has(n.id)).map((n) => n.id)) // #1303: nobody owns it until Undo
+  const reqList = (proposal?.requirements ?? []).filter((r) => !hiddenReqs.has(r.id))
   const reqProblems = requirementProblems(reqList, tickets)
   const needOwner = reqProblems.unassigned.length + reqProblems.doubled.length
   const valid = tickets.length > 0 && tickets.every((t) => t.title.trim().length > 0) && problems.unassigned.length === 0 && problems.doubled.length === 0
@@ -583,7 +636,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
       recheck.mutate({ ...buildFinishRequest(option, next, docsPr, umbrella), version: proposal?.version ?? null }, { onSuccess: (c) => setRestated(c.restated) })
     },
   })
-  const request = useMemo(() => buildFinishRequest(option, tickets, docsPr, umbrella), [option, tickets, docsPr, umbrella])
+  const request = useMemo(() => buildFinishRequest(option, tickets, docsPr, umbrella, layoutReasons), [option, tickets, docsPr, umbrella, layoutReasons])
   const patch = (key: string, p: Partial<SplitDraft>) => setTickets((all) => all.map((t) => (t.key === key ? { ...t, ...p } : t)))
   const remove = (key: string) => setTickets((all) => {
     const gone = all.find((t) => t.key === key)
@@ -660,6 +713,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
                 <ul className="list-disc space-y-0.5 pl-5">{(proposal.warnings ?? []).map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}</ul>
               </div>
             )}
+            <LayoutProblems problems={proposal.layout_problems ?? {}} reasons={layoutReasons} onReason={(screen, text) => setLayoutReasons((r) => ({ ...r, [screen]: text }))} />
             <RestatedCriteria items={restated} busy={decide.isPending || recheck.isPending} onDrop={dropRestated} onReopen={reopenRestated} />
             <div className="flex flex-wrap items-center justify-end gap-2">
               <span className="mr-auto text-xs text-muted-foreground">Saved proposal</span>
@@ -688,6 +742,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
             />
             {tickets.some((t) => t.blocked_by.length > 0) && <OrderPanel tickets={tickets} flows={flowList} onSwap={swapOrder} />}
             {flowList.length > 0 && <FlowsPanel flows={flowList} note={proposal.flows_note} tickets={tickets} onToggle={toggleFlow} />}
+            <NotRequirements items={notReqs.filter((n) => hiddenReqs.has(n.id))} onUndo={(n) => moveRequirement(n.id, n.owner || tickets[0]?.key || '')} />
             {reqList.length > 0 && <RequirementsPanel requirements={reqList} tickets={tickets} onMove={moveRequirement} />}
             {tickets.length > 1 && (
               <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
