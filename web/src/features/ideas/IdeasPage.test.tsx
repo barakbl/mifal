@@ -306,6 +306,18 @@ describe('IdeasPage', () => {
       expect(screen.queryByTestId('idea-saved')).toBeNull()
     })
 
+    it('a shredded note leaves the tag chip counts at once, and Undo puts the count back', async () => {
+      m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Dark mode', tags: ['ui'] }), makeIdea(2, { title: 'Offline', tags: ['ui'] })))
+      renderPage()
+      await screen.findAllByTestId('idea-card')
+      const chip = await screen.findByTestId('tag-chip-ui')
+      expect(chip).toHaveTextContent('#ui2')
+      await userEvent.click(shredButton('Offline'))
+      expect(screen.getByTestId('tag-chip-ui')).toHaveTextContent('#ui1')
+      ;(toastFn.mock.calls[0][1].action.onClick as () => void)()
+      await waitFor(() => expect(screen.getByTestId('tag-chip-ui')).toHaveTextContent('#ui2'))
+    })
+
     it('draws the strips, and none with reduced motion (the line and the result stay)', async () => {
       m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Offline' })))
       const first = renderPage()

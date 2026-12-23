@@ -128,7 +128,7 @@ export default function IdeasPage() {
             {total > 0 && (
               <Toolbar
                 filters={filters} onFilters={setFilters} by={by} onBy={(b) => { setBy(b); setPicked(null) }} open={panel} onOpen={setPanel}
-                ideas={data.ideas} starterTags={data.starter_tags ?? EMPTY_STARTERS}
+                ideas={ideas ?? []} starterTags={data.starter_tags ?? EMPTY_STARTERS}
                 ask={<AskBox busy={ask.isPending} onAsk={runAsk} />}
               />
             )}
