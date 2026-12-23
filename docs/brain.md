@@ -69,6 +69,13 @@ The other raw sources, all `raw/inbox/` entries written with the repo name:
   `CLAUDE.md proposal` that starts with a line telling the librarian to turn its parts into notes, with `team: true`
   for the parts that belong in CLAUDE.md.
 
+- **The owner** (`mifal brain remember "..." [--why] [--path]... [--kind decision|convention|gotcha]`, or
+  `POST /brain/remember`; `brain_remember.py`): one `raw/feedback/` entry in the shape of a decision (`kind_note`,
+  `trigger: answer`, `qualified: true`), with a `text_hash` so the same text for the same repo is written once. The
+  command asks the running server (which wakes the librarian); with mifal stopped it writes the entry itself and the
+  librarian takes it at its next start. Refused inside a mifal agent (`MIFAL_AGENT=1`); agents use `## Learnings`. The
+  note the librarian writes waits for approval like any other.
+
 Each of them wakes the librarian (`librarian.schedule`) like the retro. With no vault or no repo name the entries are
 logged and dropped.
 
@@ -361,6 +368,8 @@ An agent working in a repo may read, read-only, only `repos/<owner>/<name>/`, `t
 - `POST /api/repos/{repo}/brain/candidates/{id}/keep` and `/drop` keep a seen-once candidate (it becomes a pending
   note) or forget it; both return the `BrainView`, which now has `candidates`. A failed retro is rerun with
   `POST /api/runs/{ticket}/{seq}/retro/retry` (409 when it did not fail).
+- `POST /brain/remember` (`{text, why, paths, kind, source}`) writes the owner's entry above and wakes the librarian;
+  403 `agent_refused` with the `X-Mifal-Agent: 1` header, 422 for bad input.
 - `POST /brain/update` ("Run librarian" on the Knowledge page) runs the librarian and a lint for the repo. It is
   not needed after approving: merged notes are live at once. `librarian.plan` decides first, and the route returns
   `{started: false, reason}` without spending an agent run when nothing is waiting and the brain lints clean, or when

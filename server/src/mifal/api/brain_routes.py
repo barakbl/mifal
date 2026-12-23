@@ -17,9 +17,11 @@ from .. import (
     brain_map_whole,
     brain_note,
     brain_recheck,
+    brain_remember,
 )
 from ..hub import RepoContext
 from ..runtime import brain_impact, brain_usage, learning_gate, librarian
+from ..runtime.redact import project_redactor
 from ..runtime.paths import RuntimePaths
 from ..schemas import (
     BrainFillerRequest,
@@ -41,6 +43,8 @@ from ..schemas import (
     BrainNote,
     BrainNoteDetail,
     BrainPending,
+    BrainRememberRequest,
+    BrainRememberResult,
     BrainRemoveRequest,
     BrainRetiredNote,
     BrainSearchHit,
@@ -155,6 +159,30 @@ def _view(ctx: RepoContext) -> BrainView:
 def _changed(ctx: RepoContext) -> None:
     ctx.bus.brain()
     ctx.bus.knowledge()
+
+
+@router.post("/remember")
+async def remember(body: BrainRememberRequest, request: Request) -> BrainRememberResult:
+    """An owner's decision as one raw entry; the librarian is woken (docs/brain.md §3). Refused for a mifal agent."""
+    if request.headers.get("x-mifal-agent") == "1":
+        raise ApiError(403, "error: a mifal agent cannot write to the brain this way. next: put it under ## Learnings in the summary", "agent_refused")
+    ctx = ctx_of(request)
+    repo = repo_name(ctx)
+    if not repo:
+        raise ApiError(409, "error: this repo has no GitHub name yet. next: mifal serve, then run it again", "github_not_configured")
+    try:
+        res = await asyncio.to_thread(
+            brain_remember.remember, vault_of(ctx), repo, body.text, kind=body.kind, why=body.why, paths=body.paths,
+            source=body.source, redactor=project_redactor(ctx.project),
+        )
+    except brain_remember.RememberError as e:
+        raise ApiError(422, str(e)) from e
+    woke = False
+    if res.status == "written":
+        _changed(ctx)
+        if ctx.runtime is not None:
+            woke = librarian.schedule(ctx.runtime._exec_env(), repo) is not None  # type: ignore[attr-defined]  # noqa: SLF001
+    return BrainRememberResult(status=res.status, raw_id=res.raw_id, title=res.title, woke=woke, repo=repo)  # type: ignore[arg-type]
 
 
 @router.get("")

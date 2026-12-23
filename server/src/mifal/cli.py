@@ -1082,6 +1082,103 @@ def brain_path(home: HomeOpt = None) -> None:
     typer.echo(str(resolved.path))
 
 
+@brain_app.command("remember")
+@doc(
+    changes="the running server (or, when mifal is stopped, the brain folder): one raw entry in raw/feedback/ that wakes the librarian; the note it writes waits for approval on the Knowledge page; a person (refused inside a mifal agent)",
+    needs="a registered repo with a GitHub name (current folder or --repo); mifal serve running to wake the librarian at once",
+    output="text lines (saved or already there, whether the librarian was woken, where to approve); --json: {schema, ok, status: written|duplicate|dry_run, raw_id, title, woke, mifal_running, repo}",
+    example="mifal brain remember \"The Ideas page looks different on purpose\" --why \"owner's choice\" --path web/src/features/ideas/",
+    exit="0 ok (also when the same text is already there), 1 failed, 2 bad usage, 4 no such repo, 5 refused inside a mifal agent",
+)
+def brain_remember(
+    text: Annotated[str, typer.Argument(help="The decision, in one or two sentences.")],
+    why: Annotated[str, typer.Option("--why", help="Why (the librarian keeps it in the note).")] = "",
+    path: Annotated[Optional[list[str]], typer.Option("--path", help="A code path the note is about (repeatable).")] = None,
+    kind: Annotated[str, typer.Option("--kind", help="decision, convention or gotcha.")] = "decision",
+    source: Annotated[str, typer.Option("--source", help="Where it was said.")] = "owner, command line",
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Save an owner's decision to the brain in one line. The librarian writes the note; you approve it on the Knowledge page."""
+    from . import brain, brain_remember as br, issue_client as ic
+    from .config import load_project
+    from .envvars import allowed_env
+    from .runtime.redact import Redactor, allowed_values
+    from .settings import load_settings
+
+    if os.environ.get(AGENT_ENV) == "1":
+        fail(f"`mifal brain remember` is refused inside a mifal agent ({AGENT_ENV}=1): only a person saves decisions", "put it under ## Learnings in your summary", EXIT_AGENT_REFUSED, code="agent_refused")
+    h = _open_home(home)
+    try:
+        repos = [(r.id, r.path) for r in Hub(h, mode="headless", start_runtime=False).summaries().repos]
+        repo_id = ic.resolve_repo(repos, Path.cwd(), repo)
+    except ic.RepoSelectionError as e:
+        fail(str(e), e.next, EXIT_NOT_FOUND if isinstance(e, ic.NoRepoMatched) else EXIT_USAGE)
+    if repo_id not in dict(repos):
+        fail(f"no registered repo {repo_id!r}", "mifal repo list", EXIT_NOT_FOUND)
+    project = load_project(Path(dict(repos)[repo_id]))
+    settings = load_settings(project)
+    if kind not in br.KINDS:
+        fail(f"unknown kind {kind!r}", f"use --kind {'|'.join(br.KINDS)}", EXIT_USAGE)
+    from .vcs.git import GitCli
+
+    github = settings.repo or GitCli(project.root).origin_repo()
+    paths = list(path or [])
+
+    def local(*, dry: bool):
+        if not github:
+            fail("this repo has no GitHub name yet", "mifal serve, then run it again", 1)
+        try:
+            red = Redactor(extra_values=allowed_values(allowed_env(project)))
+        except Exception:  # noqa: BLE001 - a broken .env still redacts the process-wide secrets
+            red = Redactor()
+        vault = brain.Vault(brain.brain_dir(settings.brain_dir))
+        try:
+            return br.remember(vault, github, text, kind=kind, why=why, paths=paths, source=source, redactor=red, dry_run=dry)
+        except br.RememberError as e:
+            fail(str(e), "check the text, --kind and --path", EXIT_USAGE)
+
+    if dry_run:
+        res = local(dry=True)
+        if cli_json.active():
+            cli_json.emit({"dry_run": True, "would": [f"write {res.title}"], "status": "duplicate" if res.status == "duplicate" else "dry_run", "title": res.title, "body": res.body, "repo": github})
+            return
+        typer.echo(f"dry run: would write the raw entry (repo {github}, kind: feedback, kind_note: {kind})" if res.status != "duplicate" else f"dry run: already in the brain ({res.raw_id}): nothing would be written")
+        typer.echo(f"title: {res.title}")
+        typer.echo(res.body)
+        return
+    client = ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id)
+    running, woke = True, False
+    try:
+        got = client.post("/brain/remember", {"text": text, "why": why, "paths": paths, "kind": kind, "source": source})
+        status, raw_id, title, woke = got["status"], got["raw_id"], got["title"], bool(got.get("woke"))
+    except ic.ServerUnreachable:
+        running = False
+        res = local(dry=False)
+        status, raw_id, title = res.status, res.raw_id, res.title
+    except ic.ApiError as e:
+        if e.status == 422:
+            fail(str(e.detail), "check the text, --kind and --path", EXIT_USAGE)
+
+        err = e
+
+        def again() -> None:
+            raise err
+
+        _issue_call(again)  # the shared message and exit code for the other API errors
+        raise
+    if cli_json.active():
+        cli_json.emit({"ok": True, "status": status, "raw_id": raw_id, "title": title, "woke": woke, "mifal_running": running, "repo": github or repo_id})
+        return
+    if status == "duplicate":
+        typer.echo(f"Already in the brain (raw/{raw_id}): nothing written.")
+        return
+    typer.echo(f"Saved to the brain (raw/{raw_id}). " + ("Librarian woken." if woke else "mifal is running; the librarian takes it at its next pass." if running else "mifal is not running: the librarian takes it at its next start (mifal serve)."))
+    typer.echo(f"Approve the note on the Knowledge page: {ic.server_url(load_global_settings(h).port, url)}/knowledge")
+
+
 @brain_app.command("import-vault")
 @doc(changes="local files: notes of an older vault go to the live vault's pending branch (nothing is deleted; MOVED.md is added to the old vault once all is merged)", needs="an older brain folder", output="text: one path per imported note and a summary; --json: {schema, ok, imported[paths], skipped{path: reason}, sessions[paths], moved}", example="mifal brain import-vault ~/dev/mifal/.mifal/brain", exit="0 ok, 1 failed")
 def brain_import_vault(

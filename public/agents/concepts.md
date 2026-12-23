@@ -71,7 +71,7 @@ An umbrella is a ticket that groups child tickets (for example a design that is 
 The brain is a local, Obsidian-style vault of notes about the repos: what earlier runs learned. A librarian agent proposes changes, and a person approves them as one diff. Steps get the notes that match their files.
 
 - `mifal brain search "<words>" --repo ID` searches the notes. `mifal brain path` prints the vault folder.
-- There is one vault: the one the running service uses (`brain_dir`, else `<mifal home>/brain`). `mifal brain path`, the CLI and the `mifal-brain` hooks follow the service, and say so when a stale `MIFAL_BRAIN_DIR` points elsewhere. An older vault (for example `<repo>/.mifal/brain`) is brought back with `mifal brain import-vault <old vault>`: its notes go to the pending diff for approval, nothing is deleted, and a second run after approval adds `MOVED.md` to it. `mifal doctor` checks this (`brain_vault`).
+- There is one vault: the one the running service uses (`brain_dir`, else `<mifal home>/brain`). `mifal brain path`, the CLI and the `mifal-brain` hooks follow the service, and say so when a stale `MIFAL_BRAIN_DIR` points elsewhere. An older vault (for example `<repo>/.mifal/brain`) is brought back with `mifal brain import-vault <old vault>`: its notes go to the pending diff for approval, nothing is deleted, and a second run after approval adds `MOVED.md` to it. `mifal doctor` checks this (`brain_vault`). To save a person's decision for the librarian, run `mifal brain remember "<decision>" --why "..." --path <dir> --dry-run`, then without `--dry-run` (only after the person says yes; a mifal agent cannot, it uses `## Learnings`); the note waits for approval on the Knowledge page, and it works while mifal is stopped.
 
 ## The Challenger
 

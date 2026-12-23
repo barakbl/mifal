@@ -123,6 +123,24 @@ class BrainApproveRequest(BaseModel):
     refusals: dict[str, BrainRefusal] = Field(default_factory=dict)
 
 
+class BrainRememberRequest(BaseModel):
+    """`mifal brain remember`: an owner's decision, convention or gotcha as one raw entry."""
+
+    text: str = Field(max_length=2000)
+    why: str = Field("", max_length=1000)
+    paths: list[str] = Field(default_factory=list, max_length=10)
+    kind: Literal["decision", "convention", "gotcha"] = "decision"
+    source: str = Field("owner, command line", max_length=200)
+
+
+class BrainRememberResult(BaseModel):
+    status: Literal["written", "duplicate"]
+    raw_id: str
+    title: str
+    woke: bool = False
+    repo: str
+
+
 class BrainAutoMerged(BaseModel):
     """A note that merged without approval (setting "Decisions, conventions and architecture"), listed for 7 days."""
 

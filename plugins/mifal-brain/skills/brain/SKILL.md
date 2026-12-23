@@ -26,5 +26,9 @@ It searches the merged notes of that repo, and `topics/` (full text, ranked). Us
 
 ## Rules
 - Never edit the vault, and never read `raw/` or other repos' folders: only the librarian writes, and the user approves.
+- When the user says "remember this", or decides something about the repo that other agents should know, offer
+  `mifal brain remember "<the decision>" --why "<why>" --path <code path>` (`--kind decision|convention|gotcha`; add
+  `--dry-run` to show it first) and run it only after a yes. The librarian writes the note and the user approves it on
+  the Knowledge page. Editing the vault by hand stays forbidden. Inside a mifal agent (`MIFAL_AGENT=1`) the command is refused: use `## Learnings`.
 - A note's `verified` date tells you how fresh it is; check the code when it is old.
 - When you learn something reusable (a trap, a command that works), put it in your final summary under `## Learnings`.

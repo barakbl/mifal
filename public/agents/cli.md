@@ -24,6 +24,7 @@ commands:
   brain scope-notes    Give `paths` to the notes that cite code, on the pending branch (approve them like any librarian change).
   brain rebuild-usage  Recompute the note usage counters (shown, opened, cited) from the step folders' brain.json and traces.
   brain path           Print the brain folder: the running service's vault, else $MIFAL_BRAIN_DIR, else the brain_dir setting, else <mifal home>/brain.
+  brain remember       Save an owner's decision to the brain in one line.
   brain import-vault   Copy the merged notes the live vault lacks (by path, then by title) to its pending branch, to approve like any librarian change; copy the session notes to raw/sessions/.
   issue status         Print the latest run of an issue: status, steps and, when waiting, the review's questions.
   issue watch          Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled).
@@ -407,6 +408,30 @@ output: the brain folder path, one line (a stale MIFAL_BRAIN_DIR is noted on std
 exit: 0 ok
 changes: nothing (read-only)
 example: mifal brain path
+```
+
+## mifal brain remember
+
+```text
+mifal brain remember TEXT [--why WHY] [--path PATH] [--kind KIND] [--source SOURCE] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Save an owner's decision to the brain in one line.
+args:
+  TEXT  str, required  The decision, in one or two sentences.
+options:
+  --why       str              Why (the librarian keeps it in the note).
+  --path      str, repeatable  A code path the note is about (repeatable).
+  --kind      str              decision, convention or gotcha.; default: decision
+  --source    str              Where it was said.; default: owner, command line
+  --dry-run                    Print what it would do and change nothing.
+  -r, --repo  str              Repo id (default: the registered repo containing the current directory).
+  --url       str              Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                       Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text lines (saved or already there, whether the librarian was woken, where to approve); --json: {schema, ok, status: written|duplicate|dry_run, raw_id, title, woke, mifal_running, repo}
+exit: 0 ok (also when the same text is already there), 1 failed, 2 bad usage, 4 no such repo, 5 refused inside a mifal agent
+changes: the running server (or, when mifal is stopped, the brain folder): one raw entry in raw/feedback/ that wakes the librarian; the note it writes waits for approval on the Knowledge page; a person (refused inside a mifal agent)
+needs: a registered repo with a GitHub name (current folder or --repo); mifal serve running to wake the librarian at once
+example: mifal brain remember "The Ideas page looks different on purpose" --why "owner's choice" --path web/src/features/ideas/
 ```
 
 ## mifal brain import-vault
