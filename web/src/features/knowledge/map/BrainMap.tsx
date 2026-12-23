@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Panel, ReactFlow, ReactFlowProvider, getNodesBounds, getViewportForBounds, useNodesState, useReactFlow, useViewportStore, type Node } from '@xyflow/react'
 import { useSearchParams } from 'react-router'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { ArrowLeftIcon, GlobeIcon, MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
+import { ArrowLeftIcon, GlobeIcon, ListIcon, MaximizeIcon, MinusIcon, PlusIcon, RotateCcwIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/features/settings/layout'
 import { useRepoId } from '@/lib/repo'
@@ -20,7 +21,7 @@ import { BubbleNode, OpenCircle } from './Bubble'
 import { circleKey, type Circle } from './overview'
 import { HealthStrip } from './HealthStrip'
 import { NO_FILTERS, filtersOn, healthMap, passes, type Filters } from './health'
-import { MapToolbar } from './MapToolbar'
+import { FilterChips, MapToolbar, PlainBar, type KnowledgeView } from './MapToolbar'
 import { searchNotes } from './search'
 import { ArrowDefs, LinkEdge } from './LinkEdge'
 import { ClusterNode, NoteNode, OpenNote, SelectedNote } from './NoteNode'
@@ -62,9 +63,11 @@ interface CanvasProps {
   map: BrainMapData; kinds: ReadonlySet<EdgeKind>; focus: Focus | null; onNote: (id: string) => void
   level: MapLevel; onLevel: (l: MapLevel) => void; drill: string | null; onDrill: (repo: string | null) => void
   pending: PendingFit; onHub: (id: string) => void
+  /** floats under the crumb at the top left */
+  overlay?: ReactNode
 }
 
-function Canvas({ map, kinds, focus, onNote, level, onLevel, drill, onDrill, pending, onHub }: CanvasProps) {
+function Canvas({ map, kinds, focus, onNote, level, onLevel, drill, onDrill, pending, onHub, overlay }: CanvasProps) {
   const whole = map.scope === 'whole'
   const derived = useMemo(() => derivedEdges(map, kinds), [map, kinds])
   const graph = useMemo(() => buildGraph(map, derived, focus), [map, derived, focus])
@@ -206,7 +209,8 @@ function Canvas({ map, kinds, focus, onNote, level, onLevel, drill, onDrill, pen
         proOptions={{ hideAttribution: true }}
         aria-label="Brain map"
       >
-        <Crumb map={map} level={level} drill={drill} onDrill={onDrill} onClusters={toClusters} />
+        <Crumb map={map} level={level} drill={drill} onDrill={onDrill} onClusters={toClusters} overlay={overlay} />
+        <LegendButton map={map} whole={whole} />
         {level === 'clusters' && (
           <Panel position="bottom-center" className="pointer-events-none rounded-full bg-background/80 px-3 py-1 text-center text-xs text-muted-foreground max-md:hidden" data-testid="map-hint">
             {whole && drill === null ? 'Tap a repo to open its clusters' : 'Tap a cluster to zoom into its notes · scroll to zoom'}
@@ -219,11 +223,12 @@ function Canvas({ map, kinds, focus, onNote, level, onLevel, drill, onDrill, pen
 }
 
 /** Where the view is: the repo (or the whole brain) and the way back up. */
-function Crumb({ map, level, drill, onDrill, onClusters }: { map: BrainMapData; level: MapLevel; drill: string | null; onDrill: (repo: string | null) => void; onClusters: () => void }) {
+function Crumb({ map, level, drill, onDrill, onClusters, overlay }: { map: BrainMapData; level: MapLevel; drill: string | null; onDrill: (repo: string | null) => void; onClusters: () => void; overlay?: ReactNode }) {
   const whole = map.scope === 'whole'
   const chip = 'inline-flex h-9 items-center gap-1.5 rounded-lg border bg-card px-3 text-sm font-semibold shadow-sm max-md:h-11'
   return (
-    <Panel position="top-left" className="flex flex-wrap items-center gap-1.5" data-testid="map-crumb">
+    <Panel position="top-left" className="flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-1.5" data-testid="map-crumb">
+      <div className="flex flex-wrap items-center gap-1.5">
       {level === 'notes' && (
         <button type="button" className={cn(chip, 'font-medium')} data-testid="map-back-clusters" onClick={onClusters}><ArrowLeftIcon className="size-4" />Clusters</button>
       )}
@@ -234,12 +239,14 @@ function Crumb({ map, level, drill, onDrill, onClusters }: { map: BrainMapData; 
         {whole && drill === null ? <GlobeIcon className="size-4" /> : null}
         {whole ? (drill ?? 'Whole brain') : map.repo}
       </span>
+      </div>
+      {overlay}
     </Panel>
   )
 }
 
 /** The map once it has notes: search, filters and edge toggles over the canvas. */
-function MapLoaded({ map, whole, onWhole, selected, onSelect }: { map: BrainMapData; whole: boolean; onWhole: (on: boolean) => void; selected: string | null; onSelect: (id: string | null) => void }) {
+function MapLoaded({ map, whole, onWhole, selected, onSelect, view, onView }: { map: BrainMapData; whole: boolean; onWhole: (on: boolean) => void; selected: string | null; onSelect: (id: string | null) => void; view: KnowledgeView; onView: (v: KnowledgeView) => void }) {
   const rf = useReactFlow()
   const phone = useIsMobile()
   const [focus, setFocus] = useState<Focus | null>(null)
@@ -312,27 +319,33 @@ function MapLoaded({ map, whole, onWhole, selected, onSelect }: { map: BrainMapD
   }, [map, focus, byId])
   const toggle = (k: EdgeKind) => setKinds((cur) => { const n = new Set(cur); if (n.has(k)) n.delete(k); else n.add(k); n.add('link'); return n })
   const hidden = filtersOn(filters) && shown === 0
+  const strip = (floating: boolean) => (
+    <HealthStrip
+      repo={whole ? 'Whole brain' : map.repo} notes={map.notes} filters={filters.health} floating={floating}
+      onToggle={(k: HealthKey) => setFilters({ ...filters, health: flipSet(filters.health, k) })}
+      onClear={() => setFilters({ ...filters, health: new Set() })}
+    />
+  )
   return (
     <>
-      <HealthStrip
-        repo={whole ? 'Whole brain' : map.repo} notes={map.notes} filters={filters.health}
-        onToggle={(k: HealthKey) => setFilters({ ...filters, health: flipSet(filters.health, k) })}
-        onClear={() => setFilters({ ...filters, health: new Set() })}
-      />
-      <Legend map={map} whole={whole} />
       <MapToolbar
         notes={body} search={search} onSearch={(q) => { setSearch(q); setActive(null) }} matches={matches} onFly={fly}
         filters={filters} onFilters={setFilters} whole={whole} onWhole={onWhole} edges={kinds} onEdge={toggle} shown={shown} total={body.length}
+        view={view} onView={onView} repo={whole ? 'Whole brain' : map.repo}
       />
-      <div className="relative h-[calc(100dvh-25rem)] min-h-[26rem] max-md:order-4 md:h-[calc(100dvh-17rem)] overflow-hidden rounded-xl border bg-background">
+      {phone && strip(false)}
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-background">
         <ArrowDefs />
         <SelectedNote.Provider value={selected}>
           <OpenNote.Provider value={onSelect}>
             <MapDecor.Provider value={decor}>
-              <Canvas map={map} kinds={kinds} focus={focus} onNote={onNote} level={level} onLevel={setLevel} drill={drill} onDrill={setDrill} pending={pending} onHub={onSelect} />
+              <Canvas map={map} kinds={kinds} focus={focus} onNote={onNote} level={level} onLevel={setLevel} drill={drill} onDrill={setDrill} pending={pending} onHub={onSelect} overlay={phone ? null : strip(true)} />
             </MapDecor.Provider>
           </OpenNote.Provider>
         </SelectedNote.Provider>
+        <div className="pointer-events-none absolute bottom-16 left-3 z-10 max-w-[min(32rem,calc(100%-1.5rem))] md:bottom-auto md:left-auto md:right-3 md:top-3 md:max-w-[min(36rem,40%)]">
+          <div className="pointer-events-auto w-fit md:ml-auto"><FilterChips filters={filters} onFilters={setFilters} shown={shown} total={body.length} /></div>
+        </div>
         {focused && !phone && reach && (
           <FocusBar note={focused} whole={whole} shown={reach.ids.size} hops={focus!.hops} onHops={(h) => focusOn(focused.id, h)} onExit={exitFocus} onOpen={() => onSelect(focused.id)} />
         )}
@@ -358,21 +371,31 @@ function MapLoaded({ map, whole, onWhole, selected, onSelect }: { map: BrainMapD
 
 const flipSet = <T,>(set: ReadonlySet<T>, v: T): Set<T> => { const n = new Set(set); if (!n.delete(v)) n.add(v); return n }
 
-function Legend({ map, whole }: { map: BrainMapData; whole: boolean }) {
+/** The legend: what the colours are and how to read the boxes, behind a button at the bottom left of the map. */
+function LegendButton({ map, whole }: { map: BrainMapData; whole: boolean }) {
   const counts = new Map<string, number>()
   for (const n of map.notes) counts.set(clusterOf(n), (counts.get(clusterOf(n)) ?? 0) + 1)
   return (
-    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground max-md:order-3" data-testid="map-legend" aria-label="Note types">
-      {CLUSTERS.filter((c) => counts.has(c)).map((c) => (
-        <li key={c} className="inline-flex items-center gap-1.5">
-          <span className="size-2.5 rounded-full" style={{ background: clusterColor(c) }} />
-          {CLUSTER_LABEL[c]} <span className="tabular-nums">{counts.get(c)}</span>
-        </li>
-      ))}
-      <li className="text-muted-foreground/80 max-md:hidden sm:ml-auto">
-        {whole ? `${new Set(map.notes.map(repoOf)).size} clusters · bigger box = used more · tap a box to focus` : 'Bigger box = used more · drag a box to move it · click a box to focus'}
-      </li>
-    </ul>
+    <Panel position="bottom-left">
+      <Popover>
+        <PopoverTrigger render={<Button variant="outline" size="sm" className="h-9 gap-1.5 bg-card shadow-sm max-md:h-11" data-testid="map-legend-button" />}>
+          <ListIcon /> Legend
+        </PopoverTrigger>
+        <PopoverContent side="top" align="start" className="w-72 max-w-[calc(100vw-1.5rem)] gap-2 p-3" aria-label="Legend">
+          <ul className="grid gap-1.5 text-xs text-muted-foreground" data-testid="map-legend" aria-label="Note types">
+            {CLUSTERS.filter((c) => counts.has(c)).map((c) => (
+              <li key={c} className="inline-flex items-center gap-1.5">
+                <span className="size-2.5 rounded-full" style={{ background: clusterColor(c) }} />
+                {CLUSTER_LABEL[c]} <span className="tabular-nums">{counts.get(c)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="border-t pt-2 text-xs text-muted-foreground/80">
+            {whole ? `${new Set(map.notes.map(repoOf)).size} clusters · bigger box = used more · tap a box to focus` : 'Bigger box = used more · drag a box to move it · click a box to focus'}
+          </p>
+        </PopoverContent>
+      </Popover>
+    </Panel>
   )
 }
 
@@ -390,7 +413,7 @@ function MapSkeleton({ repo }: { repo: string }) {
 }
 
 /** The Map tab of the Knowledge page: one repo's notes as boxes on a zoomable canvas (read-only; boxes can be moved). */
-export function BrainMapView() {
+export function BrainMapView({ view, onView }: { view: KnowledgeView; onView: (v: KnowledgeView) => void }) {
   const repo = useRepoId()
   const [params, setParams] = useSearchParams()
   const scope = params.get('scope') === 'whole' ? 'whole' : 'repo'
@@ -419,13 +442,15 @@ export function BrainMapView() {
     if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="map-note"][data-id="${CSS.escape(id)}"]`)?.focus())
   }, [selected, select])
   return (
-    <section className="brain-map grid min-w-0 gap-3" data-testid="knowledge-map">
+    <section className="brain-map flex h-full min-h-0 min-w-0 flex-col" data-testid="knowledge-map">
       {map && !empty && !q.isError ? (
         <ReactFlowProvider>
-          <MapLoaded key={`${map.repo}:${scope}`} map={map} whole={scope === 'whole'} onWhole={setWhole} selected={selected} onSelect={select} />
+          <MapLoaded key={`${map.repo}:${scope}`} map={map} whole={scope === 'whole'} onWhole={setWhole} selected={selected} onSelect={select} view={view} onView={onView} />
         </ReactFlowProvider>
       ) : (
-        <div className="relative h-[calc(100dvh-25rem)] min-h-[20rem] md:h-[calc(100dvh-17rem)] md:min-h-[26rem] overflow-hidden rounded-xl border bg-background">
+        <>
+        <PlainBar view={view} onView={onView} repo={map?.repo || repo} />
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-background">
           {q.isPending ? <MapSkeleton repo={repo} />
             : q.isError ? (
               <div className="grid h-full place-items-center p-4">
@@ -448,6 +473,7 @@ export function BrainMapView() {
               </div>
             )}
         </div>
+        </>
       )}
       <NotePanel noteId={map && !empty ? selected : null} onSelect={select} onClose={close} />
     </section>

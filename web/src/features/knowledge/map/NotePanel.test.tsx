@@ -15,7 +15,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const ID = 'repos/acme/widgets/gotchas/uv'
 
 function renderPanel(note: string | null = ID) {
-  return renderApp(<BrainMapView />, { path: `/r/widgets/knowledge?view=map${note ? `&note=${encodeURIComponent(note)}` : ''}`, route: '/r/:repo/knowledge' })
+  return renderApp(<BrainMapView view="map" onView={() => {}} />, { path: `/r/widgets/knowledge?view=map${note ? `&note=${encodeURIComponent(note)}` : ''}`, route: '/r/:repo/knowledge' })
 }
 
 beforeEach(() => {

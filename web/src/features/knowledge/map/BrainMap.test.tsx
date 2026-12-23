@@ -16,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 function renderMap() {
-  return renderApp(<BrainMapView />, { path: '/r/widgets/knowledge', route: '/r/:repo/knowledge' })
+  return renderApp(<BrainMapView view="map" onView={() => {}} />, { path: '/r/widgets/knowledge', route: '/r/:repo/knowledge' })
 }
 
 beforeEach(() => {
@@ -142,6 +142,19 @@ describe('Brain map search, filters and edges', () => {
     await userEvent.click(sw)
     await waitFor(() => expect(m.getBrainMap).toHaveBeenLastCalledWith('widgets', 'whole'))
     expect(await screen.findByRole('switch', { name: 'Whole brain' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByTestId('map-legend')).toHaveTextContent('clusters')
+    await userEvent.click(screen.getByTestId('map-legend-button'))
+    expect(await screen.findByTestId('map-legend')).toBeInTheDocument()
+    expect(screen.getByText(/clusters · bigger box/)).toBeInTheDocument()
+  })
+
+  it('opens the legend from its button with the keyboard and closes it with Escape', async () => {
+    renderMap()
+    const button = await screen.findByTestId('map-legend-button')
+    expect(screen.queryByTestId('map-legend')).not.toBeInTheDocument()
+    button.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(await screen.findByTestId('map-legend')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('map-legend')).not.toBeInTheDocument())
   })
 })
