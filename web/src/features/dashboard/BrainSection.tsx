@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { api, qk } from '@/lib/api/client'
@@ -33,15 +33,23 @@ function Figure({ k, ctx, label, of }: { k: BrainStatKey; ctx: Ctx; label?: stri
   const unknown = n.count == null
   const value = unknown ? 'not recorded' : total && total.count != null ? `${n.count} of ${total.count}` : String(n.count)
   const since = !unknown && n.recorded_since && Date.parse(n.recorded_since) > Date.parse(ctx.from) ? sinceLabel(n.recorded_since) : null
+  const ofTo = of ? ctx.path(of) : null
+  const linkCls = 'rounded-md outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring'
+  const split = !unknown && of && total && total.count != null && ofTo && to
   const body = (
     <>
-      <span className={cn('tabular-nums', unknown ? 'text-sm text-muted-foreground' : 'text-lg font-semibold')} data-testid={`brain-value-${k}`}>{value}</span>
+      <span className={cn('tabular-nums', unknown ? 'text-sm text-muted-foreground' : 'text-lg font-semibold')} data-testid={`brain-value-${k}`}>{split ? (
+        <>
+          <Link to={to} className={linkCls} aria-label={`${n.count}: ${label ?? BRAIN_LABEL[k]}. Open the list`}>{n.count}</Link>{' of '}
+          <Link to={ofTo} className={linkCls} aria-label={`${total.count}: ${BRAIN_LABEL[of]}. Open the list`}>{total.count}</Link>
+        </>
+      ) : value}</span>
       <span className="text-xs text-muted-foreground">{label ?? BRAIN_LABEL[k]}</span>
     </>
   )
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-testid={`brain-${k}`}>
-      {to && !unknown ? (
+      {split ? <div className="flex flex-col gap-0.5">{body}</div> : to && !unknown ? (
         <Link to={to} className="flex flex-col gap-0.5 rounded-md outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${value}: ${label ?? BRAIN_LABEL[k]}. Open the list`}>{body}</Link>
       ) : <div className="flex flex-col gap-0.5">{body}</div>}
       {since && <span className="text-[11px] text-muted-foreground" data-testid={`brain-since-${k}`}>recorded since {since}</span>}
@@ -52,6 +60,12 @@ function Figure({ k, ctx, label, of }: { k: BrainStatKey; ctx: Ctx; label?: stri
       )}
     </div>
   )
+}
+
+function Total({ k, ctx, text, cls }: { k: BrainStatKey; ctx: Ctx; text: string; cls?: string }) {
+  const to = ctx.nums.get(k)?.count == null ? null : ctx.path(k)
+  const strong = <strong className={cn('tabular-nums', cls)}>{text}</strong>
+  return to ? <Link to={to} className="rounded-md hover:underline focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${text}: ${BRAIN_LABEL[k]}. Open the list`}>{strong}</Link> : strong
 }
 
 function Row({ title, hint, children, testid }: { title: string; hint?: string; children: React.ReactNode; testid: string }) {
@@ -69,7 +83,7 @@ function Body({ data, ctx }: { data: BrainStats; ctx: Ctx }) {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm" data-testid="brain-totals">
-        <strong className="tabular-nums">{data.totals.start}</strong> notes at the start, <strong className="tabular-nums text-status-ok-text">+{data.totals.entered}</strong> got in, <strong className="tabular-nums text-status-fail-text">−{data.totals.left}</strong> left, <strong className="tabular-nums">{data.totals.end}</strong> at the end.
+        <Total k="notes.start" ctx={ctx} text={String(data.totals.start)} /> notes at the start, <Total k="entered.total" ctx={ctx} text={`+${data.totals.entered}`} cls="text-status-ok-text" /> got in, <Total k="left.total" ctx={ctx} text={`−${data.totals.left}`} cls="text-status-fail-text" /> left, <Total k="notes.end" ctx={ctx} text={String(data.totals.end)} /> at the end.
       </p>
       <Row title="Got in" testid="brain-entered">
         <Figure k="entered.total" ctx={ctx} label="all notes that got in" />
@@ -127,7 +141,7 @@ function Body({ data, ctx }: { data: BrainStats; ctx: Ctx }) {
  *  what waits, whether the notes help and whether the judge is right. One request; only the repo and time filters apply. */
 export function BrainSection({ from, to, repos, repoOptions, tz }: Props) {
   const params = { from: new Date(from).toISOString(), to: new Date(to).toISOString(), repo: repos.length ? repos : undefined, tz }
-  const q = useQuery({ queryKey: qk.dashboardBrain(params), queryFn: () => api.getDashboardBrain(params), staleTime: 30_000 })
+  const q = useQuery({ queryKey: qk.dashboardBrain(params), queryFn: () => api.getDashboardBrain(params), staleTime: 30_000, placeholderData: keepPreviousData })
   const data = q.data
   const ctx: Ctx | null = data ? {
     from: data.from,

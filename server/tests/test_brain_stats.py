@@ -284,3 +284,42 @@ def test_the_merge_commit_says_who_let_the_notes_in(live, seed: Seed) -> None:  
     seed.judge(day(3), b="B")
     bodies = seed.vault.git("log", "main", "--first-parent", "--format=%s|%(trailers:key=Mifal-By,valueonly,separator=)").split("\n")
     assert [b.strip() for b in bodies if b.startswith("Approve")] == ["Approve 1 note(s)|owner", "Approve 1 note(s)|judge"][::-1]
+
+
+def test_a_note_let_in_and_removed_is_not_also_refused(live, seed: Seed) -> None:  # noqa: F811
+    seed.judge(day(3), keep="Keep", gone="Gone")
+    seed.at(day(6))
+    seed.mp.setattr(brain, "utc_now_iso", lambda: day(6))
+    seed.vault.remove_auto_merged(seed.rel("gone")[:-3], BrainRefusal(code="wrong"), seed.repo)
+    n = numbers(get(live).json())
+    assert n["left.owner"]["count"] == 1 and n["entered.total"]["count"] == 2
+    assert n["not_let_in.owner"]["count"] == 0
+
+
+def test_a_retire_whose_retired_name_is_taken_keeps_its_source(live, seed: Seed) -> None:  # noqa: F811
+    seed.owner(day(2), first="First", second="Second")
+    seed.retire(day(4), "first", "recheck")
+    seed.owner(day(5), first="First again")
+    # the `retired/first.md` name is taken: the next retire lands on `first-2.md`
+    seed.at(day(8))
+    src, dst = seed.rel("first"), f"repos/{seed.repo}/retired/first-2.md"
+    seed.vault.git("mv", src, dst)
+    text = (seed.vault.path / dst).read_text()
+    (seed.vault.path / dst).write_text(text.replace("---\n", f"---\nretired_from: {src}\nretired_by: challenger\n", 1))
+    seed.vault.git("add", "-A")
+    seed.vault.git("commit", "-q", "-m", "Retire first")
+    n = numbers(get(live).json())
+    assert n["left.challenger"]["count"] == 1  # one note, its last state
+    assert n["left.owner"]["count"] == 0
+
+
+def test_a_source_known_from_a_verdict_is_not_hidden_before_any_trailer(live, seed: Seed) -> None:  # noqa: F811
+    seed.at(day(3))
+    path = seed.rel("viaverdict")
+    seed.vault.write_main(path, seed.text("Via verdict"), "Auto merge")
+    brain_judged.add(seed.vault, [
+        brain_judged.row(path, "Via verdict", "convention", "let_in", "", "fine", "judge", 0.0, "x", "added", seed.repo, at=day(3)),
+    ])
+    n = numbers(get(live).json())
+    assert n["entered.total"]["count"] == 1
+    assert n["entered.judge"]["count"] == 1 and n["entered.not_recorded"]["count"] == 0

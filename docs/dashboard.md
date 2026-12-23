@@ -257,14 +257,14 @@ for each week. Weeks start on Monday in `tz` and are clipped to the window; `not
 | Waiting now | `waiting.owner` | notes waiting for you | the pending branch (not limited to the window) |
 | | `waiting.second_run` | candidates waiting for a second run | `learning_gate.open_candidates` (not limited to the window) |
 
-A refused note counts once (the newest refusal of that path) and not at all when the note is in the vault at `to`.
+A refused note counts once (the newest refusal of that path) and not at all when the note is in the vault at `to`, or was let in and then removed in the window (its last state is "left"; only the judge's refusals are not filtered this way).
 `reasons` holds the top three reason codes of a "Not let in" row. The numbers are `notes.start`, `notes.end` (the lists of
 the notes present then).
 
 **"not recorded", never 0.** A source that did not exist yet shows as `count: null` with `recorded_since`: the trailer
 (`era`: the first commit with `Mifal-By`) for who let a note in or retired it, the first line of the event log for the
-evidence check and expiry, the first refusal or verdict for the judge. A count is null when `recorded_since` is missing
-or is not before `to`. When `recorded_since` is after `from` the section adds "recorded since <date>".
+evidence check and expiry, the first refusal or verdict for the judge. A count is null when it has no rows and `recorded_since` is missing
+or is not before `to`; a source inferred from verdicts or auto-merge records keeps its rows, and `recorded_since` is never later than the earliest row. When `recorded_since` is after `from` the section adds "recorded since <date>".
 
 **Do the notes help?** Taken from the Impact measure ([brain.md](brain.md) §11 to §12), not computed again:
 

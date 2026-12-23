@@ -199,6 +199,8 @@ def _read_log(vault: Vault, out: str, verdicts: list[dict[str, Any]], auto: list
         ret_add: list[str] = []
         ret_del: list[str] = []
         renames: list[tuple[str, str]] = []
+        retire_pairs: list[tuple[str, str]] = []  # git's own (live, retired) pair: the name may differ (`-2`)
+        restored_new: set[str] = set()
         for line in rest.splitlines():
             cols = line.split("\t")
             if len(cols) < 2:
@@ -210,6 +212,11 @@ def _read_log(vault: Vault, out: str, verdicts: list[dict[str, Any]], auto: list
                 if ko == "live" and kn == "live" and status == "R":
                     renames.append((old, new))
                     continue
+                if ko == "live" and kn == "retired" and status == "R":
+                    retire_pairs.append((old, new))
+                    continue
+                if ko == "retired" and kn == "live" and status == "R":
+                    restored_new.add(new)
                 if ko == "live" and status == "R":
                     live_del.append(old)
                 elif ko == "retired" and status == "R":
@@ -243,6 +250,10 @@ def _read_log(vault: Vault, out: str, verdicts: list[dict[str, Any]], auto: list
             return ev
 
         removed_by_owner = subject.startswith("Remove ") or by == "owner"
+        for old, retired in retire_pairs:
+            ev = leave(old, _NOT_RECORDED, f"{sha}:{retired}")
+            if ev is not None:
+                pending_retire.append((ev, f"{sha}:{retired}"))
         for retired in ret_add:  # a retire: the live note's delete and the retired/ note's add are one leave
             twin = next((d for d in live_del if _same_note(d, retired)), None)
             if twin is None:
@@ -254,8 +265,8 @@ def _read_log(vault: Vault, out: str, verdicts: list[dict[str, Any]], auto: list
         for gone in live_del:
             leave(gone, "owner" if removed_by_owner else _NOT_RECORDED, f"{sha}^:{gone}")
         for added in live_add:
-            restored = any(_same_note(added, r) for r in ret_del)
-            source = "owner" if restored else _enter_source(added[:-3], by, subject, at, parents, let_in, auto_before)
+            restored = added in restored_new or any(_same_note(added, r) for r in ret_del)
+            source = by if by in _BY else "owner" if restored else _enter_source(added[:-3], by, subject, at, parents, let_in, auto_before)
             ident = ident_of.get(added[:-3])
             if ident is None:
                 ident = _first_ident(h, added[:-3])
@@ -478,10 +489,11 @@ def _refusal_numbers(
 ) -> None:
     feedback = _read_feedback(g.vault)
     end_paths = {h.last_path.get(i, i) + ".md" for i in whole.end}
+    left_paths = {h.last_path.get(i, i) + ".md" for i in whole.left}  # let in and removed: its last state is "left"
     in_window = [r for r in feedback if r["at"] is not None and q.from_ <= r["at"] < hi and _repo_ok(r["repo"], only) and not r["overruled"]]
     verdict_drops = [r for r in brain_judged.load(g.vault) if r.get("verdict") == "drop"]
     for judge in (False, True):
-        rows = [r for r in _newest([r for r in in_window if r["judge"] == judge]) if r["path"] not in end_paths]
+        rows = [r for r in _newest([r for r in in_window if r["judge"] == judge]) if r["path"] not in end_paths and (judge or r["path"] not in left_paths)]
         key = "not_let_in.judge" if judge else "not_let_in.owner"
         n.add(key, [
             Row(repo=g.names.get(r["repo"] or "", r["repo"]), id=r["path"][:-3] if r["path"].endswith(".md") else r["id"],
@@ -680,8 +692,11 @@ def _result(n: Numbers, q: DashQuery, hi: datetime, list_key: str | None, hub: H
         rows = n.lists.get(key, [])
         since = n.since.get(key)
         count: int | None = len(rows)
-        if key in n.broken or (key in n.needs_record and (since is None or since >= hi)):
+        if key in n.broken or (not rows and key in n.needs_record and (since is None or since >= hi)):
             count = None
+        stamps = [r.at for r in rows if r.at is not None]
+        if key in n.needs_record and stamps:
+            since = min(stamps + ([since] if since is not None else []))
         numbers.append(BrainNumber(
             key=key, count=count, recorded_since=_iso(since) if key in n.needs_record else None, reasons=_top(n.reasons.get(key)),  # type: ignore[arg-type]
         ))

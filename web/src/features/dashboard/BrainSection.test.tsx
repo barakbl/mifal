@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -112,5 +113,35 @@ describe('BrainSection', () => {
     show()
     await userEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('brain-totals')).toBeInTheDocument()
+  })
+
+  it('the totals and the "of N" denominators open their lists too', async () => {
+    get.mockResolvedValue(brainStats({ 'judge.let_in': 41, 'judge.let_in_wrong': 3 }))
+    show()
+    const totals = await screen.findByTestId('brain-totals')
+    const keys = within(totals).getAllByRole('link').map((a) => new URLSearchParams((a.getAttribute('href') ?? '').split('?')[1]).get('list'))
+    expect(keys).toEqual(['notes.start', 'entered.total', 'left.total', 'notes.end'])
+    const judge = within(screen.getByTestId('brain-judge.let_in_wrong')).getAllByRole('link')
+    expect(judge.map((a) => new URLSearchParams((a.getAttribute('href') ?? '').split('?')[1]).get('list'))).toEqual(['judge.let_in_wrong', 'judge.let_in'])
+    expect(screen.getByTestId('brain-judge.let_in_wrong')).toHaveTextContent('3 of 41')
+  })
+
+  it('keeps the numbers on screen while a later window loads', async () => {
+    get.mockResolvedValueOnce(brainStats())
+    function Rolling() {
+      const [shift, setShift] = useState(0)
+      return (
+        <>
+          <button type="button" onClick={() => setShift(60_000)}>tick</button>
+          <BrainSection from={NOW - 7 * DAY + shift} to={NOW + shift} repos={[]} repoOptions={REPOS} tz="UTC" />
+        </>
+      )
+    }
+    renderWithProviders(<Rolling />)
+    expect(await screen.findByTestId('brain-totals')).toBeInTheDocument()
+    get.mockReturnValue(new Promise(() => {}))
+    await userEvent.click(screen.getByRole('button', { name: 'tick' }))
+    expect(screen.getByTestId('brain-totals')).toBeInTheDocument()
+    expect(screen.queryByTestId('brain-loading')).toBeNull()
   })
 })
