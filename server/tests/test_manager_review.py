@@ -19,7 +19,7 @@ from mifal.schemas import ManagerDecision, RepoSettings
 from mifal.schemas.settings import ManagerSettings
 from mifal.settings import save_repo_settings
 
-OPUS_REVIEW = "claude-opus-5-5"
+OPUS_REVIEW = "claude-opus-5-6"
 
 
 def as_kind(engine, key: str, kind: str) -> None:

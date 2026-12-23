@@ -30,6 +30,7 @@ import { ManagerAutoWarning } from './ManagerAutoWarning'
 import { ManagerSection } from './ManagerSection'
 import { managerFromRepoForm } from './managerForm'
 import { MergeSection } from './MergeSection'
+import { MoveModelsCard } from './MoveModelsCard'
 import { ProductionSection } from './ProductionSection'
 import { PublishSection } from './PublishSection'
 import { SandboxesSection } from './SandboxesSection'
@@ -309,6 +310,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           </SectionCard>
 
           <SectionCard id="limits" title="Limits & model" description="Leave a field empty to inherit the global default. Set it to override for this repo only.">
+            <MoveModelsCard repo={repo} />
             <ModelRow values={values} set={set} errors={errors} inheritLabel={`Inherit (${inheritedModel})`} />
             <EffortRow values={values} set={set} inheritLabel={`Inherit (global: ${globalEffort ?? 'model default'})`} />
             <TipEffortRow values={values} set={set} inheritLabel={`Inherit (global: ${globalTip})`} />

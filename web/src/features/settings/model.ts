@@ -1,11 +1,8 @@
 import type { RuntimeSettings } from '@/lib/api/types'
+import { EXAMPLE_MODEL_ID, MODEL_PRESETS_ALL } from '@/lib/models'
 
 /** Models offered in the select; anything else is a "custom" model id. */
-export const MODEL_PRESETS = [
-  { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: 'default' },
-  { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', note: 'most capable' },
-  { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', note: 'fastest' },
-] as const
+export const MODEL_PRESETS = MODEL_PRESETS_ALL
 export const CUSTOM_MODEL = 'custom'
 
 /** Server field bounds (schemas.py RuntimeSettings / RuntimeLimits). */
@@ -92,7 +89,7 @@ export function validate(form: SettingsForm): FormErrors {
 
   if (form.model_choice === CUSTOM_MODEL && !form.custom_model.trim()) e.custom_model = 'Enter a model id.'
   else if (/\s/.test(form.custom_model.trim())) e.custom_model = 'A model id cannot contain spaces.'
-  else if (form.model_choice === CUSTOM_MODEL && !MODEL_RE.test(form.custom_model.trim())) e.custom_model = 'Use letters, digits and . _ : - / [ ] (for example claude-sonnet-5-5).'
+  else if (form.model_choice === CUSTOM_MODEL && !MODEL_RE.test(form.custom_model.trim())) e.custom_model = `Use letters, digits and . _ : - / [ ] (for example ${EXAMPLE_MODEL_ID}).`
 
   const scaled = (formKey: keyof SettingsForm, boundKey: keyof typeof BOUNDS, factor: number, range: string) => {
     const n = num(form[formKey])

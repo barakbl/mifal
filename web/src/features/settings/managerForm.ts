@@ -2,6 +2,7 @@
 // `mgr_*` keys: a repo's empty string (or INHERIT for a level) means "inherit", a global level of INHERIT means "the
 // action's default".
 import type { ManagerDefaults, ManagerEffort, ManagerLevel, ManagerOverrides } from '@/lib/api/types'
+import { EXAMPLE_MODEL_ID } from '@/lib/models'
 
 export const INHERIT = '__inherit'
 export const LEVELS: readonly ManagerLevel[] = ['off', 'suggest', 'auto']
@@ -78,7 +79,7 @@ export function validateManager(v: Values, scope: ManagerScope): Record<string, 
   for (const k of ['mgr_model', 'mgr_escalation_model', 'mgr_review_model']) {
     const t = (v[k] ?? '').trim()
     if (t === '') { if (!blankOk) e[k] = 'Enter a model id.' }
-    else if (!MODEL_RE.test(t)) e[k] = 'Use letters, digits and . _ : - / [ ] (for example claude-sonnet-5-5).'
+    else if (!MODEL_RE.test(t)) e[k] = `Use letters, digits and . _ : - / [ ] (for example ${EXAMPLE_MODEL_ID}).`
   }
   return e
 }

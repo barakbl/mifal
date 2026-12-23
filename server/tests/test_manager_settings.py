@@ -22,9 +22,9 @@ def test_the_defaults_are_off_with_the_built_in_values():
     d = GlobalSettings().manager
     assert d.enabled is False and d.paused is False and d.levels == {}
     assert (d.daily_cap_usd, d.sweep_interval_s, d.stuck_factor, d.max_auto_per_cause) == (5.0, 300, 3, 2)
-    assert d.model == "claude-sonnet-5-5" and d.escalation_model == "claude-opus-5-5"
+    assert d.model == "claude-sonnet-5-6" and d.escalation_model == "claude-opus-5-6"
     assert (d.effort, d.escalation_effort) == ("medium", "medium")
-    assert (d.review_model, d.review_effort) == ("claude-opus-5-5", "high")
+    assert (d.review_model, d.review_effort) == ("claude-opus-5-6", "high")
     assert ManagerSettings().model_dump(exclude={"levels"}) == dict.fromkeys(
         ["enabled", "model", "escalation_model", "effort", "escalation_effort", "review_model", "review_effort", "daily_cap_usd", "sweep_interval_s", "stuck_factor",
          "max_auto_per_cause", "paused", "digest", "report_misses"])
@@ -44,7 +44,7 @@ def test_a_repo_override_wins_field_by_field():
     assert e.daily_cap_usd == 0  # zero is a value, not "empty"
     assert e.escalation_model == "claude-fable-5-2"
     assert (e.enabled, e.stuck_factor, e.model) == (True, 4, "claude-haiku-5-5")  # the rest inherits
-    assert (e.review_model, e.review_effort) == ("claude-opus-5-5", "high")
+    assert (e.review_model, e.review_effort) == ("claude-opus-5-6", "high")
     over = effective_manager(g, RepoSettings(manager=ManagerSettings(review_model="claude-fable-5-2", review_effort="low")))
     assert (over.review_model, over.review_effort) == ("claude-fable-5-2", "low")
 

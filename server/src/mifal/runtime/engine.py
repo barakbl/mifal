@@ -927,7 +927,7 @@ class Runtime:
         settings = load_settings(self.project)
         record = RunRecord(
             ticket=ticket, seq=seq, kind=kind, workflow_id=workflow_id, workflow_version=version, created_at=now_iso(),
-            limits=settings.limits, feedback=feedback, explore_mode=(explore_mode or "full") if kind == "explore" else None,
+            limits=settings.limits, default_model=settings.default_model, feedback=feedback, explore_mode=(explore_mode or "full") if kind == "explore" else None,
             issue=IssueRef(number=issue.number, title=issue.title, url=issue.url) if issue else issue_ref,
             frontier=initial_frontier(graph, kind, self.project), verify=verify, pr=pr,
             started_by=origin.actor_for(started_action), replan_of=replan_of,

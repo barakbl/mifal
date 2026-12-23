@@ -18,6 +18,7 @@ from typing import Any
 
 from sqlmodel import Session, col, select
 
+from .models import HAIKU as _M_HAIKU
 from . import regression
 from .runtime import states
 from .db import IssueRow, TriageRow
@@ -41,7 +42,7 @@ MIN_CONFIDENCE = 0.5
 #: runner-up boards are listed above this confidence only, at most `MAX_RUNNER_UPS`
 MIN_RUNNER_UP = 0.10
 MAX_RUNNER_UPS = 2
-TRIAGE_MODEL = "claude-haiku-5-5"
+TRIAGE_MODEL = _M_HAIKU
 #: a slow Haiku is as good as an unavailable one: the job ends and the ticket has no suggestion
 SUGGEST_TIMEOUT_S = 60
 MAX_BODY_CHARS = 4000

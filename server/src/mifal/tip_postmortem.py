@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.engine import Engine
 
+from .models import SONNET as _M_SONNET
 from . import dashboard as dashboard_mod
 from . import dashboard_effort, tip_rules, tip_verdict
 from .grill import GrillError, _call
@@ -33,7 +34,7 @@ KEEP = 30  # post-mortems kept per repo
 MIN_TICKETS = 3  # tickets a pattern must name
 MAX_RULES = 5
 MAX_ROWS = 150  # runs in the prompt (the newest)
-MODEL = "claude-sonnet-5-5"
+MODEL = _M_SONNET
 TIMEOUT_S, BUDGET_USD, MAX_TURNS = 240, 1.0, 3
 #: a first guess in USD: the base of a call and what each run in the prompt adds; the real cost is shown after
 ESTIMATE_BASE, ESTIMATE_PER_RUN, ESTIMATE_MAX = 0.1, 0.004, 0.8

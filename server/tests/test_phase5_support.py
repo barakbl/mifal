@@ -98,7 +98,11 @@ def test_resolve_effort_and_meta(project: Project) -> None:
     assert roles.resolve_effort("low", meta, "max") == "low"
     assert roles.resolve_effort(None, meta, "max") == "high"
     assert roles.resolve_effort(None, None, "max") == "max"
-    assert roles.resolve_effort(None, None, None) is None
+    assert roles.resolve_effort(None, None, None) == "medium"
+    assert roles.resolve_effort(None, None, None, "claude-sonnet-5-6") == "medium"
+    # an id outside Sonnet/Opus (custom, Fable, Haiku) gets no fallback effort, only one that is set
+    assert roles.resolve_effort(None, None, None, "claude-fable-5-1") is None
+    assert roles.resolve_effort("high", None, None, "claude-fable-5-1") == "high"
     project.agents_dir.mkdir(parents=True, exist_ok=True)
     (project.agents_dir / "agent-x.md").write_text("---\nrole: researcher\neffort: xhigh\n---\nbody")
     (project.agents_dir / "agent-y.md").write_text("---\neffort: huge\n---\nbody")

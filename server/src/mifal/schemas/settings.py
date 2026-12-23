@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from ..models import OPUS as _M_OPUS, SONNET as _M_SONNET
 from ..config import DEFAULT_PORT
 from .manager import ACTION_NAMES
 from .publish import PublishSettings
@@ -38,7 +39,7 @@ class RuntimeSettings(BaseModel):
     min_free_disk_gb: int = Field(10, ge=1, le=1000)
     #: #472: minutes the Run tests step waits for the failed tests on the base commit; then it goes on with no baseline
     baseline_timeout_min: int = Field(20, ge=1, le=600)
-    default_model: str = Field("claude-sonnet-5-5", pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
+    default_model: str = Field(_M_SONNET, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:\[\]/-]{0,99}$")
     default_effort: Effort | None = None  # phase 5
     #: #1308: off | on | compare: the Coder runs at high on a ticket the Planner's tip calls hard
     tip_effort: TipEffort = "off"
@@ -107,7 +108,7 @@ DEFAULT_TEST_MAP_GLOBAL_FILES: tuple[str, ...] = (
 PHASE2_DEFAULTS: dict[str, object] = {
     "poll_interval_s": 30,
     "max_concurrent": 3,
-    "default_model": "claude-sonnet-5-5",
+    "default_model": _M_SONNET,
     "limits": RuntimeLimits().model_dump(),
 }
 
@@ -161,9 +162,9 @@ DEFAULT_AUTO_TAKE_AUTHORS: list[str] = []
 
 
 DEFAULT_MANAGER_CAP_USD = 5.0
-DEFAULT_MANAGER_MODEL = "claude-sonnet-5-5"
-DEFAULT_MANAGER_ESCALATION_MODEL = "claude-opus-5-5"
-DEFAULT_MANAGER_REVIEW_MODEL = "claude-opus-5-5"
+DEFAULT_MANAGER_MODEL = _M_SONNET
+DEFAULT_MANAGER_ESCALATION_MODEL = _M_OPUS
+DEFAULT_MANAGER_REVIEW_MODEL = _M_OPUS
 DEFAULT_MANAGER_SWEEP_S = 300
 DEFAULT_MANAGER_STUCK_FACTOR = 3
 DEFAULT_MANAGER_MAX_AUTO = 2
@@ -246,7 +247,7 @@ class EffectiveManager(ManagerDefaults):
 
 DEFAULT_CHALLENGER_WEEKLY_CAP_USD = 25.0
 DEFAULT_CHALLENGER_LOOK_MAX_USD = 1.0
-DEFAULT_CHALLENGER_MODEL = "claude-opus-5-5"
+DEFAULT_CHALLENGER_MODEL = _M_OPUS
 DEFAULT_CHALLENGER_OWN_ACTIONS = 5
 DEFAULT_CHALLENGER_OWNER_CARDS = 3
 
@@ -292,7 +293,7 @@ class GlobalSettings(BaseModel):
     min_free_disk_gb: int = Field(10, ge=1, le=1000)
     #: #472: minutes the Run tests step waits for the failed tests on the base commit; then it goes on with no baseline
     baseline_timeout_min: int = Field(20, ge=1, le=600)
-    default_model: str = Field("claude-sonnet-5-5", pattern=MODEL_PATTERN)
+    default_model: str = Field(_M_SONNET, pattern=MODEL_PATTERN)
     default_effort: Effort | None = None  # phase 5
     tip_effort: TipEffort = "off"  # #1308
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)

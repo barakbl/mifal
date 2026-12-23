@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from .models import SONNET as _M_SONNET
 from .config import Project
 from .db import FollowUp, IdeaRow, IssueRow, RunRow
 from .runtime.ports import AgentRequest, AgentResult
@@ -28,8 +29,8 @@ from .schemas import SurpriseCard, SurpriseEvidence
 
 log = logging.getLogger("mifal.surprise")
 
-PROPOSER_MODEL = "claude-sonnet-5-5"
-CRITIC_MODEL = "claude-sonnet-5-5"
+PROPOSER_MODEL = _M_SONNET
+CRITIC_MODEL = _M_SONNET
 PROPOSER_BUDGET_USD, CRITIC_BUDGET_USD = 0.6, 0.3
 PROPOSER_TIMEOUT_S, CRITIC_TIMEOUT_S = 300, 120
 DEFAULT_ROUND_COST_USD = 0.5

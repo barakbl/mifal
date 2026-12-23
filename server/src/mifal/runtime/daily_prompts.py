@@ -6,6 +6,7 @@ import logging
 from importlib import resources
 from typing import TYPE_CHECKING
 
+from ..models import SONNET as _M_SONNET
 from ..agents import AgentMeta, load_agent_meta, strip_frontmatter
 from ..schemas import DailyEntry, DailyParticipant, DailyRecap
 from .. import time_report
@@ -19,7 +20,7 @@ log = logging.getLogger("mifal.daily")
 
 SCRUM_FILE = "agent-scrum-master.md"
 CHALLENGER_AGENT_FILE = "agent-challenger.md"
-MODEL = "claude-sonnet-5-5"
+MODEL = _M_SONNET
 #: how much of the transcript a brief carries (characters, from the end)
 CUT_TRANSCRIPT = 14000
 CUT_ENTRY = 1200

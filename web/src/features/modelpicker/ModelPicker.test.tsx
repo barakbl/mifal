@@ -166,6 +166,20 @@ describe('ModelEffortSheet', () => {
     expect(est).toHaveTextContent('This is a cheaper setting.')
   })
 
+  it('says which model each number belongs to (#1349)', async () => {
+    m.getIssueModel.mockResolvedValue({ ...DEFAULT, model: 'opus', effective_model: 'opus', effective_effort: 'high', effort: 'high' })
+    m.getModelEstimate.mockResolvedValue({
+      from_usd: 4.5, to_usd: 0.9, basis: 'history', from_samples: 7, to_samples: 9, cheaper: true,
+      from_model: 'claude-opus-5-6', to_model: 'claude-sonnet-5-6',
+    })
+    renderApp(<ModelEffortSheet number={7} open onOpenChange={() => {}} />, at)
+    const model = await screen.findByRole('slider', { name: 'Model' })
+    model.focus()
+    await userEvent.keyboard('{Home}')
+    await userEvent.click(screen.getByTestId('model-save'))
+    expect(await screen.findByTestId('model-confirm-estimate')).toHaveTextContent('Based on Opus 5.6 (7 steps) and Sonnet 5.6 (9 steps)')
+  })
+
   it('marks the Planner tip on both sliders with its reason and "Use tip" moves both, still to be confirmed', async () => {
     renderApp(<ModelEffortSheet number={7} open onOpenChange={() => {}} tip={TIP} />, at)
     const modelTip = await screen.findByTestId('model-slider-tip')

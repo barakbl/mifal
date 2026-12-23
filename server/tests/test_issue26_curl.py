@@ -65,7 +65,7 @@ def test_reviewer_brief_has_page_content_rule_only_with_flag(project: Project, t
 
 def test_seed_data_reviewer_is_a_reviewer_checking_retirement(project: Project) -> None:
     meta = load_agent_meta(project, "agent-data.md")
-    assert meta is not None and meta.role == "reviewer" and meta.model == "claude-sonnet-5-5"
+    assert meta is not None and meta.role == "reviewer" and meta.model == "claude-sonnet-5-6"
     assert "agent-data.md" in {a.file for a in list_agents(project)}
     body = meta.body.lower()
     assert "retirement" in body and "partial" in body and "deduplic" in body

@@ -18,7 +18,7 @@ from mifal.runtime.paths import RuntimePaths
 from mifal.runtime.runindex import save_record
 from mifal.schemas import ModelEffort, RunRecord, RuntimeSettings, StepRecord
 
-SETTINGS = RuntimeSettings()  # default model claude-sonnet-5-5
+SETTINGS = RuntimeSettings()  # default model claude-sonnet-5-6
 FILE = AgentMeta(file="coder.md", name="coder", role=None, tools=None, max_turns=None, timeout_s=None, model="claude-haiku-5-5", body="", effort="low")
 
 
@@ -30,15 +30,15 @@ def run(coro):
 
 
 def test_precedence_override_node_file_default():
-    assert mo.resolve_coder(None, None, None, SETTINGS) == (SETTINGS.default_model, SETTINGS.default_effort)
+    assert mo.resolve_coder(None, None, None, SETTINGS) == (SETTINGS.default_model, SETTINGS.default_effort or "medium")
     assert mo.resolve_coder(None, None, FILE, SETTINGS) == ("claude-haiku-5-5", "low")  # the agent file
-    assert mo.resolve_coder("claude-sonnet-5-5", "high", FILE, SETTINGS) == ("claude-sonnet-5-5", "high")  # the node
-    assert mo.resolve_coder("claude-sonnet-5-5", "high", FILE, SETTINGS, "opus", "max") == ("claude-opus-5-5", "max")
+    assert mo.resolve_coder("claude-sonnet-5-6", "high", FILE, SETTINGS) == ("claude-sonnet-5-6", "high")  # the node
+    assert mo.resolve_coder("claude-sonnet-5-6", "high", FILE, SETTINGS, "opus", "max") == ("claude-opus-5-6", "max")
 
 
 def test_model_and_effort_override_separately():
-    assert mo.resolve_coder("claude-sonnet-5-5", "high", FILE, SETTINGS, "opus", None) == ("claude-opus-5-5", "high")
-    assert mo.resolve_coder("claude-sonnet-5-5", "high", FILE, SETTINGS, None, "low") == ("claude-sonnet-5-5", "low")
+    assert mo.resolve_coder("claude-sonnet-5-6", "high", FILE, SETTINGS, "opus", None) == ("claude-opus-5-6", "high")
+    assert mo.resolve_coder("claude-sonnet-5-6", "high", FILE, SETTINGS, None, "low") == ("claude-sonnet-5-6", "low")
 
 
 # ---- the API -------------------------------------------------------------------------------------------------
@@ -60,7 +60,7 @@ def test_the_api_validates_and_resets(live):
     engine = ctx_of(live).engine
     assert mo.get_ticket(engine, 601) == (None, None)
     pending = mo.take_pending(engine, 601)  # the two changes wait for the next Coder step
-    assert [(c.to.model, c.to.effort) for c in pending] == [("opus", "high"), ("sonnet", RuntimeSettings().default_effort)]
+    assert [(c.to.model, c.to.effort) for c in pending] == [("opus", "high"), ("sonnet", RuntimeSettings().default_effort or "medium")]
     assert pending[0].from_.model == "sonnet" and mo.take_pending(engine, 601) == []
 
 
@@ -107,7 +107,7 @@ def test_a_queued_ticket_uses_it_from_its_first_coder_step(tmp_path):
         await h.run_to_idle()
         rec = h.record(n)
         assert rec.status == "succeeded"
-        assert coder_models(h, n)[0] == ("claude-opus-5-5", "max")
+        assert coder_models(h, n)[0] == ("claude-opus-5-6", "max")
         [c] = rec.model_changes
         assert c.first_step == next(s.id for s in rec.steps if s.role == "coder")
         assert c.to == ModelEffort(model="opus", effort="max") and c.by == "owner"
@@ -140,8 +140,8 @@ def test_a_change_mid_run_applies_at_the_next_coder_step(tmp_path):
         rec = h.record(n)
         coders = [s for s in rec.steps if s.role == "coder"]
         assert len(coders) >= 2, [s.node_name for s in rec.steps]
-        assert seen[0][0] == "claude-sonnet-5-5" and coders[0].model == "claude-sonnet-5-5"  # finished on its model
-        assert (coders[1].model, coders[1].effort) == ("claude-opus-5-5", "high")  # the next step uses the new one
+        assert seen[0][0] == "claude-sonnet-5-6" and coders[0].model == "claude-sonnet-5-6"  # finished on its model
+        assert (coders[1].model, coders[1].effort) == ("claude-opus-5-6", "high")  # the next step uses the new one
         [c] = rec.model_changes
         assert c.first_step == coders[1].id and c.to == ModelEffort(model="opus", effort="high")
         await h.rt.stop()
@@ -160,9 +160,9 @@ def test_it_lasts_after_the_run_and_resets_to_default(tmp_path):
         await h.run_to_idle()
         await h.rt.sync_now()
         assert mo.get_ticket(h.engine, n) == ("opus", None)  # a sync, a retry or a feedback run keeps it
-        assert mo.resolve_for_ticket(h.engine, n, None, None, None, SETTINGS)[0] == "claude-opus-5-5"
+        assert mo.resolve_for_ticket(h.engine, n, None, None, None, SETTINGS)[0] == "claude-opus-5-6"
         change(h, n, None, None)
-        assert mo.resolve_for_ticket(h.engine, n, None, None, None, SETTINGS)[0] == "claude-sonnet-5-5"
+        assert mo.resolve_for_ticket(h.engine, n, None, None, None, SETTINGS)[0] == "claude-sonnet-5-6"
         [reset] = [(c.to.model, c.to.effort) for c in mo.take_pending(h.engine, n)]  # the first run consumed the first
         assert reset == (None, None)
         await h.rt.stop()
@@ -189,22 +189,23 @@ def seed_costs(paths: RuntimePaths, ticket: str, rows: list[tuple[str, str, floa
 def test_the_estimate_from_history(live):
     seed(live, 604, "low")
     paths = RuntimePaths(ctx_of(live).project)
-    seed_costs(paths, "1", [("claude-sonnet-5-5", "medium", 1.0)] * 5 + [("claude-opus-5-5", "high", 5.0)] * 6)
-    est = mo.estimate(paths, ("claude-sonnet-5-5", "medium"), ("claude-opus-5-5", "high"))
+    seed_costs(paths, "1", [("claude-sonnet-5-6", "medium", 1.0)] * 5 + [("claude-opus-5-6", "high", 5.0)] * 6)
+    est = mo.estimate(paths, ("claude-sonnet-5-6", "medium"), ("claude-opus-5-6", "high"))
     assert (est.from_usd, est.to_usd, est.basis, est.cheaper) == (1.0, 5.0, "history", False)
     assert (est.from_samples, est.to_samples) == (5, 6)
-    back = mo.estimate(paths, ("claude-opus-5-5", "high"), ("claude-sonnet-5-5", "medium"))
+    back = mo.estimate(paths, ("claude-opus-5-6", "high"), ("claude-sonnet-5-6", "medium"))
     assert back.cheaper and back.from_usd == 5.0 and back.to_usd == 1.0
 
 
 def test_the_estimate_falls_back_to_the_price_ratio_with_little_history(live):
     seed(live, 605, "low")
     paths = RuntimePaths(ctx_of(live).project)
-    seed_costs(paths, "1", [("claude-sonnet-5-5", "medium", 0.9)] * 5 + [("claude-opus-5-5", "high", 9.0)] * 2)
-    est = mo.estimate(paths, ("claude-sonnet-5-5", "medium"), ("claude-opus-5-5", "high"))
+    seed_costs(paths, "1", [("claude-sonnet-5-6", "medium", 0.9)] * 5 + [("claude-opus-5-6", "high", 1.8)] * 2)
+    est = mo.estimate(paths, ("claude-sonnet-5-6", "medium"), ("claude-opus-5-6", "high"))
     assert est.basis == "price_ratio" and est.to_samples == 2 and est.from_usd == 0.9
-    assert est.to_usd == pytest.approx(mo.PRICE_RATIO["opus"] * 0.9 * 1, rel=0.8)  # derived from the repo's Coder cost
-    empty = mo.estimate(RuntimePaths(ctx_of(live).project), ("claude-sonnet-5-5", "low"), ("claude-opus-5-5", "low"))
+    assert mo.PRICE_RATIO["opus"] == 2.0  # Opus costs 2x Sonnet (#1349)
+    assert est.to_usd == pytest.approx(1.8)  # derived from the repo's Coder cost: 2 x Sonnet's 0.9
+    empty = mo.estimate(RuntimePaths(ctx_of(live).project), ("claude-sonnet-5-6", "low"), ("claude-opus-5-6", "low"))
     assert empty.basis == "price_ratio"
 
 
@@ -214,3 +215,14 @@ def test_the_estimate_api(live):
     assert got.status_code == 200 and got.json()["basis"] == "price_ratio" and got.json()["from_usd"] is None
     assert live.get(f"{R}/issues/606/model/estimate", params={"model": "gpt"}).status_code == 422
     assert live.get(f"{R}/issues/9999/model/estimate").status_code == 404
+
+
+def test_the_averages_are_kept_per_model_id(live):
+    seed(live, 606, "low")
+    paths = RuntimePaths(ctx_of(live).project)
+    seed_costs(paths, "1", [("claude-sonnet-5-5", "medium", 1.0)] * 5 + [("claude-sonnet-5-6", "medium", 3.0)] * 5)
+    old = mo.estimate(paths, ("claude-sonnet-5-5", "medium"), ("claude-sonnet-5-6", "medium"))
+    assert (old.from_usd, old.to_usd, old.basis) == (1.0, 3.0, "history")  # not mixed into 2.0
+    assert (old.from_model, old.to_model) == ("claude-sonnet-5-5", "claude-sonnet-5-6")
+    few = mo.estimate(paths, ("claude-sonnet-5-5", "medium"), ("claude-opus-5-6", "medium"))
+    assert few.basis == "price_ratio" and few.to_model == "claude-opus-5-6"

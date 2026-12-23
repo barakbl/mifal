@@ -16,6 +16,7 @@ from typing import Any
 
 from sqlmodel import Session
 
+from .models import HAIKU as _M_HAIKU
 from . import design_brief, ideas
 from .db import IdeaFileRow, IdeaRow, utcnow
 from .runtime.ports import AgentRequest, AgentResult, GitHub
@@ -24,7 +25,7 @@ from .schemas import IdeaTriageImage, IdeaTriagePreview, IdeaTriageQuestion, Ide
 log = logging.getLogger("mifal.idea_triage")
 
 ASSETS_BRANCH = "mifal-idea-assets"
-SPLIT_MODEL = "claude-haiku-5-5"
+SPLIT_MODEL = _M_HAIKU
 SPLIT_TIMEOUT_S, SPLIT_BUDGET_USD, SPLIT_MAX_TICKETS = 90, 0.1, 6
 OPEN_HEADING = "## Open questions"
 _SECTION_RE = re.compile(r"^##\s+(.+?)\s*$")

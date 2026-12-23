@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from .models import MOVABLE, current_id, price_ratio
 from .agents import AgentMeta, load_agent_meta
 from .config import Project
 from .db import IssueRow, RunRow
@@ -28,9 +29,9 @@ from .util import iso
 log = logging.getLogger(__name__)
 
 #: the family the owner picks -> the model id the Coder runs with
-FAMILY_IDS: dict[str, str] = {"sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
-#: the published price ratio between the families (Opus costs about 5x Sonnet per token); the fallback of the estimate
-PRICE_RATIO: dict[str, float] = {"sonnet": 1.0, "opus": 5.0}
+FAMILY_IDS: dict[str, str] = {f: current_id(f) for f in MOVABLE}
+#: the price ratio between the families from the list of models (Opus costs 2x Sonnet per token); the estimate's fallback
+PRICE_RATIO: dict[str, float] = price_ratio()
 MIN_SAMPLES = 5  # fewer samples of a combination: the estimate falls back to the price ratio
 WINDOW = 30  # the average is of the last 30 Coder steps of a combination
 PENDING_PREFIX = "model_change_pending:"
@@ -114,7 +115,7 @@ def resolve_coder_decision(
     """The Coder's (model id, effort, tip record): override > the Planner's tip (effort only) > workflow node > agent
     file > repo default, each on its own."""
     model = model_id(override_model) or node_model or (meta.model if meta else None) or settings.default_model
-    configured = resolve_effort(node_effort, meta, settings.default_effort)
+    configured = resolve_effort(node_effort, meta, settings.default_effort, model)
     effort, record = decide_tip_effort(tip, settings.tip_effort, number, configured, override_effort, bool(override_model or override_effort),
     )
     return model, effort, record
@@ -268,7 +269,8 @@ def followed_tip(to: ModelEffort, tip: Any) -> bool | None:
 
 
 def _samples(paths: RuntimePaths) -> list[tuple[str, str, str | None, float]]:
-    """(started_at, family, effort, cost) of every priced Coder step of this repo's runs."""
+    """(started_at, model id, effort, cost) of every priced Coder step of this repo's runs of a known family. Kept per
+    full model id, so a 5.5 and a 5.6 run are never averaged together (#1349)."""
     out: list[tuple[str, str, str | None, float]] = []
     for path in paths.root.glob("*/runs/*/run.json"):
         try:
@@ -278,11 +280,10 @@ def _samples(paths: RuntimePaths) -> list[tuple[str, str, str | None, float]]:
         for s in data.get("steps") or []:
             if not isinstance(s, dict) or s.get("role") != "coder":
                 continue
-            fam = family(s.get("model"))
-            cost = s.get("cost_usd")
-            if fam not in PRICE_RATIO or not isinstance(cost, (int, float)) or cost <= 0:
+            model, cost = str(s.get("model") or ""), s.get("cost_usd")
+            if family(model) not in PRICE_RATIO or not isinstance(cost, (int, float)) or cost <= 0:
                 continue
-            out.append((str(s.get("started_at") or ""), fam, s.get("effort"), float(cost)))
+            out.append((str(s.get("started_at") or ""), model, s.get("effort"), float(cost)))
     out.sort(key=lambda x: x[0])
     return out
 
@@ -292,25 +293,27 @@ def _avg(values: list[float]) -> float:
 
 
 def estimate(paths: RuntimePaths, before: tuple[str, str | None], after: tuple[str, str | None]) -> ModelEstimate:
-    """Coder cost per round for two (model, effort) settings: the average of the last 30 Coder steps of each; with fewer
-    than 5 samples for one, the repo's Coder cost normalised to Sonnet and scaled by the published price ratio."""
+    """Coder cost per round for two (model, effort) settings: the average of the last 30 Coder steps of the same model
+    id and effort; with fewer than 5 samples for one, the repo's Coder cost normalised to Sonnet and scaled by the price
+    ratio of the list of models (Opus is 2x Sonnet). The result says which model each number belongs to."""
     rows = _samples(paths)
     fb, fa = family(before[0]) or "", family(after[0]) or ""
-    base = [c / PRICE_RATIO[f] for _, f, _, c in rows[-WINDOW:]]
+    base = [c / PRICE_RATIO[family(m) or ""] for _, m, _, c in rows[-WINDOW:]]
 
-    def one(fam: str, effort: str | None) -> tuple[float | None, int, bool]:
-        mine = [c for _, f, e, c in rows if f == fam and e == effort][-WINDOW:]
+    def one(model: str, fam: str, effort: str | None) -> tuple[float | None, int, bool]:
+        mine = [c for _, m, e, c in rows if m == model and e == effort][-WINDOW:]
         if len(mine) >= MIN_SAMPLES:
             return _avg(mine), len(mine), True
         if base and fam in PRICE_RATIO:
             return round(_avg(base) * PRICE_RATIO[fam], 2), len(mine), False
         return None, len(mine), False
 
-    a, na, ha = one(fb, before[1])
-    b, nb, hb = one(fa, after[1])
+    a, na, ha = one(before[0], fb, before[1])
+    b, nb, hb = one(after[0], fa, after[1])
     return ModelEstimate(
         from_usd=a, to_usd=b, basis="history" if ha and hb else "price_ratio", from_samples=na, to_samples=nb,
         cheaper=_cost_rank(fa, after[1]) < _cost_rank(fb, before[1]) if a is None or b is None else b < a,
+        from_model=before[0] or None, to_model=after[0] or None,
     )
 
 

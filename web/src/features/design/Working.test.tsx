@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
@@ -79,11 +79,15 @@ describe('Working', () => {
     expect(list.className).toContain('max-h-48')
   })
 
-  it('warns calmly after two quiet minutes, and it is not an alert', async () => {
+  it('says nothing for a quiet agent that may be thinking, warns calmly after five quiet minutes, and it is not an alert', async () => {
     vi.setSystemTime(T0 + 61_000 + 180_000)
     show(job({ last_activity_at: at(61) }))
+    expect(screen.queryByTestId('design-working-stale')).toBeNull() // 3 min of thinking is not stuck
+    cleanup()
+    vi.setSystemTime(T0 + 61_000 + 360_000)
+    show(job({ last_activity_at: at(61) }))
     const note = screen.getByTestId('design-working-stale')
-    expect(note).toHaveTextContent('No activity for 3 min. The agent may be thinking')
+    expect(note).toHaveTextContent('No activity for 6 min. The agent may be thinking')
     expect(note).not.toHaveAttribute('role', 'alert')
     await screen.findByTestId('design-working-steps-toggle')
   })

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 from sqlmodel import Session, select
 
+from ...models import OPUS as _M_OPUS, SONNET as _M_SONNET
 from ... import merge_hold
 from ... import merge_manager as mm
 from ...agents import load_agent_meta, strip_frontmatter
@@ -39,8 +40,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("mifal.manager")
 
 AGENT_FILE = "agent-manager.md"
-SONNET = "claude-sonnet-5-5"
-OPUS = "claude-opus-5-5"
+SONNET = _M_SONNET
+OPUS = _M_OPUS
 CONFIDENCE_MIN = 0.6
 #: how long an applied choice has to work before the manager looks at a problem that is still there
 SETTLE = timedelta(minutes=10)

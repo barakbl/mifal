@@ -61,3 +61,7 @@ class DashEffortComparison(BaseModel):
     #: the one-round share of the two hard groups: not_enough | more_than_chance | could_be_chance
     difference: str = "not_enough"
     difference_points: float | None = None  # hard on high minus hard on medium, in percentage points
+    #: #1349: the Coder model id the numbers belong to (the latest run's; None: runs that did not record one). Runs on
+    #: another model are never mixed in: each has its own comparison in `other_models`.
+    model: str | None = None
+    other_models: list[DashEffortComparison] = Field(default_factory=list)

@@ -28,6 +28,7 @@ from typing import Any
 
 from PIL import Image
 
+from .models import SONNET as _M_SONNET
 from . import design_changes as dc
 from . import design_docs as dd
 from .design_brief import (
@@ -61,7 +62,7 @@ from .studio import StudioBudgetExceeded, _parked_step
 log = logging.getLogger("mifal.design_finish")
 
 SPLIT_HEADER = "# Design split"
-SPLIT_MODEL = "claude-sonnet-5-5"
+SPLIT_MODEL = _M_SONNET
 #: (max turns, timeout s, cost cap USD)
 SPLIT_LIMITS = (10, 300, 0.5)
 #: the most tickets one Finish keeps (`FinishRequest.tickets` allows the same)

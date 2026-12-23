@@ -532,7 +532,7 @@ def _merge_results(a: AgentResult, b: AgentResult) -> AgentResult:
         status=b.status, text=b.text, structured=b.structured, limit=b.limit, error=b.error,
         cost_usd=a.cost_usd + b.cost_usd, tokens=tokens, num_turns=turns, session_id=b.session_id or a.session_id,
         duration_ms=a.duration_ms + b.duration_ms, model=b.model or a.model,
-        billing=_pick_billing(a.billing, b.billing), session=b.session or a.session,
+        billing=_pick_billing(a.billing, b.billing), session=b.session or a.session, schema_failed=b.schema_failed,
     )
 
 
@@ -592,6 +592,8 @@ FOLLOW_UP_PROMPT_MD = "prompt-missing-rows.md"  # #1161: the second Spec ask; `p
 
 class RunExecutor:
     def __init__(self, env: ExecEnv, record: RunRecord, workflow: WorkflowGraph | None) -> None:
+        if record.default_model and record.default_model != env.settings.default_model:  # #1349: a started run keeps its model
+            env = replace(env, settings=env.settings.model_copy(update={"default_model": record.default_model}))
         self.env = env
         self.record = record
         self.workflow = workflow
@@ -3226,6 +3228,8 @@ class RunExecutor:
             raise RunFailure(f"limit:{reason}", result.error or f"The agent hit the {reason} limit", step.id)
         if result.status == "error":
             raise RunFailure("step_error", result.error or "The agent failed", step.id)
+        if schema and parsed is None and result.schema_failed:  # #1349: retried once already
+            raise RunFailure("invalid_output", result.error or "The agent's answer did not match the schema", step.id)
         if schema and parsed is None and invalid_message:
             raise RunFailure("invalid_output", invalid_message, step.id)
         return result, parsed
@@ -3536,7 +3540,7 @@ class RunExecutor:
         role = resolve_role(node, self.workflow, meta)
         step.role = role
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
-        step.effort = resolve_effort(node.effort, meta, env.settings.default_effort)  # type: ignore[assignment]
+        step.effort = resolve_effort(node.effort, meta, env.settings.default_effort, step.model)  # type: ignore[assignment]
         if role == "coder":  # issue #832: the ticket's own model and effort win, from this step on
             step.model, step.effort, tip_record = model_override.resolve_for_ticket_decision(  # type: ignore[assignment]
                 env.engine, int(r.ticket), node.model, node.effort, meta, env.settings, r.coder_tip,
@@ -4112,7 +4116,7 @@ class RunExecutor:
         step.role = "researcher"
         # the node's own model/effort, else the persona file's, else the settings default (as for agent nodes)
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
-        step.effort = resolve_effort(node.effort, meta, env.settings.default_effort)  # type: ignore[assignment]
+        step.effort = resolve_effort(node.effort, meta, env.settings.default_effort, step.model)  # type: ignore[assignment]
         planner = self._planner_output(self._parent_step(step))
         questions = [q.strip() for q in (planner.research_questions if planner else []) if q.strip()][: node.max_agents]
         if not questions:

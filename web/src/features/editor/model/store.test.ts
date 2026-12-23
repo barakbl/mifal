@@ -239,7 +239,7 @@ describe('phase 5 nodes', () => {
     const v = store.getState().addNode('review', { x: 0, y: 0 })
     const g = store.getState().graph
     expect(g.nodes.find((n) => n.id === r)).toMatchObject({
-      type: 'research', name: 'Research', agent: null, model: 'claude-opus-5-5', effort: 'high', max_agents: 10, max_rounds: 2, allow_curl: false,
+      type: 'research', name: 'Research', agent: null, model: 'claude-opus-5-6', effort: 'high', max_agents: 10, max_rounds: 2, allow_curl: false,
     })
     expect(g.nodes.find((n) => n.id === v)).toMatchObject({ type: 'review', name: 'User review', instructions: null })
   })

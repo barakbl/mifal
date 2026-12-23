@@ -111,6 +111,8 @@ class RunRecord(WebRunState, RunOriginFields):
     feedback: FeedbackRef | None = None
     explore: ExploreResult | None = None
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
+    #: #1349: the repo's default model when the run was created: a run keeps it over a restart and a change of the default
+    default_model: str | None = None
     #: phase 5: the latest planner risk of the run; the User review step the run is parked at (status waiting)
     risk: Risk | None = None
     coder_tip: CoderTip | None = None  # issue #827: the Planner's model/effort advice for the Coder (advice only)

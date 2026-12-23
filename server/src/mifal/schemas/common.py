@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
+from ..models import OPUS as _M_OPUS
 
 
 NodeType = Literal["start", "agent", "check", "join", "end", "research", "review", "studio", "net", "prod_verify"]
@@ -17,7 +18,7 @@ ENV_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
-RESEARCH_DEFAULT_MODEL = "claude-opus-5-5"
+RESEARCH_DEFAULT_MODEL = _M_OPUS
 
 
 class DraftSaved(BaseModel):

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ResponsiveModal } from '@/components/responsive-modal'
 import type { CoderTip, IssueModel, ModelEstimate } from '@/lib/api/types'
+import { friendlyModel } from '@/lib/models'
 import { useIssueModel, useModelEstimate, useSetIssueModel } from './hooks'
 import { APPLIES_NEXT, effortStops, modelStops, settingText, toEffort, toModel } from './lib'
 import { ModelSlider } from './ModelSlider'
@@ -18,6 +19,11 @@ export function estimateLines(e: ModelEstimate, from: string, to: string): strin
   lines[0] += e.basis === 'history'
     ? ` (average of the last 30 Coder steps on ${from} vs ${to})`
     : ` (estimated: fewer than 5 Coder steps in this repo on ${from} or ${to}, so this uses the published price ratio between the models)`
+  if (e.from_model && e.to_model) {
+    const a = `${friendlyModel(e.from_model)} (${e.from_samples} steps)`
+    const b = `${friendlyModel(e.to_model)} (${e.to_samples} steps)`
+    lines.push(`Based on ${a} and ${b}: each model is averaged on its own.`)
+  }
   if (e.cheaper) lines.push('This is a cheaper setting.')
   return lines
 }

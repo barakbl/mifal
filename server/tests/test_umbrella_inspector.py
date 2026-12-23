@@ -87,7 +87,7 @@ def test_ready_on_an_umbrella_creates_the_run_and_the_map(tmp_path):
         text = (h.paths.run_dir(str(u), record.seq) / "map.md").read_text()
         assert f"#{a} alpha" in text and f"#{b} beta" in text
         assert (h.paths.run_dir(str(u), record.seq) / "journal.md").read_text().strip()
-        assert inspector_calls(spy)[0].model == "claude-opus-5-5"
+        assert inspector_calls(spy)[0].model == "claude-opus-5-6"
         await ready(h, u)  # a second Ready reuses the run
         await h.run_to_idle()
         assert [s.seq for s in h.rt.index.list(ticket=str(u)) if s.kind == "umbrella"] == [record.seq]

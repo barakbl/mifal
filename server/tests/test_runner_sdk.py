@@ -474,3 +474,19 @@ def test_path_denial_lets_a_step_read_only_its_runs_shots_folder(tmp_path: Path)
         ("Edit", {"file_path": png}),
     ]:
         assert path_denial(tool, inp, cwd, dirs), (tool, inp)
+
+
+def test_schema_enforcement_failed_is_an_answer_without_a_structured_part():
+    from mifal.runtime.ports import SCHEMA_FAILED_MESSAGE
+
+    r = result_from_message(result_msg(stop_reason="schema_enforcement_failed"), "", None)
+    assert (r.status, r.structured, r.schema_failed, r.error) == ("ok", None, True, SCHEMA_FAILED_MESSAGE)
+    assert "schema_enforcement_failed" in r.error
+
+
+def test_every_request_sends_an_effort():
+    from mifal.runtime.agent_sdk import effective_effort
+
+    assert effective_effort(None, "claude-sonnet-5-6") == "medium"
+    assert effective_effort("high", "claude-sonnet-5-6") == "high"
+    assert effective_effort(None, "claude-haiku-5-5") is None

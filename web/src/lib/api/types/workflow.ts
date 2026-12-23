@@ -1,6 +1,7 @@
 import type { ValidationIssue } from './agents'
 import type { CheckKind } from './knowledge'
 import type { AgentRole } from './runs'
+import { OPUS } from '@/lib/models'
 
 export type NodeType = 'start' | 'agent' | 'check' | 'join' | 'end' | 'research' | 'review' | 'studio' | 'net' | 'prod_verify'
 /** phase 5 (docs/research-review.md): research / ask (planner), no_changes (coder), answered (review) */
@@ -49,7 +50,7 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 /** #1308: "Use the Planner's effort tip": off | on | compare */
 export type TipEffort = 'off' | 'on' | 'compare'
 export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-export const RESEARCH_DEFAULT_MODEL = 'claude-opus-5-5'
+export const RESEARCH_DEFAULT_MODEL = OPUS
 
 export interface Position {
   x: number

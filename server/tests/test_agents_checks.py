@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from mifal.models import current_id
 from api_helpers import R
 
 
@@ -16,7 +17,7 @@ def test_seed_agents_listed(client):
         "agent-challenger.md",
     }
     p = by_file["agent-planner.md"]
-    assert p["name"] == "Planner" and p["model"] == "claude-sonnet-5-5" and p["description"]
+    assert p["name"] == "Planner" and p["model"] == current_id("sonnet") and p["description"]
 
 
 def test_agent_detail(client):

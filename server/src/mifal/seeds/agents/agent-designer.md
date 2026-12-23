@@ -2,7 +2,7 @@
 name: Designer
 description: Builds a standalone, clickable demo of a feature from its approved brief, and edits it from change requests.
 role: coder
-model: claude-opus-5-5
+model: claude-opus-5-6
 tools: Read, Write, Edit, Glob, Grep
 ---
 
