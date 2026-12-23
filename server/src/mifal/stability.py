@@ -5,7 +5,9 @@ No I/O."""
 
 from __future__ import annotations
 
+import ast
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,12 +17,15 @@ from . import flaky
 
 MARKER = "<!-- mifal:stability:"
 TOP = 10
+TEXT_CAP = 2000  # kept per failure; the PR comment shows less
 
 
 @dataclass
 class Report:
     runs: int = 0
     chaos_delay: float = 0.0
+    seed: int | None = None  # the chaos seed of the round with delays: `--chaos-seed N` replays it
+    complete: bool = False  # every planned round ran (a report cut short by the budget, or an old script, says false)
     files: list[str] = field(default_factory=list)
     failures: dict[str, list[str]] = field(default_factory=dict)  # test id -> the modes that failed ("plain 3", "chaos")
     text: dict[str, str] = field(default_factory=dict)  # test id -> the first failure text
@@ -41,14 +46,16 @@ def parse(raw: str | bytes | None) -> Report | None:
     if not isinstance(data, dict):
         return None
     report = Report(runs=int(data.get("runs") or 0), chaos_delay=float(data.get("chaos_delay") or 0),
-                    files=[str(f) for f in data.get("files") or []][:50])
+                    files=[str(f) for f in data.get("files") or []][:50],
+                    seed=data["seed"] if isinstance(data.get("seed"), int) and not isinstance(data.get("seed"), bool) else None,
+                    complete=data.get("complete") is True)
     for f in data.get("failures") or []:
         if not isinstance(f, dict) or not f.get("nodeid"):
             continue
         tid = flaky.clean_id(str(f["nodeid"]))
         label = "chaos" if f.get("mode") == "chaos" else f"run {f.get('run')}"
         report.failures.setdefault(tid, []).append(label)
-        report.text.setdefault(tid, str(f.get("text") or "")[-600:])
+        report.text.setdefault(tid, str(f.get("text") or "")[-TEXT_CAP:])
     return report
 
 
@@ -65,14 +72,38 @@ def comment_body(report: Report, head: str) -> str:
              + (f", and once with a random delay of up to {report.chaos_delay:g} s (`-p chaos`)." if report.chaos_delay else "."), ""]
     for tid, where in list(report.failures.items())[:TOP]:
         lines.append(f"- `{tid}`: failed in {len(where)} run{'s' if len(where) != 1 else ''} ({', '.join(where[:4])})")
-        text = report.text.get(tid, "").replace("`", "'").strip()
+        text = report.text.get(tid, "")[-600:].replace("`", "'").strip()
         if text:
             lines += ["  <details><summary>first failure</summary>", "", "  ```", *("  " + ln for ln in text.splitlines()[-12:]),
                       "  ```", "  </details>"]
+    if report.seed is not None and report.chaos_delay:
+        lines += ["", f"Replay the round with delays: `-p chaos --chaos-delay {report.chaos_delay:g} --chaos-seed {report.seed}`."]
     lines += ["", "A race, a wait on the clock or a leak between tests usually causes this; docs/flaky-tests.md lists the "
                   "usual causes and how to reproduce one (`-p chaos --chaos-delay 0.3`). This is a warning only: the merge is "
                   "not blocked."]
     return "\n".join(lines)
+
+
+def test_code(source: str, nodeid: str) -> str | None:
+    """The code of the test a node id names (`dir/test_x.py::Class::test_y[param]`), as `ast.dump` with its decorators: two
+    versions of a file are the same test when this is equal. None when the source does not parse or the test is not in it."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    parts = nodeid.split("::")[1:]
+    if not parts:
+        return None
+    parts[-1] = re.sub(r"\[.*\]$", "", parts[-1])
+    scope: ast.AST = tree
+    found: ast.AST | None = None
+    for part in parts:
+        found = next((n for n in getattr(scope, "body", []) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                      and n.name == part), None)
+        if found is None:
+            return None
+        scope = found
+    return ast.dump(found) if isinstance(found, (ast.FunctionDef, ast.AsyncFunctionDef)) else None
 
 
 def main(argv: list[str]) -> int:

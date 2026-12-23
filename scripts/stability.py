@@ -2,10 +2,16 @@
 """Run the server test files a pull request adds or changes several times without the retry: `stability.py --base REF`.
 
 A new flaky test is found before it merges: each changed `tests/test_*.py` runs `--runs` times with `--reruns 0`, and once
-more with the chaos delay (`-p chaos --chaos-delay S`, server/tests/chaos.py). `perf` and `quarantine` tests are left
-out of every round. The result is written to `--out` as
+more with the chaos delay (`-p chaos --chaos-delay S --chaos-seed N`, server/tests/chaos.py). A test that failed in the
+chaos round and in no plain round runs once more with the same seed: it counts only when it fails again, and the one that
+does not is listed as `unconfirmed`. `perf` and `quarantine` tests are left out of every round. The result is written to
+`--out` as
 
-    {"files": [...], "runs": 10, "chaos_delay": 0.3, "failures": [{"nodeid", "run", "mode", "text"}]}
+    {"files": [...], "runs": 10, "chaos_delay": 0.3, "seed": 1234, "complete": true,
+     "failures": [{"nodeid", "run", "mode", "text"}], "unconfirmed": ["nodeid", ...]}
+
+`seed` is there when the chaos round ran (replay it with `-p chaos --chaos-delay S --chaos-seed N`); `complete` is false when
+the budget stopped a planned round, the confirming one included.
 
 and the exit code is 0 whatever the tests do: the job is not required, mifal reads the report and comments on the PR
 (docs/flaky-tests.md). `--budget-minutes M` ends it in time on a PR that changes many files: a round starts only when it
@@ -17,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import re
 import shlex
 import signal
@@ -88,38 +95,70 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--runner", default=f"{shlex.quote(sys.executable)} -m pytest", help="the pytest command")
     ap.add_argument("--out", default="stability.json")
     ap.add_argument("--budget-minutes", type=float, default=None, help="stop in time and report the rounds that ran (default: no limit)")
+    ap.add_argument("--seed", type=int, default=None, help="the chaos seed (default: random; the report holds it)")
     args = ap.parse_args(argv)
     runner = shlex.split(args.runner)
     files = changed_tests(args.base)
-    result: dict = {"files": [os.path.relpath(f) for f in files], "runs": args.runs, "chaos_delay": args.chaos_delay, "failures": []}
+    result: dict = {"files": [os.path.relpath(f) for f in files], "runs": args.runs, "chaos_delay": args.chaos_delay,
+                    "complete": True, "failures": [], "unconfirmed": []}
     if files:
+        seed = args.seed if args.seed is not None else random.SystemRandom().randrange(1, 2**31)
+        chaos = ["-p", "chaos", "--chaos-delay", str(args.chaos_delay), "--chaos-seed", str(seed)]
         rounds = [("plain", run, []) for run in range(1, args.runs + 1)]
         if args.chaos_delay > 0:
-            rounds.append(("chaos", 1, ["-p", "chaos", "--chaos-delay", str(args.chaos_delay)]))
+            rounds.append(("chaos", 1, chaos))
         end = None if args.budget_minutes is None else time.monotonic() + args.budget_minutes * 60
         done: list[str] = []
         longest = 0.0
+        stopped = False
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, ["tests", os.environ.get("PYTHONPATH", "")]))}
         with tempfile.TemporaryDirectory() as tmp:
-            for mode, run, extra in rounds:
+
+            def play(mode: str, run: int, extra: list[str], name: str) -> list[dict] | None:
+                """One round; None when the budget stopped it."""
+                nonlocal longest
                 started = time.monotonic()
                 if end is not None and end - started < longest:
-                    break
-                report = Path(tmp) / f"{mode}-{run}.xml"
+                    return None
+                report = Path(tmp) / f"{name}.xml"
                 if not run_pytest(runner, files, extra, report, env, None if end is None else max(end - started, 0.0)):
-                    break
+                    return None
                 longest = max(longest, time.monotonic() - started)
+                return failures_of(report, run, mode)
+
+            for mode, run, extra in rounds:
+                found = play(mode, run, extra, f"{mode}-{run}")
+                if found is None:
+                    stopped = True
+                    break
                 done.append(mode)
-                result["failures"] += failures_of(report, run, mode)
+                result["failures"] += found
+            plain = {f["nodeid"] for f in result["failures"] if f["mode"] == "plain"}
+            chaos_only = {f["nodeid"] for f in result["failures"] if f["mode"] == "chaos"} - plain
+            if chaos_only and "chaos" in done:
+                again = play("chaos", 1, chaos, "chaos-confirm")  # the same seed: only a failure that comes back counts
+                if again is None:
+                    stopped = True
+                    result["unconfirmed"] = sorted(chaos_only)
+                    result["failures"] = [f for f in result["failures"] if f["nodeid"] not in chaos_only]
+                else:
+                    back = {f["nodeid"] for f in again}
+                    result["unconfirmed"] = sorted(chaos_only - back)
+                    result["failures"] = [f for f in result["failures"] if f["nodeid"] not in chaos_only - back]
         result["runs"] = done.count("plain")
         result["chaos_delay"] = args.chaos_delay if "chaos" in done else 0.0
-        if len(done) < len(rounds):
+        if "chaos" in done:
+            result["seed"] = seed
+        result["complete"] = not stopped and len(done) == len(rounds)
+        if not result["complete"]:
             print(f"{'::notice::' if os.environ.get('GITHUB_ACTIONS') else ''}stability: {len(done)} of {len(rounds)} rounds over "
                   f"{len(files)} file(s) fit in {args.budget_minutes:g} minutes")
     Path(args.out).write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(f"stability: {len(files)} file(s), {len(result['failures'])} failure(s)")
     for f in result["failures"]:
         print(f"  {f['nodeid']} (run {f['run']}, {f['mode']})")
+    for nodeid in result["unconfirmed"]:
+        print(f"  {nodeid} (failed once with the delays, not again with seed {result.get('seed')}: not counted)")
     return 0
 
 

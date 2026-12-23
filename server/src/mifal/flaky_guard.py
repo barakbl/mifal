@@ -32,7 +32,8 @@ NOTICE_WINDOW = timedelta(hours=1)  # a second trip within this updates the noti
 NOTICE_SHOWN = timedelta(hours=6)
 CHECK = "Check the machine (open files, disk, load)."
 SOURCE_WORD = {"base": "base run", "retry": "CI retry", "rerun": "CI rerun", "check": "Tests step", "repair": "Repair step",
-               "nightly": "nightly hunt", "main": "main rerun", "pr": "PR run"}
+               "nightly": "nightly hunt", "main": "main rerun", "pr": "PR run",
+               "stability": "stability job"}
 
 
 def _now() -> datetime:

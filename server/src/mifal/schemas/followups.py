@@ -86,7 +86,7 @@ class FlakyOccurrence(BaseModel):
     head: str = ""
     run_url: str = ""
     date: str = ""
-    source: str = ""  # retry | rerun | quarantine-job (CI) | check (a local check) | repair (a Repair step's flake verdict) | nightly (the nightly flake hunt) | base (a base-commit run)
+    source: str = ""  # retry | rerun | quarantine-job (CI) | check (a local check) | repair (a Repair step's flake verdict) | nightly (the nightly flake hunt) | base (a base-commit run) | stability (the PR's stability job)
     run: str = ""  # local sources: "<ticket>/<seq>"
     step: str = ""
     both_attempts_failed: bool = False

@@ -16,7 +16,7 @@ from mifal.initialize import OLD_AGENT_SEED_HASHES, _seed_files
 #: `OLD_AGENT_SEED_HASHES[name]` (and a line to `_SEED_UPDATE_NOTES`), then set the pin to the new hash.
 CURRENT: dict[str, str] = {
     "agent-challenger.md": "2060a89476795d40a81f5b2cc86fe1b492b94c32da3fffde0c6235b512002493",
-    "agent-coder.md": "6d5b09b784597e5c458fba4930e09a426c6e84c048d266fce2a5db3d3a99eb75",
+    "agent-coder.md": "858915ce30141a97ade878cc961491a8007c5d659db57b646b9718b9479e9e68",
     "agent-data.md": "4bcce46b2d9d2581bea0037e1003e33eae4beb5b56c9e42b885203dbf920b056",
     "agent-designer.md": "4ca6c0a62c15d94c92fec803157fb7784ae75aca21aaf26dffc02be810e059ef",
     "agent-docs.md": "491c2f3b148512d58dd7521449c3c1110696564ec4f931df8403e9b8d8805959",

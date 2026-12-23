@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from .. import flaky, flaky_guard
+from .. import flaky, flaky_guard, stability
 from .. import merge_ci
 from .. import merge_manager as mm
 from ..schemas import CheckNode, CheckRunResult, PrRef, RunRecord, StepRecord
@@ -40,6 +40,10 @@ _RERUN_SETTLE_S = 120.0
 #: GitHub requests in a row that may fail (timeout, dropped connection, 5xx) before the step gives up, and the backoff cap
 _GITHUB_ERRORS_MAX = 5
 _BACKOFF_CAP_S = 60.0
+
+#: #1373: how long a green step waits for the `stability` job of the repo, and how many Coder rounds an unstable changed test gets
+_STABILITY_WAIT_S = 300.0
+_STABILITY_ROUNDS_MAX = 2
 
 #: the clock and the sleep of the wait, so tests run it without real waits
 _clock = time.monotonic
@@ -480,7 +484,7 @@ async def _wait(
         if settled:
             settle = None
             if all(c.state == "success" for c in sel):
-                return await _green(ex, step, number, head, local_head, failed_before)
+                return await _green(ex, step, number, head, local_head, failed_before, checks)
             outcome = await _red(ex, step, number, head, sel, rerun_flaky, failed_before, unread, flaky_, deadline)
             if outcome == "wait":
                 settle = (_snapshot(sel), _clock())
@@ -543,8 +547,10 @@ async def _read(ex: "RunExecutor", head: str, prior: dict[str, int]) -> merge_ci
 
 async def _green(
     ex: "RunExecutor", step: StepRecord, number: int, head: str, local_head: str, failed_before: dict[str, int],
+    checks: list[GhCheck] | None = None,
 ) -> str:
-    """Every check passed. The tests that failed and passed (the job's own retry, or the re-run) go to the flaky registry."""
+    """Every check passed. The tests that failed and passed (the job's own retry, or the re-run) go to the flaky registry.
+    A repo with a `stability` job then waits a little for it (#1373): a changed test it found not stable goes to the Coder."""
     r, env = ex.record, ex.env
     read = await _read(ex, head, failed_before)
     flakes = [f[0] for f in read.flakes]
@@ -562,19 +568,20 @@ async def _green(
         if test_id not in flakes:
             continue
         text = str(read.excerpts.get(test_id, "")) or read.retried.get(test_id, "")
-        try:
-            await merge_ci.record_ci_flake(
-                env.engine, env.ports.github, env, env.ports.git, test_id, pr=number, head=head,
-                run_url=read.scan.run_url, source="pr", both=both, excerpt=text, run=f"{r.ticket}/{r.seq}", step=step.id,
-                label=flaky_guard.SOURCE_WORD["pr"], attention=env.bus.attention, brain_env=lambda: env,
-                tickets=env.flake_tickets)
-        except Exception:  # noqa: BLE001 - the registry never fails a green run
-            log.exception("could not record the flake %s", test_id)
+        await _record_flake(ex, step, number, head, read.scan.run_url, test_id, "pr", both, text)
+    unstable_left = 0
+    if checks is not None:
+        outcome, recorded, unstable_left = await _stability_gate(ex, step, number, head, local_head, checks, read.scan.run_url)
+        if outcome is not None:
+            return outcome
+        flakes += recorded
     step.ci_flaky = sorted(flakes)
     step.ci_reran = bool(r.ci_reruns.get(head))
     step.summary = f"CI passed on {head[:7]}" + (" after re-running the failed jobs" if step.ci_reran else "")
     if flakes:
         step.summary += f" · {len(flakes)} flaky test{'s' if len(flakes) != 1 else ''} recorded"
+    if unstable_left:
+        step.summary += f" · {unstable_left} changed test{'s' if unstable_left != 1 else ''} still not stable"
     ex._event("info", step.summary, step=step.id)
     result = CheckRunResult(
         status="pass", summary=step.summary,
@@ -582,6 +589,155 @@ async def _green(
     )
     _write(ex, step, result)
     return "pass"
+
+
+async def _record_flake(
+    ex: "RunExecutor", step: StepRecord, number: int, head: str, run_url: str, test_id: str, source: str, both: bool, text: str,
+) -> None:
+    """One flake of the run's CI step into the flaky machinery (the registry, the note, the fix ticket, the comment)."""
+    r, env = ex.record, ex.env
+    try:
+        await merge_ci.record_ci_flake(
+            env.engine, env.ports.github, env, env.ports.git, test_id, pr=number, head=head,
+            run_url=run_url, source=source, both=both, excerpt=text, run=f"{r.ticket}/{r.seq}", step=step.id,
+            label=flaky_guard.SOURCE_WORD[source], attention=env.bus.attention, brain_env=lambda: env,
+            tickets=env.flake_tickets)
+    except Exception:  # noqa: BLE001 - the registry never fails a green run
+        log.exception("could not record the flake %s", test_id)
+
+
+async def _stability_gate(
+    ex: "RunExecutor", step: StepRecord, number: int, head: str, local_head: str, checks: list[GhCheck], run_url: str,
+) -> tuple[str | None, list[str], int]:
+    """#1373: the required checks are green and the repo has a `stability` job. Wait for it (at most `_STABILITY_WAIT_S`),
+    read its report and judge the tests it found not stable. Returns `(outcome, recorded, left)`: `fail` when a test this PR
+    added or changed goes back to the Coder; else None, the tests recorded as flaky and how many changed ones are left over
+    the round cap. A job that is late, has no report, an unreadable one or one cut short changes nothing; so does any error."""
+    if not any(c.name == mm.STABILITY_CHECK for c in checks):
+        return None, [], 0
+    try:
+        return await _judge_stability(ex, step, number, head, local_head, checks, run_url)
+    except Exception:  # noqa: BLE001 - the stability job only warns: nothing it does fails a green run
+        log.exception("could not judge the stability report of %s", head[:7])
+        return None, [], 0
+
+
+async def _judge_stability(
+    ex: "RunExecutor", step: StepRecord, number: int, head: str, local_head: str, checks: list[GhCheck], run_url: str,
+) -> tuple[str | None, list[str], int]:
+    r, env = ex.record, ex.env
+    gh, git = env.ports.github, env.ports.git
+    assert gh is not None and git is not None and r.worktree is not None
+    job = next(c for c in checks if c.name == mm.STABILITY_CHECK)
+    deadline = _clock() + _STABILITY_WAIT_S
+    while job.state == "pending":
+        if _clock() >= deadline:
+            ex._event("info", f"The stability job of {head[:7]} is still running: not waiting longer", step=step.id)
+            return None, [], 0
+        step.summary = "Waiting for the stability job"
+        ex._save(step)
+        await _sleep(mm._WAIT_INTERVAL_S)
+        job = next((c for c in await _call(gh.list_checks, head) if c.name == mm.STABILITY_CHECK), job)
+    run_id, _url = merge_ci.run_id_of([job])
+    if run_id is None:
+        return None, [], 0
+    report = stability.parse(await asyncio.to_thread(gh.run_report, run_id, merge_ci.STABILITY_REPORT))
+    if report is None or not report.complete or not report.unstable:
+        return None, [], 0
+    worktree = env.project.root / r.worktree
+    base = r.base_branch or env.settings.base_branch or "main"
+    async with env.git("reading the tests the stability job found"):
+        try:
+            await _call(git.fetch, base)
+            base_ref = await _call(git.merge_base, f"origin/{base}", local_head, worktree)
+        except (RunFailure, GitError):
+            base_ref = r.base_sha or ""
+        changed: list[str] = []
+        older: list[str] = []
+        for tid in report.failures:
+            kind = await _changed_or_older(ex, worktree, local_head, base_ref, tid)
+            if kind == "changed":
+                changed.append(tid)
+            elif kind == "older":
+                older.append(tid)
+    coder = ex._fail_coder(step.node_id)
+    capped = bool(changed) and (r.stability_rounds >= _STABILITY_ROUNDS_MAX or coder is None)
+    # one batch through the mass-flake guard: the older tests, and the changed ones when no Coder round is left
+    recorded = await _record_unstable(ex, step, number, head, run_url, older + (changed if capped else []), report)
+    if not changed:
+        return None, recorded, 0
+    if capped:
+        why = f"{len(changed)} changed test{'s' if len(changed) != 1 else ''} still not stable: {', '.join(changed[:5])}"
+        ex._event("warning", why + (" after the Coder's rounds" if coder is not None else ""), step=step.id, pr=number)
+        return None, recorded, len(changed)
+    r.stability_rounds += 1
+    ex._uncounted_fail = step.id  # not a CI failure: no retry of the fail edge is used
+    lines = []
+    failing = []
+    for tid in changed:
+        where = ", ".join(report.failures[tid][:4])
+        text = report.text.get(tid, "").strip()
+        lines.append(f"- `{tid}` failed in: {where}\n```\n{text[-1200:]}\n```")
+        failing.append({"test": tid, "message": f"failed in: {where}\n{text}"})
+    replay = ""
+    if report.seed is not None and report.chaos_delay:
+        replay = (f"\n\nThe round with delays used seed {report.seed}. Replay it from `server/`: "
+                  f"`PYTHONPATH=\"tests${{PYTHONPATH:+:$PYTHONPATH}}\" uv run pytest -p chaos --chaos-delay {report.chaos_delay:g} "
+                  f"--chaos-seed {report.seed} {' '.join(changed[:3])}`.")
+    ex._node_change[coder[0].id] = (
+        "**A test this PR added or changed is not stable.** The stability job ran the changed test files "
+        f"{report.runs} times without a retry and once with random delays, and these tests failed:\n\n" + "\n".join(lines) + replay
+        + "\n\nFind the cause and fix it (docs/flaky-tests.md, \"What made the tests flaky\"): wait for the event, not for a "
+        "while; use `timing.StillClock`; check the field that matters, not a whole dump. Do not skip, retry or loosen the test.")
+    step.summary = f"{len(changed)} changed test{'s' if len(changed) != 1 else ''} not stable: {', '.join(changed[:5])}"
+    _write(ex, step, CheckRunResult(
+        status="fail", summary=step.summary, failed_tests=changed,
+        details={"head": head, "seed": report.seed, "failing": failing, "older_recorded": recorded, "run_url": run_url}))
+    ex._event("error", step.summary + ": the Coder fixes them", step=step.id, pr=number)
+    return "fail", recorded, 0
+
+
+async def _record_unstable(
+    ex: "RunExecutor", step: StepRecord, number: int, head: str, run_url: str, tids: list[str], report: stability.Report,
+) -> list[str]:
+    """Tests the stability job found not stable go to the flaky registry through the guard, as one batch (so that a broken
+    round with many failures trips the mass-flake guard); the ids recorded."""
+    r, env = ex.record, ex.env
+    if not tids:
+        return []
+    ids = [flaky.clean_id(t) for t in tids]
+    try:
+        allowed = set(await asyncio.to_thread(
+            flaky_guard.admit, env.engine, "stability", head, ids, retried=len(ids),
+            excerpts={t: report.text.get(o, "") for t, o in zip(ids, tids)}, on_change=env.bus.attention,
+            run=f"{r.ticket}/{r.seq}", event=lambda kind, msg: ex._event(kind, msg, step=step.id)))
+    except Exception:  # noqa: BLE001 - the registry never fails a green run
+        log.exception("could not check the unstable tests of %s", head[:7])
+        return []
+    done: list[str] = []
+    for tid, cid in zip(tids, ids):
+        if cid in allowed:
+            await _record_flake(ex, step, number, head, run_url, tid, "stability", False, report.text.get(tid, ""))
+            done.append(cid)
+    return done
+
+
+async def _changed_or_older(ex: "RunExecutor", worktree: Any, head_ref: str, base_ref: str, tid: str) -> str | None:
+    """`changed` when the test is new or its own code differs from the base, `older` when it is the same, None when the file
+    is not in the branch (the id is not read from a path we know)."""
+    git = ex.env.ports.git
+    assert git is not None
+    file = tid.split("::")[0]
+    for path in (f"server/{file}", file):
+        now = await _call(git.show_file, head_ref, path, worktree)
+        if now is None:
+            continue
+        code = stability.test_code(now, tid)
+        if code is None:
+            return "older"  # not parsable or not found by name: not proven to be ours
+        before = await _call(git.show_file, base_ref, path, worktree) if base_ref else None
+        return "changed" if before is None or stability.test_code(before, tid) != code else "older"
+    return None
 
 
 async def _red(

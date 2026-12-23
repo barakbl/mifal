@@ -38,7 +38,21 @@ No test is skipped by the local suite. CI retries server tests once and mifal re
 From 28 Nov to 21 Dec 2026, 1,511 full CI runs held 221 flakes (failed, then passed on the same commit) in 92 different
 tests. Fixing them one test at a time did not converge: each fix was right, but most of the new ones (26 of 37 on 18-21 Dec)
 came from two habits of the shared fixtures (the first two below), which hit another test each time. The other 11 had causes of their own.
-`test_test_infra.py::test_no_test_runs_the_whole_engine_or_a_multiplied_clock` now rejects those two.
+`test_test_infra.py::test_no_test_runs_the_whole_engine_or_a_multiplied_clock` rejects those two with no exception. Since #1373 it
+also rejects two more habits, because repeating a test can't find a rare flake (a random id with `8765` in it fails 1 run in
+2,260, so 5 more runs find nothing) and a code check can:
+
+- **A sleep in a test:** `time.sleep(...)`, and `asyncio.sleep(x)` when `x` is not the constant 0. Wait for the event, poll
+  with a deadline (`wait_for`), or move a `timing.StillClock`.
+- **A short number that must not be somewhere:** a constant of at most 5 characters, only digits and `a`-`f`, with at least one
+  digit, that a test looks for with `not in`, or with `in` under a `not` (`assert not [k for k, v in env.items() if "8765" in v]`),
+  in something that is not a literal list, tuple, set or dict. `in` without a `not` is fine: chance can't make it fail. Check
+  the field or text that matters (see "A short number or word in a dump", below).
+
+What the tests held when the check came in is on two lists in `test_test_infra.py` (`SLEEPS`, `SHORT_NUMBERS`: a count per file).
+A file may not get more than its count, and the check also fails when a count is too high, so the lists only get shorter: lower
+the count when you remove one. A line that must stay carries `# flaky-ok: <reason>` (on any line of its statement); without a
+reason it counts as a hit. The check is marked `# mifal: guard`, so the run's Run tests step runs it before the PR.
 
 ### A still engine
 
@@ -313,13 +327,27 @@ like a retry in a PR. The hunt's jobs never count for main's health (`base_healt
 ### Stability of changed tests on a PR
 
 The `stability` job of `ci.yml` (pull requests only, `continue-on-error`, not in the `test` gate) runs every added or
-changed `server/tests/test_*.py` 5 times with `--reruns 0` and once with the chaos delay, in parallel (`-n auto`,
-`scripts/stability.py`), and uploads `stability-report`. It has 12 minutes: a PR that changes many test files gets the rounds
-that fit, and the report says how many ran. `perf` and `quarantine` tests are left out of every round, the chaos round too (as in the `test` job: `-m "not quarantine and not perf"`):
-the chaos delay would only fail a speed test. A file with only such tests is not a failure. mifal's merge never waits for it: running, failed or timed out,
-it is not a counted check (`merge_manager.OPTIONAL_CHECKS`, like `quarantine`). When a test failed in any run, mifal posts one comment per PR head (`<!-- mifal:stability:... -->`,
-like the test-time warning) and the run's Merge section shows "Not stable: ...". The merge is not blocked. When the job has been quiet
-for a week, make it required: `docs/ci.md`, "Making the stability job required".
+changed `server/tests/test_*.py` 5 times with `--reruns 0` and once with the chaos delay and a seed (`-p chaos --chaos-delay 0.3
+--chaos-seed N`), in parallel (`-n auto`, `scripts/stability.py`), and uploads `stability-report`. It has 12 minutes: a PR that
+changes many test files gets the rounds that fit. `perf` and `quarantine` tests are left out of every round, the chaos round too (as in the `test` job: `-m "not quarantine and not perf"`):
+the chaos delay would only fail a speed test. A file with only such tests is not a failure.
+
+A test that failed in the chaos round and in no plain round runs once more with the same seed. Only when it fails again does it
+count (`failures`); one that does not is listed as `unconfirmed` and is not a finding. The report holds the `seed` (replay it with the
+flags above) and `complete`: false when the budget stopped a planned round, the confirming one included.
+
+mifal's merge never waits for it: running, failed or timed out, it is not a counted check (`merge_manager.OPTIONAL_CHECKS`, like
+`quarantine`). When a test failed in any run, mifal posts one comment per PR head (`<!-- mifal:stability:... -->`, like the
+test-time warning) and the run's Merge section shows "Not stable: ...". The merge is not blocked.
+
+**Before the merge (#1373).** The run's GitHub CI step does read the job. When the required checks are green and the repo has a
+`stability` job, the step waits for it at most 5 more minutes, then reads the report. A job that is late, failed without a report,
+was cut short (`complete` is false) or has a report that can't be read changes nothing. Each test in `failures` is sorted by its own
+code (the test function with its decorators, against the merge base): a test this PR **added or changed** fails the step, and the
+Coder gets the test, the rounds it failed in, the failure text and the seed, as for a CI failure (no CI retry is used); an **older
+test in a changed file** goes to the flaky registry (source `stability`) and the step goes on. At most two Coder rounds per run for
+this (`RunRecord.stability_rounds`): after that the run goes on with the warning and the test is recorded as flaky too.
+When the job has been quiet for a week, make it required: `docs/ci.md`, "Making the stability job required".
 
 ### A short number or word in a dump that holds random ids and times
 
