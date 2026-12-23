@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheckIcon, CircleXIcon, LoaderCircleIcon, MoreHorizontalIcon, PlusIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -87,6 +87,9 @@ export function SandboxesSection({ repo }: { repo: string }) {
   const list = useQuery({ queryKey: qk.sandboxes(repo), queryFn: () => api.getSandboxes(repo) })
   const [wizard, setWizard] = useState<{ target?: SandboxSetupTarget } | null>(null)
   const [removing, setRemoving] = useState<SandboxView | null>(null)
+  // The title keeps the last name while the dialog animates closed.
+  const lastRemoved = useRef<SandboxView | null>(null)
+  if (removing) lastRemoved.current = removing
   const [testing, setTesting] = useState<string | null>(null)
   const refresh = () => qc.invalidateQueries({ queryKey: qk.sandboxes(repo) })
 
@@ -150,7 +153,7 @@ export function SandboxesSection({ repo }: { repo: string }) {
       <AlertDialog open={!!removing} onOpenChange={(o) => { if (!o && !remove.isPending) setRemoving(null) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove sandbox {removing?.name}?</AlertDialogTitle>
+            <AlertDialogTitle>Remove sandbox {(removing ?? lastRemoved.current)?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
               Its folder under <code className="font-mono">.mifal/sandbox/</code> is deleted. A Verify that uses it will need another sandbox.
             </AlertDialogDescription>

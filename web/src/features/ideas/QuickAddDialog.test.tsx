@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
@@ -23,15 +23,16 @@ beforeEach(() => {
 })
 
 describe('QuickAddButton', () => {
-  it('opens a modal with one field, saves with source header and toasts the suggested tags', async () => {
+  it('opens a popover with one field, saves with source header and shows the saved notice with the suggested tags', async () => {
     m.createIdea.mockResolvedValue({ idea: makeIdea(3, { tags: ['ui'] }), suggested_tags: ['ui'] })
     renderButton()
     await userEvent.click(screen.getByRole('button', { name: 'Quick add idea' }))
     await userEvent.type(await screen.findByLabelText('New idea'), 'Dark mode')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(m.createIdea).toHaveBeenCalledWith('widgets', { text: 'Dark mode', source_kind: 'header' }))
-    await waitFor(() => expect(custom).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(screen.queryByLabelText('New idea')).toBeNull())
+    expect(await screen.findByTestId('idea-saved')).toHaveTextContent('Saved to Spark.')
+    expect(screen.getByRole('button', { name: '#ui' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('New idea')).toBeNull()
   })
 
   it('shows a failure under the field and keeps the text', async () => {
@@ -86,9 +87,7 @@ describe('QuickAddButton', () => {
     renderButton()
     await userEvent.click(screen.getByRole('button', { name: 'Quick add idea' }))
     await userEvent.type(await screen.findByLabelText('New idea'), 'Dark mode{Enter}')
-    await waitFor(() => expect(custom).toHaveBeenCalledTimes(1))
-    render((custom.mock.calls[0][0] as () => React.ReactElement)())
-    await userEvent.click(screen.getByRole('button', { name: '#ui' }))
+    await userEvent.click(await screen.findByRole('button', { name: '#ui' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/tags were not saved/i)))
     errSpy.mockRestore()
   })

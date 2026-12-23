@@ -14,8 +14,9 @@ from pathlib import Path
 
 from sqlmodel import Session, col, select
 
-from .db import IdeaBriefVersionRow, IdeaFileRow, IdeaLinkRow, IdeaNoteRow, IdeaRow, IssueRow, RunRow, utcnow
+from .db import IdeaBriefVersionRow, IdeaFileRow, IdeaLinkRow, IdeaNoteRow, IdeaRow, IssueRow, RunRow, TriageRow, utcnow
 from .config import Project
+from .runtime.states import is_listed_active
 
 STARTER_TAGS = ["ui", "feature", "architecture", "app", "infra", "bug", "research"]
 MAX_TAGS = 12
@@ -190,6 +191,43 @@ def ticket_state(s: Session, number: int | None) -> str | None:
         merged = s.exec(select(RunRow.id).where(RunRow.issue_number == number, RunRow.pr_state == "merged")).first()
         return "merged" if merged is not None else "closed"
     return "open"
+
+
+def ticket_progress(s: Session, numbers: list[int]) -> dict[int, dict]:
+    """Where the tickets stand, for all of `numbers` in three queries (#1304: the list must not cost a query per idea).
+    Each value: title, state (open|closed|merged|None), column, board, step (ticket|queued|running|pr|merged), pr_number."""
+    out: dict[int, dict] = {}
+    if not numbers:
+        return out
+    issues = {i.number: i for i in s.exec(select(IssueRow).where(col(IssueRow.number).in_(numbers)))}
+    runs: dict[int, RunRow] = {}
+    for r in s.exec(select(RunRow).where(col(RunRow.issue_number).in_(numbers)).order_by(col(RunRow.id))):
+        if r.issue_number is not None and r.kind != "explore":
+            runs[r.issue_number] = r  # the newest run wins
+    boards = {t.number: t.board for t in s.exec(select(TriageRow).where(col(TriageRow.number).in_(numbers)))}
+    for n in numbers:
+        issue, run = issues.get(n), runs.get(n)
+        if issue is None:
+            out[n] = {"title": "", "state": None, "column": "", "board": "", "step": "ticket", "pr_number": None}
+            continue
+        merged = run is not None and run.pr_state == "merged"
+        state = ("merged" if merged else "closed") if issue.state == "closed" else "open"
+        if state == "merged":
+            step, column = "merged", "Done"
+        elif state == "closed":
+            step, column = "ticket", "Closed"
+        elif run is not None and run.pr_state == "open":
+            step, column = "pr", "In review"
+        elif run is not None and run.status == "running":
+            step, column = "running", "In progress"
+        elif run is not None and is_listed_active(run.status):
+            step, column = "queued", "Queued"
+        else:
+            step, column = "ticket", "Ready" if issue.ready_since is not None else "Backlog"
+        board = issue.workflow_id or boards.get(n) or (run.workflow_id if run is not None else "") or ""
+        out[n] = {"title": issue.title, "state": state, "column": column, "board": board, "step": step,
+                  "pr_number": run.pr_number if run is not None else None}
+    return out
 
 
 # -- files ----------------------------------------------------------------------------------------

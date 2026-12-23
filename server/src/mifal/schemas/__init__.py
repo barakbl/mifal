@@ -841,6 +841,8 @@ from .ideas import IdeaNote as IdeaNote
 from .ideas import IdeaPatch as IdeaPatch
 from .ideas import IdeaSource as IdeaSource
 from .ideas import IdeaStatus as IdeaStatus
+from .ideas import IdeaTicket as IdeaTicket
+from .ideas import IdeaTicketStep as IdeaTicketStep
 from .ideas import IdeaView as IdeaView
 from .ideas import MAX_IDEA_TEXT as MAX_IDEA_TEXT
 from .ideas import NewIdea as NewIdea

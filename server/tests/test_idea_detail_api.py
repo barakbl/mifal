@@ -193,3 +193,68 @@ def test_unknown_idea_is_404_everywhere(client):
     for method, tail in (("get", "/brief/versions"), ("post", "/close"), ("post", "/reopen"), ("get", "/sketch")):
         r = getattr(client, method)(url(999, tail), **({"json": {}} if method == "post" else {}))
         assert r.status_code == 404, tail
+
+
+def test_the_detail_gives_the_ticket_progress_per_ticket(client):
+    n = add(client)
+    client.patch(url(n), json={"maturity": "in_work", "ticket_number": 123})
+    ctx = ctx_of(client)
+    with Session(ctx.engine) as s:
+        s.add(IssueRow(number=123, title="Address autocomplete", state="open", workflow_id="development"))
+        s.add(IssueRow(number=124, title="Second half", state="open"))
+        s.add(RunRow(ticket=123, seq=1, status="succeeded", kind="issue", issue_number=123, pr_number=131, pr_state="open"))
+        s.commit()
+    got = client.get(url(n)).json()
+    assert (got["ticket_column"], got["ticket_board"]) == ("In review", "development")
+    one = got["tickets"][0]
+    assert (one["number"], one["step"], one["pr_number"], one["title"]) == (123, "pr", 131, "Address autocomplete")
+    with Session(ctx.engine) as s:
+        s.get(IdeaRow, n).ticket_numbers_json = "[123, 124]"  # type: ignore[union-attr]
+        s.commit()
+    got = client.get(url(n)).json()
+    assert [(t["number"], t["step"]) for t in got["tickets"]] == [(123, "pr"), (124, "ticket")]
+
+
+def test_the_list_carries_file_counts_and_the_ticket_column(client):
+    n = add(client)
+    client.post(url(n, "/files"), params={"name": "a.png"}, content=b"\x89PNG", headers={"content-type": "image/png"})
+    client.post(url(n, "/files"), params={"name": "b.csv"}, content=b"x,y", headers={"content-type": "text/csv"})
+    client.patch(url(n), json={"maturity": "in_work", "ticket_number": 5})
+    with Session(ctx_of(client).engine) as s:
+        s.add(IssueRow(number=5, title="t", state="open"))
+        s.commit()
+    got = client.get(f"{R}/ideas").json()["ideas"][0]
+    assert got["file_count"] == 2 and got["image_count"] == 1
+    assert got["ticket_column"] == "Backlog" and got["ticket_state"] == "open"
+
+
+def test_the_list_costs_the_same_queries_for_one_and_two_hundred_ideas(client):
+    from sqlalchemy import event
+
+    def count_queries() -> int:
+        engine, seen = ctx_of(client).engine, []
+        listener = lambda *a: seen.append(1)  # noqa: E731
+        event.listen(engine, "before_cursor_execute", listener)
+        try:
+            assert client.get(f"{R}/ideas", params={"include_closed": "true"}).status_code == 200
+        finally:
+            event.remove(engine, "before_cursor_execute", listener)
+        return len(seen)
+
+    first = add(client)
+    client.patch(url(first), json={"maturity": "in_work", "ticket_number": 9})
+    one = count_queries()
+    for i in range(199):
+        n = add(client, f"idea {i}")
+        client.post(url(n, "/files"), params={"name": "a.txt"}, content=b"x", headers={"content-type": "text/plain"})
+        client.patch(url(n), json={"maturity": "in_work", "ticket_number": 100 + i})
+    assert count_queries() == one
+
+
+def test_patch_back_to_closed_can_restore_the_reason(client):
+    n = add(client)
+    client.post(url(n, "/close"), json={"reason": "not now"})
+    out = client.patch(url(n), json={"maturity": "shaping"}).json()
+    assert out["maturity"] == "shaping" and out["closed_reason"] is None
+    back = client.patch(url(n), json={"maturity": "closed", "closed_reason": "not now"}).json()
+    assert back["maturity"] == "closed" and back["closed_reason"] == "not now"

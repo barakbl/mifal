@@ -38,11 +38,11 @@ describe('IdeaDetailPage', () => {
   it('shows the title, chips, source and the six regions of a Spark', async () => {
     show({ source_kind: 'telegram', source_detail: 'voice note', tags: ['ui'] })
     expect(await screen.findByTestId('idea-title')).toHaveTextContent('Saved carts')
-    expect(screen.getByTestId('maturity-chip')).toHaveTextContent('Spark')
+    expect(screen.getByTestId('stepper-spark')).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByTestId('idea-source')).toHaveTextContent('Captured from Telegram · voice note')
     expect(screen.getByTestId('brief-empty')).toHaveTextContent('No brief yet')
-    for (const id of ['idea-notes', 'idea-files', 'idea-sketch', 'idea-links', 'idea-cost']) expect(screen.getByTestId(id)).toBeInTheDocument()
-    expect(screen.getByTestId('idea-cost')).toHaveTextContent('$0.00')
+    for (const id of ['idea-notes', 'idea-files', 'sketch-tile', 'idea-links', 'idea-cost']) expect(screen.getByTestId(id)).toBeInTheDocument()
+    expect(screen.getByTestId('idea-cost')).toHaveTextContent('$0.00 total')
   })
 
   it('shows a run source with its ticket linked and what it means', async () => {
@@ -68,19 +68,22 @@ describe('IdeaDetailPage', () => {
     expect(m.patchIdea).not.toHaveBeenCalled()
   })
 
-  it('In work shows the ticket, labelled and grouped actions, and no icon-only action', async () => {
+  it('In work shows the ticket, named icon actions and no Move to Triage', async () => {
     show({ maturity: 'in_work', ticket_number: 123, ticket_numbers: [123], ticket_state: 'open' })
     expect(await screen.findByTestId('ticket-banner')).toHaveTextContent('In work → #123')
-    expect(screen.getByTestId('ticket-banner')).toHaveTextContent('#123 is open')
+    expect(screen.getByTestId('ticket-banner')).toHaveTextContent('open')
     const row = screen.getByTestId('idea-action-row')
     const buttons = within(row).getAllByRole('button')
-    expect(buttons.map((b) => b.textContent)).toEqual(['Close idea', 'Delete'])
-    for (const b of [...buttons, ...within(screen.getByTestId('idea-jump-bar')).getAllByRole('button')]) expect(b.className).toContain('h-11')
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Close idea', 'Delete'])
+    for (const b of buttons) expect(b.className).toContain('size-11')
+    for (const b of within(screen.getByTestId('idea-jump-bar')).getAllByRole('button')) expect(b.className).toContain('h-11')
   })
 
   it('lists every ticket of a split idea', async () => {
     show({ maturity: 'in_work', ticket_number: 123, ticket_numbers: [123, 124, 125], ticket_state: 'open' })
-    expect(await screen.findByTestId('ticket-banner')).toHaveTextContent('split into 3 tickets: #123, #124, #125')
+    const banner = await screen.findByTestId('ticket-banner')
+    expect(banner).toHaveTextContent('split into 3 tickets')
+    expect(within(banner).getAllByTestId('ticket-line').map((l) => l.textContent)).toEqual(['#123open', '#124open', '#125open'].map((t) => expect.stringContaining(t.slice(0, 4))))
   })
 
   it('a ticket closed without merging offers Reopen idea and reopens nothing by itself', async () => {
@@ -96,7 +99,7 @@ describe('IdeaDetailPage', () => {
   it('a closed idea shows its reason and Reopen idea instead of Close', async () => {
     show({ maturity: 'closed', closed_reason: 'not now' })
     expect(await screen.findByTestId('closed-banner')).toHaveTextContent('not now')
-    const names = within(screen.getByTestId('idea-action-row')).getAllByRole('button').map((b) => b.textContent)
+    const names = within(screen.getByTestId('idea-action-row')).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
     expect(names).toEqual(['Reopen idea', 'Delete'])
   })
 
@@ -129,7 +132,7 @@ describe('IdeaDetailPage', () => {
     m.saveIdeaBrief.mockResolvedValue(makeIdea(7))
     m.ideaBriefVersions.mockResolvedValue({ versions: [{ version: 1, text: BRIEF, by: 'grill', created_at: '2026-12-01T10:00:00Z' }] })
     show({ maturity: 'shaping', brief: BRIEF, brief_versions: 1 })
-    expect(await screen.findByTestId('brief-version')).toHaveTextContent('v1 · after a grill')
+    expect(await screen.findByTestId('brief-version')).toHaveTextContent(/v1 · .* · updated after a grill/)
     await userEvent.click(screen.getByRole('button', { name: /Edit/ }))
     const save = screen.getByRole('button', { name: 'Save as v2' })
     expect(save).toBeDisabled()

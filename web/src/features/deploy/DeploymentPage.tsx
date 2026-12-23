@@ -26,9 +26,9 @@ const overallOf = (risks: DeployRisk[]): DeployRiskLevel => risks.reduce<DeployR
 /** one red line per reason a commit is risky; the suggestion to lower the risk is part of the line */
 function RiskLines({ risks }: { risks: DeployRisk[] }) {
   return (
-    <ul className="mt-1 space-y-1" data-testid="deploy-risk-lines">
+    <ul className="mt-1 space-y-1" data-testid="deploy-risk-lines" aria-label="Risks in this commit">
       {risks.map((r) => (
-        <li key={r.source + r.why} role="alert" data-level={r.level} className="flex items-start gap-1.5 border-l-2 border-status-fail bg-status-fail/10 py-1 pl-2 pr-2 text-xs text-status-fail-text">
+        <li key={r.source + r.why} data-level={r.level} className="flex items-start gap-1.5 border-l-2 border-status-fail bg-status-fail/10 py-1 pl-2 pr-2 text-xs text-status-fail-text">
           <ShieldAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span className="min-w-0 break-words">
             {r.why}
@@ -200,7 +200,9 @@ export default function DeploymentPage() {
   const configured = view?.configured ?? false
   const verified = !!rel?.verified
   const canDeploy = !!view && configured && !locked && !view.deploys_paused && !!rel && !deploy.isPending
-  const canVerify = !!view && view.sandbox_configured && !locked && !!rel && !verify.isPending
+  const pickedSandbox = view?.sandboxes.find((s) => s.name === sandboxPick)
+  const pickedBroken = pickedSandbox?.status === 'broken'
+  const canVerify = !!view && view.sandbox_configured && !locked && !!rel && !verify.isPending && !pickedBroken
   const deployWhy = !view ? undefined : !configured ? 'deploy-not-configured' : view.deploys_paused ? 'deploy-paused' : locked ? 'deploy-locked' : undefined
   const verifyWhy = !view ? undefined : locked ? 'deploy-locked' : !view.sandbox_configured ? 'deploy-no-sandbox' : undefined
   const toggle = (s: string) => setOff((cur) => { const n = new Set(cur); if (n.has(s)) n.delete(s); else n.add(s); return n })
@@ -243,10 +245,13 @@ export default function DeploymentPage() {
                   <CommitRow key={c.sha} c={c} on={!off.has(c.sha)} locked={locked} risks={risks.filter((r) => r.sha === c.sha)} onToggle={() => toggle(c.sha)} />
                 ))}
               </ul>
+              <p data-testid="deploy-without-caption" className="text-xs text-muted-foreground">
+                Unchecking a commit (“without”) only records the choice with the deployment and gives it to the agent. The deploy still ships every commit up to {short(sha)}.
+              </p>
               {off.size ? (
                 <p data-testid="deploy-without-note" className="flex items-start gap-1.5 text-xs text-status-warn-text">
                   <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                  {off.size} commit{off.size === 1 ? ' is' : 's are'} marked “without”. It is recorded with the deployment and given to the agent, but the deploy still ships every commit up to {short(sha)}: leave a commit out by picking an older one.
+                  {off.size} commit{off.size === 1 ? ' is' : 's are'} marked “without” and will still ship. To leave a commit out, pick an older one.
                 </p>
               ) : null}
             </section>
@@ -255,7 +260,7 @@ export default function DeploymentPage() {
               <h2 className="flex flex-wrap items-center gap-2 text-sm font-medium">
                 Overall risk <Pill tone={overall === 'high' ? 'fail' : overall === 'medium' ? 'warn' : 'ok'} testId="deploy-overall-level">{overall}</Pill>
               </h2>
-              <p className="text-sm text-muted-foreground">
+              <p role="status" data-testid="deploy-risk-summary" className="text-sm text-muted-foreground">
                 {risks.length
                   ? `${risks.length} risk${risks.length === 1 ? '' : 's'} found in ${new Set(risks.map((r) => r.sha)).size} of ${rel.commits.length} commit${rel.commits.length === 1 ? '' : 's'}. Each one is marked in red above.${off.size ? ' Commits marked “without” still ship, so they count.' : ''}`
                   : 'No risky change was found by the risk check. Run the risk report for the agent’s view.'}
@@ -264,7 +269,7 @@ export default function DeploymentPage() {
             </section>
 
             {summary ? <SummaryBlock summary={summary} agent={!!results.summary?.summary} /> : null}
-            <ReleasePanel release={rel} />
+            <ReleasePanel release={rel} hideKinds={['unverified']} />
 
             <section data-testid="deploy-agent" aria-label="Deployment agent" className="space-y-3 rounded-xl border p-4">
               <h2 className="text-sm font-medium">Deployment agent</h2>
@@ -303,14 +308,20 @@ export default function DeploymentPage() {
                     value={sandboxPick}
                     disabled={locked}
                     onChange={(e) => setPicked(e.target.value)}
-                    className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+                    aria-invalid={pickedBroken || undefined}
+                    className="h-9 rounded-lg border border-input bg-transparent px-2 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:text-sm dark:bg-input/30 dark:[&>option]:bg-popover max-md:h-11"
                   >
-                    {view.sandboxes.map((s) => <option key={s.name} value={s.name}>{s.name}{s.default ? ' (default)' : ''}{s.status === 'busy' ? ' · busy' : s.status === 'broken' ? ' · broken' : ''}</option>)}
+                    {view.sandboxes.map((s) => <option key={s.name} value={s.name} disabled={s.status === 'broken' && s.name !== sandboxPick}>{s.name}{s.default ? ' (default)' : ''}{s.status === 'busy' ? ' · busy' : s.status === 'broken' ? ' · broken' : ''}</option>)}
                   </select>
                 ) : null}
                 <Button type="button" variant="outline" data-testid="deploy-verify" disabled={!canVerify} aria-describedby={verifyWhy} onClick={() => verify.mutate()}>
-                  <ShieldCheckIcon className="size-4" aria-hidden />Verify in a sandbox
+                  <ShieldCheckIcon className="size-4" aria-hidden />{view.sandboxes.length > 1 && sandboxPick ? `Verify in ${sandboxPick}` : 'Verify in a sandbox'}
                 </Button>
+                {pickedBroken ? (
+                  <p role="alert" data-testid="deploy-sandbox-broken" className="basis-full break-words text-xs text-status-fail-text">
+                    Sandbox {sandboxPick} is broken: {pickedSandbox?.problems[0] ?? 'it cannot start'}. Fix it in the repo settings or pick another.
+                  </p>
+                ) : null}
                 {!confirming ? (
                   <Button type="button" data-testid="deploy-go" disabled={!canDeploy} aria-describedby={deployWhy} onClick={() => setConfirming(true)}>
                     <RocketIcon className="size-4" aria-hidden />Deploy

@@ -49,7 +49,7 @@ function Bubble({ m, next, busy, onDecide }: { m: IdeaChatMessage; next: number;
 
 /** Chat about one idea. It knows the brief, the files and the repo, and can only propose brief edits. Each answer is one
  *  model call that starts with Send and shows its cost under it. */
-export function ChatPanel({ idea, onClose }: { idea: Idea; onClose: () => void }) {
+export function ChatPanel({ idea }: { idea: Idea }) {
   const estimates = useEstimates().data ?? DEFAULT_ESTIMATES
   const chat = useIdeaChat(idea.id)
   const send = useSendChat(idea.id)
@@ -60,7 +60,7 @@ export function ChatPanel({ idea, onClose }: { idea: Idea; onClose: () => void }
   const messages = chat.data?.messages ?? []
   const next = idea.brief_versions + 1
 
-  useEffect(() => { end.current?.scrollIntoView?.({ block: 'end' }) }, [messages.length, send.isPending, send.isError])
+  useEffect(() => { end.current?.scrollIntoView?.({ block: 'nearest' }) }, [messages.length, send.isPending, send.isError])
 
   const ask = (t: string) => {
     const v = t.trim()
@@ -88,7 +88,7 @@ export function ChatPanel({ idea, onClose }: { idea: Idea; onClose: () => void }
   )
 
   return (
-    <AiSurface kind="sheet" testId="chat-panel" title="Chat" description="Talk the idea through. It can propose edits to the brief; you accept or reject them." onClose={onClose} footer={footer}>
+    <AiSurface testId="chat-panel" title="Chat" description="Talk the idea through. It can propose edits to the brief; you accept or reject them." footer={footer}>
       {chat.isError ? (
         <p role="alert" className="text-sm text-destructive">{chat.error.message}</p>
       ) : messages.length === 0 && !send.isPending && !send.isError ? (

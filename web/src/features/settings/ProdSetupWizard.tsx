@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CircleCheckIcon, CircleDashedIcon, CircleXIcon, LoaderCircleIcon, SendIcon, SkipForwardIcon } from 'lucide-react'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
@@ -127,9 +131,10 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
   const retry = () => chat.mutate(messages)
   const exists = apply.error instanceof HttpError && apply.error.status === 409
 
+  const [confirmClose, setConfirmClose] = useState(false)
   const close = (o: boolean) => {
     if (!o && apply.isPending) return
-    if (!o && stage === 'chat' && messages.length > 1 && !window.confirm('Close the wizard? This conversation will be discarded.')) return
+    if (!o && stage === 'chat' && messages.length > 1) { setConfirmClose(true); return }
     onOpenChange(o)
   }
 
@@ -261,6 +266,18 @@ export function ProdSetupWizard({ repo, open, onOpenChange }: { repo: string; op
           ) : null}
         </DialogFooter>
       </DialogContent>
+      <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+        <AlertDialogContent data-testid="prod-wizard-discard">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard conversation?</AlertDialogTitle>
+            <AlertDialogDescription>Closing the wizard discards this conversation. Nothing has been written.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="max-md:h-11">Keep chatting</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" className="max-md:h-11" onClick={() => { setConfirmClose(false); onOpenChange(false) }}>Discard</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   )
 }

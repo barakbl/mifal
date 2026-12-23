@@ -41,6 +41,9 @@ describe('TriageDialog', () => {
     expect(await screen.findByLabelText('Title')).toHaveValue('Saved carts')
     expect(m.previewIdeaTriage).toHaveBeenCalledWith('widgets', 7, false)
     expect(m.triageIdea).not.toHaveBeenCalled()
+    expect(screen.queryAllByTestId('triage-question')).toHaveLength(0) // the open questions start closed (D20)
+    expect(screen.getByTestId('triage-status')).toHaveTextContent('2 open · 2 ask me')
+    await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     for (const card of screen.getAllByTestId('triage-question')) expect(card).toHaveAttribute('data-choice', 'ask')
     expect(screen.getByTestId('triage-status')).toHaveTextContent('2 open · 2 ask me')
   })
@@ -48,6 +51,7 @@ describe('TriageDialog', () => {
   it('sends each choice: answer, coder decides with a constraint, drop', async () => {
     m.triageIdea.mockResolvedValue({ tickets: [{ number: 12, title: 'Saved carts', url: '', tags: [] }], umbrella: null, warnings: [] })
     open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Review' }))
     const [first, second] = await screen.findAllByTestId('triage-question')
     await userEvent.click(within(first).getByRole('radio', { name: 'Answer' }))
     await userEvent.type(within(first).getByLabelText(/Answer to/), 'The newer cart')
@@ -63,6 +67,7 @@ describe('TriageDialog', () => {
 
   it('Create waits for the answer of an Answer question', async () => {
     open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Review' }))
     const [first] = await screen.findAllByTestId('triage-question')
     await userEvent.click(within(first).getByRole('radio', { name: 'Answer' }))
     expect(screen.getByTestId('triage-create')).toBeDisabled()

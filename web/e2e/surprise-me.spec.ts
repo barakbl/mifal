@@ -82,26 +82,30 @@ const dialog = (page: Page) => page.getByTestId('surprise-dialog')
 const cards = (page: Page) => dialog(page).getByTestId('surprise-card')
 const SHOWN = async (page: Page) => { await expect(cards(page).first()).toBeVisible(); await noHorizontalScroll(page) }
 
+/** One violet button by the title opens the window; its first step asks for the focus and shows the price (D9). */
 async function start(page: Page, focus = '') {
   await page.goto(rp('/ideas'))
+  await page.getByTestId('surprise-open').click()
   if (focus) await page.getByLabel('Focus (optional)').fill(focus)
-  await page.getByRole('button', { name: 'Surprise me' }).click()
+  await dialog(page).getByTestId('surprise-start').getByRole('button', { name: 'Surprise me' }).click()
 }
 
 test.describe('Surprise me', () => {
   test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
   test.skip(({ isMobile }) => isMobile, 'it resizes to 360 px itself')
 
-  test('R44 the button, with a focus box and the expected cost; nothing runs before the click', async ({ page }) => {
+  test('D9 the button by the title, then a window whose first step is the focus box and the price; nothing runs before the click', async ({ page }) => {
     const s = await stub(page)
     await page.goto(rp('/ideas'))
+    await expect(page.getByLabel('Focus (optional)')).toHaveCount(0) // not on the page any more
+    await page.getByTestId('surprise-open').click()
     await expect(page.getByLabel('Focus (optional)')).toHaveAttribute('placeholder', 'something for onboarding')
     await expect(page.getByTestId('surprise-cost')).toContainText('~$0.50 · runs only when you click')
     expect(s.suggests).toEqual([])
-    await shoot(page, 'R44', 'surprise-me', 'the-button-with-an-optional-focus-box-so', async () => { await expect(page.getByTestId('surprise')).toBeVisible(); await noHorizontalScroll(page) })
+    await shoot(page, 'D9', 'surprise-me', 'three-cards-small-medium-bold-start', async () => { await expect(page.getByTestId('surprise-start')).toBeVisible(); await noHorizontalScroll(page) })
   })
 
-  test('R45 thinking: proposing, then the critic, and nothing else can be clicked', async ({ page }) => {
+  test('thinking: proposing, then the critic, and nothing else can be clicked', async ({ page }) => {
     const s = await stub(page, { hold: true })
     await start(page, 'something for onboarding')
     await expect(dialog(page).getByTestId('surprise-thinking')).toContainText('Proposing three features')
@@ -124,8 +128,8 @@ test.describe('Surprise me', () => {
     await expect(first.getByTestId('card-critic')).toContainText('Ugly')
     await expect(first.getByRole('button', { name: 'Idea + run · Development · ~$4' })).toBeVisible()
     await expect(dialog(page).getByTestId('surprise-round-cost')).toContainText('$0.42')
-    await shoot(page, 'R46', 'surprise-me', 'three-cards-small-medium-bold', async () => { await SHOWN(page) })
-    await shoot(page, 'R70', 'surprise-me', 'card-with-all-its-parts', async () => { await SHOWN(page) })
+    await shoot(page, 'D20', 'surprise-me', 'three-cards-small-medium-bold', async () => { await SHOWN(page) })
+    await shoot(page, 'D9', 'surprise-me', 'three-cards-small-medium-bold', async () => { await SHOWN(page) })
   })
 
   test('R47 a card’s evidence opens into linked items', async ({ page }) => {
@@ -192,7 +196,7 @@ test.describe('Surprise me', () => {
     await expect(cards(page).first().getByTestId('card-result')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(dialog(page)).toHaveCount(0)
-    await page.getByRole('button', { name: 'Show last round' }).click()
+    await page.getByTestId('surprise-open').click() // reopens on the last round
     await expect(cards(page)).toHaveCount(3)
     await expect(cards(page).first().getByTestId('card-result')).toBeVisible()
     expect(s.suggests).toHaveLength(1)

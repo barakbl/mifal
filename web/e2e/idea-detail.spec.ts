@@ -47,7 +47,7 @@ function baseIdea(over: Record<string, unknown> = {}): Stub['idea'] {
     id: 7, title: 'Saved carts should survive logging in on another device', maturity: 'spark', status: 'active', tags: ['feature'], source_kind: 'page', source_detail: '',
     brief: '', brief_versions: 0, notes: [{ id: 1, text: 'Saved carts should survive logging in on another device', via: 'page', created_at: '2026-12-18T09:00:00Z' }],
     ticket_number: null, closed_reason: null, ready_suggested: false, ticket_numbers: [], ticket_state: null, ticket_closed_unmerged: false, total_cost_usd: 0,
-    files: [], links: [], has_sketch: false, created_at: '2026-12-18T09:00:00Z', updated_at: '2026-12-18T09:00:00Z', ...over,
+    files: [], links: [], has_sketch: false, file_count: 0, image_count: 0, tickets: [], created_at: '2026-12-18T09:00:00Z', updated_at: '2026-12-18T09:00:00Z', ...over,
   } as Stub['idea']
 }
 
@@ -107,6 +107,7 @@ async function stub(page: Page, over: Record<string, unknown> = {}, versions: Ve
 }
 
 const file = (id: number, name: string, image: boolean, size = 180_000) => ({ id, name, mime: image ? 'image/png' : 'application/pdf', size, is_image: image, created_at: '2026-12-19T09:00:00Z' })
+const T123 = { number: 123, title: 'Address autocomplete at checkout', state: 'open', column: 'In review', board: 'Development', step: 'pr', pr_number: 131 }
 const SHAPING = { maturity: 'shaping', tags: ['feature', 'ui'], source_kind: 'telegram', source_detail: 'voice note, 18 Dec' }
 
 const open = async (page: Page) => {
@@ -119,72 +120,84 @@ test.describe('idea detail', () => {
   test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
   test.skip(({ isMobile }) => isMobile, 'it resizes to 360 px itself')
 
-  test('R14 Spark (one line): the title, chips, source and an empty brief', async ({ page }) => {
+  test('D13 Spark (one line): the title, chips, source and an empty brief', async ({ page }) => {
     await stub(page)
     await open(page)
-    await expect(page.getByTestId('maturity-chip')).toHaveText('Spark')
+    await expect(page.getByTestId('stepper-spark')).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByTestId('brief-empty')).toContainText('No brief yet')
-    await expect(page.getByTestId('idea-cost')).toContainText('$0.00')
-    await shoot(page, 'R14', 'idea-detail', 'spark-one-line', async () => { await expect(page.getByTestId('brief-empty')).toBeVisible() })
+    await expect(page.getByTestId('idea-cost')).toContainText('$0.00 total')
+    await expect(page.getByTestId('idea-source')).toHaveCount(0) // an idea from the page shows no source line
   })
 
-  test('R15 Shaping: notes, brief, files, sketch and links on one page', async ({ page }) => {
+  test('D13 D14 D16 D18 Shaping: head, two panes, paper notes, the brief, files and sketch in one card, links', async ({ page }) => {
     const s = await stub(page, { ...SHAPING, files: [file(1, 'checkout-flow.png', true), file(2, 'cart-research.pdf', false, 2.4 * MB)], has_sketch: true, total_cost_usd: 0.42, links: [{ id: 1, kind: 'url', target: 'https://example.com/cart-study', label: '' }, { id: 2, kind: 'idea', target: '3', label: '' }] },
       [ver(1, BRIEF_V1, 'ai')])
     s.idea.notes = [...(s.idea.notes as unknown[]), { id: 2, text: 'Guest carts too?', via: 'telegram', created_at: '2026-12-18T10:00:00Z' }]
     await open(page)
-    for (const id of ['idea-notes', 'idea-brief', 'idea-files', 'idea-sketch', 'idea-links']) await expect(page.getByTestId(id)).toBeVisible()
-    await expect(page.getByTestId('idea-cost')).toContainText('$0.42')
-    await shoot(page, 'R15', 'idea-detail', 'shaping', async () => { await expect(page.getByTestId('brief-version')).toBeVisible() })
+    for (const id of ['idea-notes', 'idea-brief', 'idea-files', 'sketch-tile', 'idea-links', 'ai-card']) await expect(page.getByTestId(id)).toBeVisible()
+    await expect(page.getByTestId('idea-cost')).toContainText('$0.42 total')
+    await expect(page.getByTestId('stepper-shaping')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByTestId('idea-note')).toHaveCount(2)
+    await expect(page.getByRole('button', { name: 'Move to Triage' })).toBeVisible()
+    for (const tab of ['grill', 'review', 'chat']) await expect(page.getByTestId(`ai-tab-${tab}`)).toBeVisible() // no window, no drawer
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    const shot = async () => { await expect(page.getByTestId('brief-version')).toBeVisible() }
+    await shoot(page, 'D13', 'idea-detail', 'shaping', shot)
+    await shoot(page, 'D14', 'idea-detail', 'shaping', shot)
+    await shoot(page, 'D16', 'idea-detail', 'shaping', shot)
+    await shoot(page, 'D18', 'idea-detail', 'shaping', shot)
   })
 
-  test('R16 Ready suggested: the user confirms, nothing moves by itself', async ({ page }) => {
+  test('D13 Ready suggested: the user confirms, nothing moves by itself', async ({ page }) => {
     const s = await stub(page, { maturity: 'shaping', ready_suggested: true, tags: ['feature'] }, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill')])
     await open(page)
     await expect(page.getByTestId('ready-banner')).toContainText('This looks Ready')
     expect(s.idea.maturity).toBe('shaping')
-    await shoot(page, 'R16', 'idea-detail', 'ready-suggested', async () => { await expect(page.getByTestId('ready-banner')).toBeVisible() })
     await page.getByRole('button', { name: 'Mark Ready' }).click()
-    await expect(page.getByTestId('maturity-chip')).toHaveText('Ready')
+    await expect(page.getByTestId('stepper-ready')).toHaveAttribute('aria-checked', 'true')
   })
 
-  test('R17 In work → #123: the ticket and its state, labelled actions', async ({ page }) => {
-    await stub(page, { maturity: 'in_work', ticket_number: 123, ticket_numbers: [123], ticket_state: 'open', tags: ['feature'] }, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill')])
+  test('D19 In work → #123: board, column, PR and the steps, Open on Board', async ({ page }) => {
+    await stub(page, { maturity: 'in_work', ticket_number: 123, ticket_numbers: [123], ticket_state: 'open', tickets: [T123], tags: ['feature'] }, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill')])
     await open(page)
-    await expect(page.getByTestId('ticket-banner')).toContainText('In work → #123')
-    await expect(page.getByTestId('ticket-banner')).toContainText('#123 is open')
-    await shoot(page, 'R17', 'idea-detail', 'in-work-123', async () => { await expect(page.getByTestId('ticket-banner')).toBeVisible() })
+    const banner = page.getByTestId('ticket-banner')
+    await expect(banner).toContainText('In work → #123')
+    await expect(banner).toContainText('on Development · In review · PR #131')
+    await expect(banner.getByTestId('ticket-steps').locator('[aria-current="step"]')).toHaveText('PR')
+    await expect(banner.getByRole('link', { name: 'Open on Board' })).toBeVisible()
+    await shoot(page, 'D19', 'idea-detail', 'in-work-123', async () => { await expect(page.getByTestId('ticket-banner')).toBeVisible() })
   })
 
-  test('R18 split into several tickets: every number is listed', async ({ page }) => {
-    await stub(page, { maturity: 'in_work', ticket_number: 123, ticket_numbers: [123, 124, 125], ticket_state: 'open' }, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill')])
+  test('D19 split into several tickets: one line per ticket with title and column', async ({ page }) => {
+    await stub(page, { maturity: 'in_work', ticket_number: 123, ticket_numbers: [123, 124, 125], ticket_state: 'open', tickets: [T123, { ...T123, number: 124, title: 'Address book sync', column: 'Running' }, { ...T123, number: 125, title: 'Autocomplete tests', column: 'Queued' }] }, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill')])
     await open(page)
-    await expect(page.getByTestId('ticket-banner')).toContainText('split into 3 tickets: #123, #124, #125')
-    await shoot(page, 'R18', 'idea-detail', 'split-into-several-tickets', async () => { await expect(page.getByTestId('ticket-banner')).toBeVisible() })
+    await expect(page.getByTestId('ticket-banner')).toContainText('split into 3 tickets')
+    await expect(page.getByTestId('ticket-line')).toHaveCount(3)
+    await expect(page.getByTestId('ticket-line').nth(1)).toContainText('Address book sync')
+    await shoot(page, 'D19', 'idea-detail', 'split', async () => { await expect(page.getByTestId('ticket-banner')).toBeVisible() })
   })
 
-  test('R19 Closed: kept with its reason, reopenable', async ({ page }) => {
+  test('D19 Closed: its date and reason, Reopen', async ({ page }) => {
     await stub(page, { maturity: 'closed', closed_reason: 'Not now: the loyalty work comes first' }, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
     await expect(page.getByTestId('closed-banner')).toContainText('Not now')
-    await shoot(page, 'R19', 'idea-detail', 'closed', async () => { await expect(page.getByTestId('closed-banner')).toBeVisible() })
-    await page.getByRole('button', { name: 'Reopen idea' }).first().click()
-    await expect(page.getByTestId('maturity-chip')).toHaveText('Shaping')
+    await shoot(page, 'D19', 'idea-detail', 'closed', async () => { await expect(page.getByTestId('closed-banner')).toBeVisible() })
+    await page.getByTestId('closed-banner').getByRole('button', { name: 'Reopen' }).click()
+    await expect(page.getByTestId('stepper-shaping')).toHaveAttribute('aria-checked', 'true')
   })
 
-  test('R20 delete shows a short undo; Undo keeps the idea, nothing was sent', async ({ page }) => {
+  test('delete shows a short undo; Undo keeps the idea, nothing was sent', async ({ page }) => {
     const s = await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
     await page.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(page.getByTestId('deleted-bar')).toContainText('Deleted “Saved carts')
-    await shoot(page, 'R20', 'idea-detail', 'deleted-with-undo', async () => { await expect(page.getByTestId('deleted-bar')).toBeVisible() })
     expect(s.deleted).toBe(false)
     await page.getByRole('button', { name: 'Undo' }).click()
     await expect(title(page)).toBeVisible()
     expect(s.deleted).toBe(false)
   })
 
-  test('R20 the delete is sent when the undo window ends and the page returns to the list', async ({ page }) => {
+  test('the delete is sent when the undo window ends and the page returns to the list', async ({ page }) => {
     const s = await stub(page, SHAPING)
     await page.route(/\/api\/repos\/alpha\/ideas(\?.*)?$/, (route) => route.fulfill({ json: { ideas: [], starter_tags: [] } }))
     await open(page)
@@ -194,7 +207,7 @@ test.describe('idea detail', () => {
     expect(s.deleted).toBe(true)
   })
 
-  test('R21 captured elsewhere: the source of a Telegram, run, Claude or Surprise me idea', async ({ page }) => {
+  test('D13 captured elsewhere: the source of a Telegram, run, Claude or Surprise me idea', async ({ page }) => {
     await stub(page, { ...SHAPING, source_kind: 'telegram' }, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
     await expect(page.getByTestId('idea-source')).toContainText('Captured from Telegram · voice note, 18 Dec')
@@ -205,43 +218,43 @@ test.describe('idea detail', () => {
       await page.reload()
       await expect(page.getByTestId('idea-source')).toContainText(`Captured from ${label} · ${detail}`)
     }
-    await shoot(page, 'R21', 'idea-detail', 'captured-elsewhere-telegram-a-run-claude', async () => { await expect(page.getByTestId('idea-source')).toBeVisible() })
   })
 
-  test('R22 phone: one column, labelled grouped actions at 44 px, jump bar at 44 px', async ({ page }) => {
-    await stub(page, { maturity: 'in_work', ticket_number: 123, ticket_numbers: [123], ticket_state: 'open', tags: ['feature', 'ui'] }, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill')])
+  test('D14 360: one column, the AI card last, a bar under the actions that scrolls to it, buttons 44 px', async ({ page }) => {
+    await stub(page, { maturity: 'in_work', ticket_number: 123, ticket_numbers: [123], ticket_state: 'open', tickets: [T123], tags: ['feature', 'ui'] }, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill')])
     await page.setViewportSize({ width: 360, height: 780 })
     await open(page)
     const row = page.getByTestId('idea-action-row').getByRole('button')
-    await expect(row).toHaveText(['Close idea', 'Delete'])
+    await expect.poll(async () => (await row.all()).length).toBe(2) // Close, Delete: icons with names
     const boxes = await Promise.all([...(await row.all()), ...(await page.getByTestId('idea-jump-bar').getByRole('button').all())].map((b) => b.boundingBox()))
     for (const b of boxes) expect(b!.height).toBeGreaterThanOrEqual(44)
-    const [close, del] = boxes
-    expect(del!.x - (close!.x + close!.width)).toBeLessThan(24) // grouped, not at opposite edges
-    // single column, in order: actions, jump bar, notes, brief, files, sketch, links
-    const order = await Promise.all(['idea-action-row', 'idea-jump-bar', 'idea-notes', 'idea-brief', 'idea-files', 'idea-sketch', 'idea-links'].map(async (t) => (await page.getByTestId(t).boundingBox())!.y))
+    // single column, in order: actions, bar, banner, notes, brief, files, links, the AI card
+    const order = await Promise.all(['idea-action-row', 'idea-jump-bar', 'ticket-banner', 'idea-notes', 'idea-brief', 'idea-files', 'idea-links', 'ai-card'].map(async (t) => (await page.getByTestId(t).boundingBox())!.y))
     expect(order).toEqual([...order].sort((a, b) => a - b))
     expect(await noHorizontalScroll(page)).toBe(true)
-    await shoot(page, 'R22', 'idea-detail', 'phone', async () => { await expect(page.getByTestId('idea-action-row')).toBeVisible() })
+    await page.getByTestId('idea-jump-bar').getByRole('button', { name: 'Review' }).click()
+    await expect(page.getByTestId('ai-tab-review')).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(async () => (await page.getByTestId('ai-card').boundingBox())!.y).toBeLessThan(400) // in view (the page ends there, so it cannot reach the very top)
   })
 
-  test('R23 the brief, first version', async ({ page }) => {
+  test('the brief, first version', async ({ page }) => {
     await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
-    await expect(page.getByTestId('brief-version')).toContainText('v1 · first version')
+    await expect(page.getByTestId('brief-version')).toContainText(/v1 · .* · first version/)
     for (const h of ['Problem', 'Who it is for', 'Shape of a solution', 'Scope', 'Open questions', 'Risks']) await expect(page.getByTestId('idea-brief').getByRole('heading', { name: h })).toBeVisible()
-    await shoot(page, 'R23', 'the-brief', 'first-version', async () => { await expect(page.getByTestId('brief-version')).toBeVisible() })
   })
 
-  test('R24 the brief, updated after a grill', async ({ page }) => {
+  test('D17 the brief, updated after a grill: bar per part, updated marks, Compare with v1', async ({ page }) => {
     await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill')])
     await open(page)
-    await expect(page.getByTestId('brief-version')).toContainText('v2 · after a grill')
+    await expect(page.getByTestId('brief-version')).toContainText(/v2 · .* · updated after a grill/)
     await expect(page.getByTestId('idea-brief')).toContainText('Which wins when quantities differ?')
-    await shoot(page, 'R24', 'the-brief', 'updated-after-a-grill', async () => { await expect(page.getByTestId('brief-version')).toBeVisible() })
+    await expect(page.getByTestId('brief-part').filter({ hasText: 'updated' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'Compare with v1' })).toBeVisible()
+    await shoot(page, 'D17', 'the-brief', 'updated-after-a-grill', async () => { await expect(page.getByTestId('brief-version')).toBeVisible() })
   })
 
-  test('R25 version history and compare: side by side on a desktop, one column in a sheet on a phone', async ({ page }) => {
+  test('D17 version history opens inside the card: versions left, comparison right, Restore and Done', async ({ page }) => {
     await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill'), ver(3, BRIEF_V3, 'review')])
     await open(page)
     await page.getByRole('button', { name: 'History' }).click()
@@ -249,93 +262,81 @@ test.describe('idea detail', () => {
     await expect(history).toBeVisible()
     await expect(history.locator('[data-diff="add"]').first()).toContainText('No wishlists')
     await expect(history.locator('[data-diff="del"]').first()).toBeVisible()
-    await shoot(page, 'R25', 'the-brief', 'version-history-and-compare', async () => { await expect(history).toBeVisible() })
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(history.getByRole('button', { name: /Restore/ }).first()).toBeVisible()
+    await expect(history.getByRole('button', { name: 'Done' })).toBeVisible()
+    await shoot(page, 'D17', 'the-brief', 'version-history-and-compare', async () => { await expect(history).toBeVisible() })
   })
 
-  test('R26 the brief, edited by you: a save makes a new version by you', async ({ page }) => {
+  test('the brief, edited by you: a save makes a new version by you', async ({ page }) => {
     const s = await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai'), ver(2, BRIEF_V2, 'grill'), ver(3, BRIEF_V3, 'review')])
     await open(page)
     await page.getByRole('button', { name: 'Edit' }).click()
     const risks = page.getByLabel('Risks')
     await risks.fill('A stale cart overwrites a newer one. Merge by timestamp.')
     await page.getByRole('button', { name: 'Save as v4' }).click()
-    await expect(page.getByTestId('brief-version')).toContainText('v4 · edited by you')
+    await expect(page.getByTestId('brief-version')).toContainText(/v4 · .* · edited by you/)
     expect(s.versions.at(-1)?.text).toBe(BRIEF_V4)
-    await shoot(page, 'R26', 'the-brief', 'edited-by-you', async () => { await expect(page.getByTestId('brief-version')).toHaveAttribute('data-by', 'you') })
   })
 
-  test('R39 upload: a drop zone on a desktop, an Upload button on a phone', async ({ page }) => {
+  test('D18 upload: one drop zone, the file lands as a line; a picture as a tile', async ({ page }) => {
     const s = await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
+    await expect(page.getByTestId('drop-zone')).toContainText('Drop images or files')
     await page.getByTestId('file-input').setInputFiles({ name: 'cart-research.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(2 * MB, 1) })
     await expect(page.getByTestId('idea-files')).toContainText('cart-research.pdf')
     expect(s.uploads).toEqual(['cart-research.pdf'])
-    await shoot(page, 'R39', 'files-and-sketch', 'upload', async () => {
-      await page.getByTestId('idea-files').scrollIntoViewIfNeeded()
-      await expect(page.getByRole('button', { name: 'Upload a file' })).toBeVisible()
-    })
-    expect(await page.getByTestId('drop-zone').getByText(/Drop files here/).isVisible()).toBe(true) // last shot: desktop
   })
 
-  test('R40 image preview: a thumbnail opens the image large (full screen on a phone)', async ({ page }) => {
+  test('image preview: a thumbnail opens the image large (full screen on a phone)', async ({ page }) => {
     await stub(page, { ...SHAPING, files: [file(1, 'checkout-flow.png', true)] }, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
     await page.getByRole('button', { name: 'Preview checkout-flow.png' }).click()
     const box = page.getByTestId('image-lightbox')
     await expect(box).toBeVisible()
     await expect(box.locator('img')).toBeVisible()
-    await shoot(page, 'R40', 'files-and-sketch', 'image-preview', async () => { await expect(box.locator('img')).toBeVisible() })
   })
 
-  test('R41 whiteboard open: the Excalidraw canvas in a large modal', async ({ page }) => {
+  test('whiteboard open: the Excalidraw canvas in a large modal', async ({ page }) => {
     await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
-    await page.getByRole('button', { name: 'Draw a sketch' }).click()
+    await page.getByRole('button', { name: 'Open whiteboard' }).click()
     const dialog = page.getByTestId('sketch-dialog')
     await expect(dialog.getByTestId('whiteboard')).toBeVisible({ timeout: 20_000 })
-    await shoot(page, 'R41', 'files-and-sketch', 'whiteboard-open', async () => { await expect(dialog.getByTestId('whiteboard')).toBeVisible() })
   })
 
-  test('R42 AI drawing on the whiteboard: "Claude is drawing", the shapes appear, Stop ends it', async ({ page }) => {
+  test('AI drawing on the whiteboard: "Claude is drawing", the shapes appear, Stop ends it', async ({ page }) => {
     const s = await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai')], { drawing: true })
     await open(page)
-    await page.getByRole('button', { name: 'Draw a sketch' }).click()
+    await page.getByRole('button', { name: 'Open whiteboard' }).click()
     const dialog = page.getByTestId('sketch-dialog')
     await expect(dialog.getByTestId('ai-drawing')).toContainText('Claude is drawing')
     await expect(dialog.getByTestId('whiteboard')).toHaveAttribute('data-count', /^[3-9]/, { timeout: 20_000 })
-    await shoot(page, 'R42', 'files-and-sketch', 'ai-drawing-on-the-whiteboard', async () => { await expect(dialog.getByTestId('ai-drawing')).toBeVisible() })
     await dialog.getByRole('button', { name: 'Stop' }).click()
     await expect(dialog.getByTestId('ai-drawing')).toHaveCount(0)
     expect(s.sketch.drawing).toBe(false)
   })
 
-  test('R43 upload too large: refused in the page with the reason, nothing is sent', async ({ page }) => {
+  test('upload too large: refused in the page with the reason, nothing is sent', async ({ page }) => {
     const s = await stub(page, SHAPING, [ver(1, BRIEF_V1, 'ai')], { limit: 10 * MB })
     await open(page)
     await page.getByTestId('file-input').setInputFiles({ name: 'walkthrough.mov', mimeType: 'video/quicktime', buffer: Buffer.alloc(12 * MB, 1) })
     await expect(page.getByTestId('upload-error')).toContainText('walkthrough.mov: file is 12 MB; the limit is 10 MB')
     expect(s.uploads).toEqual([])
-    await shoot(page, 'R43', 'files-and-sketch', 'upload-too-large', async () => {
-      await page.getByTestId('upload-error').scrollIntoViewIfNeeded()
-      await expect(page.getByTestId('upload-error')).toBeVisible()
-    })
   })
 
-  test('R65 links to a URL, a ticket, a brain note and another idea', async ({ page }) => {
+  test('links to a URL, a ticket, a brain note and another idea', async ({ page }) => {
     const s = await stub(page, { ...SHAPING, files: [file(1, 'checkout-flow.png', true), file(2, 'cart-research.pdf', false)] }, [ver(1, BRIEF_V1, 'ai')])
     await open(page)
     const links = page.getByTestId('idea-links')
     for (const [kind, target] of [['URL', 'https://example.com/cart-study'], ['Ticket', '123'], ['Brain note', 'repos/o/r/gotchas/carts'], ['Idea', '3']]) {
+      await links.getByRole('button', { name: 'Link', exact: true }).click()
       await links.getByLabel('Kind of link').selectOption({ label: kind })
       await links.getByLabel('Link target').fill(target)
       await links.getByRole('button', { name: 'Add link' }).click()
       await expect(links.getByRole('list')).toContainText(kind === 'Ticket' ? 'Ticket #123' : kind === 'Idea' ? 'Idea #3' : target)
     }
     expect(s.idea.links.map((l) => l.kind)).toEqual(['url', 'ticket', 'brain', 'idea'])
-    await shoot(page, 'R65', 'idea-detail', 'files-images-sketch-and-links', async () => {
-      await links.scrollIntoViewIfNeeded()
-      await expect(links.getByRole('list')).toContainText('Idea #3')
-    })
   })
 
   test('through the real API: create, brief versions, upload and the page', async ({ page, request }) => {
@@ -346,12 +347,12 @@ test.describe('idea detail', () => {
     const up = await request.post(`${api()}/ideas/${id}/files?name=flow.png`, { data: PNG, headers: { 'content-type': 'image/png' } })
     expect(up.status(), await up.text()).toBe(201)
     await page.goto(rp(`/ideas/${id}`))
-    await expect(page.getByTestId('brief-version')).toContainText('v1 · after a grill')
+    await expect(page.getByTestId('brief-version')).toContainText(/v1 · .* · updated after a grill/)
     await expect(page.getByTestId('idea-files')).toContainText('flow.png')
     await page.getByRole('button', { name: 'Edit' }).click()
     await page.getByLabel('Scope').fill('Cart items only')
     await page.getByRole('button', { name: 'Save as v2' }).click()
-    await expect(page.getByTestId('brief-version')).toContainText('v2 · edited by you')
+    await expect(page.getByTestId('brief-version')).toContainText(/v2 · .* · edited by you/)
     const versions = await (await request.get(`${api()}/ideas/${id}/brief/versions`)).json()
     expect(versions.versions.map((v: Version) => [v.version, v.by])).toEqual([[1, 'grill'], [2, 'you']])
     await request.delete(`${api()}/ideas/${id}`)

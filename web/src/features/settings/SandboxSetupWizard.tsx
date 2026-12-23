@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleCheckIcon, CircleXIcon, LoaderCircleIcon, SendIcon } from 'lucide-react'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { DisabledReason } from '@/components/hint'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -192,9 +196,13 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
   const sshBad = ssh && !sshReady(draft.ssh)
   const editHost = (next: SandboxDraft['ssh']) => { if (sshBad) setHostOpen(true); setDraft({ ...draft, ssh: next }); setJobId(null); setAnyway(false) }
 
+  // An existing sandbox is always applied over its files; a new one only after a 409.
+  const overwrite = exists || !!existing
+  useEffect(() => { if (job?.state === 'failed') setHostOpen(true) }, [job?.state])
+  const [confirmClose, setConfirmClose] = useState(false)
   const close = (o: boolean) => {
     if (!o && (apply.isPending || running)) return
-    if (!o && (stage === 'explore' || stage === 'review') && messages.length > 1 && !window.confirm('Close the wizard? This draft will be discarded.')) return
+    if (!o && (stage === 'explore' || stage === 'review') && (messages.length > 0 || chat.isPending)) { setConfirmClose(true); return }
     onOpenChange(o)
   }
 
@@ -287,7 +295,14 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
               </div>
               {composer}
             </div>
-            <div className="min-w-0 rounded-lg border bg-muted/30 p-3 md:overflow-y-auto"><Reasons draft={draft} /></div>
+            <div className="min-w-0 space-y-3 rounded-lg border bg-muted/30 p-3 md:overflow-y-auto">
+              {existing ? (
+                <p data-testid="sandbox-wizard-overwrite-note" className="text-xs text-muted-foreground">
+                  Apply overwrites this sandbox’s files and keeps its data folder.
+                </p>
+              ) : null}
+              <Reasons draft={draft} />
+            </div>
           </div>
         ) : null}
 
@@ -367,16 +382,32 @@ export function SandboxSetupWizard({ repo, open, onOpenChange, existing }: {
               <Button
                 type="button" className="max-md:h-11" data-testid="sandbox-wizard-apply"
                 disabled={apply.isPending || running || chat.isPending || !nameOk || sshBad || !(passed || anyway)}
-                onClick={() => apply.mutate(exists)}
+                onClick={() => apply.mutate(overwrite)}
               >
                 {apply.isPending ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : null}
-                {exists ? 'Overwrite and apply' : 'Apply'}
+                {overwrite ? 'Overwrite and apply' : 'Apply'}
               </Button>
             </>
           ) : null}
           {stage === 'done' ? <Button type="button" className="max-md:h-11" onClick={() => onOpenChange(false)} data-testid="sandbox-wizard-close">Done</Button> : null}
         </DialogFooter>
       </DialogContent>
+      <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+        <AlertDialogContent data-testid="sandbox-wizard-discard">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard this draft?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {chat.isPending
+                ? 'The agent is still exploring the repository. Closing now wastes the run (up to 12 turns, about $0.50) and discards the draft.'
+                : 'Closing the wizard discards this draft. Nothing has been written.'}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="max-md:h-11">Keep editing</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" className="max-md:h-11" onClick={() => { setConfirmClose(false); onOpenChange(false) }}>Discard</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   )
 }

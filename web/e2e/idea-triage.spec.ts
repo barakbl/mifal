@@ -82,9 +82,23 @@ test.describe('Move to Triage', () => {
     await shoot(page, 'R56', 'move-to-triage', 'issue-preview', async () => { await expect(dialog(page).getByTestId('triage-preview-text')).toBeVisible(); await noHorizontalScroll(page) })
   })
 
+  test('D20 Move to Triage starts with its open questions closed, in a window up to 1120 px wide', async ({ page }) => {
+    await stub(page)
+    await openDialog(page)
+    await expect(dialog(page).getByTestId('triage-status')).toContainText('3 open')
+    await expect(dialog(page).getByTestId('triage-question')).toHaveCount(0)
+    await expect(dialog(page).getByRole('button', { name: 'Review' })).toHaveAttribute('aria-expanded', 'false')
+    await shoot(page, 'D20', 'move-to-triage', 'questions-closed', async () => {
+      await expect(dialog(page).getByTestId('triage-body')).toBeVisible()
+      await noHorizontalScroll(page)
+      if ((page.viewportSize()?.width ?? 0) >= 1280) await expect.poll(async () => Math.round((await dialog(page).boundingBox())?.width ?? 0)).toBeLessThanOrEqual(1120)
+    })
+  })
+
   test('R57 open questions: Answer, Ask me when it runs or Coder decides', async ({ page }) => {
     const s = await stub(page)
     await openDialog(page)
+    await dialog(page).getByRole('button', { name: 'Review' }).click()
     const cards = dialog(page).getByTestId('triage-question')
     await expect(cards).toHaveCount(3)
     await cards.nth(0).getByRole('radio', { name: 'Answer' }).click()
@@ -131,7 +145,7 @@ test.describe('Move to Triage', () => {
     await expect(dialog(page).getByTestId('triage-created')).toContainText('under umbrella #110')
     await shoot(page, 'R60', 'move-to-triage', 'created', async () => { await expect(dialog(page).getByTestId('triage-created')).toBeVisible(); await noHorizontalScroll(page) })
     await dialog(page).getByRole('button', { name: 'Back to the idea' }).click()
-    await expect(page.getByTestId('maturity-chip')).toHaveText('In work')
+    await expect(page.getByTestId('stepper-in_work')).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByRole('button', { name: 'Move to Triage' })).toHaveCount(0)
   })
 
@@ -143,7 +157,7 @@ test.describe('Move to Triage', () => {
     await dialog(page).getByTestId('triage-create').click()
     await expect(dialog(page).getByTestId('triage-error')).toContainText('GitHub failed')
     await expect(dialog(page).getByLabel('Title')).toHaveValue('A title I edited')
-    await expect(page.getByTestId('maturity-chip')).toHaveText('Ready')
+    await expect(page.getByTestId('stepper-ready')).toHaveAttribute('aria-checked', 'true')
     await shoot(page, 'R61', 'move-to-triage', 'github-failed', async () => { await expect(dialog(page).getByTestId('triage-error')).toBeVisible(); await noHorizontalScroll(page) })
     await page.setViewportSize({ width: 1280, height: 860 })
     await dialog(page).getByRole('button', { name: 'Try again' }).click()
