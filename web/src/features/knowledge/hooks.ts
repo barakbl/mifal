@@ -155,6 +155,16 @@ export function useBrainActions() {
     },
     onSettled: settle,
   })
+  const letIn = useMutation({
+    mutationFn: (v: { id: string; title: string }) => api.letInDropped(repo, v.id),
+    onSuccess: (_r, v) => toast.success(`Let in “${v.title}”`, { description: 'It is live now. Remove it within 7 days if it should not be.' }),
+    onError: (e) => {
+      if (e instanceof HttpError && e.status === 404) toast.info('Already handled', { description: 'The judge’s list no longer has this note.' })
+      else if (e instanceof HttpError && e.status === 409) toast.error('Could not let the note in', { description: 'The note changed since it was dropped, or pending notes also change it.' })
+      else toast.error('Could not let the note in', { description: errMsg(e) })
+    },
+    onSettled: settle,
+  })
   const restore = useMutation({
     mutationFn: (note: BrainRetiredNote) => api.restoreNote(repo, note.id),
     onSuccess: (_r, note) => {
@@ -211,7 +221,7 @@ export function useBrainActions() {
     onError: (e) => toast.error('Could not open the pull request', { description: errMsg(e) }),
     onSettled: settle,
   })
-  return { approve, reject, removeMerged, restore, update, promote, keepCandidate, dropCandidate }
+  return { approve, reject, removeMerged, letIn, restore, update, promote, keepCandidate, dropCandidate }
 }
 
 /** Re-verify (profile only) or explore again (full run). */

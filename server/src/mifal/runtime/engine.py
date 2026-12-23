@@ -2804,7 +2804,7 @@ class Runtime:
         if self._external is not None or not self._started:
             return []
         from .. import brain, brain_recheck
-        from . import challenger_brain
+        from . import brain_judge, challenger_brain
         from . import librarian
 
         started: list[str] = []
@@ -2855,6 +2855,13 @@ class Runtime:
                         started.append("recheck")
                     if brain.claim(marker, "unused:daily", BRAIN_SWEEP_S) and librarian.schedule(env, repo, "unused"):
                         started.append("unused")
+                    if (
+                        getattr(getattr(env, "settings", None), "brain_approval", "") == "auto"  # notes without a verdict go to the judge
+                        and await asyncio.to_thread(brain_judge.unjudged, vault, repo)
+                        and brain.claim(marker, f"judge:{repo}", brain_judge.JUDGE_INTERVAL_S)
+                        and librarian.schedule(env, repo, "judge")
+                    ):
+                        started.append("judge")
                 except Exception as exc:  # noqa: BLE001 - the upkeep above is done; the next call tries again
                     log.info("brain re-check scheduling failed: %s", exc)
         except Exception as exc:  # noqa: BLE001 - best effort; the next profile check tries again

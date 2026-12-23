@@ -33,6 +33,7 @@ export const brainApi = {
   rejectBrain: (repo: string) => req<BrainView>('POST', r(repo, '/brain/reject'), { accepted: [], reasons: {} }),
   removeAutoMerged: (repo: string, id: string, refusal: BrainRefusal) =>
     req<BrainView>('POST', r(repo, '/brain/auto-merged/remove'), { id, refusal }),
+  letInDropped: (repo: string, id: string) => req<BrainView>('POST', r(repo, '/brain/dropped/let-in'), { id }),
   getRetiredNotes: (repo: string) => req<BrainRetiredNote[]>('GET', r(repo, '/brain/retired')),
   /** answers with the notes that are still retired; 404 when the note is not retired, 409 when its old path is taken */
   restoreNote: (repo: string, id: string) => req<BrainRetiredNote[]>('POST', r(repo, '/brain/restore'), { id }),

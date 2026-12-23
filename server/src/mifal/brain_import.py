@@ -92,13 +92,14 @@ def _live_notes(root: Path) -> dict[str, str]:
 
 def refused_titles(live: Vault) -> set[str]:
     folder = live.path / "raw" / brain.RAW_KINDS["feedback"]
+    overruled = live.overruled()  # a refusal of the judge that the owner let in anyway is no refusal
     out: set[str] = set()
     for p in folder.glob("*.md") if folder.is_dir() else []:
         try:
             meta, _ = split_frontmatter(p.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
-        if meta.get("refused") is True and meta.get("note_title"):
+        if meta.get("refused") is True and meta.get("note_title") and f"{brain.RAW_KINDS['feedback']}/{p.stem}" not in overruled:
             out.add(_norm(str(meta["note_title"])))
     return out
 

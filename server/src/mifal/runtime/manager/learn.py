@@ -83,7 +83,7 @@ def record_choice(
             lines.append(f"- The owner's reason: {_cut(reason)}")
         vault.write_raw(
             "feedback", f"owner choice {row.kind} {how}", "\n".join(lines), repo=repo,
-            redactor=redactor or default_redactor(),
+            redactor=redactor or default_redactor(), extra={"origin": "owner"},
         )
         librarian.schedule(env, repo)
         return True

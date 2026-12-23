@@ -5461,7 +5461,7 @@ class RunExecutor:
                 where = f"destination: {d.destination}" + (f", section: {d.section}" if d.section else "")
                 vault.write_raw(
                     "inbox", d.title.strip()[:120], f"{d.body_md.strip()}\n\n({where})\n\n{source}", repo=repo,
-                    redactor=self.redactor,
+                    redactor=self.redactor, extra={"origin_tickets": [int(r.ticket)], "origin_authors": retro.origin_authors(self)},
                 )
                 written += 1
             if written:

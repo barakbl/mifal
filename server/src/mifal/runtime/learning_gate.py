@@ -707,6 +707,8 @@ class Qualified:
     how: str = ""  # "" | same_as | restated | trace | failure_search (a second run) | kind_bar | new_bar (no second run needed)
     scope: str = ""  # "" (the repo) | "machine": a fact about the machine, seen in `repos`
     repos: list[str] = field(default_factory=list)
+    #: the runs (`ticket/seq`) behind it: the earlier runs of a confirmed candidate, then this one (provenance for Auto)
+    run_keys: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -894,7 +896,8 @@ def requalify_open(vault: Vault, repo: str, now: datetime | None = None) -> list
                 continue
             keep.remove(c)
             runs = [r for r in c.get("runs") or [] if isinstance(r, str)]
-            out.append(Qualified(lr, list(c.get("evidence") or []), max(1, len(runs)), "observation", lr.kind, "new_bar"))
+            out.append(Qualified(
+                lr, list(c.get("evidence") or []), max(1, len(runs)), "observation", lr.kind, "new_bar", run_keys=runs))
             seen = _when(str(c.get("first_seen") or ""))
             age_s = max(0.0, (_now(now) - seen).total_seconds()) if seen else 0.0
             log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
@@ -929,7 +932,7 @@ def gate(
             confirmed_ids.add(cand["id"])
             out.qualified.append(Qualified(
                 lr, list(cand.get("evidence") or []), len(runs), "observation", lr.kind, how,
-                *_machine_scope(cand, repo)))
+                *_machine_scope(cand, repo), run_keys=runs))
             log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
             log_event(vault, "confirmed", repo, lr.title, now, how=how, learning_kind=lr.kind, age_s=_age_s(cand, now))
         for lr in learnings:
@@ -1006,7 +1009,7 @@ def gate(
             if how == "restated":
                 out.matched.append((lr.title, str(cand.get("title") or "")))
             scope, repos = _machine_scope(cand, repo)
-            out.qualified.append(Qualified(lr, merged, len(runs), lr.trigger, lr.kind, how, scope, repos))
+            out.qualified.append(Qualified(lr, merged, len(runs), lr.trigger, lr.kind, how, scope, repos, run_keys=runs))
             log_event(vault, "noted", repo, lr.title, now, learning_kind=lr.kind)
             log_event(vault, "confirmed", repo, lr.title, now, how=how, learning_kind=lr.kind, age_s=_age_s(cand, now))
         _save_candidates(vault, items, redactor)

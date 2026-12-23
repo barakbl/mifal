@@ -305,7 +305,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     local_tests: v.local_tests === 'everything' || v.local_tests === 'near_change' ? v.local_tests : null,
     merge_tests: v.merge_tests === 'local' || v.merge_tests === 'ci' ? v.merge_tests : null,
     tests_in: v.tests_in === 'local' || v.tests_in === 'ci' ? v.tests_in : null,
-    brain_approval: v.brain_approval === 'everything' || v.brain_approval === 'decisions' ? v.brain_approval : null,
+    brain_approval: v.brain_approval === 'everything' || v.brain_approval === 'decisions' || v.brain_approval === 'auto' ? v.brain_approval : null,
     worktree_keep_days: numValue(SPECS.worktree_keep_days, v.worktree_keep_days, base.worktree_keep_days),
     idle_poll_interval_s: numValue(SPECS.idle_poll_interval_s, v.idle_poll_interval_s, base.idle_poll_interval_s),
     phone_audit_max_routes: numValue(SPECS.phone_audit_max_routes, v.phone_audit_max_routes, base.phone_audit_max_routes),

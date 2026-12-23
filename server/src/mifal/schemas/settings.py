@@ -74,7 +74,7 @@ class RuntimeSettings(BaseModel):
     reuse_agent_tests: bool = True
     #: which brain notes wait for the owner's approval (docs/brain.md): everything, or only decisions, conventions and
     #: architecture (test-howto, environment and flaky-test notes with valid evidence merge by themselves)
-    brain_approval: Literal["everything", "decisions"] = "everything"
+    brain_approval: Literal["everything", "decisions", "auto"] = "everything"
     #: days a finished run's worktree is kept before the cleanup removes it (docs/phase2.md §4)
     worktree_keep_days: int = Field(3, ge=0, le=365)
     #: before/after phone shots of the routes a change touches, for the UI and UX reviewers (docs/phone-audit.md): at most
@@ -443,7 +443,7 @@ class RepoSettings(BaseModel):
     #: "Reusing the Coder's tests" (docs/repo-knowledge.md); None = the default, on
     reuse_agent_tests: bool | None = None
     #: "Ask me to approve" for brain notes (docs/brain.md); None = the default, everything
-    brain_approval: Literal["everything", "decisions"] | None = None
+    brain_approval: Literal["everything", "decisions", "auto"] | None = None
     #: days to keep the worktree of a finished run; None = the default, 3
     worktree_keep_days: int | None = Field(None, ge=0, le=365)
     #: routes per run with phone shots (0 = off) and seconds per side; None = the defaults, 6 and 240

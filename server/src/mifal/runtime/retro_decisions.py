@@ -77,7 +77,7 @@ def file_decisions(env: Any, record: RunRecord, step: StepRecord) -> int:
         for title, body in found:
             vault.write_raw(
                 "feedback", title, f"{body}\n\n{source}", repo=repo, redactor=redactor,
-                extra={"kind_note": "decision", "trigger": "answer", "qualified": True},
+                extra={"kind_note": "decision", "trigger": "answer", "qualified": True, "origin": "owner"},
             )
         env.bus.brain()
         librarian.schedule(env, repo)

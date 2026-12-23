@@ -65,6 +65,7 @@ def build(repo: str, text: str, *, kind: str, why: str, paths: list[str], source
     parts.append(f"Source: {source}")
     extra: dict[str, Any] = {
         "kind_note": kind, "trigger": "answer", "qualified": True, "text_hash": text_hash(repo, text), "source": source,
+        "origin": "owner",
     }
     if paths:
         extra["paths"] = paths

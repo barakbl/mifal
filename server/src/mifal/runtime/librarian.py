@@ -25,7 +25,7 @@ from .. import brain, brain_gen, brain_index, brain_recheck, envvars
 from ..brain import HUB_MAX_WORDS, BrainError, Vault
 from ..schemas import BrainRawEntry
 from ..util import utc_now_iso
-from . import brain_impact, learning_gate
+from . import brain_impact, brain_judge, learning_gate
 from .paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
 from .ports import AgentRequest, AgentResult
 from .redact import Redactor, allowed_values
@@ -600,6 +600,8 @@ async def _recheck_with_code(
     if committed:
         if env.settings.brain_approval == "decisions":
             await asyncio.to_thread(_auto_merge, env, vault, repo)
+        elif env.settings.brain_approval == "auto":
+            await brain_judge.run(env, vault, repo)  # a rewrite and a retire proposal go through the judge too
     else:
         pend = await asyncio.to_thread(vault.pending)
         if not pend.notes:
@@ -621,6 +623,9 @@ async def _run_unused(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult:
         if vault.has_pending() and not pend.notes:
             await asyncio.to_thread(vault.discard_pending)
         return LibrarianResult("unchanged", "no note is unused")
+    if env.settings.brain_approval == "auto":
+        judged = await brain_judge.run(env, vault, repo)
+        return LibrarianResult("updated", f"{len(proposed)} unused how-to note(s) proposed for retirement; {judged.text()}")
     return LibrarianResult("updated", f"{len(proposed)} unused how-to note(s) proposed for retirement")
 
 
@@ -629,6 +634,11 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
         return await _run_recheck(env, vault, repo)
     if mode == "unused":
         return await _run_unused(env, vault, repo)
+    if mode == "judge":  # Auto approval: the notes that wait (and the pile from before Auto was chosen) get a verdict
+        if env.settings.brain_approval != "auto":
+            return LibrarianResult("skipped", "Nothing new: this repo does not use the judge.")
+        judged = await brain_judge.run(env, vault, repo)
+        return LibrarianResult("updated" if judged.let_in or judged.dropped or judged.asked else "skipped", judged.text())
     gating = learning_gate.enabled(env.project.home)  # toggle mifal-153-brain-evidence
     entries, problems, skip = await asyncio.to_thread(plan, vault, repo, mode, env.project.root if gating else None)
     # listed now, removed only after the commit: a failed run keeps them for the next brief and log.md
@@ -703,6 +713,8 @@ async def _run_locked(env: ExecEnv, vault: Vault, repo: str, mode: str) -> Libra
         await asyncio.to_thread(vault.mark_ingested, [e.id for e in entries])
         if not kinds and env.settings.brain_approval == "decisions":
             await asyncio.to_thread(_auto_merge, env, vault, repo)
+        elif env.settings.brain_approval == "auto":
+            await brain_judge.run(env, vault, repo, [] if kinds else entries)
         return LibrarianResult("updated")
     # nothing written: keep the entries waiting so the next run sees them again (an agent that wrote nothing,
     # for whatever reason, must not make them count as compiled)
