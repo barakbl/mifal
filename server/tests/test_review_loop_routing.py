@@ -322,6 +322,10 @@ def test_accept_needs_a_reason_and_is_logged_with_the_name_then_the_run_goes_on_
         assert reviewer_runs(spy) == 2  # the reviews ran once more, and the accepted finding no longer blocks
         assert rec.accepted_findings and rec.accepted_findings[0].why == "The guard is in the caller"
         assert rec.accepted_findings[0].by == "ui"
+        later = prompts(spy, "Code review")[1]  # #1351: the review after the answer is told what was accepted, and why
+        assert "Do not raise these again, unless the code has changed there." in later
+        assert "The guard is in the caller" in later
+        assert "Do not raise these again" not in prompts(spy, "Code review")[0]
         assert any("Accepted 1 finding(s) by ui: The guard is in the caller" in e["message"] for e in h.events(n))
         await h.rt.stop()
 

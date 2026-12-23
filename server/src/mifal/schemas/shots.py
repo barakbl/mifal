@@ -19,3 +19,5 @@ class AcceptedFinding(BaseModel):
     file: str | None = None
     line: int | None = None
     summary: str
+    item: str = ""  # the ticket item (requirement id or text) the finding belongs to; "" = none (#1351)
+    kind: str = ""  # the verdict word of a spec finding: partial / missing / cant_verify; "" = none

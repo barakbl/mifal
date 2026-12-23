@@ -1621,8 +1621,10 @@ class RunExecutor:
         if answer == "accept":
             who = f"@{review.answered_by}" if review.answered_by else "manager" if review.answer_source == "manager" else "ui"
             for g in groups:
+                item, kind, _ = finding_merge.item_of(g.finding.summary)
                 r.accepted_findings.append(AcceptedFinding(
                     by=who, why=note, at=now_iso(), file=g.finding.file, line=g.finding.line, summary=g.finding.summary,
+                    item=item, kind=kind,
                 ))
             self._event("info", f"Accepted {len(groups)} finding(s) by {who}: {note}", step=step.id)
             r.frontier.extend(review.held)
@@ -1704,7 +1706,7 @@ class RunExecutor:
         return [redact(x) for x in detect_not_done(
             title=title, labels=labels, plan_md=plan_md, coder_output=output, handoff=coder.handoff,
             pr_body=pr.body if pr is not None else "", files=files,
-            issue_body=issue.body if issue is not None else "",
+            issue_body=issue.body if issue is not None else "", accepted=r.accepted_findings,
         )]
 
     async def _open_pr(self) -> Any:
@@ -3372,6 +3374,23 @@ class RunExecutor:
             log.warning("could not build the where-to-look block: %s", exc)
             self._event("info", f"Where to look: could not be built ({exc})")
 
+    async def _phone_audit_result(self, step: StepRecord) -> tuple[str, str, str] | None:
+        """#1351: (sha, state, url) of the `phone-audit` check of the commit the Spec review reads; None = no result yet
+        (no commit, no GitHub, GitHub failed, or the check does not exist for that commit)."""
+        from .. import merge_manager  # late: the merge manager imports the runtime
+
+        hub = self.env.ports.github
+        sha = step.reviewed_sha or await self._head_sha()
+        if hub is None or not sha:
+            return None
+        try:
+            checks = await asyncio.to_thread(hub.list_checks, sha)
+        except Exception as exc:  # noqa: BLE001 - no result is a line in the brief, never a failed review
+            log.info("phone-audit check of %s unavailable for the Spec review: %s", sha[:7], exc)
+            return None
+        found = next((c for c in checks if c.name == merge_manager.PHONE_AUDIT_CHECK), None)
+        return (sha, found.state, found.url) if found is not None else None
+
     async def _head_sha(self) -> str | None:
         git = self.env.ports.git
         if git is None:
@@ -3577,6 +3596,8 @@ class RunExecutor:
                 stubs_mod.open_for_run(self.env.engine, r.ticket, r.seq),
                 stubs_mod.orphaned_for_run(self.env.engine, r.ticket, r.seq),
             ) if role == "reviewer" else "",
+            accepted=finding_merge.accepted_lines(r.accepted_findings) if role == "reviewer" else "",
+            phone_audit=await self._phone_audit_result(step) if spec_review.is_spec_agent(node.agent) else None,
             web_section=web_access_mod.brief_section(role, web, self.paths.step_dir(r.ticket, r.seq, step.id)),
             carried_plan=self._carried_plan() if role in ("coder", "reviewer", "planner") else None,
             **plan_ctx, **brain_ctx,
@@ -5541,7 +5562,7 @@ class RunExecutor:
             if g.finding.severity != "blocking":
                 continue
             for a in self.record.accepted_findings:
-                if finding_merge.same_problem(g.finding, Finding(severity="blocking", summary=a.summary, file=a.file, line=a.line)):
+                if finding_merge.same_accepted(g.finding, a):
                     g.finding.check = FindingCheck(status="not_confirmed", reason=f"Accepted by {a.by}: {a.why}")
                     changed = True
                     break
@@ -5563,6 +5584,7 @@ class RunExecutor:
         try:
             brief = build_findings_check_brief(
                 env.project, r, r.issue.title if r.issue else "", [(i, g.finding) for i, g in asked.items()],
+                accepted=finding_merge.accepted_lines(r.accepted_findings),
             )
             _, out = await self._call_agent(
                 step, brief=brief, role="checker", meta=None, cwd=self.worktree, schema=FINDINGS_CHECK_SCHEMA,

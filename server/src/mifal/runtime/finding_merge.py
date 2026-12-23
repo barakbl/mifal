@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
-from ..schemas import Finding
+from ..schemas import AcceptedFinding, Finding
 from .finding_outcomes import _norm_file, normalise
 from .paths import FINDINGS_JSON
 
@@ -67,6 +67,61 @@ def same_problem(a: Finding, b: Finding) -> bool:
     if a.line is not None and b.line is not None and abs(a.line - b.line) > LINE_WINDOW:
         return False
     return similar(a.summary, b.summary, SIMILARITY if fa else SIMILARITY_NO_FILE)
+
+
+_SPEC_LABEL = re.compile(
+    r"^\s*(?:\[([^\]]+)\]\s*|(.+?):\s+)(Only partly met|Not met|Cannot verify)\b\.?\s*(.*)$", re.S
+)
+_KINDS = {"only partly met": "partial", "not met": "missing", "cannot verify": "cant_verify"}
+_STOP = frozenset(
+    "a an the is are was were be been it its this that these those of to in on at for by with and or but not no "
+    "because as so if then than has have had who which what when where do does did can could should would".split()
+)
+ACCEPTED_OVERLAP = 0.4  # share of the shorter text's words the two "rest" texts must have in common
+
+
+def item_of(summary: str) -> tuple[str, str, str]:
+    """(item, kind, rest) of a spec finding written as `[R3] Only partly met. ...` or `<requirement>: Not met. ...`.
+    ("", "", summary) for any other finding."""
+    m = _SPEC_LABEL.match(summary or "")
+    if m is None:
+        return "", "", summary or ""
+    item = (m.group(1) or m.group(2) or "").strip()
+    return item, _KINDS[m.group(3).lower()], m.group(4).strip()
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"\w+", normalise(text)) if w not in _STOP}
+
+
+def same_accepted(finding: Finding, accepted: AcceptedFinding) -> bool:
+    """Is `finding` the point a person accepted (#1351)? The same problem in the same words, or a finding on the same
+    ticket item with the same verdict kind, the same file (or none) and mostly the same missing part, in other words.
+    A different kind ("Not met" for "Only partly met") or a different part is a new problem: it still blocks."""
+    item, kind, rest = item_of(finding.summary)
+    a_item, a_kind, a_rest = item_of(accepted.summary)
+    a_item, a_kind = accepted.item or a_item, accepted.kind or a_kind
+    if not (item and a_item):  # no ticket item on one side: the words decide, as before
+        old = Finding(severity=finding.severity, summary=accepted.summary, file=accepted.file, line=accepted.line)
+        return same_problem(finding, old)
+    if not item or item != a_item or kind != a_kind:
+        return False
+    if _norm_file(finding.file) != _norm_file(accepted.file):
+        return False
+    wa, wb = _content_words(rest), _content_words(a_rest)
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / min(len(wa), len(wb)) >= ACCEPTED_OVERLAP
+
+
+def accepted_lines(accepted: list[AcceptedFinding]) -> str:
+    """One bullet per accepted point with who accepted it and why (reviewer brief, checker brief, PR text)."""
+    out = []
+    for a in accepted:
+        where = f" (`{a.file}`)" if a.file else ""
+        why = " ".join(a.why.split()) or "no reason given"
+        out.append(f"- {' '.join(a.summary.split())}{where}: accepted by {a.by}. Reason: {why}")
+    return "\n".join(out)
 
 
 def repeat_count(earlier: list[list[Finding]], current: Finding) -> int:

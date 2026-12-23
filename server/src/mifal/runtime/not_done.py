@@ -11,6 +11,7 @@ import re
 from typing import Iterable
 
 from .. import flaky
+from ..schemas import AcceptedFinding
 from ..schemas.stubs import Handoff
 
 #: how the person's reply maps to what the run does next
@@ -117,22 +118,45 @@ def nothing_fixed(reasons: Iterable[str]) -> bool:
 _NOTHING_FIXED_PREFIXES = ("The ticket asks for a fix", "The plan had a")
 
 
+def _accepted_hit(text: str, accepted: Iterable[AcceptedFinding]) -> bool:
+    """#1351: does `text` (a deviation, a criterion, a sentence) speak of a point a person accepted: it names the
+    accepted ticket item (id or text), or says what the accepted finding says."""
+    from .finding_merge import item_of, similar
+
+    for a in accepted:
+        item = a.item or item_of(a.summary)[0]
+        if item:
+            if re.fullmatch(r"[A-Za-z]{0,3}\d+", item):
+                if re.search(rf"(?<![\w]){re.escape(item)}(?![\w])", text):
+                    return True
+            elif item.lower() in text.lower():
+                return True
+        if similar(a.summary, text):
+            return True
+    return False
+
+
 def detect(
     *, title: str, labels: Iterable[str], plan_md: str, coder_output: str, handoff: Handoff | None,
     pr_body: str, files: list[str] | None, issue_body: str = "",
+    accepted: Iterable[AcceptedFinding] = (),
 ) -> list[str]:
     """The reasons the run looks unfinished (empty = it is not). `files` None = the diff is unknown. Doubts
     (`handoff.unsure`) never park; a test-only change of a flaky-test fix ticket is the fix, not "nothing fixed"; a deviation parks only when it names a criterion or an item of the ticket."""
     reasons: list[str] = []
+    accepted = list(accepted)  # a point a person accepted is not asked about again (#1351)
     if handoff is not None:  # 1: a Coder deviation that touches the ask
         for d in handoff.deviations:
+            crit_text = handoff.deviation_affects.get(d, "")
+            if accepted and (_accepted_hit(d, accepted) or (crit_text.strip() and _accepted_hit(crit_text, accepted))):
+                continue
             crit = handoff.deviation_affects.get(d, "").strip()
             if crit:
                 reasons.append(f"The Coder's handoff lists a deviation that affects criterion {crit[:120]}: {d.strip()[:240]}")
             elif d.strip() and names_ticket_item(d, issue_body):
                 reasons.append(f"The Coder's handoff lists a deviation that names an item of the ticket: {d.strip()[:240]}")
     said = not_applicable_criteria(coder_output, strip_plan(pr_body), issue_body=issue_body)  # 2
-    if said:
+    if said and not (accepted and _accepted_hit(said, accepted)):
         reasons.append(f"A criterion does not apply or is not met: \"{said}\"")
     tests_only = files is not None and all(is_test_or_doc(f) for f in files)
     if tests_only and files and flaky.is_fix_ticket(title, issue_body):
