@@ -28,6 +28,10 @@ function dirError(value: string): string {
   return ok ? '' : 'Use ~/folder or an absolute path with two or more parts, never / or ~.'
 }
 
+function diskError(value: number): string {
+  return Number.isInteger(value) && value >= 0 ? '' : 'Enter a size'
+}
+
 function portError(value: number | null, required: boolean): string {
   if (value === null) return required ? 'Required.' : ''
   return Number.isInteger(value) && value >= 1 && value <= 65535 ? '' : '1 to 65535.'
@@ -39,6 +43,7 @@ export function sshErrors(s: SshSpec): Partial<Record<keyof SshSpec, string>> {
     host: wordError(s.host, true), hostname: wordError(s.hostname, false), user: wordError(s.user, false),
     identity_file: wordError(s.identity_file, false), remote_dir: dirError(s.remote_dir),
     remote_port: portError(s.remote_port, true), ssh_port: portError(s.ssh_port, false),
+    min_disk_mb: diskError(s.min_disk_mb),
   }
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v)) as Partial<Record<keyof SshSpec, string>>
 }
@@ -48,9 +53,16 @@ export function sshReady(s: SshSpec | null | undefined): s is SshSpec {
   return !!s && Object.keys(sshErrors(s)).length === 0
 }
 
+/** Empty is null (not set); text that is not only digits is NaN, which the port check rejects. */
 function toPort(raw: string): number | null {
-  const n = Number.parseInt(raw, 10)
-  return Number.isNaN(n) ? null : n
+  const t = raw.trim()
+  if (!t) return null
+  return /^\d+$/.test(t) ? Number.parseInt(t, 10) : Number.NaN
+}
+
+/** Disk size: empty or non-numeric text is NaN, which fails the size check; an explicit 0 is valid (it turns the check off). */
+function toDisk(raw: string): number {
+  return toPort(raw) ?? Number.NaN
 }
 
 function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: React.ReactNode }) {
@@ -68,6 +80,8 @@ export function SandboxSshFields({ repo, value, onChange, template }: {
   repo: string; value: SshSpec; onChange: (next: SshSpec) => void; template: 'process' | 'compose'
 }) {
   const [touched, setTouched] = useState(false)
+  // What was typed in the number fields, so text that is not a number stays visible (and flagged) instead of vanishing.
+  const [raw, setRaw] = useState<Partial<Record<'remote_port' | 'ssh_port' | 'min_disk_mb', string>>>({})
   const errors = sshErrors(value)
   const ready = Object.keys(errors).length === 0
   const spec: SshSpec = { ...value, template: template === 'compose' ? 'ssh-compose' : 'ssh-process' }
@@ -79,6 +93,16 @@ export function SandboxSshFields({ repo, value, onChange, template }: {
   const set = (patch: Partial<SshSpec>) => {
     access.reset(); prereq.reset(); preview.reset(); write.reset()
     onChange({ ...value, ...patch })
+  }
+  const numberText = (k: 'remote_port' | 'ssh_port' | 'min_disk_mb', parse: (t: string) => number | null): string => {
+    const typed = raw[k]
+    const v = value[k]
+    if (typed !== undefined && Object.is(parse(typed), v)) return typed
+    return v === null || v === undefined || Number.isNaN(v) ? '' : String(v)
+  }
+  const setNumber = (k: 'remote_port' | 'ssh_port' | 'min_disk_mb', text: string, n: number | null) => {
+    setRaw((r) => ({ ...r, [k]: text }))
+    set({ [k]: n } as Partial<SshSpec>)
   }
   const show = (k: keyof SshSpec) => (touched ? errors[k] : undefined)
   const writeExists = write.error instanceof HttpError && write.error.status === 409
@@ -116,31 +140,34 @@ export function SandboxSshFields({ repo, value, onChange, template }: {
           <Input aria-label="Remote folder" value={value.remote_dir} onChange={(e) => set({ remote_dir: e.target.value.trim() })} className="font-mono max-md:h-11" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
         </Field>
         <Field label="App port on the host" error={show('remote_port')} hint="Where the app listens there">
-          <Input aria-label="App port on the host" inputMode="numeric" value={value.remote_port ?? ''} onChange={(e) => set({ remote_port: toPort(e.target.value) })} className="font-mono max-md:h-11" />
+          <Input aria-label="App port on the host" inputMode="numeric" value={numberText('remote_port', toPort)} onChange={(e) => setNumber('remote_port', e.target.value, toPort(e.target.value))} className="font-mono max-md:h-11" />
         </Field>
         <Field label="SSH port" error={show('ssh_port')} hint="Optional, default 22">
-          <Input aria-label="SSH port" inputMode="numeric" value={value.ssh_port ?? ''} onChange={(e) => set({ ssh_port: toPort(e.target.value) })} className="font-mono max-md:h-11" />
+          <Input aria-label="SSH port" inputMode="numeric" value={numberText('ssh_port', toPort)} onChange={(e) => setNumber('ssh_port', e.target.value, toPort(e.target.value))} className="font-mono max-md:h-11" />
         </Field>
         <Field label="Key file" error={show('identity_file')} hint="A path only, never the key itself">
           <Input aria-label="Key file" value={value.identity_file} onChange={(e) => set({ identity_file: e.target.value.trim() })} className="font-mono max-md:h-11" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
         </Field>
       </div>
-      <details className="rounded-lg border text-xs">
+      <details className="rounded-lg border text-xs" open={touched && !!errors.min_disk_mb ? true : undefined}>
         <summary className="cursor-pointer px-3 py-2 font-medium">Advanced</summary>
-        <div className="grid gap-3 border-t p-3 @lg:grid-cols-3">
+        <p data-testid="sandbox-ssh-advanced-hint" className="border-t px-3 pt-3 text-muted-foreground">
+          Address and Ship are used only for the checks and the config block. They are not saved in sandbox.yaml, so Edit shows them at their defaults.
+        </p>
+        <div className="grid gap-3 p-3 @lg:grid-cols-3">
           <Field label="Address" error={show('hostname')} hint="Only to add a new Host block">
             <Input aria-label="Address" value={value.hostname} onChange={(e) => set({ hostname: e.target.value.trim() })} className="font-mono max-md:h-11" />
           </Field>
           <Field label="Ship the commit by">
             <select
               aria-label="Ship the commit by" value={value.ship} onChange={(e) => set({ ship: e.target.value as SshSpec['ship'] })}
-              className="h-8 w-full rounded-lg border bg-transparent px-2 text-sm max-md:h-11"
+              className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm dark:bg-input/30 dark:[&>option]:bg-popover max-md:h-11"
             >
               <option value="auto">Automatic</option><option value="git">git fetch</option><option value="rsync">rsync</option>
             </select>
           </Field>
-          <Field label="Free disk needed (MB)">
-            <Input aria-label="Free disk needed (MB)" inputMode="numeric" value={value.min_disk_mb} onChange={(e) => set({ min_disk_mb: toPort(e.target.value) ?? 0 })} className="font-mono max-md:h-11" />
+          <Field label="Free disk needed (MB)" error={show('min_disk_mb')}>
+            <Input aria-label="Free disk needed (MB)" inputMode="numeric" placeholder="2048" aria-invalid={show('min_disk_mb') ? true : undefined} value={numberText('min_disk_mb', toDisk)} onChange={(e) => setNumber('min_disk_mb', e.target.value, toDisk(e.target.value))} className="font-mono max-md:h-11" />
           </Field>
         </div>
       </details>

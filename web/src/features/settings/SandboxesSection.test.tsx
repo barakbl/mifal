@@ -85,6 +85,8 @@ describe('SandboxesSection', () => {
     expect(dialog).toHaveTextContent('Remove sandbox staging?')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(m.deleteSandbox).toHaveBeenCalledWith('widgets', 'staging'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(document.body.textContent).not.toContain('Remove sandbox undefined')
   })
 
   it('opens the wizard on Edit', async () => {

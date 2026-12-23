@@ -103,4 +103,19 @@ describe('DeployPage', () => {
     await userEvent.click(go)
     await waitFor(() => expect(m.deployRollback).toHaveBeenCalledWith('test', '20260101T000000Z', 'r2'))
   })
+
+  it('shows a failed rollback in the panel, keeps the typed release, and uses the shared input', async () => {
+    m.getDeploy.mockResolvedValue(view({
+      job: job({ state: 'failed', release: 'r3', summary: 'Deployed, but the smoke tests failed', rollback_suggested: true, rollback_to: 'r2' }),
+    }))
+    m.deployRollback.mockRejectedValue(new Error('prod did not answer'))
+    open()
+    const input = await screen.findByLabelText(/to confirm the rollback/)
+    expect(input).toHaveAttribute('data-slot', 'input')
+    await userEvent.type(input, 'r2')
+    await userEvent.click(screen.getByTestId('deploy-rollback-go'))
+    expect(await screen.findByTestId('deploy-rollback-error')).toHaveTextContent('prod did not answer')
+    expect(within(screen.getByTestId('deploy-rollback')).getByTestId('deploy-rollback-error')).toBeInTheDocument()
+    expect(input).toHaveValue('r2')
+  })
 })
