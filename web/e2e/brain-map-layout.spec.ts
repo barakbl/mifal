@@ -75,6 +75,18 @@ test.describe('brain map layout', () => {
     await shoot(page, DESKTOP, 'desktop')
   })
 
+  test('tablet width: the toolbar stays on one row with room for the search and Whole brain', async ({ page }) => {
+    const size = { width: 800, height: 800 }
+    await open(page, size)
+    const bar = await box(page, 'map-toolbar')
+    const search = await box(page, 'map-search')
+    const whole = await box(page, 'map-whole')
+    expect(search.width).toBeGreaterThanOrEqual(150)
+    expect(whole.x + whole.width).toBeLessThanOrEqual(size.width)
+    expect(whole.y + whole.height).toBeLessThanOrEqual(bar.y + bar.height + 1)
+    await expect(page.getByTestId('map-edges-menu')).toBeVisible()
+  })
+
   test('phone: the top bar, the chips and the whole map are above the tab bar', async ({ page }) => {
     await open(page, PHONE)
     const tabs = await box(page, 'mobile-tab-bar')
@@ -90,6 +102,8 @@ test.describe('brain map layout', () => {
     expect(await page.evaluate(() => document.scrollingElement!.scrollHeight <= window.innerHeight)).toBe(true)
     for (const id of ['map-back-notes', 'map-search-open', 'map-filters', 'map-edges-menu']) await expect(page.getByTestId(id)).toBeVisible()
     await shoot(page, PHONE, '360')
+    await page.getByTestId('map-search-open').click()
+    await expect(page.getByTestId('map-search')).toBeFocused()
   })
 
   test('the Legend button opens and closes the legend: mouse, touch and keyboard', async ({ browser }) => {

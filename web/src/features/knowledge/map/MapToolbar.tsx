@@ -73,7 +73,7 @@ export function LineSample({ kind }: { kind: EdgeKind }) {
 
 function EdgeChips({ edges, onToggle }: { edges: ReadonlySet<EdgeKind>; onToggle: (k: EdgeKind) => void }) {
   return (
-    <div role="group" aria-label="Edges" data-testid="map-edges" className="flex shrink-0 items-center gap-1.5 max-md:hidden">
+    <div role="group" aria-label="Edges" data-testid="map-edges" className="flex shrink-0 items-center gap-1.5 max-lg:hidden">
       <span className="text-xs text-muted-foreground">Edges</span>
       {(['link', ...DERIVED_KINDS] as const).map((k) => {
         const on = edges.has(k)
@@ -100,12 +100,12 @@ function EdgeChips({ edges, onToggle }: { edges: ReadonlySet<EdgeKind>; onToggle
   )
 }
 
-/** Under md the chips would not fit: the same switches in a popover. */
+/** Under lg the chips would not fit: the same switches in a popover. */
 function EdgesPopover({ edges, onToggle }: { edges: ReadonlySet<EdgeKind>; onToggle: (k: EdgeKind) => void }) {
   const on = DERIVED_KINDS.filter((k) => edges.has(k)).length
   return (
     <Popover>
-      <PopoverTrigger render={<Button variant="ghost" size="icon" className={cn(ICON_BTN, 'relative md:hidden')} aria-label={on > 0 ? `Edges (${on} more on)` : 'Edges'} data-testid="map-edges-menu" />}>
+      <PopoverTrigger render={<Button variant="ghost" size="icon" className={cn(ICON_BTN, 'relative lg:hidden')} aria-label={on > 0 ? `Edges (${on} more on)` : 'Edges'} data-testid="map-edges-menu" />}>
         <SlidersHorizontalIcon />{on > 0 && <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-medium tabular-nums text-primary-foreground">{on}</span>}
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 max-w-[calc(100vw-1.5rem)] gap-1 p-2" aria-label="Edges">
@@ -222,7 +222,7 @@ export function MapToolbar(p: MapToolbarProps) {
   const [idx, setIdx] = useState(0)
   const [searchOpen, setSearchOpen] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  useEffect(() => { if (phone) input.current?.focus() }, [phone]) // the search bar opens from a tap on the icon
+  useEffect(() => { if (phone && searchOpen) input.current?.focus() }, [phone, searchOpen]) // the search bar opens from a tap on the icon
   const listId = useId()
   const q = p.search.trim()
   const results = p.matches.slice(0, MAX_RESULTS)
@@ -250,7 +250,7 @@ export function MapToolbar(p: MapToolbarProps) {
   }
 
   const searchBox = (
-        <div className="relative min-w-0 flex-1 md:max-w-sm">
+        <div className="relative min-w-0 flex-1 md:min-w-40 md:max-w-sm">
           <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
             ref={input}
@@ -333,6 +333,7 @@ export function MapToolbar(p: MapToolbarProps) {
       {searchBox}
       {filtersPopover}
       <EdgeChips edges={p.edges} onToggle={p.onEdge} />
+      <EdgesPopover edges={p.edges} onToggle={p.onEdge} />
       <WholeSwitch whole={p.whole} onWhole={p.onWhole} className="ml-auto shrink-0 px-1" />
     </div>
   )
