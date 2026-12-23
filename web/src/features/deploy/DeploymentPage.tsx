@@ -224,7 +224,7 @@ export default function DeploymentPage() {
         ) : nowDeployed && view ? (
           <>
             <p role="status" data-testid="deploy-now-deployed" className="text-sm text-muted-foreground">This commit is no longer waiting: it has been deployed (or prod has moved past it). The result of the job is below.</p>
-            {view.job ? <JobPanel repo={repo} job={view.job} /> : null}
+            {view.job ? <JobPanel repo={repo} job={view.job} sandboxes={view.sandboxes} /> : null}
             <Link to={repoPath(repo, '/deploy')} className="inline-block text-sm font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:items-center">Back to Deploy</Link>
           </>
         ) : release.isError || !rel || q.isError || !view ? (
@@ -362,7 +362,7 @@ export default function DeploymentPage() {
                 </p>
               ) : null}
             </div>
-            {view.job ? <JobPanel repo={repo} job={view.job} /> : null}
+            {view.job ? <JobPanel repo={repo} job={view.job} sandboxes={view.sandboxes} /> : null}
           </>
         )}
       </main>

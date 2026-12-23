@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, qk } from '@/lib/api/client'
-import type { DeployJob, DeployRelease } from '@/lib/api/types'
+import type { DeployJob, DeployRelease, SandboxView } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 
 export const short = (sha: string) => sha.slice(0, 7)
@@ -81,7 +81,7 @@ export function ReleasePanel({ release, hideKinds = [] }: { release: DeployRelea
   )
 }
 
-export function JobPanel({ repo, job }: { repo: string; job: DeployJob }) {
+export function JobPanel({ repo, job, sandboxes }: { repo: string; job: DeployJob; sandboxes?: SandboxView[] }) {
   const qc = useQueryClient()
   const [confirm, setConfirm] = useState('')
   const rollback = useMutation({
@@ -90,6 +90,7 @@ export function JobPanel({ repo, job }: { repo: string; job: DeployJob }) {
     onError: (e: Error) => toast.error('The rollback failed', { description: e.message }),
   })
   const label = job.kind === 'verify' ? 'Verify' : 'Deploy'
+  const holder = sandboxes?.find((s) => s.name === job.sandbox_name)?.held_by?.holder
   const failed = job.state === 'failed' || job.state === 'interrupted'
   return (
     <section data-testid="deploy-job" aria-label={`${label} ${short(job.sha)}`} className="space-y-3 rounded-xl border p-4">
@@ -98,9 +99,9 @@ export function JobPanel({ repo, job }: { repo: string; job: DeployJob }) {
         <Pill tone={job.state === 'passed' ? 'ok' : job.state === 'running' ? 'muted' : 'warn'} testId="deploy-job-state">{job.state}</Pill>
       </h2>
       {job.state === 'running' ? (
-        <p role="status" aria-live="polite" data-testid="deploy-job-running" className="flex items-center gap-2 text-sm">
+        <p role="status" aria-live="polite" data-testid="deploy-job-running" className="flex min-w-0 items-center gap-2 text-sm">
           <LoaderCircleIcon className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
-          {job.phase === 'post_smoke' ? 'Deployed. Running the smoke tests against prod…' : job.phase === 'smoke' ? 'Running the smoke tests in the sandbox…' : job.phase === 'waiting' ? `Waiting for ${job.sandbox_name ? `sandbox ${job.sandbox_name}` : 'the sandbox'}: another job is using it…` : job.kind === 'verify' ? `Starting the sandbox${job.sandbox_name ? ` ${job.sandbox_name}` : ''}…` : 'Deploying…'}
+          <span className="min-w-0 break-words">{job.phase === 'post_smoke' ? 'Deployed. Running the smoke tests against prod…' : job.phase === 'smoke' ? 'Running the smoke tests in the sandbox…' : job.phase === 'waiting' ? `Waiting for ${job.sandbox_name ? `sandbox ${job.sandbox_name}` : 'the sandbox'}: ${holder ?? 'another job'} is using it…` : job.kind === 'verify' ? `Starting the sandbox${job.sandbox_name ? ` ${job.sandbox_name}` : ''}…` : 'Deploying…'}</span>
         </p>
       ) : job.state === 'interrupted' ? (
         <p role="alert" className="text-sm text-status-fail-text">mifal restarted while this was running. Check prod before starting another deploy.</p>

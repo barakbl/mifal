@@ -22,7 +22,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const mobile = useIsMobile as unknown as ReturnType<typeof vi.fn>
 
 const sb = (over: Partial<SandboxView> = {}): SandboxView => ({
-  name: 'local', kind: 'local', url: 'http://127.0.0.1:{port}', default: true, status: 'idle', problems: [], last_job: null, last_test: null, ...over,
+  name: 'local', kind: 'local', url: 'http://127.0.0.1:{port}', default: true, status: 'idle', problems: [], last_job: null, held_by: null, last_test: null, ...over,
 })
 const FAILED = { ok: false, status: 'failed' as const, summary: 'port in use', logs_hint: null, log_tail: 'bind: address already in use', at: 'x' }
 const PASSED = { ok: true, status: 'ok' as const, summary: 'ready in 3s', logs_hint: null, log_tail: '', at: 'x' }
@@ -119,6 +119,10 @@ describe('SandboxesSection', () => {
 
   it('names the reason of a broken or busy sandbox', () => {
     expect(sandboxStatus(sb({ status: 'broken', problems: ['sandbox.sh is missing'] }))).toEqual({ kind: 'broken', text: 'sandbox.sh is missing' })
-    expect(sandboxStatus(sb({ status: 'busy', last_job: { holder: 'verify job A', kind: 'verify', sha: '', started_at: '' } })).text).toBe('In use by verify job A')
+    expect(sandboxStatus(sb({ status: 'busy', held_by: { holder: 'verify job A', kind: 'verify', sha: '', started_at: '' } })).text).toBe('In use by verify job A')
+    expect(sandboxStatus(sb({ status: 'busy', held_by: { holder: 'test run', kind: 'test', sha: '', started_at: '' } })).text).toBe('In use by test run')
+    expect(sandboxStatus(sb({ status: 'busy', held_by: { holder: 'delete', kind: 'delete', sha: '', started_at: '' } })).text).toBe('In use by delete')
+    // an older verify job is not the holder
+    expect(sandboxStatus(sb({ status: 'busy', last_job: { holder: 'verify job 3', kind: 'verify', sha: '', started_at: '' } })).text).toBe('In use')
   })
 })

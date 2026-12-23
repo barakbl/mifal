@@ -515,7 +515,7 @@ def view_of(project: Project, name: str, default: str, last_job: SandboxJobRef |
     status = "broken" if found else ("busy" if held is not None else "idle")
     return SandboxView(
         name=name, kind=kind, url=url, host=host, default=name == default, status=status,  # type: ignore[arg-type]
-        problems=found, last_job=last_job, last_test=last_test_of(project, name),
+        problems=found, last_job=last_job, held_by=held, last_test=last_test_of(project, name),
     )
 
 

@@ -19,7 +19,7 @@ import { SandboxSetupWizard, type SandboxSetupTarget } from './SandboxSetupWizar
 /** What the last test or job said: passed, failed with the reason, or never run. */
 export function sandboxStatus(s: SandboxView): { kind: 'passed' | 'failed' | 'never' | 'broken' | 'busy'; text: string } {
   if (s.status === 'broken') return { kind: 'broken', text: s.problems[0] ?? 'Broken' }
-  if (s.status === 'busy') return { kind: 'busy', text: s.last_job ? `In use by ${s.last_job.holder}` : 'In use' }
+  if (s.status === 'busy') return { kind: 'busy', text: s.held_by ? `In use by ${s.held_by.holder}` : 'In use' }
   const t = s.last_test
   if (t) return t.ok ? { kind: 'passed', text: `Passed: ${t.summary}` } : { kind: 'failed', text: `Failed: ${t.summary}` }
   if (s.last_job) return { kind: 'never', text: `Last used by ${s.last_job.holder}` }

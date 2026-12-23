@@ -189,7 +189,7 @@ describe('DeploymentPage', () => {
     expect(screen.queryByTestId('deploy-sandbox-picker')).not.toBeInTheDocument() // one sandbox: nothing to pick
   })
 
-  const box = (name: string, extra = {}) => ({ name, kind: 'local' as const, url: '', default: false, status: 'idle' as const, problems: [], last_job: null, ...extra })
+  const box = (name: string, extra = {}) => ({ name, kind: 'local' as const, url: '', default: false, status: 'idle' as const, problems: [], last_job: null, held_by: null, ...extra })
   const twoBoxes = () => view({ sandboxes: [box('local', { default: true }), box('staging', { status: 'busy' })], default_sandbox: 'local' })
 
   it('lists the sandboxes in a picker with the default preselected; verify uses the default (no name sent)', async () => {
@@ -225,6 +225,13 @@ describe('DeploymentPage', () => {
     m.getDeploy.mockResolvedValue(view({ job: job({ kind: 'verify', phase: 'waiting', sandbox_name: '' }) }))
     open()
     expect((await screen.findByTestId('deploy-job-running')).textContent).toBe('Waiting for the sandbox: another job is using it…')
+  })
+
+  it('a waiting job names the job that holds the sandbox', async () => {
+    const held = { holder: 'verify job 12', kind: 'verify', sha: '', started_at: '' }
+    m.getDeploy.mockResolvedValue(view({ sandboxes: [box('local', { default: true, status: 'busy', held_by: held })], default_sandbox: 'local', job: job({ kind: 'verify', phase: 'waiting', sandbox_name: 'local' }) }))
+    open()
+    expect((await screen.findByTestId('deploy-job-running')).textContent).toBe('Waiting for sandbox local: verify job 12 is using it…')
   })
 
   it('a broken sandbox cannot be picked, and a broken default shows its problem and turns Verify off', async () => {

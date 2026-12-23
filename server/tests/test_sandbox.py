@@ -210,14 +210,31 @@ def test_a_second_job_waits_and_is_told_who_holds_the_sandbox(project, engine):
         assert told.wait(20)
         assert said == ["waiting for sandbox local, held by verify job A"]
         assert not got.is_set() and sb.holder_of(project, "local") == first
-        assert sb.views(project, engine)[0].status == "busy"
+        view = sb.views(project, engine)[0]
+        assert view.status == "busy" and view.held_by == first and view.last_job is None
     finally:
         sb.release(project, "local")
     assert got.wait(20)
     assert sb.holder_of(project, "local") == second
+    assert sb.views(project, engine)[0].held_by == second
     sb.release(project, "local")
     thread.join(20)
     assert sb.holder_of(project, "local") is None
+    assert sb.views(project, engine)[0].held_by is None
+
+
+@pytest.mark.parametrize("kind", ["verify", "test", "delete"])
+def test_held_by_is_the_holder_of_any_kind_and_last_job_stays_the_last_verify(project, engine, kind):
+    make_sandbox(project)
+    last = SandboxJobRef(holder="verify job 1", kind="verify")
+    holder = SandboxJobRef(holder=f"{kind} holder", kind=kind)
+    sb.acquire(project, "local", holder)
+    try:
+        view = sb.view_of(project, "local", "local", last)
+        assert view.held_by == holder and view.last_job == last
+    finally:
+        sb.release(project, "local")
+    assert sb.view_of(project, "local", "local", last).held_by is None
 
 
 def test_a_job_that_cannot_wait_gets_sandbox_busy(project):
