@@ -111,14 +111,22 @@ def _plan_files(paths: RuntimePaths, ticket: str, seq: int, steps: list[dict], b
     return [f for f in listed if isinstance(f, str)]
 
 
-def _first_diff(
-    paths: RuntimePaths, ticket: str, seq: int, steps: list[dict],
-) -> tuple[int, list[tuple[str, str]] | None]:
-    """(the first Coder step's index, its code files as (old, new) paths); None: no readable diff."""
-    coder = sorted(
-        (s for s in steps if s.get("role") == "coder" and s.get("node_type") == "agent" and isinstance(s.get("index"), int)),
+def _coder_rounds(steps: list[dict]) -> list[dict]:
+    """The Coder agent steps that gave a verdict, in order: an interrupted or cancelled step is not a round."""
+    return sorted(
+        (
+            s for s in steps
+            if s.get("role") == "coder" and s.get("node_type") == "agent" and isinstance(s.get("index"), int)
+            and is_succeeded_or_failed(s.get("status"))
+        ),
         key=lambda s: (s["index"], s.get("attempt") or 1),
     )
+
+
+def _first_diff(
+    paths: RuntimePaths, ticket: str, seq: int, coder: list[dict],
+) -> tuple[int, list[tuple[str, str]] | None]:
+    """(the first Coder round's index, its code files as (old, new) paths); None: no readable diff."""
     if not coder:
         return -1, None
     first = coder[0]
@@ -137,19 +145,19 @@ def parse_run(data: dict, paths: RuntimePaths, ticket: str, seq: int) -> _Run | 
     if not isinstance(record, dict) or not is_finished(status) or record.get("group") not in ("boosted", "stays", "own_setting"):
         return None
     steps = [s for s in data.get("steps") or [] if isinstance(s, dict)]
-    coder = sorted((s for s in steps if s.get("role") == "coder"), key=lambda s: (s.get("index") or 0, s.get("attempt") or 1))
+    coder = _coder_rounds(steps)
     num = lambda v: float(v) if isinstance(v, (int, float)) else 0.0  # noqa: E731
     rework_from = coder[1].get("index") if len(coder) > 1 else None
     rework = sum(
         num(s.get("cost_usd")) for s in steps if isinstance(rework_from, int) and isinstance(s.get("index"), int) and s["index"] >= rework_from
     )
-    first_index, code = _first_diff(paths, ticket, seq, steps)
+    first_index, code = _first_diff(paths, ticket, seq, coder)
     planned = _plan_files(paths, ticket, seq, steps, first_index) if code is not None else None
     drift = None
     if code and planned is not None:
         drift = sum(not (covers(planned, new) or covers(planned, old)) for old, new in code) / len(code)
     return _Run(
-        group=record["group"], coder_rounds=sum(is_succeeded_or_failed(s.get("status")) for s in coder),
+        group=record["group"], coder_rounds=len(coder),
         planner_cost=sum(num(s.get("cost_usd")) for s in steps if s.get("role") == "planner"), rework_cost=rework,
         run_cost=num(data.get("cost_usd")), run_ms=int(num(data.get("duration_ms"))),
         failed=is_failed_or_cancelled(status), drift=drift, code_files=None if code is None else len(code),

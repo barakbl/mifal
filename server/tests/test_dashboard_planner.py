@@ -127,6 +127,18 @@ def test_only_the_first_coder_round_counts_for_drift(project):
     assert run is not None and run.drift == 0.0 and run.code_files == 1
 
 
+def test_an_interrupted_coder_step_is_not_a_round(project):
+    data = make(project, plan=["src/a.py"], diff=patch("src/a.py", "src/b.py"))
+    data["steps"].insert(1, {
+        "id": "03-coder", "index": 3, "attempt": 1, "node_type": "agent", "role": "coder", "status": "interrupted",
+        "cost_usd": 0.3, "files": {"diff": "diff.patch"},
+    })
+    run = parse(project, data)
+    # the re-run is the first round: no rework, and the drift comes from its diff (the interrupted step left none)
+    assert run is not None and run.coder_rounds == 1 and run.rework_cost == 0.0
+    assert run.drift == 0.5 and run.code_files == 2
+
+
 def test_costs_and_rounds(project):
     run = parse(project, make(project, rounds=3, planner_cost=1.5, coder_cost=2.0, rework_cost=0.5, diff=patch("src/a.py")))
     assert run is not None
