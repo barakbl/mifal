@@ -17,6 +17,7 @@ from . import __version__
 from . import home as home_mod
 from . import hub as hub_mod
 from . import logs as logs_mod
+from . import shutdown
 from .loop_watchdog import LoopWatchdog
 from .logs import request_duration_s
 from .api.deps import ApiError, CreatedNotPlaced
@@ -144,6 +145,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logs_mod.setup(hub.home.root)
+        shutdown.reset()
         hub.bus.bind_loop(asyncio.get_running_loop())
         watchdog = LoopWatchdog()
         watchdog.start()
@@ -154,9 +156,11 @@ def create_app(
         try:
             yield
         finally:
+            since = shutdown.stop_requested_at() or time.monotonic()
             app.state.stopping.set()  # ends open SSE streams
             await hub.stop()
             await watchdog.stop()
+            await hub.drain_workers(since)  # at most 10 s for worker threads, and the log says what it waited for
             logs_mod.teardown()
 
     app = FastAPI(title="mifal", version=__version__, lifespan=lifespan)

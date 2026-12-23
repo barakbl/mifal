@@ -55,6 +55,11 @@ class FirstSyncGate:
         self._waiters: list[tuple[int, int, str, asyncio.Future[_Grant]]] = []
         self._seq = itertools.count()
 
+    @property
+    def active(self) -> bool:
+        """True from `begin` until the done line: some first sync of this start may still be waiting or running."""
+        return self._active
+
     # ---- the hub's side ---------------------------------------------------------------------
 
     def begin(self) -> None:

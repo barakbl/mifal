@@ -9,6 +9,7 @@ import threading
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+from .. import shutdown
 from ..runtime.bus import EventBus
 
 HEARTBEAT_S = 15.0
@@ -35,6 +36,7 @@ def install_server_exit_hook() -> None:
 
         def handler(signum: int, frame: Any, previous: Callable[[int, Any], Any] = previous) -> None:
             _server_exiting.set()
+            shutdown.note_stop_request()
             previous(signum, frame)
 
         try:

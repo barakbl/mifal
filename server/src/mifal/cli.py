@@ -16,6 +16,7 @@ import typer
 
 from .runtime.states import is_stopped
 from . import __version__, cli_json, merge_defaults, cli_safe, self_update, service, tailscale as ts_mod
+from . import shutdown as shutdown_mod
 from .app import BIND_HOST_ENV
 from .config import DEFAULT_PORT
 from .cli_help import (
@@ -234,6 +235,7 @@ def _serve(
     if open_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     service.write_server_file(h.root, host=bind_host, port=bind_port, how=service.how_started())
+    code = 0
     try:
         uvicorn.run(
             "mifal.app:app_factory",
@@ -245,11 +247,14 @@ def _serve(
         )
     except KeyboardInterrupt:
         if not self_update.restart_requested():
-            raise typer.Exit(EXIT_INTERRUPTED) from None
+            code = EXIT_INTERRUPTED
     finally:
         if not self_update.restart_requested():  # a re-exec keeps the pid and rewrites the file
             service.clear_server_file(h.root)
     self_update.reexec_if_requested()  # a self-update asked for a restart: same interpreter, same argv
+    shutdown_mod.leave_if_workers_left(code)  # Python's exit would join threads the shutdown gave up on (#1365)
+    if code:
+        raise typer.Exit(code)
 
 
 # -- mifal service: run `mifal serve` in the background (launchd) ------------------------------------

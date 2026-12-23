@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 
 import pytest
@@ -471,3 +472,97 @@ def test_download_asks_get_file_and_refuses_a_file_over_the_limit():
     with pytest.raises(TelegramError, match="too large"):
         asyncio.run(svc.download("f1", 100))
     assert svc._transport.calls == [("getFile", {"file_id": "f1"})]
+
+
+# ---- stopping does not wait for the open poll (#1365) ----------------------------------------
+
+
+def _poll_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "mifal-telegram-poll"]
+
+
+def test_stop_and_the_end_of_the_loop_do_not_wait_for_the_open_poll():
+    in_poll, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def transport(method, params, timeout):
+        if method == "getUpdates":
+            in_poll.set()
+            assert release.wait(30)
+        return []
+
+    async def main():
+        svc = TelegramService("tok", transport=transport, backoff_start=0.01)
+        await svc.start(lambda m: None)  # type: ignore[arg-type,return-value]
+        await _until(in_poll.is_set)
+        await svc.stop()
+
+    def run_loop():
+        asyncio.run(main())  # joins the default executor's threads when it ends
+        done.set()
+
+    loop_thread = threading.Thread(target=run_loop, name="test-telegram-loop")
+    loop_thread.start()
+    try:
+        assert done.wait(10), "the end of the event loop waited for the open poll"
+    finally:
+        release.set()
+        loop_thread.join(30)
+        for t in _poll_threads():
+            t.join(30)
+
+
+class _Server:
+    """Keeps an update until a poll asks for a higher offset (what Telegram does); holds the first poll on an event."""
+
+    def __init__(self) -> None:
+        self.updates: list[dict] = []
+        self.hold_first = True
+        self.in_poll, self.release, self.in_idle, self.park = (threading.Event() for _ in range(4))
+
+    def __call__(self, method, params, timeout):
+        if method != "getUpdates":
+            return {}
+        if self.hold_first:
+            self.hold_first = False
+            self.in_poll.set()
+            assert self.release.wait(30)
+        self.updates = [u for u in self.updates if u["update_id"] >= params["offset"]]
+        if not self.updates:  # an idle poll waits (a real one would long-poll)
+            self.in_idle.set()
+            assert self.park.wait(30)
+            return []
+        return list(self.updates)
+
+
+def test_an_update_from_the_poll_open_at_the_stop_is_handled_once_after_the_next_start():
+    server = _Server()
+    seen: list[str] = []
+
+    async def handler(m):
+        seen.append(m.text)
+        return "ok"
+
+    async def main():
+        first = TelegramService("tok", transport=server, backoff_start=0.01)
+        await first.start(handler)
+        await _until(server.in_poll.is_set)
+        server.updates.append(_update(5, "once"))  # arrives while the poll is open
+        await first.stop()
+        server.release.set()  # the old poll returns it now: nobody takes it, its offset is not confirmed
+        for t in _poll_threads():
+            await asyncio.to_thread(t.join, 30)
+        assert seen == []
+        second = TelegramService("tok", transport=server, backoff_start=0.01)
+        await second.start(handler)
+        await _until(lambda: seen == ["once"] and server.in_idle.is_set())  # offset 6 asked: the update is confirmed
+        await second.stop()
+        assert server.updates == []
+
+    try:
+        asyncio.run(main())
+    finally:
+        server.release.set()
+        server.park.set()
+        for t in _poll_threads():
+            t.join(30)
+    assert seen == ["once"]

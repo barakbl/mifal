@@ -45,6 +45,15 @@ checkout it runs from, rebuilds what changed and restarts. A plain update never 
   Before restarting, the repos this update paused are recorded in `<MIFAL_HOME>/self-update.json`; the new process
   resumes them on start (a crash in between can't leave repos paused forever) and logs `self-update: <old> -> <new>`.
   Repos you had paused yourself stay paused.
+  **What the shutdown waits for (#1365).** After the repos have stopped, the server waits for worker threads, at
+  most 10 s, then goes on with the re-exec (the same limit applies to Ctrl+C: the process then ends without joining
+  them). The follow-up pass (`followup_triage`) checks the runtime's stop signal between two rows and before each git
+  call, and a stopped pass writes nothing, so the next start does it again. Stopping Telegram does not wait for the
+  open long poll (it runs on its own daemon thread; an update it fetched comes again, because its offset was never
+  confirmed). If threads are still busy after 2 s, one WARNING in `server.log` names them and the function each is
+  in; one INFO line (`shutdown waited …s for worker threads since the stop request`) gives the seconds from the stop
+  request to the end of the wait. Both come before the log closes. Threads left at the limit are abandoned: the
+  re-exec ends them. `mifal service restart` is not affected: launchd kills the process after 5 s.
 - **Update & restart now** (`restart: true`; the button in Settings → Self-update, which acts on the saved setting).
   It fetches the latest `main` first, pulls and rebuilds when there is something new (a web-only change included),
   and always restarts. It does not wait for runs: the restart is graceful (like Ctrl+C), so running runs are marked
