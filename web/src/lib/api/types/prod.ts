@@ -137,7 +137,7 @@ export interface DeployAgentResult {
   truncated: boolean
 }
 export interface DeployChatMessage { role: 'user' | 'assistant'; content: string }
-/** who holds a sandbox now, or the last job that used it */
+/** a job that uses a sandbox: `held_by` is the one holding it now, `last_job` the newest verify job */
 export interface SandboxJobRef { holder: string; kind: string; sha: string; started_at: string }
 /** a sandbox of the repo (`.mifal/sandbox/<name>/`, docs/sandbox.md) */
 export interface SandboxView {
@@ -147,7 +147,10 @@ export interface SandboxView {
   default: boolean
   status: 'idle' | 'busy' | 'broken'
   problems: string[]
+  /** the newest verify job of this sandbox, not who holds it */
   last_job: SandboxJobRef | null
+  /** the job that holds the sandbox now (verify, test run or delete), or null */
+  held_by: SandboxJobRef | null
   /** the last Test of the sandbox (settings list, Repair) */
   last_test?: SandboxTestResult | null
 }

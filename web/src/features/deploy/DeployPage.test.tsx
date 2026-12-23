@@ -71,6 +71,18 @@ describe('DeployPage', () => {
     expect(screen.queryByTestId('deploy-continue')).toBeNull()
   })
 
+  it('names the job that holds the sandbox while a verify waits, and keeps the old text without a name', async () => {
+    const waiting = job({ kind: 'verify', phase: 'waiting', sandbox_name: 'local' })
+    const box = { name: 'local', kind: 'local' as const, url: '', default: true, status: 'busy' as const, problems: [], last_job: null }
+    m.getDeploy.mockResolvedValue(view({ locked: true, job: waiting, sandboxes: [{ ...box, held_by: { holder: 'verify job 12', kind: 'verify', sha: '', started_at: '' } }] }))
+    const { unmount } = open()
+    expect((await screen.findByTestId('deploy-job-running')).textContent).toBe('Waiting for sandbox local: verify job 12 is using it…')
+    unmount()
+    m.getDeploy.mockResolvedValue(view({ locked: true, job: waiting, sandboxes: [{ ...box, held_by: null }] }))
+    open()
+    expect((await screen.findByTestId('deploy-job-running')).textContent).toBe('Waiting for sandbox local: another job is using it…')
+  })
+
   it('is locked to the running deploy: no other pick', async () => {
     m.getDeploy.mockResolvedValue(view({ locked: true, job: job({ sha: '2'.repeat(40) }) }))
     open()

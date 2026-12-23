@@ -115,7 +115,8 @@ class SandboxView(BaseModel):
     default: bool = False
     status: Literal["idle", "busy", "broken"] = "idle"
     problems: list[str] = Field(default_factory=list)
-    last_job: SandboxJobRef | None = None
+    last_job: SandboxJobRef | None = None  # the newest verify job of this sandbox, not who holds it
+    held_by: SandboxJobRef | None = None  # the job that holds the sandbox now (verify, test run or delete)
     last_test: SandboxTestResult | None = None  # the last Test (or setup proof) of this sandbox
 
 

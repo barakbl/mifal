@@ -118,7 +118,7 @@ export default function DeployPage() {
                 </Link>
               </div>
             ) : null}
-            {view.job ? <JobPanel repo={repo} job={view.job} /> : null}
+            {view.job ? <JobPanel repo={repo} job={view.job} sandboxes={view.sandboxes} /> : null}
           </>
         )}
       </main>
