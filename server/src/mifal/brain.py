@@ -629,7 +629,8 @@ class Vault:
             if not mine:
                 raise NothingPending("nothing is pending")
             accepted = set(req.accepted) & mine
-            for old, new in self._retire_pairs(full.notes):  # a retire moves a note: both halves or none
+            # a retire and a restore move a note: both halves or none
+            for old, new in self._retire_pairs(full.notes) + self._restore_pairs(full.notes):
                 if old.id in mine and new.id in mine and (old.id in accepted) != (new.id in accepted):
                     raise BrainError(
                         f"a retire moves a note: approve or refuse {old.path} and {new.path} together"
@@ -675,15 +676,24 @@ class Vault:
                     else:  # the pending change was a deletion
                         self.git("rm", "-q", "-f", "--", rel, cwd=wt, check=False)
                 self._commit_all("Keep the other repos' pending notes", cwd=wt)
+            retiring = {old.id for old, _new in self._retire_pairs(full.notes)}  # refusing a retire = "keep the note"
+            retired_half = {new.id for _old, new in self._retire_pairs(full.notes)}
+            restore_pairs = self._restore_pairs(full.notes)  # (deleted retired/ note, added note at its old path)
+            restoring = {new.id for _old, new in restore_pairs}  # refusing a restore = "keep the note retired"
+            retired_half |= {old.id for old, _new in restore_pairs}  # recorded once, on the note that would come back
             for n in rejected:
-                if n.id not in mine or keep_rest:
+                if n.id not in mine or keep_rest or n.id in retired_half:
                     continue
                 refusal = req.refusals.get(n.id)
                 if refusal is None and req.reasons.get(n.id, "").strip():
                     refusal = BrainRefusal(code="other", text=req.reasons[n.id].strip()[:300])
                 if refusal is None and refuse_all:
                     refusal = BrainRefusal()
-                if refusal is not None:
+                if refusal is not None and n.id in retiring:
+                    self.record_keep(n.path, n.title, n.kind, refusal, _repo_of_path(n.path) or repo)
+                elif refusal is not None and n.id in restoring:
+                    self.record_keep(n.path, n.title, n.kind, refusal, _repo_of_path(n.path) or repo, retired=True)
+                elif refusal is not None:
                     self.record_refusal(n.path, n.title, n.kind, n.body_md, refusal, _repo_of_path(n.path) or repo)
             return merged
 
@@ -723,6 +733,21 @@ class Vault:
         sources = meta.get("sources")
         if isinstance(sources, list):
             self.mark_refused([str(i) for i in sources if isinstance(i, str)])
+
+    def record_keep(
+        self, path: str, title: str, kind: str, refusal: BrainRefusal, repo: str | None, *, retired: bool = False,
+    ) -> None:
+        """The owner refused to retire the note at `path`: keep it (with `retired`, refused to restore it: keep it
+        retired). Saved to raw/feedback/ as "the owner keeps the note"
+        with the reason. It is not a refusal of the note: `recent_refusals` and `refused_titles` do not list it, and
+        the raw entries the note came from stay as they are."""
+        reason = refusal.code.replace("_", " ") + (f": {refusal.text.strip()}" if refusal.text.strip() else "")
+        body = f"The owner keeps the note `{path}`{' retired' if retired else ''}.\n\nTitle: {title}\nKind: {kind or '(none)'}\nReason: {reason}\n"
+        entry = self.write_raw(
+            "feedback", f"Kept: {title}", body, repo=repo, stem=f"{utc_now_iso()[:10]}-kept-{path[:-3] if path.endswith('.md') else path}",
+            extra={"keeps": True, "note_title": title[:200], "note_kind": kind, "code": refusal.code, "reason": refusal.text.strip()[:300]},
+        )
+        self.mark_ingested([entry.id])
 
     def recent_refusals(self, repo: str | None, limit: int = 10) -> list[str]:
         """The newest refusals of `repo` as one line each: `title (kind): code, text`."""
@@ -765,9 +790,12 @@ class Vault:
             if not self.has_pending():
                 return []
             pend = self.pending(repo).notes
+            # a restore (the re-check proposes to bring a retired note back) is a move too: it waits for the owner
+            restored = {Path(n.path).stem for n in pend if n.change == "deleted" and is_retired(n.path)}
             eligible = [
                 n for n in pend
                 if n.change in ("added", "modified") and n.type != "hub" and n.kind in AUTO_KINDS
+                and not (n.change == "added" and Path(n.path).stem in restored)
                 and n.path.startswith(f"repos/{repo}/") and brain_index.note_evidence_ok(n.body_md, repo_root)
                 and not self._retired_by_use(n)  # retiring an unused note always waits for the owner
             ]
@@ -799,6 +827,16 @@ class Vault:
         return [
             (deleted[old], n) for n in notes
             if n.change == "added" and is_retired(n.path) and (old := cls._retired_from(n)) in deleted
+        ]
+
+    @classmethod
+    def _restore_pairs(cls, notes: list[BrainPendingNote]) -> list[tuple[BrainPendingNote, BrainPendingNote]]:
+        """(deleted retired/ note, added note at its old path) pairs: a restore shows as both in the pending diff. The
+        match is the repo and the file name (a deleted note has no text to read `retired_from` from)."""
+        deleted = {(_repo_of_path(n.path), Path(n.path).name): n for n in notes if n.change == "deleted" and is_retired(n.path)}
+        return [
+            (deleted[key], n) for n in notes
+            if n.change == "added" and not is_retired(n.path) and (key := (_repo_of_path(n.path), Path(n.path).name)) in deleted
         ]
 
     @staticmethod

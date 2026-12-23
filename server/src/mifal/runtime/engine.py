@@ -2838,6 +2838,8 @@ class Runtime:
             if has_notes:  # re-check queue (docs/brain.md §13): the pass limits itself to one run an hour
                 try:
                     await asyncio.to_thread(brain_recheck.queue_no_evidence, self.engine, vault, repo)
+                    # a note judged before the pass could read the repo gets one more look (once: it changes nothing twice)
+                    await asyncio.to_thread(brain_recheck.requeue_blind, self.engine, vault, repo)
                     # the measured triggers get their own daily slot: the re-check pass that used to queue them only
                     # starts once the queue already holds a note, so a quiet repo never queued the first one
                     # (behind the toggle mifal-1204-challenger: off, nothing new runs)

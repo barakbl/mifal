@@ -57,11 +57,11 @@ class BrainRecheck(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     note_id: str = Field(index=True)  # vault-relative path without `.md`
-    reason: str = "paths"  # paths | evidence | command | no-evidence | manual | failure-with-note | missed-delivery | challenger
+    reason: str = "paths"  # paths | evidence | command | no-evidence | blind-retired | restore-check | manual | failure-with-note | missed-delivery | challenger
     pr: int | None = None  # the merged PR that queued it
     files: str = "[]"  # JSON list: the files of the PR(s) that matched
     queued_at: datetime = Field(default_factory=utcnow)
     done_at: datetime | None = None
-    answer: str = ""  # confirmed | rewrite | retire
+    answer: str = ""  # confirmed | rewrite | retire | unsure
     #: JSON: what a measured trigger found (docs/brain.md §12: runs, check, failing lines); "" for the other reasons
     evidence: str = ""

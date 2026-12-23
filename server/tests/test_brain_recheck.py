@@ -18,7 +18,8 @@ from mifal.brain import Vault
 from mifal.db import REPO_TABLES, BrainNoteUse, BrainRecheck, make_engine
 from mifal.runtime import librarian
 from mifal.runtime.agent_fake import FakeAgentRunner
-from mifal.schemas import RepoProfile, RuntimeSettings, VerifiedCommand
+from mifal.runtime.ports import AgentResult
+from mifal.schemas import BrainApproveRequest, BrainRefusal, RepoProfile, RuntimeSettings, VerifiedCommand
 
 REPO = "acme/app"
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
@@ -456,3 +457,271 @@ def test_a_confirmed_command_is_not_queued_again_until_something_changes(vault: 
     assert brain_recheck.queue_commands(engine, vault, REPO, p, later) == []  # same wording, same profile
     other = profile(test="uv run pytest -q")
     assert brain_recheck.queue_commands(engine, vault, REPO, other, later) == [nid]  # the profile changed
+
+
+# ---- the pass reads the repo (issue #1358) ---------------------------------------------------------------------
+
+
+class Spying(FakeAgentRunner):
+    """Keeps the request, and whether the code folder it names exists while the agent runs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reqs: list = []
+        self.seen_code: list[bool] = []
+
+    async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+        self.reqs.append(req)
+        code_dir = [d for d in req.read_dirs if d.name == "code"]
+        self.seen_code.append(bool(code_dir) and (code_dir[0] / "src" / "app.py").is_file())
+        return await super().run(req, on_trace)
+
+
+def test_the_request_reads_the_repo_and_denies_secrets(vault: Vault, engine, code: Path) -> None:
+    nid = put(vault, "ok", "Still true.", evidence=["src/app.py:1"])
+    queue(engine, nid)
+    (code / "src" / "app.py").write_text("a = 2\n")  # the live checkout moves on, uncommitted: the base branch is read
+    runner = Spying()
+    assert run(make_env(code, engine, runner)).status == "updated"
+    [req] = runner.reqs
+    code_dir = [d for d in req.read_dirs if d.name == "code"]
+    assert len(code_dir) == 1 and req.deny_secrets is True
+    assert req.cwd != code_dir[0] and vault.path / "raw" in req.read_dirs  # it still writes only in the vault
+    assert runner.seen_code == [True]
+    assert str(code_dir[0]) in req.prompt and "## The code" in req.prompt
+    assert not code_dir[0].exists()  # the checkout is removed after the pass
+    assert len(git(code, "worktree", "list").splitlines()) == 1  # no worktree left behind
+
+
+def test_a_note_without_evidence_gets_its_code_and_stays(vault: Vault, engine, code: Path) -> None:
+    nid = put(vault, "bare", "The app sets a.", kind="convention")
+
+    class Finder(FakeAgentRunner):
+        async def run(self, req, on_trace):  # type: ignore[no-untyped-def]
+            f = req.cwd / f"{nid}.md"
+            meta, body = brain.split_frontmatter(f.read_text())
+            meta["evidence"] = ["src/app.py:1"]
+            f.write_text(brain.make_note(meta, body.rstrip() + "\n\nEvidence: src/app.py:1\n"))
+            return AgentResult(status="ok", text=json.dumps({"note": nid, "answer": "rewrite", "why": "found it"}))
+
+    brain_recheck.queue_no_evidence(engine, vault, REPO)
+    assert run(make_env(code, engine, Finder())).status == "updated"
+    [pend] = vault.pending(REPO).notes
+    assert pend.id == nid and "src/app.py:1" in pend.body_md
+    assert not git_has(vault, f"repos/{REPO}/retired/bare.md")
+    assert [r.answer for r in rows(engine)] == ["rewrite"]
+
+
+def test_unsure_leaves_the_note_alone_and_is_not_asked_again_for_thirty_days(vault: Vault, engine, code: Path) -> None:
+    nid = put(vault, "bare", "RECHECK:unsure")
+    before = (vault.path / f"{nid}.md").read_text()
+    assert brain_recheck.queue_no_evidence(engine, vault, REPO, NOW) == [nid]
+    assert run(make_env(code, engine)).status == "updated"
+    assert (vault.path / f"{nid}.md").read_text() == before
+    assert not vault.has_pending() or not vault.pending(REPO).notes
+    [row] = rows(engine)
+    assert row.answer == "unsure" and row.done_at is not None and brain_recheck.open_note_ids(engine) == set()
+    row_done = row.done_at.replace(tzinfo=timezone.utc)
+    assert brain_recheck.queue_no_evidence(engine, vault, REPO, row_done + timedelta(days=29)) == []
+    assert brain_recheck.queue_no_evidence(engine, vault, REPO, row_done + timedelta(days=31)) == [nid]
+
+
+def test_unsure_does_not_stop_a_change_to_the_notes_code_from_queueing_it(vault: Vault, engine, code: Path) -> None:
+    nid = put(vault, "bare", "RECHECK:unsure", paths=["src/**"])
+    brain_recheck.queue_no_evidence(engine, vault, REPO)
+    run(make_env(code, engine))
+    assert brain_recheck.enqueue_merge(engine, vault, REPO, 7, ["src/app.py"]) == [nid]
+
+
+def test_without_a_readable_repo_nothing_is_asked_and_the_rows_stay_queued(
+    vault: Vault, engine, tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    nid = put(vault, "bare", "RECHECK:retire")
+    brain_recheck.queue_no_evidence(engine, vault, REPO)
+    nogit = tmp_path / "plain-folder"
+    nogit.mkdir()
+    runner = Counting()
+    env = make_env(nogit, engine, runner)
+    with caplog.at_level("INFO", logger="mifal.librarian"):
+        res = run(env)
+    assert res.status == "skipped" and runner.calls == 0
+    assert brain_recheck.open_note_ids(engine) == {nid} and (vault.path / f"{nid}.md").is_file()
+    assert [r.message for r in caplog.records if r.name == "mifal.librarian" and "recheck" in r.message].__len__() == 1
+    assert not vault.has_pending() or not vault.pending(REPO).notes
+    # the try is spent for the hour (one fetch and one log line per pass, not per tick); an hour later, with a
+    # readable repo, the queued rows are asked
+    assert "last hour" in run(make_env(nogit, engine, runner)).detail
+    (vault.path / "raw" / librarian.RECHECK_MARKER).unlink()
+    assert run(make_env(code_repo(tmp_path), engine, runner)).status == "updated" and runner.calls == 1
+
+
+def test_a_tick_the_claim_refuses_does_not_fetch(vault: Vault, engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    code = tmp_path / "plain-folder"  # unreadable: the rows stay queued, so the next tick reaches the claim
+    code.mkdir()
+    put(vault, "bare", "RECHECK:confirmed")
+    brain_recheck.queue_no_evidence(engine, vault, REPO)
+    fetches: list[Path] = []
+    monkeypatch.setattr(brain_recheck, "fetch_base", lambda root: fetches.append(root))
+    run(make_env(code, engine))
+    assert len(fetches) == 1
+    assert "last hour" in run(make_env(code, engine)).detail
+    assert len(fetches) == 1
+
+
+def code_repo(tmp_path: Path) -> Path:
+    root = tmp_path / "later"
+    root.mkdir()
+    (root / "a.py").write_text("a = 1\n")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "first")
+    return root
+
+
+# ---- the second look at notes judged blind (issue #1358) -------------------------------------------------------
+
+
+def blind_row(engine, nid: str, answer: str = "retire", reason: str = "no-evidence") -> None:
+    with Session(engine) as s:
+        s.add(BrainRecheck(note_id=nid, reason=reason, answer=answer, done_at=NOW, queued_at=NOW))
+        s.commit()
+
+
+def test_notes_judged_blind_are_queued_once(vault: Vault, engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    kept = put(vault, "kept", "Refused retirement.")  # got `retire`, the owner kept it
+    fine = put(vault, "fine", "Was confirmed.")
+    other = put(vault, "other", "Retired for another reason.")
+    blind_row(engine, kept)
+    blind_row(engine, fine, "confirmed")
+    blind_row(engine, other, "retire", "paths")
+    blind_row(engine, f"repos/{REPO}/gotchas/gone")  # retired and merged: not in the brain any more
+    assert brain_recheck.requeue_blind(engine, vault, REPO) == [kept]
+    before = [(r.id, r.note_id, r.reason, r.answer) for r in rows(engine)]
+    assert brain_recheck.requeue_blind(engine, vault, REPO) == []
+    assert [(r.id, r.note_id, r.reason, r.answer) for r in rows(engine)] == before
+    [new] = [r for r in rows(engine) if r.reason == brain_recheck.REASON_BLIND]
+    assert new.note_id == kept and new.done_at is None
+    # answered `retire` again, it is not queued a third time by either door
+    brain_recheck.mark_done(engine, kept, "retire")
+    assert brain_recheck.requeue_blind(engine, vault, REPO) == []
+    assert kept not in brain_recheck.queue_no_evidence(engine, vault, REPO)
+
+
+def test_the_named_retired_notes_are_queued_once_and_a_confirmed_one_is_proposed_for_restore(
+    vault: Vault, engine, code: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(brain_recheck, "BLIND_RETIRED", {REPO: ("blind-one", "not-there")})
+    nid = put(vault, "blind-one", "RECHECK:retire", kind="convention")
+    queue(engine, nid)
+    run(make_env(code, engine, approval="everything"))
+    retired = f"repos/{REPO}/retired/blind-one"
+    vault.approve(BrainApproveRequest(accepted=[n.id for n in vault.pending(REPO).notes]), REPO)
+    assert (vault.path / f"{retired}.md").is_file() and not (vault.path / f"{nid}.md").exists()
+    brain_recheck.mark_done(engine, nid, "retire")
+    # the retired text no longer holds the marker the fake reads: the fake confirms it
+    path = vault.path / f"{retired}.md"
+    meta, body = brain.split_frontmatter(path.read_text())
+    vault.write_main(f"{retired}.md", brain.make_note(meta, body.replace("RECHECK:retire", "It holds.")), "edit")
+    assert brain_recheck.requeue_blind(engine, vault, REPO) == [retired]
+    assert brain_recheck.requeue_blind(engine, vault, REPO) == []
+    assert [r.reason for r in rows(engine) if r.note_id == retired] == [brain_recheck.REASON_RESTORE]
+
+    (vault.path / "raw" / librarian.RECHECK_MARKER).unlink()  # an hour later
+    assert run(make_env(code, engine, approval="decisions")).status == "updated"
+    pend = {n.id: n for n in vault.pending(REPO).notes}
+    assert pend[nid].change == "added" and pend[retired].change == "deleted"
+    assert "retired" not in brain.split_frontmatter(pend[nid].body_md)[0]
+    assert (vault.path / f"{retired}.md").is_file()  # nothing moves without the owner, whatever the setting says
+    assert [r.answer for r in rows(engine) if r.note_id == retired] == ["confirmed"]
+    vault.approve(BrainApproveRequest(accepted=list(pend)), REPO)
+    assert (vault.path / f"{nid}.md").is_file() and not (vault.path / f"{retired}.md").exists()
+
+
+def test_a_blind_retired_note_that_is_not_confirmed_stays_retired(vault: Vault, engine, code: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(brain_recheck, "BLIND_RETIRED", {REPO: ("blind-one",)})
+    put(vault, "blind-one", "RECHECK:retire", kind="convention")
+    brain_recheck.queue_no_evidence(engine, vault, REPO)
+    run(make_env(code, engine, approval="everything"))
+    vault.approve(BrainApproveRequest(accepted=[n.id for n in vault.pending(REPO).notes]), REPO)
+    retired = f"repos/{REPO}/retired/blind-one"
+    assert (vault.path / f"{retired}.md").is_file()
+    assert brain_recheck.requeue_blind(engine, vault, REPO) == [retired]  # the text still says RECHECK:retire
+    (vault.path / "raw" / librarian.RECHECK_MARKER).unlink()  # an hour later
+    run(make_env(code, engine, approval="everything"))
+    assert not vault.has_pending() or not vault.pending(REPO).notes
+    assert (vault.path / f"{retired}.md").is_file()
+
+
+# ---- refusing a retirement means "keep the note" (issue #1358) -------------------------------------------------
+
+
+def _pending_retire(vault: Vault, engine, code: Path, source: str) -> tuple[str, str]:
+    nid = put(vault, "gone", "RECHECK:retire", kind="decision", sources=[source])
+    queue(engine, nid)
+    run(make_env(code, engine, approval="everything"))
+    return nid, f"repos/{REPO}/retired/gone"
+
+
+def test_refusing_a_retirement_keeps_the_note_and_is_not_a_refusal_of_it(vault: Vault, engine, code: Path) -> None:
+    from mifal import brain_import
+
+    src = vault.write_raw("run", "A run", "What happened.", repo=REPO).id
+    vault.mark_ingested([src])
+    nid, retired = _pending_retire(vault, engine, code, src)
+    assert {n.id for n in vault.pending(REPO).notes} == {nid, retired}
+    vault.approve(
+        BrainApproveRequest(accepted=[], refusals={nid: BrainRefusal(code="wrong", text="it is right, I checked")}), REPO,
+    )
+    assert (vault.path / f"{nid}.md").is_file() and not (vault.path / f"{retired}.md").exists()
+    assert vault.recent_refusals(REPO) == []
+    assert brain_import.refused_titles(vault) == set()
+    assert src not in vault.refused()
+    feedback = [
+        brain.split_frontmatter(p.read_text()) for p in (vault.path / "raw" / "feedback").glob("*.md")
+    ]
+    [(meta, body)] = feedback
+    assert meta["keeps"] is True and "refused" not in meta and meta["note_title"] == "gone"
+    assert f"The owner keeps the note `{nid}.md`" in body and "it is right, I checked" in body
+
+
+def test_refusing_an_ordinary_change_is_still_a_refusal(vault: Vault, engine, code: Path) -> None:
+    nid = put(vault, "old", "RECHECK:rewrite", kind="convention", evidence=["src/app.py:1"])
+    queue(engine, nid)
+    run(make_env(code, engine, approval="everything"))
+    vault.approve(BrainApproveRequest(accepted=[], refusals={nid: BrainRefusal(code="wrong")}), REPO)
+    assert len(vault.recent_refusals(REPO)) == 1
+
+
+def test_refusing_a_restore_keeps_the_note_retired_and_is_not_a_refusal_of_it(
+    vault: Vault, engine, code: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mifal import brain_import
+
+    monkeypatch.setattr(brain_recheck, "BLIND_RETIRED", {REPO: ("blind-one",)})
+    src = vault.write_raw("run", "A run", "What happened.", repo=REPO).id
+    vault.mark_ingested([src])
+    put(vault, "blind-one", "RECHECK:retire", kind="convention", sources=[src])
+    brain_recheck.queue_no_evidence(engine, vault, REPO)
+    run(make_env(code, engine, approval="everything"))
+    vault.approve(BrainApproveRequest(accepted=[n.id for n in vault.pending(REPO).notes]), REPO)
+    retired = f"repos/{REPO}/retired/blind-one"
+    path = vault.path / f"{retired}.md"
+    meta, body = brain.split_frontmatter(path.read_text())
+    vault.write_main(f"{retired}.md", brain.make_note(meta, body.replace("RECHECK:retire", "It holds.")), "edit")
+    vault.mark_ingested([src])
+    brain_recheck.requeue_blind(engine, vault, REPO)
+    (vault.path / "raw" / librarian.RECHECK_MARKER).unlink()
+    run(make_env(code, engine, approval="everything"))
+    pend = {n.id: n for n in vault.pending(REPO).notes}
+    original = f"repos/{REPO}/gotchas/blind-one"
+    assert pend[original].change == "added" and pend[retired].change == "deleted"
+    # one half alone is not allowed
+    with pytest.raises(brain.BrainError, match="together"):
+        vault.approve(BrainApproveRequest(accepted=[original]), REPO)
+    vault.approve(BrainApproveRequest(accepted=[], refusals={original: BrainRefusal(code="wrong", text="leave it")}), REPO)
+    assert path.is_file() and not (vault.path / f"{original}.md").exists()
+    assert vault.recent_refusals(REPO) == [] and brain_import.refused_titles(vault) == set()
+    assert src not in vault.refused()
+    [(fmeta, fbody)] = [brain.split_frontmatter(p.read_text()) for p in (vault.path / "raw" / "feedback").glob("*.md")]
+    assert fmeta["keeps"] is True and "refused" not in fmeta
+    assert f"The owner keeps the note `{original}.md` retired" in fbody and "leave it" in fbody

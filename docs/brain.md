@@ -107,6 +107,11 @@ The Knowledge page lists the notes that merged this way for 7 days under **Merge
 
 Unticking a note in the approval diff, or removing a merged one, takes one click on a reason: `wrong`, `trivial`, `duplicate`, `out_of_date` or `other` (with a line of text, at most 300 characters). Merge stays disabled until every unticked note has one. Every refusal is saved (`Vault.record_refusal`) as an entry in `raw/feedback/` named `<date>-refused-<note id>`: its frontmatter has `refused: true`, `note_title`, `note_kind`, `code` and `reason`, and its text has the note's title, kind, the reason and the note itself (about 1,500 characters). The feedback entry is not a source to compile (it is marked ingested at once). The raw entries the note was compiled from (its `sources`) are marked **refused** in `raw/.refused.json` instead of compiled: they never wait for the librarian again. **Discard all** records a refusal only for notes that come with a reason.
 
+Refusing a **retirement** (§13: the re-check or the unused sweep moved a note to `retired/`) means "keep the note". It is
+saved (`Vault.record_keep`) as an entry `<date>-kept-<note id>` with `keeps: true`, `note_title`, `code` and `reason`, and
+the text "The owner keeps the note `<path>`". It is not a refusal of the note: the title is not in `recent_refusals` or
+`refused_titles`, and the raw entries the note came from are not marked refused.
+
 The newest 10 refusals of the repo (`Vault.recent_refusals`) go into the retro brief and the librarian brief as **The owner did not want these**, one line each: `title (kind): code, text`.
 
 ### Evidence and the bar (toggle `mifal-153-brain-evidence`)
@@ -641,7 +646,15 @@ evidence (`evidence`). A note is queued once: a second merge adds its files to t
 nothing. Two more reasons need no merge: `command` (a note, or the hub, states an install, test, lint, typecheck or build
 command in backticks that is not part of the repo profile's command of that kind; a run on one file is not compared; a
 note comes back for this at most once a week) and `no-evidence` (a note that cites nothing, queued once; the pass adds a
-`path:line` or retires it).
+`path:line`, or retires it when it looked for the code and did not find it).
+
+**Reading the repo.** The agent of the pass can read the repo: Read, Glob and Grep on a detached `git worktree` of the
+base branch tip (the tree `brain_index.note_evidence_ok` checks, not the live checkout, which may be on another branch
+or dirty), made under the run folder for the pass and removed after it. The brief says where it is. It is read-only
+(the agent's working folder is the vault, and a write anywhere but a listed note is undone), secret files are closed
+(`AgentRequest.deny_secrets`) and so are `.mifal/prod` and `.mifal/sandbox`. When the repo cannot be read (no checkout, no
+base branch, no worktree) the pass does not run: nothing is asked, the rows stay queued and the log has one line. The
+try still counts for the hour (the fetch of the base branch happens after the claim), so the next one is an hour later.
 
 **The pass.** The librarian mode `recheck` runs at most once an hour per repo (`brain.claim` on `raw/.recheck.json`),
 takes at most 10 queued notes, oldest first, and one agent call with a budget of $0.50, booked with the librarian's cost.
@@ -653,8 +666,24 @@ commands and the capped diff of the files that queued it. The answer is one JSON
   ("Ask me to approve: everything"), or merges at once when the note's kind is `test-howto`, `environment` or
   `flaky-test` and its evidence checks out ("decisions").
 - `retire`: the note moves (`git mv`) to `repos/<owner>/<name>/retired/`, with `retired`, `retired_from` and
-  `retired_reason` in its frontmatter. That is a pending change too and follows the same rule.
+  `retired_reason` in its frontmatter. That is a pending change too and follows the same rule. For a note without
+  evidence `retire` needs what was looked for and not found, or what the code says instead.
+- `unsure`: the agent could not check the note. "I could not check" is never a reason to retire. The note stays as it
+  is, no pending change is made, and the row is closed with the sentence why. It is asked again 30 days after that
+  answer at the earliest (`UNSURE_DAYS`), or when a merge touches its `paths` or cited files.
 A note with no usable answer stays queued for the next pass.
+
+**The second look.** Before the pass could read the repo, it answered `retire` for `no-evidence` notes without seeing
+any code. `Runtime.maybe_brain` (`brain_recheck.requeue_blind`) queues each such note that is still in the brain (the
+retirement was refused or never merged) once more, with the reason `blind-retired`; calling it again changes nothing.
+Two notes of `barakbl/mifal` that were retired this way in early December are queued with the reason `restore-check`
+(`BLIND_RETIRED`): when the answer is `confirmed`, the pass proposes to restore the note (a `git mv` back to
+`retired_from`, in the pending diff, never merged without the owner); any other answer leaves it retired.
+
+**Refusing a retirement** (unticking the retire in the pending diff) means "keep the note": it is saved as "The owner
+keeps the note `<path>`" with the reason, not as a refusal of the note (see "Refusals" in §3). The librarian and the retro
+do not read it as "the owner did not want this". The same holds for refusing a restore proposal (§ second look): it is
+saved as "The owner keeps the note `<path>` retired", and a restore, like a retire, is approved with both halves together.
 
 **Retired notes** are outside the index, the hub and index lists, the prompts, the pack and lint; they stay in git.
 `GET /brain/retired` lists them and `POST /brain/restore` moves one back to `retired_from` (else `gotchas/`) and into the
