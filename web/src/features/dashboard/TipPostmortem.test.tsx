@@ -189,6 +189,17 @@ describe('TipPostmortem: the rules', () => {
     expect(api.decideTipRule).toHaveBeenCalledWith('test', 'abcdef0123', 1, 'reject', undefined)
   })
 
+  it('shows the stored state after a 409 (the rule was decided already)', async () => {
+    const user = userEvent.setup()
+    const open = makePostmortem()
+    const decided = makePostmortem({ rules: [{ ...open.rules[0], state: 'accepted' }] })
+    m(api.getTipReport).mockResolvedValueOnce(makeTipReport({ postmortems: [open] })).mockResolvedValue(makeTipReport({ postmortems: [decided] }))
+    m(api.decideTipRule).mockRejectedValue(new Error('error: this rule was already accepted. next: reload the page'))
+    show()
+    await user.click(await screen.findByTestId('pm-rule-accept'))
+    expect(await screen.findByTestId('pm-rule-state')).toHaveTextContent('Accepted')
+  })
+
   it('does not offer Accept as a decided rule, and blocks Accept at ten rules', async () => {
     const rules = Array.from({ length: 10 }, (_, i) => ({ id: `0000000${i}`.slice(-8), text: `Rule ${i}`, pattern: '', accepted_at: 't', postmortem: null }))
     m(api.getTipReport).mockResolvedValue(makeTipReport({ postmortems: [makePostmortem()], rules }))

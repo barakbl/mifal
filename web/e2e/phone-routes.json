@@ -1,5 +1,5 @@
 {
-  "_comment": "Every route of web/src/App.tsx (phone-routes.test.ts fails when one is missing). url: what the audit visits ({daily} = the seeded daily's id). tabBar: the bottom tab bar must show. redirect: only has to land on a page. featureDirs: the reviewers' contact sheet maps changed files to routes.",
+  "_comment": "Every route of web/src/App.tsx (phone-routes.test.ts fails when one is missing). url: what the audit visits ({daily} = the seeded daily's id). tabBar: the bottom tab bar must show. redirect: only has to land on a page. also: more visits of the same route with other data (label, url, and `expect`, a selector that must be on the page, so a seed that fails does not pass quietly). featureDirs: the reviewers' contact sheet maps changed files to routes.",
   "routes": [
     {
       "pattern": "/",
@@ -51,6 +51,13 @@
     {
       "pattern": "/dashboard",
       "url": "/dashboard",
+      "also": [
+        {
+          "label": "model tips of one repo",
+          "url": "/dashboard?repo=alpha",
+          "expect": "[data-testid=\"tip-row\"]"
+        }
+      ],
       "area": "rest",
       "tabBar": true,
       "featureDirs": [

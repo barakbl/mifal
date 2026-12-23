@@ -22,8 +22,8 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   const notes: string[] = []
   const have = new Set(readFakeGithub().issues.map((i) => i.number))
   // 70: finished by the fake agent (a run with every step kind of the default workflow); 71-73: more runs, so the
-  // board has cards in several columns; 74-79: long titles and many labels; 80-89: plain backlog cards
-  const titles: Record<number, string> = { 70: 'Phone audit: a run with every step kind', 71: 'Phone audit: second run', 72: 'Phone audit: third run', 73: LONG }
+  // board has cards in several columns; 75-79: long titles and many labels; 80-89: plain backlog cards
+  const titles: Record<number, string> = { 70: 'Phone audit: a run with every step kind', 71: 'Phone audit: second run', 72: 'Phone audit: third run', 73: LONG, 74: 'Phone audit: tip [fake:tip:opus:high]' }
   const add: NewFakeIssue[] = []
   for (let n = 70; n <= 89; n++) {
     if (have.has(n)) continue
@@ -33,7 +33,7 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   // the server picks the new issues up on its next sync
   const seen = await waitFor(async () => (await request.post(`${api()}/issues/70/move`, { data: { to: 'ready', workflow: 'default' } })).status() < 300)
   if (!seen) notes.push('issue 70 never reached the board: no run to look at')
-  for (const n of [71, 72]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready', workflow: 'default' } }).catch(() => null)
+  for (const n of [71, 72, 74]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready', workflow: 'default' } }).catch(() => null)
   const run = await waitFor(async () => {
     const res = await request.get(`${api()}/runs?ticket=70`)
     const list = (await res.json()) as { status?: string; state?: string; seq?: number }[]
@@ -41,8 +41,8 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
     return r && ['done', 'succeeded', 'failed', 'cancelled', 'waiting'].includes(String(r.status ?? r.state)) ? r : null
   }, 120_000)
   if (!run) notes.push('run 70/1 did not finish in time: the run page shows a run that is still going')
-  // 71 and 72 must be finished too: pages that list runs (triage, the dashboard) must not depend on how far they got
-  for (const n of [71, 72]) {
+  // 71, 72 and 74 (the one with a Planner tip: the dashboard's Model tips section needs a finished run with a tip) must be finished too: pages that list runs (triage, the dashboard) must not depend on how far they got
+  for (const n of [71, 72, 74]) {
     const done = await waitFor(async () => {
       const list = (await (await request.get(`${api()}/runs?ticket=${n}`)).json()) as { status?: string; state?: string }[]
       return list[0] && ['done', 'succeeded', 'failed', 'cancelled', 'waiting'].includes(String(list[0].status ?? list[0].state)) ? list[0] : null

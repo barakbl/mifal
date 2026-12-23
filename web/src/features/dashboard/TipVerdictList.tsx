@@ -79,7 +79,7 @@ function Row({ repo, row }: { repo: string; row: TipVerdictRow }) {
     <li data-testid="tip-row" data-ref={row.ref} className="min-w-0 rounded-lg border bg-background/40 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 break-words text-sm font-medium">
-          <Link className="underline-offset-2 hover:underline" to={repoPath(repo, `/runs/${encodeURIComponent(row.ticket)}/${row.seq}`)}>#{row.ticket}</Link>
+          <Link className="inline-flex items-center underline-offset-2 hover:underline touch-target" to={repoPath(repo, `/runs/${encodeURIComponent(row.ticket)}/${row.seq}`)}>#{row.ticket}</Link>
           {row.title && <span className="font-normal"> {row.title}</span>}
         </p>
         <VerdictBadge verdict={row.verdict} testid="tip-verdict" />

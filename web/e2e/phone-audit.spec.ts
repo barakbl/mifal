@@ -63,18 +63,25 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
     test.describe(`${size.name} ${theme}`, () => {
       test.use({ viewport: { width: size.width, height: size.height }, colorScheme: theme, hasTouch: size.touch, isMobile: size.width < 768 })
 
-      for (const route of ROUTES) {
-        test(`${route.pattern}`, async ({ page }) => {
+      // a route is visited once, and once more for each of its `also` visits (the same page with other data)
+      const VISITS = ROUTES.flatMap((r) => [
+        { route: r, name: r.pattern, url: r.url, expect: undefined as string | undefined },
+        ...(r.also ?? []).map((a) => ({ route: r, name: `${r.pattern} (${a.label})`, url: a.url, expect: a.expect })),
+      ])
+      for (const { route: base, name, url: visitUrl, expect: expected } of VISITS) {
+        const route = { ...base, pattern: name }
+        test(`${name}`, async ({ page }) => {
           const errors: string[] = []
           page.on('console', (m) => { if (m.type() === 'error' && !ignoredConsole(m.text())) errors.push(m.text()) })
           page.on('pageerror', (e) => { if (!ignoredConsole(e.message)) errors.push(e.message) })
 
-          const url = route.url.replace('{daily}', seeded.dailyId ?? 'missing')
+          const url = visitUrl.replace('{daily}', seeded.dailyId ?? 'missing')
           const violations: Violation[] = []
-          if (!LIVE) await mockContent(page, route.pattern)
+          if (!LIVE) await mockContent(page, base.pattern)
           const resp = await page.goto(url, { waitUntil: 'domcontentloaded' })
           if (!resp || resp.status() >= 500) violations.push({ rule: 'load', detail: `the page answered ${resp?.status() ?? 'nothing'}` })
           await settle(page)
+          if (expected && !LIVE) await expect(page.locator(expected).first(), `${name}: the seed shows no ${expected}`).toBeVisible({ timeout: 15_000 })
 
           const measured = [
             ...(await page.evaluate(measureSideways)),
@@ -89,7 +96,8 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
           fs.mkdirSync(path.join(PHONE_DIR, route.area), { recursive: true })
           const shot = await saveShot(page, path.join(PHONE_DIR, stem), PHONE_DIR)
 
-          const result: Result = { route: route.pattern, url, area: route.area, size: size.name, theme, violations, screenshot: shot }
+          // an `also` visit is judged like its route: the same known failures apply
+          const result: Result = { route: base.pattern, url, area: route.area, size: size.name, theme, violations, screenshot: shot }
           fs.mkdirSync(RESULTS_DIR, { recursive: true })
           fs.writeFileSync(path.join(RESULTS_DIR, `${slug(route.pattern)}-${size.name}-${theme}.json`), JSON.stringify([result]))
 
