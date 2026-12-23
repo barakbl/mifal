@@ -78,6 +78,8 @@ _STOP = frozenset(
     "because as so if then than has have had who which what when where do does did can could should would".split()
 )
 ACCEPTED_OVERLAP = 0.4  # share of the shorter text's words the two "rest" texts must have in common
+ACCEPTED_OVERLAP_LARGER = 0.3  # and of the longer text's words: a short finding cannot match on one generic word
+ACCEPTED_MIN_SHARED = 3  # content words the two texts must share
 
 
 def item_of(summary: str) -> tuple[str, str, str]:
@@ -111,7 +113,12 @@ def same_accepted(finding: Finding, accepted: AcceptedFinding) -> bool:
     wa, wb = _content_words(rest), _content_words(a_rest)
     if not wa or not wb:
         return False
-    return len(wa & wb) / min(len(wa), len(wb)) >= ACCEPTED_OVERLAP
+    shared = len(wa & wb)
+    return (
+        shared >= ACCEPTED_MIN_SHARED
+        and shared / min(len(wa), len(wb)) >= ACCEPTED_OVERLAP
+        and shared / max(len(wa), len(wb)) >= ACCEPTED_OVERLAP_LARGER
+    )
 
 
 def accepted_lines(accepted: list[AcceptedFinding]) -> str:

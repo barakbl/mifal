@@ -555,7 +555,8 @@ def test_an_error_that_will_not_heal_fails_at_once_with_githubs_text(tmp_path, t
         h = ci_harness(tmp_path)
         await h.rt.start()
         n = h.issue()
-        h.gh.fail_next("list_checks", GitHubError(text), times=1)
+        # the Spec review reads list_checks too (phone-audit result, #1351) and swallows its own failure: fail every call
+        h.gh.fail_next("list_checks", GitHubError(text), times=1000)
         await h.run_to_idle(60)
         rec = h.record(n)
         assert rec.status == "failed" and rec.error.reason == "github_error"

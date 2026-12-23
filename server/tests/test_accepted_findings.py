@@ -46,6 +46,7 @@ def test_a_new_problem_on_the_same_item_still_blocks():
     assert not finding_merge.same_accepted(blocking(head + "Not met. Nothing was built."), accepted())  # other kind
     assert not finding_merge.same_accepted(
         blocking(head + "Only partly met. The message still shows a double space before the colon."), accepted())
+    assert not finding_merge.same_accepted(blocking(head + "Only partly met. The name is not shown."), accepted())  # short
     assert not finding_merge.same_accepted(blocking(LATER, file="web/src/a.tsx"), accepted())  # other file
     assert not finding_merge.same_accepted(blocking(LATER.replace("Waiting message", "Other item")), accepted())
 
