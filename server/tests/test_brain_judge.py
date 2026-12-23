@@ -785,3 +785,55 @@ def test_a_call_that_keeps_failing_ends_as_an_ask_after_three_tries(vault: Vault
     again = Agent()
     judge(vault, code, again)
     assert again.calls == 0 and waiting(vault) == {nid}  # no more paid calls for this text
+
+
+def _batch_held(vault: Vault, tmp_path: Path, code: Path, name: str, **first: Any) -> tuple[Any, str]:
+    """A note changed by a batch that read a stranger's text (the librarian cites only a trusted source)."""
+    engine = _db(tmp_path, dict(number=8, title="theirs", author="stranger"))
+    foreign_entry = vault.write_raw("run", "theirs", "t", repo=REPO, stem="r-theirs", extra={"origin_tickets": [8]})
+    nid = put(vault, name, **first)
+    commit(vault)
+    asyncio.run(brain_judge.run(make_env(code, Agent(), engine), vault, REPO, [foreign_entry]))  # type: ignore[arg-type]
+    return engine, nid
+
+
+def test_a_batch_hold_on_a_rewrite_of_a_merged_note_survives_a_later_rewrite(vault: Vault, code: Path, tmp_path: Path) -> None:
+    nid = put(vault, "claims-owner-source")
+    commit(vault)
+    judge(vault, code, Agent())
+    assert merged(vault, nid)
+    engine, _ = _batch_held(vault, tmp_path, code, "claims-owner-source", body="# claims title\n\nA rewrite from the stranger's batch.")
+    assert waiting(vault) == {nid}
+    row = brain_judged.latest(vault, REPO)[f"{nid}.md"]
+    assert row["batch"] is True and row["main_blob"]
+    put(vault, "claims-owner-source", body="# claims title\n\nA later, clean rewrite of the same note.")
+    commit(vault)
+    agent = Agent()
+    judge(vault, code, agent, engine)  # an hourly pass with no batch
+    assert agent.calls == 0 and waiting(vault) == {nid}
+    assert brain_judged.reasons(vault, REPO)[f"{nid}.md"][1] == brain_judge.R_BATCH
+
+
+def test_a_batch_hold_stays_when_another_reason_wins_and_the_note_is_trimmed(vault: Vault, code: Path, tmp_path: Path) -> None:
+    long_body = "# long title\n\n" + "A long sentence about the long note. " * 200
+    engine, nid = _batch_held(vault, tmp_path, code, "long-note", body=long_body)
+    assert brain_judged.reasons(vault, REPO)[f"{nid}.md"][1] == brain_judge.R_LONG
+    assert brain_judged.latest(vault, REPO)[f"{nid}.md"]["batch"] is True
+    put(vault, "long-note", body="# long title\n\nNow it is short.")
+    commit(vault)
+    agent = Agent()
+    judge(vault, code, agent, engine)
+    assert agent.calls == 0 and waiting(vault) == {nid}
+    assert brain_judged.reasons(vault, REPO)[f"{nid}.md"][1] == brain_judge.R_BATCH
+
+
+def test_a_batch_hold_ends_when_the_note_changes_on_main(vault: Vault, code: Path, tmp_path: Path) -> None:
+    engine, nid = _batch_held(vault, tmp_path, code, "claims-owner-source")
+    assert waiting(vault) == {nid}
+    vault.approve(brain.BrainApproveRequest(accepted=[nid]), REPO)
+    assert merged(vault, nid)
+    put(vault, "claims-owner-source", body="# claims title\n\nAnother rewrite after the owner approved it.")
+    commit(vault)
+    agent = Agent()
+    judge(vault, code, agent, engine)
+    assert agent.calls == 1  # the hold is gone: the judge decides now

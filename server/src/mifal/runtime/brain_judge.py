@@ -140,6 +140,7 @@ class Decision:
     reason: str = ""
     by: str = "code"  # code | judge
     cost_usd: float = 0.0
+    batch: bool = False  # held because its librarian batch read somebody else's text (whatever reason is shown)
 
 
 @dataclass
@@ -535,7 +536,9 @@ def apply(env: Any, vault: Vault, repo: str, decisions: list[Decision], summary:
                 **({"old_path": u.old.path, "old_sha": u.old_sha} if u.old is not None else {}),
             )
             if d.verdict == "ask":
-                rows.append(brain_judged.row(**common))
+                # a batch hold is stored as its own field, and with the blob the note has on main now: it lasts until main changes
+                extra = {"batch": True, "main_blob": brain_judged.blob(vault, u.note.path)} if d.batch else {}
+                rows.append(brain_judged.row(**common, **extra))
                 summary.asked += 1
             elif d.verdict == "let_in":
                 let_in.append(d)
@@ -597,10 +600,16 @@ def batch_holds(vault: Vault, trust: Trust, batch: list[Any], paths: list[str]) 
 
 
 def carried_holds(vault: Vault, repo: str, units: list[Unit]) -> dict[str, str]:
-    """A new note held because its batch read somebody else's text stays held when the librarian rewrites it while it still
-    waits: the batch is gone by then, the hold must not be."""
-    prior = brain_judged.reasons(vault, repo)
-    return {u.note.path: R_BATCH for u in units if u.change == "added" and prior.get(u.note.path, ("", ""))[1] == R_BATCH}
+    """A note held because its batch read somebody else's text stays held when the librarian rewrites or trims it while it
+    still waits (added or changed note, whatever reason was shown): the batch is gone by then, the hold must not be. The hold
+    ends when the note changes on main (the owner approved it)."""
+    prior = brain_judged.latest(vault, repo)
+    out: dict[str, str] = {}
+    for u in units:
+        row = prior.get(u.note.path)
+        if row and row.get("verdict") == "ask" and row.get("batch") and row.get("main_blob") == brain_judged.blob(vault, u.note.path):
+            out[u.note.path] = R_BATCH
+    return out
 
 
 def last_commit_paths(vault: Vault) -> list[str]:
@@ -680,7 +689,7 @@ def _holds(vault: Vault, units: list[Unit], trust: Trust, held: dict[str, str]) 
     for u in units:
         why = hold_reason(vault, u, trust, held)
         if why is not None:
-            decisions.append(Decision(u, "ask", reason=why))
+            decisions.append(Decision(u, "ask", reason=why, batch=u.note.path in held))
         else:
             rest.append(u)
     return decisions, rest
