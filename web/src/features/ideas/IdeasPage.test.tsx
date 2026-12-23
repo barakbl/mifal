@@ -1,14 +1,17 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import { fireEvent } from '@testing-library/react'
 import { makeIdea, STARTER } from './fixtures'
+import { SHRED_LINES } from './shred/lib'
 import IdeasPage from './IdeasPage'
 
-const toastFn = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn() }))
+const toastFn = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }))
+const sound = vi.hoisted(() => ({ playShred: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toastFn }))
+vi.mock('./shred/sound', () => sound)
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('./triage/TriageDialog', () => ({ TriageDialog: ({ idea }: { idea: { title: string } }) => <div data-testid="triage-stub">Move to Triage: {idea.title}</div> }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -17,11 +20,15 @@ vi.mock('@/lib/api/client', async (orig) => {
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
+afterEach(() => { vi.unstubAllGlobals() })
+
 const list = (...ideas: ReturnType<typeof makeIdea>[]) => ({ ideas, starter_tags: STARTER })
 const renderPage = () => renderApp(<IdeasPage />, { path: '/r/widgets/ideas', route: '/r/:repo/ideas' })
 
 beforeEach(() => {
   vi.clearAllMocks()
+  const store = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) })
   stubMatchMedia(false)
   m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
 })
@@ -38,7 +45,7 @@ describe('IdeasPage', () => {
     expect(screen.queryByTestId('ideas-toolbar')).toBeNull()
   })
 
-  it('shows every idea as a note in five columns, with tags, the ticket column and the source icon, and no buttons on it', async () => {
+  it('shows every idea as a note in five columns, with tags, the ticket column and the source icon, and only the shredder button beside it', async () => {
     m.listIdeas.mockResolvedValue(list(
       makeIdea(1, { title: 'Dark mode', tags: ['ui'], source_kind: 'cli', file_count: 2, total_cost_usd: 1.63 }),
       makeIdea(2, { title: 'Ship it', maturity: 'in_work', ticket_number: 123, ticket_numbers: [123], ticket_column: 'In review', status: 'needs_you' }),
@@ -55,7 +62,7 @@ describe('IdeasPage', () => {
     expect(within(dark).getByRole('img', { name: 'Captured from CLI' })).toBeInTheDocument()
     expect(within(dark).getByRole('img', { name: '2 files' })).toBeInTheDocument()
     expect(dark).toHaveTextContent('$1.63')
-    expect(within(dark).queryByRole('button')).toBeNull()
+    expect(within(dark).queryByRole('button')).toBeNull() // the shredder is beside the note, not inside it
     expect(cards.find((c) => c.textContent?.includes('Ship it'))).toHaveTextContent('#123 · In review')
     expect(cards.find((c) => c.textContent?.includes('Split one'))).toHaveTextContent('2 tickets')
     expect(cards.find((c) => c.textContent?.includes('Old'))).toHaveAttribute('data-closed', 'true')
@@ -247,5 +254,146 @@ describe('IdeasPage', () => {
     expect(within(box).getByRole('button', { name: 'Clear search' })).toBeInTheDocument()
     await userEvent.click(within(box).getByRole('button', { name: /Save “zzz” as an idea/ }))
     await waitFor(() => expect(m.createIdea).toHaveBeenCalledWith('widgets', { text: 'zzz', source_kind: 'page' }))
+  })
+
+  describe('paper shredder', () => {
+    const reduceMotion = () => {
+      window.matchMedia = ((q: string) => ({
+        matches: q === '(prefers-reduced-motion: reduce)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+      })) as unknown as typeof window.matchMedia
+    }
+    const shredButton = (title: string) => screen.getByRole('button', { name: `Shred “${title}”` })
+
+    it('the button shreds without opening the idea: the note leaves, one line of the list shows with Undo, and Undo brings it back', async () => {
+      m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Offline' }), makeIdea(2, { title: 'Dark mode' })))
+      renderPage()
+      await screen.findAllByTestId('idea-card')
+      await userEvent.click(shredButton('Offline'))
+      expect(screen.queryByRole('button', { name: /^Offline, / })).toBeNull()
+      expect(screen.getAllByTestId('idea-card')).toHaveLength(1)
+      expect(screen.getByText('1 idea', { exact: false })).toBeInTheDocument()
+      expect(toastFn).toHaveBeenCalledTimes(1)
+      const [line, opts] = toastFn.mock.calls[0]
+      expect(SHRED_LINES).toContain(line)
+      expect(opts).toMatchObject({ duration: Infinity, description: expect.stringContaining('Offline'), action: { label: 'Undo' } })
+      expect(m.deleteIdea).not.toHaveBeenCalled()
+      ;(opts.action.onClick as () => void)()
+      expect(await screen.findByRole('button', { name: /^Offline, / })).toBeInTheDocument()
+      expect(screen.getAllByTestId('idea-card')).toHaveLength(2)
+      expect(m.deleteIdea).not.toHaveBeenCalled()
+    })
+
+    it('leaving the page ends the undo window and deletes for good', async () => {
+      m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Offline' })))
+      m.deleteIdea.mockResolvedValue(undefined)
+      const { unmount } = renderPage()
+      await screen.findAllByTestId('idea-card')
+      await userEvent.click(shredButton('Offline'))
+      unmount()
+      expect(m.deleteIdea).toHaveBeenCalledWith('widgets', 1)
+    })
+
+    it('a note that is shredded is dropped from the capture notice', async () => {
+      m.listIdeas.mockResolvedValue(list())
+      const created = makeIdea(7, { title: 'Fix the button' })
+      m.createIdea.mockResolvedValue({ idea: created, suggested_tags: [] })
+      renderPage()
+      const box = await screen.findByLabelText('New idea')
+      m.listIdeas.mockResolvedValue(list(created))
+      await userEvent.type(box, 'Fix the button{Enter}')
+      await screen.findByTestId('idea-saved')
+      await userEvent.click(await screen.findByRole('button', { name: 'Shred “Fix the button”' }))
+      expect(screen.queryByTestId('idea-saved')).toBeNull()
+    })
+
+    it('a shredded note leaves the tag chip counts at once, and Undo puts the count back', async () => {
+      m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Dark mode', tags: ['ui'] }), makeIdea(2, { title: 'Offline', tags: ['ui'] })))
+      renderPage()
+      await screen.findAllByTestId('idea-card')
+      const chip = await screen.findByTestId('tag-chip-ui')
+      expect(chip).toHaveTextContent('#ui2')
+      await userEvent.click(shredButton('Offline'))
+      expect(screen.getByTestId('tag-chip-ui')).toHaveTextContent('#ui1')
+      ;(toastFn.mock.calls[0][1].action.onClick as () => void)()
+      await waitFor(() => expect(screen.getByTestId('tag-chip-ui')).toHaveTextContent('#ui2'))
+    })
+
+    it('draws the strips, and none with reduced motion (the line and the result stay)', async () => {
+      m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Offline' })))
+      const first = renderPage()
+      await screen.findAllByTestId('idea-card')
+      await userEvent.click(shredButton('Offline'))
+      expect(screen.getByTestId('shred-strips')).toHaveAttribute('aria-hidden', 'true')
+      first.unmount()
+      reduceMotion()
+      vi.clearAllMocks()
+      renderPage()
+      await screen.findAllByTestId('idea-card')
+      await userEvent.click(shredButton('Offline'))
+      expect(screen.queryByTestId('shred-strips')).toBeNull()
+      expect(toastFn).toHaveBeenCalledTimes(1)
+      expect(screen.queryAllByTestId('idea-card')).toHaveLength(0)
+    })
+
+    it('the sound is on by default, the toggle turns it off for good, and it can come back', async () => {
+      m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'One' }), makeIdea(2, { title: 'Two' }), makeIdea(3, { title: 'Three' })))
+      renderPage()
+      await screen.findAllByTestId('idea-card')
+      const toggle = screen.getByRole('button', { name: 'Shredder sound' })
+      expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      await userEvent.click(shredButton('One'))
+      expect(sound.playShred).toHaveBeenCalledTimes(1)
+      await userEvent.click(toggle)
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+      expect(window.localStorage.getItem('mifal.ideas.shredSound')).toBe('off')
+      await userEvent.click(shredButton('Two'))
+      expect(sound.playShred).toHaveBeenCalledTimes(1)
+      await userEvent.click(toggle)
+      expect(window.localStorage.getItem('mifal.ideas.shredSound')).toBe('on')
+      await userEvent.click(shredButton('Three'))
+      expect(sound.playShred).toHaveBeenCalledTimes(2)
+    })
+
+    it('starts with the sound off when the person turned it off before', async () => {
+      window.localStorage.setItem('mifal.ideas.shredSound', 'off')
+      m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'One' })))
+      renderPage()
+      await screen.findAllByTestId('idea-card')
+      expect(screen.getByRole('button', { name: 'Shredder sound' })).toHaveAttribute('aria-pressed', 'false')
+      await userEvent.click(shredButton('One'))
+      expect(sound.playShred).not.toHaveBeenCalled()
+    })
+
+    it('has no button on a note with a ticket: In work, a ticket number, or a closed idea that had one', async () => {
+      m.listIdeas.mockResolvedValue(list(
+        makeIdea(1, { title: 'Working', maturity: 'in_work', ticket_number: 5, ticket_numbers: [5] }),
+        makeIdea(2, { title: 'Old ticketed', maturity: 'closed', ticket_number: 6, ticket_numbers: [6] }),
+        makeIdea(3, { title: 'Split closed', maturity: 'closed', ticket_numbers: [7, 8] }),
+        makeIdea(4, { title: 'Plain' }),
+      ))
+      renderPage()
+      await screen.findAllByTestId('idea-card')
+      expect(screen.getAllByRole('button', { name: /^Shred / }).map((b) => b.getAttribute('aria-label'))).toEqual(['Shred “Plain”'])
+    })
+
+    it('a failed delete puts the note back with an error', async () => {
+      m.listIdeas.mockResolvedValue(list(makeIdea(1, { title: 'Offline' })))
+      m.deleteIdea.mockRejectedValue(new Error('disk full'))
+      const { unmount } = renderPage()
+      await screen.findAllByTestId('idea-card')
+      await userEvent.click(shredButton('Offline'))
+      unmount() // ends the undo window, so the delete is sent now
+      await waitFor(() => expect(toastFn.error).toHaveBeenCalledWith(expect.stringContaining('disk full')))
+    })
+
+    it('moves the focus to the next note after a keyboard shred', async () => {
+      m.listIdeas.mockResolvedValue(list(makeIdea(2, { title: 'Second' }), makeIdea(1, { title: 'First' })))
+      renderPage()
+      await screen.findAllByTestId('idea-card')
+      const button = shredButton('Second')
+      button.focus()
+      fireEvent.click(button)
+      await waitFor(() => expect(document.activeElement).toHaveAttribute('data-idea-id', '1'))
+    })
   })
 })

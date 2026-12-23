@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { SparklesIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { useCurrentRepo, useRepoId } from '@/lib/repo'
 import { useSuggest, useSurpriseEstimate } from './hooks'
 import type { SurpriseRound } from '@/lib/api/types'
@@ -49,13 +50,13 @@ export function useSurprise() {
 export type Surprise = ReturnType<typeof useSurprise>
 
 /** The one violet Surprise me button by the page title. */
-export function SurpriseButton({ surprise }: { surprise: Surprise }) {
+export function SurpriseButton({ surprise, className }: { surprise: Surprise; className?: string }) {
   return (
     <Button
       type="button"
       data-testid="surprise-open"
       onClick={surprise.openStart}
-      className="h-11 border border-violet-300 bg-violet-100 text-violet-950 hover:bg-violet-200 max-md:w-full md:h-10 dark:border-violet-500/40 dark:bg-violet-500/20 dark:text-violet-100 dark:hover:bg-violet-500/30"
+      className={cn('h-11 border border-violet-300 bg-violet-100 text-violet-950 hover:bg-violet-200 max-md:w-full md:h-10 dark:border-violet-500/40 dark:bg-violet-500/20 dark:text-violet-100 dark:hover:bg-violet-500/30', className)}
     >
       <SparklesIcon aria-hidden /> Surprise me
     </Button>

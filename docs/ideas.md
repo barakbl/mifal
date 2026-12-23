@@ -7,12 +7,21 @@ and live in its database (`<repo>/.mifal/mifal.db`) and under `<repo>/.mifal/run
 
 Five columns, always: Spark, Shaping, Ready, In work, Closed (each with dot, count and hint). Every idea is a sticky note
 in the color of its first tag (feature yellow, ui pink, architecture blue, research green, bug orange, infra violet, app
-teal, else yellow; `noteColor` in `features/ideas/lib.ts`). A note shows no buttons: click or Enter opens the idea.
+teal, else yellow; `noteColor` in `features/ideas/lib.ts`). Click or Enter opens the idea; the only button is the paper shredder, beside the note.
 
 - **Moving.** Grouped by maturity a note drags to another column (mouse, touch or keyboard) or moves with Alt + ← / →; a
   toast names the move with *Undo*; a failed save puts the note back with a message. Moving to **In work** (drag, keys or
   the stepper on the page) opens Move to Triage and changes nothing until tickets exist. Other groupings (status, tag) are
   read-only.
+- **Paper shredder.** A note without a ticket has a shredder button (`Shred “<title>”`): always visible on a phone (44 px), on
+  hover or focus with a mouse. On a desktop grouped by maturity a note can also be dragged onto the *Paper shredder* zone that
+  shows while dragging. A shred plays a ~1 s animation of the note falling in strips (none with reduced motion), shows one
+  random line of a fixed list (`SHRED_LINES` in `features/ideas/shred/lib.ts`) in a toast with *Undo*, and plays a short
+  shredder sound made with WebAudio. The sound is on by default; the speaker button by *Surprise me* turns it off (kept per
+  browser in `localStorage`, `mifal.ideas.shredSound`). The note leaves the board at once and the idea is **deleted for good**
+  after 6 s (`UNDO_MS`, the same permanent `DELETE` as the detail page), or when the page is left; closing the tab inside the
+  window keeps the note. A note that is In work, or has any ticket number, cannot be shredded (the GitHub ticket stays).
+  Only the web changed: there is no server or API part.
 - The web asks `GET /ideas?include_closed=true`; the CLI and API keep `include_closed=false` as the default.
 - `GET /ideas` carries what a note needs in a constant number of queries: `file_count`, `image_count`, `has_sketch`,
   `total_cost_usd`, `ticket_numbers`, `ticket_state`, `ticket_column`, `ticket_board`.

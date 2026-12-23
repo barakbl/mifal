@@ -19,6 +19,7 @@ interface Props {
   mobile: boolean
   onOpen: (idea: Idea) => void
   onStep: (idea: Idea, dir: -1 | 1) => void
+  onShred: (idea: Idea) => void
   /** what an empty column says when nothing can be dropped there (the empty board: "Closed ideas stay searchable") */
   empty?: ReactNode
   /** the ghost note of an empty Spark column */
@@ -26,7 +27,7 @@ interface Props {
 }
 
 /** One column: dot, name, count, hint, and its notes (420 px to 72vh high, then it scrolls; "Show N more" after 40). */
-export function Column({ group, by, q, canDrag, highlight, mobile, onOpen, onStep, empty, ghost }: Props) {
+export function Column({ group, by, q, canDrag, highlight, mobile, onOpen, onStep, onShred, empty, ghost }: Props) {
   const { setNodeRef, isOver } = useDroppable({ id: group.id, disabled: !canDrag })
   const [limit, setLimit] = useState(NOTES_PER_COLUMN)
   const shown = group.ideas.slice(0, limit)
@@ -58,7 +59,7 @@ export function Column({ group, by, q, canDrag, highlight, mobile, onOpen, onSte
           </div>
         ) : (
           <ul className="flex flex-col gap-4">
-            {shown.map((i) => <Note key={i.id} idea={i} q={q} canDrag={canDrag} isNew={i.id === highlight} onOpen={onOpen} onStep={onStep} />)}
+            {shown.map((i) => <Note key={i.id} idea={i} q={q} canDrag={canDrag} isNew={i.id === highlight} onOpen={onOpen} onStep={onStep} onShred={onShred} />)}
           </ul>
         )}
         {rest > 0 && (
