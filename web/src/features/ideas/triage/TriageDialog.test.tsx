@@ -65,6 +65,15 @@ describe('TriageDialog', () => {
     expect(await screen.findByTestId('triage-created')).toHaveTextContent('The idea is now In work → #12')
   })
 
+  it('Open Triage leads to the Triage list of the idea repo, with the repo name encoded (#1379)', async () => {
+    m.triageIdea.mockResolvedValue({ tickets: [{ number: 12, title: 'Saved carts', url: '', tags: [] }], umbrella: null, warnings: [] })
+    const { router } = renderApp(<TriageDialog idea={idea} open onOpenChange={() => {}} slug="me/widgets" />, { path: '/r/a%20%26b/ideas/7', route: '/r/:repo/ideas/:id' })
+    await userEvent.click(await screen.findByTestId('triage-create'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Triage' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/triage'))
+    expect(router.state.location.search).toBe('?repo=a%20%26b')
+  })
+
   it('Create waits for the answer of an Answer question', async () => {
     open()
     await userEvent.click(await screen.findByRole('button', { name: 'Review' }))

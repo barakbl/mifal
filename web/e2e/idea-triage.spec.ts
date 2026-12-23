@@ -61,6 +61,13 @@ async function stub(page: Page, opts: { images?: boolean } = {}) {
   return s
 }
 
+/** #1379: Open Triage leads to the Triage list of the idea's repo (it was /r/<repo>/triage, a 404). */
+async function openTriage(page: Page) {
+  await dialog(page).getByRole('button', { name: 'Open Triage' }).click()
+  await expect(page).toHaveURL(/\/triage\?repo=alpha$/)
+  await expect(page.getByTestId('triage-subtitle')).toBeVisible()
+}
+
 const dialog = (page: Page) => page.getByTestId('triage-dialog')
 async function openDialog(page: Page) {
   await page.goto(rp('/ideas/7'))
@@ -123,6 +130,7 @@ test.describe('Move to Triage', () => {
     await dialog(page).getByTestId('triage-create').click()
     await expect(dialog(page).getByTestId('triage-created')).toContainText('The idea is now In work → #101')
     expect(s.sent).toHaveLength(1)
+    await openTriage(page)
   })
 
   test('R59 several tickets: the AI split runs only when asked for', async ({ page }) => {
@@ -133,6 +141,10 @@ test.describe('Move to Triage', () => {
     await expect(dialog(page).getByTestId('triage-ticket')).toHaveCount(3)
     await expect(dialog(page).getByTestId('triage-create')).toHaveText('Create 3 issues')
     await shoot(page, 'R59', 'move-to-triage', 'several-tickets', async () => { await expect(dialog(page).getByTestId('triage-ticket').first()).toBeVisible(); await noHorizontalScroll(page) })
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await dialog(page).getByTestId('triage-create').click()
+    await expect(dialog(page).getByTestId('triage-created')).toContainText('3 issues created on Triage')
+    await openTriage(page)
   })
 
   test('R60 created: the tickets, Triage chip and the idea In work', async ({ page }) => {
