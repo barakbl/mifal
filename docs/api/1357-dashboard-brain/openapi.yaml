@@ -1,0 +1,84 @@
+openapi: 3.1.0
+info: {title: Dashboard brain numbers, version: '1'}
+paths:
+  /api/dashboard/brain:
+    get:
+      summary: What entered and left the brain, and whether the judge is right
+      parameters:
+        - {name: from, in: query, schema: {type: string, format: date-time}, example: '2026-12-16T00:00:00Z'}
+        - {name: to, in: query, schema: {type: string, format: date-time}, example: '2026-12-23T00:00:00Z'}
+        - {name: tz, in: query, schema: {type: string}, example: 'Europe/London'}
+        - {name: repo, in: query, schema: {type: array, items: {type: string}}, example: [app]}
+        - {name: list, in: query, schema: {$ref: '#/components/schemas/Key'}, example: entered.judge}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrainStats'}
+              example:
+                from: '2026-12-16T00:00:00Z'
+                to: '2026-12-23T00:00:00Z'
+                empty: false
+                totals: {start: 40, entered: 3, left: 1, end: 42}
+                numbers:
+                  - {key: entered.judge, count: 3, recorded_since: '2026-12-01T00:00:00Z', reasons: []}
+                  - {key: not_let_in.evidence, count: null, recorded_since: null, reasons: []}
+                weeks: [{week: '2026-12-14', entered: 3, left: 1, notes: 42}]
+                too_few_failures: true
+                judge_shown: true
+                items:
+                  - {repo: app, id: repos/o/app/gotchas/a, title: A gotcha, at: '2026-12-18T10:00:00Z', reason: null, exists: true}
+        '422':
+          description: Bad window, time zone or list key
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: '`from` must be before `to`'}
+components:
+  schemas:
+    Key:
+      type: string
+      enum: [notes.start, notes.end, entered.total, entered.owner, entered.judge, entered.evidence, entered.not_recorded, left.total, left.recheck, left.use, left.challenger, left.owner, left.not_recorded, not_let_in.owner, not_let_in.judge, not_let_in.evidence, not_let_in.expired, waiting.owner, waiting.second_run, help.reached, help.unused, help.failures, help.with_note, help.missed, judge.let_in, judge.let_in_wrong, judge.dropped, judge.dropped_overruled]
+    BrainStats:
+      type: object
+      required: [from, to, empty, totals, numbers, weeks, too_few_failures, judge_shown]
+      properties:
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        empty: {type: boolean}
+        totals:
+          type: object
+          properties: {start: {type: integer}, entered: {type: integer}, left: {type: integer}, end: {type: integer}}
+        numbers:
+          type: array
+          items:
+            type: object
+            required: [key]
+            properties:
+              key: {$ref: '#/components/schemas/Key'}
+              count: {type: [integer, 'null']}
+              recorded_since: {type: [string, 'null'], format: date-time}
+              reasons:
+                type: array
+                items:
+                  type: object
+                  properties: {code: {type: string}, count: {type: integer}}
+        weeks:
+          type: array
+          items:
+            type: object
+            properties: {week: {type: string, format: date}, entered: {type: integer}, left: {type: integer}, notes: {type: integer}}
+        too_few_failures: {type: boolean}
+        judge_shown: {type: boolean}
+        items:
+          type: [array, 'null']
+          items:
+            type: object
+            properties:
+              repo: {type: [string, 'null']}
+              id: {type: string}
+              title: {type: string}
+              at: {type: [string, 'null'], format: date-time}
+              reason: {type: [string, 'null']}
+              exists: {type: boolean}
