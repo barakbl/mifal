@@ -36,7 +36,7 @@ export function useRuleActions(repo: string) {
   return {
     decide: useMutation({
       mutationFn: (v: { id: string; index: number; action: 'accept' | 'reject'; text?: string }) => api.decideTipRule(repo, v.id, v.index, v.action, v.text),
-      onSuccess: refresh,
+      onSettled: refresh, // a 409 (already decided) reloads the stored state too
     }),
     remove: useMutation({ mutationFn: (id: string) => api.removeTipRule(repo, id), onSuccess: refresh }),
   }

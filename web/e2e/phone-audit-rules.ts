@@ -154,7 +154,8 @@ export function measureTabBar(): { present: boolean; visible: boolean } {
 
 // ---- plain logic (vitest: src/phone-audit-rules.test.ts) ----
 
-export interface RouteDef { pattern: string; url: string; area: string; tabBar: boolean; redirect?: boolean; featureDirs: string[] }
+export interface RouteVisit { label: string; url: string; expect?: string }
+export interface RouteDef { pattern: string; url: string; area: string; tabBar: boolean; redirect?: boolean; featureDirs: string[]; also?: RouteVisit[] }
 
 /** The tab bar is a phone element (`md:hidden`): it shows below 768 px on the pages that do not bring their own chrome. */
 export function expectTabBar(route: RouteDef, widthPx: number): boolean {

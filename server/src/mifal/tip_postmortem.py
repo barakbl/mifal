@@ -89,6 +89,10 @@ class _Raw(BaseModel):
     next: str = "longer"
 
 
+class AlreadyDecided(Exception):
+    """The rule was accepted or rejected already; it can be decided once."""
+
+
 # ------------------------------------------------------------------ one at a time per repo
 
 _running: set[str] = set()
@@ -263,13 +267,15 @@ async def write(
 
 
 def decide_rule(engine: Engine, pm_id: str, index: int, action: str, text: str | None) -> tuple[Postmortem, TipRule | None]:
-    """The owner accepts (maybe with edited text) or rejects one proposed rule. Raises LookupError, tip_rules.RulesFull."""
+    """The owner accepts (maybe with edited text) or rejects one proposed rule. Raises LookupError, AlreadyDecided, tip_rules.RulesFull."""
     with tip_verdict._lock:  # noqa: SLF001
         items = load(engine)
         pm = next((p for p in items if p.id == pm_id), None)
         if pm is None or not 0 <= index < len(pm.rules):
             raise LookupError(pm_id)
         rule = pm.rules[index]
+        if rule.state != "proposed":
+            raise AlreadyDecided(rule.state)
         made: TipRule | None = None
         if action == "accept":
             made = tip_rules.add_unlocked(engine, text or rule.text, rule.pattern, pm.id)
