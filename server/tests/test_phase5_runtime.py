@@ -788,3 +788,42 @@ def test_waiting_time_is_excluded_from_duration(tmp_path):
         await h.rt.stop()
 
     run(main())
+
+
+def test_schema_enforcement_failed_is_retried_once_then_fails_clearly(tmp_path):
+    """#1349: Claude 5.6 may end a structured answer with the stop reason `schema_enforcement_failed`."""
+    async def main():
+        h = Harness(tmp_path, responses=[{"match": {"role": "reviewer"}, "stop_reason": "schema_enforcement_failed"}])
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        rv = next(s for s in rec.steps if s.role == "reviewer" and s.status == "failed")
+        assert rv.error.reason == "invalid_output"
+        assert "schema_enforcement_failed" in rv.error.message
+        assert any("retrying once" in e["message"] for e in h.events(n) if e["type"] == "info")
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_run_keeps_the_default_model_it_started_with(tmp_path):
+    """#1349: the repo default changes (or the service restarts) while a run is going: its steps keep the model it began with."""
+    from mifal.runtime.executor import RunExecutor
+
+    async def main():
+        h = Harness(tmp_path)
+        await h.rt.start()
+        n = h.issue()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.default_model == "claude-sonnet-5-6"
+        rec.default_model = "claude-sonnet-5-5"  # the run began before the default moved to 5.6
+        env = h.rt._exec_env()
+        assert env.settings.default_model == "claude-sonnet-5-6"
+        assert RunExecutor(env, rec, None).env.settings.default_model == "claude-sonnet-5-5"
+        rec.default_model = None  # an older record has none: the current default
+        assert RunExecutor(env, rec, None).env.settings.default_model == "claude-sonnet-5-6"
+        await h.rt.stop()
+
+    run(main())

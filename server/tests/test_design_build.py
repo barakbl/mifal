@@ -73,7 +73,7 @@ def test_build_writes_v1_from_the_approved_brief_and_counts_its_cost(tmp_path):
         assert 'data-screen="Main screen"' in (v1 / "index.html").read_text()
         job = h.record(n).studio_jobs[0]
         assert (job.kind, job.option, job.version, job.status) == ("build", "a", "v1", "succeeded")
-        assert job.model == "claude-opus-5-5" and job.cost_usd > 0
+        assert job.model == "claude-opus-5-6" and job.cost_usd > 0
         assert state.versions[0].cost_usd == job.cost_usd and studio.state(n).spent_usd == job.cost_usd
         assert state.versions[0].unreached == [] and not state.versions[0].shots_checked
         assert not list((design_of(h, n) / "options" / "a").glob(".build-*"))  # the staging folder is gone
@@ -355,7 +355,7 @@ def test_apply_sends_the_approved_changes_only(tmp_path):
         b.patch_pin(n, "a", "v1", suggestion.id, PatchPinRequest(status="approved"))
         assert (b.state(n, "a").pending_messages, b.state(n, "a").approved) == (0, 2)
         job = b.apply(n, "a", ApplyRequest(version="v1"))
-        assert (job.kind, job.model, job.version) == ("apply", "claude-sonnet-5-5", "v2")
+        assert (job.kind, job.model, job.version) == ("apply", "claude-sonnet-5-6", "v2")
         with pytest.raises(db.OptionBusy):
             b.apply(n, "a", ApplyRequest(version="v1"))
         await db.drain()
@@ -569,13 +569,13 @@ def test_the_agent_file_is_editable_and_never_gets_bash(tmp_path):
         assert b._designer()[0] == db.DESIGNER_FILE  # seeded with the repo
         (h.project.agents_dir / db.DESIGNER_FILE).unlink()  # an older repo has none: the packaged seed is used
         file, body, model, tools = b._designer()
-        assert (file, model) == (None, "claude-opus-5-5") and "Designer" in body and not any(t.startswith("Bash") for t in tools)
+        assert (file, model) == (None, "claude-opus-5-6") and "Designer" in body and not any(t.startswith("Bash") for t in tools)
         (h.project.agents_dir).mkdir(parents=True, exist_ok=True)
         (h.project.agents_dir / db.DESIGNER_FILE).write_text(
-            "---\nname: Designer\nrole: coder\nmodel: claude-sonnet-5-5\ntools: Read, Write, Bash\n---\nMy house style.\n", encoding="utf-8",
+            "---\nname: Designer\nrole: coder\nmodel: claude-sonnet-5-6\ntools: Read, Write, Bash\n---\nMy house style.\n", encoding="utf-8",
         )
         file, body, model, tools = b._designer()
-        assert (file, model, body) == (db.DESIGNER_FILE, "claude-sonnet-5-5", "My house style.") and tools == ["Read", "Write"]
+        assert (file, model, body) == (db.DESIGNER_FILE, "claude-sonnet-5-6", "My house style.") and tools == ["Read", "Write"]
         seen = []
         real = h.agents.run
 
@@ -587,7 +587,7 @@ def test_the_agent_file_is_editable_and_never_gets_bash(tmp_path):
         b.build(n, "a")
         await db.drain()
         r = seen[0]
-        assert (r.role, r.model, r.system_prompt, r.max_turns) == ("coder", "claude-sonnet-5-5", "My house style.", 40)
+        assert (r.role, r.model, r.system_prompt, r.max_turns) == ("coder", "claude-sonnet-5-6", "My house style.", 40)
         assert r.cwd.name.startswith(".build-") and r.tools == ["Read", "Write"]
         await h.rt.stop()
 
@@ -853,8 +853,8 @@ async def build_then_apply(tmp_path, before=None):
 def test_a_build_runs_at_high_effort_and_an_apply_at_the_model_default(tmp_path):
     async def main():
         h, b, n, seen, jobs = await build_then_apply(tmp_path)
-        assert [(r.model, r.effort) for r in (seen[0], seen[2])] == [("claude-opus-5-5", "high"), ("claude-sonnet-5-5", None)]
-        assert [(j.model, j.effort) for j in jobs] == [("claude-opus-5-5", "high"), ("claude-sonnet-5-5", None)]
+        assert [(r.model, r.effort) for r in (seen[0], seen[2])] == [("claude-opus-5-6", "high"), ("claude-sonnet-5-6", None)]
+        assert [(j.model, j.effort) for j in jobs] == [("claude-opus-5-6", "high"), ("claude-sonnet-5-6", None)]
         await h.rt.stop()
 
     run(main())
@@ -862,12 +862,12 @@ def test_a_build_runs_at_high_effort_and_an_apply_at_the_model_default(tmp_path)
 
 def test_the_designer_file_sets_the_build_effort_and_the_studio_step_wins(tmp_path):
     async def main():
-        h, b, n, seen, jobs = await build_then_apply(tmp_path, lambda h: write_designer(h, "effort: medium\nmodel: claude-sonnet-5-5\n"))
-        assert (seen[0].model, seen[0].effort) == ("claude-sonnet-5-5", "medium")
+        h, b, n, seen, jobs = await build_then_apply(tmp_path, lambda h: write_designer(h, "effort: medium\nmodel: claude-sonnet-5-6\n"))
+        assert (seen[0].model, seen[0].effort) == ("claude-sonnet-5-6", "medium")
         assert seen[2].effort is None  # the file never sets the Apply job
         await h.rt.stop()
         h, b, n, seen, jobs = await build_then_apply(
-            tmp_path / "two", lambda h: (write_designer(h, "effort: medium\nmodel: claude-sonnet-5-5\n"),
+            tmp_path / "two", lambda h: (write_designer(h, "effort: medium\nmodel: claude-sonnet-5-6\n"),
                                          publish_studio(h, build_effort="xhigh", build_model="claude-haiku-5-5")),
         )
         assert (seen[0].model, seen[0].effort) == ("claude-haiku-5-5", "xhigh")
@@ -879,11 +879,11 @@ def test_the_designer_file_sets_the_build_effort_and_the_studio_step_wins(tmp_pa
 def test_the_studio_step_sets_the_apply_model_and_effort(tmp_path):
     async def main():
         h, b, n, seen, jobs = await build_then_apply(
-            tmp_path, lambda h: publish_studio(h, apply_model="claude-opus-5-5", apply_effort="max"),
+            tmp_path, lambda h: publish_studio(h, apply_model="claude-opus-5-6", apply_effort="max"),
         )
-        assert (seen[2].model, seen[2].effort) == ("claude-opus-5-5", "max")
-        assert (jobs[1].model, jobs[1].effort) == ("claude-opus-5-5", "max")
-        assert (seen[0].model, seen[0].effort) == ("claude-opus-5-5", "high")
+        assert (seen[2].model, seen[2].effort) == ("claude-opus-5-6", "max")
+        assert (jobs[1].model, jobs[1].effort) == ("claude-opus-5-6", "max")
+        assert (seen[0].model, seen[0].effort) == ("claude-opus-5-6", "high")
         await h.rt.stop()
 
     run(main())

@@ -17,6 +17,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .models import SONNET as _M_SONNET
 from . import design_changes as dc
 from .design_brief import parse_brief_markdown
 from .design_build import _ACTIVE, DesignBuilder, DesignError, NotFound, PinClosed
@@ -30,7 +31,7 @@ from .studio import StudioBudgetExceeded, _parked_step
 
 FEEDBACK_HEADER = "# Design feedback"
 REFINE_HEADER = "# Design feedback refine"
-FEEDBACK_MODEL = "claude-sonnet-5-5"
+FEEDBACK_MODEL = _M_SONNET
 #: (max turns, timeout s, cost cap USD)
 FEEDBACK_LIMITS = (6, 180, 0.5)
 REFINE_LIMITS = (3, 90, 0.2)

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session, select
 
+from ..models import OPUS as _M_OPUS
 from ..db import IssueRow
 from ..schemas import InspectorActionOut, InspectorNote, InspectorNoteOut, InspectorSkipped, PlannerOutput, RunRecord
 from . import integration
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("mifal.runtime")
 
 #: the inspector always thinks with Opus
-MODEL = "claude-opus-5-5"
+MODEL = _M_OPUS
 SUBDIR = "inspector"
 MAP, JOURNAL = "map.md", "journal.md"
 PENDING = "inspector_pending.json"  # in the folder of a sibling's run: notes its next step has not read yet

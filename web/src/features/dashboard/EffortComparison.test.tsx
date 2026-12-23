@@ -42,4 +42,11 @@ describe('EffortComparison', () => {
     renderWithProviders(<EffortComparison comparison={{ groups: [], owner_excluded: 0, difference: 'not_enough', difference_points: null }} />)
     expect(screen.getByTestId('effort-empty')).toHaveTextContent('No finished run with a Planner tip')
   })
+
+  it('says which model the numbers belong to and counts the other models apart (#1349)', () => {
+    const old = makeEffortComparison({ model: 'claude-sonnet-5-5' })
+    renderWithProviders(<EffortComparison comparison={makeEffortComparison({ model: 'claude-sonnet-5-6', other_models: [old] })} />)
+    expect(screen.getByTestId('effort-model')).toHaveTextContent('Numbers for the Coder on Sonnet 5.6')
+    expect(screen.getByTestId('effort-other-model')).toHaveTextContent('Coder on Sonnet 5.5')
+  })
 })

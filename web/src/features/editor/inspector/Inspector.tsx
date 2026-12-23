@@ -24,6 +24,7 @@ import { canConnect, explicitRole, freeOutcomes, outcomesFor, resolveRole } from
 import { countIssues } from '../model/validation'
 import { Combobox, type ComboOption } from './Combobox'
 import { MarkdownPreview } from './MarkdownPreview'
+import { OPUS_LABEL, SONNET_LABEL } from '@/lib/models'
 
 export function Field({ label, htmlFor, hint, error, children }: {
   label: string
@@ -562,8 +563,8 @@ type StudioPatch = { build_model?: string | null; build_effort?: Effort | null; 
 /** Design studio step: model and effort of the first build (Build) and of Apply changes (Changes). */
 function StudioFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, { type: 'studio' }>; patch: (p: StudioPatch) => void; idPrefix: string }) {
   const groups = [
-    { key: 'build', label: 'Build (first version of an option)', placeholder: 'Opus 5.5 (Designer file, then default)' },
-    { key: 'apply', label: 'Changes (Apply changes, later versions)', placeholder: 'Sonnet 5.5' },
+    { key: 'build', label: 'Build (first version of an option)', placeholder: `${OPUS_LABEL} (Designer file, then default)` },
+    { key: 'apply', label: 'Changes (Apply changes, later versions)', placeholder: SONNET_LABEL },
   ] as const
   return (
     <>
@@ -588,7 +589,7 @@ function StudioFields({ node, patch, idPrefix }: { node: Extract<WorkflowNode, {
         </div>
       ))}
       <p className="-mt-3 text-xs text-muted-foreground">
-        Defaults: Build runs Opus 5.5 at high effort, Changes run Sonnet 5.5 at the model’s own effort. Build reads this step, then the
+        Defaults: Build runs {OPUS_LABEL} at high effort, Changes run {SONNET_LABEL} at the model’s own effort. Build reads this step, then the
         Designer agent file, then the default; Changes read this step, then the default. The Settings default effort does not apply.
         A job reads the active workflow version when it starts.
       </p>

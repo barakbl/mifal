@@ -41,6 +41,7 @@ from .api.feature_routes import router as feature_router
 from .api.challenge_routes import router as challenge_router
 from .api.fact_check_routes import router as fact_check_router
 from .api.tip_routes import router as tip_router
+from .api.model_move_routes import router as model_move_router
 from .api.manager_routes import global_router as manager_global_router, router as manager_router
 from .api.stub_routes import router as stub_router
 from .api.daily_routes import router as daily_router
@@ -308,6 +309,7 @@ def create_app(
     app.include_router(challenge_router)
     app.include_router(fact_check_router)
     app.include_router(tip_router)
+    app.include_router(model_move_router)
     app.include_router(stub_router)
     app.include_router(daily_router)
     app.include_router(manager_global_router)

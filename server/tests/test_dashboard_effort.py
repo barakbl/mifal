@@ -148,3 +148,24 @@ def test_the_dashboard_carries_the_comparison(client, two):
     from test_dashboard import dash
 
     assert dash(client)["breakdowns"]["effort_comparison"]["groups"] == []
+
+
+def test_runs_on_different_models_are_compared_apart():
+    """#1349: a 5.5 run and a 5.6 run are never in the same group; the numbers say which model they belong to."""
+    def on(model: str, at: str, **kw) -> dict:
+        data = run(group="high", ran="high", **kw)
+        data["created_at"] = at
+        data["steps"][0]["model"] = model
+        return data
+
+    runs = parsed(
+        on("claude-sonnet-5-5", "2026-12-01", rounds=3),
+        on("claude-sonnet-5-5", "2026-12-02", rounds=3),
+        on("claude-sonnet-5-6", "2026-12-23", rounds=1),
+    )
+    cmp = de.compare(runs)
+    assert cmp.model == "claude-sonnet-5-6"  # the latest run's model
+    assert groups(cmp)["hard_high"].runs == 1 and groups(cmp)["hard_high"].avg_coder_rounds == 1.0
+    [old] = cmp.other_models
+    assert old.model == "claude-sonnet-5-5" and groups(old)["hard_high"].runs == 2 and groups(old)["hard_high"].avg_coder_rounds == 3.0
+    assert de.compare(parsed(run(group="high", ran="high"))).other_models == []

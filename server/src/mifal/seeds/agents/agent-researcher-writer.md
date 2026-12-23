@@ -2,7 +2,7 @@
 name: Research writer
 description: Merges the findings of a research swarm into one research document.
 role: researcher
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 tools: [Read, Grep, Glob, WebFetch]
 max_turns: 30

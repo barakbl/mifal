@@ -242,4 +242,7 @@ export interface DashEffortComparison {
   difference: 'not_enough' | 'more_than_chance' | 'could_be_chance'
   /** hard on high minus hard on medium, in percentage points */
   difference_points: number | null
+  /** the Coder model id the numbers belong to; runs on other models are in `other_models` (#1349) */
+  model?: string | null
+  other_models?: DashEffortComparison[]
 }

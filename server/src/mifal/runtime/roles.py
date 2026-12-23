@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from .. import autonomy_plan as autonomy_mod
 from .. import ticket_questions
 from ..agents import AgentMeta
+from ..models import DEFAULT_EFFORT, family_of
 from .web_access import WebAccess
 from ..schemas import (
     ContractFragment,
@@ -174,7 +175,11 @@ def _simplify(node: Any, defs: dict[str, Any]) -> Any:
         return node
     if "$ref" in node:
         return _simplify(copy.deepcopy(defs[node["$ref"].rsplit("/", 1)[-1]]), defs)
-    out = {k: _simplify(v, defs) for k, v in node.items() if k not in ("title", "default", "$defs")}
+    # `discriminator` (pydantic's tagged unions) and `nullable` are OpenAPI, not JSON Schema: Claude 5.6 answers 400 (#1349).
+    # The `oneOf`/`anyOf` stay, and a `nullable` becomes an `anyOf` with null.
+    out = {k: _simplify(v, defs) for k, v in node.items() if k not in ("title", "default", "$defs", "discriminator", "nullable")}
+    if node.get("nullable") is True and "type" in out and isinstance(out["type"], str):
+        out["type"] = [out["type"], "null"]
     names = out.get("propertyNames")
     if isinstance(names, dict) and "enum" in names and isinstance(out.get("additionalProperties"), dict):
         value_schema = out.pop("additionalProperties")
@@ -546,9 +551,16 @@ def denied_tools_for(role: AgentRole, *, allow_curl: bool = False, web: WebAcces
     return [t for t in DENIED_TOOLS if t not in granted]
 
 
-def resolve_effort(node_effort: str | None, meta: AgentMeta | None, default_effort: str | None) -> str | None:
-    """node -> agent frontmatter `effort` -> settings default -> None."""
-    return node_effort or (meta.effort if meta is not None else None) or default_effort or None
+def default_effort_applies(model: str | None) -> bool:
+    """The `medium` fallback goes only to Sonnet and Opus (or an unknown model, None): other ids (Haiku, Fable, custom)
+    may reject an effort, so they get none unless one is set."""
+    return model is None or family_of(model) in ("sonnet", "opus")
+
+
+def resolve_effort(node_effort: str | None, meta: AgentMeta | None, default_effort: str | None, model: str | None = None) -> str | None:
+    """node -> agent frontmatter `effort` -> settings default -> `medium`. Every step sends an effort, so that a new
+    model version cannot change it unseen (the API default changed from high to medium in 5.6; #1349)."""
+    return node_effort or (meta.effort if meta is not None else None) or default_effort or (DEFAULT_EFFORT if default_effort_applies(model) else None)
 
 
 def render_research_md(items: list[ResearchItem]) -> str:

@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
+from .models import HAIKU as _M_HAIKU
 from . import challenge_budget
 from .challenges import enabled, refusal
 from .db import CausedByEventRow, IssueRow, RegressionRow
@@ -39,7 +40,7 @@ MAX_TEXT = 20_000  # of the bug text that is parsed: it is written by whoever fi
 MAX_MENTIONS = 40  # resolved against the tree; each costs a git call
 GUESS_MAX_USD = 0.05
 GUESS_TIMEOUT_S = 60
-MODEL = "claude-haiku-5-5"
+MODEL = _M_HAIKU
 _BRANCH_RE = re.compile(r"^mifal/issue-(\d+)$")
 _PR_RE = re.compile(r"\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b")
 _REVERT_RE = re.compile(r'^Revert "(.*)"(?:\s*\(#\d+\))?\s*$')

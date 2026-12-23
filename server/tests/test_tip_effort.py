@@ -50,8 +50,8 @@ def effort_of(mode, tip, number=2, node=None, file=None, override=None, default=
 # ---- the decision, one test per rule ---------------------------------------------------------------------------
 
 
-def test_off_changes_nothing_and_sends_no_effort():
-    assert effort_of("off", OPUS) is None
+def test_off_changes_nothing_and_sends_the_explicit_default_effort():  # #1349: every step sends an effort
+    assert effort_of("off", OPUS) == "medium"
     assert effort_of("off", OPUS, default="low") == "low"
     assert mo.resolve_coder_decision(None, None, None, settings("off"), None, None, OPUS, 2)[2] is None
 
@@ -91,7 +91,7 @@ def test_compare_even_runs_high_and_odd_stays():
 
 def test_an_opus_tip_is_hard_even_at_low_effort_and_the_model_never_changes():
     model, effort, rec = mo.resolve_coder_decision(None, None, None, settings("on"), None, None, LOW_OPUS, 2)
-    assert effort == "high" and model == "claude-sonnet-5-5" and rec is not None and rec.hard
+    assert effort == "high" and model == "claude-sonnet-5-6" and rec is not None and rec.hard
 
 
 def test_xhigh_and_max_tips_give_high():
@@ -108,7 +108,7 @@ def test_an_easy_tip_changes_nothing_and_never_lowers():
 def test_no_tip_is_as_today():
     assert effort_of("on", None) == "medium"  # explicit medium: nothing configured
     assert effort_of("on", None, default="low") == "low"
-    assert effort_of("off", None) is None
+    assert effort_of("off", None) == "medium"
 
 
 def test_the_ticket_override_beats_the_tip():
@@ -128,7 +128,7 @@ def test_a_node_or_agent_file_already_high_or_more_stays():
 def test_nothing_configured_starts_medium_explicitly_with_on_and_compare():
     assert effort_of("on", EASY) == "medium" and effort_of("compare", EASY) == "medium"
     assert effort_of("compare", OPUS, 5) == "medium"
-    assert effort_of("off", EASY) is None
+    assert effort_of("off", EASY) == "medium"
 
 
 def test_the_setting_merges_global_and_repo(project):
@@ -153,7 +153,7 @@ def test_a_hard_ticket_with_on_runs_first_and_fix_rounds_at_high_and_records_it(
         rec = h.record(n)
         cs = coders(h, n)
         assert len(cs) >= 2 and all(s.effort == "high" for s in cs), [(s.node_name, s.effort) for s in cs]
-        assert all(s.model == "claude-sonnet-5-5" for s in cs)
+        assert all(s.model == "claude-sonnet-5-6" for s in cs)
         assert rec.tip_effort is not None and (rec.tip_effort.mode, rec.tip_effort.group, rec.tip_effort.to) == ("on", "high", "high")
         stored = json.loads(h.paths.run_json(str(n), rec.seq).read_text())["tip_effort"]
         assert stored["from"] == "medium" and stored["to"] == "high" and stored["hard"] is True
@@ -176,13 +176,13 @@ def test_a_ticket_without_a_tip_starts_medium_explicitly_with_on(tmp_path):
     asyncio.run(main())
 
 
-def test_off_sends_no_effort(tmp_path):
+def test_off_sends_the_default_effort_and_records_it(tmp_path):
     async def main():
         h = Harness(tmp_path)
         await h.rt.start()
         n = h.issue("Rework the queue [fake:tip:opus:high]")
         await h.run_to_idle()
-        assert h.record(n).tip_effort is None and all(s.effort is None for s in coders(h, n))
+        assert h.record(n).tip_effort is None and all(s.effort == "medium" for s in coders(h, n))
         await h.rt.stop()
 
     asyncio.run(main())
@@ -217,7 +217,7 @@ def run_with_tip(live, number: int, tip: CoderTip = OPUS) -> None:
 def test_the_dialog_shows_the_effort_that_will_run(live):
     seed(live, 611, "low")
     run_with_tip(live, 611)
-    assert live.get(f"{R}/issues/611/model").json()["effective_effort"] is None  # off
+    assert live.get(f"{R}/issues/611/model").json()["effective_effort"] == "medium"  # off: the explicit default
     set_mode(ctx_of(live).project, "on")
     got = live.get(f"{R}/issues/611/model").json()
     assert got["effective_effort"] == "high" and got["default_effort"] == "high" and got["effort"] is None

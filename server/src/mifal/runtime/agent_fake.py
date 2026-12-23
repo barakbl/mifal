@@ -15,6 +15,7 @@ Script format (YAML)::
       - match: {node: Planner, issue: 11}
         limit: agent_timeout
       - match: {issue: 12, node: Coder}
+        stop_reason: schema_enforcement_failed   # #1349: no valid structured part; the step retries once, then fails
         usage_limit: "You've hit your 5-hour limit · resets 7:20pm (Asia/Jerusalem) (HTTP 429)"   # #398: pauses the run
 
 Phase 5: planner default is structured; issue-text markers steer it: `[fake:research]` (3 research questions once,
@@ -87,7 +88,7 @@ from ..schemas import (
 )
 from . import usage_limit
 from .context_report import estimate_tokens
-from .ports import AgentRequest, AgentResult, TraceSink
+from .ports import SCHEMA_FAILED, SCHEMA_FAILED_MESSAGE, AgentRequest, AgentResult, TraceSink
 from .roles import render_verdict_md
 
 _DEFAULTS: dict[str, Any] = {"delay_s": 0.2, "cost_usd": 0.01, "turns": 3}
@@ -114,6 +115,7 @@ class _Plan:
     limit: str | None
     billing: str = "api"
     usage_limit: str | None = None
+    stop_reason: str | None = None  # #1349: `schema_enforcement_failed` ends the answer without a valid structured part
     #: #714: what the fake session "loaded" (the init payload; a script can add `slash_commands`, `skills`, …)
     session: dict[str, Any] | None = None
 
@@ -200,6 +202,8 @@ class FakeAgentRunner:
             duration_ms=int(plan.delay_s * 1000), stop_reason="end_turn", terminal_reason="completed",
             session_id="fake-session",
         ).model_dump()))
+        if plan.stop_reason == SCHEMA_FAILED:
+            return AgentResult(status="ok", structured=None, schema_failed=True, error=SCHEMA_FAILED_MESSAGE, **common)
         return AgentResult(status="ok", structured=_tldr_turn(req, _skill_turn(req, plan.structured)), **common)
 
     # ---- resolution ----
@@ -232,6 +236,7 @@ class FakeAgentRunner:
             turns=int(merged["turns"]), error=merged.get("error") or base.error, limit=limit,
             billing="subscription" if merged.get("billing") == "subscription" else "api",
             usage_limit=str(merged["usage_limit"]) if merged.get("usage_limit") else None,
+            stop_reason=str(merged["stop_reason"]) if merged.get("stop_reason") else None,
             session=merged.get("session") if isinstance(merged.get("session"), dict) else None,
         )
 

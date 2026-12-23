@@ -38,13 +38,14 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
+from ..models import DEFAULT_EFFORT, family_of
 from ..schemas import TokenUsage, TraceEntry, TraceResultData
 from .bash_guard import PATH_HINT, UNKNOWN_CWD, command_denial, strip_quoted_heredocs
 from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
 from .coder_tip import SYNTHETIC_MODEL
 from . import usage_limit
-from .ports import UNFINISHED_TESTS_SUMMARY, AgentRequest, AgentResult, TraceSink
+from .ports import SCHEMA_FAILED, SCHEMA_FAILED_MESSAGE, UNFINISHED_TESTS_SUMMARY, AgentRequest, AgentResult, TraceSink
 from .read_only_shell import is_read_only
 from .roles import DENIED_TOOLS, READ_ONLY_TOOLS, builtin_tools
 from . import web_access as _web
@@ -980,6 +981,7 @@ def _jsonable(value: Any) -> Any:
     return repr(value)
 
 
+
 def result_from_message(rm: ResultMessage, text: str, model: str | None) -> AgentResult:
     """Map the final `ResultMessage` to an `AgentResult` (limits and errors included)."""
     common: dict[str, Any] = {
@@ -996,6 +998,9 @@ def result_from_message(rm: ResultMessage, text: str, model: str | None) -> Agen
         return AgentResult(status="limit", limit="agent_turns", structured=structured, **common)
     if rm.subtype == "error_max_budget_usd":
         return AgentResult(status="limit", limit="run_cost", structured=structured, **common)
+    if rm.stop_reason == SCHEMA_FAILED and not (rm.is_error or rm.subtype.startswith("error")):
+        # the answer does not match the schema: like any answer with no valid structured part, so the step retries once
+        return AgentResult(status="ok", structured=None, schema_failed=True, error=SCHEMA_FAILED_MESSAGE, **common)
     if rm.is_error or rm.subtype.startswith("error"):
         error = _result_error(rm)
         if usage_limit.is_usage_limit(error, rm.api_error_status):
@@ -1025,6 +1030,8 @@ def _result_error(rm: ResultMessage) -> str:
     detail = "; ".join(rm.errors or []) or (rm.result or "")
     if rm.subtype == "error_max_structured_output_retries":
         return "The agent could not produce valid structured output."
+    if rm.stop_reason == SCHEMA_FAILED:
+        return SCHEMA_FAILED_MESSAGE
     if _AUTH_HINT_RE.search(detail):
         return AUTH_MESSAGE
     detail = detail.strip() or rm.subtype
@@ -1070,8 +1077,18 @@ def connectors_off(tools: Sequence[str]) -> dict[str, str]:
     return {} if any(t.startswith("mcp__claude_ai_") for t in tools) else {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 
 
+def effective_effort(effort: str | None, model: str | None = None) -> str | None:
+    """The effort a request sends: its own, else `medium`, so a new model version cannot change it unseen (#1349).
+    Only Sonnet and Opus get the fallback: any other id (Haiku, Fable, custom) gets none unless one is set."""
+    if effort is not None:
+        return effort
+    return DEFAULT_EFFORT if family_of(model) in ("sonnet", "opus") else None
+
+
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
-    extra: dict[str, Any] = {"effort": req.effort} if req.effort is not None else {}
+    extra: dict[str, Any] = {"effort": effective_effort(req.effort, req.model)}
+    if extra["effort"] is None:
+        extra = {}
     plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
     web = req.web
     read_dirs = [*req.read_dirs, scratch_dir(req.step_dir), *([_web.downloads_dir(req.step_dir)] if web is not None else [])]

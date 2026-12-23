@@ -265,7 +265,7 @@ def test_a_coder_answer_with_a_model_sets_the_override_and_the_next_coder_step_r
         await wait_for(lambda: h.record(n).status == "succeeded")
         rec = h.record(n)
         models = coder_models(rec)
-        assert models[0][0] == "claude-sonnet-5-5" and models[-1] == ("claude-opus-5-5", "high") and len(models) == 2
+        assert models[0][0] == "claude-sonnet-5-6" and models[-1] == ("claude-opus-5-6", "high") and len(models) == 2
         [change] = rec.model_changes
         assert change.by == "owner" and change.to.model == "opus" and change.to.effort == "high"
         assert change.first_step == [s for s in rec.steps if s.role == "coder"][-1].id

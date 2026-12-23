@@ -1,7 +1,8 @@
 // Small formatters of the studio's `Working` box (#663).
 
-/** No trace line for this long: a calm note that the agent may be thinking (it is not an error) */
-export const STALE_MS = 120_000
+/** No trace line for this long: a calm note that the agent may be thinking (it is not an error). Claude 5.6 shows a
+ *  thinking summary only after the thinking ends, so a long silence is normal: five minutes, not two (#1349). */
+export const STALE_MS = 300_000
 
 /** "4 s ago", "3 min ago" */
 export function ago(ms: number): string {

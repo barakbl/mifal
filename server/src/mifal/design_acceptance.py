@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlmodel import Session
 
+from .models import SONNET as _M_SONNET
 from .db import IssueRow, SettingRow
 from .design_brief import parse_brief_markdown
 from .design_flows import FLOWS_JSON, flow_title
@@ -64,7 +65,7 @@ FIX_TITLE = "Fix design acceptance of #{n}"
 SEVERITIES = ("blocking", "should_fix", "nice_to_have")
 #: a check that failed on its own (not a verdict) is tried again on a later sync this many times
 MAX_ERRORS = 3
-REVIEW_MODEL = "claude-sonnet-5-5"
+REVIEW_MODEL = _M_SONNET
 REVIEW_TURNS = 40
 MAX_FINDINGS = 30
 APP_START_TIMEOUT_S = 90.0

@@ -26,6 +26,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, get_args
 
+from .models import OPUS as _M_OPUS, SONNET as _M_SONNET
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from . import design_approvals as da
 from . import design_auto_review as aur
@@ -56,10 +57,10 @@ log = logging.getLogger("mifal.design_build")
 BUILD_HEADER = "# Design build"
 CHANGE_HEADER = "# Design change request"
 CHAT_HEADER = "# Design chat"
-APPLY_MODEL = "claude-sonnet-5-5"
-CHAT_MODEL = "claude-sonnet-5-5"
+APPLY_MODEL = _M_SONNET
+CHAT_MODEL = _M_SONNET
 DESIGNER_FILE = "agent-designer.md"
-DEFAULT_DESIGNER_MODEL = "claude-opus-5-5"
+DEFAULT_DESIGNER_MODEL = _M_OPUS
 DEFAULT_BUILD_EFFORT = "high"  # the first build decides most of a design
 #: the demo agent edits files in its folder and never runs commands
 DESIGNER_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"]
@@ -69,7 +70,7 @@ APPLY_LIMITS = (30, 900, 2.0)
 CHAT_LIMITS = (4, 120, 0.3)
 DIRECTIONS_LIMITS = (6, 180, 0.5)
 DIRECTIONS_HEADER = "# Design directions"
-DIRECTIONS_MODEL = "claude-sonnet-5-5"
+DIRECTIONS_MODEL = _M_SONNET
 #: parallel builds share the budget: each gets at most the build cap and at least this much (for 2 or 3 options)
 MIN_BUILD_CAP = 1.0
 MAX_OPTIONS = 3

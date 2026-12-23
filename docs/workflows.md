@@ -1129,3 +1129,13 @@ board. See [autonomy.md](autonomy.md).
 A `studio` node has four optional fields: `build_model` and `build_effort` (the first version of an option) and
 `apply_model` and `apply_effort` (Apply changes, each later version). Null means the default; workflows saved without them
 load unchanged. The order, the defaults and which workflow version counts are in `docs/design-studio.md`, "Building a demo".
+
+## The list of models (#1349)
+
+Every model id lives in `server/src/mifal/models.json` (current id, label, price and older ids per family; the web reads
+a copy, `web/src/lib/models.json`, which a test keeps equal). The next model is a change in that file, plus the seed
+agents' `model:` lines (a test names the ones that lag). An unedited seed agent moves by itself when the repo is opened
+(`OLD_AGENT_SEED_HASHES`); an edited file, a workflow node and a setting stay until the owner clicks **Move to 5.6** in the
+repo's Settings ("Limits & model"), which lists what changes and rewrites only the model id. A run keeps the repo default
+model it started with. Every agent step sends an effort (`medium` when nothing sets one). The cost estimate and the
+effort comparison are kept per model id.

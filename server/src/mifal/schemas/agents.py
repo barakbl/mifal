@@ -266,7 +266,7 @@ class CoderTip(BaseModel):
 
 def _clean_coder_tip(value: object) -> CoderTip | None:
     """A usable tip or None: an unknown model or effort, or an empty `why`, drops the tip (logged), never the plan.
-    A full model id (`claude-opus-5-5`) maps to its family."""
+    A full model id (e.g. an Opus id) maps to its family."""
     if value is None:
         return None
     if isinstance(value, CoderTip):

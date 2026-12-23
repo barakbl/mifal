@@ -19,6 +19,7 @@ import { sandboxesApi, sandboxesKeys } from './sandboxes'
 import { settingsApi, settingsKeys } from './settings'
 import { skillsApi, skillsKeys } from './skills'
 import { ticketsApi, ticketsKeys } from './tickets'
+import { modelMoveApi, modelMoveKeys } from './modelMove'
 import { tipPostmortemApi, tipPostmortemKeys } from './tipPostmortem'
 import { togglesApi, togglesKeys } from './toggles'
 import { triageApi, triageKeys } from './triage'
@@ -47,6 +48,7 @@ export const api = {
   ...skillsApi,
   ...ticketsApi,
   ...tipPostmortemApi,
+  ...modelMoveApi,
   ...togglesApi,
   ...triageApi,
   ...workflowsApi,
@@ -75,6 +77,7 @@ export const qk = {
   ...skillsKeys,
   ...ticketsKeys,
   ...tipPostmortemKeys,
+  ...modelMoveKeys,
   ...togglesKeys,
   ...triageKeys,
   ...workflowsKeys,

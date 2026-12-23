@@ -70,6 +70,8 @@ class ModelEstimate(BaseModel):
     from_samples: int = 0
     to_samples: int = 0
     cheaper: bool = False
+    from_model: str | None = None  # the model id each number belongs to: 5.5 and 5.6 runs are not mixed (#1349)
+    to_model: str | None = None
 
 
 class CoderModelPreset(BaseModel):

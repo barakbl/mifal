@@ -2,7 +2,7 @@
 name: Researcher
 description: Answers one focused question with web research and the repository, citing every source.
 role: researcher
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 ---
 

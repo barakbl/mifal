@@ -710,6 +710,11 @@ class AgentRequest:
 UNFINISHED_TESTS_SUMMARY = "ended before its tests finished"
 
 
+#: Claude 5.6 can end a structured answer with this stop reason: the answer does not match the schema (#1349)
+SCHEMA_FAILED = "schema_enforcement_failed"
+SCHEMA_FAILED_MESSAGE = "The agent's answer did not match the required schema (stop reason schema_enforcement_failed), even after a retry."
+
+
 @dataclass
 class AgentResult:
     status: Literal["ok", "error", "limit", "cancelled", "usage_limited"]
@@ -730,6 +735,8 @@ class AgentResult:
     session: dict[str, Any] | None = None
     #: #1329: commands the step waited for (moved by the shell limit, or running tests) that still ran when it ended
     unfinished_tests: list[str] = field(default_factory=list)
+    #: #1349: the answer ended with the stop reason `schema_enforcement_failed` (Claude 5.6): no valid structured part
+    schema_failed: bool = False
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,

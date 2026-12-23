@@ -5,7 +5,7 @@ export interface Stop { value: string; label: string }
 const MODEL_NAME: Record<ModelFamily, string> = { sonnet: 'Sonnet', opus: 'Opus' }
 const EFFORT_NAME: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' }
 
-/** "claude-sonnet-5-5" or "sonnet" -> "Sonnet"; anything else as it is. */
+/** a full model id or "sonnet" -> "Sonnet"; anything else as it is. */
 export function modelName(model: string | null | undefined): string {
   const m = (model ?? '').toLowerCase()
   if (m.includes('opus')) return MODEL_NAME.opus

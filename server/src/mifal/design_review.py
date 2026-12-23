@@ -27,6 +27,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from .models import HAIKU as _M_HAIKU, SONNET as _M_SONNET
 from . import design_approvals as da
 from . import design_auto_review as aur
 from . import design_changes as dc
@@ -59,9 +60,9 @@ from .studio import _EPS, StudioBudgetExceeded, _parked_step, remaining_usd
 log = logging.getLogger("mifal.design_review")
 
 REVIEW_HEADER = "# Design review"
-REVIEW_MODEL = "claude-sonnet-5-5"
+REVIEW_MODEL = _M_SONNET
 MERGE_HEADER = "# Design merge"
-MERGE_MODEL = "claude-haiku-5-5"
+MERGE_MODEL = _M_HAIKU
 #: (max turns, timeout s, cost cap USD) of the merge job
 MERGE_LIMITS = (3, 120, 0.25)
 #: the notes (the newer wordings) an item keeps, and the size of each

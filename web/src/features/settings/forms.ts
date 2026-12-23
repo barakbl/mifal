@@ -4,6 +4,7 @@ import { EFFORTS, type Effort, type GlobalSettings, type PublishSettings, type R
 import { challengerFromForm, toChallengerForm, validateChallenger } from './challengerForm'
 import { managerFromGlobalForm, managerFromRepoForm, toManagerForm, validateManager } from './managerForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
+import { EXAMPLE_MODEL_ID } from '@/lib/models'
 
 export type NumKey =
   | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent' | 'worktree_keep_days' | 'idle_poll_interval_s' | 'phone_audit_max_routes' | 'phone_audit_timeout_s'
@@ -120,7 +121,7 @@ function modelError(v: FormValues): string | undefined {
   if (v.model_choice !== CUSTOM_MODEL) return undefined
   const m = v.custom_model.trim()
   if (!m) return 'Enter a model id.'
-  if (!MODEL_RE.test(m)) return 'Use letters, digits and . _ : - / [ ] (for example claude-sonnet-5-5).'
+  if (!MODEL_RE.test(m)) return `Use letters, digits and . _ : - / [ ] (for example ${EXAMPLE_MODEL_ID}).`
   return undefined
 }
 

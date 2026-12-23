@@ -37,6 +37,8 @@ class _Run:
     coder_ms: int
     run_ms: int
     failed: bool
+    model: str | None = None  # the Coder's model id (#1349): 5.5 and 5.6 runs are compared apart
+    at: str = ""
 
 
 _MAX = 4096
@@ -87,8 +89,14 @@ def parse_run(data: dict) -> _Run | None:
         coder_rounds=sum(is_succeeded_or_failed(s.get("status")) for s in coder),
         coder_cost=sum(num(s.get("cost_usd")) for s in coder), run_cost=num(data.get("cost_usd")),
         coder_ms=int(sum(num(s.get("duration_ms")) for s in coder)), run_ms=int(num(data.get("duration_ms"))),
-        failed=is_failed_or_cancelled(data.get("status")),
+        failed=is_failed_or_cancelled(data.get("status")), model=_coder_model(coder), at=str(data.get("created_at") or ""),
     )
+
+
+def _coder_model(coder: list[dict]) -> str | None:
+    """The model of the run's last Coder step that recorded a real one (`<synthetic>` is not one)."""
+    ordered = sorted(coder, key=lambda s: (s.get("index") or 0, s.get("attempt") or 1), reverse=True)
+    return next((m for s in ordered if isinstance(m := s.get("model"), str) and m and not m.startswith("<")), None)
 
 
 def _read(paths: RuntimePaths, ticket: str, seq: int) -> _Run | None:
@@ -136,7 +144,24 @@ def _group(key: str, label: str, runs: list[_Run]) -> DashEffortGroup:
 
 
 def compare(runs: Sequence[_Run]) -> DashEffortComparison:
-    """The comparison of parsed runs. No groups at all when no run has a tip."""
+    """The comparison of parsed runs, one per Coder model id (#1349): the numbers are the latest run's model, and every
+    other model has its own comparison in `other_models`. No groups at all when no run has a tip."""
+    models = {r.model for r in runs}
+    if len(models) <= 1:
+        out = _compare_one(runs)
+        out.model = next(iter(models), None)
+        return out
+    latest = max(runs, key=lambda r: r.at).model
+    out = _compare_one([r for r in runs if r.model == latest])
+    out.model = latest
+    for m in sorted((m for m in models if m != latest), key=lambda m: m or ""):
+        other = _compare_one([r for r in runs if r.model == m])
+        other.model = m
+        out.other_models.append(other)
+    return out
+
+
+def _compare_one(runs: Sequence[_Run]) -> DashEffortComparison:
     out = DashEffortComparison(owner_excluded=sum(r.group is None for r in runs))
     kept = [r for r in runs if r.group is not None]
     if not kept:

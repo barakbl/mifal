@@ -136,7 +136,7 @@ def test_a_review_problem_is_decided_by_the_review_pair_after_a_first_opinion(ct
         store.upsert_problem(ctx.engine, detect.Problem(key=built.row.key, kind=built.row.kind, ticket=built.row.ticket,
                                                         summary=built.row.summary), rt.manager_clock())
         assert go(agent.decide(rt, built.row.key)) == "decided"
-        assert spy.models == ["claude-sonnet-5-5", "claude-opus-5-5"] and spy.calls[1].effort == "high"
+        assert spy.models == ["claude-sonnet-5-6", "claude-opus-5-6"] and spy.calls[1].effort == "high"
         with Session(ctx.engine) as s:
             row = s.exec(select(SuggestionRow)).one()
         assert row.escalated and row.first_opinion == "answer"

@@ -1,6 +1,7 @@
 import { Hint } from '@/components/hint'
 import type { DashEffortComparison, DashEffortGroup } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
+import { friendlyModel } from '@/lib/models'
 import { PanelShell } from './PanelShell'
 
 const pct = (v: number | null) => (v == null ? '–' : `${Math.round(v * 100)}%`)
@@ -54,9 +55,29 @@ function GroupCard({ g }: { g: DashEffortGroup }) {
   )
 }
 
-/** "Effort comparison" (#1308): hard tickets on high against hard tickets on medium against easy ones. */
+const modelText = (m: string | null | undefined) => (m ? friendlyModel(m) : 'runs that did not record a model')
+
+function Body({ comparison }: { comparison: DashEffortComparison }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm" data-testid="effort-verdict">{verdictText(comparison)}</p>
+      <div className="grid min-w-0 gap-3 md:grid-cols-3">
+        {comparison.groups.map((g) => <GroupCard key={g.key} g={g} />)}
+      </div>
+      {comparison.owner_excluded > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid="effort-excluded">
+          {comparison.owner_excluded} {comparison.owner_excluded === 1 ? 'run' : 'runs'} left out: set by hand, or ran at low effort.
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** "Effort comparison" (#1308): hard tickets on high against hard tickets on medium against easy ones. The numbers belong to
+ *  one Coder model; runs on another model are counted apart (#1349). */
 export function EffortComparison({ comparison }: { comparison: DashEffortComparison }) {
   const empty = comparison.groups.length === 0
+  const others = (comparison.other_models ?? []).filter((o) => o.groups.length > 0)
   return (
     <PanelShell
       testid="effort-comparison-panel"
@@ -69,15 +90,16 @@ export function EffortComparison({ comparison }: { comparison: DashEffortCompari
         </p>
       ) : (
         <div className="space-y-3">
-          <p className="text-sm" data-testid="effort-verdict">{verdictText(comparison)}</p>
-          <div className="grid min-w-0 gap-3 md:grid-cols-3">
-            {comparison.groups.map((g) => <GroupCard key={g.key} g={g} />)}
-          </div>
-          {comparison.owner_excluded > 0 && (
-            <p className="text-xs text-muted-foreground" data-testid="effort-excluded">
-              {comparison.owner_excluded} {comparison.owner_excluded === 1 ? 'run' : 'runs'} left out: set by hand, or ran at low effort.
-            </p>
+          {(comparison.model || others.length > 0) && (
+            <p className="text-xs text-muted-foreground" data-testid="effort-model">Numbers for the Coder on {modelText(comparison.model)}. Other models are counted apart.</p>
           )}
+          <Body comparison={comparison} />
+          {others.map((o) => (
+            <details key={o.model ?? 'none'} data-testid="effort-other-model" className="rounded-lg border bg-background/40 p-3">
+              <summary className="cursor-pointer text-sm font-medium">Coder on {modelText(o.model)}</summary>
+              <div className="mt-3"><Body comparison={o} /></div>
+            </details>
+          ))}
         </div>
       )}
     </PanelShell>

@@ -104,6 +104,31 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
     }),
 }
 
+#: Every seed agent whose `model:` line moved to the newest Sonnet and Opus (#1349): the hash of the file as it was with the older id.
+#: An unedited copy is replaced by the current seed; an edited one keeps its model until the owner clicks Move to 5.6.
+_MOVED_TO_56: dict[str, str] = {
+    "agent-coder.md": "f18de606d919a5fca8681f95b2121827eaebaeea5597b9e4a2e7a3d4ed219ffe",
+    "agent-data.md": "654f186f51e4640fa00f5d255114678814614074351d7410faed3fbbebdf8179",
+    "agent-designer.md": "2bdb43f09f01992ba2a362103faa9b291a02809e92f709d5ad93cf090bcf3e4c",
+    "agent-docs.md": "242c29ce986e2844296ebf3a0fee934c4986a49489b2dd5ac87aef18cd8f9b26",
+    "agent-explorer.md": "b983c191f03e8bfbf3c91e27a6b5d5249e2129cfb95c0a831c8377310ebe3959",
+    "agent-manager.md": "cf65296af8a1072f8dbe4af6ca0cdceaf60649f41d624a3d39dd48287e9b3763",
+    "agent-migration.md": "b919146fb1308024f16223343ed0aabbc81f4adeb11983b8c42bbe3216c9e5f0",
+    "agent-planner.md": "911ad1f87c6d7650b5243fcf151b7e4dd7c5399fd962055be80ca19884d27dfe",
+    "agent-release.md": "058e367c49b12362b78722ad5b0055bec4e6bb4d235cfe741cf2ceb4bad55198",
+    "agent-researcher-solo.md": "fec64f601504c9929b791c897d01e7e274f69a4ad31fc2982466fabf686854da",
+    "agent-researcher-writer.md": "6e15ac748e1227d0ae69da65aea74c547281fd383da5585ce2e3cdcc060beac9",
+    "agent-researcher.md": "61ed15b4afb31d77ea038215f316ba407b80b26b89dbeb992650ca418c5f9ac2",
+    "agent-reviewer.md": "4d4faa1f962fd6078e1715fc75e2f07f82d41f7b46fa451c5af7ff50ec5dfba0",
+    "agent-scrum-master.md": "710ee39ec8db7472085651112461febd4470fc16f4103758f827e06d9b782a29",
+    "agent-security.md": "74b1043f6a562cabcbfa32f7873d405626ef6db07e77c1934118d6e99d646286",
+    "agent-spec.md": "a89a17740625e0ad6f5f8e723d34ba9b0b8cd4ef9ae3ea287f27eb8359f99d03",
+    "agent-ui.md": "ffa5c89ba089c44f91a1189015dd38eff64f0e0e0181b671baf02b48499b313d",
+    "agent-ux.md": "232614210072c662d2d37aa77fd99dd0a632dfe760f9ec480430b3431c52706a",
+}
+for _name, _hash in _MOVED_TO_56.items():
+    OLD_AGENT_SEED_HASHES[_name] = OLD_AGENT_SEED_HASHES.get(_name, frozenset()) | {_hash}
+
 
 _SEED_UPDATE_NOTES = {
     "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain; it may also write one fact check, which the owner approves before it runs without network; an own action names its note, and a ticket draft has a title, the problem, the runs and what done means; a look also writes three plain texts for the owner: in short, what you get and the risk",
@@ -113,6 +138,10 @@ _SEED_UPDATE_NOTES = {
     "agent-reviewer.md": "the reviewer checks feature toggles, the API contract, undeclared placeholders and what makes a test flaky",
     "agent-spec.md": "the Spec review checks the API contract and the plan's layout, and reads a design's shots as .webp or .png, reads the built shots of its run, says what the list left out, and answers the ticket's surface as a requirement",
 }
+
+for _name in _MOVED_TO_56:
+    if _name != "agent-ui.md":
+        _SEED_UPDATE_NOTES[_name] = _SEED_UPDATE_NOTES.get(_name, "the agent runs") + "; it now runs the newest Sonnet or Opus"
 
 
 def _refresh_seed_agents(project: Project) -> list[str]:

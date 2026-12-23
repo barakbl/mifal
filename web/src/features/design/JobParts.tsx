@@ -3,11 +3,11 @@ import { CircleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { StudioJob } from '@/lib/api/types'
 import { formatCost } from '@/lib/format-run'
+import { friendlyModel } from '@/lib/models'
 
-/** "Opus 5.5 · high": the job's model (friendly name) and the effort it ran at, when one was set. */
+/** "Opus · high": the job's model (friendly name) and the effort it ran at, when one was set. */
 export function jobModelLabel(job: Pick<StudioJob, 'model' | 'effort'>): string {
-  const m = /^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)$/.exec(job.model ?? '')
-  const name = m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : (job.model ?? '')
+  const name = friendlyModel(job.model)
   return [name, job.effort].filter(Boolean).join(' · ')
 }
 

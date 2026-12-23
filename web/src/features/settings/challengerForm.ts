@@ -1,13 +1,14 @@
 // The Challenger's part of the global settings form (docs/challenger.md "Settings and toggle"), under `ch_*` keys.
 // The on/off switch is not here: it is the feature toggle `mifal-1204-challenger`, saved on its own.
 import { EFFORTS, type ChallengerSettings, type Effort } from '@/lib/api/types'
+import { OPUS } from '@/lib/models'
 
 type Values = Record<string, string | undefined>
 
 export const CHALLENGER_TOGGLE = 'mifal-1204-challenger'
 /** The server's defaults (schemas/settings.py), for a server that does not send `challenger` yet. */
 export const CHALLENGER_FALLBACK: ChallengerSettings = {
-  weekly_cap_usd: 25, look_max_usd: 1, model: 'claude-opus-5-5', effort: 'high', own_actions_per_week: 5, owner_cards_open_max: 3,
+  weekly_cap_usd: 25, look_max_usd: 1, model: OPUS, effort: 'high', own_actions_per_week: 5, owner_cards_open_max: 3,
 }
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:[\]/-]{0,99}$/
 

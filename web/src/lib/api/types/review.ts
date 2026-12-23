@@ -78,6 +78,9 @@ export interface ModelEstimate {
   from_samples: number
   to_samples: number
   cheaper: boolean
+  /** the model id each number belongs to: 5.5 and 5.6 steps are never averaged together (#1349) */
+  from_model?: string | null
+  to_model?: string | null
 }
 export interface CoderTip { model: 'sonnet' | 'opus'; effort: Effort; why: string }
 export interface ResearchSource { title: string; url: string }

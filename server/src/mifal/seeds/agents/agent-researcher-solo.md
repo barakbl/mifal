@@ -2,7 +2,7 @@
 name: Single researcher
 description: One Opus agent that researches a focused topic with web access and writes the research document.
 role: researcher
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: high
 tools: [Read, Grep, Glob, WebSearch, WebFetch]
 max_turns: 60
