@@ -16,7 +16,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const ID = 'repos/acme/widgets/gotchas/uv'
 
 async function openAsk() {
-  renderApp(<BrainMapView />, { path: `/r/widgets/knowledge?view=map&note=${encodeURIComponent(ID)}`, route: '/r/:repo/knowledge' })
+  renderApp(<BrainMapView view="map" onView={() => {}} />, { path: `/r/widgets/knowledge?view=map&note=${encodeURIComponent(ID)}`, route: '/r/:repo/knowledge' })
   await userEvent.click(await screen.findByRole('button', { name: /ask about this note/i }))
   return screen.findByTestId('note-ask')
 }
