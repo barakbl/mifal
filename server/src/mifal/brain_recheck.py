@@ -2,7 +2,7 @@
 
 A merged PR queues every note of its repo whose `paths` or cited evidence files it touched; a note whose stated
 command differs from the repo profile's, and a note that cites nothing, are queued too. The librarian's "recheck" mode
-(runtime/librarian.py) answers each queued note: confirmed, rewrite or retire. A retired note moves to
+(runtime/librarian.py) answers each queued note: confirmed, rewrite, retire or unsure (it could not check: the note stays). A retired note moves to
 `repos/<owner>/<name>/retired/`: out of the index and the prompts, still in git. `Restore` moves it back.
 
 This module holds the code side: matching, the queue (table `brain_recheck`), the command check, retire by use, retire
@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -33,7 +34,17 @@ from .schemas import BrainRetiredNote, RepoProfile
 log = logging.getLogger("mifal.brain_recheck")
 
 UNUSED_DAYS = 30  # a `test-howto` note nobody was shown or opened it in this long is proposed for retirement
-ANSWERS = ("confirmed", "rewrite", "retire")
+ANSWERS = ("confirmed", "rewrite", "retire", "unsure")
+UNSURE_DAYS = 30  # a note the pass could not check is asked again after this long at the earliest (or when its code changes)
+REASON_BLIND = "blind-retired"  # the second look at a note that got `retire` for `no-evidence` when the pass could not read the repo
+REASON_RESTORE = "restore-check"  # a note retired blind: if it is right after all, the pass proposes to restore it
+#: notes retired in early December 2026 for "I couldn't reach the repo's code", queued once for a look (repo -> note stems)
+BLIND_RETIRED = {
+    "barakbl/mifal": (
+        "hub-loop-test-fake-runtime-has-no-engine",
+        "settings-sections-use-base-ui-select-not-native-select",
+    ),
+}
 RETIRABLE_BY_USE = "test-howto"  # a `decision` (or any other kind) is never retired for lack of use
 _NOT_NOTES = ("_hub.md", "how-to-run.md")
 
@@ -243,14 +254,48 @@ def queue_commands(
 
 def queue_no_evidence(engine: Engine, vault: Vault, repo: str, now: datetime | None = None) -> list[str]:
     """Queue each note that cites nothing, once: a note that was ever queued for it (open or answered) is not queued
-    again. The pass adds a `path:line` or proposes retirement."""
+    again. The pass adds a `path:line` or proposes retirement. Exception: a note the pass answered `unsure` is asked
+    again `UNSURE_DAYS` days after that answer."""
+    now = now or utcnow()
+    horizon = now - timedelta(days=UNSURE_DAYS)
     queued: list[str] = []
     with Session(engine) as s:
-        seen = {r.note_id for r in s.exec(select(BrainRecheck).where(BrainRecheck.reason == "no-evidence")).all()}
+        seen: set[str] = set()
+        for r in s.exec(select(BrainRecheck).where(BrainRecheck.reason.in_(("no-evidence", REASON_BLIND)))).all():  # type: ignore[attr-defined]
+            if r.answer == "unsure" and r.done_at is not None and (_aware(r.done_at) or now) <= horizon:
+                continue  # unsure long enough ago: it may be asked again
+            seen.add(r.note_id)
         for nid, meta, body in repo_notes(vault, repo):
             if nid in seen or brain_index.evidence_of(meta, body):
                 continue
             if _queue(s, nid, "no-evidence", None, [], now):
+                queued.append(nid)
+        s.commit()
+    return queued
+
+
+def requeue_blind(engine: Engine, vault: Vault, repo: str, now: datetime | None = None) -> list[str]:
+    """The second look (once per note, so calling it again changes nothing). Before the pass could read the repo it
+    answered `retire` for `no-evidence` without having seen any code. Queue again, with the reason `blind-retired`,
+    each note of `repo` that got such an answer and is still in the brain (the retirement was refused or never merged),
+    and queue the notes of `BLIND_RETIRED` that sit in `retired/` with the reason `restore-check`. Returns the ids."""
+    pending_gone: set[str] = set()
+    if vault.has_pending():
+        try:
+            pending_gone = {n.id for n in vault.pending(repo).notes if n.change == "deleted"}
+        except BrainError as exc:
+            log.info("recheck: could not read the pending notes: %s", exc)
+    queued: list[str] = []
+    with Session(engine) as s:
+        rows = s.exec(select(BrainRecheck)).all()
+        looked = {r.note_id for r in rows if r.reason in (REASON_BLIND, REASON_RESTORE)}
+        blind = {r.note_id for r in rows if r.reason == "no-evidence" and r.answer == "retire"}
+        for nid, _meta, _body in repo_notes(vault, repo):
+            if nid in blind and nid not in looked and nid not in pending_gone and _queue(s, nid, REASON_BLIND, None, [], now):
+                queued.append(nid)
+        for stem in BLIND_RETIRED.get(repo, ()):
+            nid = f"repos/{repo}/{RETIRED_DIR}/{stem}"
+            if nid not in looked and (vault.path / f"{nid}.md").is_file() and _queue(s, nid, REASON_RESTORE, None, [], now):
                 queued.append(nid)
         s.commit()
     return queued
@@ -348,6 +393,51 @@ def fetch_base(repo_root: Path) -> bool:
     return r.returncode == 0
 
 
+def base_sha(repo_root: Path) -> str | None:
+    """The commit the base branch points at (the tree `brain_index.note_evidence_ok` checks); None when the checkout has
+    no base branch or is no git repo."""
+    base = brain_index.main_branch(repo_root)
+    if base is None:
+        return None
+    try:
+        proc = subprocess.run(["git", "rev-parse", base], cwd=repo_root, capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.info("recheck: git rev-parse failed: %s", exc)
+        return None
+    sha = proc.stdout.strip()
+    return sha if proc.returncode == 0 and sha else None
+
+
+def code_tree(repo_root: Path, sha: str, dest: Path) -> Path:
+    """A detached `git worktree` of `sha` at `dest`: what the pass reads (the live checkout may be on another branch or
+    dirty). Raises BrainError when git cannot make it."""
+    if dest.exists():
+        drop_code_tree(repo_root, dest)
+    try:
+        proc = subprocess.run(
+            ["git", "worktree", "add", "--detach", str(dest), sha], cwd=repo_root, capture_output=True, text=True, timeout=120, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BrainError(f"cannot check out the base branch: {exc}") from exc
+    if proc.returncode != 0:
+        raise BrainError(f"cannot check out the base branch: {proc.stderr.strip()[:200]}")
+    return dest
+
+
+def drop_code_tree(repo_root: Path, dest: Path) -> None:
+    """Remove the worktree made by `code_tree`; never raises."""
+    try:
+        proc = subprocess.run(
+            ["git", "worktree", "remove", "--force", str(dest)], cwd=repo_root, capture_output=True, text=True, timeout=120, check=False,
+        )
+        if proc.returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.info("recheck: git worktree remove failed: %s", exc)
+    shutil.rmtree(dest, ignore_errors=True)
+    subprocess.run(["git", "worktree", "prune"], cwd=repo_root, capture_output=True, check=False)
+
+
 def code_diff(repo_root: Path, files: list[str], limit: int = 4) -> tuple[str, str]:
     """(diff, head sha): the last `limit` commits to the base branch that touched `files`, capped; the sha is the base
     branch's tip, what a confirmation is recorded against. ("", "") when git has no answer."""
@@ -411,6 +501,22 @@ def retire_note(
     (wt / dst).parent.mkdir(parents=True, exist_ok=True)
     vault.git("mv", rel, dst, cwd=wt)
     _rewrite_meta(wt / dst, {"retired": today, "retired_from": rel, "retired_reason": reason[:300], "retired_by": by})
+    return dst
+
+
+def restore_pending(vault: Vault, wt: Path, rel: str, today: str) -> str | None:
+    """Move the retired note `rel` back to where it came from, in the pending worktree `wt` (a `git mv`; the owner
+    approves it in the pending diff). None when `rel` is not there or its old path is taken. Returns the new path."""
+    src = wt / rel
+    if not brain.is_retired(rel) or not src.is_file():
+        return None
+    meta, _ = split_frontmatter(src.read_text(encoding="utf-8", errors="replace"))
+    dst = _restore_target(rel, meta)
+    if (wt / dst).exists():
+        return None
+    (wt / dst).parent.mkdir(parents=True, exist_ok=True)
+    vault.git("mv", rel, dst, cwd=wt)
+    _rewrite_meta(wt / dst, {"last_confirmed": today, "updated": today}, drop=("retired", "retired_from", "retired_reason", "retired_by"))
     return dst
 
 

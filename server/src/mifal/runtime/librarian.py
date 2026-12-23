@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .. import brain, brain_gen, brain_index, brain_recheck, envvars
-from ..brain import HUB_MAX_WORDS, Vault
+from ..brain import HUB_MAX_WORDS, BrainError, Vault
 from ..schemas import BrainRawEntry
 from ..util import utc_now_iso
 from . import brain_impact, learning_gate
@@ -132,21 +132,33 @@ UNUSED_INTERVAL_S = 86400.0  # the retire-by-use sweep: code only, once a day pe
 RECHECK_MARKER = ".recheck.json"  # under raw/ (untracked): {key: epoch seconds}
 RECHECK_SYSTEM_PROMPT = (
     "You are the librarian of a knowledge vault. Your working directory IS the vault. This is a re-check pass: for each "
-    "listed note, decide whether it is still right, using the note and the code change shown under it.\n\n"
+    "listed note, decide whether it is still right, using the note, the code change shown under it and the repo's code.\n\n"
     "Rules:\n"
+    "- The brief says where the repo is (the base branch, read-only). Look in it with Read, Glob and Grep, with absolute "
+    "paths under that folder; cite repo-relative paths (`src/app.py:12`), never the folder's own path. You cannot "
+    "write to the repo, and secrets and `.mifal/prod` stay closed.\n"
     "- Answer each note with exactly one of: `confirmed` (the note is still right: change nothing), `rewrite` (the note "
     "is wrong or out of date in a part: edit that note with Edit, keep it short, set `updated` to today and keep its "
-    "`kind`) or `retire` (the note is no longer true or no longer useful: do not edit it, code moves it to retired/).\n"
+    "`kind`), `retire` (the note is no longer true or no longer useful: do not edit it, code moves it to retired/) or "
+    "`unsure` (you could not check it: do not edit it; the note stays as it is, and `why` says what stopped you).\n"
+    "- \"I could not check\" is never a reason to `retire`. Answer `unsure` when the code you need is out of reach, "
+    "the question is not one the code can answer, or you ran out of turns.\n"
     "- A note that states a command must match the repo's commands shown in the brief: rewrite it when it differs.\n"
-    "- A note without evidence: add a `path:line` of the code that proves it (to `evidence` in the frontmatter and the "
-    "`Evidence:` line of the body) and answer `rewrite`, or answer `retire` when you cannot find any.\n"
+    "- A note without evidence: look for the code that proves it. When you find it, add a `path:line` (to `evidence` in "
+    "the frontmatter and the `Evidence:` line of the body) and answer `rewrite`. `retire` needs what you looked for "
+    "and did not find (the files, symbols and words you searched), or what the code says instead; that the note "
+    "cites nothing is not a reason.\n"
     "- A note queued with a measured failure (runs, check and failing lines under it): reword it so the agent avoids "
     "that failure, or, for a missed delivery, add `paths` or wording that would have matched; answer `rewrite`.\n"
+    "- A note queued as `blind-retired` was judged before the pass could read the repo: check it against the code now, "
+    "as a note without evidence.\n"
+    "- A note queued as `restore-check` is already retired. Answer `confirmed` when the code proves it is right (code "
+    "proposes to restore it), else `retire` (it stays retired) or `unsure`. Do not edit it.\n"
     "- Write only to the listed notes. Never touch index.md, a _hub.md below the generated line, a log.md or raw/.\n"
     "- You have no shell: look with Read, Glob and Grep, change a note with Edit.\n"
     "- Never write secrets, tokens or values of environment variables.\n"
     "Finish with one JSON object per line, one line for every listed note and nothing else on those lines: "
-    "{\"note\": \"<the note id as listed>\", \"answer\": \"confirmed|rewrite|retire\", \"why\": \"<one sentence>\"}"
+    "{\"note\": \"<the note id as listed>\", \"answer\": \"confirmed|rewrite|retire|unsure\", \"why\": \"<one sentence>\"}"
 )
 _ANSWER_RE = re.compile(r"\{[^{}\n]*\"note\"[^{}\n]*\}")
 
@@ -423,16 +435,21 @@ def parse_answers(text: str) -> dict[str, tuple[str, str]]:
 
 
 def build_recheck_brief(
-    repo: str, items: list[brain_recheck.Due], wt: Path, repo_root: Path, profile: Any,
+    repo: str, items: list[brain_recheck.Due], wt: Path, repo_root: Path, profile: Any, code_dir: Path | None = None,
 ) -> tuple[str, str]:
-    """(brief, base commit): per note its text and the capped diff of the files that queued it."""
+    """(brief, base commit): per note its text and the capped diff of the files that queued it. `code_dir` is the repo
+    at the base branch, which the agent may read."""
     parts = [f"# Re-check notes of {repo}", f"Repo: {repo}"]
+    if code_dir is not None:
+        parts.append(
+            f"## The code\nThe repo at its base branch is at `{code_dir}`, read-only: look in it with Read, Glob and Grep "
+            "(absolute paths under that folder) and cite paths relative to it."
+        )
     if profile is not None:
         cmds = [f"- install: `{profile.install.command}`"] if profile.install else []
         cmds += [f"- {k}: `{c.command}`" for k, c in sorted(profile.commands.items())]
         parts.append("## The repo's commands (from its profile)\n" + ("\n".join(cmds) or "(none)"))
     sha = ""
-    brain_recheck.fetch_base(repo_root)
     parts.append("## Notes to re-check")
     for d in items:
         diff, head = brain_recheck.code_diff(repo_root, d.files)
@@ -443,6 +460,8 @@ def build_recheck_brief(
             "\n" + brain_impact.evidence_text(reason, ev) for reason, ev in d.evidence.items()
         )
         why += measured
+        if brain_recheck.REASON_RESTORE in d.reasons:
+            why += "\nThis note is retired. Answer `confirmed` only when the code proves it is right."
         parts.append(
             f"### NOTE {d.note_id}\nQueued because: {why}\nFiles changed: {', '.join(d.files[:20]) or '(none)'}\n\n"
             f"```markdown\n{text[:4000]}\n```\n\nCode change:\n```diff\n{diff or '(no diff available)'}\n```"
@@ -471,6 +490,15 @@ async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult
     marker = vault.path / "raw" / RECHECK_MARKER
     if not await asyncio.to_thread(brain.claim, marker, f"recheck:{repo}", RECHECK_INTERVAL_S):
         return LibrarianResult("skipped", "Nothing new: the re-check pass ran in the last hour.")
+    # A note is judged against the code. Without a readable base branch the pass does not ask: the rows stay queued and
+    # the next try is in an hour. The fetch (network) comes after the claim, so a tick the claim refuses never fetches
+    # and the "cannot be read" line is logged once per pass.
+    await asyncio.to_thread(brain_recheck.fetch_base, env.project.root)
+    base_sha = await asyncio.to_thread(brain_recheck.base_sha, env.project.root)
+    if base_sha is None:
+        n = len(await asyncio.to_thread(brain_recheck.due, env.engine, RECHECK_MAX_NOTES))
+        log.info("recheck: no readable base branch in %s; %d note(s) stay queued", env.project.root, n)
+        return LibrarianResult("skipped", "The repo's base branch cannot be read: the queued notes stay queued.")
     items = brain_recheck.due(env.engine, RECHECK_MAX_NOTES)
     wt = await asyncio.to_thread(vault.ensure_pending)
     for d in [d for d in items if not (wt / f"{d.note_id}.md").is_file()]:  # gone since it was queued
@@ -478,13 +506,29 @@ async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult
         items.remove(d)
     if not items:
         return LibrarianResult("skipped", "Nothing new: the queued notes are gone.")
+    run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    code_dir = run_dir / "code"
+    try:
+        await asyncio.to_thread(brain_recheck.code_tree, env.project.root, base_sha, code_dir)
+    except BrainError as exc:
+        log.info("recheck: no readable base branch in %s (%s); %d note(s) stay queued", env.project.root, exc, len(items))
+        return LibrarianResult("skipped", "The repo's base branch cannot be read: the queued notes stay queued.")
+    try:
+        return await _recheck_with_code(env, vault, repo, items, wt, run_dir, code_dir)
+    finally:
+        await asyncio.to_thread(brain_recheck.drop_code_tree, env.project.root, code_dir)
+
+
+async def _recheck_with_code(
+    env: ExecEnv, vault: Vault, repo: str, items: list[brain_recheck.Due], wt: Path, run_dir: Path, code_dir: Path,
+) -> LibrarianResult:
+    """The agent call and the answers of the re-check pass; `code_dir` is the base branch, read-only for the agent."""
     from .. import profile as repo_profile
 
     prompt, sha = await asyncio.to_thread(
-        build_recheck_brief, repo, items, wt, env.project.root, repo_profile.load_profile(env.project),
+        build_recheck_brief, repo, items, wt, env.project.root, repo_profile.load_profile(env.project), code_dir,
     )
-    run_dir = env.project.root / ".mifal" / "runtime" / "librarian" / utc_now_iso().replace(":", "")
-    run_dir.mkdir(parents=True, exist_ok=True)
     red = _redactor(env)
     red.write_text(run_dir / PROMPT_MD, RECHECK_SYSTEM_PROMPT + "\n\n---\n\n" + prompt)
     writer = TraceWriter(run_dir, red)
@@ -493,8 +537,9 @@ async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult
             step_dir=run_dir, cwd=wt, role="librarian", agent_file=None, node_name="Librarian",
             system_prompt=RECHECK_SYSTEM_PROMPT, prompt=prompt, model=env.settings.default_model,
             tools=list(LIBRARIAN_TOOLS), max_turns=RECHECK_MAX_TURNS, timeout_s=RECHECK_TIMEOUT_S,
-            max_budget_usd=RECHECK_BUDGET_USD, read_dirs=[vault.path / "raw"], effort="low", attempt=1,
+            max_budget_usd=RECHECK_BUDGET_USD, read_dirs=[vault.path / "raw", code_dir], effort="low", attempt=1,
             ticket=f"brain-{repo}",  # the cost is booked with the librarian's
+            deny_secrets=True,  # the repo is open to Read, Glob and Grep: its secret files are not
         )
         result: AgentResult = await env.ports.agents.run(req, writer.sink)
     finally:
@@ -512,7 +557,8 @@ async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult
     today = datetime.now(timezone.utc).date().isoformat()
     # The agent may write only the notes it answered "rewrite" for. Code, not the prompt, keeps it to that: any other
     # change (an unqueued note, an unanswered one, a new file) is undone before anything is committed or auto-merged.
-    keep = {f"{d.note_id}.md" for d in items if answers.get(d.note_id, ("", ""))[0] == "rewrite"}
+    restoring = {d.note_id for d in items if brain_recheck.REASON_RESTORE in d.reasons}  # retired notes: never edited
+    keep = {f"{d.note_id}.md" for d in items if d.note_id not in restoring and answers.get(d.note_id, ("", ""))[0] == "rewrite"}
     extra = [p for _s, p in brain._changed_files(vault, wt) if p not in keep and not p.startswith("raw/")]  # noqa: SLF001
     if extra:
         await asyncio.to_thread(brain.revert_files, vault, wt, extra)
@@ -521,7 +567,14 @@ async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult
     for d in items:
         rel = f"{d.note_id}.md"
         answer, why = answers.get(d.note_id, ("", ""))
-        if answer == "retire":
+        if d.note_id in restoring:  # a note retired blind: only `confirmed` moves it, to the pending diff
+            if not answer:
+                continue
+            if answer == "confirmed":
+                await asyncio.to_thread(brain_recheck.restore_pending, vault, wt, rel, today)
+        elif answer == "unsure":  # could not check: the note stays as it is
+            await asyncio.to_thread(brain.revert_files, vault, wt, [rel])
+        elif answer == "retire":
             await asyncio.to_thread(brain.revert_files, vault, wt, [rel])
             await asyncio.to_thread(brain_recheck.retire_note, vault, wt, rel, why or "No longer true.", today)
         elif answer == "rewrite" and rel in changed:
@@ -535,7 +588,7 @@ async def _run_recheck(env: ExecEnv, vault: Vault, repo: str) -> LibrarianResult
     profile = repo_profile.load_profile(env.project)
     for nid, answer in final.items():
         fp = None
-        if answer == "confirmed":
+        if answer == "confirmed" and nid not in restoring:
             await asyncio.to_thread(brain_recheck.mark_confirmed, vault, wt, f"{nid}.md", sha, today)
             try:
                 note = (wt / f"{nid}.md").read_text(encoding="utf-8", errors="replace")
