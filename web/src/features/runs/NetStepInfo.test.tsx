@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import type { CheckRunResult, StepRecord } from '@/lib/api/types'
 import { NetFrozenChip, NetStepInfo } from './NetStepInfo'
@@ -45,10 +45,11 @@ describe('NetStepInfo (#693)', () => {
   })
 
   it('net first shows building, then ready and frozen', () => {
-    const { rerender } = render(<MemoryRouter><NetStepInfo step={step({ check_kind: 'net_first', status: 'failed', summary: 'Building the area net (#7)' })} result={result({ state: 'building', net: 7 }, 'fail')} /></MemoryRouter>)
+    const building = <NetStepInfo step={step({ check_kind: 'net_first', status: 'failed', summary: 'Building the area net (#7)' })} result={result({ state: 'building', net: 7 }, 'fail')} />
+    const { rerender } = render(<MemoryRouter initialEntries={['/r/my%20repo%3F/runs/1/1']}><Routes><Route path="/r/:repo/*" element={building} /></Routes></MemoryRouter>)
     expect(screen.getByTestId('net-first-building').textContent).toContain('Building the area net')
     expect(screen.getByTestId('net-first-building').textContent).toContain('Answer the Planner questions')
-    expect(screen.getByTestId('net-first-link').getAttribute('href')).toBe('/net')
+    expect(screen.getByTestId('net-first-link').getAttribute('href')).toBe('/r/my%20repo%3F/net/7')
     rerender(<MemoryRouter><NetStepInfo step={step({ check_kind: 'net_first' })} result={result({ state: 'ready', net: 7, files: ['src/a.py'] })} /></MemoryRouter>)
     expect(screen.getByTestId('net-first-ready').textContent).toContain('Net ready · Coder started · net frozen')
     expect(screen.getByTestId('net-first-files').textContent).toContain('src/a.py')

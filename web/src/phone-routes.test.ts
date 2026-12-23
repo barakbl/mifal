@@ -2,29 +2,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { routerPatterns } from './test/router-patterns'
 
 // #735: the phone audit (web/e2e/phone-audit.spec.ts) visits every page of the router. A new route in App.tsx that is
 // not in web/e2e/phone-routes.json fails here, naming the route; an entry whose route is gone fails too.
 const app = fs.readFileSync(path.join(__dirname, 'App.tsx'), 'utf8')
 const list = JSON.parse(fs.readFileSync(path.join(__dirname, '../e2e/phone-routes.json'), 'utf8')) as {
   routes: { pattern: string; url: string; area: string; featureDirs: string[] }[]
-}
-
-/** The router's route patterns, read from the `path:` fields of the `createBrowserRouter` call in App.tsx. */
-function routerPatterns(source: string): string[] {
-  const start = source.indexOf('createBrowserRouter(')
-  const out: string[] = []
-  let inRepo = false
-  for (const line of source.slice(start).split('\n')) {
-    if (/pre-multi-repo URLs/.test(line)) inRepo = false
-    if (/\bindex: true\b/.test(line) && inRepo) out.push('/r/:repo')
-    const m = /\bpath: '([^']+)'/.exec(line)
-    if (!m) continue
-    const p = m[1]
-    if (p === '/r/:repo') { inRepo = true; out.push(p); continue }
-    out.push(inRepo ? `/r/:repo/${p}` : p)
-  }
-  return out
 }
 
 describe('phone audit route list', () => {

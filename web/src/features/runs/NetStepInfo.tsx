@@ -3,6 +3,7 @@
 import { CheckCircle2Icon, ClockIcon, LockIcon, ShieldAlertIcon, ShieldCheckIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import type { CheckRunResult, StepRecord } from '@/lib/api/types'
+import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 export interface NetStepDetails {
@@ -45,6 +46,12 @@ function Names({ items, testId }: { items: string[]; testId: string }) {
   )
 }
 
+/** "Net #N" opens that net in the run's own repo. The repo hook lives here: the other branches render without a repo. */
+function NetLink({ net }: { net: number }) {
+  const repo = useRepoId()
+  return <Link to={repoPath(repo, `/net/${net}`)} className="font-medium underline underline-offset-2 touch-target-inline" data-testid="net-first-link">Net #{net}</Link>
+}
+
 function NetFirstInfo({ step, d }: { step: StepRecord; d: NetStepDetails }) {
   if (d.state === 'ready') {
     return (
@@ -58,7 +65,7 @@ function NetFirstInfo({ step, d }: { step: StepRecord; d: NetStepDetails }) {
     return (
       <Banner tone="warn" testId="net-first-building" icon={<ClockIcon />} title="Building the area net">
         <p>
-          <Link to="/net" className="font-medium underline underline-offset-2 touch-target-inline" data-testid="net-first-link">Net #{d.net}</Link> is being built for these files.
+          <NetLink net={d.net} /> is being built for these files.
         </p>
         {d.files && d.files.length > 0 && <Names items={d.files} testId="net-first-files" />}
         <p>Answer the Planner questions once the net is ready; the Planner then plans again and the Coder starts. A refactor never runs unprotected.</p>
