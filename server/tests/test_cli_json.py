@@ -232,6 +232,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
     old = vault.parent / "old-vault" / "repos" / "o" / "r" / "gotchas"
     old.mkdir(parents=True, exist_ok=True)
     (old / "a.md").write_text("# A gotcha\n\nbody\n", encoding="utf-8")
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/acme/proj.git"], cwd=root, capture_output=True)  # `brain remember` names the repo
     return [
         (["version"], {"version": cli.__version__}),
         (["report", "time"], {"tickets": []}),
@@ -245,6 +246,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["run", "--once"], {"ok": True, "once": True}),
         (["repo", "add", str(root), "--id", "proj", "--no-explore"], {"ok": True, "repo": {"id": "proj"}}),
         (["repo", "list"], {"repos": [{"id": "proj"}]}),
+        (["brain", "remember", "Keep it", "--repo", "proj", "--dry-run"], {"dry_run": True, "status": "dry_run"}),
         (["repo", "rename", "proj", "proj2"], {"ok": True, "renamed": {"from": "proj", "to": "proj2"}}),
         (["repo", "remove", "proj2", "--yes"], {"ok": True, "removed": "proj2"}),
         (["doctor"], {}),

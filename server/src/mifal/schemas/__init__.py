@@ -251,6 +251,8 @@ from .board import WorkflowCounts as WorkflowCounts
 from .board import WorkflowDetail as WorkflowDetail
 from .board import WorkflowSummary as WorkflowSummary
 from .brain import BrainApproveRequest as BrainApproveRequest
+from .brain import BrainRememberRequest as BrainRememberRequest
+from .brain import BrainRememberResult as BrainRememberResult
 from .brain import BrainAutoMerged as BrainAutoMerged
 from .brain import BrainChange as BrainChange
 from .brain import BrainNote as BrainNote
