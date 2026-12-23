@@ -201,7 +201,9 @@ def test_the_pages_workflow_publishes_public_from_main() -> None:
     steps = wf["jobs"]["deploy"]["steps"]
     upload = next(s for s in steps if "upload-pages-artifact" in s.get("uses", ""))
     assert upload["with"]["path"] == "public"
-    assert any("deploy-pages" in s.get("uses", "") for s in steps)
+    deploy = next(s for s in steps if "deploy-pages" in s.get("uses", ""))
+    # a rerun keeps the earlier attempt's artifact: each attempt names its own, and the deploy reads the same one
+    assert upload["with"]["name"] == deploy["with"]["artifact_name"] and "github.run_attempt" in upload["with"]["name"]
     assert wf["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
 
 
