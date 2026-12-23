@@ -113,8 +113,83 @@
 
 .mini-note { --tint: color-mix(in srgb, var(--hue, #facc15) var(--note-mix, 30%), var(--background)); }
 
+/* the paper shredder: a button on the note (a sibling of it), the drop zone of a drag, and the strips a shred falls into */
+.shred-btn {
+  --shred-size: 2rem;
+  position: absolute;
+  z-index: 1;
+  right: 1.25rem;
+  bottom: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--shred-size);
+  height: var(--shred-size);
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 22%, transparent);
+  background: color-mix(in srgb, var(--background) 70%, transparent);
+  color: var(--foreground);
+  cursor: pointer;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+.shred-btn svg { width: 1rem; height: 1rem; }
+.shred-btn:hover { background: var(--background); }
+.shred-btn:focus-visible { outline: 2px solid var(--ring, currentColor); outline-offset: 2px; }
+@media (max-width: 767px) { .shred-btn { --shred-size: 2.75rem; } }
+/* with a mouse the button shows when the note is hovered or has focus; a touch screen has no hover, and a phone-width window is treated as a phone: the button is always there */
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .shred-btn { opacity: 0; }
+  li:hover > .shred-btn, li:focus-within > .shred-btn, .shred-btn:focus-visible { opacity: 1; }
+}
+/* the foot leaves room for the button, and is as tall as it */
+.note[data-shreddable='true'] .note-foot { min-height: 2rem; padding-right: 3.75rem; }
+@media (max-width: 767px) { .note[data-shreddable='true'] .note-foot { min-height: 2.75rem; padding-right: 4.5rem; } }
+
+.shredder-zone {
+  position: fixed;
+  z-index: 40;
+  left: 50%;
+  bottom: 1.5rem;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-width: 16rem;
+  height: 4.5rem;
+  padding: 0 1.5rem;
+  border-radius: 14px;
+  border: 2px dashed color-mix(in srgb, var(--foreground) 55%, transparent);
+  background: color-mix(in srgb, var(--foreground) 88%, var(--background));
+  color: var(--background);
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.shredder-zone[data-active='true'] { opacity: 1; }
+.shredder-zone[data-over='true'] { transform: scale(1.06); border-style: solid; box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 60%, transparent); }
+
+.shred-layer { position: fixed; z-index: 60; pointer-events: none; }
+.note.shred-strip {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  min-height: 0;
+  cursor: default;
+  transition: none;
+  animation: shred-fall 1s cubic-bezier(0.45, 0, 0.9, 0.6) var(--delay, 0ms) both;
+}
+@keyframes shred-fall {
+  0% { transform: rotate(var(--tilt, 0deg)) translate(0, 0); opacity: 1; }
+  25% { transform: rotate(var(--tilt, 0deg)) translate(0, 10px); opacity: 1; }
+  100% { transform: rotate(calc(var(--tilt, 0deg) + var(--rot, 8deg))) translate(var(--dx, 0px), 260px); opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .note, .note:hover, .note:focus-visible, .note-ghost, .note-overlay { transform: none !important; transition: none !important; animation: none !important; }
+  .shred-layer { display: none; }
+  .shredder-zone, .shredder-zone[data-over='true'] { transition: none; transform: none; }
 }
 
 /* colored tag chips (toolbar, saved notice, tag editor) */

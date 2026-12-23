@@ -35,7 +35,7 @@ const FEW = [
 
 /** An in-memory ideas API for the repo `alpha`. `failCreate`, `failPatch`: the next saves answer 500. */
 async function stub(page: Page, initial: StubIdea[]) {
-  const state = { ideas: initial.map((i) => ({ ...i })), failCreate: false, failPatch: false, created: [] as unknown[], lists: 0, patches: [] as unknown[] }
+  const state = { ideas: initial.map((i) => ({ ...i })), failCreate: false, failPatch: false, created: [] as unknown[], lists: 0, patches: [] as unknown[], deletes: [] as number[] }
   await page.route(API, async (route) => {
     const req = route.request()
     const url = new URL(req.url())
@@ -52,6 +52,11 @@ async function stub(page: Page, initial: StubIdea[]) {
       const made = idea(1000 + state.ideas.length, body.text.split('\n')[0], { tags: suggested, source_kind: body.source_kind })
       state.ideas.push(made)
       return route.fulfill({ status: 201, json: { idea: made, suggested_tags: suggested } })
+    }
+    if (req.method() === 'DELETE') {
+      state.deletes.push(id)
+      state.ideas = state.ideas.filter((i) => i.id !== id)
+      return route.fulfill({ status: 204 })
     }
     if (req.method() === 'PATCH') {
       const body = req.postDataJSON() as { tags?: string[]; maturity?: string }
@@ -93,7 +98,7 @@ test.describe('ideas', () => {
     await shoot(page, 'D10', 'ideas-page', 'empty', async () => { await expect(page.getByTestId('ideas-empty')).toBeVisible() })
   })
 
-  test('D1 D2 D3 a few ideas: five columns of sticky notes with counts, colors, foot and no buttons', async ({ page }) => {
+  test('D1 D2 D3 a few ideas: five columns of sticky notes with counts, colors, foot and a shredder button only on notes without a ticket', async ({ page }) => {
     await stub(page, FEW)
     await open(page)
     await expect(cards(page)).toHaveCount(8) // Closed counts, and is shown
@@ -109,7 +114,8 @@ test.describe('ideas', () => {
     await expect(cards(page).filter({ hasText: 'Address autocomplete' })).toContainText('#123')
     await expect(cards(page).filter({ hasText: 'Move image resizing' })).toContainText('Ready?')
     await expect(cards(page).filter({ hasText: 'Loyalty points' })).toHaveAttribute('data-closed', 'true')
-    await expect(cards(page).first().getByRole('button')).toHaveCount(0) // no buttons on a note
+    await expect(cards(page).first().getByRole('button')).toHaveCount(0) // the shredder is beside a note, not in it
+    await expect(page.getByRole('button', { name: /^Shred “/ })).toHaveCount(6) // not on the two In work notes
     await expect(page.getByTestId('board-hint')).toContainText('Drag a note')
     const ready = async () => { await expect(cards(page).first()).toBeVisible() }
     await shoot(page, 'D1', 'ideas-page', 'a-few-ideas', ready)
@@ -343,6 +349,105 @@ test.describe('ideas', () => {
     await expect(note).toBeVisible()
     expect(await note.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
     expect(await note.evaluate((el) => getComputedStyle(el).transitionDuration)).toMatch(/^0s(, 0s)*$/)
+  })
+
+  const toasts = (page: Page) => page.locator('[data-sonner-toast]')
+  const shredButton = (page: Page, title: string) => page.getByRole('button', { name: new RegExp(`^Shred “${title}`) })
+
+  test('shred with the button on desktop: strips, a line, Undo, and after the wait the idea is deleted for good', async ({ page }) => {
+    const state = await stub(page, FEW)
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await open(page)
+    const dark = shredButton(page, 'Dark mode')
+    await expect(dark).toHaveCSS('opacity', '0') // with a mouse it shows on hover
+    await cards(page).filter({ hasText: 'Dark mode' }).hover()
+    await expect(dark).toHaveCSS('opacity', '1')
+    await dark.click()
+    await expect(page).toHaveURL(new RegExp(`${rp('/ideas')}$`)) // the button does not open the idea
+    await expect(cards(page)).toHaveCount(7)
+    await expect(page.getByTestId('shred-strips')).toHaveCount(1)
+    await expect(toasts(page).first()).toContainText(/Dark mode/)
+    await expect(page.getByTestId('shred-strips')).toHaveCount(0) // the strips are gone after about a second
+    await toasts(page).first().getByRole('button', { name: 'Undo' }).click()
+    await expect(cards(page)).toHaveCount(8)
+    expect(state.deletes).toEqual([])
+    // not undone: really deleted after the wait
+    await cards(page).filter({ hasText: 'Saved carts' }).hover()
+    await shredButton(page, 'Saved carts').click()
+    await expect(cards(page)).toHaveCount(7)
+    await expect.poll(() => state.deletes, { timeout: 12_000 }).toEqual([1])
+    await expect(cards(page)).toHaveCount(7)
+    await page.reload()
+    await expect(cards(page)).toHaveCount(7)
+  })
+
+  test('shred at 360: a 44 px button on every note, no sideways scroll, Undo brings it back', async ({ page }) => {
+    const state = await stub(page, FEW)
+    await page.setViewportSize({ width: 360, height: 780 })
+    await open(page)
+    const button = shredButton(page, 'Saved carts')
+    await expect(button).toHaveCSS('opacity', '1') // no hover on a phone
+    const box = (await button.boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(43.5)
+    expect(box.height).toBeGreaterThanOrEqual(43.5)
+    const card = (await cards(page).filter({ hasText: 'Saved carts' }).boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(card.x - 4)
+    expect(box.x + box.width).toBeLessThanOrEqual(card.x + card.width + 4)
+    expect(await noHorizontalScroll(page)).toBe(true)
+    await button.click()
+    await expect(cards(page)).toHaveCount(1)
+    await expect(toasts(page).first()).toContainText(/Saved carts/)
+    expect(await noHorizontalScroll(page)).toBe(true)
+    await toasts(page).first().getByRole('button', { name: 'Undo' }).click()
+    await expect(cards(page)).toHaveCount(2)
+    expect(state.deletes).toEqual([])
+  })
+
+  test('drag a note to the shredder (desktop); a note with a ticket gets no shredder', async ({ page }) => {
+    const state = await stub(page, FEW)
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await open(page)
+    const zone = page.getByTestId('shredder-zone')
+    await expect(zone).toHaveCSS('opacity', '0') // only while a note is dragged
+    const drag = async (title: string, to: () => Promise<{ x: number; y: number }>, drop: boolean) => {
+      const from = (await cards(page).filter({ hasText: title }).boundingBox())!
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(from.x + from.width / 2 + 40, from.y + from.height / 2 + 40, { steps: 4 })
+      const at = await to()
+      await page.mouse.move(at.x, at.y, { steps: 12 })
+      if (!drop) return
+      await page.mouse.up()
+    }
+    const center = async () => { const z = (await zone.boundingBox())!; return { x: z.x + z.width / 2, y: z.y + z.height / 2 } }
+    // a note with a ticket: no shredder while it is dragged, and a drop there does nothing
+    await drag('Address autocomplete', center, true)
+    await expect(zone).toHaveCSS('opacity', '0')
+    await expect(cards(page)).toHaveCount(8)
+    await expect(toasts(page)).toHaveCount(0)
+    // a free note: the zone lights up and the drop shreds it
+    await drag('Dark mode', center, false)
+    await expect(zone).toHaveCSS('opacity', '1')
+    await expect(zone).toHaveAttribute('data-over', 'true')
+    await page.mouse.up()
+    await expect(cards(page)).toHaveCount(7)
+    await expect(cards(page).filter({ hasText: 'Dark mode' })).toHaveCount(0)
+    await expect(toasts(page).first()).toContainText(/Dark mode/)
+    expect(state.patches).toEqual([]) // the drop shredded it; it did not move it
+    await toasts(page).first().getByRole('button', { name: 'Undo' }).click()
+    await expect(cards(page).filter({ hasText: 'Dark mode' })).toHaveCount(1)
+  })
+
+  test('with reduced motion a shred draws no strips: the line and the result are all there is', async ({ page }) => {
+    await stub(page, FEW)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await open(page)
+    await cards(page).filter({ hasText: 'Dark mode' }).hover()
+    await shredButton(page, 'Dark mode').click()
+    await expect(cards(page)).toHaveCount(7)
+    await expect(toasts(page).first()).toContainText(/Dark mode/)
+    await expect(page.getByTestId('shred-strips')).toHaveCount(0)
   })
 
   test('D11 Ask answers with links to ideas', async ({ page }) => {

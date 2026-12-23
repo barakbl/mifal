@@ -1,9 +1,10 @@
 import { useCallback, useMemo, useState, type CSSProperties } from 'react'
 import { useNavigate } from 'react-router'
-import { SparklesIcon } from 'lucide-react'
+import { SparklesIcon, Volume2Icon, VolumeXIcon } from 'lucide-react'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Hint } from '@/components/hint'
 import { LoadError } from '@/features/settings/layout'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { usePageTitle } from '@/hooks/use-page-title'
@@ -16,6 +17,8 @@ import { CaptureBox } from './CaptureBox'
 import { useCreateIdea, useIdeas, usePatchIdea } from './hooks'
 import { filterIdeas, groupIdeas, haystack, NO_FILTERS, STATUSES, tilt, UNDO_MS, type Filters, type GroupBy } from './lib'
 import { SavedNotice } from './SavedNotice'
+import { ShredStrips } from './shred/ShredStrips'
+import { useShredFlow } from './shred/useShredFlow'
 import { SurpriseButton, SurpriseWindow, useSurprise } from './surprise/SurpriseButton'
 import { Toolbar } from './Toolbar'
 import { TriageDialog } from './triage/TriageDialog'
@@ -73,9 +76,13 @@ export default function IdeasPage() {
   const [question, setQuestion] = useState<string | null>(null)
   const runAsk = (q: string) => { setQuestion(q); ask.mutate(q) }
   const { move, step, announcement, refocus } = useMoveIdea(setTriage)
+  const onShredded = useCallback((i: Idea) => setSaved((s) => (s?.idea.id === i.id ? null : s)), [])
+  const { hidden, onShred, fx, endFx, soundOn, toggleSound } = useShredFlow(onShredded)
   const open = useCallback((i: Idea) => { if (repo) navigate(repoPath(repo, `/ideas/${i.id}`)) }, [navigate, repo])
 
-  const ideas = data?.ideas
+  // a shredded note leaves the board, the counts and the search at once; Undo (or a failed delete) brings it back
+  const all = data?.ideas
+  const ideas = useMemo(() => (hidden.size && all ? all.filter((i) => !hidden.has(i.id)) : all), [all, hidden])
   const hays = useMemo(() => new Map((ideas ?? []).map((i) => [i.id, haystack(i)])), [ideas])
   const shown = useMemo(() => filterIdeas(ideas ?? [], filters, hays), [ideas, filters, hays])
   const groups = useMemo(() => groupIdeas(shown, by), [shown, by])
@@ -94,7 +101,17 @@ export default function IdeasPage() {
               {isLoading ? 'Loading…' : total === 0 ? `Ideas for ${slug ?? 'this repo'} · kept in mifal until you move one to Triage` : `${total} ${total === 1 ? 'idea' : 'ideas'}${slug ? ` in ${slug}` : ''} · kept in mifal until you move one to Triage`}
             </p>
           </div>
-          <SurpriseButton surprise={surprise} />
+          <div className="flex items-center gap-2 max-md:w-full">
+            <Hint text={soundOn ? 'Shredder sound is on' : 'Shredder sound is off'} focusable={false}>
+              <Button
+                type="button" variant="outline" size="icon" aria-pressed={soundOn} aria-label="Shredder sound" data-testid="shred-sound"
+                className="max-md:size-11" onClick={toggleSound}
+              >
+                {soundOn ? <Volume2Icon aria-hidden /> : <VolumeXIcon aria-hidden />}
+              </Button>
+            </Hint>
+            <SurpriseButton surprise={surprise} className="max-md:w-auto max-md:min-w-0 max-md:flex-1" />
+          </div>
         </div>
         <CaptureBox onSaved={setSaved} />
         {saved && (
@@ -144,7 +161,7 @@ export default function IdeasPage() {
             ) : (
               <Board
                 groups={groups} by={by} q={q} picked={picked} onPick={setPicked} highlight={saved?.idea.id ?? null}
-                onOpen={open} onMove={move} onStep={step} announcement={announcement} refocus={refocus}
+                onOpen={open} onMove={move} onStep={step} onShred={onShred} announcement={announcement} refocus={refocus}
                 empty={total === 0} ghost={total === 0 ? <GhostNote onSurprise={surprise.openStart} /> : undefined}
               />
             )}
@@ -154,6 +171,7 @@ export default function IdeasPage() {
           </>
         )}
       </main>
+      {fx.map((f) => <ShredStrips key={f.key} fx={f} onDone={endFx} />)}
       <SurpriseWindow surprise={surprise} />
       {triage && <TriageDialog idea={triage} open onOpenChange={(o) => { if (!o) setTriage(null) }} slug={slug ?? undefined} />}
     </div>

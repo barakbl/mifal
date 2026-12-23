@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { DndContext, DragOverlay, MouseSensor, pointerWithin, rectIntersection, TouchSensor, useSensor, useSensors, type CollisionDetection, type DragEndEvent } from '@dnd-kit/core'
 import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -6,11 +6,19 @@ import type { Idea, IdeaMaturity } from '@/lib/api/types'
 import { Column } from './Column'
 import { NoteFace } from './Note'
 import { activeGroup, noteColor, tilt, type Group, type GroupBy } from './lib'
+import { canShred, SHREDDER_ID } from './shred/lib'
+import { ShredderZone } from './shred/ShredderZone'
 import { useRefocus } from './useMove'
 
-const collision: CollisionDetection = (args) => {
-  const hits = pointerWithin(args)
-  return hits.length ? hits : rectIntersection(args)
+/** A column under the pointer, else the nearest by rectangle. The shredder only wins when the pointer is inside it (a note hanging
+ *  over its edge still goes to the column) and is never the rectangle fallback; a note with a ticket cannot go there at all. */
+const collisionFor = (shredder: boolean): CollisionDetection => (args) => {
+  const containers = shredder ? args.droppableContainers : args.droppableContainers.filter((c) => c.id !== SHREDDER_ID)
+  const hits = pointerWithin({ ...args, droppableContainers: containers })
+  const onShredder = hits.find((h) => h.id === SHREDDER_ID)
+  if (onShredder) return [onShredder]
+  if (hits.length) return hits
+  return rectIntersection({ ...args, droppableContainers: containers.filter((c) => c.id !== SHREDDER_ID) })
 }
 
 interface Props {
@@ -23,6 +31,7 @@ interface Props {
   onOpen: (idea: Idea) => void
   onMove: (idea: Idea, to: IdeaMaturity) => void
   onStep: (idea: Idea, dir: -1 | 1) => void
+  onShred: (idea: Idea) => void
   announcement: string
   refocus: RefObject<number | null>
   /** the empty board: a ghost note in Spark and a line in Closed */
@@ -32,7 +41,7 @@ interface Props {
 
 /** Desktop: one column per group side by side. Phone: tabs with counts and the notes of the open one. Grouped by
  *  maturity a note can be dragged to another column (the column lights up); the other groupings only show. */
-export function Board({ groups, by, q, picked, onPick, highlight, onOpen, onMove, onStep, announcement, refocus, empty, ghost }: Props) {
+export function Board({ groups, by, q, picked, onPick, highlight, onOpen, onMove, onStep, onShred, announcement, refocus, empty, ghost }: Props) {
   const mobile = useIsMobile()
   const canDrag = by === 'maturity' && !mobile
   const [dragging, setDragging] = useState<Idea | null>(null)
@@ -41,15 +50,20 @@ export function Board({ groups, by, q, picked, onPick, highlight, onOpen, onMove
     useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
   )
   useRefocus(refocus, groups)
+  const shreddable = !!dragging && canShred(dragging)
+  const collision = useMemo(() => collisionFor(shreddable), [shreddable])
 
   const onEnd = (e: DragEndEvent) => {
     setDragging(null)
     const idea = groups.flatMap((g) => g.ideas).find((i) => i.id === e.active.id)
-    if (idea && e.over) onMove(idea, e.over.id as IdeaMaturity)
+    if (!idea || !e.over) return
+    if (e.over.id === SHREDDER_ID) {
+      if (canShred(idea)) onShred(idea)
+    } else onMove(idea, e.over.id as IdeaMaturity)
   }
   const column = (g: Group) => (
     <Column
-      key={g.id} group={g} by={by} q={q} canDrag={canDrag} highlight={highlight} mobile={mobile} onOpen={onOpen} onStep={onStep}
+      key={g.id} group={g} by={by} q={q} canDrag={canDrag} highlight={highlight} mobile={mobile} onOpen={onOpen} onStep={onStep} onShred={onShred}
       ghost={empty && g.id === 'spark' ? ghost : undefined}
       empty={empty ? (g.id === 'closed' ? 'Closed ideas stay searchable' : '') : undefined}
     />
@@ -96,6 +110,7 @@ export function Board({ groups, by, q, picked, onPick, highlight, onOpen, onMove
     <DndContext sensors={sensors} collisionDetection={collision} onDragStart={(e) => setDragging(groups.flatMap((g) => g.ideas).find((i) => i.id === e.active.id) ?? null)} onDragEnd={onEnd} onDragCancel={() => setDragging(null)}>
       {live}
       {content}
+      {canDrag && <ShredderZone active={shreddable} />}
       <DragOverlay dropAnimation={null}>
         {dragging && (
           <div data-color={noteColor(dragging.tags)} style={{ '--tilt': `${tilt(dragging.id)}deg` } as CSSProperties} className="note paper note-overlay">

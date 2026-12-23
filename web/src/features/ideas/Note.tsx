@@ -1,10 +1,11 @@
 import { memo, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useDraggable } from '@dnd-kit/core'
-import { BotIcon, InboxIcon, PaperclipIcon, PencilIcon, PlusIcon, SendIcon, SparklesIcon, TerminalIcon } from 'lucide-react'
+import { BotIcon, InboxIcon, PaperclipIcon, PencilIcon, PlusIcon, SendIcon, ShredderIcon, SparklesIcon, TerminalIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { Idea } from '@/lib/api/types'
 import { usd } from './ai/format'
 import { ago, maturityLabel, noteColor, SOURCE_LABEL, splitMarks, tilt } from './lib'
+import { canShred } from './shred/lib'
 import './ideas.css'
 
 const SOURCE_ICON: Record<string, typeof SendIcon> = {
@@ -60,10 +61,12 @@ interface Props {
   onOpen: (idea: Idea) => void
   /** Alt + ← / →: one column to the left (-1) or right (+1) */
   onStep: (idea: Idea, dir: -1 | 1) => void
+  /** the paper shredder button (not shown for a note with a ticket) */
+  onShred: (idea: Idea) => void
 }
 
-/** One idea as a sticky note: no buttons, click or Enter opens it. Memoised, and `content-visibility: auto`, so 200 stay cheap. */
-export const Note = memo(function Note({ idea, q = '', canDrag, isNew, onOpen, onStep }: Props) {
+/** One idea as a sticky note: click or Enter opens it; the only button is the paper shredder, a sibling of the note (never inside its role=button). Memoised, and `content-visibility: auto`, so 200 stay cheap. */
+export const Note = memo(function Note({ idea, q = '', canDrag, isNew, onOpen, onStep, onShred }: Props) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: idea.id, disabled: !canDrag })
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.target !== e.currentTarget) return
@@ -75,8 +78,9 @@ export const Note = memo(function Note({ idea, q = '', canDrag, isNew, onOpen, o
       onOpen(idea)
     }
   }
+  const shreddable = canShred(idea)
   return (
-    <li className="[contain-intrinsic-size:auto_132px] [content-visibility:auto] [&:has(:focus-visible)]:[content-visibility:visible]">
+    <li className="relative [contain-intrinsic-size:auto_132px] [content-visibility:auto] [&:has(:focus-visible)]:[content-visibility:visible]">
       <article
         {...attributes}
         {...listeners}
@@ -94,6 +98,7 @@ export const Note = memo(function Note({ idea, q = '', canDrag, isNew, onOpen, o
         data-closed={idea.maturity === 'closed' || undefined}
         data-new={isNew || undefined}
         data-static={!canDrag || undefined}
+        data-shreddable={shreddable || undefined}
         style={{ '--tilt': `${tilt(idea.id)}deg` } as CSSProperties}
         className={cn('note paper touch-manipulation select-none')}
         onClick={() => onOpen(idea)}
@@ -101,6 +106,11 @@ export const Note = memo(function Note({ idea, q = '', canDrag, isNew, onOpen, o
       >
         <NoteFace idea={idea} q={q} />
       </article>
+      {shreddable && (
+        <button type="button" className="shred-btn" aria-label={`Shred “${idea.title}”`} onClick={() => onShred(idea)}>
+          <ShredderIcon aria-hidden />
+        </button>
+      )}
     </li>
   )
 })
