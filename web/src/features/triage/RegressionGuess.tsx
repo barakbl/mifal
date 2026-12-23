@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { CheckIcon, TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Regression, RegressionEvent } from '@/lib/api/types'
+import { dayLabel } from '@/features/challenger/lib'
 import { formatRelative } from '@/lib/format-run'
 import { useAnswerRegression, useRegression, type RegressionAnswerKind } from './hooks'
 
@@ -43,7 +44,10 @@ export function RegressionGuess({ repo, number, now }: { repo: string; number: n
       ) : (
         <>
           {reg.guess ? (
-            <p data-testid="regression-why"><span className="text-muted-foreground">Guess: </span><strong>#{reg.guess.ticket}</strong>{reg.guess.why && <span className="break-words"> · {reg.guess.why}</span>}</p>
+            <p data-testid="regression-why">
+              <span className="text-muted-foreground">Agent's guess: </span><strong>#{reg.guess.ticket}</strong>{reg.guess.why && <span className="break-words"> · {reg.guess.why}</span>}
+              {(() => { const cand = reg.candidates.find((c) => c.ticket === reg.guess?.ticket); return cand?.pr != null && <span className="text-muted-foreground" data-testid="regression-pr"> · PR #{cand.pr}{cand.merged_at && `, merged ${dayLabel(cand.merged_at)}`}</span> })()}
+            </p>
           ) : reg.blocked ? (
             <p data-testid="regression-blocked" className="flex items-start gap-1.5 break-words text-status-warn-text"><TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden /><span>{reg.blocked}</span></p>
           ) : (
@@ -51,8 +55,8 @@ export function RegressionGuess({ repo, number, now }: { repo: string; number: n
           )}
           <div className="flex flex-wrap gap-2 max-md:flex-col md:flex-row" data-testid="regression-actions">
             <div className="flex gap-2 max-md:w-full">
-              {reg.guess && <Button size="sm" className={BTN} disabled={send.isPending} onClick={() => submit({ kind: 'confirm' })}>Confirm</Button>}
-              <Button size="sm" variant="outline" className={BTN} aria-expanded={picking} disabled={send.isPending} onClick={() => setPicking((p) => !p)}>Change</Button>
+              {reg.guess && <Button size="sm" className={BTN} disabled={send.isPending} onClick={() => submit({ kind: 'confirm' })}>Confirm #{reg.guess.ticket}</Button>}
+              <Button size="sm" variant="outline" className={BTN} aria-expanded={picking} disabled={send.isPending} onClick={() => setPicking((p) => !p)}>Change…</Button>
               <Button size="sm" variant="outline" className={BTN} disabled={send.isPending} onClick={() => submit({ kind: 'none' })}>Not a regression</Button>
             </div>
           </div>

@@ -354,3 +354,69 @@ def test_the_api_serves_one_card_and_a_list_behind_the_toggle(tmp_path, web_dist
         far = (recent - timedelta(days=60)).isoformat()
         assert c.get("/api/repos/test/scorecards", params={"until": far}).json()["scorecards"] == []
         assert c.get("/api/repos/test/scorecards", params={"since": "nope"}).status_code == 422
+
+
+# ---- "Seen before" (#1312 D22) -------------------------------------------------------------------------------------
+
+
+def _failed(paths, engine, ticket: str, minutes_ago: float, reason: str = "checks-timeout", seq: int = 1) -> RunRecord:
+    rec = run(clean_steps(), ticket=ticket, seq=seq, status="failed", error=RunError(reason=reason, message="m"))
+    rec.finished_at = (NOW - timedelta(minutes=minutes_ago)).isoformat()
+    return seed(paths, engine, rec)
+
+
+def test_seen_before_counts_other_failed_runs_with_the_same_reason(paths, engine):
+    day = 24 * 60
+    _failed(paths, engine, "200", 0)  # this run
+    for i, t in enumerate(["201", "202", "203", "204", "205", "206", "207"]):
+        _failed(paths, engine, t, (i + 1) * day)  # 1..7 days ago: seven in the window
+    _failed(paths, engine, "208", 31 * day)  # too old
+    _failed(paths, engine, "209", 2 * day, reason="other")  # another reason
+    _failed(paths, engine, "200", 3.5 * day, seq=2)  # a run of the same ticket counts like any other
+    seen = scorecard.seen_before(engine, "200", 1, NOW)
+    assert seen is not None and seen["count"] == 8 and seen["days"] == 30
+    assert len(seen["runs"]) == 6
+    assert [r["ticket"] for r in seen["runs"]] == ["201", "202", "203", "200", "204", "205"]  # newest first; 200/2 is the same ticket
+
+
+def test_seen_before_is_none_for_a_run_that_did_not_fail(paths, engine):
+    seed(paths, engine, run(clean_steps(), ticket="300"))
+    assert scorecard.seen_before(engine, "300", 1, NOW) is None
+    assert scorecard.seen_before(engine, "999", 1, NOW) is None
+
+
+def test_make_keeps_the_stored_card_when_the_rebuild_fails(paths, engine, monkeypatch):
+    """#1312 D23: "Make scorecard" never leaves a run without a card: the old row stays when the build raises."""
+    seed(paths, engine, run(clean_steps(), ticket="400"))
+    before = scorecard.ensure(paths, engine, "400", 1)
+    assert before is not None
+
+    def boom(*_a, **_k):
+        raise RuntimeError("build failed")
+
+    monkeypatch.setattr(scorecard, "build", boom)
+    with pytest.raises(RuntimeError):
+        scorecard.make(paths, engine, "400", 1)
+    kept = _rows(engine)
+    assert [(r.ticket, r.seq, r.data_json) for r in kept] == [("400", 1, before.data_json)]
+
+
+def test_the_api_makes_a_scorecard_on_demand_and_serves_seen_before(tmp_path, web_dist):
+    """#1312 D23, D22: POST builds the card now (free); a failed run's card says how often the reason was seen before."""
+    project = load_project(make_git_repo(tmp_path / "repo", origin=True))
+    with app_client(project, web_dist) as c:
+        ctx = ctx_of(c)
+        paths = RuntimePaths(ctx.project)
+        now = datetime.now(timezone.utc)
+        for ticket, ago in (("70", 0), ("71", 1), ("72", 2)):
+            rec = run(clean_steps(), ticket=ticket, status="failed", error=RunError(reason="checks-timeout", message="m"))
+            rec.finished_at = (now - timedelta(days=ago)).isoformat()
+            seed(paths, ctx.engine, rec)
+        url = "/api/repos/test/scorecards"
+        assert c.post(f"{url}/70/1").status_code == 404  # off
+        features.set_feature(ctx.project.home, TOGGLE, "on")
+        made = c.post(f"{url}/70/1")
+        assert made.status_code == 200 and made.json()["scorecard"]["ticket"] == "70"
+        assert made.json()["seen_before"]["count"] == 2
+        assert [r["ticket"] for r in c.get(f"{url}/70/1").json()["seen_before"]["runs"]] == ["71", "72"]
+        assert c.post(f"{url}/9/9").status_code == 404

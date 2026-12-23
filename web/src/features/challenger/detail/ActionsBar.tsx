@@ -9,9 +9,11 @@ import { ButtonHelp } from './ButtonHelp'
 export const EMPTY_REASON = 'error: a dismissal needs a reason. next: say why, e.g. "already decided"'
 
 /** Accept, Dismiss with a required reason, Look closer and Undo, then the "?" that says what each does. It is the footer of the drawer. */
-export function ActionsBar({ c, busy, dismissError, onAccept, onDismiss, onLook, onUndo, undoing }: {
+export function ActionsBar({ c, busy, acceptLocked = false, dismissError, onAccept, onDismiss, onLook, onUndo, undoing }: {
   c: ChallengeDetail
   busy: boolean
+  /** a long ticket draft has not been read in full: Create ticket waits (#1312 D15) */
+  acceptLocked?: boolean
   /** a refusal from the server for the reason (422), shown like the local one */
   dismissError: string | null
   onAccept: () => void
@@ -55,7 +57,7 @@ export function ActionsBar({ c, busy, dismissError, onAccept, onDismiss, onLook,
       )}
       {canAct && (
         <div ref={row} className="flex flex-wrap items-center gap-2" data-testid="action-row">
-          {label && c.state === 'your_call' && <Button type="button" onClick={onAccept} disabled={busy} data-testid="accept" className={btn}>{label}</Button>}
+          {label && c.state === 'your_call' && <Button type="button" onClick={onAccept} disabled={busy || acceptLocked} data-testid="accept" className={btn}>{label}</Button>}
           <Button type="button" variant="outline" onClick={() => setOpen(true)} disabled={busy} data-testid="dismiss-open" className={btn}>Dismiss…</Button>
           {hasRunEvidence(c) && <Button type="button" variant="ghost" onClick={onLook} disabled={busy} data-testid="look-closer" className={btn}>Look closer</Button>}
           <span className="ml-auto"><ButtonHelp buttons={shownButtons(c)} anchor={row} /></span>

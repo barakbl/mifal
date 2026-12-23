@@ -1,4 +1,4 @@
-import type { Scorecard, ScorecardOut } from '@/lib/api/types'
+import type { Scorecard, ScorecardOut, SeenBefore } from '@/lib/api/types'
 
 /** A stored scorecard (#1207) with every section known; `over` replaces fields. */
 export function makeScorecard(over: Partial<Scorecard> = {}): Scorecard {
@@ -18,8 +18,8 @@ export function makeScorecard(over: Partial<Scorecard> = {}): Scorecard {
   }
 }
 
-export function makeScorecardOut(card: Scorecard = makeScorecard()): ScorecardOut {
-  return { ticket: card.ticket ?? '1200', seq: card.seq ?? 1, version: 1, built_at: '2026-12-20T10:00:00+00:00', scorecard: card }
+export function makeScorecardOut(card: Scorecard = makeScorecard(), seen?: SeenBefore): ScorecardOut {
+  return { ticket: card.ticket ?? '1200', seq: card.seq ?? 1, version: 1, built_at: '2026-12-20T10:00:00+00:00', scorecard: card, seen_before: seen ?? null }
 }
 
 export const REWORK: Partial<Scorecard> = {

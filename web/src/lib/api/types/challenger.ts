@@ -33,15 +33,23 @@ export interface Scorecard {
   rework_origin?: string | null | Unknown
 }
 
+/** #1312 D22: other failed runs of the last `days` days with the same reason, the newest few as links. */
+export interface SeenBefore {
+  count: number
+  days: number
+  runs: { ticket: string; seq: number; finished_at: string }[]
+}
+
 export interface ScorecardOut {
   ticket: string
   seq: number
   version: number
   built_at: string
   scorecard: Scorecard
+  seen_before?: SeenBefore | null
 }
 
-export interface RegressionCandidate { ticket: number; pr: number | null; sha: string; files: string[]; reason: string }
+export interface RegressionCandidate { ticket: number; pr: number | null; sha: string; files: string[]; reason: string; merged_at?: string | null }
 export interface RegressionGuess { ticket: number; why: string; cost_usd: number }
 export interface RegressionEvent { id: number; at: string; kind: 'guessed' | 'confirmed' | 'changed' | 'not_regression' | 'auto' | string; who: string; caused_by: number | null; source: string | null; why: string }
 /** `caused_by` 0 = "not a regression", null = not decided. */

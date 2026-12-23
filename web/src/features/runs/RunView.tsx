@@ -154,7 +154,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
 
   return (
     <div className="@container space-y-5" data-testid="run-view" data-run-status={r.status}>
-      <div className="space-y-5 @lg:grid @lg:grid-cols-[minmax(0,1fr)_22rem] @lg:items-start @lg:gap-5 @lg:space-y-0" data-testid="run-summary-grid">
+      <div className="space-y-5 @lg:grid @lg:grid-cols-[minmax(0,1fr)_26.25rem] @lg:items-start @lg:gap-5 @lg:space-y-0" data-testid="run-summary-grid">
         <RunHeader detail={detail} runs={runs.data ?? []} onSelectSeq={onSelectSeq} onGotoStep={goto} />
         {r.kind !== 'explore' && r.kind !== 'umbrella' && <ChallengerView ticket={ticket} seq={seq} status={r.status} />}
       </div>

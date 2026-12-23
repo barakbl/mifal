@@ -26,7 +26,7 @@ function record(shot: Shot) {
 }
 
 /** One screenshot per viewport and theme; `ready` runs after each resize and must wait for what the shot shows. */
-export async function shoot(page: Page, requirement: string, screen: string, state: string, ready: () => Promise<void>) {
+export async function shoot(page: Page, requirement: string | string[], screen: string, state: string, ready: () => Promise<void>) {
   for (const v of VIEWPORTS) {
     for (const theme of THEMES) {
       await page.setViewportSize({ width: v.width, height: v.height })
@@ -37,7 +37,7 @@ export async function shoot(page: Page, requirement: string, screen: string, sta
       const file = `${screen}--${state}/${v.name}-${theme}.png`
       fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })
       await page.screenshot({ path: path.join(SHOTS, file), fullPage: true }) // the whole page, not the first window (#1303)
-      record({ requirement, screen, state, viewport: v.name, theme, file })
+      for (const r of Array.isArray(requirement) ? requirement : [requirement]) record({ requirement: r, screen, state, viewport: v.name, theme, file }) // one picture can show several requirements
     }
   }
 }

@@ -1,18 +1,41 @@
-import { CheckCircle2Icon, CircleAlertIcon, FlaskConicalIcon, ShieldQuestionIcon, TimerOffIcon, TriangleAlertIcon } from 'lucide-react'
+import { CheckCircle2Icon, FlaskConicalIcon, ShieldQuestionIcon, TimerOffIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import type { FactCheckDetail } from '@/lib/api/types'
 import { Banner } from '../Banners'
-import { dayLabel } from '../lib'
+import { cn } from '@/lib/utils'
+import { dayLabel, dayTimeLabel } from '../lib'
 
 const TITLE: Record<string, { text: string; icon: ReactNode }> = {
-  holds: { text: 'The fact check holds', icon: <CheckCircle2Icon className="size-4 text-emerald-600" aria-hidden /> },
-  flipped: { text: 'The fact check flipped: the claim no longer holds', icon: <CircleAlertIcon className="size-4 text-amber-600" aria-hidden /> },
-  error: { text: 'The fact check could not run', icon: <TriangleAlertIcon className="size-4 text-destructive" aria-hidden /> },
-  timeout: { text: 'The fact check timed out', icon: <TimerOffIcon className="size-4 text-destructive" aria-hidden /> },
+  holds: { text: 'Holds: the claim is still true', icon: <CheckCircle2Icon className="size-4 text-emerald-600" aria-hidden /> },
+  flipped: { text: 'Flipped: the claim is no longer true', icon: <XIcon className="size-4 text-red-600" aria-hidden /> },
+  error: { text: 'Error: the fact check could not run', icon: <TriangleAlertIcon className="size-4 text-destructive" aria-hidden /> },
+  timeout: { text: 'Error: the fact check timed out', icon: <TimerOffIcon className="size-4 text-destructive" aria-hidden /> },
 }
 
+/** The box takes the color of its result, Knowledge's colors (#1312 D14). */
+const BOX: Record<string, string> = {
+  holds: 'border-blue-300 dark:border-blue-500/40',
+  flipped: 'border-red-300 dark:border-red-500/40',
+  error: 'border-dashed border-red-300 dark:border-red-500/40',
+  timeout: 'border-dashed border-red-300 dark:border-red-500/40',
+}
+const H = 'flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase [&_svg]:size-3.5'
+
 const expected = (c: FactCheckDetail) => [`exit ${c.expect_exit}`, c.expect_contains && `output contains "${c.expect_contains}"`].filter(Boolean).join(', ')
+
+/** The real output of the last run with its exit code: "same hash: 4f1c0a9 (exit 0)". */
+function lastResult(c: FactCheckDetail): string {
+  const last = c.history?.[0]
+  const out = (c.last_output || last?.output_tail || '').trim().split('\n').slice(-1)[0]
+  if (!c.last_result) return 'not run'
+  return `${out || 'no output'}${last?.exit_code != null ? ` (exit ${last.exit_code})` : ''}`
+}
+/** When it ran and how long it took: "20 Dec, 09:14 · 2.1 s". */
+function ranLine(c: FactCheckDetail): string {
+  const ms = c.history?.[0]?.duration_ms
+  return `${dayTimeLabel(c.last_at as string)}${ms ? ` · ${(ms / 1000).toFixed(1)} s` : ''}`
+}
 
 /** The fact check of a card: its state, the command, what it expects and what it saw. A failed run says why and offers Run again. */
 export function FactCheckPanel({ check, running, runError, onRun, onAnswer, answering = false, linkedText }: {
@@ -41,8 +64,9 @@ export function FactCheckPanel({ check, running, runError, onRun, onAnswer, answ
     : TITLE[state] ?? { text: 'The fact check has not run yet', icon: <FlaskConicalIcon className="size-4 text-muted-foreground" aria-hidden /> }
   const failed = !running && (state === 'error' || state === 'timeout')
   return (
-    <section aria-labelledby="fc-h" className="grid gap-3 rounded-xl border bg-card p-4" data-testid="fact-check" data-state={state}>
-      <h2 id="fc-h" className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Fact check</h2>
+    <section aria-labelledby="fc-h" className="grid gap-2" data-testid="fact-check" data-state={state}>
+      <h2 id="fc-h" className={H}><FlaskConicalIcon aria-hidden />Fact check</h2>
+      <div className={cn('grid gap-3 rounded-xl border bg-card p-4', BOX[state])}>
       <p className="flex items-center gap-2 text-sm font-semibold" data-testid="fact-check-title">{title.icon}{title.text}</p>
       {failed && (
         <Banner tone="warn" icon={<TriangleAlertIcon />} testId="fact-check-banner">
@@ -51,18 +75,19 @@ export function FactCheckPanel({ check, running, runError, onRun, onAnswer, answ
           <span className="mt-1 block text-xs text-muted-foreground">Nothing was concluded from it. Run it again; it is free.</span>
         </Banner>
       )}
-      <code className="rounded bg-muted px-2 py-1.5 font-mono text-xs break-all whitespace-pre-wrap" data-testid="fact-check-script">{check.script}</code>
+      <code className="overflow-x-auto rounded bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre" data-testid="fact-check-script">{check.script.split('\n')[0]}</code>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">Expected</dt><dd>{expected(check)}</dd>
-        <dt className="text-muted-foreground">Last result</dt><dd data-testid="fact-check-result">{running ? 'running' : check.last_result ?? 'not run'}</dd>
-        <dt className="text-muted-foreground">Ran</dt><dd>{check.last_at ? dayLabel(check.last_at) : 'never'}</dd>
+        <dt className="text-muted-foreground">Expected</dt><dd>{check.proves || expected(check)}</dd>
+        <dt className="text-muted-foreground">Last result</dt><dd className="font-mono text-xs break-words" data-testid="fact-check-result">{running ? 'running' : lastResult(check)}</dd>
+        <dt className="text-muted-foreground">Ran</dt><dd data-testid="fact-check-ran">{check.last_at ? ranLine(check) : 'never'}</dd>
       </dl>
       {runError && <p role="alert" className="text-sm text-destructive" data-testid="fact-check-run-error">{runError}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" variant="outline" size="sm" onClick={onRun} disabled={running} data-testid="fact-check-run" className="max-md:h-11">
           {running ? 'Running…' : 'Run again · free'}
         </Button>
-        <p className="text-xs text-muted-foreground">The Challenger may write and run fact checks on its own. Each is reported here.</p>
+      </div>
+      <p className="text-xs text-muted-foreground">{state === 'flipped' ? 'The Challenger may retire this note alone and will report it with Undo.' : 'The Challenger may write and run fact checks on its own. Each is reported here.'}</p>
       </div>
     </section>
   )

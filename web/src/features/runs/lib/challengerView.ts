@@ -1,6 +1,6 @@
 // The Challenger's view of a run (#1200): reads the stored scorecard (#1207) for display. No model call, no rules of
 // its own: the numbers are the scorecard's. A field that is "unknown" stays unknown.
-import type { Scorecard } from '@/lib/api/types'
+import type { Scorecard, SeenBefore } from '@/lib/api/types'
 
 export type Verdict = 'clean' | 'rework' | 'failed'
 /** A number from the scorecard: a count, or `null` for "unknown" / missing. */
@@ -29,7 +29,7 @@ export function verdict(card: Scorecard): Verdict {
 
 export interface ViewRows {
   verdict: Verdict
-  failed: { cls: string | null; cause: string | null; before: Count } | null
+  failed: { cls: string | null; cause: string | null; seen: SeenBefore | null } | null
   planRounds: Count
   questions: { asked: Count; by: [string, number][] }
   codeRounds: Count
@@ -43,7 +43,7 @@ export interface ViewRows {
   originLabel: string | null
 }
 
-export function rows(card: Scorecard): ViewRows {
+export function rows(card: Scorecard, seen?: SeenBefore | null): ViewRows {
   const v = verdict(card)
   const result = rec(card.result)
   const plan = rec(card.plan)
@@ -73,7 +73,7 @@ export function rows(card: Scorecard): ViewRows {
   return {
     verdict: v,
     failed: v === 'failed'
-      ? { cls: origin ? (ORIGIN_LABEL[origin] ?? origin) : null, cause: typeof result?.error_reason === 'string' ? result.error_reason : null, before: num(rework?.ticket_prior_runs) }
+      ? { cls: typeof result?.error_reason === 'string' ? result.error_reason.split(':')[0].trim() || null : null, cause: typeof result?.error_reason === 'string' ? result.error_reason : null, seen: seen ?? null }
       : null,
     planRounds: num(plan?.planner_steps),
     questions: { asked: num(plan?.questions_asked), by: Object.entries(by ?? {}).filter(([, n]) => n > 0) },

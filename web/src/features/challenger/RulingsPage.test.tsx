@@ -54,7 +54,7 @@ describe('RulingsPage', () => {
     m.getRulings.mockResolvedValue([RULING(7)])
     m.getChallenges.mockResolvedValue([RAISED_AGAIN_CARD])
     page()
-    expect(await screen.findByTestId('ruling-again')).toHaveTextContent('Raised again: cases doubled · ch-0160')
+    expect(await screen.findByTestId('ruling-again')).toHaveTextContent('Raised again: the cases more than doubled, from 3 to 6 in 30 days. ch-0160 is open.')
   })
 
   it('keeps the ruling: dismisses the new card with the reason of the ruling', async () => {

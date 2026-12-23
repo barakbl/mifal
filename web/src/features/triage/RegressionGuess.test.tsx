@@ -26,7 +26,7 @@ const NOW = Date.parse('2026-12-21T12:00:00Z')
 
 const reg = (over: Partial<Regression> = {}): Regression => ({
   number: 7, caused_by: null, source: null, computed_at: '', events: [], blocked: null,
-  candidates: [{ ticket: 41, pr: 3, sha: 'abc', files: ['a.py'], reason: 'touched a.py' }, { ticket: 42, pr: 4, sha: 'def', files: [], reason: 'same module' }],
+  candidates: [{ ticket: 41, pr: 3, sha: 'abc', files: ['a.py'], reason: 'touched a.py', merged_at: '2026-12-19T10:00:00Z' }, { ticket: 42, pr: 4, sha: 'def', files: [], reason: 'same module' }],
   guess: { ticket: 41, why: 'it changed the parser this bug is in', cost_usd: 0.02 },
   ...over,
 })
@@ -43,7 +43,9 @@ describe('RegressionGuess', () => {
     m.getRegression.mockResolvedValue(reg())
     card()
     expect(await screen.findByTestId('regression-why')).toHaveTextContent('#41 · it changed the parser this bug is in')
-    for (const name of ['Confirm', 'Change', 'Not a regression']) expect(screen.getByRole('button', { name })).toBeEnabled()
+    expect(screen.getByTestId('regression-why')).toHaveTextContent("Agent's guess: #41")
+    expect(screen.getByTestId('regression-pr')).toHaveTextContent('PR #3, merged 19 Dec')
+    for (const name of ['Confirm #41', 'Change…', 'Not a regression']) expect(screen.getByRole('button', { name })).toBeEnabled()
   })
 
   it('Confirm posts to confirm and shows the result', async () => {
@@ -51,23 +53,23 @@ describe('RegressionGuess', () => {
     m.regressionConfirm.mockResolvedValue({ number: 7, caused_by: 41, source: 'owner' })
     card()
     m.getRegression.mockResolvedValue(reg({ caused_by: 41, source: 'owner', events: [{ id: 1, at: '2026-12-21T11:00:00Z', kind: 'confirmed', who: 'dana', caused_by: 41, source: 'owner', why: '' }] }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm #41' }))
     expect(m.regressionConfirm).toHaveBeenCalledWith('widgets', 7)
     await waitFor(() => expect(screen.getByTestId('regression-result')).toHaveTextContent('Confirmed #41'))
     expect(screen.getByTestId('regression-result')).toHaveTextContent('by dana')
-    expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Confirm #41' })).toBeNull()
   })
 
   it('Change opens the picker; a candidate and a typed number both post to change', async () => {
     m.getRegression.mockResolvedValue(reg())
     m.regressionChange.mockResolvedValue({ number: 7, caused_by: 42, source: 'owner' })
     card()
-    await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Change…' }))
     expect(screen.getByTestId('regression-picker')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Use #42/ }))
     expect(m.regressionChange).toHaveBeenCalledWith('widgets', 7, 42)
     await waitFor(() => expect(screen.queryByTestId('regression-picker')).toBeNull())
-    await userEvent.click(screen.getByRole('button', { name: 'Change' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Change…' }))
     await userEvent.type(await screen.findByLabelText('Ticket number'), '9')
     await userEvent.click(screen.getByRole('button', { name: 'Use this ticket' }))
     expect(m.regressionChange).toHaveBeenLastCalledWith('widgets', 7, 9)
@@ -93,15 +95,15 @@ describe('RegressionGuess', () => {
     m.getRegression.mockResolvedValue(reg({ guess: null, blocked: 'error: the weekly cap is reached. next: raise it in Settings' }))
     card()
     expect(await screen.findByTestId('regression-blocked')).toHaveTextContent('error: the weekly cap is reached')
-    expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Change' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Confirm #41' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Change…' })).toBeEnabled()
   })
 
   it('shows a refused answer inline', async () => {
     m.getRegression.mockResolvedValue(reg())
     m.regressionConfirm.mockRejectedValue(new HttpError(409, 'error: there is no guess. next: pick one'))
     card()
-    await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm #41' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('error: there is no guess')
   })
 })

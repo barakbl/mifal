@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { HistoryIcon, ScaleIcon } from 'lucide-react'
+import { HistoryIcon } from 'lucide-react'
 import type { DailyRecap, RecapFailed, RecapItem, RecapMerged, RecapTicket } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { formatMs, windowLabel } from './format'
+import { ChallengerMark } from '@/features/challenger/ChallengerMark'
 
 const proposedOf = (r: DailyRecap) => r.items.filter((i) => i.status === 'proposed')
 
@@ -121,7 +122,7 @@ function ChallengerRecapLine({ recap }: { recap: DailyRecap }) {
   const text = challengerLine(recap)
   return text ? (
     <p className="mb-1 flex items-start gap-1.5 text-sm" data-testid="recap-challenger">
-      <ScaleIcon className="mt-0.5 size-3.5 shrink-0 text-brand" aria-hidden />
+      <ChallengerMark className="mt-0.5 size-3.5 shrink-0 text-brand" aria-hidden />
       <span className="min-w-0 break-words">{text}</span>
     </p>
   ) : null

@@ -11,6 +11,7 @@ from .brain import BrainNoteUse as BrainNoteUse
 from .brain import BrainRecheck as BrainRecheck
 from .challenges import ChallengeCaseRow as ChallengeCaseRow
 from .challenges import ChallengeCounterRow as ChallengeCounterRow
+from .challenges import ChallengeDropRow as ChallengeDropRow
 from .challenges import ChallengeEffectRow as ChallengeEffectRow
 from .challenges import ChallengeEventRow as ChallengeEventRow
 from .challenges import ChallengeFollowupRow as ChallengeFollowupRow

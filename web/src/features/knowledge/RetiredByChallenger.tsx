@@ -1,16 +1,17 @@
-import { LoaderCircleIcon, ScaleIcon, Undo2Icon } from 'lucide-react'
+import { LoaderCircleIcon, Undo2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { chId, dayLabel } from '@/features/challenger/lib'
 import { useRetiredByChallenger, useUndoChallengerAction } from '@/features/challenger/hooks'
 import type { ChallengeAction } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
+import { ChallengerMark } from '@/features/challenger/ChallengerMark'
 
 function Row({ a, busy, error, onUndo }: { a: ChallengeAction; busy: boolean; error: string | null; onUndo: () => void }) {
   return (
     <li data-testid={`retired-by-challenger-${a.id}`} className="flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] sm:p-4">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <ScaleIcon aria-hidden className="size-4 shrink-0 text-brand" />
+        <ChallengerMark aria-hidden className="size-4 shrink-0 text-brand" />
         <span>Retired by the Challenger · {dayLabel(a.at)}{a.challenge_id != null ? ` · ${chId(a.challenge_id)}` : ''}</span>
       </p>
       <h4 className="text-sm font-medium break-words">{a.title || a.note}</h4>
@@ -35,7 +36,7 @@ export function RetiredByChallenger() {
   if (rows.length === 0) return null
   return (
     <section aria-labelledby="retired-by-challenger-title" data-testid="retired-by-challenger">
-      <h3 id="retired-by-challenger-title" className="mb-3 flex items-center gap-2 text-sm font-semibold"><ScaleIcon className="size-4 text-brand" aria-hidden />Retired by the Challenger <span className="font-normal text-muted-foreground">({rows.length})</span></h3>
+      <h3 id="retired-by-challenger-title" className="mb-3 flex items-center gap-2 text-sm font-semibold"><ChallengerMark className="size-4 text-brand" aria-hidden />Retired by the Challenger <span className="font-normal text-muted-foreground">({rows.length})</span></h3>
       <ul className="flex flex-col gap-3" aria-label="Notes retired by the Challenger">
         {rows.map((a) => (
           <Row

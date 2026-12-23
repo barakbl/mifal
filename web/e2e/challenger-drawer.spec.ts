@@ -55,7 +55,7 @@ for (const size of SIZES) {
       const drawer = page.getByTestId('challenge-drawer')
       await expect(drawer).toBeVisible()
       await expect(page).toHaveURL(new RegExp(`/challenger/${CARD.id}\\?target=run&view=list$`))
-      await expect(page.getByTestId('challenger-list')).toBeAttached() // the board stays under the drawer
+      await expect(page.getByTestId('challenger-list')).toBeAttached() // the board (by cost here) stays under the drawer
       await expect(page.getByTestId('plain-summary')).toHaveText(CARD.plain.summary)
       if (phone) expect((await drawer.boundingBox())!.width).toBeGreaterThanOrEqual(size.width - 1)
       else expect((await drawer.boundingBox())!.width).toBeLessThanOrEqual(521)
@@ -125,7 +125,7 @@ for (const size of SIZES) {
       await expect(pop).toContainText('Dismiss:')
       await expect(pop).toContainText('Look closer:')
       await expect(pop).not.toContainText('Undo:')
-      await page.waitForFunction(() => document.getAnimations().every((a) => a.playState === 'finished')) // it slides in
+      await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished')) // a spinner on a card behind never ends // it slides in
       const popBox = (await pop.boundingBox())!
       for (const id of ['accept', 'dismiss-open', 'look-closer']) {
         const b = (await page.getByTestId(id).boundingBox())!
@@ -154,6 +154,8 @@ for (const size of SIZES) {
       await page.getByTestId('dismiss-submit').click()
       await expect.poll(() => calls.dismiss).toEqual([{ id: CARD.id, reason: 'already decided' }])
       await page.goto(rp(`/challenger/${CARD.id}`))
+      await expect(page.getByTestId('accept')).toBeDisabled() // D15: a long draft is read in full first
+      await page.getByTestId('ticket-read-full').click()
       await page.getByTestId('accept').click()
       await expect.poll(() => calls.issues).toBe(1)
     })

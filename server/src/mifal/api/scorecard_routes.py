@@ -12,7 +12,7 @@ from .. import features
 from ..db import ScorecardRow
 from ..runtime import scorecard
 from ..runtime.paths import RuntimePaths
-from ..schemas import ScorecardList, ScorecardOut
+from ..schemas import ScorecardList, ScorecardOut, SeenBefore
 from .deps import ctx_of, resolve_ctx
 
 router = APIRouter(prefix="/api/repos/{repo}", dependencies=[Depends(resolve_ctx)])
@@ -69,6 +69,23 @@ def list_scorecards(
     return ScorecardList(since=_iso(start), until=_iso(end), scorecards=out)
 
 
+def _with_seen(ctx, out: ScorecardOut, ticket: str, seq: int) -> ScorecardOut:
+    seen = scorecard.seen_before(ctx.engine, ticket, seq, datetime.now(timezone.utc))
+    return out.model_copy(update={"seen_before": SeenBefore.model_validate(seen) if seen else None})
+
+
+@router.post("/scorecards/{ticket}/{seq}")
+def make_scorecard(request: Request, ticket: str, seq: int) -> ScorecardOut:
+    """#1312 D23: "Make scorecard · free": build the card of a finished run now (code only: no model, no cost)."""
+    ctx = ctx_of(request)
+    if not features.is_on(TOGGLE, ctx.project.home):
+        raise HTTPException(404, "the Challenger is off")
+    row = scorecard.make(RuntimePaths(ctx.project), ctx.engine, ticket, seq)
+    if row is None:
+        raise HTTPException(404, f"no finished run {ticket}/{seq}")
+    return _with_seen(ctx, _out(row), ticket, seq)
+
+
 @router.get("/scorecards/{ticket}/{seq}")
 def get_scorecard(request: Request, ticket: str, seq: int) -> ScorecardOut:
     """The scorecard of one finished run, built now when it is missing or from an older builder."""
@@ -78,4 +95,4 @@ def get_scorecard(request: Request, ticket: str, seq: int) -> ScorecardOut:
     row = scorecard.ensure(RuntimePaths(ctx.project), ctx.engine, ticket, seq)
     if row is None:
         raise HTTPException(404, f"no finished run {ticket}/{seq}")
-    return _out(row)
+    return _with_seen(ctx, _out(row), ticket, seq)

@@ -70,6 +70,14 @@ class ChallengeCostEstimate(BaseModel):
     summary: str | None = None  # "Estimated about $3 ($2 to $5), it cost $4.10." on an applied or closed card
 
 
+class ChallengeCardFactCheck(BaseModel):
+    """#1312 D8: the newest fact check linked to a card; `result` is holds | flipped | error | timeout | running."""
+
+    id: int
+    result: str
+    at: str | None = None
+
+
 class Challenge(BaseModel):
     id: int
     target: str
@@ -99,6 +107,8 @@ class Challenge(BaseModel):
     created_at: str
     updated_at: str
     effect: ChallengeEffect | None = None
+    fact_check: ChallengeCardFactCheck | None = None
+    waiting_since: str | None = None  # #1312 D10: when a Your call card came to Your call
 
 
 class ChallengeEvent(BaseModel):
@@ -119,7 +129,16 @@ class ChallengeCase(BaseModel):
     at: str
 
 
+class ChallengeStanding(BaseModel):
+    """#1312 D17: where a pending effect stands now, measured for the open drawer only. `value` is None with no data."""
+
+    value: float | None = None
+    n: int = 0  # how many runs (merged tickets, or cases) the number rests on
+    since: str  # when the measuring window began (the apply)
+
+
 class ChallengeDetail(Challenge):
+    standing: ChallengeStanding | None = None
     events: list[ChallengeEvent] = Field(default_factory=list)
     cases: list[ChallengeCase] = Field(default_factory=list)
     requests: list[ChallengeRequestOut] = Field(default_factory=list)  # #1264: what the look asked the owner for
@@ -142,13 +161,21 @@ class Ruling(BaseModel):
     reason: str
     created_at: str
     case_count: int = 0
+    cases_now: int | None = None  # #1312 D19: the cases of the newest other card of the pattern; null when there is none
     challenge_id: int | None = None
     revoked_at: str | None = None
     revoked_by: str | None = None
 
 
+class ChallengeDroppedItem(BaseModel):
+    at: str
+    title: str
+    reason: str
+
+
 class ChallengeDropped(BaseModel):
-    dropped: int
+    dropped: int  # this week's drops (resets on Monday, #1312 D25)
+    items: list[ChallengeDroppedItem] = Field(default_factory=list)
 
 
 class ChallengeLastLook(BaseModel):
@@ -185,6 +212,17 @@ class ChallengeBudgetLedgerRow(BaseModel):
     amount_usd: float
     challenge_id: int | None = None
     title: str = ""
+    model: str = ""  # #1312 D20: the model paid work runs on (the setting); empty for free work
+
+
+class ChallengeBudgetKind(BaseModel):
+    """#1312 D20: one line of the By kind table; `free` work (fact check runs, scorecards) has no cost."""
+
+    kind: str
+    count: int
+    spent_usd: float
+    share: float  # of this week's spend, 0 to 1
+    free: bool = False
 
 
 class ChallengeCostEstimates(BaseModel):
@@ -209,6 +247,7 @@ class ChallengeBudget(BaseModel):
     by_kind: dict[str, float]
     by_challenge: list[ChallengeBudgetChallenge]
     by_billing: dict[str, float]
+    kinds: list[ChallengeBudgetKind] = Field(default_factory=list)
     blocked: ChallengeBudgetBlocked | None = None
     weeks: list[ChallengeBudgetWeek]  # 8, oldest first, this week last
     ledger: list[ChallengeBudgetLedgerRow] = Field(default_factory=list)  # this week's lines, newest first
@@ -258,6 +297,7 @@ class RegressionCandidate(BaseModel):
     sha: str = ""
     files: list[str] = Field(default_factory=list)
     reason: str = ""
+    merged_at: str | None = None  # #1312 D25: when the commit landed; missing on a candidate stored before
 
 
 class RegressionGuess(BaseModel):

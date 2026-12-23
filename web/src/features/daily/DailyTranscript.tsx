@@ -1,10 +1,12 @@
 import { BotIcon, FlagIcon, TriangleAlertIcon, UserIcon } from 'lucide-react'
 import type { DailyEntry } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { ChallengerMark } from '@/features/challenger/ChallengerMark'
 import { ChallengerSeat, seatIds } from './ChallengerSeat'
 import { formatClock } from './format'
 
-function Avatar({ kind }: { kind: DailyEntry['kind'] }) {
+function Avatar({ kind, challenger = false }: { kind: DailyEntry['kind']; challenger?: boolean }) {
+  if (challenger) return <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand/10 text-brand" aria-hidden><ChallengerMark className="size-4" /></span>
   const Icon = kind === 'scrum_master' ? FlagIcon : kind === 'user' ? UserIcon : kind === 'agent_failed' ? TriangleAlertIcon : BotIcon
   return (
     <span className={cn('grid size-9 shrink-0 place-items-center rounded-full', kind === 'scrum_master' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')}>
@@ -25,7 +27,7 @@ function Entry({ e }: { e: DailyEntry }) {
   const seat = e.kind === 'agent_report' ? seatIds(e.data ?? {}) : null // the Challenger speaks last and names challenges
   return (
     <li className={cn('flex gap-3', mine && 'flex-row-reverse')} data-testid={`daily-entry-${e.kind}`}>
-      <Avatar kind={e.kind} />
+      <Avatar kind={e.kind} challenger={seat !== null} />
       <div className={cn('min-w-0 max-w-[85%]', mine && 'text-right')}>
         <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           <span className="text-sm font-semibold text-foreground">{e.speaker || (mine ? 'You' : 'Agent')}</span>

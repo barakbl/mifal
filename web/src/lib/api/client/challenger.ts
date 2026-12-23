@@ -18,13 +18,12 @@ import type {
   Regression,
   RegressionAnswer,
   Ruling,
-  RunChallenge,
 } from '../types'
 import { query, r, req } from './http'
 
 export const challengerApi = {
   /** The challenges raised about runs (newest first); the panel picks the ones whose run is this one. */
-  getRunChallenges: (repo: string) => req<RunChallenge[]>('GET', r(repo, '/challenges?target=run')),
+  getRunChallenges: (repo: string) => req<Challenge[]>('GET', r(repo, '/challenges?target=run')),
   getChallengeBudget: (repo: string) => req<ChallengeBudgetMeter>('GET', r(repo, '/challenges/budget')),
   /** #1215: the guessed cause of bug `n`, the candidates and the answers so far. */
   getRegression: (repo: string, n: number) => req<Regression>('GET', r(repo, `/challenges/regressions/${n}`)),

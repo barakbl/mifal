@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api, HttpError } from '@/lib/api/client'
 import { ChallengeDrawer } from './ChallengeDrawer'
-import { APPLIED_DETAIL, OWNER_DETAIL, check, DRAFT_DETAIL, LONG_URL, REQUESTS_ANSWERED, REQUESTS_DETAIL, FC_DENIED, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, FC_WAITING, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
-import { BUDGET_UNDER } from './fixtures'
+import { APPLIED_DETAIL, detail, OWNER_DETAIL, check, DRAFT_DETAIL, LONG_URL, REQUESTS_ANSWERED, REQUESTS_DETAIL, FC_DENIED, FC_ERROR, FC_FLIPPED, FC_HOLDS, FC_TIMEOUT, FC_WAITING, NOTE_DONE_DETAIL, SETTING_DETAIL, TESTING_DETAIL, UNDONE_DETAIL, REVIEW_DETAIL } from './detailFixtures'
+import { BUDGET_UNDER, MANY_EVIDENCE_CARD } from './fixtures'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
@@ -36,8 +36,8 @@ beforeEach(() => {
 
 describe('ChallengeDrawer', () => {
   it.each([
-    [FC_HOLDS, 'holds', 'The fact check holds'],
-    [FC_FLIPPED, 'flipped', 'flipped'],
+    [FC_HOLDS, 'holds', 'Holds: the claim is still true'],
+    [FC_FLIPPED, 'flipped', 'Flipped: the claim is no longer true'],
     [FC_ERROR, 'error', 'could not run'],
     [FC_TIMEOUT, 'timeout', 'timed out'],
   ])('shows a fact check that %#', async (fc, state, text) => {
@@ -103,6 +103,11 @@ describe('ChallengeDrawer', () => {
     expect(m.createIssue).not.toHaveBeenCalled()
     m.createIssue.mockResolvedValue({ number: 1301, url: '', started: false, workflow: null })
     m.linkChallengeTicket.mockResolvedValue(DRAFT_DETAIL)
+    // #1312 D15: a long draft must be read in full first
+    expect(screen.getByTestId('accept')).toBeDisabled()
+    expect(screen.getByText('Read the whole draft before you create it.')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('ticket-read-full'))
+    expect(screen.queryByTestId('ticket-read-full')).toBeNull()
     await userEvent.click(screen.getByTestId('accept'))
     expect(screen.getByTestId('accept')).toHaveTextContent('Create ticket')
     await waitFor(() => expect(m.linkChallengeTicket).toHaveBeenCalledWith('widgets', 145, 1301))
@@ -114,8 +119,10 @@ describe('ChallengeDrawer', () => {
     page()
     m.createIssue.mockRejectedValueOnce(new HttpError(502, 'error: GitHub said no. next: retry')).mockResolvedValue({ number: 1301, url: '', started: false, workflow: null })
     m.linkChallengeTicket.mockRejectedValueOnce(new HttpError(500, 'error: link failed. next: retry')).mockResolvedValue(DRAFT_DETAIL)
+    await userEvent.click(await screen.findByTestId('ticket-read-full'))
     await userEvent.click(await screen.findByTestId('accept'))
     expect(await screen.findByTestId('ticket-error-banner')).toHaveTextContent('GitHub said no')
+    expect(screen.getByTestId('ticket-copy')).toHaveTextContent('Copy draft')
     expect(screen.getByTestId('ticket-draft')).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('ticket-retry'))
     expect(await screen.findByTestId('ticket-error-banner')).toHaveTextContent('link failed')
@@ -378,5 +385,74 @@ describe('ChallengeDrawer', () => {
     page({ ...DRAFT_DETAIL, trade: 'It costs a day of work.' })
     expect(await screen.findByTestId('plain-gain')).toHaveTextContent(DRAFT_DETAIL.plain.gain)
     expect(screen.getByTestId('cost-trade')).toHaveTextContent('It costs a day of work.')
+  })
+
+  it('shows 5 facts and 3 link chips of 75 pieces of evidence, then "N more" (D13)', async () => {
+    page(detail(MANY_EVIDENCE_CARD))
+    const ev = await screen.findByTestId('evidence')
+    expect(ev.querySelectorAll('li')).toHaveLength(5)
+    expect(within(ev).getAllByRole('link')).toHaveLength(3)
+    expect(within(ev).getAllByRole('link')[0]).toHaveTextContent('Run #1100')
+    expect(screen.getByTestId('evidence-more-links')).toHaveTextContent('72 more')
+    expect(screen.getByTestId('chip-evidence')).toHaveTextContent('Data · n=75')
+  })
+
+  it('has the order of D12: texts, requests, Evidence, Fact check, Proposal ending in What it costs, The ugly line (D16)', async () => {
+    page({ ...REVIEW_DETAIL, trade: 'Plans get one line longer.' })
+    await screen.findByTestId('fact-check')
+    const order = ['plain-texts', 'evidence', 'fact-check', 'proposal', 'ugly'].map((id) => screen.getByTestId(id))
+    for (let i = 1; i < order.length; i++) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING, order[i].dataset.testid).toBeTruthy()
+    expect(screen.getByTestId('proposal')).toContainElement(screen.getByTestId('cost'))
+    expect(screen.getByTestId('ugly')).toHaveTextContent('The ugly line')
+  })
+
+  it('shows the one cost chip: measured, estimated or not known (D9) and "Opened" as text (D11)', async () => {
+    page({ ...DRAFT_DETAIL, cost_amount: null, cost_unit: '' })
+    expect(await screen.findByTestId('chip-cost')).toHaveTextContent('cost not known yet')
+    expect(screen.getByTestId('detail-opened')).toHaveTextContent('Opened 16 Dec')
+    expect(screen.getAllByTestId('chip-cost')).toHaveLength(1)
+  })
+
+  it('a short draft needs no reading in full: Create ticket works at once (D15)', async () => {
+    page({ ...DRAFT_DETAIL, proposal_text: 'Name the type file.\n\nDone when the plan names it.' })
+    await screen.findByTestId('ticket-draft')
+    expect(screen.queryByTestId('ticket-read-full')).toBeNull()
+    expect(screen.getByTestId('accept')).toBeEnabled()
+  })
+
+  it('shows the steps of the ticket draft and GitHub failing with Try again and Copy draft (D15)', async () => {
+    page()
+    m.createIssue.mockRejectedValue(new HttpError(502, 'error: GitHub said no. next: retry'))
+    await userEvent.click(await screen.findByTestId('ticket-read-full'))
+    await userEvent.click(screen.getByTestId('accept'))
+    expect(await screen.findByTestId('ticket-error-banner')).toHaveTextContent('GitHub said no')
+    expect(screen.getByTestId('ticket-retry')).toHaveTextContent('Try again')
+    expect(screen.getByTestId('ticket-copy')).toHaveTextContent('Copy draft')
+  })
+
+  it('an undone card says so first and says Undone, not Applied (D18)', async () => {
+    page(UNDONE_DETAIL)
+    const banner = await screen.findByTestId('undone')
+    expect(banner).toHaveTextContent(/^Undone 19 Dec, 10:00\./)
+    expect(screen.getByTestId('detail-state')).toHaveTextContent('Undone')
+    expect(screen.getByTestId('drawer-body').firstElementChild).toBe(banner)
+    expect(screen.queryByTestId('drawer-footer')).toBeNull()
+  })
+
+  it('shows the number now, from how many runs, with a bar, for a card that is following through (D17)', async () => {
+    page({ ...APPLIED_DETAIL, effect: { ...APPLIED_DETAIL.effect!, baseline: 0.4, metric: 'rework_share', size: 0.15 }, standing: { value: 0.34, n: 12, since: '2026-12-15T09:00:00Z' } })
+    expect(await screen.findByTestId('ft-number')).toHaveTextContent('34% now, from 40% · from 12 runs')
+    expect(screen.getByRole('img', { name: /of the way to the goal/ })).toBeInTheDocument()
+    expect(screen.getByTestId('follow-through')).toHaveTextContent('Deadline')
+  })
+
+  it('a failed look shows "Try the look again" in the drawer and keeps the card on the board in step (D24)', async () => {
+    page({ ...DRAFT_DETAIL, evidence: [{ type: 'run', ref: '1171/1', fact: 'x' }] })
+    m.challengeLook.mockRejectedValueOnce(new HttpError(500, 'error: the model timed out. next: try again')).mockResolvedValue({ outcome: 'joined', challenge_id: 145, reason: '' })
+    await userEvent.click(await screen.findByTestId('look-closer'))
+    expect(await screen.findByTestId('look-failed')).toHaveTextContent('the model timed out')
+    await userEvent.click(screen.getByTestId('look-again'))
+    await waitFor(() => expect(m.challengeLook).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByTestId('look-failed')).toBeNull())
   })
 })

@@ -16,7 +16,11 @@ describe('verdict', () => {
 describe('rows', () => {
   it('reads the failed class, the first cause and the earlier runs', () => {
     const v = rows(makeScorecard(FAILED))
-    expect(v.failed).toEqual({ cls: 'the environment', cause: 'checks failed: tests', before: 2 })
+    expect(v.failed).toEqual({ cls: 'checks failed', cause: 'checks failed: tests', seen: null })
+  })
+  it('carries the earlier runs the server found for the same reason (D22)', () => {
+    const seen = { count: 6, days: 30, runs: [{ ticket: '1181', seq: 1, finished_at: '2026-12-19T10:00:00Z' }] }
+    expect(rows(makeScorecard(FAILED), seen).failed?.seen).toEqual(seen)
   })
   it('sums the serious findings of every reviewer by outcome', () => {
     const v = rows(makeScorecard(REWORK))

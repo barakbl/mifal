@@ -1,5 +1,4 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { ScaleIcon } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { isFeatureOff } from '@/features/challenger/hooks'
@@ -10,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { ChallengerChart } from './ChallengerChart'
 import { NumberTiles, OwnNumbers, pct, pointsChange } from './ChallengerTiles'
 import { PanelEmpty, PanelShell } from './PanelShell'
+import { ChallengerMark } from '@/features/challenger/ChallengerMark'
 
 const DAY = 86_400_000
 
@@ -94,7 +94,7 @@ export function ChallengerSection({ from, to, repos, repoOptions, tz }: Props) {
       title="Challenger" hint="How good the work is, not only whether it ended green" testid="challenger-section" className="min-w-0"
       action={board ? (
         <Button variant="outline" size="sm" nativeButton={false} render={<Link to={repoPath(board, '/challenger')} data-testid="challenger-board-link" />}>
-          <ScaleIcon aria-hidden /> Open the board
+          <ChallengerMark aria-hidden /> Open the board
         </Button>
       ) : undefined}
     >
@@ -127,7 +127,7 @@ export function ChallengerSection({ from, to, repos, repoOptions, tz }: Props) {
           </>
         )}
         <div>
-          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold"><ScaleIcon className="size-4 text-brand" aria-hidden />The Challenger&apos;s own numbers</h3>
+          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold"><ChallengerMark className="size-4 text-brand" aria-hidden />The Challenger&apos;s own numbers</h3>
           {own.isError ? (
             <PanelEmpty testid="challenger-own-error">
               <span role="alert">Could not load the Challenger&apos;s own numbers. </span>

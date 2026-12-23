@@ -1,4 +1,4 @@
-import { CheckIcon, HourglassIcon, LoaderCircleIcon, ScaleIcon, Undo2Icon } from 'lucide-react'
+import { CheckIcon, HourglassIcon, LoaderCircleIcon, Undo2Icon } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
@@ -13,6 +13,7 @@ import type { AttentionChallenger, AttentionItem } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { waitingLabel } from './lib'
+import { ChallengerMark } from '@/features/challenger/ChallengerMark'
 
 const btn = 'w-full sm:w-auto'
 const errText = (e: unknown) => (e instanceof Error && e.message ? e.message : 'The server refused.')
@@ -122,7 +123,7 @@ export function ChallengerRow({ item, now }: { item: AttentionItem; now: number 
       className="flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:p-4"
     >
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <ScaleIcon aria-hidden className="size-4 shrink-0 text-brand" />
+        <ChallengerMark aria-hidden className="size-4 shrink-0 text-brand" />
         <strong data-testid="inbox-kind" className="text-sm text-foreground">{label}</strong>
         {ch.challenge_id != null && <span data-testid="inbox-number" className="font-mono">{chId(ch.challenge_id)}</span>}
         {when && <span>{when}</span>}

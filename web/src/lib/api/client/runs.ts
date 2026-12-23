@@ -47,6 +47,8 @@ export const runsApi = {
       throw e
     }
   },
+  /** #1312 D23: "Make scorecard · free": the server builds the card of a finished run now (code only, no model). */
+  makeScorecard: (repo: string, ticket: string, seq: number) => req<ScorecardOut>('POST', r(repo, `/scorecards/${enc(ticket)}/${seq}`)),
   getRun: (repo: string, ticket: string, seq: number) => req<RunDetail>('GET', r(repo, `/runs/${enc(ticket)}/${seq}`)),
   getRunEvents: (repo: string, ticket: string, seq: number) =>
     req<RunEvent[]>('GET', r(repo, `/runs/${enc(ticket)}/${seq}/events`)),

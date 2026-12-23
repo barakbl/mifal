@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from datetime import datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -29,6 +30,9 @@ router = APIRouter(prefix="/api/repos/{repo}/challenges", dependencies=[Depends(
 def _gate(request: Request) -> None:
     if not challenges.enabled(ctx_of(request).project.home):
         raise ApiError(404, f"error: the Challenger is off. next: turn on {challenges.TOGGLE} on the Toggles page", "feature_off")
+
+
+log = logging.getLogger(__name__)
 
 
 def _now() -> datetime:
@@ -67,12 +71,14 @@ def _challenge(row: ChallengeRow, follow: ChallengeFollowupRow | None = None, ti
     }
 
 
-def _full(engine, row: ChallengeRow, home=None, titles: dict[str, str] | None = None, est: challenger_cost.Estimates | None = None) -> dict:
+def _full(engine, row: ChallengeRow, home=None, titles: dict[str, str] | None = None, est: challenger_cost.Estimates | None = None,
+          facts: dict[int, dict] | None = None) -> dict:
     """The card, with its follow-through link (#1218), its expected effect when it was applied (#1219) and its cost estimate
     (#1289; `est` is shared by the cards of one request so the estimate is computed once)."""
     follow = challenger_followthrough.for_challenge(engine, row.id or 0, home)
     est = est or challenger_cost.Estimates(engine, _now())
-    return {**_challenge(row, follow, titles), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0)),
+    facts = facts if facts is not None else challenges.card_facts(engine, [row])  # a list passes the facts of all its cards
+    return {**_challenge(row, follow, titles), **facts.get(row.id or 0, {}), "effect": challenge_effects.effect_dict(challenge_effects.get(engine, row.id or 0)),
             "cost_estimate": challenger_cost.view(row, est)}
 
 
@@ -91,7 +97,8 @@ def list_(request: Request, target: str | None = None, state: str | None = None)
     ctx = ctx_of(request)
     titles = _titles(ctx, rows)
     est = challenger_cost.Estimates(ctx.engine, _now())
-    return [Challenge.model_validate(_full(ctx.engine, r, ctx.project.home, titles, est)) for r in rows]
+    facts = challenges.card_facts(ctx.engine, rows)
+    return [Challenge.model_validate(_full(ctx.engine, r, ctx.project.home, titles, est, facts)) for r in rows]
 
 
 # the fixed paths come before `/{challenge_id}`
@@ -101,7 +108,10 @@ def list_(request: Request, target: str | None = None, state: str | None = None)
 def rulings(request: Request, all: Annotated[bool, Query()] = False) -> list[Ruling]:  # noqa: A002
     """The rulings in force; `?all=true` adds the revoked ones."""
     _gate(request)
-    return [_ruling(r) for r in challenges.list_rulings(ctx_of(request).engine, all)]
+    engine = ctx_of(request).engine
+    rows = challenges.list_rulings(engine, all)
+    now = challenges.cases_now(engine, rows)
+    return [_ruling(r).model_copy(update={"cases_now": now.get(r.id or 0)}) for r in rows]
 
 
 @router.post("/rulings/{ruling_id}/revoke", response_model=Ruling)
@@ -120,8 +130,8 @@ def budget(request: Request) -> ChallengeBudget:
     paid work is blocked at the cap."""
     _gate(request)
     ctx = ctx_of(request)
-    cap = load_global_settings(ctx.project.home).challenger.weekly_cap_usd
-    return ChallengeBudget.model_validate(challenge_budget.status(ctx.engine, cap, _now()))
+    cfg = load_global_settings(ctx.project.home).challenger
+    return ChallengeBudget.model_validate(challenge_budget.status(ctx.engine, cfg.weekly_cap_usd, _now(), cfg.model))
 
 
 @router.get("/markers", response_model=list[ChallengeMarker])
@@ -141,9 +151,10 @@ def score(request: Request, days: Annotated[int, Query(ge=1, le=365)] = 30) -> C
 
 @router.get("/dropped", response_model=ChallengeDropped)
 def dropped(request: Request) -> ChallengeDropped:
-    """How many challenges were dropped because a reference of their evidence does not exist."""
+    """This week's challenges dropped because a reference of their evidence does not exist (#1312 D25), with title and reason."""
     _gate(request)
-    return ChallengeDropped(dropped=challenges.dropped_count(ctx_of(request).engine))
+    rows = challenges.dropped_since(ctx_of(request).engine, challenge_budget.week_start(_now()))
+    return ChallengeDropped(dropped=len(rows), items=[{"at": r.at, "title": r.title, "reason": r.reason} for r in rows[:20]])
 
 
 @router.get("/last-look", response_model=ChallengeLastLook | None)
@@ -270,6 +281,20 @@ async def look(body: ChallengeLookRequest, request: Request) -> ChallengeLookRes
         raise _refused(exc) from exc
 
 
+def _standing(ctx: Any, row: Any) -> dict[str, Any] | None:
+    """#1312 D17: the number now for an applied card whose effect is still pending. One measurement, for the open drawer only.
+    A broken read is "no data", never a made-up number."""
+    eff = challenge_effects.get(ctx.engine, row.id or 0)
+    if eff is None or eff.status != "pending" or eff.undone_at:
+        return None
+    try:
+        value, n = challenge_effects.measure(ctx, eff.metric, row.kind, datetime.fromisoformat(eff.applied_at), _now())
+    except Exception:  # noqa: BLE001 - the drawer must open; the follow-through block says "no data yet"
+        log.exception("no standing for challenge %s", row.id)
+        value, n = None, 0
+    return {"value": value, "n": n, "since": eff.applied_at}
+
+
 @router.get("/{challenge_id}", response_model=ChallengeDetail)
 def one(challenge_id: int, request: Request) -> ChallengeDetail:
     """One challenge with its events and cases. 404 unknown."""
@@ -290,6 +315,7 @@ def one(challenge_id: int, request: Request) -> ChallengeDetail:
              for c in challenges.cases_of(engine, challenge_id)]
     return ChallengeDetail.model_validate(
         {**_full(engine, row, ctx_of(request).project.home, _titles(ctx_of(request), [row])), "events": events, "cases": cases,
+         "standing": _standing(ctx_of(request), row),
          "requests": challenger_requests.requests_of(engine, challenge_id),
          "second_look_pending": challenger_requests.second_pending(engine, challenge_id)})
 

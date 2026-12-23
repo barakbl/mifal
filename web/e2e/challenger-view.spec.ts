@@ -7,7 +7,8 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 import { makeScorecard, makeScorecardOut, REWORK, FAILED } from '../src/features/runs/fixtures.challenger'
 import { buildRun, buildSteps } from '../src/features/runs/fixtures'
 import { makeTicket, makeTriage } from '../src/features/triage/fixtures'
-import type { Regression, Scorecard } from '../src/lib/api/types'
+import { YOUR_CALL_CARD } from '../src/features/challenger/fixtures'
+import type { Regression, Scorecard, SeenBefore } from '../src/lib/api/types'
 import { rp } from './helpers'
 
 const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
@@ -27,29 +28,30 @@ function record(shot: { requirement: string; screen: string; state: string; view
 }
 
 /** 360 and desktop, light and dark: no sideways scroll at any size. */
-async function shoot(page: Page, requirement: string, screen: string, state: string, ready: () => Promise<void>) {
+async function shoot(page: Page, requirement: string | string[], screen: string, state: string, ready: () => Promise<void>) {
   for (const v of VIEWPORTS) {
     for (const theme of THEMES) {
       await page.setViewportSize({ width: v.width, height: v.height })
       await page.emulateMedia({ colorScheme: theme })
       await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
       await ready()
+      await page.evaluate(() => window.scrollTo(0, 0)) // a full-page shot taken while scrolled shows the sticky app bar in the middle of the page
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
       const file = `${screen}--${state}/${v.name}-${theme}.png`
       fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })
       await page.screenshot({ path: path.join(SHOTS, file), fullPage: true })
-      record({ requirement, screen, state, viewport: v.name, theme, file })
+      for (const r of Array.isArray(requirement) ? requirement : [requirement]) record({ requirement: r, screen, state, viewport: v.name, theme, file })
     }
   }
 }
 
-async function stubRun(page: Page, card: Scorecard | null, opts: { failed?: boolean; challenges?: unknown[] } = {}) {
+async function stubRun(page: Page, card: Scorecard | null, opts: { failed?: boolean; challenges?: unknown[]; seen?: SeenBefore } = {}) {
   const detail = buildRun({ ticket: TICKET, seq: 1, status: opts.failed ? 'failed' : 'succeeded', retries: {}, issue: { number: 1200, title: 'Show the Challenger view', url: '' }, branch: 'mifal/issue-1200' }, buildSteps())
   await page.route('**/api/features', json(FEATURES))
   await page.route(`**/api/repos/alpha/runs/${TICKET}/1`, json(detail))
   await page.route(`**/api/repos/alpha/runs?ticket=${TICKET}`, json([]))
   await page.route(`**/api/repos/alpha/runs/${TICKET}/1/events`, json([]))
-  await page.route(`**/api/repos/alpha/scorecards/${TICKET}/1`, card ? json(makeScorecardOut(card)) : json({ detail: 'no finished run' }, 404))
+  await page.route(`**/api/repos/alpha/scorecards/${TICKET}/1`, card ? json(makeScorecardOut(card, opts.seen)) : json({ detail: 'no finished run' }, 404))
   await page.route('**/api/repos/alpha/challenges?target=run', json(opts.challenges ?? []))
   await page.route('**/api/repos/alpha/challenges/budget', json(BUDGET))
 }
@@ -63,7 +65,7 @@ test.describe('Challenger view panel on the run page', () => {
   test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
   test.skip(({ isMobile }) => isMobile, 'it resizes to 360 px itself')
 
-  const shotRun = async (page: Page, req: string, state: string, verdict: string) => {
+  const shotRun = async (page: Page, req: string | string[], state: string, verdict: string) => {
     await openRun(page)
     await shoot(page, req, 'run-page-challenger-s-view-panel', state, async () => {
       await expect(page.getByTestId('challenger-view')).toBeVisible()
@@ -81,29 +83,33 @@ test.describe('Challenger view panel on the run page', () => {
   test('R26 passed with rework', async ({ page }) => {
     await stubRun(page, makeScorecard(REWORK))
     await shotRun(page, 'R26', 'passed-with-rework', 'rework')
-    await expect(page.getByTestId('cv-origin')).toContainText('Rework started at the plan')
+    await expect(page.getByTestId('cv-origin')).toContainText('Rework started')
+    await expect(page.getByTestId('cv-origin')).toContainText('the plan')
   })
 
   test('R27 failed with class and first cause, seen N times before', async ({ page }) => {
-    await stubRun(page, makeScorecard(FAILED), { failed: true })
-    await shotRun(page, 'R27', 'failed-with-class-and-first-cause-seen-n', 'failed')
-    await expect(page.getByTestId('challenger-failed')).toContainText('Class: the environment')
-    await expect(page.getByTestId('challenger-failed')).toContainText('First cause: checks failed: tests')
-    await expect(page.getByTestId('challenger-failed')).toContainText('Seen 2 times before')
+    const seen: SeenBefore = { count: 6, days: 30, runs: ['1181', '1179', '1172', '1164', '1139', '1121'].map((t, i) => ({ ticket: t, seq: 1, finished_at: `2026-12-${19 - i}T10:00:00Z` })) }
+    await stubRun(page, makeScorecard(FAILED), { failed: true, seen })
+    await shotRun(page, ['R27', 'D21'], 'failed-with-class-and-first-cause-seen-n', 'failed')
+    await expect(page.getByTestId('challenger-failed')).toContainText('Classchecks failed')
+    await expect(page.getByTestId('challenger-failed')).toContainText('First causechecks failed: tests')
+    await expect(page.getByTestId('cv-seen')).toContainText('6 times in 30 days')
+    await expect(page.getByTestId('cv-seen').getByRole('link')).toHaveCount(6)
+    await expect(page.getByTestId('challenger-view')).toContainText('Scorecard · no model · $0.00')
   })
 
   test('R28 after a look', async ({ page }) => {
-    await stubRun(page, makeScorecard(REWORK), {
-      challenges: [{ id: 2, target: 'run', title: 'Tests fail twice before the code is right', state: 'your_call', created_at: '2026-12-20T10:00:00+00:00', evidence: [{ type: 'run', ref: `${TICKET}/1` }] }],
-    })
-    await shotRun(page, 'R28', 'after-a-look', 'rework')
-    await expect(page.getByTestId('cv-look')).toContainText('Tests fail twice before the code is right')
+    await stubRun(page, makeScorecard(REWORK), { challenges: [{ ...YOUR_CALL_CARD, evidence: [{ type: 'run', ref: `${TICKET}/1`, fact: 'x' }] }] })
+    await shotRun(page, ['R28', 'D23'], 'after-a-look', 'rework')
+    await expect(page.getByTestId('cv-look')).toContainText('The Challenger looked')
+    await expect(page.getByTestId('cv-look')).toContainText(YOUR_CALL_CARD.title)
   })
 
   test('R29 run from before the feature', async ({ page }) => {
     await stubRun(page, null)
     await shotRun(page, 'R29', 'run-from-before-the-feature', '')
     await expect(page.getByTestId('challenger-not-scored')).toContainText('Not scored')
+    await expect(page.getByTestId('make-scorecard')).toHaveText('Make scorecard · free')
   })
 
   test('R30 phone: the panel reads well at 360 wide', async ({ page }) => {
@@ -119,14 +125,15 @@ test.describe('Challenger view panel on the run page', () => {
     await stubRun(page, makeScorecard(REWORK))
     await shotRun(page, 'R60', 'passed-with-rework', 'rework')
     const panel = page.getByTestId('challenger-view')
-    await expect(panel.getByTestId('cv-plan')).toContainText('questions asked, settled by you 2, the Coder 1')
+    await expect(panel.getByTestId('cv-questions')).toContainText('settled by you 2, the Coder 1')
     await expect(panel.getByTestId('cv-code')).toContainText('3')
     await expect(panel.getByTestId('cv-checks')).toContainText('tests 2')
-    await expect(panel.getByTestId('cv-review')).toContainText('serious findings')
+    await expect(panel.getByTestId('cv-serious')).toContainText('1 fixed, 1 not confirmed')
     await expect(panel.getByTestId('cv-help')).toContainText('Manager 1')
-    await expect(panel.getByTestId('cv-cost')).toContainText('Total')
-    await expect(panel.getByTestId('challenger-verdict')).toContainText('35% of the cost was rework')
-    await expect(panel.getByTestId('cv-origin')).toContainText('Rework started at the plan')
+    await expect(panel.getByTestId('cv-cost')).toContainText('Cost by role')
+    await expect(panel.getByTestId('challenger-verdict')).toHaveText('Passed with rework')
+    await expect(panel).toContainText('35% of the cost was rework')
+    await expect(panel.getByTestId('cv-origin')).toContainText('the plan')
   })
 })
 
@@ -167,18 +174,21 @@ test.describe('Bugs found after merge on Triage', () => {
     await expect(page.getByTestId('triage-bug-row')).toHaveCount(1)
     await expect(page.getByTestId('regression-why')).toContainText('#41')
     await shotTriage(page, 'R48', 'guess-shown', 'regression-why')
+    await expect(page.getByTestId('regression-actions').getByRole('button', { name: 'Confirm #41' })).toBeVisible()
+    await expect(page.getByTestId('regression-actions').getByRole('button', { name: 'Change…' })).toBeVisible()
+    await shoot(page, 'D25', 'triage', 'agents-guess', async () => { await expect(page.getByTestId('regression-why')).toBeVisible(); await page.getByTestId('triage-bugs').scrollIntoViewIfNeeded() })
   })
 
   test('R49 confirmed', async ({ page }) => {
     await open(page)
-    await page.getByRole('button', { name: 'Confirm' }).click()
+    await page.getByRole('button', { name: 'Confirm #41' }).click()
     await expect(page.getByTestId('regression-result')).toContainText('Confirmed #41')
     await shotTriage(page, 'R49', 'confirmed', 'regression-result')
   })
 
   test('R50 changed', async ({ page }) => {
     await open(page)
-    await page.getByTestId('regression-actions').getByRole('button', { name: 'Change', exact: true }).click()
+    await page.getByTestId('regression-actions').getByRole('button', { name: 'Change…', exact: true }).click()
     await page.getByRole('button', { name: /Use #42/ }).click()
     await expect(page.getByTestId('regression-result')).toContainText('Changed to #42')
     await shotTriage(page, 'R50', 'changed', 'regression-result')
@@ -192,39 +202,15 @@ test.describe('Bugs found after merge on Triage', () => {
   })
 })
 
-// Flows: each starts on the run page with the budget at the cap. R83 (/challenger page) and R86 (/challenger/budget page)
-// assert the URL and the page heading; R85 (Settings #challenger section) asserts the section and its switch.
+// D21: the links and the budget below the panel are gone, on the run page and on Triage.
 test.describe('Challenger links', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop flow')
-  const start = async (page: Page) => { await stubRun(page, makeScorecard()); await openRun(page) }
 
-  test('Open the board opens the Challenger page', async ({ page }) => {
-    await start(page)
-    await page.getByTestId('challenger-footer').locator('a[data-action="nav"]', { hasText: 'Open the board' }).click()
-    await expect(page).toHaveURL(/\/r\/alpha\/challenger$/)
-    await expect(page.getByRole('heading', { level: 1, name: 'Challenger', exact: true })).toBeVisible()
-  })
-
-  test('Recap opens the Daily recap', async ({ page }) => {
-    await start(page)
-    await page.getByTestId('challenger-footer').locator('a[data-action="nav"]', { hasText: 'Recap' }).click()
-    await expect(page).toHaveURL(/\/r\/alpha\/daily$/)
-    await expect(page.getByText('Page not found')).toHaveCount(0)
-  })
-
-  test('The cap is a setting opens Settings at the Challenger section', async ({ page }) => {
-    await start(page)
-    await page.getByTestId('challenger-footer').locator('a[data-action="nav"]', { hasText: 'The cap is a setting' }).click()
-    await expect(page).toHaveURL(/\/settings#challenger$/)
-    await expect(page.locator('#challenger')).toBeVisible()
-    await expect(page.getByTestId('settings-challenger-switch')).toBeVisible()
-  })
-
-  test('This week of $ at Paid work stopped near the cap Resets opens Budget', async ({ page }) => {
-    await start(page)
-    await expect(page.locator('#budget-meter')).toContainText('Paid work stopped')
-    await page.locator('#budget-meter').click()
-    await expect(page).toHaveURL(/\/r\/alpha\/challenger\/budget$/)
-    await expect(page.getByRole('heading', { level: 1, name: 'Budget', exact: true })).toBeVisible()
+  test('the panel has no links or budget below it', async ({ page }) => {
+    await stubRun(page, makeScorecard())
+    await openRun(page)
+    await expect(page.getByTestId('challenger-footer')).toHaveCount(0)
+    await expect(page.locator('#budget-meter')).toHaveCount(0)
+    await expect(page.getByTestId('budget-meter')).toHaveCount(0)
   })
 })
