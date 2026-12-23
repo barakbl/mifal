@@ -981,7 +981,13 @@ class Vault:
             atomic_write(self._auto_path(), json.dumps(records))
             title, kind = str(rec.get("title") or note_id), str(rec.get("kind") or "")
             if retire:
+                from . import brain_judged
+
                 self.record_keep(path, title, kind, refusal, rec.get("repo"))
+                # so the retirement is not proposed again tomorrow, and the judge asks before it retires the note again
+                brain_judged.record_owner_kept(
+                    self, str(rec.get("repo") or ""), path, str(rec.get("old_path") or ""), title, kind, refusal.text or "",
+                )
             else:
                 self.record_refusal(path, title, kind, text, refusal, rec.get("repo"))
 

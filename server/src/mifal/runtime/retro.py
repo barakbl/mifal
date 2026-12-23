@@ -417,6 +417,20 @@ def origin_tickets(ticket: int, gated: learning_gate.Gated | None) -> list[int]:
     return found
 
 
+def origin_authors(executor: RunExecutor) -> list[str]:
+    """Whose comments and reviews the run read (the judge's provenance): the authors of the issue's comments as the run
+    saw them, and the reviewer of the pull request feedback it worked from. Sorted, without repeats; the judge holds a note
+    that rests on an author who is not the owner or a trusted one."""
+    found: set[str] = set()
+    issue = getattr(executor, "_issue", None)
+    for c in getattr(issue, "comments", None) or []:
+        found.add(str(c.author or "unknown"))
+    fb = executor.record.feedback
+    if fb is not None and fb.kind == "review" and fb.reviewer:
+        found.add(fb.reviewer)
+    return sorted(found)
+
+
 def _write_digest_file(
     executor: RunExecutor, learnings: list[Any], redactor: Redactor,
     gated: learning_gate.Gated | None, brain_use_lines: list[str] | None,
@@ -431,7 +445,7 @@ def _write_digest_file(
         vault.write_raw(
             "run", f"{r.ticket} {r.issue.title if r.issue else r.kind}", body, repo=repo, redactor=redactor,
             stem=f"{(r.finished_at or utc_now_iso())[:10]}-{brain.repo_slug(repo or 'repo')}-{r.ticket}-{r.seq}",
-            extra={"origin_tickets": origin_tickets(r.ticket, gated)},
+            extra={"origin_tickets": origin_tickets(r.ticket, gated), "origin_authors": origin_authors(executor)},
         )
         return repo or ""
     except Exception:  # noqa: BLE001 - the brain never fails the retro

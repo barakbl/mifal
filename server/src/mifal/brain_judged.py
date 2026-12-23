@@ -24,6 +24,8 @@ from .util import atomic_write, utc_now_iso
 log = logging.getLogger("mifal.brain_judged")
 
 VERDICTS_FILE = ".verdicts.json"  # under raw/
+ATTEMPTS_FILE = ".judge-attempts.json"  # under raw/: failed judge calls per note text (not verdicts)
+MAX_TRIES = 3  # after this many failed calls for one text the note is left to the owner (`ask`)
 DROPPED_DAYS = 7  # a dropped note is listed, and can be let in, this long
 ROW_DAYS = 180  # a verdict row is kept this long (the dashboard reads them)
 RETIRE_RETRY_DAYS = 30  # a retirement the judge dropped is not proposed again for this long
@@ -79,13 +81,12 @@ def new_id(path: str, at: str) -> str:
 
 
 def add(vault: Vault, rows: list[dict[str, Any]], now: datetime | None = None) -> None:
-    """Append verdict rows. An earlier `ask` row of the same note is replaced (the newest verdict stands)."""
+    """Append verdict rows. Nothing is replaced: every verdict stays (the dashboard counts the `ask` ones and their cost);
+    `latest` picks the newest row of a note."""
     if not rows:
         return
     with vault.lock:
-        mine = {str(r["path"]) for r in rows}
-        old = [r for r in load(vault) if not (r.get("verdict") == "ask" and r.get("path") in mine)]
-        _save(vault, [*old, *rows], now)
+        _save(vault, [*load(vault), *rows], now)
 
 
 def latest(vault: Vault, repo: str | None = None) -> dict[str, dict[str, Any]]:
@@ -144,6 +145,52 @@ def retirement_dropped(vault: Vault, old_path: str, now: datetime | None = None)
         and _time(r.get("at")) > horizon
         for r in load(vault)
     )
+
+
+def retirement_kept_by_owner(vault: Vault, old_path: str, now: datetime | None = None) -> bool:
+    """Did the owner press **Remove** on the retirement of `old_path` lately (so the judge never retires it unasked)?"""
+    horizon = (now or datetime.now(timezone.utc)) - timedelta(days=RETIRE_RETRY_DAYS)
+    return any(
+        r.get("by") == "owner" and r.get("change") == "retire" and r.get("old_path") == old_path and _time(r.get("at")) > horizon
+        for r in load(vault)
+    )
+
+
+def record_owner_kept(vault: Vault, repo: str, retired_path: str, old_path: str, title: str, kind: str, reason: str) -> None:
+    """The owner removed a retirement that merged without approval: a `drop` row, status `overruled`, so the retirement is
+    not proposed again soon (`retirement_dropped`) and is not listed under the dropped notes."""
+    r = row(
+        retired_path, title, kind, "drop", "other", reason or "You kept this note.", "owner", 0.0, "", "retire", repo,
+        old_path=old_path,
+    )
+    r["status"] = "overruled"
+    add(vault, [r])
+
+
+def attempts_path(vault: Vault) -> Path:
+    return vault.path / "raw" / ATTEMPTS_FILE
+
+
+def failed_attempt(vault: Vault, shas: list[str], now: datetime | None = None) -> dict[str, int]:
+    """Count one failed judge call (an error, a timeout, a budget, an answer without that note) for each note text in
+    `shas`: {sha: failures so far}. Kept apart from the verdict rows (a failure is not a verdict) and for 30 days."""
+    now = now or datetime.now(timezone.utc)
+    with vault.lock:
+        try:
+            data = json.loads(attempts_path(vault).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        horizon = now - timedelta(days=30)
+        data = {k: v for k, v in data.items() if isinstance(v, dict) and _time(v.get("at")) > horizon}
+        out: dict[str, int] = {}
+        for sha in shas:
+            n = int(data.get(sha, {}).get("n", 0)) + 1
+            data[sha] = {"n": n, "at": now.isoformat(timespec="seconds")}
+            out[sha] = n
+        attempts_path(vault).parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(attempts_path(vault), json.dumps(dict(list(data.items())[-MAX_ROWS:])))
+        return out
 
 
 def let_in(vault: Vault, repo: str, row_id: str, now: datetime | None = None) -> None:

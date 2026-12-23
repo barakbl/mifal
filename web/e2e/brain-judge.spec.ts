@@ -49,14 +49,19 @@ for (const [name, size] of [['390', { width: 390, height: 780 }], ['desktop', { 
   }
 }
 
-for (const theme of ['light', 'dark'] as const) test(`Settings offers the judge at 390 px, ${theme}`, async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 780 })
-  await page.emulateMedia({ colorScheme: theme })
-  await page.goto(rp('/settings'))
-  await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
-  const row = page.getByTestId('row-brain-approval')
-  await expect(row).toBeVisible()
-  await row.getByTestId('settings-brain-approval').click()
-  await expect(page.getByRole('option', { name: 'Only when the judge is not sure' })).toBeVisible()
-  await noSideways(page, 'settings 390')
-})
+for (const [name, size] of [['390', { width: 390, height: 780 }], ['desktop', { width: 1280, height: 860 }]] as const) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`Settings offers the judge at ${name}, ${theme}`, async ({ page }, info) => {
+      await page.setViewportSize(size)
+      await page.emulateMedia({ colorScheme: theme })
+      await page.goto(rp('/settings'))
+      await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
+      const row = page.getByTestId('row-brain-approval')
+      await expect(row).toBeVisible()
+      await row.getByTestId('settings-brain-approval').click()
+      await expect(page.getByRole('option', { name: 'Only when the judge is not sure' })).toBeVisible()
+      await noSideways(page, `settings ${name} ${theme}`)
+      await page.screenshot({ path: info.outputPath(`settings-${name}-${theme}.png`) })
+    })
+  }
+}

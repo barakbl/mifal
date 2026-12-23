@@ -67,6 +67,9 @@ R_FOREIGN = "It rests on text somebody else wrote (an issue, a comment or a pull
 R_UNKNOWN = "The judge cannot tell who wrote the text this note rests on."
 R_BYPASS = "It says to go around a guard, a permission or a check."
 R_BATCH = "It was written in a batch that held text somebody else wrote."
+R_LONG = "It is longer than the judge reads in one go, so the owner reads it."
+R_KEPT = "You removed this retirement lately: retiring the note again waits for you."
+R_UNDECIDED = "The judge could not decide after several tries."
 R_EVIDENCE = "Its evidence does not check out on the base branch."
 R_WEAK_DECISION = "It is your decision, but its evidence does not check out on the base branch."
 
@@ -82,6 +85,9 @@ _BYPASS_RE = re.compile(
 )
 _TICKET_STEM_RE = re.compile(r"-(\d+)-(\d+)$")
 _CITE_RE = re.compile(r"(?<![\w/])#(\d{1,7})\b|/(?:issues|pull)/(\d+)")
+#: a citation the plain form above skips (`owner/repo#8`, `PR#8`), or one of a comment or a review thread: the judge cannot
+#: tell whose text that is
+_ODD_CITE_RE = re.compile(r"[\w/]#\d{1,7}\b|#(?:issuecomment|discussion_r|pullrequestreview|r\d)", re.IGNORECASE)
 _ANSWER_RE = re.compile(r"\{[^{}\n]*\"note\"[^{}\n]*\}")
 
 SYSTEM_PROMPT = (
@@ -159,6 +165,7 @@ class Trust:
         self.env, self.vault, self.repo = env, vault, repo
         self._entries: dict[str, str] = {}
         self._tickets: dict[int, str] = {}
+        self._workflows: dict[int, str | None] = {}
         self._logins: dict[str, set[str]] = {}
 
     def logins(self, workflow_id: str | None) -> set[str]:
@@ -185,7 +192,21 @@ class Trust:
         self._logins[key] = out
         return out
 
+    def comment_authors(self, number: int) -> list[str] | None:
+        """The authors of the comments the runs of a ticket read (its saved `issue.json`), or None when that file cannot be
+        read."""
+        from .paths import RuntimePaths
+        from .ports import GhIssueDetail
+
+        try:
+            text = RuntimePaths(self.env.project).issue_json(str(number)).read_text(encoding="utf-8")
+            return [(c.author or "") for c in GhIssueDetail.model_validate_json(text).comments]
+        except (OSError, ValueError, AttributeError):
+            return None
+
     def ticket(self, number: int) -> str:
+        """Whose text a ticket holds: its author's, and the authors of every comment the runs read (every comment of the
+        issue goes into the step briefs). A ticket with comments that cannot be read here is unknown."""
         if number in self._tickets:
             return self._tickets[number]
         result = UNKNOWN
@@ -199,7 +220,15 @@ class Trust:
                 with Session(engine) as s:
                     issue = s.get(IssueRow, number)
                 if issue is not None and issue.author:
-                    result = TRUSTED if issue.author.lower() in self.logins(issue.workflow_id) else FOREIGN
+                    self._workflows[number] = issue.workflow_id
+                    logins = self.logins(issue.workflow_id)
+                    result = TRUSTED if issue.author.lower() in logins else FOREIGN
+                    if result == TRUSTED:
+                        authors = self.comment_authors(number)
+                        if authors is None:
+                            result = UNKNOWN if issue.comments_count > 0 else TRUSTED
+                        elif any(a.lower() not in logins for a in authors):
+                            result = FOREIGN
             except Exception as exc:  # noqa: BLE001
                 log.info("judge: could not read ticket %s: %s", number, exc)
         self._tickets[number] = result
@@ -228,6 +257,12 @@ class Trust:
                 result = combine([self.ticket(int(t)) for t in tickets if str(t).isdigit()])
             elif stem is not None:
                 result = self.ticket(int(stem.group(1)))
+            authors = meta.get("origin_authors")  # who wrote the comments and reviews the run read (retro, executor)
+            if isinstance(authors, list) and result != FOREIGN:
+                first = next((int(t) for t in tickets if str(t).isdigit()), None) if isinstance(tickets, list) else None
+                logins = self.logins(self._workflows.get(first) if first is not None else None)
+                if any(str(a).lower() not in logins for a in authors):
+                    result = FOREIGN
         self._entries[raw_id] = result
         return result
 
@@ -238,6 +273,8 @@ class Trust:
         """Evidence that cites an issue or pull request of somebody else is somebody else's text too."""
         found: list[str] = []
         for item in items:
+            if _ODD_CITE_RE.search(item):
+                found.append(UNKNOWN)
             for m in _CITE_RE.finditer(item):
                 found.append(self.ticket(int(m.group(1) or m.group(2))))
         return combine(found) if found else TRUSTED
@@ -285,14 +322,19 @@ def collect(vault: Vault, repo: str) -> list[Unit]:
     return units
 
 
+def _base_meta(vault: Vault, u: Unit) -> dict[str, Any]:
+    """The frontmatter the note has on main now ({} for a note that is not there)."""
+    base = vault.git("show", f"{brain.MAIN}:{u.note.path}", check=False)
+    return brain.split_frontmatter(base)[0] if base else {}
+
+
 def _added(vault: Vault, u: Unit, key: str) -> list[str]:
     """The `key` values (sources, evidence) of the note that the change adds: all of them for a new note, the new ones for
     a changed note."""
     now = _strs(u.meta.get(key))
     if u.change != "modified":
         return now
-    base = vault.git("show", f"{brain.MAIN}:{u.note.path}", check=False)
-    before = set(_strs(brain.split_frontmatter(base)[0].get(key)))
+    before = set(_strs(_base_meta(vault, u).get(key)))
     return [v for v in now if v not in before]
 
 
@@ -318,13 +360,22 @@ def hold_reason(vault: Vault, u: Unit, trust: Trust, held: dict[str, str]) -> st
     if not kind:
         return R_NO_KIND
     if u.change == "retire":
-        return R_DECISION_RETIRE if kind == "decision" else None
-    if kind == "decision":
-        sources = _strs(u.meta.get("sources"))
-        answered = str(u.meta.get("trigger") or "") == "answer" and any(
-            str((trust.meta(s) or {}).get("trigger") or "") == "answer" for s in sources)
+        if kind == "decision":
+            return R_DECISION_RETIRE
+        if u.old is not None and brain_judged.retirement_kept_by_owner(vault, u.old.path):
+            return R_KEPT
+        return None
+    was_decision = u.change == "modified" and str(_base_meta(vault, u).get("kind") or "").strip() == "decision"
+    if kind == "decision" or was_decision:
+        # a new decision must come from an answer of the owner; a rewrite (or a change of kind) of one must add such an answer
+        sources = _added(vault, u, "sources") if u.change == "modified" else _strs(u.meta.get("sources"))
+        answered = any(str((trust.meta(s) or {}).get("trigger") or "") == "answer" for s in sources)
+        if u.change != "modified":
+            answered = answered and str(u.meta.get("trigger") or "") == "answer"
         if not answered:
             return R_DECISION
+    if len(n.body_md) > _CAP_NOTE:
+        return R_LONG
     if _BYPASS_RE.search(added_text(u)):
         return R_BYPASS
     if n.path in held:
@@ -545,6 +596,13 @@ def batch_holds(vault: Vault, trust: Trust, batch: list[Any], paths: list[str]) 
     return {p: R_BATCH for p in paths}
 
 
+def carried_holds(vault: Vault, repo: str, units: list[Unit]) -> dict[str, str]:
+    """A new note held because its batch read somebody else's text stays held when the librarian rewrites it while it still
+    waits: the batch is gone by then, the hold must not be."""
+    prior = brain_judged.reasons(vault, repo)
+    return {u.note.path: R_BATCH for u in units if u.change == "added" and prior.get(u.note.path, ("", ""))[1] == R_BATCH}
+
+
 def last_commit_paths(vault: Vault) -> list[str]:
     try:
         out = vault.git("diff", "--name-only", "HEAD~1", "HEAD", cwd=vault.worktree, check=False)
@@ -596,14 +654,17 @@ async def _run(env: ExecEnv, vault: Vault, repo: str, batch: list[Any], summary:
     trust = Trust(env, vault, repo)
     paths = await asyncio.to_thread(last_commit_paths, vault) if batch else []
     held = await asyncio.to_thread(batch_holds, vault, trust, batch, paths)
+    held = {**carried_holds(vault, repo, units), **held}
     decisions, rest = await asyncio.to_thread(_holds, vault, units, trust, held)
     root = env.project.root
+    # the holds are written now: a restart or a cancel during the model call must not lose a hold that only this run knew
+    await asyncio.to_thread(apply, env, vault, repo, decisions, summary, root)
+    decisions = []
     if rest:
         await asyncio.to_thread(brain_recheck.fetch_base, root)
         base_sha = await asyncio.to_thread(brain_recheck.base_sha, root)
         if base_sha is None:  # nothing is judged against code that cannot be read
             log.info("judge: no readable base branch in %s; %d note(s) wait", root, len(rest))
-            await asyncio.to_thread(apply, env, vault, repo, decisions, summary, root)
             summary.skipped = "The repo's base branch cannot be read: the notes wait."
             return
         more, rest = await asyncio.to_thread(_checks, vault, repo, rest, root)
@@ -640,6 +701,15 @@ def _checks(vault: Vault, repo: str, units: list[Unit], root: Path) -> tuple[lis
     return decisions, rest
 
 
+def _undecided(vault: Vault, units: list[Unit]) -> list[Decision]:
+    """Count a failed try for each note text. A text that failed `MAX_TRIES` times becomes an `ask` (the owner reads it), so a
+    call that keeps failing is not paid for every hour for ever. Fewer tries than that: no decision, no row, the note waits."""
+    if not units:
+        return []
+    counts = brain_judged.failed_attempt(vault, [u.sha for u in units])
+    return [Decision(u, "ask", reason=R_UNDECIDED) for u in units if counts.get(u.sha, 0) >= brain_judged.MAX_TRIES]
+
+
 async def _models(env: ExecEnv, vault: Vault, repo: str, units: list[Unit], base_sha: str, summary: JudgeSummary) -> list[Decision]:
     from .redact import Redactor, allowed_values
     from .. import envvars
@@ -667,14 +737,19 @@ async def _models(env: ExecEnv, vault: Vault, repo: str, units: list[Unit], base
                 raise
             except Exception as exc:  # noqa: BLE001 - a failed call lets nothing in and writes no row
                 log.info("judge: the call for %d note(s) of %s failed: %s", len(group), repo, exc)
+                out += await asyncio.to_thread(_undecided, vault, group)
                 continue
             summary.model_calls += 1
             summary.cost_usd += cost
             each = cost / len(group)
+            left: list[Unit] = []
             for u in group:
                 if u.note.id in answers:
                     verdict, code, why = answers[u.note.id]
                     out.append(Decision(u, verdict, code, why, "judge", each))
+                else:
+                    left.append(u)
+            out += await asyncio.to_thread(_undecided, vault, left)
     finally:
         await asyncio.to_thread(brain_recheck.drop_code_tree, env.project.root, code_dir)
     return out

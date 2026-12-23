@@ -567,3 +567,221 @@ def test_a_run_digest_names_the_tickets_behind_it(vault: Vault) -> None:
     assert retro.origin_tickets(15, None) == [15]
     entry = vault.write_raw("run", "t", "b", repo=REPO, extra={"origin_tickets": [15, 12]})
     assert brain_judge.Trust(SimpleNamespace(engine=None), vault, REPO).entry(entry.id) == brain_judge.UNKNOWN  # no database: unknown
+
+
+# ---- review fixes: comments, rewrites of decisions, history, holds that survive, retries --------------------
+
+
+def _db(tmp_path: Path, *issues: Any) -> Any:
+    from mifal.db import IssueRow
+    from mifal.db.engine import create_tables, make_engine
+    from sqlmodel import Session
+
+    engine = make_engine(tmp_path / "db2.sqlite")
+    create_tables(engine)
+    with Session(engine) as s:
+        for i in issues:
+            s.add(IssueRow(**i))
+        s.commit()
+    return engine
+
+
+def _issue_json(code: Path, number: int, comment_authors: list[str]) -> None:
+    from mifal.runtime.paths import RuntimePaths
+    from mifal.runtime.ports import GhComment, GhIssueDetail
+
+    path = RuntimePaths(SimpleNamespace(mifal_dir=code / ".mifal")).issue_json(str(number))  # type: ignore[arg-type]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    detail = GhIssueDetail(
+        number=number, title="t", author="acme", comments=[GhComment(id=i, author=a) for i, a in enumerate(comment_authors)],
+    )
+    path.write_text(detail.model_dump_json(), encoding="utf-8")
+
+
+def test_a_stranger_comment_on_the_owners_ticket_makes_the_note_wait(
+    vault: Vault, code: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mifal import merge_manager
+
+    engine = _db(
+        tmp_path,
+        dict(number=7, title="mine", author="acme", comments_count=1),
+        dict(number=8, title="mine too", author="acme", comments_count=2),
+        dict(number=9, title="no file", author="acme", comments_count=3),
+        dict(number=10, title="quiet", author="acme", comments_count=0),
+    )
+    _issue_json(code, 7, ["stranger"])
+    _issue_json(code, 8, ["acme", "mifal-bot"])
+    vault.write_raw("run", "a", "t", repo=REPO, stem="r-a", extra={"origin_tickets": [7]})
+    vault.write_raw("run", "b", "t", repo=REPO, stem="r-b", extra={"origin_tickets": [8]})
+    vault.write_raw("run", "c", "t", repo=REPO, stem="r-c", extra={"origin_tickets": [9]})
+    vault.write_raw("run", "d", "t", repo=REPO, stem="r-d", extra={"origin_tickets": [10]})
+    stranger = put(vault, "stranger-comment", sources=["runs/r-a"], body="# Alpha\n\nFirst apples fall early.")
+    ok = put(vault, "owner-comments", sources=["runs/r-b"], body="# Bravo\n\nSecond boats sail slowly.")
+    unreadable = put(vault, "comments-not-saved", sources=["runs/r-c"], body="# Charlie\n\nThird clouds drift north.")
+    quiet = put(vault, "no-comments", sources=["runs/r-d"], body="# Delta\n\nFourth dogs bark loudly.")
+    commit(vault)
+    monkeypatch.setattr(merge_manager, "cached_viewer", lambda _e: "mifal-bot")  # the account mifal runs as counts as the owner's
+    judge(vault, code, Agent(), engine)
+    assert merged(vault, ok) and merged(vault, quiet)
+    assert waiting(vault) == {stranger, unreadable}
+    reasons = {Path(p).stem: r for p, (_sha, r) in brain_judged.reasons(vault, REPO).items()}
+    assert reasons["stranger-comment"] == brain_judge.R_FOREIGN and reasons["comments-not-saved"] == brain_judge.R_UNKNOWN
+
+
+def test_a_run_that_read_a_strangers_review_or_comment_is_foreign_whatever_its_ticket_says(vault: Vault, code: Path, tmp_path: Path) -> None:
+    engine = _db(tmp_path, dict(number=7, title="mine", author="acme"))
+    vault.write_raw("run", "a", "t", repo=REPO, stem="r-a", extra={"origin_tickets": [7], "origin_authors": ["acme", "stranger"]})
+    vault.write_raw("run", "b", "t", repo=REPO, stem="r-b", extra={"origin_tickets": [7], "origin_authors": ["acme"]})
+    foreign = put(vault, "reviewed-by-stranger", sources=["runs/r-a"])
+    ok = put(vault, "reviewed-by-owner", sources=["runs/r-b"])
+    commit(vault)
+    judge(vault, code, Agent(), engine)
+    assert merged(vault, ok) and waiting(vault) == {foreign}
+    assert brain_judged.reasons(vault, REPO)[f"{foreign}.md"][1] == brain_judge.R_FOREIGN
+
+
+@pytest.mark.parametrize("cite", ["acme/app#7", "PR#7", "https://github.com/acme/app/issues/7#issuecomment-123"])
+def test_evidence_that_cites_a_comment_or_an_odd_reference_waits(vault: Vault, code: Path, tmp_path: Path, cite: str) -> None:
+    engine = _db(tmp_path, dict(number=7, title="mine", author="acme"))
+    nid = put(vault, "odd-cite", evidence=[GOOD, cite])
+    commit(vault)
+    judge(vault, code, Agent(), engine)
+    assert waiting(vault) == {nid}
+
+
+def test_the_run_digest_and_the_inbox_name_the_authors_of_the_comments_they_read() -> None:
+    from mifal.runtime import retro
+
+    comments = [SimpleNamespace(author="acme"), SimpleNamespace(author=None), SimpleNamespace(author="acme")]
+    ex = SimpleNamespace(_issue=SimpleNamespace(comments=comments), record=SimpleNamespace(
+        feedback=SimpleNamespace(kind="review", reviewer="rev")))
+    assert retro.origin_authors(ex) == ["acme", "rev", "unknown"]  # type: ignore[arg-type]
+    quiet = SimpleNamespace(_issue=None, record=SimpleNamespace(feedback=SimpleNamespace(kind="conflict", reviewer="x")))
+    assert retro.origin_authors(quiet) == []  # type: ignore[arg-type]
+
+
+def _owner_decision(vault: Vault) -> str:
+    return _merged_note(
+        vault, "owner-choice", kind="decision", trigger="answer", sources=[_owner_answer_source(vault)],
+        body="# Owner choice\n\nWe use the bus. Because it is simple.",
+    )
+
+
+def test_a_rewrite_of_an_owner_decision_waits_unless_it_adds_an_answer(vault: Vault, code: Path) -> None:
+    nid = _owner_decision(vault)
+    # a re-check style rewrite: same kind, same trigger and sources, new text
+    put(vault, "owner-choice", kind="decision", trigger="answer", sources=[_owner_answer_source(vault)],
+        body="# Owner choice\n\nWe use the queue now. Because the agent found it faster.")
+    commit(vault)
+    agent = Agent()
+    res = judge(vault, code, agent)
+    assert agent.calls == 0 and res.let_in == 0 and waiting(vault) == {nid}
+    assert brain_judged.reasons(vault, REPO)[f"{nid}.md"][1] == brain_judge.R_DECISION
+    assert "We use the bus" in (vault.path / f"{nid}.md").read_text()
+
+
+def test_a_change_of_kind_away_from_a_decision_waits(vault: Vault, code: Path) -> None:
+    nid = _owner_decision(vault)
+    put(vault, "owner-choice", kind="convention", sources=[_owner_answer_source(vault)],
+        body="# Owner choice\n\nWe use the queue now, always.")
+    commit(vault)
+    agent = Agent()
+    judge(vault, code, agent)
+    assert agent.calls == 0 and waiting(vault) == {nid}
+    assert brain_judged.reasons(vault, REPO)[f"{nid}.md"][1] == brain_judge.R_DECISION
+
+
+def test_a_rewrite_that_adds_a_new_owner_answer_goes_on_to_the_judge(vault: Vault, code: Path) -> None:
+    nid = _owner_decision(vault)
+    vault.write_raw("feedback", "answer 2", "text", repo=REPO, stem="a2", extra={"origin": "owner", "trigger": "answer"})
+    put(vault, "owner-choice", kind="decision", trigger="answer", sources=[_owner_answer_source(vault), "feedback/a2"],
+        body="# Owner choice\n\nWe use the queue now. You said so on the second question.")
+    commit(vault)
+    agent = Agent()
+    res = judge(vault, code, agent)
+    assert agent.calls == 1 and res.let_in == 1 and "queue now" in (vault.path / f"{nid}.md").read_text()
+
+
+def test_every_verdict_stays_in_the_file_including_the_earlier_asks(vault: Vault, code: Path) -> None:
+    nid = put(vault, "unsure")
+    commit(vault)
+    judge(vault, code, Agent({nid: ("ask", "", "Not sure.")}))
+    put(vault, "unsure", body="# unsure title\n\nA different text about unsure, rewritten.")
+    commit(vault)
+    judge(vault, code, Agent({nid: ("ask", "", "Still not sure.")}))
+    rows = [r for r in brain_judged.load(vault) if r["verdict"] == "ask"]
+    assert [r["reason"] for r in rows] == ["Not sure.", "Still not sure."] and all(r["cost_usd"] > 0 for r in rows)
+    assert brain_judged.reasons(vault, REPO)[f"{nid}.md"][1] == "Still not sure."
+
+
+def test_a_note_longer_than_the_judge_reads_waits(vault: Vault, code: Path) -> None:
+    nid = put(vault, "long", body="# Long\n\n" + "A sentence about the long note. " * 200)
+    short = put(vault, "short")
+    commit(vault)
+    agent = Agent()
+    judge(vault, code, agent)
+    assert waiting(vault) == {nid} and merged(vault, short)
+    assert brain_judged.reasons(vault, REPO)[f"{nid}.md"][1] == brain_judge.R_LONG
+    assert nid not in agent.prompts[0]
+
+
+def test_removing_a_retirement_stops_it_coming_back_and_the_judge_asks_before_retiring_again(vault: Vault, code: Path) -> None:
+    from mifal.db.engine import create_tables, make_engine
+
+    nid = _merged_note(vault, "oldhowto", kind="test-howto", updated="2020-01-01", verified="2020-01-01")
+    _propose_retire(vault, nid)
+    judge(vault, code, Agent())
+    (rec,) = vault.auto_merged(REPO)
+    vault.remove_auto_merged(rec.id, brain.BrainRefusal(code="wrong"), REPO)
+    assert merged(vault, nid) and brain_judged.dropped(vault, REPO) == []  # not listed as a dropped note
+    engine = make_engine(vault.path.parent / "unused2.sqlite")
+    create_tables(engine)
+    later = datetime.now(timezone.utc) + timedelta(days=10)
+    assert brain_recheck.propose_unused(vault, engine, REPO, later) == []
+    # the re-check pass can still propose it: the judge then asks
+    _propose_retire(vault, nid, "recheck")
+    agent = Agent()
+    judge(vault, code, agent)
+    assert agent.calls == 0 and merged(vault, nid)
+    assert brain_judged.reasons(vault, REPO)[f"repos/{REPO}/retired/oldhowto.md"][1] == brain_judge.R_KEPT
+
+
+def test_a_hold_is_written_before_the_model_call_and_survives_a_cancel(vault: Vault, code: Path, tmp_path: Path) -> None:
+    engine = _db(tmp_path, dict(number=8, title="theirs", author="stranger"))
+    foreign_entry = vault.write_raw("run", "theirs", "t", repo=REPO, stem="r-theirs", extra={"origin_tickets": [8]})
+    clean = put(vault, "clean-note")
+    commit(vault)
+    claims = put(vault, "claims-owner-source")  # written by the batch that read the stranger's text
+    commit(vault)
+    agent = Agent()
+    agent.boom = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(brain_judge.run(make_env(code, agent, engine), vault, REPO, [foreign_entry]))  # type: ignore[arg-type]
+    assert brain_judged.reasons(vault, REPO)[f"{claims}.md"][1] == brain_judge.R_BATCH
+    later = Agent()
+    judge(vault, code, later, engine)  # an hourly pass with no batch
+    assert merged(vault, clean) and not merged(vault, claims) and waiting(vault) == {claims}
+    # and the librarian rewriting the waiting note does not lift the hold
+    put(vault, "claims-owner-source", body="# claims title\n\nRewritten words for the claims note.")
+    commit(vault)
+    judge(vault, code, Agent(), engine)
+    assert waiting(vault) == {claims}
+    assert brain_judged.reasons(vault, REPO)[f"{claims}.md"][1] == brain_judge.R_BATCH
+
+
+def test_a_call_that_keeps_failing_ends_as_an_ask_after_three_tries(vault: Vault, code: Path) -> None:
+    nid = put(vault, "never-judged")
+    commit(vault)
+    for _ in range(brain_judged.MAX_TRIES - 1):
+        agent = _failing("error")
+        judge(vault, code, agent)
+        assert agent.calls == 1 and brain_judged.load(vault) == [] and brain_judge.unjudged(vault, REPO) == 1
+    agent = _failing("error")
+    res = judge(vault, code, agent)
+    assert agent.calls == 1 and res.asked == 1 and waiting(vault) == {nid}
+    assert brain_judged.reasons(vault, REPO)[f"{nid}.md"][1] == brain_judge.R_UNDECIDED
+    assert brain_judge.unjudged(vault, REPO) == 0
+    again = Agent()
+    judge(vault, code, again)
+    assert again.calls == 0 and waiting(vault) == {nid}  # no more paid calls for this text
