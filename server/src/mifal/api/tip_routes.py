@@ -75,6 +75,8 @@ def decide_rule(pm_id: IdParam, index: int, body: PostmortemRuleReq, request: Re
         pm, _ = tip_postmortem.decide_rule(ctx_of(request).engine, pm_id, index, body.action, body.text)
     except LookupError as exc:
         raise ApiError(404, "error: no such post-mortem rule. next: reload the page", "not_found") from exc
+    except tip_postmortem.AlreadyDecided as exc:
+        raise ApiError(409, f"error: this rule was already {exc}. next: reload the page", "already_decided") from exc
     except tip_rules.RulesFull as exc:
         raise ApiError(409, f"error: the repo has {tip_rules.MAX_RULES} rules already. next: remove one first", "rules_full") from exc
     except ValueError as exc:

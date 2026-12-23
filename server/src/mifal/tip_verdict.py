@@ -2,13 +2,13 @@
 
 | Verdict   | When |
 | Too low   | the tip was easy, and the Coder needed 3 or more rounds, or the run failed because of its code |
-| Too high  | the tip was hard, the Coder ran on medium, and one round was enough |
+| Too high  | the tip was hard, the Coder ran on medium, and one round was enough (the run did not stop for another reason) |
 | Right     | the tip was easy and the Coder needed 1 or 2 rounds; or the tip was hard, ran on medium, and needed 2 or more |
-| Can't tell| the tip was hard and the Coder ran on high, the owner changed the model or effort, or the run was cancelled |
+| Can't tell| the tip was hard and the Coder ran on high, the owner changed the model or effort, the run was cancelled, or it failed for a reason other than its code (a limit, the environment, a conflict, a flaky test) and the rounds had not proved the tip |
 
 A round is a finished Coder step. Only rounds caused by the code count (a failed check, or a review that asked for
 changes); a round for a known flaky test, an environment problem, a usage limit, a merge conflict or the owner's own new
-wish does not. The owner may correct a verdict (kept in the repo's settings rows); the correction wins."""
+wish does not. What the counted rounds already proved stays, also when the run stopped later. The owner may correct a verdict (kept in the repo's settings rows); the correction wins."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
@@ -25,7 +25,7 @@ from sqlmodel import Session
 from . import dashboard_effort
 from .db import SettingRow
 from .runtime.coder_tip import family
-from .runtime.paths import RuntimePaths
+from .runtime.paths import VERDICT_JSON, RuntimePaths
 from .runtime.states import is_succeeded_or_failed
 from .schemas import TipCorrection, TipRound, TipVerdictRow
 
@@ -42,6 +42,9 @@ _NOT_COUNTED = {
     "conflict": "a merge conflict",
     "sendback": "the owner's own new wish",
 }
+#: a finding's title in a round's cause, and the first line of a failed check's summary
+_FINDING_MAX, _CHECK_MAX = 120, 160
+_SEVERITY = {"blocking": 0, "should_fix": 1, "nice_to_have": 2}
 _lock = threading.Lock()
 
 
@@ -98,7 +101,34 @@ def take_back(engine: Engine, ref: str) -> bool:
 # ------------------------------------------------------------------ rounds and the verdict
 
 
-def _cause(steps: list[dict]) -> tuple[str, str, bool]:
+def _one_line(text: object, limit: int) -> str:
+    """The first non-empty line of a text, as plain text, cut to `limit` characters."""
+    for line in str(text or "").splitlines():
+        line = " ".join(line.split())
+        if line:
+            return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
+    return ""
+
+
+def _top_finding(path: Path | None) -> tuple[str, int] | None:
+    """(title of the most severe finding, how many others) from a step's verdict.json; None when it can't be read."""
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    found = data.get("findings") if isinstance(data, dict) else None
+    if not isinstance(found, list):
+        return None
+    items = [f for f in found if isinstance(f, dict) and _one_line(f.get("summary"), _FINDING_MAX)]
+    if not items:
+        return None
+    top = min(items, key=lambda f: _SEVERITY.get(f.get("severity"), len(_SEVERITY)))  # min keeps the first of a tie
+    return _one_line(top.get("summary"), _FINDING_MAX), len(found) - 1
+
+
+def _cause(steps: list[dict], step_dir: Callable[[str], Path] | None = None) -> tuple[str, str, bool]:
     """(kind, text, counts) of the steps between two Coder rounds: the first one that counts, else the first that does not."""
     skipped: tuple[str, str, bool] | None = None
     for s in steps:
@@ -113,8 +143,15 @@ def _cause(steps: list[dict]) -> tuple[str, str, bool]:
             elif s.get("failure_category") == "environment":
                 kind = "environment"
             else:
-                return "check", f"{name}: the {s.get('check_kind') or 'check'} check failed", True
+                text = f"{name}: the {s.get('check_kind') or 'check'} check failed"
+                detail = _one_line(s.get("summary"), _CHECK_MAX)
+                return "check", text + (f" ({detail})" if detail else ""), True
         elif s.get("role") == "reviewer" and s.get("verdict") == "request_changes":
+            sid = s.get("id")
+            top = _top_finding(step_dir(sid) / VERDICT_JSON) if step_dir and isinstance(sid, str) and sid else None
+            if top is not None:
+                title, more = top
+                return "review", f"{name}: {title}" + (f" (+{more} more)" if more else ""), True
             title = " ".join(str(s.get("summary") or "").split())[:160]
             return "review", f"{name} asked for changes" + (f": {title}" if title else ""), True
         else:
@@ -126,7 +163,8 @@ def _cause(steps: list[dict]) -> tuple[str, str, bool]:
     return "unknown", "no failed check or review is recorded before it", True
 
 
-def rounds_of(data: dict) -> list[TipRound]:
+def rounds_of(data: dict, step_dir: Callable[[str], Path] | None = None) -> list[TipRound]:
+    """The Coder's rounds; `step_dir(step id)` lets a review round name its most severe finding."""
     steps = sorted((s for s in data.get("steps") or [] if isinstance(s, dict)), key=lambda s: s.get("index") or 0)
     coder = [s for s in steps if s.get("role") == "coder" and is_succeeded_or_failed(s.get("status"))]
     fb = data.get("feedback") if isinstance(data.get("feedback"), dict) else {}
@@ -141,39 +179,55 @@ def rounds_of(data: dict) -> list[TipRound]:
             continue
         between = [s for s in steps if (coder[i - 1].get("index") or 0) < (s.get("index") or 0) < (c.get("index") or 0)
                    and s.get("role") != "coder"]
-        kind, text, counts = _cause(between)
+        kind, text, counts = _cause(between, step_dir)
         out.append(TipRound(n=i + 1, kind=kind, text=text, counts=counts))
     return out
 
 
-def _code_failure(data: dict) -> bool:
-    """The run failed and nothing says it was not the code's fault."""
+def _stopped_for(data: dict) -> tuple[bool, str | None]:
+    """(failed because of the code, why it stopped for another reason in words). A run that did not fail is (False, None)."""
     if data.get("status") != "failed":
-        return False
+        return False, None
     err = data.get("error") if isinstance(data.get("error"), dict) else {}
     reason = str(err.get("reason") or "")
-    if reason.startswith("limit:") or "usage_limit" in reason or "environment" in reason:
-        return False
+    if "usage_limit" in reason:
+        return False, "The run stopped at the usage limit, so it says nothing about the tip."
+    if reason.startswith("limit:agent_timeout"):
+        return False, "The run stopped at its time limit, so it says nothing about the tip."
+    if reason.startswith("limit:"):
+        return False, "The run stopped at a limit, so it says nothing about the tip."
+    if "environment" in reason:
+        return False, "The run failed for an environment problem, so it says nothing about the tip."
     fb = data.get("feedback") if isinstance(data.get("feedback"), dict) else {}
     if fb.get("kind") == "conflict":
-        return False
+        return False, "The run failed on a merge conflict, so it says nothing about the tip."
     for s in data.get("steps") or []:
-        if isinstance(s, dict) and s.get("status") == "failed" and (
-            s.get("flaky_known") or s.get("failure_category") in ("environment", "preexisting")
-        ):
-            return False
-    return True
+        if isinstance(s, dict) and s.get("status") == "failed":
+            if s.get("flaky_known"):
+                return False, "The run failed on a known flaky test, so it says nothing about the tip."
+            if s.get("failure_category") in ("environment", "preexisting"):
+                return False, "The run failed for a problem that was not its code, so it says nothing about the tip."
+    return True, None
 
 
-def decide(*, hard: bool, ran_high: bool, changed: bool, cancelled: bool, counted: int, code_failed: bool) -> tuple[str, str]:
-    """(verdict, reason) by the table."""
+def decide(
+    *, hard: bool, ran_high: bool, changed: bool, cancelled: bool, counted: int, code_failed: bool, stopped: str | None = None,
+) -> tuple[str, str]:
+    """(verdict, reason) by the table. `stopped` is the reason, in words, of a failure that was not the code's."""
     if cancelled:
         return "cant_tell", "The run was cancelled, so it says nothing about the tip."
     if changed:
         return "cant_tell", "The owner changed the model or effort, so the tip did not decide what ran."
+    if stopped:  # what the rounds already proved stays
+        if not hard and counted >= 3:
+            return "too_low", f"The tip was easy, but the Coder needed {counted} rounds."
+        if hard and not ran_high and counted >= 2:
+            return "right", f"The tip was hard, the Coder ran on medium and needed {counted} rounds."
     if hard:
         if ran_high:
             return "cant_tell", "The tip was hard and the Coder ran on high: nobody knows how medium would have done."
+        if stopped:
+            return "cant_tell", stopped
         if counted <= 1 and not code_failed:
             return "too_high", "The tip was hard, the Coder ran on medium, and one round was enough."
         if counted <= 1:
@@ -181,6 +235,8 @@ def decide(*, hard: bool, ran_high: bool, changed: bool, cancelled: bool, counte
         return "right", f"The tip was hard, the Coder ran on medium and needed {counted} rounds."
     if counted >= 3:
         return "too_low", f"The tip was easy, but the Coder needed {counted} rounds."
+    if stopped:
+        return "cant_tell", stopped
     if code_failed:
         return "too_low", "The tip was easy, but the run failed because of its code."
     return "right", f"The tip was easy and the Coder needed {counted} round{'s' if counted != 1 else ''}."
@@ -190,21 +246,24 @@ def _fmt(model: object, effort: object) -> str:
     return " · ".join(p for p in (family(model if isinstance(model, str) else None), effort if isinstance(effort, str) else None) if p)
 
 
-def row_of(data: dict, ticket: str, seq: int, fixes: dict[str, TipCorrection] | None = None) -> TipVerdictRow | None:
+def row_of(
+    data: dict, ticket: str, seq: int, fixes: dict[str, TipCorrection] | None = None, paths: RuntimePaths | None = None,
+) -> TipVerdictRow | None:
     """The row of one run.json; None for a run without a tip or one that has not finished."""
     run = dashboard_effort.parse_run(data)
     if run is None:
         return None
     tip = data["coder_tip"]
-    rounds = rounds_of(data)
+    rounds = rounds_of(data, (lambda sid: paths.step_dir(ticket, seq, sid)) if paths else None)
     counted = max(1, sum(r.counts for r in rounds)) if rounds else 1
     coder = [s for s in data.get("steps") or [] if isinstance(s, dict) and s.get("role") == "coder"]
     last = max(coder, key=lambda s: (s.get("index") or 0), default=None)
     ran = _fmt(last.get("model") or last.get("model_started"), last.get("effort")) if last else ""
+    code_failed, stopped = _stopped_for(data)
     verdict, reason = decide(
         hard=dashboard_effort._is_hard_tip(tip),  # noqa: SLF001
         ran_high=run.group == "hard_high", changed=run.group is None or bool(data.get("model_changes")),
-        cancelled=data.get("status") == "cancelled", counted=counted, code_failed=_code_failure(data),
+        cancelled=data.get("status") == "cancelled", counted=counted, code_failed=code_failed, stopped=stopped,
     )
     ref = f"{ticket}/{seq}"
     fix = (fixes or {}).get(ref)
@@ -227,7 +286,7 @@ def rows_for(items: list[tuple[RuntimePaths, str, int]], fixes: dict[str, TipCor
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        row = row_of(data, ticket, seq, fixes)
+        row = row_of(data, ticket, seq, fixes, paths)
         if row is not None:
             out.append(row)
     out.sort(key=lambda r: (r.started_at or "", r.ticket, r.seq), reverse=True)

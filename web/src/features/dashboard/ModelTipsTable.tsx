@@ -45,7 +45,7 @@ export function ModelTipsTable({ groups }: { groups: DashTipGroup[] }) {
                   {g.runs.map((r) => (
                     <tr key={`${r.repo}:${r.ticket}:${r.seq}`} data-testid="model-tips-row" className="border-b last:border-0">
                       <th scope="row" className={cn(cell, 'text-left font-medium')}>
-                        <Link className="underline-offset-2 hover:underline" to={repoPath(r.repo, `/runs/${encodeURIComponent(r.ticket)}/${r.seq}`)}>
+                        <Link className="inline-flex items-center underline-offset-2 hover:underline touch-target" to={repoPath(r.repo, `/runs/${encodeURIComponent(r.ticket)}/${r.seq}`)}>
                           {r.repo_name || r.repo} #{r.ticket}
                         </Link>
                       </th>
