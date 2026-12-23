@@ -660,15 +660,13 @@ async def _judge_stability(
                 changed.append(tid)
             elif kind == "older":
                 older.append(tid)
-    recorded: list[str] = []
-    for tid in older:
-        recorded += await _record_unstable(ex, step, number, head, run_url, tid, report)
+    coder = ex._fail_coder(step.node_id)
+    capped = bool(changed) and (r.stability_rounds >= _STABILITY_ROUNDS_MAX or coder is None)
+    # one batch through the mass-flake guard: the older tests, and the changed ones when no Coder round is left
+    recorded = await _record_unstable(ex, step, number, head, run_url, older + (changed if capped else []), report)
     if not changed:
         return None, recorded, 0
-    coder = ex._fail_coder(step.node_id)
-    if r.stability_rounds >= _STABILITY_ROUNDS_MAX or coder is None:
-        for tid in changed:
-            recorded += await _record_unstable(ex, step, number, head, run_url, tid, report)
+    if capped:
         why = f"{len(changed)} changed test{'s' if len(changed) != 1 else ''} still not stable: {', '.join(changed[:5])}"
         ex._event("warning", why + (" after the Coder's rounds" if coder is not None else ""), step=step.id, pr=number)
         return None, recorded, len(changed)
@@ -700,21 +698,28 @@ async def _judge_stability(
 
 
 async def _record_unstable(
-    ex: "RunExecutor", step: StepRecord, number: int, head: str, run_url: str, tid: str, report: stability.Report,
+    ex: "RunExecutor", step: StepRecord, number: int, head: str, run_url: str, tids: list[str], report: stability.Report,
 ) -> list[str]:
-    """A test the stability job found not stable goes to the flaky registry (through the guard); its id when recorded."""
+    """Tests the stability job found not stable go to the flaky registry through the guard, as one batch (so that a broken
+    round with many failures trips the mass-flake guard); the ids recorded."""
     r, env = ex.record, ex.env
+    if not tids:
+        return []
+    ids = [flaky.clean_id(t) for t in tids]
     try:
-        allowed = await asyncio.to_thread(
-            flaky_guard.admit, env.engine, "stability", head, [flaky.clean_id(tid)], retried=1, on_change=env.bus.attention,
-            run=f"{r.ticket}/{r.seq}", event=lambda kind, msg: ex._event(kind, msg, step=step.id))
+        allowed = set(await asyncio.to_thread(
+            flaky_guard.admit, env.engine, "stability", head, ids, retried=len(ids),
+            excerpts={t: report.text.get(o, "") for t, o in zip(ids, tids)}, on_change=env.bus.attention,
+            run=f"{r.ticket}/{r.seq}", event=lambda kind, msg: ex._event(kind, msg, step=step.id)))
     except Exception:  # noqa: BLE001 - the registry never fails a green run
-        log.exception("could not check the unstable test %s", tid)
+        log.exception("could not check the unstable tests of %s", head[:7])
         return []
-    if not allowed:
-        return []
-    await _record_flake(ex, step, number, head, run_url, tid, "stability", False, report.text.get(tid, ""))
-    return [flaky.clean_id(tid)]
+    done: list[str] = []
+    for tid, cid in zip(tids, ids):
+        if cid in allowed:
+            await _record_flake(ex, step, number, head, run_url, tid, "stability", False, report.text.get(tid, ""))
+            done.append(cid)
+    return done
 
 
 async def _changed_or_older(ex: "RunExecutor", worktree: Any, head_ref: str, base_ref: str, tid: str) -> str | None:

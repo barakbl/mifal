@@ -71,6 +71,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "f8ae92b50d58b3bd841331a3b065b23a591543307545bb5eed0f95ebfefb883d",  # #624: commits the fragment
         "790d576a0cb90deeb0c41c20ff61d314efcdbaead7d34b674cace620abae2cec",  # what makes a test flaky: the clock and the background jobs
         "6d5b09b784597e5c458fba4930e09a426c6e84c048d266fce2a5db3d3a99eb75",  # #1373: no short number checked as missing from a whole dump
+        "af91dc9175ff90d28ff8eb6b5a129760833414a8fb37da15735898e7a421acc3",  # #1373: the same text with the 5.5 model ids
     }),
     "agent-reviewer.md": frozenset({
         # every version since the first: the list began with #624, so a repo set up before it kept its first reviewer for good

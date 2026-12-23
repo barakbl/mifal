@@ -155,6 +155,20 @@ def test_a_changed_test_and_an_older_one_together_go_to_the_coder_and_the_older_
     run(main())
 
 
+def test_many_older_failures_look_like_an_environment_problem_and_none_is_recorded(tmp_path, monkeypatch):
+    async def main():
+        h = Harness(tmp_path)
+        ids = [f"tests/test_many.py::test_n{i}" for i in range(flaky.OVERLOAD_RETRIES + 1)]
+        src = "".join(f"def test_n{i}():\n    assert 1\n\n\n" for i in range(len(ids)))
+        files = {(HEAD, "server/tests/test_many.py"): src, (BASE, "server/tests/test_many.py"): src}
+        out = await gate(h, monkeypatch, tmp_path, artifact=report(*ids), files=files)
+        assert out.outcome == "pass" and out.step.ci_flaky == []
+        assert all(flaky.get(h.engine, t) is None for t in ids)
+        assert any(kind == "warning" and "environment problem" in msg for kind, msg in out.events)
+
+    run(main())
+
+
 @pytest.mark.parametrize("artifact", [None, "not json", "[]", report(CHANGED, complete=False), report(complete=True)])
 def test_a_missing_unreadable_incomplete_or_clean_report_changes_nothing(tmp_path, monkeypatch, artifact):
     async def main():
