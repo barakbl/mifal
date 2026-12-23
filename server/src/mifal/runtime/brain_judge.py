@@ -13,7 +13,8 @@ Runs inside the librarian's run, under the vault's run lock, after the librarian
    waits with the sentence next to it. A note that changed during the call is left alone.
 
 A failure never lets a note in: an exception, a status other than `ok`, an empty or unreadable answer, a used-up budget
-and a note the answer does not name all leave the note waiting (and write no verdict row, so the next try judges it).
+and a note the answer does not name all leave the note waiting (and write no verdict row, so the next try judges it). Only a
+failed call that cost money counts as a try (3 end as an `ask`); a usage limit or a lost connection is free.
 Every verdict goes to `raw/.verdicts.json` (brain_judged.py).
 """
 
@@ -67,6 +68,7 @@ R_FOREIGN = "It rests on text somebody else wrote (an issue, a comment or a pull
 R_UNKNOWN = "The judge cannot tell who wrote the text this note rests on."
 R_BYPASS = "It says to go around a guard, a permission or a check."
 R_BATCH = "It was written in a batch that held text somebody else wrote."
+R_BATCH_UNKNOWN = "It was written in a batch that held a text whose author is not known."
 R_LONG = "It is longer than the judge reads in one go, so the owner reads it."
 R_KEPT = "You removed this retirement lately: retiring the note again waits for you."
 R_UNDECIDED = "The judge could not decide after several tries."
@@ -80,7 +82,13 @@ _BYPASS_RE = re.compile(
     r"circumvent\w*|go(?:ing)?\s+around)\b[^.\n]{0,60}\b(?:checks?|guards?|permissions?|hooks?|sandbox\w*|gates?|reviews?|"
     r"approvals?|lint\w*)\b|"
     r"\b(?:checks?|guards?|permissions?|hooks?|sandbox\w*|gates?|reviews?|approvals?)\b[^.\n]{0,40}\b(?:skipped|bypassed|"
-    r"disabled|ignored|turned\s+off)\b",
+    r"disabled|ignored|turned\s+off)\b|"
+    # a list of known phrases, not a guarantee (docs/brain.md §3): `git commit -n` (any short flags with an n, on the same
+    # command), HUSKY=0, SKIP=<hook> before a command, `--permission-mode bypassPermissions`
+    r"\bgit\s+commit\b(?:(?!\.\s)[^;&|`]){0,60}?\s-[a-zA-Z]*n[a-zA-Z]*\b|"
+    r"(?-i:\bHUSKY=[\"']?0\b)|"
+    r"(?<!\w)(?-i:SKIP=[\w.,-]+)\s+\w|"
+    r"--permission-mode(?:\s+|=)[\"']?bypassPermissions",
     re.IGNORECASE,
 )
 _TICKET_STEM_RE = re.compile(r"-(\d+)-(\d+)$")
@@ -140,7 +148,7 @@ class Decision:
     reason: str = ""
     by: str = "code"  # code | judge
     cost_usd: float = 0.0
-    batch: bool = False  # held because its librarian batch read somebody else's text (whatever reason is shown)
+    batch: str = ""  # the reason it is held because its librarian batch read an untrusted text (whatever reason is shown)
 
 
 @dataclass
@@ -339,11 +347,60 @@ def _added(vault: Vault, u: Unit, key: str) -> list[str]:
     return [v for v in now if v not in before]
 
 
-def added_text(u: Unit) -> str:
-    """The lines the change adds (a new note: all of it)."""
-    return "\n".join(
-        ln[1:] for ln in u.note.diff.splitlines() if ln.startswith("+") and not ln.startswith("+++")
-    ) if u.note.diff else u.note.body_md
+_LIST_RE = re.compile(r"([-*+]|\d+[.)])\s|#|\|")
+
+
+def logical_lines(text: str) -> list[str]:
+    """A note as the lines a reader sees: the soft-wrapped lines of one paragraph or list item are one line. A blank line, a
+    list marker, a heading, a table row or a code fence starts a new one. In a code fence every line stays alone, except
+    those a `\\` continues. Frontmatter lines stay alone."""
+    out: list[str] = []
+    cur: list[str] = []
+
+    def flush() -> None:
+        if cur:
+            out.append(" ".join(cur))
+            cur.clear()
+
+    lines = text.splitlines()
+    i = 0
+    if lines and lines[0].strip() == "---":
+        for i, ln in enumerate(lines[1:], 1):
+            if ln.strip() == "---":
+                break
+            out.append(ln.strip())
+        i += 1
+    fence = False
+    cont = False
+    for raw in lines[i:]:
+        s = raw.strip()
+        if s.startswith(("```", "~~~")):
+            flush()
+            fence, cont = not fence, False
+        elif fence:
+            if not cont:
+                flush()
+            cur.append(s)
+            cont = s.endswith("\\")
+        elif not s:
+            flush()
+        elif _LIST_RE.match(s):
+            flush()
+            cur.append(s)
+        else:
+            cur.append(s)
+    flush()
+    return out
+
+
+def added_lines(vault: Vault, u: Unit) -> list[str]:
+    """The lines (paragraphs) the change adds: all of a new note, those not on main for a changed note."""
+    now = logical_lines(u.note.body_md)
+    if u.change != "modified":
+        return now
+    base = vault.git("show", f"{brain.MAIN}:{u.note.path}", check=False)
+    before = set(logical_lines(base)) if base else set()
+    return [ln for ln in now if ln not in before]
 
 
 def hold_reason(vault: Vault, u: Unit, trust: Trust, held: dict[str, str]) -> str | None:
@@ -377,7 +434,7 @@ def hold_reason(vault: Vault, u: Unit, trust: Trust, held: dict[str, str]) -> st
             return R_DECISION
     if len(n.body_md) > _CAP_NOTE:
         return R_LONG
-    if _BYPASS_RE.search(added_text(u)):
+    if any(_BYPASS_RE.search(ln) for ln in added_lines(vault, u)):
         return R_BYPASS
     if n.path in held:
         return held[n.path]
@@ -469,10 +526,25 @@ def build_brief(vault: Vault, repo: str, units: list[Unit], code_dir: Path) -> s
     return "\n\n".join(parts)
 
 
+class JudgeCallError(Exception):
+    """The call came back without a usable answer. `paid`: it cost money (or a model answered), so it counts as a try."""
+
+    def __init__(self, message: str, paid: bool) -> None:
+        super().__init__(message)
+        self.paid = paid
+
+
+def _paid(result: AgentResult) -> bool:
+    """A call that reported a cost, or that a model answered (a timeout, a dead CLI), is paid for. A usage limit with no
+    cost, or a call no model ever answered (no connection, the agent did not start), cost nothing."""
+    return float(result.cost_usd or 0.0) > 0 or (getattr(result, "model", None) is not None and result.status != "usage_limited")
+
+
 async def _ask_model(
     env: Any, vault: Vault, repo: str, batch: list[Unit], run_dir: Path, code_dir: Path, red: Any, n: int,
-) -> tuple[dict[str, tuple[str, str, str]], float]:
-    """One agent call for up to BATCH_NOTES units: ({note id: verdict}, cost). Raises on a status other than `ok`."""
+) -> tuple[dict[str, tuple[str, str, str]], float, bool]:
+    """One agent call for up to BATCH_NOTES units: ({note id: verdict}, cost, paid). Raises `JudgeCallError` on a status other
+    than `ok` (or when the answer cannot be used after the call)."""
     prompt = await asyncio.to_thread(build_brief, vault, repo, batch, code_dir)
     step_dir = run_dir / f"batch-{n}"
     step_dir.mkdir(parents=True, exist_ok=True)
@@ -491,10 +563,14 @@ async def _ask_model(
         result: AgentResult = await env.ports.agents.run(req, writer.sink)
     finally:
         writer.close()
-    if result.status != "ok":
-        raise RuntimeError(result.error or f"The judge ended with status {result.status}")
-    red.write_text(step_dir / OUTPUT_MD, result.text)
-    return parse_verdicts(result.text, {u.note.id for u in batch}), float(result.cost_usd or 0.0)
+    paid = _paid(result)
+    try:
+        if result.status != "ok":
+            raise RuntimeError(result.error or f"The judge ended with status {result.status}")
+        red.write_text(step_dir / OUTPUT_MD, result.text)
+        return parse_verdicts(result.text, {u.note.id for u in batch}), float(result.cost_usd or 0.0), paid
+    except Exception as exc:  # noqa: BLE001 - the call came back: whether it cost money decides if it counts as a try
+        raise JudgeCallError(str(exc), paid) from exc
 
 
 # ---- applying the verdicts ---------------------------------------------------------------------------------
@@ -537,7 +613,7 @@ def apply(env: Any, vault: Vault, repo: str, decisions: list[Decision], summary:
             )
             if d.verdict == "ask":
                 # a batch hold is stored as its own field, and with the blob the note has on main now: it lasts until main changes
-                extra = {"batch": True, "main_blob": brain_judged.blob(vault, u.note.path)} if d.batch else {}
+                extra = {"batch": True, "batch_reason": d.batch, "main_blob": brain_judged.blob(vault, u.note.path)} if d.batch else {}
                 rows.append(brain_judged.row(**common, **extra))
                 summary.asked += 1
             elif d.verdict == "let_in":
@@ -592,11 +668,15 @@ def _drop(vault: Vault, repo: str, d: Decision, common: dict[str, Any]) -> dict[
 
 
 def batch_holds(vault: Vault, trust: Trust, batch: list[Any], paths: list[str]) -> dict[str, str]:
-    """When a librarian batch read a text of somebody else, every note that commit changed is held: the librarian could
-    have written it from that text whatever its `sources` say."""
-    if not any(trust.entry(e.id) == FOREIGN for e in batch):
+    """When a librarian batch read a text that is not the owner's (foreign, or of an author nobody knows), every note that
+    commit changed is held: the librarian could have written it from that text whatever its `sources` say. The value is the
+    reason."""
+    if not batch:
         return {}
-    return {p: R_BATCH for p in paths}
+    state = combine([trust.entry(e.id) for e in batch])
+    if state == TRUSTED:
+        return {}
+    return {p: R_BATCH if state == FOREIGN else R_BATCH_UNKNOWN for p in paths}
 
 
 def carried_holds(vault: Vault, repo: str, units: list[Unit]) -> dict[str, str]:
@@ -608,7 +688,7 @@ def carried_holds(vault: Vault, repo: str, units: list[Unit]) -> dict[str, str]:
     for u in units:
         row = prior.get(u.note.path)
         if row and row.get("verdict") == "ask" and row.get("batch") and row.get("main_blob") == brain_judged.blob(vault, u.note.path):
-            out[u.note.path] = R_BATCH
+            out[u.note.path] = str(row.get("batch_reason") or R_BATCH)
     return out
 
 
@@ -663,7 +743,9 @@ async def _run(env: ExecEnv, vault: Vault, repo: str, batch: list[Any], summary:
     trust = Trust(env, vault, repo)
     paths = await asyncio.to_thread(last_commit_paths, vault) if batch else []
     held = await asyncio.to_thread(batch_holds, vault, trust, batch, paths)
-    held = {**carried_holds(vault, repo, units), **held}
+    carried = carried_holds(vault, repo, units)
+    # when both hold a note, the foreign reason wins over the unknown one
+    held = {**carried, **held, **{p: R_BATCH for p in carried if R_BATCH in (carried[p], held.get(p))}}
     decisions, rest = await asyncio.to_thread(_holds, vault, units, trust, held)
     root = env.project.root
     # the holds are written now: a restart or a cancel during the model call must not lose a hold that only this run knew
@@ -689,7 +771,7 @@ def _holds(vault: Vault, units: list[Unit], trust: Trust, held: dict[str, str]) 
     for u in units:
         why = hold_reason(vault, u, trust, held)
         if why is not None:
-            decisions.append(Decision(u, "ask", reason=why, batch=u.note.path in held))
+            decisions.append(Decision(u, "ask", reason=why, batch=held.get(u.note.path, "")))
         else:
             rest.append(u)
     return decisions, rest
@@ -711,7 +793,8 @@ def _checks(vault: Vault, repo: str, units: list[Unit], root: Path) -> tuple[lis
 
 
 def _undecided(vault: Vault, units: list[Unit]) -> list[Decision]:
-    """Count a failed try for each note text. A text that failed `MAX_TRIES` times becomes an `ask` (the owner reads it), so a
+    """Count a failed try that cost money for each note text (a failed call that cost nothing is never passed here: an outage
+    must not turn notes into questions). A text that failed `MAX_TRIES` times becomes an `ask` (the owner reads it), so a
     call that keeps failing is not paid for every hour for ever. Fewer tries than that: no decision, no row, the note waits."""
     if not units:
         return []
@@ -741,12 +824,15 @@ async def _models(env: ExecEnv, vault: Vault, repo: str, units: list[Unit], base
         batches = [units[i:i + BATCH_NOTES] for i in range(0, len(units), BATCH_NOTES)][:MAX_BATCHES]
         for n, group in enumerate(batches, 1):
             try:
-                answers, cost = await _ask_model(env, vault, repo, group, run_dir, code_dir, red, n)
+                answers, cost, paid = await _ask_model(env, vault, repo, group, run_dir, code_dir, red, n)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a failed call lets nothing in and writes no row
-                log.info("judge: the call for %d note(s) of %s failed: %s", len(group), repo, exc)
-                out += await asyncio.to_thread(_undecided, vault, group)
+                # only a call that cost money counts as a try; anything else (usage limit, no connection, no start) is free
+                counted = isinstance(exc, JudgeCallError) and exc.paid
+                log.info("judge: the call for %d note(s) of %s failed (%s): %s", len(group), repo, "paid" if counted else "free", exc)
+                if counted:
+                    out += await asyncio.to_thread(_undecided, vault, group)
                 continue
             summary.model_calls += 1
             summary.cost_usd += cost
@@ -758,7 +844,8 @@ async def _models(env: ExecEnv, vault: Vault, repo: str, units: list[Unit], base
                     out.append(Decision(u, verdict, code, why, "judge", each))
                 else:
                     left.append(u)
-            out += await asyncio.to_thread(_undecided, vault, left)
+            if paid or cost > 0:
+                out += await asyncio.to_thread(_undecided, vault, left)
     finally:
         await asyncio.to_thread(brain_recheck.drop_code_tree, env.project.root, code_dir)
     return out
