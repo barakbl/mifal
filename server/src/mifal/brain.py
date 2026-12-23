@@ -712,47 +712,102 @@ class Vault:
 
     def record_refusal(
         self, path: str, title: str, kind: str, text: str, refusal: BrainRefusal, repo: str | None,
-    ) -> None:
+        author: str | None = None,
+    ) -> str:
         """Save why a note was refused to raw/feedback/ (title, kind, reason and the note's text), and mark the raw
         entries the note came from refused. The feedback entry is not a source for the librarian: it reads the newest
-        refusals in its brief (`recent_refusals`)."""
+        refusals in its brief (`recent_refusals`). `author` is "judge" for a note the judge dropped (Auto approval); a
+        person's refusal has none. Returns the feedback entry's id."""
         meta, note_body = split_frontmatter(text)
         reason = refusal.code.replace("_", " ") + (f": {refusal.text.strip()}" if refusal.text.strip() else "")
+        who = "The judge" if author == "judge" else "The owner"
         body = (
-            f"The owner refused the note `{path}`.\n\nTitle: {title}\nKind: {kind or '(none)'}\nReason: {reason}\n\n"
+            f"{who} refused the note `{path}`.\n\nTitle: {title}\nKind: {kind or '(none)'}\nReason: {reason}\n\n"
             f"The note:\n\n{note_body.strip()[:REFUSAL_NOTE_CHARS]}"
         )
         entry = self.write_raw(
             "feedback", f"Refused: {title}", body, repo=repo, stem=f"{utc_now_iso()[:10]}-refused-{path[:-3] if path.endswith('.md') else path}",
             extra={
                 "refused": True, "note_title": title[:200], "note_kind": kind, "code": refusal.code,
-                "reason": refusal.text.strip()[:300],
+                "reason": refusal.text.strip()[:300], **({"author": author} if author else {}),
             },
         )
         self.mark_ingested([entry.id])
         sources = meta.get("sources")
         if isinstance(sources, list):
             self.mark_refused([str(i) for i in sources if isinstance(i, str)])
+        return entry.id
+
+    # ---- the judge's refusals (Auto approval, docs/brain.md §3) ---------------------------------
+
+    def _overruled_path(self) -> Path:
+        return self.path / "raw" / ".overruled.json"
+
+    def overruled(self) -> set[str]:
+        """Feedback entries of refusals the owner overruled with "Let it in anyway": they no longer count as refusals."""
+        try:
+            return {str(i) for i in json.loads(self._overruled_path().read_text(encoding="utf-8"))}
+        except (OSError, ValueError, TypeError):
+            return set()
+
+    def mark_overruled(self, entry_id: str) -> None:
+        with self.lock:
+            _guard(self.path)
+            atomic_write(self._overruled_path(), json.dumps(sorted(self.overruled() | {entry_id})))
+
+    def unrefuse(self, ids: list[str]) -> None:
+        """Raw entries a dropped note was compiled from count as compiled again (the drop was overruled)."""
+        with self.lock:
+            _guard(self.path)
+            real = {i for i in ids if self.read_raw(i) is not None}
+            if not real:
+                return
+            atomic_write(self._refused_path(), json.dumps(sorted(self.refused() - real)))
+            atomic_write(self._ingested_path(), json.dumps(sorted(self.ingested() | real)))
+
+    def drop_pending(self, paths: list[str]) -> bool:
+        """Take the pending changes of `paths` off the pending branch: each file goes back to what the merged vault has
+        (an added one is removed) and the pending branch is committed. True when something changed."""
+        with self.lock:
+            _guard(self.path)
+            if not self.has_pending():
+                return False
+            if not self.worktree.exists():
+                self.ensure_pending()
+            base = self.git("merge-base", MAIN, PENDING).strip()
+            for rel in paths:
+                if self.git("ls-tree", "--name-only", base, "--", rel, check=False).strip():
+                    self.git("checkout", base, "--", rel, cwd=self.worktree)
+                else:
+                    self.git("rm", "-q", "-f", "--", rel, cwd=self.worktree, check=False)
+            return self._commit_all("Drop notes the judge refused", cwd=self.worktree)
 
     def record_keep(
         self, path: str, title: str, kind: str, refusal: BrainRefusal, repo: str | None, *, retired: bool = False,
-    ) -> None:
+        author: str | None = None,
+    ) -> str:
         """The owner refused to retire the note at `path`: keep it (with `retired`, refused to restore it: keep it
         retired). Saved to raw/feedback/ as "the owner keeps the note"
         with the reason. It is not a refusal of the note: `recent_refusals` and `refused_titles` do not list it, and
         the raw entries the note came from stay as they are."""
         reason = refusal.code.replace("_", " ") + (f": {refusal.text.strip()}" if refusal.text.strip() else "")
-        body = f"The owner keeps the note `{path}`{' retired' if retired else ''}.\n\nTitle: {title}\nKind: {kind or '(none)'}\nReason: {reason}\n"
+        who = "The judge" if author == "judge" else "The owner"
+        body = f"{who} keeps the note `{path}`{' retired' if retired else ''}.\n\nTitle: {title}\nKind: {kind or '(none)'}\nReason: {reason}\n"
         entry = self.write_raw(
             "feedback", f"Kept: {title}", body, repo=repo, stem=f"{utc_now_iso()[:10]}-kept-{path[:-3] if path.endswith('.md') else path}",
-            extra={"keeps": True, "note_title": title[:200], "note_kind": kind, "code": refusal.code, "reason": refusal.text.strip()[:300]},
+            extra={
+                "keeps": True, "note_title": title[:200], "note_kind": kind, "code": refusal.code,
+                "reason": refusal.text.strip()[:300], **({"author": author} if author else {}),
+            },
         )
         self.mark_ingested([entry.id])
+        return entry.id
 
     def recent_refusals(self, repo: str | None, limit: int = 10) -> list[str]:
         """The newest refusals of `repo` as one line each: `title (kind): code, text`."""
         found: list[tuple[str, str]] = []
         folder = self.path / "raw" / RAW_KINDS["feedback"]
+        overruled = self.overruled()
         for p in folder.glob("*.md") if folder.is_dir() else []:
             try:
                 meta, _ = split_frontmatter(p.read_text(encoding="utf-8", errors="replace"))
@@ -760,8 +815,12 @@ class Vault:
                 continue
             if meta.get("refused") is not True or (repo is not None and meta.get("repo") != repo):
                 continue
+            if f"{RAW_KINDS['feedback']}/{p.stem}" in overruled:
+                continue  # the owner let the note in after the judge dropped it
             line = f"{str(meta.get('note_title') or meta.get('title') or p.stem)[:120]} ({meta.get('note_kind') or 'no kind'}): "
             line += str(meta.get("code") or "other").replace("_", " ")
+            if meta.get("author") == "judge":
+                line += " (judge)"
             if meta.get("reason"):
                 line += f", {str(meta['reason'])[:300]}"
             found.append((str(meta.get("created") or ""), line))
@@ -780,9 +839,14 @@ class Vault:
             return []
         return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
 
-    def auto_merge(self, repo: str, repo_root: Path | None, now: datetime | None = None) -> list[str]:
+    def auto_merge(
+        self, repo: str, repo_root: Path | None, now: datetime | None = None, ids: list[str] | None = None,
+    ) -> list[str]:
         """Merge the pending notes of `repo` that need no approval (kind in AUTO_KINDS, evidence that checks out);
-        the rest stay pending. A hub, a note with no kind and a deleted note always wait. Returns merged note ids."""
+        the rest stay pending. A hub, a note with no kind and a deleted note always wait. Returns merged note ids.
+
+        With `ids` (Auto approval: the judge decided) exactly those notes of `repo` merge, whatever their kind. A retire
+        is named by the note that lands in `retired/`; it merges with the old path and is ONE record ("retire")."""
         from . import brain_index
 
         with self.lock:
@@ -790,15 +854,23 @@ class Vault:
             if not self.has_pending():
                 return []
             pend = self.pending(repo).notes
-            # a restore (the re-check proposes to bring a retired note back) is a move too: it waits for the owner
-            restored = {Path(n.path).stem for n in pend if n.change == "deleted" and is_retired(n.path)}
-            eligible = [
-                n for n in pend
-                if n.change in ("added", "modified") and n.type != "hub" and n.kind in AUTO_KINDS
-                and not (n.change == "added" and Path(n.path).stem in restored)
-                and n.path.startswith(f"repos/{repo}/") and brain_index.note_evidence_ok(n.body_md, repo_root)
-                and not self._retired_by_use(n)  # retiring an unused note always waits for the owner
-            ]
+            if ids is not None:
+                wanted = set(ids)
+                eligible = [
+                    n for n in pend
+                    if n.id in wanted and n.change in ("added", "modified") and n.type != "hub"
+                    and n.path.startswith(f"repos/{repo}/")
+                ]
+            else:
+                # a restore (the re-check proposes to bring a retired note back) is a move too: it waits for the owner
+                restored = {Path(n.path).stem for n in pend if n.change == "deleted" and is_retired(n.path)}
+                eligible = [
+                    n for n in pend
+                    if n.change in ("added", "modified") and n.type != "hub" and n.kind in AUTO_KINDS
+                    and not (n.change == "added" and Path(n.path).stem in restored)
+                    and n.path.startswith(f"repos/{repo}/") and brain_index.note_evidence_ok(n.body_md, repo_root)
+                    and not self._retired_by_use(n)  # retiring an unused note always waits for the owner
+                ]
             # a retire is a move: the old path goes with the note that lands in retired/
             moved = {self._retired_from(n) for n in eligible if is_retired(n.path)}
             eligible += [n for n in pend if n.change == "deleted" and n.path in moved and n not in eligible]
@@ -812,10 +884,15 @@ class Vault:
             for n in eligible:
                 if n.id not in merged:
                     continue
+                if ids is not None and n.change == "deleted":
+                    continue  # the old half of a retire: the record of the retired/ note covers it
+                retire = ids is not None and is_retired(n.path)
                 records.append({
-                    "id": n.id, "path": n.path, "title": n.title, "kind": n.kind, "repo": repo, "change": n.change,
+                    "id": n.id, "path": n.path, "title": n.title, "kind": n.kind, "repo": repo,
+                    "change": "retire" if retire else n.change,
                     "merged_at": stamp, "before_sha": before,
                     "blob": self.git("rev-parse", f"{MAIN}:{n.path}", check=False).strip(),
+                    **({"old_path": self._retired_from(n)} if retire else {}),
                 })
             atomic_write(self._auto_path(), json.dumps(records))
             return merged
@@ -854,6 +931,7 @@ class Vault:
             BrainAutoMerged(
                 id=str(r["id"]), path=str(r.get("path") or ""), title=str(r.get("title") or r["id"]),
                 kind=str(r.get("kind") or ""), merged_at=str(r.get("merged_at") or ""),
+                retired=r.get("change") == "retire",
             )
             for r in self._auto_records()
             if "id" in r and not r.get("removed") and (repo is None or r.get("repo") == repo)
@@ -879,15 +957,21 @@ class Vault:
             if rec is None:
                 raise BrainNotFound(f"{note_id} is not in the list of notes that merged without approval")
             path = str(rec["path"])
-            if self.has_pending() and self.git(
-                "diff", "--name-only", "--no-renames", f"{MAIN}...{PENDING}", "--", path, check=False,
-            ).strip():
-                raise BrainError(f"the pending notes also change {path}; approve or reject them first")
+            retire = rec.get("change") == "retire"
+            touched = [path, str(rec.get("old_path") or "")] if retire else [path]
+            for rel in [t for t in touched if t]:
+                if self.has_pending() and self.git(
+                    "diff", "--name-only", "--no-renames", f"{MAIN}...{PENDING}", "--", rel, check=False,
+                ).strip():
+                    raise BrainError(f"the pending notes also change {rel}; approve or reject them first")
             self._ensure_main()
             if self.git("rev-parse", f"{MAIN}:{path}", check=False).strip() != rec.get("blob"):
                 raise NoteChanged(f"{note_id} changed after it merged; edit or remove it by hand")
             text = self.read_note(path)
-            if rec.get("change") == "added":
+            if retire:  # the retirement is undone: the note is back where it was, and the owner keeps it
+                self.git("rm", "-q", "-f", "--", path)
+                self.git("checkout", str(rec["before_sha"]), "--", str(rec["old_path"]))
+            elif rec.get("change") == "added":
                 self.git("rm", "-q", "-f", "--", path)
             else:
                 self.git("checkout", str(rec["before_sha"]), "--", path)
@@ -895,7 +979,11 @@ class Vault:
             brain_gen.regenerate(self, [str(rec["repo"])] if rec.get("repo") else None)
             rec["removed"] = utc_now_iso()
             atomic_write(self._auto_path(), json.dumps(records))
-            self.record_refusal(path, str(rec.get("title") or note_id), str(rec.get("kind") or ""), text, refusal, rec.get("repo"))
+            title, kind = str(rec.get("title") or note_id), str(rec.get("kind") or "")
+            if retire:
+                self.record_keep(path, title, kind, refusal, rec.get("repo"))
+            else:
+                self.record_refusal(path, title, kind, text, refusal, rec.get("repo"))
 
 
 def _parse_time(value: object) -> datetime:

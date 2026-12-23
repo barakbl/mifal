@@ -131,6 +131,17 @@ describe('RepoSettingsPage', () => {
     expect((m.saveRepoSettings.mock.calls[0] as [string, RepoSettings])[1].brain_approval).toBe('decisions')
   })
 
+  it('offers "Only when the judge is not sure" and saves it as auto', async () => {
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const row = await screen.findByTestId('row-brain-approval')
+    await userEvent.click(within(row).getByTestId('settings-brain-approval'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Only when the judge is not sure' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0] as [string, RepoSettings])[1].brain_approval).toBe('auto')
+  })
+
   it('shows the repo header, inherited values as placeholders and Overridden badges', async () => {
     renderPage()
     expect(await screen.findByTestId('repo-id')).toHaveTextContent('widgets')

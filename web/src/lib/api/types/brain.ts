@@ -58,6 +58,8 @@ export interface BrainPendingNote {
   solves: string
   /** failure | repair | answer | observation ("" for notes written before the evidence rule) */
   trigger?: string
+  /** Auto approval: why the judge left this note for you (null when it was not judged, or the note changed since) */
+  judge?: { reason: string } | null
   evidence?: string[]
   runs?: number
 }
@@ -74,7 +76,12 @@ export type BrainRefusalCode = 'wrong' | 'trivial' | 'duplicate' | 'out_of_date'
 export interface BrainRefusal { code: BrainRefusalCode; text: string }
 export interface BrainApproveRequest { accepted: string[]; reasons?: Record<string, string>; refusals?: Record<string, BrainRefusal> }
 /** A note that merged without approval; listed for 7 days */
-export interface BrainAutoMerged { id: string; path: string; title: string; kind: string; merged_at: string }
+export interface BrainAutoMerged { id: string; path: string; title: string; kind: string; merged_at: string; retired?: boolean }
+/** A note the judge dropped in the last 7 days (setting "Only when the judge is not sure"); "Let it in anyway" merges it */
+export interface BrainDropped {
+  id: string; path: string; title: string; kind?: string
+  code: BrainRefusalCode; reason: string; change: 'added' | 'modified' | 'retire'; dropped_at: string
+}
 export interface BrainView {
   brain_dir: string
   /** the doctor's "one brain vault" message when that check fails (a second vault, a stale MIFAL_BRAIN_DIR) */
@@ -88,9 +95,11 @@ export interface BrainView {
   /** learnings seen once (toggle on) */
   candidates?: BrainCandidate[]
   /** the repo's "Ask me to approve" setting */
-  approval?: 'everything' | 'decisions'
+  approval?: 'everything' | 'decisions' | 'auto'
   /** notes that merged without approval in the last 7 days */
   auto_merged?: BrainAutoMerged[]
+  /** notes the judge dropped in the last 7 days (setting Auto) */
+  dropped?: BrainDropped[]
 }
 export interface LearningStats {
   proposed: number; dropped: number; candidates: number; expired: number; notes: number

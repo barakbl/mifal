@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from . import brain, brain_gen, brain_index, brain_pack
+from . import brain, brain_gen, brain_index, brain_judged, brain_pack
 from .brain import RETIRED_DIR, BrainError, Vault, make_note, split_frontmatter
 from .db import BrainRecheck, utcnow
 from .runtime import brain_usage
@@ -538,6 +538,8 @@ def propose_unused(vault: Vault, engine: Engine, repo: str, now: datetime | None
             continue
         if _age(meta, now) is None or _age(meta, now) < timedelta(days=UNUSED_DAYS):  # type: ignore[operator]
             continue  # new, or no date: not enough time to have been used
+        if brain_judged.retirement_dropped(vault, f"{nid}.md", now):
+            continue  # the judge (Auto approval) kept it lately: no daily proposal to pay for again
         wt = wt or vault.ensure_pending()
         if not (wt / f"{nid}.md").is_file():
             continue  # already moved or deleted on the pending branch

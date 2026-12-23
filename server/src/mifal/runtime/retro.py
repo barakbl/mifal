@@ -405,6 +405,18 @@ def run_digest(
     return "\n\n".join(parts)
 
 
+def origin_tickets(ticket: int, gated: learning_gate.Gated | None) -> list[int]:
+    """Whose text a digest holds (the judge's provenance, docs/brain.md §3): this ticket and the tickets of the earlier
+    runs behind a learning that a second run confirmed."""
+    found = [int(ticket)]
+    for q in gated.qualified if gated is not None else []:
+        for key in q.run_keys:
+            head = str(key).split("/", 1)[0]
+            if head.isdigit() and int(head) not in found:
+                found.append(int(head))
+    return found
+
+
 def _write_digest_file(
     executor: RunExecutor, learnings: list[Any], redactor: Redactor,
     gated: learning_gate.Gated | None, brain_use_lines: list[str] | None,
@@ -419,6 +431,7 @@ def _write_digest_file(
         vault.write_raw(
             "run", f"{r.ticket} {r.issue.title if r.issue else r.kind}", body, repo=repo, redactor=redactor,
             stem=f"{(r.finished_at or utc_now_iso())[:10]}-{brain.repo_slug(repo or 'repo')}-{r.ticket}-{r.seq}",
+            extra={"origin_tickets": origin_tickets(r.ticket, gated)},
         )
         return repo or ""
     except Exception:  # noqa: BLE001 - the brain never fails the retro

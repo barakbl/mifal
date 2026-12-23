@@ -77,6 +77,12 @@ class BrainRawEntry(BaseModel):
     body_md: str = ""
 
 
+class BrainJudgeNote(BaseModel):
+    """The judge's sentence next to a pending note it was not sure about."""
+
+    reason: str
+
+
 class BrainPendingNote(BaseModel):
     """One note (file) of the pending diff; the unit of approval."""
 
@@ -94,6 +100,8 @@ class BrainPendingNote(BaseModel):
     trigger: str = ""  # what produced the fact: exactly one of failure | repair | answer | observation ("" for older notes)
     evidence: list[str] = Field(default_factory=list)  # `path:line`, `command` → result, tr:/ev:/step ids
     runs: int = 0  # how many runs reported the fact
+    #: Auto approval (docs/brain.md §3): why the judge left the note for the owner (None when it was not judged)
+    judge: BrainJudgeNote | None = None
 
 
 class BrainPending(BaseModel):
@@ -149,6 +157,28 @@ class BrainAutoMerged(BaseModel):
     title: str
     kind: str = ""
     merged_at: str
+    #: Auto approval: the merge was a retirement (Remove brings the note back)
+    retired: bool = False
+
+
+BrainDroppedChange = Literal["added", "modified", "retire"]
+
+
+class BrainDropped(BaseModel):
+    """A note the judge refused in the last 7 days (Auto approval); **Let it in anyway** merges it."""
+
+    id: str
+    path: str
+    title: str
+    kind: str = ""
+    code: BrainRefusalCode = "other"
+    reason: str = ""
+    change: BrainDroppedChange = "added"
+    dropped_at: str
+
+
+class BrainLetInRequest(BaseModel):
+    id: str = Field(max_length=300)
 
 
 class BrainRemoveRequest(BaseModel):
@@ -218,6 +248,8 @@ class BrainView(BaseModel):
     learning_stats: LearningStats | None = None
     candidates: list[BrainCandidate] = Field(default_factory=list)  # seen once, waiting (toggle on)
     #: the repo's "Ask me to approve" setting
-    approval: Literal["everything", "decisions"] = "everything"
+    approval: Literal["everything", "decisions", "auto"] = "everything"
     #: notes that merged without approval in the last 7 days (each can be removed)
     auto_merged: list[BrainAutoMerged] = Field(default_factory=list)
+    #: Auto approval: notes the judge dropped in the last 7 days (each can be let in anyway)
+    dropped: list[BrainDropped] = Field(default_factory=list)

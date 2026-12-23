@@ -1004,13 +1004,13 @@ def _knowledge(
         origin = f"explorer run {run.seq}" if run is not None else "explorer run"
         if out.claude_md.strip():
             body = f"{_CLAUDE_MD_PROPOSAL_INTRO}\n\n{out.claude_md.strip()[:_CLAUDE_MD_MAX]}\n\nSource: {origin}"
-            ids.append(vault.write_raw("inbox", CLAUDE_MD_PROPOSAL_TITLE, body, repo=repo, redactor=redactor).id)
+            ids.append(vault.write_raw("inbox", CLAUDE_MD_PROPOSAL_TITLE, body, repo=repo, redactor=redactor, extra={"origin": "repo"}).id)
         for d in list(out.learnings)[:_MAX_LEARNINGS]:
             if not d.title.strip() or not d.body_md.strip():
                 continue
             where = f"destination: {d.destination}" + (f", section: {d.section}" if d.section else "")
             body = f"{d.body_md.strip()}\n\n({where})\n\nSource: {origin}"
-            ids.append(vault.write_raw("inbox", d.title.strip()[:120], body, repo=repo, redactor=redactor).id)
+            ids.append(vault.write_raw("inbox", d.title.strip()[:120], body, repo=repo, redactor=redactor, extra={"origin": "repo"}).id)
     except Exception as exc:  # noqa: BLE001 - knowledge must never fail an explore
         log.warning("could not write the explorer knowledge: %s", exc)
     return ids

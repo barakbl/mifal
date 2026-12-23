@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
   return {
     ...mod,
     api: {
-      listRepos: vi.fn(), getBrain: vi.fn(), getBrainMap: vi.fn(), putBrainMapPositions: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), updateBrain: vi.fn(), getRetiredNotes: vi.fn(), restoreNote: vi.fn(), keepCandidate: vi.fn(), dropCandidate: vi.fn(),
+      listRepos: vi.fn(), getBrain: vi.fn(), getBrainMap: vi.fn(), putBrainMapPositions: vi.fn(), approveBrain: vi.fn(), rejectBrain: vi.fn(), removeAutoMerged: vi.fn(), letInDropped: vi.fn(), updateBrain: vi.fn(), getRetiredNotes: vi.fn(), restoreNote: vi.fn(), keepCandidate: vi.fn(), dropCandidate: vi.fn(),
       getProfile: vi.fn(), listEnvCandidates: vi.fn(), openClaudeMdPr: vi.fn(), explore: vi.fn(),
     },
   }
@@ -271,10 +271,33 @@ describe('Knowledge page: the pending diff', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Note removed', expect.anything()))
   })
 
+  it('in Auto, lists what the judge dropped with its reason and lets one in anyway', async () => {
+    const user = userEvent.setup()
+    const dropped = { id: 'v-1a2b', path: 'repos/acme/widgets/gotchas/uv.md', title: 'Run uv sync first', kind: 'environment', code: 'duplicate' as const, reason: 'Same as the note on setup.', change: 'added' as const, dropped_at: new Date().toISOString() }
+    m.letInDropped.mockResolvedValue(view([], { approval: 'auto', dropped: [] }))
+    renderPage(view([], { approval: 'auto', dropped: [dropped] }))
+    const row = await screen.findByTestId(`dropped-${dropped.id}`)
+    expect(screen.getByTestId('approval-mode')).toHaveTextContent('A judge reads each new note against the code.')
+    expect(screen.getByTestId('brain-dropped')).toHaveTextContent('Dropped by the judge')
+    expect(within(row).getByTestId('dropped-code')).toHaveTextContent('Duplicate')
+    expect(within(row).getByTestId('dropped-reason')).toHaveTextContent('The judge refused this note. Same as the note on setup.')
+    await user.click(within(row).getByTestId('dropped-let-in'))
+    await waitFor(() => expect(m.letInDropped).toHaveBeenCalledWith('widgets', dropped.id))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Let in “Run uv sync first”', expect.anything()))
+  })
+
+  it('in Auto, shows the judge\'s sentence on a pending note it was unsure about', async () => {
+    renderPage(view([{ ...UV, judge: { reason: 'A decision that is not an answer of yours.' } }], { approval: 'auto' }))
+    const card = await screen.findByTestId(`pending-${UV.id}`)
+    expect(within(card).getByTestId('judge-unsure')).toHaveTextContent('The judge is not sure: A decision that is not an answer of yours.')
+  })
+
   it('shows no "Merged without approval" list when nothing merged by itself', async () => {
     renderPage(view([UV]))
     await screen.findByTestId(`pending-${UV.id}`)
     expect(screen.queryByTestId('brain-merged')).toBeNull()
+    expect(screen.queryByTestId('brain-dropped')).toBeNull()
+    expect(screen.queryByTestId('judge-unsure')).toBeNull()
     expect(screen.queryByTestId('approval-mode')).toBeNull()
   })
 

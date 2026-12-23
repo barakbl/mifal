@@ -516,9 +516,9 @@ export function TestsInRow({ values, set, defaultValue = 'local', reason = '' }:
 }
 
 const BRAIN_APPROVAL_HELP =
-  'Which brain notes wait for you. “Decisions, conventions and architecture” merges test how-to, environment and flaky-test notes by itself when their evidence checks out; you can remove them within 7 days on the Knowledge page. Decisions, conventions, architecture and changes to a hub still wait for you.'
+  'Which brain notes wait for you. “Decisions, conventions and architecture” merges test how-to, environment and flaky-test notes by itself when their evidence checks out; you can remove them within 7 days on the Knowledge page. Decisions, conventions, architecture and changes to a hub still wait for you. “Only when the judge is not sure” lets a small agent read each note against the code: good notes merge by themselves, bad ones are dropped (listed for 7 days, with “Let it in anyway”), and only the ones it is unsure about wait for you. Decisions that are not your answer, notes that rest on text somebody else wrote, notes that go around a check, and hubs always wait.'
 
-/** Per-repo "Ask me to approve": Default (everything) / Everything / Decisions, conventions and architecture. */
+/** Per-repo "Ask me to approve": Default (everything) / Everything / Decisions, conventions and architecture / Only when the judge is not sure. */
 export function BrainApprovalRow({ values, set }: { values: FormValues; set: (k: string, v: string) => void }) {
   const f = useFieldIds()
   const value = values.brain_approval ?? INHERIT
@@ -526,6 +526,7 @@ export function BrainApprovalRow({ values, set }: { values: FormValues; set: (k:
     { value: INHERIT, label: 'Default (everything)' },
     { value: 'everything', label: 'Everything' },
     { value: 'decisions', label: 'Decisions, conventions and architecture' },
+    { value: 'auto', label: 'Only when the judge is not sure' },
   ]
   const overridden = value !== INHERIT
   return (

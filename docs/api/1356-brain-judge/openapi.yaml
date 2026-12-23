@@ -1,0 +1,85 @@
+openapi: 3.1.0
+info:
+  title: Brain auto approval
+  version: '1'
+paths:
+  /api/repos/{repo}/brain:
+    get:
+      summary: The brain view; adds approval "auto", dropped notes and the judge's reason on pending notes
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: BrainView (only the added or widened fields are listed)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrainViewAdditions'}
+              example:
+                approval: auto
+                dropped:
+                  - {id: v-1a2b, path: repos/acme/app/gotchas/uv.md, title: Run uv sync first, kind: environment, code: duplicate, reason: Same as the note on setup., change: added, dropped_at: '2026-12-23T10:00:00Z'}
+                pending:
+                  notes:
+                    - {id: repos/acme/app/decisions/bus, judge: {reason: A decision that is not an answer of yours.}}
+  /api/repos/{repo}/brain/dropped/let-in:
+    post:
+      summary: Merge a note the judge dropped in the last 7 days
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, maxLength: 300}
+            example: {id: v-1a2b}
+      responses:
+        '200':
+          description: The updated BrainView
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BrainViewAdditions'}
+              example: {approval: auto, dropped: []}
+        '403': {description: agent_refused}
+        '404': {description: not_found}
+        '409': {description: note_changed or let_in_failed}
+components:
+  schemas:
+    BrainViewAdditions:
+      type: object
+      properties:
+        approval: {type: string, enum: [everything, decisions, auto]}
+        dropped:
+          type: array
+          items: {$ref: '#/components/schemas/BrainDropped'}
+        pending:
+          type: object
+          properties:
+            notes:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: {type: string}
+                  judge:
+                    oneOf:
+                      - {type: 'null'}
+                      - type: object
+                        required: [reason]
+                        properties:
+                          reason: {type: string}
+    BrainDropped:
+      type: object
+      required: [id, path, title, code, reason, change, dropped_at]
+      properties:
+        id: {type: string}
+        path: {type: string}
+        title: {type: string}
+        kind: {type: string}
+        code: {type: string, enum: [wrong, trivial, duplicate, out_of_date, other]}
+        reason: {type: string}
+        change: {type: string, enum: [added, modified, retire]}
+        dropped_at: {type: string, format: date-time}

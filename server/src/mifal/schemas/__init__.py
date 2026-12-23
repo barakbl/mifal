@@ -256,6 +256,10 @@ from .brain import BrainApproveRequest as BrainApproveRequest
 from .brain import BrainRememberRequest as BrainRememberRequest
 from .brain import BrainRememberResult as BrainRememberResult
 from .brain import BrainAutoMerged as BrainAutoMerged
+from .brain import BrainDropped as BrainDropped
+from .brain import BrainDroppedChange as BrainDroppedChange
+from .brain import BrainJudgeNote as BrainJudgeNote
+from .brain import BrainLetInRequest as BrainLetInRequest
 from .brain import BrainChange as BrainChange
 from .brain import BrainNote as BrainNote
 from .brain import BrainNoteType as BrainNoteType

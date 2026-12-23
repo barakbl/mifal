@@ -1,11 +1,11 @@
 import { Hint } from '@/components/hint'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, ClockIcon, GitPullRequestIcon, Undo2Icon } from 'lucide-react'
+import { AlertTriangleIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ExternalLinkIcon, LoaderCircleIcon, BotIcon, SparklesIcon, ClockIcon, GitPullRequestIcon, ScaleIcon, Undo2Icon } from 'lucide-react'
 import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { UseQueryResult } from '@tanstack/react-query'
-import type { FactCheck, BrainAutoMerged, BrainCandidate, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, KindStats, LearningStats } from '@/lib/api/types'
+import type { FactCheck, BrainAutoMerged, BrainCandidate, BrainDropped, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, KindStats, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
 import { useChallenges, useFactChecks } from '@/features/challenger/hooks'
@@ -17,7 +17,7 @@ import { ChallengeThis } from '@/features/challenger/ChallengeThis'
 import { useBrain, useBrainActions, useRetiredNotes } from './hooks'
 import { FactCheckBadge, factState, latestByNote } from './FactCheckBadge'
 import { ReasonPicker } from './ReasonPicker'
-import { NOTE_KINDS, NOT_CLASSIFIED, refusalReady, NOTE_SORT_LABEL, filterNotes, kindLabel, recheckLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
+import { NOTE_KINDS, NOT_CLASSIFIED, REFUSAL_LABEL, refusalReady, NOTE_SORT_LABEL, filterNotes, kindLabel, recheckLabel, sortNotes, type NoteSortDir, type NoteSortKey } from './lib'
 
 const CHANGE_LABEL = { added: 'New', modified: 'Changed', deleted: 'Removed' } as const
 
@@ -145,6 +145,12 @@ function PendingCard({ note, accepted, reason, showProvenance, onToggle, onReaso
             {note.team && <Badge tone="warn">team</Badge>}
           </label>
           <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">{note.path}</p>
+          {note.judge && (
+            <p data-testid="judge-unsure" className="mt-2 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm break-words">
+              <ScaleIcon className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
+              <span><span className="font-medium">The judge is not sure:</span> {note.judge.reason}</span>
+            </p>
+          )}
           {note.why.trim() || note.solves.trim() || (showProvenance && (note.trigger || note.evidence?.length)) ? (
             <dl className="mt-2 space-y-1.5" data-testid="note-explain">
               {(note.why.trim() || note.solves.trim() || !showProvenance) && (
@@ -262,7 +268,7 @@ function MergedRow({ note, onRemoved }: { note: BrainAutoMerged; onRemoved: () =
             <span className="break-words">{note.title}</span>
             {note.kind && <Badge testId="merged-kind">{kindLabel(note.kind)}</Badge>}
           </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">merged {formatRelative(note.merged_at)}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{note.retired ? 'retired' : 'merged'} {formatRelative(note.merged_at)}</p>
         </div>
         {!asking && (
           <Button ref={removeRef} type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => setAsking(true)} data-testid="merged-remove" aria-label={`Remove ${note.title}`}>
@@ -288,6 +294,50 @@ function MergedRow({ note, onRemoved }: { note: BrainAutoMerged; onRemoved: () =
         </div>
       )}
     </li>
+  )
+}
+
+/** A note the judge dropped: its reason, and "Let it in anyway" (setting "Only when the judge is not sure"). */
+function DroppedRow({ note, onLetIn }: { note: BrainDropped; onLetIn: () => void }) {
+  const { letIn } = useBrainActions()
+  const what = note.change === 'retire' ? 'The judge kept this note: it did not retire it.' : note.change === 'modified' ? 'The judge refused this rewrite.' : 'The judge refused this note.'
+  return (
+    <li data-testid={`dropped-${note.id}`} className="px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-56">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+            <span className="break-words">{note.title}</span>
+            {note.kind && <Badge testId="dropped-kind">{kindLabel(note.kind)}</Badge>}
+            <Badge tone="bad" testId="dropped-code">{REFUSAL_LABEL[note.code]}</Badge>
+          </p>
+          <p className="mt-0.5 text-xs break-words text-muted-foreground" data-testid="dropped-reason">{what} {note.reason}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">dropped {formatRelative(note.dropped_at)}</p>
+        </div>
+        <Button
+          type="button" size="sm" variant="outline" className="max-md:h-11" disabled={letIn.isPending}
+          onClick={() => letIn.mutate({ id: note.id, title: note.title }, { onSuccess: onLetIn })}
+          data-testid="dropped-let-in" aria-label={`Let in ${note.title} anyway`}
+        >
+          {letIn.isPending && <LoaderCircleIcon className="animate-spin" />} Let it in anyway
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+/** The notes the judge dropped in the last 7 days (Auto), each with "Let it in anyway". */
+function DroppedByJudge({ notes }: { notes: BrainDropped[] }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  // the row that was let in unmounts with the focus in it: land on this heading, or on the notes heading when the list is gone
+  const onLetIn = () => { (notes.length > 1 ? heading.current : document.getElementById('notes-title'))?.focus() }
+  return (
+    <section aria-labelledby="dropped-title" data-testid="brain-dropped">
+      <h3 id="dropped-title" ref={heading} tabIndex={-1} className="text-sm font-semibold outline-none">Dropped by the judge <span className="font-normal text-muted-foreground">({notes.length}, last 7 days)</span></h3>
+      <p className="mt-0.5 mb-3 text-xs text-muted-foreground">The judge refused these notes and told the librarian why. Let one in if the judge was wrong.</p>
+      <ul className="divide-y rounded-xl border bg-card shadow-[var(--shadow-card)]" aria-label="Dropped by the judge">
+        {notes.map((n) => <DroppedRow key={n.id} note={n} onLetIn={onLetIn} />)}
+      </ul>
+    </section>
   )
 }
 
@@ -655,6 +705,11 @@ function BrainBody({ view }: { view: BrainView }) {
         <div className="min-w-0 flex-1 basis-64">
           <h2 id="brain-title" className="text-base font-semibold tracking-tight">Brain</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">What agents learned, compiled into notes. Agents read a note only after you approve it, and approved notes are live right away.</p>
+          {view.approval === 'auto' && (
+            <p className="mt-0.5 text-xs text-muted-foreground" data-testid="approval-mode">
+              A judge reads each new note against the code. Good notes merge by themselves, bad ones are dropped, and only the notes it is unsure about wait for you. Decisions that are not your answer, notes that rest on somebody else’s text, notes that go around a check and hub changes always wait. Change it in the repo settings.
+            </p>
+          )}
           {view.approval === 'decisions' && (
             <p className="mt-0.5 text-xs text-muted-foreground" data-testid="approval-mode">
               Only test how-to, environment and flaky-test notes with checked evidence merge by themselves. Everything else, notes without a kind and hub changes wait for you. Change it in the repo settings.
@@ -698,6 +753,7 @@ function BrainBody({ view }: { view: BrainView }) {
       )}
 
       {(view.auto_merged ?? []).length > 0 && <MergedWithoutApproval notes={view.auto_merged ?? []} />}
+      {(view.dropped ?? []).length > 0 && <DroppedByJudge notes={view.dropped ?? []} />}
 
       <Notes view={view} />
 

@@ -225,7 +225,7 @@ export interface RepoSettings {
   /** the board manager's overrides (docs/manager.md): null or an unlisted action inherits the global value */
   manager?: ManagerOverrides
   /** "Ask me to approve" for brain notes: null = inherit (everything) */
-  brain_approval?: 'everything' | 'decisions' | null
+  brain_approval?: 'everything' | 'decisions' | 'auto' | null
   /** null = inherit (3 days) */
   worktree_keep_days?: number | null
   /** null = inherit (6 routes; 0 = no phone shots) */

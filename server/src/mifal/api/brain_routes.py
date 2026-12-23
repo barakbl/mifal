@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from .. import (
     brain,
     brain_ask,
+    brain_judged,
     brain_index,
     brain_map,
     brain_map_edges,
@@ -20,7 +21,7 @@ from .. import (
     brain_remember,
 )
 from ..hub import RepoContext
-from ..runtime import brain_impact, brain_usage, learning_gate, librarian
+from ..runtime import brain_impact, brain_judge, brain_usage, learning_gate, librarian
 from ..runtime.redact import project_redactor
 from ..runtime.paths import RuntimePaths
 from ..schemas import (
@@ -30,6 +31,8 @@ from ..schemas import (
     BrainImpactBaseline,
     BrainImpactNote,
     BrainImpactSummary,
+    BrainJudgeNote,
+    BrainLetInRequest,
     FixedAfter,
     BrainApproveRequest,
     BrainAskChat,
@@ -143,6 +146,9 @@ def _view(ctx: RepoContext) -> BrainView:
         return BrainView(brain_dir=str(vault.path), pending=BrainPending(), vault_problem=problem)
     pending = vault.pending(repo)
     pending.updating = bool(repo and librarian.repo_updating(repo))
+    approval = load_settings(ctx.project).brain_approval
+    if approval == "auto" and repo:
+        _with_judge(vault, repo, pending)
     notes = _with_use(ctx, brain_index.list_notes(vault, repo)) if repo else []
     gating = learning_gate.enabled(ctx.project.home)  # toggle mifal-153-brain-evidence
     return BrainView(
@@ -151,9 +157,27 @@ def _view(ctx: RepoContext) -> BrainView:
         lint=brain_index.lint(vault, ctx.project.root if gating else None, repo) if repo else [],
         learning_stats=learning_gate.stats(vault, repo) if gating and repo else None,
         candidates=_candidates(vault, repo) if gating and repo else [],
-        approval=load_settings(ctx.project).brain_approval,
+        approval=approval,
         auto_merged=vault.auto_merged(repo) if repo else [],
+        dropped=brain_judged.dropped(vault, repo) if repo and approval == "auto" else [],
     )
+
+
+def _with_judge(vault: brain.Vault, repo: str, pending: BrainPending) -> None:
+    """Auto approval: the judge's sentence next to each pending note it left for the owner (only while the note is the
+    text the judge read; a note that changed since has no sentence)."""
+    asked = brain_judged.latest(vault, repo)
+    for n in pending.notes:
+        row = asked.get(n.path)
+        if row is not None and row.get("verdict") == "ask" and row.get("sha") == brain_judged.note_sha(n.path, n.change, n.body_md):
+            n.judge = BrainJudgeNote(reason=str(row.get("reason") or ""))
+            continue
+        for row in asked.values():  # the old half of a retire shows the sentence of the retired/ note
+            if row.get("verdict") == "ask" and row.get("old_path") == n.path and row.get("old_sha") == brain_judged.note_sha(
+                n.path, n.change, n.body_md,
+            ):
+                n.judge = BrainJudgeNote(reason=str(row.get("reason") or ""))
+                break
 
 
 def _changed(ctx: RepoContext) -> None:
@@ -515,6 +539,27 @@ async def remove_auto_merged(body: BrainRemoveRequest, request: Request) -> Brai
     return await asyncio.to_thread(_view, ctx)
 
 
+@router.post("/dropped/let-in")
+async def let_in_dropped(body: BrainLetInRequest, request: Request) -> BrainView:
+    """**Let it in anyway**: merge a note the judge dropped in the last 7 days (Auto approval). Refused for a mifal agent."""
+    if request.headers.get("x-mifal-agent") == "1":
+        raise ApiError(403, "error: a mifal agent cannot overrule the judge. next: ask the owner to press Let it in anyway", "agent_refused")
+    ctx = ctx_of(request)
+    repo = repo_name(ctx)
+    if not repo:
+        raise ApiError(404, "this repo has no brain yet", "not_found")
+    try:
+        await asyncio.to_thread(brain_judged.let_in, vault_of(ctx), repo, body.id)
+    except brain.BrainNotFound as exc:
+        raise ApiError(404, str(exc), "not_found") from exc
+    except brain.NoteChanged as exc:
+        raise ApiError(409, str(exc), "note_changed") from exc
+    except brain.BrainError as exc:
+        raise ApiError(409, str(exc), "let_in_failed") from exc
+    _changed(ctx)
+    return await asyncio.to_thread(_view, ctx)
+
+
 @router.post("/update", status_code=202)
 async def update_now(request: Request) -> dict[str, bool | str | None]:
     """"Run librarian": compile waiting raw entries and fix lint problems for this repo. `started` is False, with a
@@ -530,6 +575,8 @@ async def update_now(request: Request) -> dict[str, bool | str | None]:
         return {"started": True, "reason": None}
     _entries, _problems, skip = await asyncio.to_thread(librarian.plan, librarian.vault_of(env), repo, "lint")
     if skip is not None:
+        if env.settings.brain_approval == "auto" and await asyncio.to_thread(brain_judge.unjudged, librarian.vault_of(env), repo):
+            return {"started": librarian.schedule(env, repo, "judge") is not None, "reason": None}  # notes wait for the judge
         return {"started": False, "reason": skip}
     started = librarian.schedule(env, repo, "lint") is not None
     return {"started": started, "reason": None}
@@ -548,7 +595,7 @@ def _keep_candidate(vault: brain.Vault, repo: str, cid: str) -> bool:
             f"{cand.get('body_md') or ''}\n\nKept by the person from \"Seen once\" (seen in {len(cand.get('runs') or [])} run). "
             f"Kind: {cand.get('kind') or 'convention'}. Destination: {cand.get('destination') or 'claude_md'}.\n"
             f"Evidence: {evidence}",
-            repo=repo, extra={"trigger": "answer", "qualified": True, **({"kind_note": cand["kind"]} if cand.get("kind") else {})},
+            repo=repo, extra={"trigger": "answer", "qualified": True, "origin": "owner", **({"kind_note": cand["kind"]} if cand.get("kind") else {})},
         )
     except Exception:
         with vault.lock:  # the learning must not be lost: put the candidate back
