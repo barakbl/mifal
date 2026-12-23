@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import Engine
@@ -20,7 +20,7 @@ from sqlmodel import Session, col, select
 
 from . import challenge_ledger, features
 from .db import (
-    BrainRecheck, ChallengeCaseRow, ChallengeCounterRow, ChallengeEffectRow, ChallengeEventRow, ChallengeRow, FindingRow, RulingRow,
+    BrainRecheck, ChallengeCaseRow, ChallengeCounterRow, ChallengeDropRow, ChallengeEffectRow, ChallengeEventRow, ChallengeRow, FindingRow, RulingRow, FactCheckRow,
 )
 from .runtime.paths import RuntimePaths
 
@@ -196,8 +196,10 @@ def _merge_evidence(old: list[dict[str, str]], new: list[dict[str, str]]) -> lis
 # ---- opening -------------------------------------------------------------------------------------
 
 
-def _count_dropped(engine: Engine) -> None:
+def _count_dropped(engine: Engine, draft: ChallengeDraft | None = None, reason: str = "", now: datetime | None = None) -> None:
     with Session(engine) as s:
+        if draft is not None:  # #1312 D25: the drop itself, so the count can reset each week and the owner can read why
+            s.add(ChallengeDropRow(at=_iso(now or datetime.now(timezone.utc)), kind=draft.kind, subject=draft.subject, title=draft.title, reason=reason))
         row = s.get(ChallengeCounterRow, DROPPED) or ChallengeCounterRow(key=DROPPED, value=0)
         row.value += 1
         s.add(row)
@@ -205,9 +207,16 @@ def _count_dropped(engine: Engine) -> None:
 
 
 def dropped_count(engine: Engine) -> int:
+    """All drops since the start (the old counter, kept)."""
     with Session(engine) as s:
         row = s.get(ChallengeCounterRow, DROPPED)
         return row.value if row is not None else 0
+
+
+def dropped_since(engine: Engine, since: datetime) -> list[ChallengeDropRow]:
+    """The drops recorded since `since` (this week's Monday), newest first. Drops from before #1312 have no row: they are not in it."""
+    with Session(engine) as s:
+        return list(s.exec(select(ChallengeDropRow).where(ChallengeDropRow.at >= _iso(since)).order_by(col(ChallengeDropRow.id).desc())).all())
 
 
 def _event(
@@ -244,7 +253,7 @@ def open_challenge(
         raise refusal(422, f"unknown target {draft.target!r}", f"use one of {', '.join(TARGETS)}")
     reason = check_evidence(engine, paths, draft.evidence, note_exists)
     if reason is not None:
-        _count_dropped(engine)
+        _count_dropped(engine, draft, reason, now)
         log.info("challenge %s/%s dropped: %s", draft.kind, draft.subject, reason)
         return OpenResult("dropped", reason)
     with _LOCK, Session(engine) as s:
@@ -357,7 +366,7 @@ def open_measured(
         raise ChallengerOff(TOGGLE)
     reason = check_evidence(engine, paths, draft.evidence, note_exists)
     if reason is not None:
-        _count_dropped(engine)
+        _count_dropped(engine, draft, reason, now)
         log.info("challenge %s/%s dropped: %s", draft.kind, draft.subject, reason)
         return OpenResult("dropped", reason)
     with _LOCK, Session(engine) as s:
@@ -675,6 +684,33 @@ def list_challenges(engine: Engine, target: str | None = None, state: str | None
         return list(s.exec(stmt.order_by(col(ChallengeRow.id).desc())).all())
 
 
+def card_facts(engine: Engine, rows: list[ChallengeRow]) -> dict[int, dict[str, Any]]:
+    """#1312: what a card list shows beyond the row, read for all cards at once (two queries, however many cards):
+    `fact_check` (the newest linked fact check's id, result and time; `result` is `running` while it has no result yet)
+    and `waiting_since` (when a Your call card came to Your call)."""
+    ids = [r.id for r in rows if r.id is not None]
+    out: dict[int, dict[str, Any]] = {i: {"fact_check": None, "waiting_since": None} for i in ids}
+    wanted: dict[int, int] = {}  # fact check id -> the card that links it (the newest link wins)
+    for r in rows:
+        for ref in json.loads(r.linked_fact_checks_json or "[]"):
+            if str(ref).isdigit() and r.id is not None:
+                wanted[int(ref)] = r.id
+    with Session(engine) as s:
+        if wanted:
+            for f in s.exec(select(FactCheckRow).where(col(FactCheckRow.id).in_(list(wanted)))).all():
+                card = out[wanted[f.id or 0]]
+                if card["fact_check"] is None or (f.id or 0) > card["fact_check"]["id"]:
+                    card["fact_check"] = {"id": f.id, "result": f.last_result or "running", "at": f.last_at}
+        waiting = [r.id for r in rows if r.state == "your_call" and r.id is not None]
+        if waiting:
+            events = s.exec(select(ChallengeEventRow).where(
+                col(ChallengeEventRow.challenge_id).in_(waiting), ChallengeEventRow.to_state == "your_call",
+            ).order_by(col(ChallengeEventRow.id))).all()
+            for e in events:  # ascending: the last one is the newest
+                out[e.challenge_id]["waiting_since"] = e.at
+    return out
+
+
 def get_challenge(engine: Engine, challenge_id: int) -> ChallengeRow:
     with Session(engine) as s:
         return _get(s, challenge_id)
@@ -698,6 +734,30 @@ def list_rulings(engine: Engine, include_revoked: bool = False) -> list[RulingRo
         stmt = stmt.where(RulingRow.revoked_at == None)  # noqa: E711 - SQL IS NULL
     with Session(engine) as s:
         return list(s.exec(stmt.order_by(col(RulingRow.id).desc())).all())
+
+
+def cases_now(engine: Engine, rulings: list[RulingRow]) -> dict[int, int]:
+    """#1312 D19: the cases the pattern of each ruling has now: those of the newest card of the pattern that is not the one the
+    ruling came from (two queries for all rulings). A ruling with no such card has no entry."""
+    keys = {r.pattern_key for r in rulings}
+    if not keys:
+        return {}
+    with Session(engine) as s:
+        cards = s.exec(select(ChallengeRow).where(col(ChallengeRow.pattern_key).in_(keys)).order_by(col(ChallengeRow.id))).all()
+        newest: dict[str, ChallengeRow] = {}
+        for c in cards:  # ascending: the last card of a pattern wins
+            newest[c.pattern_key] = c
+        ids = [c.id for c in newest.values() if c.id is not None]
+        counts: dict[int, int] = {}
+        if ids:
+            for case in s.exec(select(ChallengeCaseRow).where(col(ChallengeCaseRow.challenge_id).in_(ids))).all():
+                counts[case.challenge_id] = counts.get(case.challenge_id, 0) + 1
+    out: dict[int, int] = {}
+    for r in rulings:
+        card = newest.get(r.pattern_key)
+        if card is not None and card.id != r.challenge_id and r.id is not None:
+            out[r.id] = counts.get(card.id or 0, 0)
+    return out
 
 
 def active_ruling(engine: Engine, pattern_key: str) -> RulingRow | None:

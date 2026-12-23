@@ -54,6 +54,13 @@ export interface ChallengeCostEstimates {
   text: string
 }
 
+/** #1312 D8: the newest fact check linked to a card; `result` is `running` until it has one. */
+export interface ChallengeCardFactCheck {
+  id: number
+  result: 'holds' | 'flipped' | 'error' | 'timeout' | 'running' | string
+  at: string | null
+}
+
 export interface Challenge {
   id: number
   target: ChallengeTarget
@@ -86,6 +93,10 @@ export interface Challenge {
   created_at: string
   updated_at: string
   effect?: ChallengeEffect | null
+  /** #1312: null or missing on a card with no fact check (older servers send neither field) */
+  fact_check?: ChallengeCardFactCheck | null
+  /** when a Your call card came to Your call */
+  waiting_since?: string | null
 }
 
 export interface ChallengeBudgetBlocked {
@@ -113,6 +124,17 @@ export interface ChallengeBudgetLedgerRow {
   amount_usd: number
   challenge_id: number | null
   title: string
+  /** #1312 D20: the model paid work runs on; missing or empty for free work */
+  model?: string
+}
+
+/** #1312 D20: a line of the By kind table; `free` work has no cost. */
+export interface ChallengeBudgetKind {
+  kind: string
+  count: number
+  spent_usd: number
+  share: number
+  free: boolean
 }
 
 /** `GET /challenges/budget`: this week's meter and the past weeks. */
@@ -127,6 +149,8 @@ export interface ChallengeBudget {
   by_kind: Record<string, number>
   by_challenge: ChallengeBudgetChallenge[]
   by_billing: Record<string, number>
+  /** #1312: missing from an older server */
+  kinds?: ChallengeBudgetKind[]
   blocked: ChallengeBudgetBlocked | null
   /** 8 weeks, oldest first, this week last */
   weeks: ChallengeBudgetWeek[]
@@ -146,5 +170,7 @@ export interface ChallengeLastLook {
 }
 
 export interface ChallengeDropped {
+  /** this week's drops: resets on Monday */
   dropped: number
+  items?: { at: string; title: string; reason: string }[]
 }

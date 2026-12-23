@@ -141,6 +141,17 @@ def test_a_file_with_no_line_lists_the_commits_that_touched_it(tmp_path, on):
     assert [c["ticket"] for c in regression.candidates(h.engine, h.ports, BUG, NOW)] == [4, 3]  # newest first
 
 
+def test_a_candidate_says_when_its_commit_landed(tmp_path, on):
+    """#1312 D25: the Triage card shows the PR and its merge date."""
+    h, _ = _fixture(tmp_path)
+    pr2 = _merged_pr(h, 4)
+    at = NOW - timedelta(days=2)
+    _commit(h.root, {"app.py": APP + "more\n"}, f"mifal(#4): extend (#{pr2})", at)
+    _bug(h, "Something in app.py is wrong")
+    first = regression.candidates(h.engine, h.ports, BUG, NOW)[0]
+    assert first["ticket"] == 4 and datetime.fromisoformat(first["merged_at"]) == at.replace(microsecond=0)
+
+
 def test_at_the_cap_no_agent_is_called_and_the_candidates_are_stored(tmp_path, on):
     h, _ = _fixture(tmp_path)
     _bug(h, "app.py:11")

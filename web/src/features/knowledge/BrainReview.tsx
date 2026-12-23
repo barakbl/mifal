@@ -8,7 +8,10 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import type { FactCheck, BrainAutoMerged, BrainCandidate, BrainNote, BrainPendingNote, BrainRetiredNote, BrainRefusal, BrainView, KindStats, LearningStats } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { formatRelative } from '@/lib/format-run'
-import { useFactChecks } from '@/features/challenger/hooks'
+import { useChallenges, useFactChecks } from '@/features/challenger/hooks'
+import { cardRef } from '@/features/challenger/lib'
+import { Link } from 'react-router'
+import { repoPath } from '@/lib/repo'
 import { useRepoId } from '@/lib/repo'
 import { ChallengeThis } from '@/features/challenger/ChallengeThis'
 import { useBrain, useBrainActions, useRetiredNotes } from './hooks'
@@ -350,6 +353,15 @@ function RetiredNotes({ retired }: { retired: UseQueryResult<BrainRetiredNote[]>
   )
 }
 
+/** #1312 D25: "See ch-0146", the card whose fact check this is. Only asked for a flipped note. */
+function SeeCard({ checkId }: { checkId: number }) {
+  const repo = useRepoId()
+  const cards = useChallenges(repo)
+  const card = cards.data?.find((c) => c.fact_check?.id === checkId)
+  if (!card) return null
+  return <Link to={repoPath(repo, `/challenger/${card.id}`)} className="font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center" data-testid="see-card">See {cardRef(card.id)}</Link>
+}
+
 /** `checks` is null while the fact checks are not known (loading, failed or the Challenger is off): no badge then. */
 function NoteRow({ note, checks }: { note: BrainNote; checks: Map<string, FactCheck> | null }) {
   const check = checks?.get(note.id)
@@ -384,7 +396,8 @@ function NoteRow({ note, checks }: { note: BrainNote; checks: Map<string, FactCh
       ) : <span aria-hidden className="hidden sm:block sm:w-32 sm:shrink-0" />}
       {flipped && (
         <p data-testid="fact-flipped-note" className="order-last basis-full rounded-lg border border-status-fail/40 bg-status-fail/10 px-3 py-2 text-xs">
-          <strong>The claim is no longer true</strong>{flipped.last_at ? ` (checked ${formatRelative(flipped.last_at)})` : ''}. The Challenger can retire it and tell you in the Inbox, with Undo.
+          <strong>The claim is no longer true</strong>{flipped.last_at ? ` (checked ${formatRelative(flipped.last_at)})` : ''}. The Challenger can retire it and tell you in the Inbox, with Undo.{' '}
+          <SeeCard checkId={flipped.id} />
         </p>
       )}
     </li>

@@ -9,12 +9,12 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, func, text
 from sqlmodel import Session, col, select
 
 from . import challenger_cost
 from .challenges import ChallengeError, ChallengerOff, TOGGLE, enabled, refusal
-from .db import ChallengeRow, ChallengeSpendRow
+from .db import ChallengeRow, ChallengeSpendRow, FactCheckRow, ScorecardRow
 
 KINDS = ("look", "fact_check", "guess", "other")
 BILLINGS = ("api", "subscription")
@@ -177,8 +177,31 @@ def history(engine: Engine, now: datetime, weeks: int = WEEKS) -> list[dict[str,
 LEDGER_LIMIT = 100
 
 
-def status(engine: Engine, cap_usd: float, now: datetime) -> dict[str, Any]:
-    """The meter: the cap, this week's spend by kind, challenge and billing, why paid work is blocked, the history."""
+def kinds_view(engine: Engine, rows: list[ChallengeSpendRow], total: float, now: datetime) -> list[dict[str, Any]]:
+    """#1312 D20: the By kind table: count, share of the week's spend and spent, paid kinds first and the free work after
+    them (fact check runs and scorecards made this week cost nothing, they are still work)."""
+    out: list[dict[str, Any]] = []
+    for kind in KINDS:
+        mine = [r for r in rows if r.kind == kind]
+        if not mine:
+            continue
+        spent = sum(r.amount for r in mine)
+        out.append({"kind": kind, "count": len(mine), "spent_usd": round(spent, 6), "share": round(spent / total, 4) if total > 0 else 0.0, "free": False})
+    start = week_start(now)
+    with Session(engine) as s:
+        n_runs = s.exec(select(func.count()).select_from(FactCheckRow).where(
+            col(FactCheckRow.last_at) >= start.strftime("%Y-%m-%dT%H:%M:%S"))).one()
+        n_cards = s.exec(select(func.count()).select_from(ScorecardRow).where(
+            col(ScorecardRow.built_at) >= start)).one()
+    for kind, n in (("fact_check_runs", n_runs), ("scorecards", n_cards)):
+        if n:
+            out.append({"kind": kind, "count": n, "spent_usd": 0.0, "share": 0.0, "free": True})
+    return out
+
+
+def status(engine: Engine, cap_usd: float, now: datetime, model: str = "") -> dict[str, Any]:
+    """The meter: the cap, this week's spend by kind, challenge and billing, why paid work is blocked, the history. `model` is
+    the model paid work runs on (the setting); the spend rows do not record one, so every paid line shows it (#1312 D20)."""
     key = week_key(now)
     with Session(engine) as s:
         rows = list(s.exec(select(ChallengeSpendRow).where(
@@ -206,10 +229,12 @@ def status(engine: Engine, cap_usd: float, now: datetime) -> dict[str, Any]:
             for cid, v in sorted(by_ch.items(), key=lambda kv: -kv[1])
         ],
         "by_billing": {k: round(v, 6) for k, v in by_billing.items()},
+        "kinds": kinds_view(engine, rows, total, now),
         "blocked": blocked, "weeks": history(engine, now), "cost_estimates": challenger_cost.budget_line(engine),
         "ledger": [
             {"at": r.at, "kind": r.kind, "status": r.status, "billing": r.billing, "amount_usd": round(r.amount, 6),
-             "challenge_id": r.challenge_id, "title": titles.get(r.challenge_id, "") if r.challenge_id is not None else ""}
+             "challenge_id": r.challenge_id, "title": titles.get(r.challenge_id, "") if r.challenge_id is not None else "",
+             "model": model}
             for r in sorted(rows, key=lambda r: (r.at, r.id or 0), reverse=True)[:LEDGER_LIMIT]
         ],
     }

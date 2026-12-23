@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ScaleIcon } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
@@ -12,6 +11,7 @@ import { repoPath, useOptionalRepoId } from '@/lib/repo'
 import { isFeatureOff, useChallengeBudget } from './hooks'
 import { lookKey, noteLookGoesOn, startLook, useLookEntry, watchLook } from './lookStore'
 import { cardRef, usd } from './lib'
+import { ChallengerMark } from './ChallengerMark'
 
 export interface ChallengeThisTarget {
   /** what is doubted: shown as "Target" and sent as `subject` */
@@ -52,7 +52,8 @@ function Form({ target, repo, onDone, mobile, lookId }: { target: ChallengeThisT
     <div className="grid gap-4" data-testid="challenge-this-form">
       <div className="grid gap-1.5">
         <label htmlFor="ct-question" className="text-sm font-medium">Your doubt, as a question</label>
-        <Textarea id="ct-question" rows={3} maxLength={2000} value={question} onChange={(e) => setQuestion(e.target.value)} data-testid="ct-question" />
+        <Textarea id="ct-question" rows={3} maxLength={2000} value={question} onChange={(e) => setQuestion(e.target.value)} data-testid="ct-question" aria-describedby="ct-empty" />
+        {!question.trim() && <p id="ct-empty" role="status" className="text-sm text-muted-foreground" data-testid="ct-empty">Ask a question: the card title is your doubt.</p>}
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Target</dt><dd data-testid="ct-target">{target.subject}</dd>
@@ -84,9 +85,9 @@ export function ChallengeThis({ repo: given, ...rest }: ChallengeThisProps) {
   return repo ? <ChallengeThisFor repo={repo} {...rest} /> : null // outside a repo there is nothing to look at
 }
 
-interface ChallengeThisProps { target: ChallengeThisTarget; className?: string; label?: ReactNode; repo?: string | null }
+interface ChallengeThisProps { target: ChallengeThisTarget; className?: string; label?: ReactNode; repo?: string | null; icon?: ReactNode }
 
-function ChallengeThisFor({ repo, target, className, label = 'Challenge this' }: ChallengeThisProps & { repo: string }) {
+function ChallengeThisFor({ repo, target, className, label = 'Challenge this', icon }: ChallengeThisProps & { repo: string }) {
   const mobile = useIsMobile()
   const [open, setOpen] = useState(false)
   const title = target.title ?? 'Challenge this'
@@ -99,7 +100,7 @@ function ChallengeThisFor({ repo, target, className, label = 'Challenge this' }:
   return (
     <>
       <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)} className={className} data-testid="challenge-this">
-        <ScaleIcon aria-hidden /> {label}
+        {icon ?? <ChallengerMark aria-hidden />} {label}
       </Button>
       {mobile ? (
         <Sheet open={open} onOpenChange={change}>

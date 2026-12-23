@@ -50,7 +50,7 @@ describe('Challenger items of the Inbox', () => {
     expect(within(r).getByTestId('inbox-title')).toHaveTextContent('Do web tickets need a second code round')
     expect(within(r).getByTestId('inbox-summary')).toHaveTextContent('Planner names the matching type file')
     expect(within(r).getByTestId('chip-evidence')).toHaveTextContent('Data')
-    expect(within(r).getByTestId('chip-cost')).toHaveTextContent('$38.40 a week')
+    expect(within(r).getByTestId('chip-cost')).toHaveTextContent('$38.40/wk')
     expect(within(r).getByTestId('inbox-waiting')).toHaveTextContent('waiting 4 d')
     expect(within(r).getByTestId('inbox-action')).toHaveTextContent('Read and decide')
     expect(within(r).getByTestId('inbox-action')).toHaveAttribute('href', '/r/alpha/challenger/145')

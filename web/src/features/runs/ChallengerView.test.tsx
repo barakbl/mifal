@@ -1,6 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api/client'
+import { NEW_CARD, YOUR_CALL_CARD } from '@/features/challenger/fixtures'
 import { featuresOn } from '@/test/features'
 import { ChallengerView } from './ChallengerView'
 import { FAILED, makeScorecard, makeScorecardOut, REWORK } from './fixtures.challenger'
@@ -8,7 +10,7 @@ import { renderWithProviders } from './testUtils'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getFeatures: vi.fn(), getScorecard: vi.fn(), getRunChallenges: vi.fn(), getChallengeBudget: vi.fn() } }
+  return { ...mod, api: { getFeatures: vi.fn(), getScorecard: vi.fn(), getRunChallenges: vi.fn(), makeScorecard: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const view = (status: 'succeeded' | 'failed' | 'running' = 'succeeded') => renderWithProviders(<ChallengerView ticket="1200" seq={1} status={status} />)
@@ -17,63 +19,79 @@ beforeEach(() => {
   vi.resetAllMocks()
   m.getFeatures.mockResolvedValue(featuresOn('mifal-1204-challenger'))
   m.getRunChallenges.mockResolvedValue([])
-  m.getChallengeBudget.mockResolvedValue(null)
 })
 
 describe('Challenger view panel', () => {
-  it('shows a clean pass with its rows and the footer links', async () => {
+  it('shows a clean pass with its head, tiles and cost bar, and no links or budget below it', async () => {
     m.getScorecard.mockResolvedValue(makeScorecardOut())
     view()
     expect(await screen.findByTestId('challenger-verdict')).toHaveTextContent('Clean pass')
-    expect(screen.getByTestId('cv-plan')).toHaveTextContent('2 questions asked, settled by you 1, the Coder 1')
-    expect(screen.getByTestId('cv-checks')).toHaveTextContent('none')
+    expect(screen.getByTestId('challenger-view')).toHaveTextContent('Scorecard · no model · $0.00')
+    expect(screen.getByTestId('cv-plan')).toHaveTextContent('Plan rounds1')
+    expect(screen.getByTestId('cv-questions')).toHaveTextContent('Questions2settled by you 1, the Coder 1')
+    expect(screen.getByTestId('cv-checks')).toHaveTextContent('Failed checks0')
     expect(screen.getByTestId('cv-help')).toHaveTextContent('nobody')
     expect(screen.getByTestId('cv-cost')).toHaveTextContent('$3.50')
-    expect(screen.getByTestId('cv-origin')).toHaveTextContent('No rework.')
-    const links = within(screen.getByTestId('challenger-footer'))
-    expect(links.getByRole('link', { name: 'Open the board' })).toHaveAttribute('href', '/r/test/challenger')
-    expect(links.getByRole('link', { name: 'Recap' })).toHaveAttribute('href', '/r/test/daily')
+    expect(screen.getByTestId('cv-cost')).toHaveTextContent('Coder $2.50')
+    expect(within(screen.getByTestId('cv-tiles')).getAllByTestId(/^cv-/)).toHaveLength(8)
+    expect(screen.queryByTestId('cv-origin')).toBeNull()
+    // D21: the links and the budget are gone
+    expect(screen.queryByTestId('challenger-footer')).toBeNull()
+    expect(screen.queryByTestId('budget-meter')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open the board' })).toBeNull()
   })
 
   it('shows rework: the share, the rounds, the serious findings and where it started', async () => {
     m.getScorecard.mockResolvedValue(makeScorecardOut(makeScorecard(REWORK)))
     view()
     expect(await screen.findByTestId('challenger-verdict')).toHaveTextContent('Passed with rework')
-    expect(screen.getByTestId('challenger-verdict')).toHaveTextContent('35% of the cost was rework')
-    expect(screen.getByTestId('cv-code')).toHaveTextContent('3')
-    expect(screen.getByTestId('cv-checks')).toHaveTextContent('2 (tests 2)')
-    expect(screen.getByTestId('cv-review')).toHaveTextContent('2 serious findings: 1 fixed, 1 not confirmed')
+    expect(screen.getByTestId('challenger-view')).toHaveTextContent('35% of the cost was rework')
+    expect(screen.getByTestId('cv-code')).toHaveTextContent('Code rounds3')
+    expect(screen.getByTestId('cv-checks')).toHaveTextContent('Failed checks2tests 2')
+    expect(screen.getByTestId('cv-serious')).toHaveTextContent('Serious findings21 fixed, 1 not confirmed')
     expect(screen.getByTestId('cv-help')).toHaveTextContent('Manager 1')
-    expect(screen.getByTestId('cv-origin')).toHaveTextContent('Rework started at the plan.')
+    expect(screen.getByTestId('cv-origin')).toHaveTextContent('Rework startedthe plan')
   })
 
-  it('shows a failed run with its class, first cause and the earlier times', async () => {
-    m.getScorecard.mockResolvedValue(makeScorecardOut(makeScorecard(FAILED)))
+  it('shows a failed run with its class, first cause and the other failed runs of the last 30 days as links (D22)', async () => {
+    const seen = { count: 6, days: 30, runs: [{ ticket: '1181', seq: 1, finished_at: '2026-12-19T10:00:00Z' }, { ticket: '1179', seq: 2, finished_at: '2026-12-18T10:00:00Z' }] }
+    m.getScorecard.mockResolvedValue(makeScorecardOut(makeScorecard(FAILED), seen))
     view('failed')
     const failed = await screen.findByTestId('challenger-failed')
-    expect(failed).toHaveTextContent('Class: the environment')
-    expect(failed).toHaveTextContent('First cause: checks failed: tests')
-    expect(failed).toHaveTextContent('Seen 2 times before')
+    expect(failed).toHaveTextContent('Classchecks failed')
+    expect(failed).toHaveTextContent('First causechecks failed: tests')
+    expect(screen.getByTestId('cv-seen')).toHaveTextContent('6 times in 30 days')
+    expect(within(failed).getByRole('link', { name: '#1181 · 19 Dec' })).toHaveAttribute('href', '/r/test/runs/1181/1')
+    expect(within(failed).getAllByRole('link')).toHaveLength(2)
   })
 
-  it('names the challenge raised after a look at this run', async () => {
+  it('says the first time when no other run failed for the same reason', async () => {
+    m.getScorecard.mockResolvedValue(makeScorecardOut(makeScorecard(FAILED), { count: 0, days: 30, runs: [] }))
+    view('failed')
+    expect(await screen.findByTestId('cv-seen')).toHaveTextContent('First time')
+  })
+
+  it('shows the card of the challenge raised after a look at this run, with the look\'s date and cost', async () => {
     m.getScorecard.mockResolvedValue(makeScorecardOut(makeScorecard(REWORK)))
-    m.getRunChallenges.mockResolvedValue([
-      { id: 1, target: 'run', title: 'Other run', state: 'open', created_at: '', evidence: [{ type: 'run', ref: '9/1' }] },
-      { id: 2, target: 'run', title: 'Tests fail twice before the code is right', state: 'your_call', created_at: '', evidence: [{ type: 'run', ref: '1200/1' }] },
-    ])
+    const mine = { ...YOUR_CALL_CARD, evidence: [{ type: 'run', ref: '1200/1', fact: 'x' }] }
+    m.getRunChallenges.mockResolvedValue([{ ...NEW_CARD, id: 1, title: 'Other run', evidence: [{ type: 'run', ref: '9/1', fact: 'y' }] }, mine])
     view()
     const look = await screen.findByTestId('cv-look')
-    expect(look).toHaveTextContent('Tests fail twice before the code is right')
-    expect(look).toHaveTextContent('your call')
+    expect(look).toHaveTextContent('The Challenger looked · 16 Dec')
+    expect(look).toHaveTextContent(YOUR_CALL_CARD.title)
+    expect(look).toHaveTextContent('Waiting')
     expect(look).not.toHaveTextContent('Other run')
   })
 
-  it('says not scored for a run from before the feature (404)', async () => {
+  it('offers "Make scorecard · free" for a run without one, and shows the card it makes', async () => {
     m.getScorecard.mockResolvedValue(null)
+    m.makeScorecard.mockResolvedValue(makeScorecardOut())
     view()
-    expect(await screen.findByTestId('challenger-not-scored')).toHaveTextContent('Not scored: this run is from before the Challenger.')
+    expect(await screen.findByTestId('challenger-not-scored')).toHaveTextContent('Not scored: this run has no scorecard.')
     expect(screen.queryByTestId('challenger-verdict')).toBeNull()
+    await userEvent.click(screen.getByTestId('make-scorecard'))
+    await waitFor(() => expect(m.makeScorecard).toHaveBeenCalledWith('test', '1200', 1))
+    expect(await screen.findByTestId('challenger-verdict')).toHaveTextContent('Clean pass')
   })
 
   it('reads unknown fields as "unknown" and does not crash', async () => {
@@ -82,18 +100,7 @@ describe('Challenger view panel', () => {
     expect(await screen.findByTestId('cv-plan')).toHaveTextContent('unknown')
     expect(screen.getByTestId('cv-help')).toHaveTextContent('unknown')
     expect(screen.getByTestId('cv-cost')).toHaveTextContent('unknown')
-    expect(screen.getByTestId('cv-origin')).toHaveTextContent('unknown')
-  })
-
-  it('shows the budget meter at the cap with the way to the setting', async () => {
-    m.getScorecard.mockResolvedValue(makeScorecardOut())
-    m.getChallengeBudget.mockResolvedValue({ week: '2026-W52', resets_at: '2026-12-28T00:00:00+00:00', cap_usd: 20, spent_usd: 20, remaining_usd: 0, blocked: { reason: 'budget_cap', message: 'error: cap. next: raise it' } })
-    view()
-    const meter = await screen.findByTestId('budget-meter')
-    expect(meter).toHaveTextContent('This week $20 of $20')
-    expect(meter).toHaveTextContent('Paid work stopped')
-    expect(meter).toHaveAttribute('href', '/r/test/challenger/budget')
-    expect(screen.getByRole('link', { name: 'The cap is a setting' })).toHaveAttribute('href', '/settings#challenger')
+    expect(screen.getByTestId('cv-tiles')).toBeInTheDocument()
   })
 
   it('renders nothing and asks for nothing while the toggle is off, or the run is not finished', async () => {

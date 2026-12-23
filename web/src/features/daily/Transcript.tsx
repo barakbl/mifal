@@ -3,6 +3,7 @@ import { ArrowDownIcon, ClockIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { DailyEntry, DailyState } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { ChallengerMark } from '@/features/challenger/ChallengerMark'
 import { AgentIcon } from './AgentIcon'
 import { ChallengerSeat, seatIds } from './ChallengerSeat'
 import { clock } from './lib'
@@ -12,6 +13,9 @@ export const PAGE = 150
 const NEAR_BOTTOM_PX = 80
 
 function Avatar({ name, kind }: { name: string; kind: DailyEntry['kind'] }) {
+  if (name.toLowerCase() === 'challenger') { // #1312 D25: the Challenger's sign is its picture
+    return <span className="grid size-9 shrink-0 place-items-center rounded-full bg-brand/10 text-brand" aria-hidden><ChallengerMark className="size-4" /></span>
+  }
   if (kind === 'user') {
     return <span className="grid size-9 shrink-0 place-items-center rounded-full border text-xs font-medium" aria-hidden>{name.slice(0, 2).toUpperCase()}</span>
   }

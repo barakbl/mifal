@@ -1047,7 +1047,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines, newest first; --json: {schema, items[{id,target,kind,title,state,outcome,evidence[],...}]}
+output: text lines, newest first; --json: {schema, items[{id,target,kind,title,state,outcome,evidence[],cost_amount,cost_unit,fact_check{id,result,at},waiting_since,...}]}
 exit: 0 ok, 2 bad usage (unknown target or state), 3 mifal serve not reachable, 4 no such repo, 5 the Challenger is off
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1204-challenger On
@@ -1066,7 +1066,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines: the challenge, its plain texts (in short, what you get when the look wrote one, the risk, the cost estimate), what it costs, its evidence and its events; --json: {schema, id, state, plain{summary,gain,risk}, cost_estimate{text,stored{median,low,high,n,at},real_usd,summary}, evidence[], events[], cases[], ...}
+output: text lines: the challenge, its plain texts (in short, what you get when the look wrote one, the risk, the cost estimate), what it costs, its evidence and its events; --json: {schema, id, state, plain{summary,gain,risk}, cost_estimate{text,stored{median,low,high,n,at},real_usd,summary}, evidence[], events[], cases[], standing{value,n,since} (where a pending effect stands now), fact_check{id,result,at}, waiting_since, ...}
 exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or challenge, 5 the Challenger is off
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1204-challenger On

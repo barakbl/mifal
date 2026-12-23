@@ -23,7 +23,7 @@ export function BudgetMeter({ repo, budget }: { repo: string; budget: ChallengeB
       data-testid="budget-meter"
       data-level={level}
       aria-label={`Weekly budget: ${usd(budget.spent_usd)} of ${usd(budget.cap_usd)}. Open the budget.`}
-      className="grid min-w-0 gap-1.5 rounded-xl border bg-card px-3.5 py-3 text-sm shadow-[var(--shadow-card)] outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 md:w-80"
+      className={cn('grid min-w-0 gap-1.5 rounded-xl border bg-card px-3.5 py-3 text-sm shadow-[var(--shadow-card)] outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 max-md:w-full md:w-80', level === 'at' && 'border-destructive/60')}
     >
       <span className="flex items-baseline justify-between gap-2">
         <span className="text-muted-foreground">This week</span>
@@ -36,7 +36,6 @@ export function BudgetMeter({ repo, budget }: { repo: string; budget: ChallengeB
         <span data-testid="meter-note" className={cn(level === 'at' && 'font-medium text-destructive')}>{NOTE[level](budget)}</span>
         <span>Resets {dayLabel(budget.resets_at)}</span>
       </span>
-      <span className="text-xs text-muted-foreground" data-testid="meter-rule">{PAID_STOPS}</span>
     </Link>
   )
 }

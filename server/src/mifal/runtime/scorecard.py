@@ -313,7 +313,12 @@ def ensure(paths: RuntimePaths, engine: Engine, ticket: str, seq: int) -> Scorec
     record = _load(paths, ticket, seq)
     if record is None or not states.is_finished(record.status):
         return None
-    data = json.dumps(build(paths, engine, record), separators=(",", ":"))
+    return _store(engine, ticket, seq, json.dumps(build(paths, engine, record), separators=(",", ":")))
+
+
+def _store(engine: Engine, ticket: str, seq: int, data: str) -> ScorecardRow:
+    """Write `data` as the card of the run: update the stored row in place or insert one. Never deletes, so a failed
+    write leaves the old card."""
     with Session(engine) as s:
         row = s.exec(select(ScorecardRow).where(ScorecardRow.ticket == ticket, ScorecardRow.seq == seq)).first()
         if row is None:
@@ -334,6 +339,16 @@ def ensure(paths: RuntimePaths, engine: Engine, ticket: str, seq: int) -> Scorec
         return row
 
 
+def make(paths: RuntimePaths, engine: Engine, ticket: str, seq: int) -> ScorecardRow | None:
+    """#1312 D23: build the card of a finished run now, whatever is stored for it ("Make scorecard · free": no model, no cost).
+    The new card is built first and replaces the stored one in place, so a failed build keeps the old card.
+    None when the run is not finished or its `run.json` cannot be read."""
+    record = _load(paths, ticket, seq)
+    if record is None or not states.is_finished(record.status):
+        return None  # keep what is stored: nothing new can be built
+    return _store(engine, ticket, seq, json.dumps(build(paths, engine, record), separators=(",", ":")))
+
+
 def finished_runs(engine: Engine, since: datetime, until: datetime | None = None) -> list[RunRow]:
     """Finished runs whose `finished_at` lies in [since, until], newest first."""
     with Session(engine) as s:
@@ -347,6 +362,31 @@ def finished_runs(engine: Engine, since: datetime, until: datetime | None = None
         for _, r in out:
             s.expunge(r)
     return [r for _, r in out]
+
+
+SEEN_DAYS = 30
+SEEN_LINKS = 6
+
+
+def seen_before(engine: Engine, ticket: str, seq: int, now: datetime) -> dict[str, Any] | None:
+    """#1312 D22: how often other failed runs of the last 30 days ended for the same reason as this one, and the newest
+    6 of them as links. Runs of the same ticket count like any other. None when the run did not fail or has no reason.
+    Read per request, never stored: it depends on the clock and on runs finished after the card was built."""
+    with Session(engine) as s:
+        me = s.exec(select(RunRow).where(RunRow.ticket == ticket, RunRow.seq == seq)).first()
+        if me is None or me.status != "failed" or not me.error_reason:
+            return None
+        rows = s.exec(select(RunRow).where(RunRow.status == "failed", RunRow.error_reason == me.error_reason)).all()
+        found = []
+        for r in rows:
+            at = _parse(r.finished_at)
+            if (r.ticket, r.seq) != (ticket, seq) and at is not None and at >= now - timedelta(days=SEEN_DAYS) and at <= now:
+                found.append((at, r))
+    found.sort(key=lambda p: p[0], reverse=True)
+    return {
+        "count": len(found), "days": SEEN_DAYS,
+        "runs": [{"ticket": r.ticket, "seq": r.seq, "finished_at": at.strftime("%Y-%m-%dT%H:%M:%SZ")} for at, r in found[:SEEN_LINKS]],
+    }
 
 
 def backfill(paths: RuntimePaths, engine: Engine, now: datetime, days: int = BACKFILL_DAYS, cap: int = BACKFILL_CAP) -> int:

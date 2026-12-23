@@ -89,6 +89,23 @@ def test_a_subscription_amount_counts_and_is_split_out(engine, home):
     assert st["by_billing"] == {"api": 1.0, "subscription": 1.5} and st["spent_usd"] == 2.5
 
 
+def test_the_kinds_table_has_count_share_and_the_free_work(engine, home):
+    """#1312 D20: By kind lists each paid kind with its count and share, and the free work of the week after them."""
+    from mifal.db import FactCheckRow, ScorecardRow
+
+    for job, kind, amount in (("l1", "look", 3.0), ("l2", "look", 1.0)):
+        cb.reserve(engine, job, amount, CAP, NOW, kind=kind, home=home)
+        cb.book(engine, job, amount, NOW, home=home)
+    with Session(engine) as s:
+        s.add(FactCheckRow(subject="1", last_at=NOW.strftime("%Y-%m-%dT%H:%M:%S")))
+        s.add(FactCheckRow(subject="2", last_at="2020-01-01T00:00:00"))
+        s.add(ScorecardRow(ticket="1", seq=1, built_at=NOW))
+        s.commit()
+    kinds = cb.status(engine, CAP, NOW)["kinds"]
+    assert kinds[0] == {"kind": "look", "count": 2, "spent_usd": 4.0, "share": 1.0, "free": False}
+    assert [(k["kind"], k["count"], k["free"]) for k in kinds[1:]] == [("fact_check_runs", 1, True), ("scorecards", 1, True)]
+
+
 def test_at_the_cap_a_paid_job_is_refused_with_a_readable_reason_and_free_work_goes_on(engine, home):
     cb.reserve(engine, "a", 25.0, CAP, NOW, home=home)
     with pytest.raises(cb.BudgetRefused) as e:

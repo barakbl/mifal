@@ -53,7 +53,16 @@ export interface ChallengeRequestAnswered {
 }
 
 /** `GET /challenges/{id}`: the card with its events and cases. */
+/** #1312 D17: where a pending effect stands now, measured for the open drawer only */
+export interface ChallengeStanding {
+  value: number | null
+  /** how many runs the number rests on */
+  n: number
+  since: string
+}
+
 export interface ChallengeDetail extends Challenge {
+  standing?: ChallengeStanding | null
   linked_note?: string | null
   followup?: ChallengeFollowup | null
   events: ChallengeEvent[]
@@ -72,6 +81,8 @@ export interface Ruling {
   created_at: string
   /** the cases the pattern had when the ruling was made */
   case_count: number
+  /** #1312 D19: the cases of the newest other card of the pattern now; null or missing when there is none */
+  cases_now?: number | null
   challenge_id: number | null
   revoked_at: string | null
   revoked_by: string | null

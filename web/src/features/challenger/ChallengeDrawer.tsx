@@ -1,8 +1,7 @@
-import { TriangleAlertIcon, XIcon } from 'lucide-react'
-import { useCallback } from 'react'
+import { AlignLeftIcon, BarChart3Icon, BrainIcon, TriangleAlertIcon, Undo2Icon, XIcon, type LucideIcon } from 'lucide-react'
+import { useCallback, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -10,6 +9,7 @@ import { LoadError } from '@/features/settings/layout'
 import { HttpError } from '@/lib/api/client'
 import type { ChallengeDetail } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
+import { cn } from '@/lib/utils'
 import { Banner, CapBanner } from './Banners'
 import { ActionsBar } from './detail/ActionsBar'
 import { FactCheckPanel } from './detail/FactCheckPanel'
@@ -17,9 +17,12 @@ import { FollowThrough } from './detail/FollowThrough'
 import { ProposalPanel } from './detail/ProposalPanel'
 import { RequestsPanel } from './detail/RequestsPanel'
 import { useAcceptChallenge, useAnswerFactCheck, useAnswerRequest, useChallenge, useChallengeBudget, useCreateTicketFromDraft, useDismissChallenge, useFactCheck, useLook, useRetrySecondLook, useRunFactCheck, useUndoChallenge } from './hooks'
-import { cardRef, costLabel, dayLabel, draftOf, EVIDENCE_LABEL, factCheckId, STATE_LABEL, TARGET_LABEL, wasUndone } from './lib'
+import { CostChip, EvidenceChip } from './ChallengeChips'
+import { setCardLookError, useCardLookErrors } from './lookStore'
+import { cardRef, dayLabel, dayTimeLabel, draftFits, draftOf, factCheckId, STATE_LABEL, wasUndone } from './lib'
+import { TargetTag } from './TargetTag'
 
-const H = 'text-xs font-semibold tracking-wide text-muted-foreground uppercase'
+const H = 'flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase [&_svg]:size-3.5'
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** What the board sends with a card link, so closing the drawer goes back one step instead of pushing the board again. */
@@ -65,7 +68,8 @@ export function ChallengeDrawer({ id }: { id: number }) {
     <Sheet open onOpenChange={(open) => { if (!open) close() }}>
       <SheetContent
         side="right" showCloseButton={false}
-        className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]"
+        overlayClassName="bg-black/40 supports-backdrop-filter:backdrop-blur-none"
+        className="gap-0 p-0 outline-none data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]"
         data-testid="challenge-drawer"
         finalFocus={() => document.querySelector<HTMLElement>(`[data-testid="challenge-${id}"] a`) ?? true}
       >
@@ -115,19 +119,24 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
   const budget = useChallengeBudget(repo, true)
 
   const undone = wasUndone(c)
+  const [opened, setOpened] = useState(false)
   const draft = c.proposal_kind === 'ticket_draft' ? draftOf(c) : null
+  const draftRead = draft != null && (opened || draftFits(draft))
   const create = () => { if (draft) ticket.mutate({ id, ...draft }) }
   const onAccept = () => (draft ? create() : accept.mutate(id))
   const doLook = () =>
     look.mutate({ challenge_id: id }, {
+      onError: (e) => { if (!(e instanceof HttpError && e.status === 429)) setCardLookError(c.id, msg(e)) },
       onSuccess: (r) => {
+        setCardLookError(c.id, null)
         if (r.outcome === 'failed' || r.outcome === 'dropped') toast.error('The look found nothing to change', { description: r.reason || undefined })
         else if (r.outcome === 'note') toast('The look wrote a note, no change to this card')
         else toast.success('The look was added to the card')
       },
     })
   const undoRefused = undo.error instanceof HttpError && undo.error.status === 409
-  const lookError = look.isError ? msg(look.error) : null
+  const storedLookError = useCardLookErrors()[c.id] ?? null // the card keeps a failed look after the drawer is closed (#1312 D24)
+  const lookError = look.isError ? msg(look.error) : storedLookError
   const checkApproved = (check.data?.approval ?? 'approved') === 'approved'
   const running = (c.state === 'testing' && Boolean(checkId) && checkApproved) || runCheck.isPending || answerCheck.isPending
   const evidence = c.evidence
@@ -144,30 +153,40 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
       )}
       {undo.isError && !undoRefused && <p role="alert" className="text-sm text-destructive" data-testid="undo-error">{msg(undo.error)}</p>}
       {accept.isError && <p role="alert" className="text-sm text-destructive" data-testid="accept-error">{msg(accept.error)}</p>}
-      {lookError && !(look.error instanceof HttpError && look.error.status === 429) && <p role="alert" className="text-sm text-destructive" data-testid="look-error">{lookError}</p>}
     </div>
   )
+
+  const shownFacts = evidence.slice(0, FACTS_SHOWN)
+  const links = evidence.map((e) => linkOf(e.type, e.ref, repo)).filter((l): l is EvLink => l !== null)
+  const moreLinks = Math.max(0, links.length - LINKS_SHOWN)
 
   return (
     <>
       <header className="grid shrink-0 gap-2 border-b px-4 py-3" data-testid="detail-header">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Badge variant={c.target === 'owner' ? 'default' : 'secondary'}>{c.target === 'owner' ? 'About you' : TARGET_LABEL[c.target]}</Badge>
+          <TargetTag target={c.target} />
           <span className="font-mono text-xs">{cardRef(c.id)}</span>
-          <span data-testid="detail-state">{STATE_LABEL[c.state]}</span>
+          <span aria-hidden>·</span>
+          <span data-testid="detail-state">{undone ? 'Undone' : STATE_LABEL[c.state]}</span>
           <span className="ml-auto"><CloseButton /></span>
         </div>
         <SheetTitle className="text-lg leading-snug font-semibold text-balance" data-testid="detail-title">{c.title}</SheetTitle>
         <SheetDescription className="sr-only">One challenge of the Challenger: what was found, what you get, the risk and what you can do</SheetDescription>
-        <div className="flex flex-wrap gap-1.5 text-xs">
-          {fcChip && <Badge variant="outline" data-testid="chip-fact-check">Fact check · {fcChip}</Badge>}
-          <Badge variant="outline" data-testid="chip-evidence">{EVIDENCE_LABEL[c.evidence_level] ?? `Level ${c.evidence_level}`} · n={c.cases.length || evidence.length}</Badge>
-          <Badge variant="outline" className="border-dashed" data-testid="chip-cost">≈ {costLabel(c)} est.</Badge>
-          <Badge variant="outline">Opened {dayLabel(c.created_at)}</Badge>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <EvidenceChip level={c.evidence_level} count={c.cases.length || evidence.length} factCheck={c.fact_check ?? (fcChip ? { result: fcChip } : null)} />
+          <CostChip amount={c.cost_amount} unit={c.cost_unit} />
+          <span className="text-muted-foreground" data-testid="detail-opened">Opened {dayLabel(c.created_at)}</span>
         </div>
       </header>
 
       <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto overflow-x-hidden px-4 py-4" data-testid="drawer-body">
+        {undone && (
+          <Banner tone="warn" icon={<Undo2Icon />} testId="undone">
+            <strong>Undone {c.effect?.undone_at ? dayTimeLabel(c.effect.undone_at) : dayLabel(c.updated_at)}.</strong>{' '}
+            The change was taken back. The card stays here as a record.
+          </Banner>
+        )}
+        {messages}
         <PlainTexts c={c} />
         {(c.requests?.length ?? 0) > 0 && (
           <RequestsPanel
@@ -177,16 +196,24 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
             onAnswer={(requestId, a) => answer.mutate({ id: c.id, requestId, answer: a })}
           />
         )}
+        {lookError && !undone && !(look.error instanceof HttpError && look.error.status === 429) && (
+          <Banner tone="warn" icon={<TriangleAlertIcon />} testId="look-failed">
+            <strong>The look failed.</strong> <span data-testid="look-error">{lookError}</span>
+            <Button type="button" variant="outline" size="sm" className="mt-2 max-md:h-11" disabled={look.isPending} onClick={doLook} data-testid="look-again">Try the look again</Button>
+          </Banner>
+        )}
         <section aria-labelledby="ev-h" className="grid min-w-0 gap-2" data-testid="evidence">
-          <h2 id="ev-h" className={H}>Evidence</h2>
+          <h2 id="ev-h" className={H}><BarChart3Icon aria-hidden />Evidence</h2>
           {c.claim && <p className="text-sm" data-testid="claim">{c.claim}</p>}
           {evidence.length === 0 ? <p className="text-sm text-muted-foreground">No evidence was recorded.</p> : (
             <ul className="grid list-disc gap-1 pl-5 text-sm break-words">
-              {evidence.map((e, i) => <li key={`${e.type}:${e.ref}:${i}`}>{e.fact || `${e.type} ${e.ref}`}</li>)}
+              {shownFacts.map((e, i) => <li key={`${e.type}:${e.ref}:${i}`}>{e.fact || `${e.type} ${e.ref}`}</li>)}
             </ul>
           )}
+          {evidence.length > FACTS_SHOWN && <p className="text-xs text-muted-foreground" data-testid="evidence-more">and {evidence.length - FACTS_SHOWN} more pieces of evidence</p>}
           <div className="flex flex-wrap gap-1.5">
-            {evidence.map((e, i) => <EvidenceLink key={`${e.type}:${e.ref}:${i}`} type={e.type} id={e.ref} repo={repo} />)}
+            {links.slice(0, LINKS_SHOWN).map((l) => <EvidenceLink key={l.key} link={l} />)}
+            {moreLinks > 0 && <span className={cn(CHIP_LINK, 'text-muted-foreground')} data-testid="evidence-more-links">{moreLinks} more</span>}
           </div>
         </section>
         <FactCheckPanel
@@ -194,25 +221,12 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
           runError={runCheck.isError ? msg(runCheck.error) : answerCheck.isError ? msg(answerCheck.error) : null} onRun={() => runCheck.mutate()}
           onAnswer={(allow) => answerCheck.mutate(allow)} answering={answerCheck.isPending}
         />
-        {c.trade && (
-          <section aria-labelledby="tr-h" className="grid gap-2" data-testid="cost">
-            <h2 id="tr-h" className={H}>What it costs</h2>
-            <p className="text-sm break-words" data-testid="cost-trade">{c.trade}</p>
-          </section>
-        )}
+        <ProposalPanel c={c} repo={repo} creating={ticket.isPending} ticketError={ticket.isError ? msg(ticket.error) : null} onRetry={create} read={draftRead} onRead={() => setOpened(true)} />
         {c.ugly && (
-          <section aria-labelledby="ug-h" className="grid gap-2" data-testid="ugly">
-            <h2 id="ug-h" className={H}>The ugly part</h2>
-            <blockquote className="border-l-2 pl-3 text-xs break-words text-muted-foreground">{c.ugly}</blockquote>
+          <section aria-labelledby="ug-h" className="grid gap-2 rounded-lg border-l-4 border-amber-500 bg-amber-50 p-3 dark:bg-amber-500/10" data-testid="ugly">
+            <h2 id="ug-h" className={H}><TriangleAlertIcon aria-hidden />The ugly line</h2>
+            <p className="text-sm break-words">{c.ugly}</p>
           </section>
-        )}
-        {undone ? (
-          <div className="grid gap-1 rounded-xl border bg-muted/40 p-4 text-sm" data-testid="undone">
-            <p className="font-semibold">Undone</p>
-            <p className="text-muted-foreground">The change was taken back{c.effect?.undone_at ? ` on ${dayLabel(c.effect.undone_at)}` : ''}. The card stays as a record.</p>
-          </div>
-        ) : (
-          <ProposalPanel c={c} repo={repo} creating={ticket.isPending} ticketError={ticket.isError ? msg(ticket.error) : null} onRetry={create} />
         )}
         {c.state === 'applied' && !undone && <FollowThrough c={c} repo={repo} />}
         {c.state === 'closed' && (
@@ -225,11 +239,10 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
 
       {!undone && (
         <footer className="grid max-h-[60dvh] shrink-0 gap-3 overflow-y-auto border-t bg-popover px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]" data-testid="drawer-footer">
-          {messages}
           <ActionsBar
             c={c} busy={accept.isPending || dismiss.isPending || ticket.isPending || look.isPending}
             dismissError={dismiss.isError ? msg(dismiss.error) : null} undoing={undo.isPending}
-            onAccept={onAccept} onLook={doLook} onUndo={() => undo.mutate(c.id)}
+            acceptLocked={draft != null && !draftRead} onAccept={onAccept} onLook={doLook} onUndo={() => undo.mutate(c.id)}
             onDismiss={(reason) => dismiss.mutate({ id: c.id, reason })}
           />
         </footer>
@@ -238,13 +251,21 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
   )
 }
 
-/** A link chip to what the evidence points at: a run, a note, a finding. */
-function EvidenceLink({ type, id, repo }: { type: string; id: string; repo: string }) {
-  const chip = 'inline-flex min-h-8 items-center rounded-full border px-2.5 text-xs text-brand hover:bg-muted max-md:min-h-11'
+const FACTS_SHOWN = 5
+const LINKS_SHOWN = 3
+const CHIP_LINK = 'inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 text-xs max-md:min-h-11'
+interface EvLink { key: string; to: string; label: string; Icon: LucideIcon }
+
+/** A link chip to what the evidence points at: a run, a note. Anything else has no page to open. */
+function linkOf(type: string, id: string, repo: string): EvLink | null {
   if (type === 'run' || type === 'step') {
     const [ticket, seq] = id.split('/')
-    return ticket && seq ? <Link to={repoPath(repo, `/runs/${ticket}/${seq}`)} className={chip}>Run {ticket}/{seq}</Link> : null
+    return ticket && seq ? { key: `${type}:${id}`, to: repoPath(repo, `/runs/${ticket}/${seq}`), label: `Run #${ticket}`, Icon: AlignLeftIcon } : null
   }
-  if (type === 'note') return <Link to={`${repoPath(repo, '/knowledge')}?note=${encodeURIComponent(id)}`} className={chip}>Note {id.split('/').pop()}</Link>
+  if (type === 'note') return { key: `note:${id}`, to: `${repoPath(repo, '/knowledge')}?note=${encodeURIComponent(id)}`, label: `Note · ${id.split('/').pop()}`, Icon: BrainIcon }
   return null
+}
+
+function EvidenceLink({ link }: { link: EvLink }) {
+  return <Link to={link.to} className={cn(CHIP_LINK, 'text-brand hover:bg-muted')}><link.Icon className="size-3" aria-hidden />{link.label}</Link>
 }

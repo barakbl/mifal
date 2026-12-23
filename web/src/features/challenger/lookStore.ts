@@ -51,12 +51,23 @@ export function noteLookGoesOn(key: string): void {
   toast.info('The look goes on. You will see the result here when it ends.')
 }
 
+/** The card a look just made while the board was open (#1312 D24): the board says so and outlines it; elsewhere a toast opens it. */
+let made: { repo: string; id: number } | null = null
+const madeListeners = new Set<() => void>()
+const emitMade = () => { made = made ? { ...made } : null; madeListeners.forEach((l) => l()) }
+export function useMadeCard(): { repo: string; id: number } | null {
+  return useSyncExternalStore((l) => { madeListeners.add(l); return () => { madeListeners.delete(l) } }, () => made)
+}
+export function clearMadeCard(): void { made = null; emitMade() }
+const onBoard = (repo: string): boolean => window.location.pathname.replace(/\/$/, '') === repoPath(repo, '/challenger')
+
 const openCard = (repo: string, id: number) => { window.location.assign(repoPath(repo, `/challenger/${id}`)) }
 
 function announce(repo: string, e: LookEntry): void {
   const r = e.result
   if (r && (r.outcome === 'card' || r.outcome === 'joined') && r.challenge_id != null) {
     const id = r.challenge_id
+    if (r.outcome === 'card' && onBoard(repo)) { made = { repo, id }; emitMade(); return }
     toast.success(r.outcome === 'joined' ? `Joined the open card ${cardRef(id)}` : `Card ${cardRef(id)} made`, {
       duration: Infinity, closeButton: true, // it stays until you open or close it: the card is the answer you asked for
       action: { label: 'Open', onClick: () => openCard(repo, id) },
@@ -89,5 +100,22 @@ export function startLook(qc: QueryClient, repo: string, key: string, body: Chal
   )
 }
 
+/**
+ * A look at a card (the drawer's "Look closer") that failed, by card id: the card on the board says so with Retry, the drawer
+ * with "Try the look again" (#1312 D24). A look that works clears it.
+ */
+let failedCards: Record<number, string> = {}
+const failedListeners = new Set<() => void>()
+export function setCardLookError(id: number, message: string | null): void {
+  const next = { ...failedCards }
+  if (message === null) delete next[id]
+  else next[id] = message
+  failedCards = next
+  failedListeners.forEach((l) => l())
+}
+export function useCardLookErrors(): Record<number, string> {
+  return useSyncExternalStore((l) => { failedListeners.add(l); return () => { failedListeners.delete(l) } }, () => failedCards)
+}
+
 /** For tests: forget every look. */
-export function resetLooks(): void { entries = {}; listeners.clear(); for (const k of Object.keys(pendingWatchers)) delete pendingWatchers[k] }
+export function resetLooks(): void { failedCards = {}; made = null; entries = {}; listeners.clear(); for (const k of Object.keys(pendingWatchers)) delete pendingWatchers[k] }

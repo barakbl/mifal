@@ -15,7 +15,7 @@ import json
 import logging
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -120,7 +120,7 @@ def _commit_ticket(gh: Any, subject: str, cache: dict[int, int | None]) -> tuple
 
 def candidates(engine: Engine, ports: Any, number: int, now: datetime) -> list[dict[str, Any]]:
     """The merged tickets that may have caused bug `number`, newest first, at most 8, one per ticket: each
-    `{ticket, pr, sha, files, reason}`. Free: git and GitHub reads only. [] when there is no git or GitHub."""
+    `{ticket, pr, sha, files, reason, merged_at}`. Free: git and GitHub reads only. [] when there is no git or GitHub."""
     git, gh = getattr(ports, "git", None), getattr(ports, "github", None)
     if git is None or gh is None:
         return []
@@ -168,7 +168,8 @@ def candidates(engine: Engine, ports: Any, number: int, now: datetime) -> list[d
         if ticket in out:
             out[ticket]["files"] = list(dict.fromkeys([*out[ticket]["files"], *files]))
             continue
-        out[ticket] = {"ticket": ticket, "pr": pr, "sha": sha, "files": files, "reason": hits[0][1]}
+        out[ticket] = {"ticket": ticket, "pr": pr, "sha": sha, "files": files, "reason": hits[0][1],
+                       "merged_at": datetime.fromtimestamp(at, timezone.utc).isoformat()}
     return list(out.values())[:MAX_CANDIDATES]
 
 

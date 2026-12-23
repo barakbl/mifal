@@ -17,7 +17,10 @@ export const check = (result: FactCheckDetail['last_result'], extra: Partial<Fac
 })
 
 export const FC_HOLDS = check('holds', { last_output: 'merge_stage.py:41: MERGE_CHECK_TIMEOUT_S = 1200' })
-export const FC_FLIPPED = check('flipped', { last_output: 'merge_stage.py:41: MERGE_CHECK_TIMEOUT_S = 1800' })
+export const FC_FLIPPED = check('flipped', {
+  last_output: 'merge_stage.py:41: MERGE_CHECK_TIMEOUT_S = 1800',
+  history: [{ id: 1, at: '2026-12-20T09:14:00Z', result: 'flipped', exit_code: 0, duration_ms: 2100, output_tail: 'merge_stage.py:41: MERGE_CHECK_TIMEOUT_S = 1800', commit: '4f1c0a9' }],
+})
 export const FC_ERROR = check('error', { last_output: 'bash: merge_stage.py: No such file or directory' })
 export const FC_TIMEOUT = check('timeout')
 

@@ -1,10 +1,11 @@
-import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, FlagIcon, ScaleIcon, InboxIcon, LightbulbIcon, ListChecksIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, CompassIcon, LayoutGridIcon, RocketIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, FlagIcon, InboxIcon, LightbulbIcon, ListChecksIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, CompassIcon, LayoutGridIcon, RocketIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useAttentionCount } from '@/features/inbox/useAttention'
 import { useTriageCount } from '@/features/triage/hooks'
 import { useNewFeatureCount } from '@/features/toggles/useFeature'
 import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { ChallengerMark } from '@/features/challenger/ChallengerMark'
 
 export type NavKey = 'inbox' | 'triage' | 'overview' | 'dashboard' | 'board' | 'daily' | 'workflows' | 'knowledge' | 'followups' | 'ideas' | 'challenger' | 'logs' | 'manager' | 'deploy' | 'toggles' | 'skills' | 'settings'
 
@@ -75,7 +76,7 @@ const DEFS = {
   knowledge: { id: 'knowledge', key: 'knowledge', label: 'Knowledge', icon: BookOpenIcon, scope: 'repo', keywords: ['brain', 'notes', 'wiki'] },
   followups: { id: 'followups', key: 'followups', label: 'Follow-ups', icon: ListTodoIcon, scope: 'repo', keywords: ['nice to have', 'findings', 'reviewers'] },
   ideas: { id: 'ideas', key: 'ideas', label: 'Ideas', icon: LightbulbIcon, scope: 'repo', keywords: ['spark', 'notes', 'capture', 'brief', 'later'] },
-  challenger: { id: 'challenger', key: 'challenger', label: 'Challenger', icon: ScaleIcon, scope: 'repo', keywords: ['doubt', 'challenges', 'budget', 'cap', 'evidence', 'fact check'] },
+  challenger: { id: 'challenger', key: 'challenger', label: 'Challenger', icon: ChallengerMark as unknown as LucideIcon, scope: 'repo', keywords: ['doubt', 'challenges', 'budget', 'cap', 'evidence', 'fact check'] },
   workflows: { id: 'workflows', key: 'workflows', label: 'Workflows', icon: WorkflowIcon, scope: 'repo', keywords: ['list', 'factories', 'editor'] },
   logs: { id: 'logs', key: 'logs', label: 'Logs', icon: ScrollTextIcon, scope: 'repo', keywords: ['server', 'errors'] },
   manager: { id: 'manager', key: 'manager', label: 'Manager', icon: CompassIcon, scope: 'repo', keywords: ['activity', 'log', 'undo', 'board manager', 'suggestions'] },

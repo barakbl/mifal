@@ -27,6 +27,7 @@ export const TESTING_CARD = card({
   evidence: [ev('note', 'runs/merge-checks-timeout.md', 'Read by 31 runs; the code it cites changed on 17 Dec.')], evidence_level: 2,
   linked_fact_checks: ['grep -n "MERGE_CHECK_TIMEOUT_S" server/src/mifal/merge_stage.py  (expects 1200, last result: running)'],
   cost_amount: 0.9, cost_unit: '$ a week', ugly: 'If the check reads the wrong constant, runs lose a warning that still holds.', created_at: '2026-12-18T09:00:00Z', updated_at: '2026-12-20T13:58:00Z',
+  fact_check: { id: 7, result: 'running', at: '2026-12-20T13:58:00Z' },
 })
 
 export const YOUR_CALL_CARD = card({
@@ -38,6 +39,7 @@ export const YOUR_CALL_CARD = card({
   ],
   proposal_kind: 'ticket_draft', proposal_text: 'Planner names the matching type file in every web plan.',
   cost_amount: 38.4, cost_unit: '$ a week', ugly: 'Plans get longer for every web ticket, also for the 59% that already passed clean.',
+  waiting_since: '2026-12-16T10:00:00Z',
 })
 
 export const OWNER_CARD = card({
@@ -45,6 +47,7 @@ export const OWNER_CARD = card({
   evidence: [ev('run', '1102/1', '4 of your 11 plan send-backs in 30 days asked only for wording.'), ev('run', '1110/1', 'After the reword, none of the 4 plans changed a step.')],
   proposal_kind: 'setting_change', proposal_text: 'Answer wording notes in the ticket, not by sending the plan back.',
   cost_amount: 1.12, cost_unit: '$ a round', ugly: 'You may be right each time: the wording is what makes a ticket readable outside the repo.',
+  waiting_since: '2026-12-18T10:00:00Z',
 })
 
 export const APPLIED_OWNER_CARD = card({
@@ -64,6 +67,7 @@ export const DONE_BY_CHALLENGER_CARD = card({
   evidence: [ev('note', 'deploy/eifo-restart-vm.md', 'deploy.sh has had no restart step since the rolling deploy.')], evidence_level: 2,
   proposal_kind: 'own_action', proposal_text: 'Retired the note. Undo brings it back.', linked_fact_checks: ['grep -c restart deploy.sh  (expects 0, last result: 0)'],
   cost_amount: 0.8, cost_unit: '$ a week', ugly: 'If the rolling deploy is ever turned off, the restart is needed again and no note says so.', updated_at: '2026-12-18T09:00:00Z',
+  fact_check: { id: 9, result: 'flipped', at: '2026-12-18T08:40:00Z' },
 })
 
 const closed = (id: number, target: Challenge['target'], title: string, outcome: Challenge['outcome'], usd: number, ugly: string) =>
@@ -75,6 +79,18 @@ export const CLOSED_CARDS: Challenge[] = [
   closed(128, 'brain', 'Is the note on Hebrew titles in eifo read by runs that never touch titles?', 'dismissed', 2.4, 'A run that adds a title field without knowing it is a title would miss it.'),
   closed(126, 'run', 'Do Friday runs fail more often than the rest of the week?', 'not_proven', 0.5, 'Four more Fridays could still show a real gap.'),
 ]
+
+/** Real cards look like these (#1312): no cost known, 75 pieces of evidence, a question of 195 characters. */
+export const NO_COST_CARD = card({ id: 151, target: 'run', state: 'new', title: 'Did #1190 need four review rounds?', evidence: [ev('run', '1190/1', 'Four review rounds on one ticket.')], created_at: '2026-12-20T09:00:00Z', updated_at: '2026-12-20T09:00:00Z' })
+
+export const MANY_EVIDENCE_CARD = card({
+  id: 152, target: 'run', state: 'your_call', title: 'Do web tickets need a second code round because the plan skips the type file?',
+  evidence: Array.from({ length: 75 }, (_, i) => ev('run', `${1100 + i}/1`, `Web run #${1100 + i} failed tsc in round 1 on web/src/lib/api/types.`)),
+  evidence_level: 1, proposal_kind: 'ticket_draft', proposal_text: 'Planner names the matching type file in every web plan.', waiting_since: '2026-12-17T10:00:00Z',
+})
+
+export const LONG_QUESTION = 'Why did three merge runs in a row wait on a required check that the workflow file no longer defines, and was the wait in the merge stage, in GitHub, or in how mifal reads the required checks now?'
+export const LONG_QUESTION_CARD = card({ id: 150, target: 'run', state: 'new', title: LONG_QUESTION, evidence: [ev('run', '1183/1', 'Waited 20 minutes for a check no workflow defines.')], created_at: '2026-12-20T08:00:00Z', updated_at: '2026-12-20T08:00:00Z' })
 
 export const FEW: Challenge[] = [YOUR_CALL_CARD, OWNER_CARD, TESTING_CARD, NEW_CARD, DONE_BY_CHALLENGER_CARD, APPLIED_OWNER_CARD, ...CLOSED_CARDS]
 
@@ -111,9 +127,15 @@ export function budget(spent: number, blocked = false): ChallengeBudget {
       { challenge_id: null, title: '', spent_usd: spent * 0.1 },
     ],
     by_billing: { api: spent },
+    kinds: [
+      { kind: 'look', count: 14, spent_usd: spent * 0.6, share: 0.6, free: false },
+      { kind: 'fact_check', count: 9, spent_usd: spent * 0.3, share: 0.3, free: false },
+      { kind: 'fact_check_runs', count: 61, spent_usd: 0, share: 0, free: true },
+      { kind: 'scorecards', count: 219, spent_usd: 0, share: 0, free: true },
+    ],
     blocked: blocked ? { reason: 'budget_cap', message: 'error: the weekly cap of $25.00 is reached. next: wait for Monday 21 Dec, or raise the cap in Settings' } : null,
     ledger: [
-      { at: '2026-12-19T09:12:00Z', kind: 'look', status: 'booked', billing: 'api', amount_usd: spent * 0.3, challenge_id: 145, title: 'Do web tickets need a second code round?' },
+      { at: '2026-12-19T09:12:00Z', kind: 'look', status: 'booked', billing: 'api', amount_usd: spent * 0.3, challenge_id: 145, title: 'Do web tickets need a second code round?', model: 'Sonnet 5.5' },
       { at: '2026-12-17T14:40:00Z', kind: 'fact_check', status: 'booked', billing: 'subscription', amount_usd: spent * 0.25, challenge_id: 143, title: 'Does the security reviewer earn its $0.84 a run?' },
       { at: '2026-12-15T08:05:00Z', kind: 'look', status: 'booked', billing: 'api', amount_usd: spent * 0.45, challenge_id: null, title: '' },
     ],

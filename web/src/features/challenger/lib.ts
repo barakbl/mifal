@@ -10,6 +10,8 @@ export const COLUMN_LABEL: Record<ChallengeState, string> = { new: 'New', testin
 export const OUTCOME_LABEL: Record<ChallengeOutcome, string> = {
   worked: 'Worked', did_not_work: 'Did not work', dismissed: 'Dismissed', not_proven: 'Not proven',
 }
+/** The pill of a closed card: the outcome, or Undone for a change the owner took back. */
+export const closedLabel = (c: Pick<Challenge, 'outcome' | 'effect'>): string => (wasUndone(c) ? 'Undone' : c.outcome ? OUTCOME_LABEL[c.outcome] : 'Closed')
 
 export const EVIDENCE_LABEL: Record<number, string> = { 1: 'Data', 2: 'Fact check', 3: 'Replay' }
 
@@ -37,6 +39,29 @@ export function costLabel(c: Pick<Challenge, 'cost_amount' | 'cost_unit'>): stri
   return `${amount} ${c.cost_unit}`.trim()
 }
 
+export type CostKind = 'measured' | 'estimated' | 'unknown'
+
+/** The short forms of a money unit: "$ a week" is "$38.40/wk". */
+const PER: Record<string, string> = { 'a week': '/wk', 'a day': '/day', 'a month': '/mo', 'a run': '/run', 'a round': '/round', 'a ticket': '/ticket' }
+
+/**
+ * #1312 D9: the one cost chip of a card. No amount is "cost not known yet" (all real cards today). A unit that ends in "est."
+ * is an estimate. A money unit without it is measured; another unit (a count of rounds, say) is only an estimate, and it
+ * follows the number as it is. Money always has two decimals.
+ */
+export function costChip(c: Pick<Challenge, 'cost_amount' | 'cost_unit'>): { kind: CostKind; text: string } {
+  if (c.cost_amount == null) return { kind: 'unknown', text: 'cost not known yet' }
+  const estUnit = /\best\.?$/i.test(c.cost_unit.trim())
+  const unit = c.cost_unit.trim().replace(/\s*\best\.?$/i, '')
+  if (isMoney(c.cost_unit)) {
+    const per = unit.replace(/^(\$|USD)\s*/, '')
+    const text = `$${c.cost_amount.toFixed(2)}${PER[per] ?? (per ? ` ${per}` : '')}`
+    return estUnit ? { kind: 'estimated', text: `≈${text} est.` } : { kind: 'measured', text }
+  }
+  const n = Number.isInteger(c.cost_amount) ? String(c.cost_amount) : c.cost_amount.toFixed(2)
+  return { kind: 'estimated', text: `≈${n} ${unit} est.`.replace(/\s+/g, ' ') }
+}
+
 /** Dollars of a card's cost, for ranking: only money units count; other units rank after every priced card. */
 export function costRank(c: Pick<Challenge, 'cost_amount' | 'cost_unit'>): number {
   return c.cost_amount != null && isMoney(c.cost_unit) ? c.cost_amount : -1
@@ -47,9 +72,13 @@ export function rankByCost(list: Challenge[]): Challenge[] {
   return [...list].sort((a, b) => costRank(b) - costRank(a) || b.created_at.localeCompare(a.created_at))
 }
 
+/** The column of a card: an undone card stands in Closed (#1312 D18), whatever state the server keeps for it. */
+export const columnOf = (c: Pick<Challenge, 'state' | 'effect'>): ChallengeState => (wasUndone(c) ? 'closed' : c.state)
+
 export function byColumn(list: Challenge[]): Record<ChallengeState, Challenge[]> {
   const out = Object.fromEntries(COLUMNS.map((s) => [s, [] as Challenge[]])) as Record<ChallengeState, Challenge[]>
-  for (const c of list) out[c.state]?.push(c)
+  for (const c of list) out[columnOf(c)]?.push(c)
+  for (const s of COLUMNS) out[s] = rankByCost(out[s]) // highest cost first, then newest (#1312 D4)
   return out
 }
 
@@ -62,7 +91,7 @@ export interface HeaderNumbers { open: number; waiting: number; proven: number }
 export function headerNumbers(list: Challenge[], now: Date): HeaderNumbers {
   const month = now.toISOString().slice(0, 7)
   return {
-    open: list.filter((c) => c.state !== 'closed').length,
+    open: list.filter((c) => columnOf(c) !== 'closed').length,
     waiting: list.filter((c) => c.state === 'your_call').length,
     proven: list.filter((c) => c.state === 'closed' && c.outcome === 'worked' && c.updated_at.startsWith(month)).length,
   }
@@ -70,6 +99,23 @@ export function headerNumbers(list: Challenge[], now: Date): HeaderNumbers {
 
 export const dayLabel = (iso: string | Date): string =>
   new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+
+/** "20 Dec, 09:14" (UTC, like `dayLabel`). */
+export const dayTimeLabel = (iso: string | Date): string =>
+  `${dayLabel(iso)}, ${new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })}`
+
+/** Whole days from `from` to `now`, never below 0. */
+export const daysSince = (from: string, now: Date): number => Math.max(0, Math.floor((now.getTime() - new Date(from).getTime()) / 86_400_000))
+
+/** "Waiting 3 days for you": since the card came to Your call, else since it was opened. */
+export const waitingLine = (c: Pick<Challenge, 'waiting_since' | 'created_at'>, now: Date): string => {
+  const d = daysSince(c.waiting_since ?? c.created_at, now)
+  return `Waiting ${d === 1 ? '1 day' : d === 0 ? 'less than a day' : `${d} days`} for you`
+}
+
+/** The cases of an owner card as the run numbers they came from: "#1102". Each evidence row is one case. */
+export const caseNumbers = (c: Pick<Challenge, 'evidence'>): string[] =>
+  [...new Set(c.evidence.filter((e) => e.type === 'run').map((e) => `#${e.ref.split('/')[0]}`))]
 
 /** The card's name in the design and the CLI: ch-0145. */
 export const chId = (id: number): string => `ch-${String(id).padStart(4, '0')}`
@@ -83,6 +129,9 @@ export function draftOf(c: Pick<Challenge, 'id' | 'proposal_text' | 'trade'>): {
   const body = [c.proposal_text, c.trade && `It costs: ${c.trade}`, `From Challenger card ch-${String(c.id).padStart(4, '0')}.`].filter(Boolean).join('\n\n')
   return { title, body }
 }
+
+/** A short draft shows whole; a long one must be read in full before Create ticket works (#1312 D15). */
+export const draftFits = (d: { body: string }): boolean => d.body.length <= 420 && d.body.split('\n').length <= 8
 
 export const cardRef = (id: number): string => `ch-${String(id).padStart(4, '0')}`
 
@@ -165,7 +214,9 @@ export function filterCounts(list: Pick<Challenge, 'target'>[]): Record<Challeng
 }
 
 /** The undone card: the Undo was recorded on its effect. */
-export const wasUndone = (c: Pick<Challenge, 'effect'>): boolean => Boolean(c.effect?.undone_at)
+export function wasUndone(c: Pick<Challenge, 'effect'>): boolean {
+  return Boolean(c.effect?.undone_at)
+}
 
 /** A fact check ref on a card is the check's id once the server wrote it (older cards keep a description). */
 export const factCheckId = (refs: string[]): number | null => {
@@ -182,3 +233,5 @@ export const raisedAgain = (r: Ruling, owner: Challenge[]): Challenge | undefine
     ? owner.find((c) => c.pattern_key === r.pattern_key && c.id !== r.challenge_id && c.state !== 'closed' && c.evidence.length >= 2 * r.case_count)
     : undefined
 
+/** The cases a ruling's pattern has now: what the server keeps (`cases_now`), else the cases of the card that raised it again. */
+export const casesNow = (r: Ruling, again: Challenge | undefined): number | null => r.cases_now ?? again?.evidence.length ?? null

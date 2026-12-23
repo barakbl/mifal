@@ -169,6 +169,19 @@ class ChallengeCounterRow(SQLModel, table=True):
     value: int = 0
 
 
+class ChallengeDropRow(SQLModel, table=True):
+    """#1312 D25: a challenge dropped for a reference that does not exist, kept so "this week" can reset and the owner can see why."""
+
+    __tablename__ = "challenge_drops"
+
+    id: int | None = Field(default=None, primary_key=True)
+    at: str = Field(default="", index=True)
+    kind: str = ""
+    subject: str = ""
+    title: str = ""
+    reason: str = ""
+
+
 class FactCheckRow(SQLModel, table=True):
     """A fact check (docs/challenger.md, "Fact checks"): a script with an expected result that shows a claim is true."""
 

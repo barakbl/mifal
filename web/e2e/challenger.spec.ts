@@ -30,7 +30,7 @@ test.describe('Challenger page', () => {
   test('R1 just turned on, nothing to doubt', async ({ page }) => {
     await stub(page, { challenges: [] })
     await challenger(page)
-    await shoot(page, 'R1', 'challenger-page', 'just-turned-on-nothing-to-doubt', shown(page, 'challenger-empty'))
+    await shoot(page, 'R1', 'challenger-page', 'just-turned-on-nothing-to-doubt', shown(page, 'challenger-on-banner'))
     await expect(page.getByTestId('challenger-numbers')).toContainText('0 open')
   })
 
@@ -38,7 +38,8 @@ test.describe('Challenger page', () => {
     await stub(page)
     await challenger(page)
     await shoot(page, 'R2', 'challenger-page', 'a-few-challenges', shown(page, 'challenge-145'))
-    await expect(page.getByTestId('challenger-numbers')).toContainText('6 open · 2 waiting for you')
+    await expect(page.getByTestId('challenger-numbers')).toContainText('6 open')
+    await expect(page.getByTestId('challenger-numbers')).toContainText('2 waiting for you')
   })
 
   test('R3 and R66 forty challenges, with the real numbers of 22 Nov to 20 Dec', async ({ page }) => {
@@ -66,7 +67,7 @@ test.describe('Challenger page', () => {
       await challenger(page)
       await shoot(page, 'R5', 'challenger-page', state, async () => {
         await expect(page.getByTestId('budget-meter')).toHaveAttribute('data-level', level)
-        await expect(page.getByTestId('meter-rule')).toContainText('paid work stops until next week; free work goes on')
+        await expect(page.getByTestId('meter-rule')).toHaveCount(0) // D2: no line about the cap in the meter
       })
     }
     await expect(page.getByTestId('cap-banner')).toContainText('Free work goes on')
@@ -77,7 +78,7 @@ test.describe('Challenger page', () => {
     await challenger(page)
     await shoot(page, 'R6', 'challenger-page', 'phone', shown(page, 'challenger-numbers'))
     await page.setViewportSize({ width: 360, height: 780 })
-    await expect(page.getByTestId('challenger-list')).toBeVisible()
+    await expect(page.getByTestId('column-tabs')).toBeVisible() // D5: the board on a phone, one column at a time
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
   })
 })
@@ -90,12 +91,12 @@ test.describe('Challenge card', () => {
       await expect(page.getByTestId('card-footer').first()).toContainText(footer)
     })
   }
-  test('R7 New', ({ page }) => one(page, [NEW_CARD], 'R7', 'new', 'New'))
-  test('R8 Testing', ({ page }) => one(page, [TESTING_CARD], 'R8', 'testing', 'Testing'))
-  test('R9 Your call', ({ page }) => one(page, [YOUR_CALL_CARD], 'R9', 'your-call', 'Your call'))
+  test('R7 New', ({ page }) => one(page, [NEW_CARD], 'R7', 'new', 'Opened'))
+  test('R8 Testing', ({ page }) => one(page, [TESTING_CARD], 'R8', 'testing', 'Fact check ran'))
+  test('R9 Your call', ({ page }) => one(page, [YOUR_CALL_CARD], 'R9', 'your-call', 'Waiting'))
   test('R10 Applied by owner', ({ page }) => one(page, [APPLIED_OWNER_CARD], 'R10', 'applied-by-owner', 'Applied by you'))
   test('R11 Done by Challenger with Undo', async ({ page }) => {
-    await one(page, [DONE_BY_CHALLENGER_CARD], 'R11', 'done-by-challenger-with-undo', 'Done by the Challenger')
+    await one(page, [DONE_BY_CHALLENGER_CARD], 'R11', 'done-by-challenger-with-undo', 'Done by Challenger')
     await expect(page.getByTestId('card-undo')).toBeVisible()
   })
   test('R12 Closed: worked, did not work, dismissed, not proven', async ({ page }) => {
@@ -104,18 +105,18 @@ test.describe('Challenge card', () => {
     await shoot(page, 'R12', 'challenge-card', 'closed-worked-did-not-work-dismissed-not-proven', async () => {
       const footers = page.getByTestId('card-footer')
       await expect(footers).toHaveCount(4)
-      for (const outcome of ['worked', 'did not work', 'dismissed', 'not proven']) await expect(footers.filter({ hasText: `Closed: ${outcome}` })).toHaveCount(1)
+      for (const outcome of ['Worked', 'Did not work', 'Dismissed', 'Not proven']) await expect(footers.filter({ hasText: outcome })).toHaveCount(1)
     })
   })
-  test('R13 About the owner', ({ page }) => one(page, [OWNER_CARD], 'R13', 'about-the-owner', 'Your call'))
+  test('R13 About the owner', ({ page }) => one(page, [OWNER_CARD], 'R13', 'about-the-owner', 'Waiting'))
   test('R61 evidence level and the fact check script, expected and last result', async ({ page }) => {
-    await one(page, [TESTING_CARD], 'R61', 'fact-check-script', 'Testing')
+    await one(page, [TESTING_CARD], 'R61', 'fact-check-script', 'Fact check ran')
     await expect(page.getByTestId('card-fact-checks')).toHaveCount(0) // the script is only in the drawer
-    await expect(page.getByTestId('card-evidence')).toContainText('Fact check')
+    await expect(page.getByTestId('chip-evidence')).toContainText('Fact check · running')
   })
   test('R62 cost today, expected effect and the deadline after apply', async ({ page }) => {
     await one(page, [APPLIED_OWNER_CARD], 'R62', 'cost-and-expected-effect', 'Applied by you')
-    await expect(page.getByTestId('card-cost')).toHaveText('$15.80 a week')
+    await expect(page.getByTestId('chip-cost')).toHaveText('$15.80/wk')
     await expect(page.getByTestId('card-effect')).toHaveCount(0) // the expected effect is in the drawer
   })
 })
@@ -124,20 +125,20 @@ test.describe('Budget', () => {
   test('R23 under the cap', async ({ page }) => {
     await stub(page, { budget: BUDGET_UNDER })
     await page.goto(rp('/challenger/budget'))
-    await shoot(page, 'R23', 'budget', 'under-cap', shown(page, 'budget-bar'))
-    await expect(page.getByTestId('budget-bar')).toHaveAttribute('data-level', 'under')
+    await shoot(page, 'R23', 'budget', 'under-cap', shown(page, 'budget-by-kind'))
+    await expect(page.getByTestId('budget-meter')).toHaveAttribute('data-level', 'under')
   })
   test('R24 at the cap', async ({ page }) => {
     await stub(page, { budget: BUDGET_AT })
     await page.goto(rp('/challenger/budget'))
     await shoot(page, 'R24', 'budget', 'at-cap', shown(page, 'cap-banner'))
-    await expect(page.getByTestId('budget-bar')).toHaveAttribute('data-level', 'at')
+    await expect(page.getByTestId('budget-meter')).toHaveAttribute('data-level', 'at')
   })
   test('R63 the week against the cap, by kind and challenge, and the past weeks', async ({ page }) => {
     await stub(page, { budget: BUDGET_NEAR })
     await page.goto(rp('/challenger/budget'))
     await shoot(page, 'R63', 'budget', 'spent-against-cap-and-past-weeks', shown(page, 'budget-weeks'))
-    await expect(page.getByTestId('budget-weeks').locator('li')).toHaveCount(7)
+    await expect(page.getByTestId('week-bar')).toHaveCount(7)
     await expect(page.getByTestId('ledger-row')).toHaveCount(3)
   })
   test('the meter opens the budget page', async ({ page }) => {
@@ -145,7 +146,7 @@ test.describe('Budget', () => {
     await challenger(page)
     await page.getByTestId('budget-meter').click()
     await expect(page).toHaveURL(/\/r\/alpha\/challenger\/budget$/)
-    await expect(page.getByTestId('budget-bar')).toBeVisible()
+    await expect(page.getByTestId('budget-by-kind')).toBeVisible()
   })
 })
 

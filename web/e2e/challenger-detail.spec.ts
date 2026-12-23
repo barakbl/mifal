@@ -65,6 +65,8 @@ test.describe('Challenge detail', () => {
       await expect(page.getByTestId('ticket-draft')).toContainText('Done when the plan of a web ticket names a type file')
     })
     await expect(page.getByTestId('accept')).toHaveText('Create ticket')
+    await expect(page.getByTestId('accept')).toBeDisabled() // a long draft is read in full first
+    await page.getByTestId('ticket-read-full').click()
     let release: () => void = () => undefined
     const gate = new Promise<void>((r) => { release = r })
     await page.route('**/api/repos/alpha/issues', async (route) => { await gate; await route.fulfill({ json: { number: 1301, url: '', started: false, workflow: null } }).catch(() => undefined) })
@@ -98,7 +100,7 @@ test.describe('Challenge detail', () => {
     await stub(page, { card: APPLIED_DETAIL, fc: null })
     await open(page, 137)
     await shoot(page, 'R18', 'challenge-detail', 'applied-expected-effect-deadline-standing-end-result', async () => {
-      await expect(page.getByTestId('follow-through')).toContainText('Judged by')
+      await expect(page.getByTestId('follow-through')).toContainText('Deadline')
     })
   })
 
@@ -180,6 +182,7 @@ test.describe('Errors and edges', () => {
   test('R57 GitHub failed on ticket create', async ({ page }) => {
     await stub(page, { fail: { issue: { status: 502, detail: 'error: GitHub answered 502. next: retry in a minute' } } })
     await open(page, 145)
+    await page.getByTestId('ticket-read-full').click()
     await page.getByTestId('accept').click()
     await shoot(page, 'R57', 'errors-and-edges', 'github-failed-on-ticket-create', async () => {
       await expect(page.getByTestId('ticket-error-banner')).toContainText('GitHub')

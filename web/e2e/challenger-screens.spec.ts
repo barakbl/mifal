@@ -3,7 +3,7 @@
 // check states are built and tested on the server. Screenshots (360 and desktop, light and dark) go to
 // $MIFAL_SPEC_SHOTS_DIR through spec-shots.ts.
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { FEW } from '../src/features/challenger/fixtures'
+import { DONE_BY_CHALLENGER_CARD, FEW } from '../src/features/challenger/fixtures'
 import {
   FACT_CHECKS, NOTE_IDS, OWN, challengerNumbers, inboxOwner, inboxRetired, inboxYourCall, markers, retiredAction,
 } from '../src/features/challenger/screensFixtures'
@@ -154,6 +154,8 @@ test.describe('Daily', () => {
       await expect(page.getByTestId('challenger-seat')).toBeVisible()
       await page.getByTestId('challenger-seat').scrollIntoViewIfNeeded()
     })
+    await shoot(page, 'D25', 'daily', 'challenger-seat', async () => { await expect(page.getByTestId('challenger-seat')).toBeVisible(); await page.getByTestId('challenger-seat').scrollIntoViewIfNeeded() })
+    await expect(page.getByTestId('challenger-seat').locator('xpath=ancestor::*[contains(@data-testid,"daily-entry")][1]').getByTestId('challenger-mark')).toBeVisible()
     await expect(page.getByTestId('seat-last')).toHaveText('speaks last')
     await expect(page.getByTestId('challenger-seat').getByRole('listitem')).toHaveCount(3)
     await expect(page.getByTestId('seat-challenge-145').getByTestId('chip-evidence')).toContainText('Data')
@@ -216,6 +218,8 @@ async function knowledgeStub(page: Page, checks: FactCheck[], retired = false) {
     ],
   })))
   await page.route(get('/api/repos/alpha/fact-checks'), (r) => json(r, checks))
+  // D25: the card whose fact check this is, for "See ch-0139" at a flipped note
+  await page.route(get('/api/repos/alpha/challenges'), (r) => json(r, [{ ...DONE_BY_CHALLENGER_CARD, fact_check: { id: 2, result: 'flipped', at: '2026-12-18T08:40:00Z' } }]))
   let list = retired ? [retiredAction(NOW)] : []
   await page.route(get('/api/repos/alpha/challenges/actions'), (r) => json(r, { count: list.length, limit: 5, actions: list }))
   await page.route(get('/api/repos/alpha/challenges/actions/9/undo'), (r) => { list = []; return json(r, { undone: true, event: 9, action: 'retire_note', note: 'n' }) })
@@ -236,6 +240,8 @@ test.describe('Knowledge', () => {
     await page.goto(rp('/knowledge'))
     await shoot(page, 'R45', 'knowledge-page-additions', 'flipped', async () => { await expect(noteBadge(page, NOTE_IDS.flipped)).toContainText('Fact check · flipped'); await noteBadge(page, NOTE_IDS.flipped).scrollIntoViewIfNeeded() })
     await expect(page.getByTestId(`note-${NOTE_IDS.flipped}`).getByTestId('fact-flipped-note')).toContainText('The claim is no longer true')
+    await expect(page.getByTestId(`note-${NOTE_IDS.flipped}`).getByTestId('see-card')).toHaveText('See ch-0139')
+    await shoot(page, 'D25', 'knowledge', 'flipped-note', async () => { await expect(noteBadge(page, NOTE_IDS.flipped)).toContainText('Fact check · flipped'); await noteBadge(page, NOTE_IDS.flipped).scrollIntoViewIfNeeded() })
   })
 
   test('R46 none: a note with no check says so, and no section of retired notes is drawn', async ({ page }) => {

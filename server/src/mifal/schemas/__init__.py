@@ -1028,3 +1028,9 @@ from .workflow import WorkflowVersion as WorkflowVersion
 from .workflow import WorkflowVersionInfo as WorkflowVersionInfo
 from .scorecard import ScorecardList as ScorecardList
 from .scorecard import ScorecardOut as ScorecardOut
+from .scorecard import SeenBefore as SeenBefore
+from .scorecard import SeenRun as SeenRun
+from .challenge import ChallengeBudgetKind as ChallengeBudgetKind
+from .challenge import ChallengeCardFactCheck as ChallengeCardFactCheck
+from .challenge import ChallengeDroppedItem as ChallengeDroppedItem
+from .challenge import ChallengeStanding as ChallengeStanding
