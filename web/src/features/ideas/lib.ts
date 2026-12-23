@@ -32,32 +32,95 @@ export function matchText(hay: string, q: string): boolean {
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w))
 }
 
-export interface Filters { q: string; tags: string[]; status: IdeaStatus | 'all'; showClosed: boolean }
+export interface Filters { q: string; tags: string[]; status: IdeaStatus | 'all' }
 
-export const NO_FILTERS: Filters = { q: '', tags: [], status: 'all', showClosed: false }
+export const NO_FILTERS: Filters = { q: '', tags: [], status: 'all' }
 
-/** `hays` is the haystack per idea id, built once per list so typing never re-joins 200 ideas' notes. */
+/** `hays` is the haystack per idea id, built once per list so typing never re-joins 200 ideas' notes. Closed ideas count:
+ *  they are the Closed column. */
 export function filterIdeas(ideas: Idea[], f: Filters, hays?: Map<number, string>): Idea[] {
   return ideas.filter((i) => {
-    if (i.maturity === 'closed' && !f.showClosed) return false
     if (f.status !== 'all' && i.status !== f.status) return false
     if (f.tags.length && !f.tags.every((t) => i.tags.includes(t))) return false
     return !f.q.trim() || matchText(hays?.get(i.id) ?? haystack(i), f.q)
   })
 }
 
-export function groupIdeas(ideas: Idea[], by: GroupBy, showClosed = false): Group[] {
+export const STATUS_GROUPS: { id: string; label: string; hint: string }[] = [
+  { id: 'active', label: 'Active', hint: 'Moving along' },
+  { id: 'needs_you', label: 'Needs you', hint: 'Waiting for your call' },
+  { id: 'parked', label: 'Parked', hint: 'On hold, not closed' },
+  { id: 'closed', label: 'Closed', hint: 'Kept and searchable' },
+]
+
+/** Maturity: always the five columns. Status: Active, Needs you, Parked and Closed (a closed idea is only in Closed). Tag: one
+ *  group per tag in use. */
+export function groupIdeas(ideas: Idea[], by: GroupBy): Group[] {
   if (by === 'maturity') {
-    return MATURITIES.filter((m) => m.id !== 'closed' || showClosed).map((m) => ({ id: m.id, label: m.label, hint: m.hint, ideas: ideas.filter((i) => i.maturity === m.id) }))
+    return MATURITIES.map((m) => ({ id: m.id, label: m.label, hint: m.hint, ideas: ideas.filter((i) => i.maturity === m.id) }))
   }
   if (by === 'status') {
-    return STATUSES.map((s) => ({ id: s.id, label: s.label, hint: '', ideas: ideas.filter((i) => i.status === s.id) }))
+    return STATUS_GROUPS.map((s) => ({ ...s, ideas: ideas.filter((i) => (s.id === 'closed' ? i.maturity === 'closed' : i.maturity !== 'closed' && i.status === s.id)) }))
   }
   const tags = [...new Set(ideas.flatMap((i) => i.tags))].sort()
   const groups: Group[] = tags.map((t) => ({ id: t, label: `#${t}`, hint: '', ideas: ideas.filter((i) => i.tags.includes(t)) }))
   groups.push({ id: '', label: 'No tag', hint: '', ideas: ideas.filter((i) => i.tags.length === 0) })
   return groups.filter((g) => g.ideas.length > 0)
 }
+
+// -- sticky notes (design #976, option E) -----------------------------------------------------------
+
+export type NoteColor = 'yellow' | 'pink' | 'blue' | 'green' | 'orange' | 'violet' | 'teal'
+
+/** The hue of each note color (`--hue` of the CSS): the tint is this mixed into the page background. */
+export const NOTE_HUES: Record<NoteColor, string> = {
+  yellow: '#facc15', pink: '#f472b6', blue: '#60a5fa', green: '#4ade80', orange: '#fb923c', violet: '#a78bfa', teal: '#2dd4bf',
+}
+
+const TAG_COLOR: Record<string, NoteColor> = {
+  feature: 'yellow', ui: 'pink', architecture: 'blue', research: 'green', bug: 'orange', infra: 'violet', app: 'teal',
+}
+
+/** The color of a note or tag chip: the first tag's, yellow when it has none or it is not one of the seven. */
+export function noteColor(tags: readonly string[]): NoteColor {
+  return TAG_COLOR[tags[0] ?? ''] ?? 'yellow'
+}
+
+/** The color of one tag (chips): its own color, yellow for a tag with none. */
+export function tagColor(tag: string): NoteColor {
+  return TAG_COLOR[tag] ?? 'yellow'
+}
+
+/** A small fixed tilt per idea, in degrees: the same note always leans the same way, never flat, never more than 1.6. */
+export function tilt(id: number): number {
+  const steps = [-1.4, 0.9, -0.6, 1.3, -1.0, 0.5, 1.6, -1.6, 0.7, -0.4]
+  return steps[Math.abs(id) % steps.length]
+}
+
+/** Text split into plain and marked parts, for the words of a search ("<mark>" in the notes). */
+export function splitMarks(text: string, q: string): { text: string; mark: boolean }[] {
+  const words = [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))].sort((a, b) => b.length - a.length)
+  if (!words.length) return [{ text, mark: false }]
+  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi')
+  return text.split(re).map((s, i) => ({ text: s, mark: i % 2 === 1 })).filter((p) => p.text !== '')
+}
+
+/** The maturity one column to the left (-1) or right (+1), or null at the end of the row. */
+export function neighbourMaturity(m: IdeaMaturity, dir: -1 | 1): IdeaMaturity | null {
+  return MATURITIES[MATURITIES.findIndex((x) => x.id === m) + dir]?.id ?? null
+}
+
+/** "12 h", "3 d": how long ago, in the compact form of the notes. */
+export function ago(iso: string, now = Date.now()): string {
+  const min = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000))
+  if (Number.isNaN(min)) return ''
+  if (min < 60) return `${min} min`
+  if (min < 60 * 24) return `${Math.round(min / 60)} h`
+  return `${Math.round(min / 60 / 24)} d`
+}
+
+/** Notes shown in one column before "Show N more". */
+export const NOTES_PER_COLUMN = 40
 
 /** The tab to show on a phone: the picked one while it has ideas, else the first group that has some (never an empty Spark
  *  tab above a search result). With nothing anywhere, the picked one, else the first. */

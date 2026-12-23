@@ -3,15 +3,33 @@
 An idea is a one-line note that grows into a brief and then a ticket (design: `docs/design/976-*`). Ideas belong to one repo
 and live in its database (`<repo>/.mifal/mifal.db`) and under `<repo>/.mifal/runtime/ideas/<id>/`; nothing goes to GitHub.
 
+## The Ideas page (`/r/:repo/ideas`, design #976 option E "Maturity board")
+
+Five columns, always: Spark, Shaping, Ready, In work, Closed (each with dot, count and hint). Every idea is a sticky note
+in the color of its first tag (feature yellow, ui pink, architecture blue, research green, bug orange, infra violet, app
+teal, else yellow; `noteColor` in `features/ideas/lib.ts`). A note shows no buttons: click or Enter opens the idea.
+
+- **Moving.** Grouped by maturity a note drags to another column (mouse, touch or keyboard) or moves with Alt + ← / →; a
+  toast names the move with *Undo*; a failed save puts the note back with a message. Moving to **In work** (drag, keys or
+  the stepper on the page) opens Move to Triage and changes nothing until tickets exist. Other groupings (status, tag) are
+  read-only.
+- The web asks `GET /ideas?include_closed=true`; the CLI and API keep `include_closed=false` as the default.
+- `GET /ideas` carries what a note needs in a constant number of queries: `file_count`, `image_count`, `has_sketch`,
+  `total_cost_usd`, `ticket_numbers`, `ticket_state`, `ticket_column`, `ticket_board`.
+- Desktop shows colored tag chips with counts and Group by; on a phone they sit behind Filters and the columns are tabs.
+
 ## The detail page (`/r/:repo/ideas/:id`)
 
-A full-window page: header (back, title, maturity and status chips, tags, source), a labelled action row (Move to Triage,
-Close or Reopen, Delete), the jump bar (Grill me, Review, Chat; see *AI tools* below), then notes, the brief, files,
-the sketch and links. Action row and jump bar buttons are 44 px high at every width.
+A full-window page: head (color swatch, title, a stepper of the five maturities that changes it, status, colored tags to add
+and remove, total cost with the cost per tool, and at the right Move to Triage, Close or Reopen, Delete), then two panes
+on desktop: left Notes, The brief, Files and sketch, Links; right one sticky card with the tabs Grill me, Review and Chat
+(see *AI tools* below; no window or drawer, and a running grill, review or chat goes on while another tab is open). On a
+phone it is one column and the card comes last; a bar under the actions scrolls to it. Buttons are 44 px high at 360 px.
 
-- **Ready** is only suggested (`ready_suggested`); the owner confirms with *Mark Ready* (`PATCH maturity=ready`).
-- **In work** shows the ticket number(s) and the state of the first ticket from the issue cache (open, closed, merged).
-  A ticket closed without a merge does not reopen the idea: the page offers *Reopen idea*.
+- **Ready** is only suggested (`ready_suggested`); the owner confirms with the stepper (`PATCH maturity=ready`).
+- **In work** shows the board, column, PR and the steps Ticket, Queued, Running, PR, Merged with *Open on Board*; a split idea
+  gets one line per ticket (`tickets[]` of the detail: number, title, column, board, step, PR). A ticket closed without a
+  merge does not reopen the idea: the page offers *Reopen idea*. **Closed** shows its date and reason with *Reopen*.
 - **Close** keeps the idea (searchable, listed with `include_closed`); **Reopen** goes back to Ready when there is a brief,
   else Shaping. **Delete** is permanent and also removes the files; the page waits 6 s (`UNDO_MS`) so *Undo* can
   cancel it, and sends it when the wait ends or the page is left.

@@ -44,4 +44,4 @@ export interface IdeaChatProposal { id: number; section: string; before: string;
 export interface IdeaChatMessage { id: number; role: 'user' | 'assistant' | 'system'; text: string; cost_usd: number; proposal: IdeaChatProposal | null; created_at: string }
 export interface IdeaChatState { messages: IdeaChatMessage[]; total_cost_usd: number; examples: string[] }
 
-export interface IdeaAskRes { answer: string; ideas: { id: number; title: string }[]; cost_usd: number }
+export interface IdeaAskRes { answer: string; ideas: { id: number; title: string; tags?: string[] }[]; cost_usd: number }

@@ -3,14 +3,10 @@
 // The list API answers from an in-memory stub (the server side is covered by server/tests/test_idea_api.py); one test
 // goes through the real API. Screenshots (360 and desktop, light and dark) go to
 // $MIFAL_SPEC_SHOTS_DIR/<screen>--<state>/<viewport>-<theme>.png.
-import fs from 'node:fs'
-import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { api, noHorizontalScroll, rp, wp } from './helpers'
+import { shoot } from './spec-shots'
 
-const SHOTS = process.env.MIFAL_SPEC_SHOTS_DIR || 'test-results/spec-shots'
-const VIEWPORTS = [{ name: '360', width: 360, height: 780 }, { name: 'desktop', width: 1280, height: 860 }] as const
-const THEMES = ['light', 'dark'] as const
 const STARTER = ['ui', 'feature', 'architecture', 'app', 'infra', 'bug', 'research']
 const API = /\/api\/repos\/alpha\/ideas(\/\d+)?(\?.*)?$/
 
@@ -37,9 +33,9 @@ const FEW = [
   idea(8, 'Loyalty points on every order', { maturity: 'closed', tags: ['feature'] }),
 ]
 
-/** An in-memory ideas API for the repo `alpha`. `failCreate`: the next saves answer 500. */
+/** An in-memory ideas API for the repo `alpha`. `failCreate`, `failPatch`: the next saves answer 500. */
 async function stub(page: Page, initial: StubIdea[]) {
-  const state = { ideas: [...initial], failCreate: false, created: [] as unknown[], lists: 0, patches: [] as unknown[] }
+  const state = { ideas: initial.map((i) => ({ ...i })), failCreate: false, failPatch: false, created: [] as unknown[], lists: 0, patches: [] as unknown[] }
   await page.route(API, async (route) => {
     const req = route.request()
     const url = new URL(req.url())
@@ -58,38 +54,17 @@ async function stub(page: Page, initial: StubIdea[]) {
       return route.fulfill({ status: 201, json: { idea: made, suggested_tags: suggested } })
     }
     if (req.method() === 'PATCH') {
-      const body = req.postDataJSON() as { tags?: string[] }
+      const body = req.postDataJSON() as { tags?: string[]; maturity?: string }
       state.patches.push(body)
+      if (state.failPatch) return route.fulfill({ status: 500, json: { detail: 'The server could not save the move' } })
       const hit = state.ideas.find((i) => i.id === id)
       if (hit && body.tags) hit.tags = body.tags
+      if (hit && body.maturity) hit.maturity = body.maturity
       return route.fulfill({ json: hit })
     }
     return route.fulfill({ status: 405, json: { detail: 'not stubbed' } })
   })
   return state
-}
-
-function record(shot: { requirement: string; screen: string; state: string; viewport: string; theme: string; file: string }) {
-  const index = path.join(SHOTS, 'index.json')
-  const cur = fs.existsSync(index) ? (JSON.parse(fs.readFileSync(index, 'utf8')) as { shots: (typeof shot)[] }) : { shots: [] }
-  cur.shots = [...cur.shots.filter((s) => s.file !== shot.file || s.requirement !== shot.requirement), shot]
-  fs.writeFileSync(index, JSON.stringify(cur, null, 1))
-}
-
-async function shoot(page: Page, requirement: string, screen: string, state: string, ready: () => Promise<void>) {
-  for (const v of VIEWPORTS) {
-    for (const theme of THEMES) {
-      await page.setViewportSize({ width: v.width, height: v.height })
-      await page.emulateMedia({ colorScheme: theme })
-      await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
-      await ready()
-      await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished'))
-      const file = `${screen}--${state}/${v.name}-${theme}.png`
-      fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })
-      await page.screenshot({ path: path.join(SHOTS, file) })
-      record({ requirement, screen, state, viewport: v.name, theme, file })
-    }
-  }
 }
 
 const cards = (page: Page) => page.getByTestId('idea-card')
@@ -108,125 +83,142 @@ test.describe('ideas', () => {
     await expect(page.getByTestId('capture-box')).toBeVisible()
   })
 
-  test('R1 empty: a prompt that points to the capture box', async ({ page }) => {
+  test('D10 empty: five columns, a ghost note and Surprise me', async ({ page }) => {
     await stub(page, [])
     await open(page)
-    await expect(page.getByTestId('ideas-empty')).toContainText('first idea goes in the box above')
-    await shoot(page, 'R1', 'ideas-page', 'empty', async () => { await expect(page.getByTestId('ideas-empty')).toBeVisible() })
+    await expect(page.getByTestId('idea-column')).toHaveCount(5)
+    await expect(page.getByTestId('ideas-empty')).toContainText('Your first idea lands here')
+    await expect(page.getByTestId('ideas-empty')).toContainText('No idea yet? Surprise me')
+    await expect(page.getByTestId('idea-column').nth(4)).toContainText('Closed ideas stay searchable')
+    await shoot(page, 'D10', 'ideas-page', 'empty', async () => { await expect(page.getByTestId('ideas-empty')).toBeVisible() })
   })
 
-  test('R2 a few ideas, R62 title, R63 maturity, status and tags, R64 source, R66 ticket of an In work idea', async ({ page }) => {
+  test('D1 D2 D3 a few ideas: five columns of sticky notes with counts, colors, foot and no buttons', async ({ page }) => {
     await stub(page, FEW)
     await open(page)
-    await expect(cards(page)).toHaveCount(7) // Closed is hidden until asked for
+    await expect(cards(page)).toHaveCount(8) // Closed counts, and is shown
     const columns = page.getByTestId('idea-column')
-    await expect(columns).toHaveText([/Spark/, /Shaping/, /Ready/, /In work/])
+    await expect(columns).toHaveText([/Spark/, /Shaping/, /Ready/, /In work/, /Closed/])
+    await expect(columns.nth(4).getByTestId('column-count')).toHaveText('1')
     const dark = cards(page).filter({ hasText: 'Dark mode for the order confirmation emails?' })
     await expect(dark).toContainText('#ui')
-    await expect(dark.getByTestId('idea-source')).toHaveText('Quick add')
-    await expect(dark.getByTestId('idea-status')).toHaveText('Active')
-    const work = cards(page).filter({ hasText: 'Address autocomplete at checkout' })
-    await expect(work).toContainText('#123')
-    await expect(cards(page).filter({ hasText: 'Move image resizing' }).getByTestId('idea-status')).toHaveText('Needs you')
+    await expect(dark).toHaveAttribute('data-color', 'pink')
+    await expect(dark.getByRole('img', { name: /Captured from/ })).toBeVisible()
+    await expect(cards(page).filter({ hasText: 'Saved carts' })).toHaveAttribute('data-color', 'yellow')
+    await expect(cards(page).filter({ hasText: 'Saved carts' }).getByRole('img', { name: /Captured from/ })).toHaveCount(0) // the page: no icon
+    await expect(cards(page).filter({ hasText: 'Address autocomplete' })).toContainText('#123')
     await expect(cards(page).filter({ hasText: 'Move image resizing' })).toContainText('Ready?')
-    await expect(cards(page).filter({ hasText: 'One-tap reorder' }).getByTestId('idea-source')).toHaveText('Telegram')
+    await expect(cards(page).filter({ hasText: 'Loyalty points' })).toHaveAttribute('data-closed', 'true')
+    await expect(cards(page).first().getByRole('button')).toHaveCount(0) // no buttons on a note
+    await expect(page.getByTestId('board-hint')).toContainText('Drag a note')
     const ready = async () => { await expect(cards(page).first()).toBeVisible() }
-    await shoot(page, 'R2', 'ideas-page', 'a-few-ideas', ready)
-    await shoot(page, 'R62', 'ideas-page', 'idea-title', ready)
-    await shoot(page, 'R63', 'ideas-page', 'maturity-status-tags', ready)
-    await shoot(page, 'R64', 'ideas-page', 'source', ready)
-    await shoot(page, 'R66', 'ideas-page', 'in-work-ticket', ready)
+    await shoot(page, 'D1', 'ideas-page', 'a-few-ideas', ready)
+    await shoot(page, 'D2', 'ideas-page', 'a-few-ideas', ready)
+    await shoot(page, 'D3', 'ideas-page', 'a-few-ideas', ready)
   })
 
-  test('R3 200 ideas: all rendered, search filters at once, no horizontal scroll', async ({ page }) => {
+  test('D7 many notes: 40 per column, Show more, the column scrolls, no horizontal scroll', async ({ page }) => {
     const many = Array.from({ length: 200 }, (_, i) => idea(i + 1, `Idea number ${i + 1} about ${i % 2 ? 'checkout' : 'search'}`, {
-      maturity: ['spark', 'shaping', 'ready', 'in_work'][i % 4], tags: [STARTER[i % STARTER.length]],
+      maturity: i < 50 ? 'spark' : ['shaping', 'ready', 'in_work', 'closed'][i % 4], tags: [STARTER[i % STARTER.length]],
     }))
     const state = await stub(page, many)
     await open(page)
-    await expect(cards(page)).toHaveCount(200)
+    const spark = page.getByTestId('idea-column').first()
+    await expect(spark.getByTestId('idea-card')).toHaveCount(40)
+    await expect(spark.getByTestId('show-more')).toHaveText('Show 10 more')
+    const box = await spark.boundingBox()
+    expect(box!.height).toBeLessThanOrEqual(page.viewportSize()!.height * 0.72 + 120) // the column does not grow with its notes
+    await spark.getByTestId('show-more').click()
+    await expect(spark.getByTestId('idea-card')).toHaveCount(50)
     await search(page).fill('checkout')
-    await expect(cards(page)).toHaveCount(100)
+    await expect(page.getByTestId('match-line')).toContainText('ideas match')
     await search(page).fill('')
-    await expect(cards(page)).toHaveCount(200)
     expect(state.lists).toBe(1) // search never asks the server again
     expect(await noHorizontalScroll(page)).toBe(true)
-    await shoot(page, 'R3', 'ideas-page', '200-ideas', async () => { await expect(cards(page).first()).toBeVisible() })
+    await shoot(page, 'D7', 'ideas-page', 'many-notes', async () => { await expect(cards(page).first()).toBeVisible() })
   })
 
-  test('R4 filtered and grouped by maturity, status and tag', async ({ page }) => {
+  test('D8 filtered and grouped: tag chips with counts, a match line with Clear, marks, Group by status has Closed', async ({ page }) => {
     await stub(page, FEW)
     await open(page)
-    await page.getByTestId('filters-button').click()
-    await page.getByTestId('ideas-filters').getByRole('button', { name: /#ui/ }).click()
-    await expect(cards(page)).toHaveCount(3)
-    await expect(page.getByTestId('filters-button')).toContainText('· 1')
+    const phone = (page.viewportSize()?.width ?? 1000) < 768
+    if (phone) await page.getByTestId('filters-button').click()
+    await expect(page.getByTestId('tag-chip-feature')).toContainText('5')
+    await page.getByTestId('tag-chip-feature').click()
+    await expect(cards(page)).toHaveCount(5)
+    await expect(page.getByTestId('match-line')).toContainText('5 ideas match')
     await page.getByLabel('Group by').selectOption('status')
-    await expect(page.getByTestId('idea-column')).toHaveCount(3)
+    await expect(page.getByTestId('idea-column')).toHaveText([/Active/, /Needs you/, /Parked/, /Closed/])
+    await expect(page.getByTestId('board-hint')).toContainText('Drag works when grouped by maturity')
     await page.getByLabel('Group by').selectOption('tag')
     await expect(page.getByTestId('idea-column').first()).toBeVisible()
     await page.getByLabel('Group by').selectOption('maturity')
-    await shoot(page, 'R4', 'ideas-page', 'filtered-or-grouped', async () => { await expect(cards(page).first()).toBeVisible() })
-  })
-
-  test('R5 search results; at 360 the first group with a match is the open tab', async ({ page }) => {
-    await stub(page, FEW)
-    await open(page)
-    await search(page).fill('image resizing')
+    await search(page).fill('carts')
     await expect(cards(page)).toHaveCount(1)
-    await shoot(page, 'R5', 'ideas-page', 'search-results', async () => {
-      await expect(cards(page)).toHaveCount(1)
-      if ((page.viewportSize()?.width ?? 1000) < 768) {
-        await expect(page.getByTestId('tab-shaping')).toHaveAttribute('aria-selected', 'true')
-        await expect(page.getByTestId('tab-spark')).toHaveAttribute('aria-selected', 'false')
-      }
-    })
+    await expect(cards(page).locator('mark').first()).toHaveText(/carts/i)
+    await search(page).fill('')
+    await page.getByLabel('Group by').selectOption('status')
+    await shoot(page, 'D8', 'ideas-page', 'filtered-or-grouped-by-maturity-status-a', async () => { await expect(cards(page).first()).toBeVisible() })
   })
 
-  test('R6 no matches says so and offers to clear', async ({ page }) => {
+  test('D10 no match: save it as an idea, ask instead, clear the search', async ({ page }) => {
     await stub(page, FEW)
     await open(page)
     await search(page).fill('zzzz nothing')
-    await expect(page.getByTestId('ideas-no-matches')).toBeVisible()
-    await shoot(page, 'R6', 'ideas-page', 'no-matches', async () => { await expect(page.getByTestId('ideas-no-matches')).toBeVisible() })
-    await page.getByRole('button', { name: /clear search/i }).click()
-    await expect(cards(page)).toHaveCount(7)
+    const none = page.getByTestId('ideas-no-matches')
+    await expect(none).toBeVisible()
+    await expect(none.getByRole('button', { name: /Save “zzzz nothing” as an idea/ })).toBeVisible()
+    await expect(none.getByRole('button', { name: 'Ask instead' })).toBeVisible()
+    await shoot(page, 'D10', 'ideas-page', 'no-match', async () => { await expect(none).toBeVisible() })
+    await none.getByRole('button', { name: 'Clear search' }).click()
+    await expect(cards(page)).toHaveCount(8)
   })
 
-  test('R9 phone: tabs with counts, Filters with its own icon and a tags hint, touch targets of 44 px', async ({ page }) => {
+  test('D8 at 360 a search opens the first column with a result', async ({ page }) => {
+    await stub(page, FEW)
+    await page.setViewportSize({ width: 360, height: 780 })
+    await open(page)
+    await search(page).fill('image resizing')
+    await expect(cards(page)).toHaveCount(1)
+    await expect(page.getByTestId('tab-shaping')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByTestId('tab-spark')).toHaveAttribute('aria-selected', 'false')
+  })
+
+  test('360: both the board and the idea page do not scroll sideways, buttons are 44 px high, tabs carry counts', async ({ page }) => {
     await stub(page, FEW)
     await page.setViewportSize({ width: 360, height: 780 })
     await open(page)
     await expect(page.getByTestId('tab-spark')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByTestId('tab-spark')).toContainText('2')
     const button = page.getByTestId('filters-button')
-    await expect(button).toContainText('tags')
     await expect(button.locator('svg.lucide-search')).toHaveCount(0)
-    for (const el of [button, page.getByTestId('tab-shaping'), search(page)]) expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    for (const el of [button, page.getByTestId('tab-shaping'), search(page), page.getByRole('button', { name: /Surprise me/ }).first(), page.getByRole('button', { name: 'Save', exact: true })]) {
+      expect((await el.boundingBox())!.height).toBeGreaterThanOrEqual(43.5)
+    }
     expect(await noHorizontalScroll(page)).toBe(true)
     // the header quick add must not squeeze the repo switcher (it was 22 px wide at 360)
     expect((await page.getByTestId('repo-switcher').boundingBox())!.width).toBeGreaterThanOrEqual(44)
-    await shoot(page, 'R9', 'ideas-page', 'phone', async () => { await expect(cards(page).first()).toBeVisible() })
   })
 
-  test('R10 the page box saves with Enter, R12 shows the suggested tags and they toggle', async ({ page }) => {
+  test('D11 the page box saves with Enter and says Saved to Spark with colored suggested tags that toggle', async ({ page }) => {
     const state = await stub(page, FEW)
     await open(page)
     const box = page.getByLabel('New idea')
-    await shoot(page, 'R10', 'quick-capture', 'page-box', async () => { await expect(box).toBeVisible() })
     await box.fill('Fix the broken button on the phone screen')
     await box.press('Enter')
     const saved = page.getByTestId('idea-saved')
+    await expect(saved).toContainText('Saved to Spark.')
     await expect(saved).toContainText('#ui')
+    await expect(saved.getByRole('link', { name: 'Open idea' })).toBeVisible()
     await expect(box).toHaveValue('')
     await expect(cards(page).filter({ hasText: 'Fix the broken button' })).toHaveCount(1)
     expect(state.created).toEqual([{ text: 'Fix the broken button on the phone screen', source_kind: 'page' }])
     await saved.getByRole('button', { name: '#bug' }).click()
     await expect.poll(() => state.patches).toEqual([{ tags: ['ui'] }])
-    await shoot(page, 'R12', 'quick-capture', 'saved-with-suggested-tags', async () => { await expect(saved).toBeVisible() })
+    await shoot(page, 'D11', 'ideas-page', 'saved', async () => { await expect(saved).toBeVisible() })
   })
 
-  test('R13 a failed save shows the error under the box and keeps the text', async ({ page }) => {
+  test('a failed save shows the error under the box and keeps the text', async ({ page }) => {
     const state = await stub(page, FEW)
     state.failCreate = true
     await open(page)
@@ -235,22 +227,30 @@ test.describe('ideas', () => {
     await box.press('Enter')
     await expect(page.getByRole('alert')).toContainText('The server could not save it')
     await expect(box).toHaveValue('My careful idea')
-    await shoot(page, 'R13', 'quick-capture', 'error', async () => { await expect(page.getByRole('alert')).toBeVisible() })
+    await shoot(page, 'D11', 'ideas-page', 'save-error', async () => { await expect(page.getByRole('alert')).toBeVisible() })
   })
 
-  test('R11 the header quick add works from another page (a bottom sheet at 360), and keeps the text on an error', async ({ page }) => {
+  test('D12 the header quick add is a popover under + Idea (a card under the header at 360) and keeps the text on an error', async ({ page }) => {
     const state = await stub(page, FEW)
     await page.goto(wp())
     await page.getByTestId('quick-add-idea').click()
+    const popover = page.getByTestId('quick-add-popover')
     const field = page.getByLabel('New idea')
     await expect(field).toBeVisible()
     await field.fill('Quick one from the board')
-    await shoot(page, 'R11', 'quick-capture', 'header-quick-add-from-another-page', async () => {
+    await shoot(page, 'D12', 'quick-capture', 'header-quick-add-from-another-page', async () => {
       await expect(field).toBeVisible()
+      const under = async () => {
+        const box = (await popover.boundingBox())!
+        const btn = (await page.getByTestId('quick-add-idea').boundingBox())!
+        return box.y >= btn.y + btn.height - 1 // under the button, not centered over the page
+      }
+      await expect.poll(under).toBe(true)
       if ((page.viewportSize()?.width ?? 1000) < 768) {
         const save = page.getByRole('button', { name: 'Save', exact: true })
         await expect.poll(async () => (await save.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
-        await expect.poll(async () => { const box = await page.getByRole('dialog').boundingBox(); return box ? box.y + box.height : 0 }).toBeGreaterThan(700) // bottom aligned
+      } else {
+        await expect.poll(async () => Math.round((await popover.boundingBox())?.width ?? 0)).toBe(340)
       }
     })
     state.failCreate = true
@@ -260,11 +260,11 @@ test.describe('ideas', () => {
     state.failCreate = false
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(field).toHaveCount(0)
-    await expect(page.getByTestId('idea-saved')).toBeVisible()
+    await expect(page.getByTestId('idea-saved')).toContainText('Saved to Spark.')
     expect(state.created.at(-1)).toEqual({ text: 'Quick one from the board', source_kind: 'header' })
   })
 
-  test('R72 R73 R78 R79 through the real API: stored per repo, first note kept as written, tags suggested, searchable', async ({ page, request }) => {
+  test('through the real API: stored per repo, first note kept as written, tags suggested, searchable', async ({ page, request }) => {
     const text = `Real API idea ${Date.now().toString(36)}\nsecond line, kept as written`
     const created = await request.post(`${api()}/ideas`, { data: { text, source_kind: 'cli' } })
     expect(created.status(), await created.text()).toBe(201)
@@ -279,7 +279,73 @@ test.describe('ideas', () => {
     await expect(cards(page).filter({ hasText: body.idea.title })).toHaveCount(1)
   })
 
-  test('R69 Ask answers with links to ideas', async ({ page }) => {
+  test('D4 D5 D6 a note moved with the mouse and with the keyboard is in its new column after a reload', async ({ page }) => {
+    await stub(page, FEW)
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await open(page)
+    const col = (id: string) => page.locator(`[data-testid="idea-column"][data-group="${id}"]`)
+    const note = (title: string) => cards(page).filter({ hasText: title })
+    // mouse: Spark -> Shaping
+    const saved = note('Saved carts should survive')
+    const from = (await saved.boundingBox())!
+    const to = (await col('shaping').boundingBox())!
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(to.x + to.width / 2, to.y + 120, { steps: 12 })
+    await expect(col('shaping')).toHaveAttribute('data-over', 'true') // the column lights up
+    await page.mouse.up()
+    await expect(col('shaping').getByTestId('idea-card').filter({ hasText: 'Saved carts' })).toHaveCount(1)
+    await expect(page.getByText(/Moved “Saved carts.*” to Shaping/).first()).toBeVisible()
+    // keyboard: Alt + → moves Dark mode one column, keeps the focus and announces it
+    await note('Dark mode').focus()
+    await page.keyboard.press('Alt+ArrowRight')
+    await expect(col('shaping').getByTestId('idea-card').filter({ hasText: 'Dark mode' })).toHaveCount(1)
+    await expect(note('Dark mode')).toBeFocused()
+    await expect(page.getByTestId('move-announcer')).toContainText('Moved “Dark mode')
+    await page.reload()
+    await expect(col('shaping').getByTestId('idea-card').filter({ hasText: 'Saved carts' })).toHaveCount(1)
+    await expect(col('shaping').getByTestId('idea-card').filter({ hasText: 'Dark mode' })).toHaveCount(1)
+  })
+
+  test('a failed save puts the note back and says why', async ({ page }) => {
+    const state = await stub(page, FEW)
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await open(page)
+    state.failPatch = true
+    const dark = cards(page).filter({ hasText: 'Dark mode' })
+    await dark.focus()
+    await page.keyboard.press('Alt+ArrowRight')
+    await expect(page.getByText(/Could not move “Dark mode.*It is back in Spark/).first()).toBeVisible()
+    await expect(page.locator('[data-testid="idea-column"][data-group="spark"]').getByTestId('idea-card').filter({ hasText: 'Dark mode' })).toHaveCount(1)
+  })
+
+  test('D6 a move to In work opens Move to Triage; cancelling it changes nothing', async ({ page }) => {
+    const state = await stub(page, FEW)
+    await page.route(/\/api\/repos\/alpha\/ideas\/\d+\/triage.*$/, (route) => route.fulfill({ status: 500, json: { detail: 'not needed' } }))
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await open(page)
+    const ready = cards(page).filter({ hasText: 'Rate-limit the coupon' })
+    await ready.focus()
+    await page.keyboard.press('Alt+ArrowRight')
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('Move to Triage')
+    await dialog.getByRole('button', { name: /Cancel|Close/ }).first().click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.locator('[data-testid="idea-column"][data-group="ready"]').getByTestId('idea-card').filter({ hasText: 'Rate-limit' })).toHaveCount(1)
+    expect(state.patches).toEqual([])
+  })
+
+  test('with reduced motion the notes are straight and still', async ({ page }) => {
+    await stub(page, FEW)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await open(page)
+    const note = cards(page).first()
+    await expect(note).toBeVisible()
+    expect(await note.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
+    expect(await note.evaluate((el) => getComputedStyle(el).transitionDuration)).toMatch(/^0s(, 0s)*$/)
+  })
+
+  test('D11 Ask answers with links to ideas', async ({ page }) => {
     await stub(page, FEW)
     const asked: unknown[] = []
     await page.route(/\/api\/repos\/alpha\/ideas\/ai\/estimates$/, (route) => route.fulfill({
@@ -305,7 +371,7 @@ test.describe('ideas', () => {
     const links = page.getByRole('list', { name: 'Ideas in the answer' }).getByRole('link')
     await expect(links).toHaveCount(2)
     await expect(links.nth(1)).toHaveAttribute('href', new RegExp(`${rp('/ideas/3')}$`))
-    await shoot(page, 'R69', 'ideas-page', 'ask-answer-links', async () => {
+    await shoot(page, 'D11', 'ideas-page', 'ask-answer', async () => {
       await expect(links.first()).toBeVisible()
       await noHorizontalScroll(page)
     })

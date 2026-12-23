@@ -105,29 +105,15 @@ describe('Grill me', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Answer' }))
   }
 
-  it('asks before closing when an answer is not in the brief yet, and closes at once with none', async () => {
+  it('stopping with no answer closes the grill at once; with answers it writes them into the brief', async () => {
     m.ideaGrillQuestions.mockResolvedValue({ questions: [QUESTION, { ...QUESTION, id: 'q2', text: 'Which sizes?' }], round: 1, done: false, cost_usd: 0.1 })
     const onClose = vi.fn()
     on(<GrillPanel idea={idea} onClose={onClose} onCompare={() => undefined} />)
-    // no answers: Escape closes at once
-    await screen.findByRole('button', { name: /Start normal grill/ })
-    await userEvent.keyboard('{Escape}')
+    await userEvent.click(await screen.findByRole('button', { name: /Start normal grill/ }))
+    await screen.findByText(/Question 1 of/)
+    await userEvent.click(screen.getByRole('button', { name: 'Stop and keep answers' }))
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-    onClose.mockClear()
-    await userEvent.click(screen.getByRole('button', { name: /Start normal grill/ }))
-    await userEvent.click(await screen.findByLabelText(/Phone only/))
-    await userEvent.click(screen.getByRole('button', { name: 'Answer' }))
-    await screen.findByText(/Question 2 of/)
-    await userEvent.keyboard('{Escape}')
-    const confirm = await screen.findByTestId('grill-close-confirm')
-    expect(confirm).toHaveTextContent('1 answer')
-    expect(onClose).not.toHaveBeenCalled()
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Keep going' }))
-    expect(screen.queryByTestId('grill-close-confirm')).toBeNull()
-    expect(onClose).not.toHaveBeenCalled()
-    await userEvent.keyboard('{Escape}')
-    await userEvent.click(await screen.findByRole('button', { name: 'Close and lose answers' }))
-    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(m.ideaGrillFinish).not.toHaveBeenCalled()
   })
 
   it('after a 409 brief_changed there is no button that repeats the request; Start over is offered', async () => {
@@ -157,7 +143,7 @@ describe('Review', () => {
     m.ideaLastReview.mockResolvedValue(null)
     m.ideaRunReview.mockResolvedValue(REVIEW)
     m.ideaApplyReview.mockResolvedValue({ ...REVIEW, applied_version: 2, applied_ids: ['f2'] })
-    on(<ReviewPanel idea={idea} onClose={() => undefined} />)
+    on(<ReviewPanel idea={idea} />)
     const run = await screen.findByRole('button', { name: /Run review/ })
     expect(run).toHaveTextContent('~$0.50')
     expect(m.ideaRunReview).not.toHaveBeenCalled()
@@ -174,7 +160,7 @@ describe('Review', () => {
   it('"Link them" is its own click and uses the link route', async () => {
     m.ideaLastReview.mockResolvedValue(REVIEW)
     m.addIdeaLink.mockResolvedValue(idea)
-    on(<ReviewPanel idea={idea} onClose={() => undefined} />)
+    on(<ReviewPanel idea={idea} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Link them' }))
     expect(m.addIdeaLink).toHaveBeenCalledWith(expect.any(String), 7, 'ticket', '7')
     expect(m.ideaApplyReview).not.toHaveBeenCalled()
@@ -183,7 +169,7 @@ describe('Review', () => {
   it('a failed run shows the error and Try again with its cost', async () => {
     m.ideaLastReview.mockResolvedValue(null)
     m.ideaRunReview.mockRejectedValueOnce(new Error('error: the reviewer failed. next: try again')).mockResolvedValue(REVIEW)
-    on(<ReviewPanel idea={idea} onClose={() => undefined} />)
+    on(<ReviewPanel idea={idea} />)
     await userEvent.click(await screen.findByRole('button', { name: /Run review/ }))
     expect(await screen.findByTestId('review-failed')).toHaveTextContent('the reviewer failed')
     await userEvent.click(screen.getByRole('button', { name: /Try again · ~\$0.50/ }))
@@ -205,7 +191,7 @@ const chatWith = (state: 'pending' | 'accepted' | 'rejected'): IdeaChatState => 
 describe('Chat', () => {
   it('is empty with example prompts, which fill the box and send nothing', async () => {
     m.ideaChat.mockResolvedValue({ messages: [], total_cost_usd: 0, examples: ['What could go wrong?'] })
-    on(<ChatPanel idea={idea} onClose={() => undefined} />)
+    on(<ChatPanel idea={idea} />)
     await userEvent.click(await screen.findByRole('button', { name: 'What could go wrong?' }))
     expect(screen.getByLabelText('Message')).toHaveValue('What could go wrong?')
     expect(m.sendIdeaChat).not.toHaveBeenCalled()
@@ -214,7 +200,7 @@ describe('Chat', () => {
   it('shows a proposed edit as a diff; Accept saves it and the card says so', async () => {
     m.ideaChat.mockResolvedValue(chatWith('pending'))
     m.decideIdeaProposal.mockResolvedValue(chatWith('accepted'))
-    on(<ChatPanel idea={idea} onClose={() => undefined} />)
+    on(<ChatPanel idea={idea} />)
     const card = await screen.findByTestId('proposal')
     expect(card).toHaveTextContent('- Old')
     expect(card).toHaveTextContent('+ Sharper')
@@ -228,7 +214,7 @@ describe('Chat', () => {
   it('Reject leaves the brief as it is', async () => {
     m.ideaChat.mockResolvedValue(chatWith('pending'))
     m.decideIdeaProposal.mockResolvedValue(chatWith('rejected'))
-    on(<ChatPanel idea={idea} onClose={() => undefined} />)
+    on(<ChatPanel idea={idea} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Reject' }))
     expect(m.decideIdeaProposal).toHaveBeenCalledWith(expect.any(String), 7, 2, 'reject')
     await waitFor(() => expect(screen.getByTestId('proposal')).toHaveTextContent('Edit rejected · the brief is unchanged'))
@@ -237,7 +223,7 @@ describe('Chat', () => {
   it('a failed answer keeps the message and Retry sends it again', async () => {
     m.ideaChat.mockResolvedValue({ messages: [], total_cost_usd: 0, examples: [] })
     m.sendIdeaChat.mockRejectedValueOnce(new Error('error: no answer. next: try again')).mockResolvedValue(chatWith('rejected'))
-    on(<ChatPanel idea={idea} onClose={() => undefined} />)
+    on(<ChatPanel idea={idea} />)
     await userEvent.type(await screen.findByLabelText('Message'), 'hello{Control>}{Enter}{/Control}')
     expect(await screen.findByTestId('chat-failed')).toHaveTextContent('no answer')
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))

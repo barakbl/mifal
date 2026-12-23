@@ -42,6 +42,21 @@ class IdeaLink(BaseModel):
     label: str = ""
 
 
+IdeaTicketStep = Literal["ticket", "queued", "running", "pr", "merged"]
+
+
+class IdeaTicket(BaseModel):
+    """Where one ticket of an In work idea stands (#1304): the board, its column, the PR and the step."""
+
+    number: int
+    title: str = ""
+    state: TicketState | None = None
+    column: str = ""  # what the board shows for it: Ready, Queued, In progress, In review, Done, Closed
+    board: str = ""
+    step: IdeaTicketStep = "ticket"
+    pr_number: int | None = None
+
+
 class IdeaView(BaseModel):
     id: int
     title: str
@@ -64,6 +79,11 @@ class IdeaView(BaseModel):
     files: list[IdeaFile] = []
     links: list[IdeaLink] = []
     has_sketch: bool = False
+    file_count: int = 0  # all attached files (the list carries it, too, for the note's foot)
+    image_count: int = 0
+    ticket_column: str | None = None  # of `ticket_number`: the board column ("In review"), for the note's foot
+    ticket_board: str | None = None
+    tickets: list[IdeaTicket] = []  # the detail only: one per ticket of the idea
     created_at: str
     updated_at: str
 
@@ -91,6 +111,7 @@ class IdeaPatch(BaseModel):
     tags: list[str] | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
     ticket_number: int | None = Field(default=None, ge=1)
+    closed_reason: str | None = Field(default=None, max_length=500)  # kept when a move to Closed is undone
 
 
 class IdeaCreated(BaseModel):

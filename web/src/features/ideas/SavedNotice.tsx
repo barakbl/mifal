@@ -1,11 +1,25 @@
 import { useState } from 'react'
-import { CheckIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { CheckIcon, XIcon } from 'lucide-react'
+import { Link } from 'react-router'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { IdeaCreated } from '@/lib/api/types'
+import { repoPath, useOptionalRepoId } from '@/lib/repo'
+import { tagColor } from './lib'
+import './ideas.css'
 
-/** "Saved" with the tags the server suggested: each chip toggles that tag on the new idea. */
-export function SavedNotice({ created, onTags, className }: { created: IdeaCreated; onTags: (id: number, tags: string[]) => void; className?: string }) {
+interface Props {
+  created: IdeaCreated
+  onTags: (id: number, tags: string[]) => void
+  /** closes the notice (the X, and "Open idea" too) */
+  onClose?: () => void
+  className?: string
+}
+
+/** "Saved to Spark." with the colored tags the server suggested (each chip toggles that tag on the new idea), Open idea and
+ *  close. Used under the capture box and inside the quick-add popover. */
+export function SavedNotice({ created, onTags, onClose, className }: Props) {
+  const repo = useOptionalRepoId()
   const [selected, setSelected] = useState(created.idea.tags)
   const toggle = (tag: string) => {
     const next = selected.includes(tag) ? selected.filter((t) => t !== tag) : [...selected, tag]
@@ -14,7 +28,7 @@ export function SavedNotice({ created, onTags, className }: { created: IdeaCreat
   }
   return (
     <div role="status" data-testid="idea-saved" className={cn('flex flex-wrap items-center gap-2 text-sm', className)}>
-      <span className="inline-flex items-center gap-1.5 font-medium"><CheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" />Saved</span>
+      <span className="inline-flex items-center gap-1.5 font-medium"><CheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden />Saved to Spark.</span>
       {created.suggested_tags.length > 0 ? (
         <>
           <span className="text-muted-foreground">Suggested tags:</span>
@@ -22,9 +36,10 @@ export function SavedNotice({ created, onTags, className }: { created: IdeaCreat
             <button
               key={t}
               type="button"
+              data-color={tagColor(t)}
               aria-pressed={selected.includes(t)}
               onClick={() => toggle(t)}
-              className="inline-flex h-7 items-center rounded-full border px-2.5 text-xs outline-offset-2 hover:bg-muted aria-pressed:border-foreground/40 aria-pressed:bg-muted aria-pressed:font-medium max-md:h-11 max-md:px-4"
+              className="tag-chip inline-flex h-7 items-center rounded-full px-2.5 text-xs outline-offset-2 max-md:h-11 max-md:px-4"
             >
               #{t}
             </button>
@@ -33,11 +48,14 @@ export function SavedNotice({ created, onTags, className }: { created: IdeaCreat
       ) : (
         <span className="text-muted-foreground">No tags suggested.</span>
       )}
+      <span className="ml-auto flex items-center gap-1">
+        {repo && (
+          <Button render={<Link to={repoPath(repo, `/ideas/${created.idea.id}`)} onClick={onClose} />} variant="outline" size="sm" className="max-md:h-11">Open idea</Button>
+        )}
+        {onClose && (
+          <Button type="button" variant="ghost" size="sm" aria-label="Close" className="size-8 max-md:size-11" onClick={onClose}><XIcon aria-hidden /></Button>
+        )}
+      </span>
     </div>
   )
-}
-
-/** The saved toast of the header quick add (the page box shows the same notice inline). */
-export function showSavedToast(created: IdeaCreated, onTags: (id: number, tags: string[]) => void): void {
-  toast.custom(() => <SavedNotice created={created} onTags={onTags} className="w-full rounded-xl border bg-popover p-3 shadow-lg" />, { duration: 8000 })
 }

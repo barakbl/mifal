@@ -1616,7 +1616,7 @@ def idea_note(
 
 
 @idea_app.command("show")
-@doc(changes="nothing (read-only)", needs="mifal serve running, an existing idea", output="text: title, maturity, status, ticket, cost, links and the brief; --json: {schema, idea{id,title,maturity,status,brief,brief_versions,notes[],links[],files[],ticket_number,ticket_state,total_cost_usd,...}}", example="mifal idea show 7", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or idea")
+@doc(changes="nothing (read-only)", needs="mifal serve running, an existing idea", output="text: title, maturity, status, ticket, cost, links and the brief; --json: {schema, idea{id,title,maturity,status,brief,brief_versions,notes[],links[],files[],ticket_number,ticket_state,ticket_column,ticket_board,tickets[],file_count,total_cost_usd,...}}", example="mifal idea show 7", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or idea")
 def idea_show(number: IdeaArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Show one idea: its state, links, cost and brief."""
     client = _issue_client(repo, url, home)

@@ -1,0 +1,128 @@
+/* Sticky notes of the Ideas board and page (design #976, option E). Colors come from the note's first tag (`noteColor`);
+   the text is the page foreground on a tint of the hue, so contrast holds in light and dark (lib.test.ts checks it). */
+:root { --note-mix: 30%; }
+.dark { --note-mix: 22%; }
+
+[data-color='yellow'] { --hue: #facc15; }
+[data-color='pink'] { --hue: #f472b6; }
+[data-color='blue'] { --hue: #60a5fa; }
+[data-color='green'] { --hue: #4ade80; }
+[data-color='orange'] { --hue: #fb923c; }
+[data-color='violet'] { --hue: #a78bfa; }
+[data-color='teal'] { --hue: #2dd4bf; }
+
+.paper {
+  --tint: color-mix(in srgb, var(--hue, #facc15) var(--note-mix, 30%), var(--background));
+  --ink: color-mix(in srgb, var(--foreground) 82%, transparent);
+  background: linear-gradient(172deg, color-mix(in srgb, #fff 16%, var(--tint)) 0%, var(--tint) 45%, color-mix(in srgb, var(--hue, #facc15) 14%, var(--tint)) 100%);
+  color: var(--foreground);
+}
+.dark .paper { background: linear-gradient(172deg, color-mix(in srgb, #fff 4%, var(--tint)) 0%, var(--tint) 45%, color-mix(in srgb, var(--hue, #facc15) 10%, var(--tint)) 100%); }
+
+.note {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 132px;
+  padding: 1.25rem 1rem 0.75rem;
+  border-radius: 2px 2px 18px 2px;
+  box-shadow: 0 1px 1px color-mix(in srgb, var(--foreground) 12%, transparent), 0 10px 14px -8px color-mix(in srgb, var(--foreground) 35%, transparent);
+  transform: rotate(var(--tilt, 0deg));
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  cursor: grab;
+  outline-offset: 3px;
+  text-align: left;
+  width: 100%;
+}
+.note::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--hue) 20%, var(--background)) 48%, color-mix(in srgb, var(--hue) 55%, var(--background)) 50%, color-mix(in srgb, var(--hue) 35%, var(--background)) 100%);
+  border-radius: 0 0 18px 0;
+  box-shadow: -2px -2px 4px -1px color-mix(in srgb, var(--foreground) 14%, transparent);
+  pointer-events: none;
+}
+.note:hover, .note:focus-visible {
+  transform: rotate(0deg) translateY(-2px);
+  box-shadow: 0 2px 4px color-mix(in srgb, var(--foreground) 12%, transparent), 0 16px 28px -10px color-mix(in srgb, var(--foreground) 32%, transparent);
+}
+.note[data-dragging='true'] { opacity: 0.45; cursor: grabbing; }
+.note[data-closed='true'] { filter: saturate(0.35); opacity: 0.85; }
+.note[data-new='true'] { outline: 2px solid color-mix(in srgb, var(--hue) 80%, var(--foreground)); }
+.note[data-static='true'] { cursor: pointer; }
+.note-overlay { cursor: grabbing; transform: rotate(0deg) scale(1.03); box-shadow: 0 2px 4px color-mix(in srgb, var(--foreground) 12%, transparent), 0 22px 34px -10px color-mix(in srgb, var(--foreground) 40%, transparent); }
+
+.tape {
+  position: absolute;
+  top: -10px;
+  left: 50%;
+  width: 60px;
+  height: 20px;
+  transform: translateX(-50%) rotate(-2deg);
+  background: color-mix(in srgb, var(--hue, #facc15) 30%, color-mix(in srgb, var(--background) 60%, transparent));
+  border: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
+  box-shadow: 0 1px 1px color-mix(in srgb, var(--foreground) 6%, transparent);
+  pointer-events: none;
+}
+.note-title {
+  flex: none;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding-bottom: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.note-tags { flex: none; display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; font-size: 12px; font-weight: 500; color: var(--ink); }
+.note-foot { flex: none; margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; padding-right: 1rem; }
+.note-foot .nf { display: inline-flex; align-items: center; gap: 3px; }
+.note-foot .nf svg { width: 12px; height: 12px; }
+.note-foot .nf-ticket { font-weight: 600; color: var(--foreground); }
+.note-foot .nf-age { margin-left: auto; }
+.note-flag {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--foreground) 25%, transparent);
+  transform: rotate(3deg);
+}
+.note mark, .paper mark { background: color-mix(in srgb, var(--foreground) 16%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+.note-ghost { cursor: default; border: 2px dashed color-mix(in srgb, var(--hue) 60%, var(--border)); background: color-mix(in srgb, var(--hue) 14%, var(--background)); min-height: 160px; }
+.note-ghost:hover { transform: rotate(var(--tilt, 0deg)); box-shadow: none; }
+
+/* a column that lights up while a note is over it */
+.idea-col[data-over='true'] { background: color-mix(in srgb, var(--primary) 7%, var(--muted)); outline: 2px dashed color-mix(in srgb, var(--primary) 55%, transparent); outline-offset: -2px; }
+
+.mini-note { --tint: color-mix(in srgb, var(--hue, #facc15) var(--note-mix, 30%), var(--background)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .note, .note:hover, .note:focus-visible, .note-ghost, .note-overlay { transform: none !important; transition: none !important; animation: none !important; }
+}
+
+/* colored tag chips (toolbar, saved notice, tag editor) */
+.tag-chip {
+  --tint: color-mix(in srgb, var(--hue, #facc15) var(--note-mix, 30%), var(--background));
+  background: var(--tint);
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--hue, #facc15) 45%, var(--border));
+}
+.tag-chip[aria-pressed='true'], .tag-chip[data-on='true'] { border-color: var(--foreground); box-shadow: 0 0 0 1px var(--foreground); font-weight: 600; }
+.mini-note { background: var(--tint); color: var(--foreground); border: 1px solid color-mix(in srgb, var(--hue, #facc15) 45%, var(--border)); }

@@ -696,7 +696,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text: title, maturity, status, ticket, cost, links and the brief; --json: {schema, idea{id,title,maturity,status,brief,brief_versions,notes[],links[],files[],ticket_number,ticket_state,total_cost_usd,...}}
+output: text: title, maturity, status, ticket, cost, links and the brief; --json: {schema, idea{id,title,maturity,status,brief,brief_versions,notes[],links[],files[],ticket_number,ticket_state,ticket_column,ticket_board,tickets[],file_count,total_cost_usd,...}}
 exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or idea
 changes: nothing (read-only)
 needs: mifal serve running, an existing idea
