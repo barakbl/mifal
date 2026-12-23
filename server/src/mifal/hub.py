@@ -65,6 +65,7 @@ from .schemas import (
     WorkflowCounts,
     WorkflowMeta,
 )
+from . import shutdown
 from .settings import load_repo_settings
 from .util import iso
 from .vcs.git import parse_github_remote
@@ -75,8 +76,9 @@ if TYPE_CHECKING:
 
 HubMode = Literal["ui", "headless"]
 T = TypeVar("T")
-#: event loops whose default executor the hub already enlarged (once per loop)
-_sized_loops: weakref.WeakSet[asyncio.AbstractEventLoop] = weakref.WeakSet()
+#: event loops whose default executor the hub already enlarged (once per loop), with that executor (#1365: the
+#: shutdown waits for its threads for a limited time; uvloop has no `_default_executor` to read)
+_sized_loops: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, ThreadPoolExecutor] = weakref.WeakKeyDictionary()
 HEALTH_INTERVAL_S = 30.0
 #: the events that can change the attention list; it is rebuilt a moment after the last of a burst, and on a slow tick
 ATTENTION_EVENTS = frozenset({"board", "run", "runtime", "repos", "workflows", "knowledge", "brain", "profile"})
@@ -603,8 +605,9 @@ class Hub:
         self.first_sync_gate.begin()
         await self._migrate_brain()
         if self._loop not in _sized_loops:
-            self._loop.set_default_executor(ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="mifal-io"))
-            _sized_loops.add(self._loop)
+            executor = ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="mifal-io")
+            self._loop.set_default_executor(executor)
+            _sized_loops[self._loop] = executor
         try:
             async with self._lock:
                 self._started = True
@@ -754,6 +757,16 @@ class Hub:
         if self._pool is not None:
             self._pool.shutdown(wait=True)
             self._pool = None
+
+    async def drain_workers(self, since: float | None = None) -> None:
+        """After `stop`: wait (at most `shutdown.LIMIT_S`) for the busy threads of the loop's default executor, so
+        `asyncio.run` does not wait for them without a limit. A fresh, empty executor takes its place (#1365)."""
+        loop = asyncio.get_running_loop()
+        old = _sized_loops.pop(loop, None)
+        if old is None:
+            return
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="mifal-io"))
+        await shutdown.drain(old, since=since)
 
     async def stop(self) -> None:
         """Stop every runtime (runs become `interrupted` and resume next start) and dispose per-repo engines."""

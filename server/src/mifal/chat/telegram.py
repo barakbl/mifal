@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import html
 import json
@@ -10,6 +11,7 @@ import logging
 import math
 import random
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -175,7 +177,8 @@ class TelegramService(ChatService):
     async def stop(self) -> None:
         task, self._task = self._task, None
         if task is not None:
-            task.cancel()  # the in-flight poll (a worker thread) ends on its own within the poll timeout
+            task.cancel()  # the open poll runs on its own daemon thread (`_poll_call`): nobody waits for it, and its
+            # updates come again because their offset was never confirmed
             await asyncio.gather(task, return_exceptions=True)
 
     async def send(self, chat_id: str, text: str) -> None:
@@ -297,6 +300,37 @@ class TelegramService(ChatService):
         self.identity = f"@{username}" if isinstance(username, str) and username else None
         self._ok()
 
+    async def _poll_call(self, params: dict[str, Any], timeout: float) -> Any:
+        """`getUpdates` on a thread of its own, outside the loop's executor: a cancelled `to_thread` leaves its thread
+        running, and the shutdown (asyncio.run, or Python's exit) waits for every executor thread, up to the poll
+        timeout. A daemon thread is never waited for."""
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[Any] = loop.create_future()
+        ctx = contextvars.copy_context()
+
+        def deliver(result: Any, exc: BaseException | None) -> None:
+            if fut.done():  # cancelled at the stop
+                return
+            if exc is not None:
+                fut.set_exception(exc)
+            else:
+                fut.set_result(result)
+
+        def work() -> None:
+            result: Any = None
+            exc: BaseException | None = None
+            try:
+                result = ctx.run(self._transport, "getUpdates", params, timeout)
+            except BaseException as e:  # noqa: BLE001 - handed to the loop, which treats it like any poll failure
+                exc = e
+            try:
+                loop.call_soon_threadsafe(deliver, result, exc)
+            except RuntimeError:  # the loop is closed: the stop is over, nobody asks
+                pass
+
+        threading.Thread(target=work, daemon=True, name="mifal-telegram-poll").start()
+        return await fut
+
     async def _run(self) -> None:
         delay = self._backoff_start
         while True:
@@ -306,8 +340,7 @@ class TelegramService(ChatService):
                     log.info("telegram rate-limited, waiting %.0fs before polling", left)
                     await self._sleep(left)
                     continue
-                updates = await asyncio.to_thread(
-                    self._transport, "getUpdates",
+                updates = await self._poll_call(
                     {"offset": self._offset, "timeout": self._poll_timeout, "allowed_updates": ["message", "callback_query"]},
                     self._poll_timeout + 10.0,
                 )

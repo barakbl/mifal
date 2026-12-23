@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
+import pytest
+
 from mifal.runtime.first_sync import FirstSyncGate
 
 
@@ -180,5 +182,37 @@ def test_sync_now_does_not_wait_for_the_first_syncs(tmp_path):
         finally:
             await holder.__aexit__(None, None, None)
             await rt.stop()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("fail", [set(), {"a"}])
+def test_the_follow_up_pass_waits_for_the_first_syncs_and_starts_when_one_failed(tmp_path, monkeypatch, fail):
+    from engine_stubs import Harness
+
+    from mifal import followup_triage
+
+    async def main():
+        rt = Harness(tmp_path).rt
+        gate = FirstSyncGate(call_later=FakeTimers())
+        rt.first_sync_gate = gate
+        ran: list[int] = []
+
+        async def fake_tick(r):
+            ran.append(1)
+
+        monkeypatch.setattr(followup_triage, "tick", fake_tick)
+        gate.begin()
+        syncs = Syncs(gate, fail=fail)
+        task = asyncio.create_task(syncs.first_sync("a"))
+        await _turns()
+        gate.seal()
+        await rt._follow_up_triage_tick()
+        assert ran == [] and gate.active  # the first sync is still going
+        syncs.hold["a"].set()
+        await asyncio.gather(task, return_exceptions=True)
+        assert not gate.active
+        await rt._follow_up_triage_tick()
+        assert ran == [1]
 
     asyncio.run(main())

@@ -337,6 +337,9 @@ class Runtime:
         self._lock_info: LockInfo | None = None
         self._external: LockInfo | None = None
         self._started = False
+        #: set by `stop()`: blocking work in a thread (the follow-up pass) looks at it and ends. A new one per start,
+        #: never cleared: an old thread may still hold the old one.
+        self.stop_signal = threading.Event()
         self._loops: list[asyncio.Task[None]] = []
         self._run_tasks: dict[tuple[str, int], asyncio.Task[None]] = {}
         self._replans: dict[tuple[str, int], int | None] = {}  # runs the umbrella inspector sends back to the Planner -> its umbrella
@@ -497,6 +500,7 @@ class Runtime:
         if self._started:
             return
         self._started = True
+        self.stop_signal = threading.Event()
         self._loop = asyncio.get_running_loop()
         self._last_change_at = self.idle_clock()  # a fresh boot counts as busy for the first 10 minutes
         self._unsubscribe_slots = self.slots.subscribe(self._wake.set)
@@ -584,6 +588,7 @@ class Runtime:
         if not self._started:
             return
         self._started = False
+        self.stop_signal.set()
         was_owner = self.is_owner
         if self._unsubscribe_slots is not None:
             self._unsubscribe_slots()
@@ -1349,6 +1354,8 @@ class Runtime:
         """The follow-up close pass and the weekly cleanup ticket (docs/phase2.md "Follow-up triage"). Never raises."""
         from .. import followup_triage
 
+        if self.first_sync_gate is not None and self.first_sync_gate.active:
+            return  # the first syncs of a start come first (#1365); the next tick does the pass
         await followup_triage.tick(self)
 
     async def _flake_hunt_tick(self) -> None:

@@ -12,6 +12,8 @@ import json
 import logging
 import re
 import subprocess
+import threading
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -149,7 +151,22 @@ def summary(engine: Engine, now: datetime | None = None) -> dict[str, int]:
 # ---- git -------------------------------------------------------------------------------------
 
 
+class PassStopped(Exception):
+    """The runtime is stopping: the pass ends at once and writes nothing, so the next start does it all again."""
+
+
+#: set by `tick_blocking` to the runtime's stop signal (the worker thread's own context); None outside the pass
+_stop: ContextVar[threading.Event | None] = ContextVar("followup_triage_stop", default=None)
+
+
+def _check_stop() -> None:
+    ev = _stop.get()
+    if ev is not None and ev.is_set():
+        raise PassStopped
+
+
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes] | None:
+    _check_stop()
     try:
         return subprocess.run(
             ["git", "-C", str(root), *args], capture_output=True, timeout=_GIT_TIMEOUT_S, stdin=subprocess.DEVNULL,
@@ -289,11 +306,13 @@ def close_changed(engine: Engine, root: Path, ref: str, now: datetime | None = N
         s.expunge_all()
     verdicts: list[tuple[int, str]] = []
     for row in rows:
+        _check_stop()
         if not row.run_ticket.isdigit() or int(row.run_ticket) not in closed or row.id is None:
             continue
         reason = _judge(root, ref, head, row, merge_of, memo)
         if reason is not None:
             verdicts.append((row.id, reason))
+    _check_stop()
     if not verdicts:
         return counts
     with Session(engine) as s:
@@ -381,6 +400,7 @@ def _last_ticket_open(rt: Runtime, number: int | None) -> bool | None:
 
 def weekly_ticket(rt: Runtime, state: dict[str, Any], now: datetime) -> int | None:
     """Opens the week's cleanup issue when it is due. Returns its number, or None. Blocking (GitHub, DB)."""
+    _check_stop()
     settings = load_settings(rt.project)
     if not settings.follow_up_cleanup:
         return None
@@ -390,7 +410,9 @@ def weekly_ticket(rt: Runtime, state: dict[str, Any], now: datetime) -> int | No
     week = f"{iso.year}-W{iso.week:02d}"
     if state.get("last_cleanup_week") == week:
         return None
-    if _last_ticket_open(rt, state.get("cleanup_ticket")) is not False:
+    open_ = _last_ticket_open(rt, state.get("cleanup_ticket"))
+    _check_stop()  # nothing is claimed yet
+    if open_ is not False:
         return None
     github = rt.ports.github
     if github is None:
@@ -446,7 +468,9 @@ def weekly_ticket(rt: Runtime, state: dict[str, Any], now: datetime) -> int | No
 def run_pass(rt: Runtime, now: datetime, *, force: bool = False) -> dict[str, int] | None:
     """The close pass when the base head moved since the last one or the last pass is a day old. Blocking."""
     state = _state(rt.engine)
+    _check_stop()
     base = base_branch_of(rt.project, rt.ports.github)
+    _check_stop()
     root = rt.project.root
     ref = resolve_ref(root, base)
     head = head_of(root, ref) if ref else None
@@ -481,8 +505,15 @@ def run_duplicates_once(rt: Runtime, now: datetime | None = None) -> list[int] |
 
 def tick_blocking(rt: Runtime, now: datetime | None = None) -> None:
     now = _utc(now)
-    run_pass(rt, now)
-    weekly_ticket(rt, _state(rt.engine), now)  # saves its own state
+    token = _stop.set(getattr(rt, "stop_signal", None))
+    try:
+        run_pass(rt, now)
+        _check_stop()
+        weekly_ticket(rt, _state(rt.engine), now)  # saves its own state
+    except PassStopped:
+        log.info("follow-up triage pass stopped: the runtime is stopping; the next start does it again")
+    finally:
+        _stop.reset(token)
 
 
 async def tick(rt: Runtime, now: datetime | None = None) -> None:

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
+import threading
+from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -559,3 +562,83 @@ def test_rows_of_one_file_share_the_git_answers_of_a_pass(tmp_path, monkeypatch)
     monkeypatch.setattr(ft, "_git", counting)
     assert r.run() == {"closed_removed": 0, "closed_changed": 0}
     assert calls.count("cat-file") == 1 and calls.count("blame") == 1
+
+
+# ---- the pass stops with the runtime (#1365) -------------------------------------------------
+
+
+def test_a_stopped_pass_judges_no_more_rows_writes_nothing_and_the_next_pass_does_it_all(tmp_path, monkeypatch):
+    h = Harness(tmp_path)
+    root = h.rt.project.root
+    names = ("a", "b", "c")
+    commit(root, {f"src/{n}.py": lines(40) for n in names}, "Add the thing (#12)")
+    with Session(h.engine) as s:
+        s.add(IssueRow(number=7, title="t", state="closed"))
+        s.commit()
+    ids = [add(h.engine, f"row {n}", file=f"src/{n}.py", line=20, pr_number=12) for n in names]
+    commit(root, {f"src/{n}.py": None for n in names}, "Remove them")
+    before = ft._state(h.engine)
+
+    real, asked = subprocess.run, []
+    in_git, release = threading.Event(), threading.Event()
+
+    def run(cmd, *args, **kw):
+        if "cat-file" in cmd:  # the first judged row's file question: held here
+            asked.append(cmd[-1])
+            if len(asked) == 1:
+                in_git.set()
+                assert release.wait(30)
+        return real(cmd, *args, **kw)
+
+    monkeypatch.setattr(ft, "subprocess", SimpleNamespace(
+        run=run, TimeoutExpired=subprocess.TimeoutExpired, DEVNULL=subprocess.DEVNULL))
+    worker = threading.Thread(target=ft.tick_blocking, args=(h.rt, MON), name="test-followup-pass")
+    worker.start()
+    try:
+        assert in_git.wait(30)
+        h.rt.stop_signal.set()  # what `Runtime.stop()` does
+    finally:
+        release.set()
+        worker.join(30)
+    assert not worker.is_alive()
+    assert len(asked) == 1  # the held call returned, and no further row was judged
+    assert [get(h.engine, i).status for i in ids] == ["pending"] * 3
+    assert ft._state(h.engine) == before  # no last_head, no last_pass_at, no event
+
+    h2 = h.make_runtime()  # the next start does the whole pass
+    ft.tick_blocking(h2, MON)
+    assert [get(h.engine, i).status for i in ids] == ["closed"] * 3
+    assert ft._state(h.engine)["last_head"] is not None
+
+
+def test_a_stopped_pass_opens_no_weekly_ticket(tmp_path):
+    h = Harness(tmp_path)
+    commit(h.rt.project.root, {"x.txt": "1\n"}, "one")
+    seed_pending(h.engine)
+    before = ft._state(h.engine)
+    h.rt.stop_signal.set()
+    ft.tick_blocking(h.rt, MON)
+    assert ft._state(h.engine) == before
+    with Session(h.engine) as s:
+        assert {r.status for r in s.exec(select(FollowUp)).all()} == {"pending"}
+    ft.tick_blocking(h.make_runtime(), MON)  # not stopped: the ticket is opened
+    assert ft._state(h.engine)["cleanup_ticket"] is not None
+
+
+def test_a_runtime_has_a_new_stop_signal_per_start():
+    async def main(tmp_path):
+        h = Harness(tmp_path)
+        await h.rt.start()
+        first = h.rt.stop_signal
+        assert not first.is_set()
+        await h.rt.stop()
+        assert first.is_set()
+        await h.rt.start()
+        assert h.rt.stop_signal is not first and not h.rt.stop_signal.is_set() and first.is_set()
+        await h.rt.stop()
+
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        asyncio.run(main(Path(d)))
