@@ -16,6 +16,9 @@ from .dashboard_tips import DashEffortComparison as DashEffortComparison
 from .dashboard_tips import DashEffortGroup as DashEffortGroup
 from .dashboard_tips import DashModelComparison as DashModelComparison
 from .dashboard_tips import DashModelGroup as DashModelGroup
+from .dashboard_tips import DashPlannerComparison as DashPlannerComparison
+from .dashboard_tips import DashPlannerGroup as DashPlannerGroup
+from .dashboard_tips import DashPlannerSize as DashPlannerSize
 from .dashboard_tips import DashTipRun as DashTipRun
 from .tip_postmortem import Postmortem as Postmortem
 from .tip_postmortem import PostmortemPattern as PostmortemPattern
@@ -665,6 +668,7 @@ from .model_override import IssueModel as IssueModel
 from .model_override import IssueModelBody as IssueModelBody
 from .model_override import ModelChange as ModelChange
 from .model_override import TipEffortRecord as TipEffortRecord
+from .model_override import PlannerBoostRecord as PlannerBoostRecord
 from .model_override import TipModelRecord as TipModelRecord
 from .model_override import ModelEffort as ModelEffort
 from .model_override import ModelEstimate as ModelEstimate
@@ -757,6 +761,7 @@ from .publish import ShotsInfo as ShotsInfo
 from .publish import check_relative_path as check_relative_path
 from .settings import ChatServiceStatus as ChatServiceStatus
 from .settings import TipEffort as TipEffort
+from .settings import PlannerBoost as PlannerBoost
 from .settings import TipModel as TipModel
 from .settings import ChatSettings as ChatSettings
 from .settings import ChatStatus as ChatStatus

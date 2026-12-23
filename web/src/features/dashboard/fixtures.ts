@@ -1,4 +1,4 @@
-import type { DashEffortComparison, DashModelComparison, DashKpiWindow, DashTipGroup, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
+import type { DashEffortComparison, DashModelComparison, DashPlannerComparison, DashPlannerGroup, DashKpiWindow, DashTipGroup, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -104,5 +104,24 @@ export function makeModelComparison(over: Partial<DashModelComparison> = {}): Da
       { ...base, key: 'sonnet', label: 'Stays on Sonnet', runs: 6, enough: false, one_round_share: 0.33, avg_coder_rounds: 2.5, median_coder_cost_usd: 1.1 },
     ],
     owner_excluded: 2, enough: false, ...over,
+  }
+}
+
+/** #1382: a made-up Planner comparison: both groups with enough runs; the stronger Planner costs more and saves more */
+export function makePlannerComparison(over: Partial<DashPlannerComparison> = {}): DashPlannerComparison {
+  const base: DashPlannerGroup = {
+    key: 'boosted', label: 'Stronger Planner', runs: 24, enough: true, one_round_share: 0.6, avg_coder_rounds: 1.5, failed_share: 0.1,
+    avg_planner_cost_usd: 1.4, median_planner_cost_usd: 1.3, avg_rework_cost_usd: 0.4, median_rework_cost_usd: 0.2, avg_run_cost_usd: 3.1, median_run_cost_usd: 2.9,
+    median_run_ms: 1800000, drift_runs: 20, median_drift: 0.1, drift_over_share: 0.15,
+  }
+  const stays: DashPlannerGroup = {
+    ...base, key: 'stays', label: 'Stays', runs: 26, one_round_share: 0.4, avg_coder_rounds: 2.2, failed_share: 0.2,
+    avg_planner_cost_usd: 0.7, median_planner_cost_usd: 0.7, avg_rework_cost_usd: 1.3, median_rework_cost_usd: 0.9, avg_run_cost_usd: 3.6, median_run_cost_usd: 3.2,
+    drift_runs: 22, median_drift: 0.25, drift_over_share: 0.4,
+  }
+  return {
+    groups: [base, stays],
+    sizes: [{ key: '1-3', groups: [{ ...base, runs: 9 }, { ...stays, runs: 11 }] }, { key: '9+', groups: [{ ...base, runs: 3, enough: false }, { ...stays, runs: 2, enough: false }] }],
+    own_excluded: 2, difference: 'more_than_chance', difference_points: 20, extra_plan_cost_usd: 0.7, rework_saved_usd: 0.9, ...over,
   }
 }

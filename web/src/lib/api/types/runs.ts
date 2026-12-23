@@ -154,6 +154,8 @@ export interface JoinState { arrived: string[] }
 /** #1308: the effort tip's decision, kept in run.json */
 /** #1350: what the Planner's model tip decided for the Coder (`run.json` `tip_model`) */
 export interface TipModelRecord { mode: 'off' | 'on' | 'compare'; hard: boolean; group: 'opus' | 'sonnet' | 'easy'; own_setting?: boolean; from: string | null; to: string | null; reason: string }
+/** #1382: what the stronger Planner setting decided for the Planner (`run.json` `planner_boost`) */
+export interface PlannerBoostRecord { mode: 'on' | 'compare'; group: 'boosted' | 'stays' | 'own_setting'; from: { model: string | null; effort: string | null }; to: { model: string | null; effort: string | null }; reason: string }
 export interface TipEffortRecord { mode: 'on' | 'compare'; hard: boolean; group: 'high' | 'medium' | 'easy' | 'low'; own_setting?: boolean | null; from: string | null; to: string | null; reason: string }
 
 export interface RunRecord {
@@ -188,6 +190,8 @@ export interface RunRecord {
   /** #1308: what the effort tip decided for the Coder (only when the setting was on) */
   tip_effort?: TipEffortRecord | null
   tip_model?: TipModelRecord | null
+  /** #1382: what the stronger Planner setting decided for the Planner (none when it was off) */
+  planner_boost?: PlannerBoostRecord | null
   /** #832: the owner's changes of the Coder's model and effort */
   model_changes?: ModelChange[]
   waiting_step?: string | null

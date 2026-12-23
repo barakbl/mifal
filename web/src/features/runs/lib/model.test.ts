@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildFailedRun, buildRun, at } from '../fixtures'
 import {
   availableTabs, axisTicks, buildFlow, buildTimeline, defaultExpanded, defaultTab, describeError, outcomeChip, reasonTitle,
-  estimateRerunCost, formatCoderTip, lastCoderRun, outcomeLine, stepHash, stepIdFromHash, mergeHeaderState, groupSummary,
+  estimateRerunCost, formatCoderTip, formatPlannerBoost, lastCoderRun, outcomeLine, stepHash, stepIdFromHash, mergeHeaderState, groupSummary,
 } from './model'
 
 const run = buildRun()
@@ -244,5 +244,24 @@ describe('formatCoderTip', () => {
   })
   it('picks the last Coder step that ran', () => {
     expect(lastCoderRun(steps.filter((s) => s.role !== 'coder'))).toBeNull()
+  })
+})
+
+describe('formatPlannerBoost', () => {
+  const to = { model: 'claude-opus-5-6', effort: 'high' as const }
+  const from = { model: 'claude-sonnet-5-6', effort: 'medium' as const }
+  const rec = (over: object) => ({ mode: 'compare' as const, group: 'boosted' as const, from, to, reason: 'r', ...over })
+
+  it('says what the Planner ran with and why', () => {
+    expect(formatPlannerBoost(rec({}), to)).toBe('ran: opus · high (comparison)')
+    expect(formatPlannerBoost(rec({ mode: 'on' }), to)).toBe('ran: opus · high (stronger Planner)')
+    expect(formatPlannerBoost(rec({ group: 'stays', to: from }), from)).toBe('ran: sonnet · medium (comparison: stays on sonnet · medium)')
+    expect(formatPlannerBoost(rec({ group: 'own_setting' }), to)).toBe('ran: opus · high (your setting)')
+  })
+
+  it('falls back to the record before the step has a model, and says nothing without a record', () => {
+    expect(formatPlannerBoost(rec({}), { model: null, effort: null })).toBe('ran: opus · high (comparison)')
+    expect(formatPlannerBoost(null, to)).toBeNull()
+    expect(formatPlannerBoost(undefined, to)).toBeNull()
   })
 })

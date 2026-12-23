@@ -169,7 +169,7 @@ describe('RepoSettingsPage', () => {
     const [repo, body] = m.saveRepoSettings.mock.calls[0] as [string, RepoSettings]
     expect(repo).toBe('widgets')
     expect(body).toEqual({
-      repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, tip_effort: null, tip_model: null,
+      repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, tip_effort: null, tip_model: null, planner_boost: null,
       limits: { ...none, agent_timeout_s: 2700 }, default_workflow: null, env_allow: [], learn_from_runs: null, stack_umbrellas: null, reuse_agent_tests: null, follow_up_cleanup: null, follow_up_cleanup_day: null,
       labels_locked: null, local_tests: null, merge_tests: null, tests_in: null, brain_approval: null, worktree_keep_days: null, idle_poll_interval_s: null, phone_audit_max_routes: null, phone_audit_timeout_s: null,
       manager: NO_MANAGER_OVERRIDES, web_access: { domains: [], roles: ['planner', 'coder'], ask: true, hold_minutes: 10, builtin: true, added: [] },
@@ -239,6 +239,22 @@ describe('RepoSettingsPage', () => {
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
     expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).tip_model).toBe('off')
+  })
+
+  it('the stronger Planner inherits the global value and can be Compare beside a Coder comparison (#1382)', async () => {
+    m.getGlobalSettings.mockResolvedValue({ ...global, tip_effort: 'compare', planner_boost: 'on' })
+    m.saveRepoSettings.mockImplementation(async (_r: string, b: RepoSettings) => view(b))
+    renderPage()
+    const trigger = await screen.findByTestId('settings-planner-boost')
+    await waitFor(() => expect(trigger).toHaveTextContent('Inherit (global: on)'))
+    expect(screen.queryByTestId('row-planner-boost-conflict')).toBeNull()
+    await userEvent.click(trigger)
+    expect(await screen.findByRole('option', { name: 'Compare' })).not.toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(screen.getByRole('option', { name: 'Compare' }))
+    expect(within(screen.getByTestId('row-planner-boost')).getByTestId('override-badge')).toHaveTextContent('Overridden')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveRepoSettings).toHaveBeenCalled())
+    expect((m.saveRepoSettings.mock.calls[0][1] as RepoSettings).planner_boost).toBe('compare')
   })
 
   it('shows the computed Merge default with its reason and can override it and go back', async () => {

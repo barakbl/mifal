@@ -1,6 +1,6 @@
 // Form models for the global defaults and the per-repo overrides (docs/multirepo.md §3).
 // Values are the strings the inputs hold; for overrides an empty string means "inherit" (null).
-import { EFFORTS, type Effort, type GlobalSettings, type PublishSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride, type TipEffort, type TipModel, type WebAccessSettings } from '@/lib/api/types'
+import { EFFORTS, type Effort, type GlobalSettings, type PublishSettings, type RepoSettings, type RuntimeLimits, type RuntimeLimitsOverride, type PlannerBoost, type TipEffort, type TipModel, type WebAccessSettings } from '@/lib/api/types'
 import { challengerFromForm, toChallengerForm, validateChallenger } from './challengerForm'
 import { managerFromGlobalForm, managerFromRepoForm, toManagerForm, validateManager } from './managerForm'
 import { CUSTOM_MODEL, MODEL_PRESETS, REPO_RE } from './model'
@@ -129,6 +129,7 @@ function modelError(v: FormValues): string | undefined {
 export const effortToForm = (e: Effort | null): string => e ?? INHERIT
 export const tipEffortFromForm = (s: string | undefined): TipEffort | null => (s === 'off' || s === 'on' || s === 'compare' ? s : null)
 export const tipModelFromForm = (s: string | undefined): TipModel | null => (s === 'off' || s === 'on' || s === 'compare' ? s : null)
+export const plannerBoostFromForm = (s: string | undefined): PlannerBoost | null => (s === 'off' || s === 'on' || s === 'compare' ? s : null)
 export const effortFromForm = (v: FormValues): Effort | null => (EFFORTS as string[]).includes(v.effort_choice) ? (v.effort_choice as Effort) : null
 
 export function isDirty(a: FormValues, b: FormValues): boolean {
@@ -152,6 +153,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     effort_choice: effortToForm(g.default_effort),
     tip_effort: g.tip_effort ?? 'off',
     tip_model: g.tip_model ?? 'off',
+    planner_boost: g.planner_boost ?? 'off',
     learn_from_runs: g.learn_from_runs === false ? 'off' : 'on',
     self_update: g.self_update ?? 'notify',
     telegram_enabled: g.chat?.telegram_enabled ? 'on' : 'off',
@@ -194,6 +196,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     default_effort: effortFromForm(v),
     tip_effort: tipEffortFromForm(v.tip_effort) ?? 'off',
     tip_model: tipModelFromForm(v.tip_model) ?? 'off',
+    planner_boost: plannerBoostFromForm(v.planner_boost) ?? 'off',
     limits,
     learn_from_runs: v.learn_from_runs !== 'off',
     host: v.host.trim(),
@@ -230,6 +233,7 @@ export function toRepoForm(o: RepoSettings): FormValues {
     effort_choice: effortToForm(o.default_effort),
     tip_effort: o.tip_effort ?? INHERIT,
     tip_model: o.tip_model ?? INHERIT,
+    planner_boost: o.planner_boost ?? INHERIT,
     learn_from_runs: learnToForm(o.learn_from_runs),
     stack_umbrellas: learnToForm(o.stack_umbrellas),
     reuse_agent_tests: learnToForm(o.reuse_agent_tests),
@@ -293,6 +297,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     default_effort: effortFromForm(v),
     tip_effort: tipEffortFromForm(v.tip_effort),
     tip_model: tipModelFromForm(v.tip_model),
+    planner_boost: plannerBoostFromForm(v.planner_boost),
     limits,
     default_workflow: v.default_workflow && v.default_workflow !== INHERIT ? v.default_workflow : null,
     env_allow: envFromForm(v.env_allow),

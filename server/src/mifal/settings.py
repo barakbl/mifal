@@ -100,6 +100,7 @@ def effective_settings(
         default_effort=repo.default_effort or global_.default_effort,
         tip_effort=repo.tip_effort or global_.tip_effort,
         tip_model=repo.tip_model or global_.tip_model,
+        planner_boost=repo.planner_boost or global_.planner_boost,
         limits=limits,
         env_allow=list(dict.fromkeys(repo.env_allow)),
         learn_from_runs=repo.learn_from_runs if repo.learn_from_runs is not None else global_.learn_from_runs,

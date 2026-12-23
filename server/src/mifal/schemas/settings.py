@@ -13,6 +13,7 @@ from .common import BRANCH_PATTERN, GitHubLogin, RiskLevel, ENV_NAME_PATTERN, Ef
 
 TipEffort = Literal["off", "on", "compare"]  # #1308
 TipModel = Literal["off", "on", "compare"]  # #1350
+PlannerBoost = Literal["off", "on", "compare"]  # #1382
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
@@ -46,6 +47,8 @@ class RuntimeSettings(BaseModel):
     tip_effort: TipEffort = "off"
     #: #1350: off | on | compare: the Coder runs on Opus on a ticket whose tip says opus (only raises)
     tip_model: TipModel = "off"
+    #: #1382: off | on | compare: the Planner of a normal run (and its re-plans) runs on Opus at high effort (only raises)
+    planner_boost: PlannerBoost = "off"
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
     #: phase 6 (docs/repo-knowledge.md §8, §9)
     env_allow: list[str] = Field(default_factory=list)
@@ -300,6 +303,7 @@ class GlobalSettings(BaseModel):
     default_effort: Effort | None = None  # phase 5
     tip_effort: TipEffort = "off"  # #1308
     tip_model: TipModel = "off"  # #1350
+    planner_boost: PlannerBoost = "off"  # #1382
     limits: RuntimeLimits = Field(default_factory=RuntimeLimits)
     learn_from_runs: bool = True  # phase 6: the post-run retro proposes learnings
     brain_dir: str = Field("", max_length=1000)  # phase 7: "" = <mifal home>/brain
@@ -424,6 +428,7 @@ class RepoSettings(BaseModel):
     default_effort: Effort | None = None  # phase 5; None = inherit
     tip_effort: TipEffort | None = None  # #1308; None = inherit
     tip_model: TipModel | None = None  # #1350; None = inherit
+    planner_boost: PlannerBoost | None = None  # #1382; None = inherit
     limits: RuntimeLimitsOverride = Field(default_factory=RuntimeLimitsOverride)
     #: phase 4: takes bare-trigger-label issues when several workflows share the label; None = first active `dev`
     default_workflow: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")

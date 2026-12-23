@@ -60,6 +60,20 @@ class TipModelRecord(BaseModel):
     reason: str = ""
 
 
+class PlannerBoostRecord(BaseModel):
+    """Issue #1382: what the stronger Planner setting decided for the run's Planner, kept in `run.json` (`planner_boost`)."""
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    mode: Literal["on", "compare"]
+    # boosted = raised (or already there), stays = the comparison's other half, own_setting = the configured model or
+    # effort was already Opus or high (left out of the comparison)
+    group: Literal["boosted", "stays", "own_setting"]
+    from_: ModelEffort = Field(default_factory=ModelEffort, alias="from")  # model id and effort without the boost
+    to: ModelEffort = Field(default_factory=ModelEffort)  # what the Planner started with
+    reason: str = ""
+
+
 class IssueModelBody(BaseModel):
     """`PUT /issues/{n}/model`: null = Default."""
 

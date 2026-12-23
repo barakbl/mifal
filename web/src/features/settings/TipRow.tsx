@@ -15,7 +15,7 @@ export const effectiveTip = (value: string | undefined, inherited: string): stri
  * on Compare in force, so this one can't be: its Compare item (and Inherit, when the global value is Compare) is disabled
  * and the row says why. */
 export function TipRow({ field, label, resetLabel, help, testId, selectTestId, values, set, inheritLabel, inheritedValue, otherCompare }: {
-  field: 'tip_effort' | 'tip_model'
+  field: 'tip_effort' | 'tip_model' | 'planner_boost'
   label: string
   resetLabel: string
   help: ReactNode

@@ -11,7 +11,7 @@ from .progress import StepProgressData
 from .retro import RetroRecord
 from .common import BoardColumn, ProdVerifyMode, RunKind, RunStatus, TokenUsage, ValidationIssue, WorkflowId
 from .merge import MergeStageRecord
-from .model_override import ModelChange, TipEffortRecord, TipModelRecord
+from .model_override import ModelChange, PlannerBoostRecord, TipEffortRecord, TipModelRecord
 from .risk import DiffRisk, EffectiveRisk
 from .run_origin import RunOriginFields
 from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
@@ -118,6 +118,7 @@ class RunRecord(WebRunState, RunOriginFields):
     coder_tip: CoderTip | None = None  # issue #827: the Planner's model/effort advice for the Coder (advice only)
     tip_effort: TipEffortRecord | None = None  # issue #1308: what the effort tip decided for the Coder
     tip_model: TipModelRecord | None = None  # issue #1350: what the model tip decided for the Coder
+    planner_boost: PlannerBoostRecord | None = None  # issue #1382: what the stronger Planner setting decided for the Planner
     model_changes: list[ModelChange] = Field(default_factory=list)  # issue #832: the owner's Coder model/effort changes
     tip_rule_ids: list[str] = Field(default_factory=list)  # issue #1309: the owner-accepted tip rules this run's Planner had
     waiting_step: str | None = None
@@ -192,7 +193,7 @@ class RunEvent(BaseModel):
         "label.added", "label.removed", "comment.created", "comment.updated", "pr.opened",
         "pr.replied", "git.commit", "git.push", "limit.hit", "error", "warning", "info",
         "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "run.held", "run.released", "usage_limit.hit", "usage_limit.paused",
-        "usage_limit.resumed", "label.request", "label.reverted", "model.changed", "model.applied", "tip.effort", "tip.model",
+        "usage_limit.resumed", "label.request", "label.reverted", "model.changed", "model.applied", "tip.effort", "tip.model", "planner.boost",
         "inspector.note", "inspector.note_hidden",
     ]
     message: str

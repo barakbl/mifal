@@ -124,6 +124,8 @@ export interface DashBreakdowns {
   /** #1308: hard on high against hard on medium against easy */
   effort_comparison?: DashEffortComparison
   model_comparison?: DashModelComparison
+  /** #1382: the stronger Planner against the one that stays */
+  planner_comparison?: DashPlannerComparison
 }
 export interface DashboardResponse {
   from: string
@@ -266,4 +268,42 @@ export interface DashEffortComparison {
   /** the Coder model id the numbers belong to; runs on other models are in `other_models` (#1349) */
   model?: string | null
   other_models?: DashEffortComparison[]
+}
+/** #1382: one group of the Planner comparison: `boosted` (Stronger Planner) or `stays` */
+export interface DashPlannerGroup {
+  key: 'boosted' | 'stays'
+  label: string
+  runs: number
+  /** at least 20 runs */
+  enough: boolean
+  one_round_share: number | null
+  avg_coder_rounds: number | null
+  failed_share: number | null
+  avg_planner_cost_usd: number | null
+  median_planner_cost_usd: number | null
+  avg_rework_cost_usd: number | null
+  median_rework_cost_usd: number | null
+  avg_run_cost_usd: number | null
+  median_run_cost_usd: number | null
+  median_run_ms: number | null
+  /** runs whose drift is known */
+  drift_runs: number
+  /** share of the first diff's code files that the plan did not name */
+  median_drift: number | null
+  /** share of the drift runs with more than 25% outside the plan */
+  drift_over_share: number | null
+}
+export interface DashPlannerSize { key: '1-3' | '4-8' | '9+'; groups: DashPlannerGroup[] }
+export interface DashPlannerComparison {
+  groups: DashPlannerGroup[]
+  sizes: DashPlannerSize[]
+  /** runs left out because the Planner already ran on Opus or at high effort */
+  own_excluded: number
+  difference: 'not_enough' | 'more_than_chance' | 'could_be_chance'
+  /** the one-round share, stronger Planner minus stays, in percentage points */
+  difference_points: number | null
+  /** mean cost of the Planner, stronger minus stays (both groups enough) */
+  extra_plan_cost_usd: number | null
+  /** mean cost of the rework, stays minus stronger (both groups enough) */
+  rework_saved_usd: number | null
 }

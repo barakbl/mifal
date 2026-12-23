@@ -28,6 +28,7 @@ import { FormSkeleton, LoadError, PageHeader, SaveBar, SectionCard, SectionNav, 
 import { ChallengerSection } from './ChallengerSection'
 import { TipEffortRow } from './TipEffortRow'
 import { TipModelRow } from './TipModelRow'
+import { PlannerBoostRow } from './PlannerBoostRow'
 import { EffortRow, LearnRow, MergeManagerRow, ModelRow, NumRow, PauseDeploysRow, SelfUpdateRow, TextRow } from './rows'
 import { ManagerAutoWarning } from './ManagerAutoWarning'
 import { ManagerSection } from './ManagerSection'
@@ -207,6 +208,7 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
             <EffortRow values={values} set={set} />
             <TipEffortRow values={values} set={set} otherCompare={values.tip_model === 'compare'} />
             <TipModelRow values={values} set={set} otherCompare={values.tip_effort === 'compare'} />
+            <PlannerBoostRow values={values} set={set} />
             <LearnRow values={values} set={set} />
             <MergeManagerRow values={values} set={set} />
             <PauseDeploysRow values={values} set={set} />
