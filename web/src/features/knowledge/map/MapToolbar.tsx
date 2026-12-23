@@ -222,6 +222,7 @@ export function MapToolbar(p: MapToolbarProps) {
   const [idx, setIdx] = useState(0)
   const [searchOpen, setSearchOpen] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (phone) input.current?.focus() }, [phone]) // the search bar opens from a tap on the icon
   const listId = useId()
   const q = p.search.trim()
   const results = p.matches.slice(0, MAX_RESULTS)
@@ -262,7 +263,6 @@ export function MapToolbar(p: MapToolbarProps) {
             autoComplete="off"
             placeholder="Search notes…"
             data-testid="map-search"
-            autoFocus={phone}
             value={p.search}
             onChange={(e) => { p.onSearch(e.target.value); setOpen(true); setIdx(0) }}
             onFocus={() => setOpen(true)}
