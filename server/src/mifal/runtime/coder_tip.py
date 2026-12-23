@@ -43,14 +43,36 @@ def coder_tip_line(record: RunRecord) -> str:
     ran = ran_of(record.steps)
     if ran:
         line += ", ran: " + " · ".join(x for x in ran if x)
-        te = record.tip_effort
-        if te is not None:
-            if te.own_setting:
-                line += " (your setting)"
-            elif te.hard and te.group == "low":
-                line += " (low effort: left out of the comparison)"
-            elif te.mode == "compare" and te.hard and te.group == "medium":
-                line += f" (compare: stays on {te.to})"
-            elif te.hard and te.from_ != te.to and te.reason.startswith("raised"):
-                line += " (raised by the tip)"
+        notes = list(dict.fromkeys(n for n in (_effort_note(record), _model_note(record)) if n))
+        if notes:
+            line += f" ({'; '.join(notes)})"
     return line
+
+
+def _effort_note(record: RunRecord) -> str | None:
+    te = record.tip_effort
+    if te is None:
+        return None
+    if te.own_setting:
+        return "your setting"
+    if te.hard and te.group == "low":
+        return "low effort: left out of the comparison"
+    if te.mode == "compare" and te.hard and te.group == "medium":
+        return f"compare: stays on {te.to}"
+    if te.hard and te.from_ != te.to and te.reason.startswith("raised"):
+        return "raised by the tip"
+    return None
+
+
+def _model_note(record: RunRecord) -> str | None:
+    """Issue #1350: why the Coder ran on this model: the ticket's own choice, the tip raised it, or Compare left it."""
+    tm = record.tip_model
+    if tm is None:
+        return None
+    if tm.own_setting:
+        return "your setting"
+    if tm.hard and tm.group == "sonnet" and tm.mode == "compare":
+        return "compare: stays on Sonnet"
+    if tm.hard and tm.group == "opus" and tm.reason.startswith("raised"):
+        return "raised by the tip"
+    return None

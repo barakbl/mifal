@@ -1,7 +1,7 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
   ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, StepNodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
-  BoardCard, MergeStageRecord, Board, CoderTip, TipEffortRecord,
+  BoardCard, MergeStageRecord, Board, CoderTip, TipEffortRecord, TipModelRecord,
 } from '@/lib/api/types'
 import { MERGE_OUTCOME, mergeBadge } from '@/features/board/merge'
 
@@ -431,16 +431,29 @@ export function modelFamily(model: string): string {
 }
 
 /** "Tip: opus · high, ran: sonnet · high (raised by the tip)"; without "ran" until a Coder step has a model or effort. */
-export function formatCoderTip(tip: CoderTip, ran?: Pick<StepRecord, 'model' | 'effort'> | null, applied?: TipEffortRecord | null): string {
+export function formatCoderTip(tip: CoderTip, ran?: Pick<StepRecord, 'model' | 'effort'> | null, applied?: TipEffortRecord | null, appliedModel?: TipModelRecord | null): string {
   const base = `Tip: ${tip.model} · ${tip.effort}`
   const parts = ran ? [ran.model ? modelFamily(ran.model) : null, ran.effort ?? null].filter(Boolean) : []
   if (parts.length === 0) return base
-  let suffix = ''
-  if (applied?.own_setting) suffix = ' (your setting)'
-  else if (applied?.hard && applied.group === 'low') suffix = ' (low effort: left out of the comparison)'
-  else if (applied?.hard && applied.mode === 'compare' && applied.group === 'medium') suffix = ` (compare: stays on ${applied.to ?? 'medium'})`
-  else if (applied?.hard && applied.from !== applied.to && applied.reason.startsWith('raised')) suffix = ' (raised by the tip)'
-  return `${base}, ran: ${parts.join(' · ')}${suffix}`
+  const notes = [...new Set([effortNote(applied), modelNote(appliedModel)].filter(Boolean))]
+  return `${base}, ran: ${parts.join(' · ')}${notes.length ? ` (${notes.join('; ')})` : ''}`
+}
+
+function effortNote(applied?: TipEffortRecord | null): string | null {
+  if (applied?.own_setting) return 'your setting'
+  if (applied?.hard && applied.group === 'low') return 'low effort: left out of the comparison'
+  if (applied?.hard && applied.mode === 'compare' && applied.group === 'medium') return `compare: stays on ${applied.to ?? 'medium'}`
+  if (applied?.hard && applied.from !== applied.to && applied.reason.startsWith('raised')) return 'raised by the tip'
+  return null
+}
+
+/** #1350: why the Coder ran on this model. */
+function modelNote(applied?: TipModelRecord | null): string | null {
+  if (!applied) return null
+  if (applied.own_setting) return 'your setting'
+  if (applied.hard && applied.mode === 'compare' && applied.group === 'sonnet') return 'compare: stays on Sonnet'
+  if (applied.hard && applied.group === 'opus' && applied.reason.startsWith('raised')) return 'raised by the tip'
+  return null
 }
 
 /** The last Coder step that has a model or an effort. */

@@ -53,6 +53,28 @@ class DashEffortGroup(BaseModel):
     failed_share: float | None = None  # failed or cancelled
 
 
+class DashModelGroup(BaseModel):
+    """One group of the model comparison (issue #1350). `key`: opus | sonnet."""
+
+    key: str
+    label: str
+    runs: int = 0
+    enough: bool = False  # at least 10 runs: fewer is "too few runs to tell"
+    one_round_share: float | None = None
+    avg_coder_rounds: float | None = None
+    median_coder_cost_usd: float | None = None
+    median_run_cost_usd: float | None = None
+    median_run_ms: int | None = None
+
+
+class DashModelComparison(BaseModel):
+    """Tickets whose tip says Opus: those the Compare setting ran on Opus against those that stayed on Sonnet."""
+
+    groups: list[DashModelGroup] = Field(default_factory=list)
+    owner_excluded: int = 0  # runs left out because the ticket had its own model or effort
+    enough: bool = False  # both groups have at least 10 runs
+
+
 class DashEffortComparison(BaseModel):
     """Hard on high against hard on medium against easy, counted by code (no model runs)."""
 

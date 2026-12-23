@@ -19,6 +19,7 @@ export interface RuntimeSettings {
   default_model: string
   default_effort: Effort | null
   tip_effort?: 'off' | 'on' | 'compare'
+  tip_model?: 'off' | 'on' | 'compare'
   limits: RuntimeLimits
   /** phase 6 */
   env_allow?: string[]

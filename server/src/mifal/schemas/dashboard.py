@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from .common import RunKind, RunStatus, StepStatus, TokenUsage
-from .dashboard_tips import DashEffortComparison, DashTipGroup
+from .dashboard_tips import DashEffortComparison, DashModelComparison, DashTipGroup
 from .merge import MergeStageRecord
 from .workflow import StepNodeType
 
@@ -169,6 +169,7 @@ class DashBreakdowns(BaseModel):
     attention: list[DashAttention] = Field(default_factory=list)
     model_tips: list[DashTipGroup] = Field(default_factory=list)  # issue #827: Coder tip against what ran
     effort_comparison: DashEffortComparison = Field(default_factory=DashEffortComparison)  # issue #1308
+    model_comparison: DashModelComparison = Field(default_factory=DashModelComparison)  # issue #1350
     reviewers: list[DashReviewer] = Field(default_factory=list)  # the runs of the filters, not only the returned lanes
 
 

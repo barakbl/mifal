@@ -123,6 +123,7 @@ export interface DashBreakdowns {
   model_tips?: DashTipGroup[]
   /** #1308: hard on high against hard on medium against easy */
   effort_comparison?: DashEffortComparison
+  model_comparison?: DashModelComparison
 }
 export interface DashboardResponse {
   from: string
@@ -234,6 +235,26 @@ export interface DashEffortGroup {
   median_coder_ms: number | null
   median_run_ms: number | null
   failed_share: number | null
+}
+/** #1350: one group of the model comparison: `opus` (Opus by the tip) or `sonnet` (stays on Sonnet) */
+export interface DashModelGroup {
+  key: 'opus' | 'sonnet'
+  label: string
+  runs: number
+  /** at least 10 runs */
+  enough: boolean
+  one_round_share: number | null
+  avg_coder_rounds: number | null
+  median_coder_cost_usd: number | null
+  median_run_cost_usd: number | null
+  median_run_ms: number | null
+}
+export interface DashModelComparison {
+  groups: DashModelGroup[]
+  /** runs left out because the ticket had its own model or effort */
+  owner_excluded: number
+  /** both groups have at least 10 runs */
+  enough: boolean
 }
 export interface DashEffortComparison {
   groups: DashEffortGroup[]

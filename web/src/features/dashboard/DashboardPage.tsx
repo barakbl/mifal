@@ -22,6 +22,7 @@ import { laneTicket } from './lib/layout'
 import { dayRange } from './lib/series'
 import { MobileList } from './MobileList'
 import { EffortComparison } from './EffortComparison'
+import { ModelComparison } from './ModelComparison'
 import { ModelTipsTable } from './ModelTipsTable'
 import { TipPostmortem } from './TipPostmortem'
 import { useScrollToModelTips } from './useScrollToModelTips'
@@ -193,6 +194,7 @@ export default function DashboardPage() {
             {contextRepo && data.lanes.length > 0 && <ContextPanel repo={contextRepo} />}
             {data.breakdowns.reviewers && data.lanes.length > 0 && <ReviewersTable reviewers={data.breakdowns.reviewers} />}
             {data.breakdowns.effort_comparison && data.lanes.length > 0 && <EffortComparison comparison={data.breakdowns.effort_comparison} />}
+            {data.breakdowns.model_comparison && data.lanes.length > 0 && <ModelComparison comparison={data.breakdowns.model_comparison} />}
             <div id="model-tips" className="flex min-w-0 scroll-mt-20 flex-col gap-4" data-testid="model-tips-section">
               {data.breakdowns.model_tips && data.breakdowns.model_tips.length > 0 && <ModelTipsTable groups={data.breakdowns.model_tips} />}
               {contextRepo && <TipPostmortem repo={contextRepo} from={apiParams.from} to={apiParams.to} tz={apiParams.tz} />}

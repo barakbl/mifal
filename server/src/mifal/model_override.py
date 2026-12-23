@@ -22,7 +22,9 @@ from .db import IssueRow, RunRow
 from .runtime.coder_tip import family
 from .runtime.paths import RuntimePaths
 from .runtime.roles import resolve_effort, resolve_role
-from .schemas import AgentNode, CoderTip, ModelChange, ModelEffort, ModelEstimate, RuntimeSettings, TipEffortRecord
+from .schemas import (
+    AgentNode, CoderTip, ModelChange, ModelEffort, ModelEstimate, RuntimeSettings, TipEffortRecord, TipModelRecord,
+)
 from .settings import get_setting, load_settings, set_setting
 from .util import iso
 
@@ -107,18 +109,59 @@ def decide_tip_effort(
     )
 
 
+def is_hard_for_model(tip: CoderTip | None) -> bool:
+    """The Planner's tip says `opus` (issue #1350). The effort alone never moves the model."""
+    return tip is not None and tip.model == "opus"
+
+
+def decide_tip_model(
+    tip: CoderTip | None, mode: str, number: int, configured: str, override_model: str | None = None,
+    own_setting: bool = False,
+) -> tuple[str, TipModelRecord | None]:
+    """Issue #1350: the Coder's model id and the record of why, in this one place. `configured` is the model id the node,
+    the agent file or the repo default gives. Off: `configured`, no record. On or compare: a ticket whose tip says Opus
+    runs on Opus (compare: even ticket numbers; odd ones stay, so a retry, a fix round and a restart keep their group).
+    It only raises (a Coder already on Opus stays there, whatever the tip) and never beats the ticket's own choice. The
+    record's group follows the model that runs: `opus`, `sonnet` (a hard ticket that stayed) or `easy`."""
+    if mode not in ("on", "compare"):
+        return override_model or configured, None
+    hard = is_hard_for_model(tip)
+    wants_opus = mode == "on" or number % 2 == 0
+    if override_model:
+        model, reason = override_model, "the ticket's own setting wins"
+    elif tip is None:
+        model, reason = configured, "no tip: unchanged"
+    elif not hard:
+        model, reason = configured, "easy tip: unchanged"
+    elif family(configured) == "opus":
+        model, reason = configured, "already on opus"
+    elif not wants_opus:
+        model, reason = configured, "compare: stays on sonnet"
+    else:
+        model, reason = FAMILY_IDS["opus"], "raised to opus by the tip"
+    group = "easy" if not hard else "opus" if family(model) == "opus" else "sonnet"
+    return model, TipModelRecord(
+        mode=mode, hard=hard, group=group, from_=configured, to=model, reason=reason,  # type: ignore[arg-type]
+        own_setting=own_setting or bool(override_model),
+    )
+
+
 def resolve_coder_decision(
     node_model: str | None, node_effort: str | None, meta: AgentMeta | None, settings: RuntimeSettings,
     override_model: str | None = None, override_effort: str | None = None,
     tip: CoderTip | None = None, number: int = 0,
-) -> tuple[str, str | None, TipEffortRecord | None]:
-    """The Coder's (model id, effort, tip record): override > the Planner's tip (effort only) > workflow node > agent
-    file > repo default, each on its own."""
-    model = model_id(override_model) or node_model or (meta.model if meta else None) or settings.default_model
+) -> tuple[str, str | None, TipEffortRecord | None, TipModelRecord | None]:
+    """The Coder's (model id, effort, effort record, model record): override > the Planner's tip (#1308 the effort, #1350
+    the model) > workflow node > agent file > repo default, each on its own. The model is decided first, so the effort
+    is the one of the model that runs. Both tips on Compare at once is refused when saved; a leftover config keeps the
+    effort's comparison and leaves the model alone."""
+    configured_model = node_model or (meta.model if meta else None) or settings.default_model
+    mode = "off" if settings.tip_model == "compare" and settings.tip_effort == "compare" else settings.tip_model
+    own = bool(override_model or override_effort)
+    model, model_record = decide_tip_model(tip, mode, number, configured_model, model_id(override_model), own)
     configured = resolve_effort(node_effort, meta, settings.default_effort, model)
-    effort, record = decide_tip_effort(tip, settings.tip_effort, number, configured, override_effort, bool(override_model or override_effort),
-    )
-    return model, effort, record
+    effort, record = decide_tip_effort(tip, settings.tip_effort, number, configured, override_effort, own)
+    return model, effort, record, model_record
 
 
 def resolve_coder(
@@ -126,7 +169,7 @@ def resolve_coder(
     override_model: str | None = None, override_effort: str | None = None,
     tip: CoderTip | None = None, number: int = 0,
 ) -> tuple[str, str | None]:
-    model, effort, _ = resolve_coder_decision(
+    model, effort, _, _ = resolve_coder_decision(
         node_model, node_effort, meta, settings, override_model, override_effort, tip, number,
     )
     return model, effort
@@ -163,7 +206,7 @@ def resolve_for_ticket(
 def resolve_for_ticket_decision(
     engine: Engine, number: int, node_model: str | None, node_effort: str | None, meta: AgentMeta | None,
     settings: RuntimeSettings, tip: CoderTip | None = None,
-) -> tuple[str, str | None, TipEffortRecord | None]:
+) -> tuple[str, str | None, TipEffortRecord | None, TipModelRecord | None]:
     fam, effort = get_ticket(engine, number)
     return resolve_coder_decision(node_model, node_effort, meta, settings, fam, effort, tip, number)
 
@@ -198,7 +241,7 @@ def current_pair(engine: Engine, project: Project, workflows: Any, number: int) 
     if row is None:
         return None
     settings = load_settings(project)
-    tip = tip_of_ticket(engine, project, number) if settings.tip_effort != "off" else None
+    tip = tip_of_ticket(engine, project, number) if (settings.tip_effort != "off" or settings.tip_model != "off") else None
     d_model, d_effort = default_for(project, row.workflow_id, workflows, settings, tip, number)
     fam, effort = get_ticket(engine, number)
     return ModelEffort(model=fam or family(d_model) or d_model, effort=effort or d_effort)

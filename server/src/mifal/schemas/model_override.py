@@ -45,6 +45,21 @@ class TipEffortRecord(BaseModel):
     reason: str = ""
 
 
+class TipModelRecord(BaseModel):
+    """Issue #1350: what the Planner's model tip decided for the run's Coder, kept in `run.json` (`tip_model`)."""
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    mode: Literal["on", "compare"]
+    hard: bool  # the tip says opus
+    # the model that ran: opus = a hard ticket on Opus, sonnet = a hard ticket that stayed (compare), easy = no opus tip
+    group: Literal["opus", "sonnet", "easy"]
+    own_setting: bool = False  # the ticket's own model or effort was in force
+    from_: str | None = Field(None, alias="from")  # the model id without the tip
+    to: str | None = None  # the model id the Coder started with
+    reason: str = ""
+
+
 class IssueModelBody(BaseModel):
     """`PUT /issues/{n}/model`: null = Default."""
 

@@ -1163,6 +1163,10 @@ def put_settings(body: RepoSettings, request: Request) -> RepoSettingsView:
         refusal = merge_tests_default.refuse_tests_in_ci(project)
         if refusal:
             raise HTTPException(422, refusal)
+    global_ = settings_mod.load_global_settings(project.home)  # #1350: one comparison at a time, on what would be in force
+    conflict = settings_mod.tip_conflict(body.tip_effort or global_.tip_effort, body.tip_model or global_.tip_model)
+    if conflict:
+        raise HTTPException(409, conflict)
     saved = settings_mod.save_repo_settings(project, body)
     bus = _bus(request)
     bus.runtime()

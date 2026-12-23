@@ -1,4 +1,4 @@
-import type { DashEffortComparison, DashKpiWindow, DashTipGroup, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
+import type { DashEffortComparison, DashModelComparison, DashKpiWindow, DashTipGroup, DashLane, DashRun, DashboardResponse, MergeStageRecord } from '@/lib/api/types'
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -92,5 +92,17 @@ export function makeEffortComparison(over: Partial<DashEffortComparison> = {}): 
       { ...base, key: 'easy', label: 'Easy', runs: 8, enough: false, one_round_share: 0.75 },
     ],
     owner_excluded: 2, difference: 'more_than_chance', difference_points: 25, ...over,
+  }
+}
+
+/** #1350: a made-up model comparison: Opus by the tip (enough runs) against Sonnet (too few) */
+export function makeModelComparison(over: Partial<DashModelComparison> = {}): DashModelComparison {
+  const base = { enough: true, one_round_share: 0.6, avg_coder_rounds: 1.5, median_coder_cost_usd: 1.8, median_run_cost_usd: 4.2, median_run_ms: 1800000 }
+  return {
+    groups: [
+      { ...base, key: 'opus', label: 'Opus by the tip', runs: 12 },
+      { ...base, key: 'sonnet', label: 'Stays on Sonnet', runs: 6, enough: false, one_round_share: 0.33, avg_coder_rounds: 2.5, median_coder_cost_usd: 1.1 },
+    ],
+    owner_excluded: 2, enough: false, ...over,
   }
 }
