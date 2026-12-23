@@ -200,7 +200,7 @@ test.describe('brain map', () => {
     await stubMap(page, fixture(12))
     await page.goto(rp('/knowledge'))
     const tabs = page.getByTestId('knowledge-view')
-    await expect(tabs.getByRole('radio')).toHaveText(['Notes', 'Map'])
+    await expect(tabs.getByRole('radio')).toHaveText(['Notes', 'Map', 'Impact'])
     await expect(page.getByTestId('knowledge-map')).toHaveCount(0)
     await tabs.getByRole('radio', { name: 'Map' }).click()
     await expect(page.getByTestId('knowledge-map')).toBeVisible()
@@ -385,12 +385,12 @@ test.describe('brain map', () => {
     const canvas = page.locator('.react-flow')
     const z0 = await zoomOf(page)
     const box = (await canvas.boundingBox())!
-    await page.mouse.move(box.x + 30, box.y + box.height - 30) // the corners with the crumb and the controls are panels
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height - 30) // the corners with the crumb, the legend button and the controls are panels
     await page.mouse.wheel(0, -400)
     await expect.poll(() => zoomOf(page)).toBeGreaterThan(z0)
     const t0 = await page.locator('.react-flow__viewport').evaluate((el) => getComputedStyle(el).transform)
     await page.mouse.down()
-    await page.mouse.move(box.x + 120, box.y + box.height - 90, { steps: 6 })
+    await page.mouse.move(box.x + box.width * 0.3 + 90, box.y + box.height - 90, { steps: 6 })
     await page.mouse.up()
     await expect.poll(() => page.locator('.react-flow__viewport').evaluate((el) => getComputedStyle(el).transform)).not.toBe(t0)
   })
@@ -429,6 +429,8 @@ test.describe('brain map', () => {
   const edgeChip = (page: Page, kind: string) => page.getByTestId(`edge-chip-${kind}`)
   const linkKinds = (page: Page) => page.getByTestId('map-link').evaluateAll((els) => [...new Set(els.map((e) => e.getAttribute('data-kind')))].sort())
   const search = (page: Page) => page.getByTestId('map-search')
+  /** On a phone the search is an icon in the top bar: a tap opens the field. */
+  const openSearch = async (page: Page) => { if (await search(page).count() === 0) await page.getByTestId('map-search-open').click() }
   const SF = 'search-and-filters'
   const ET = 'edge-toggles'
 
@@ -443,7 +445,7 @@ test.describe('brain map', () => {
     await expect(page.getByTestId('map-search-count')).toContainText(`${count} match`)
     await expect(page.locator('[data-testid="map-note"][data-hit]')).toHaveCount(count)
     await expect(page.locator('[data-testid="map-note"][data-dim]')).toHaveCount(13 - count)
-    await shoot(page, ['R16'], 'matches-highlighted', async () => { await fitted(page); await search(page).click() }, SF)
+    await shoot(page, ['R16'], 'matches-highlighted', async () => { await fitted(page); await openSearch(page); await search(page).click() }, SF)
     const z0 = await zoomOf(page)
     await search(page).press('ArrowDown')
     await search(page).press('Enter')
@@ -466,7 +468,7 @@ test.describe('brain map', () => {
     await expect(empty).toContainText('No notes match “zzzqx”')
     await expect(empty).toContainText('Filters are on')
     await expect(page.locator('[data-testid="map-note"][data-hit]')).toHaveCount(0)
-    await shoot(page, ['R17'], 'no-matches', async () => { await fitted(page); await search(page).click(); await expect(empty).toBeVisible() }, SF)
+    await shoot(page, ['R17'], 'no-matches', async () => { await fitted(page); await openSearch(page); await search(page).click(); await expect(empty).toBeVisible() }, SF)
     await empty.getByRole('button', { name: 'Clear filters' }).click()
     await expect(page.getByTestId('map-filter-chips')).toHaveCount(0)
   })
@@ -783,9 +785,9 @@ test.describe('brain map', () => {
         await page.keyboard.up('Control')
         await expect.poll(async () => (await view()).z).toBeGreaterThan(before.z)
         const zoomed = await view()
-        await page.mouse.move(at.x + 20, at.y + at.height - 20) // the top-left and bottom-right are panels
+        await page.mouse.move(at.x + 8, at.y + at.height - 100) // the top-left and the bottom row (Legend, zoom) are panels
         await page.mouse.down()
-        await page.mouse.move(at.x + 120, at.y + at.height - 90, { steps: 6 })
+        await page.mouse.move(at.x + 108, at.y + at.height - 160, { steps: 6 })
         await page.mouse.up()
         await expect.poll(async () => (await view()).x).not.toBe(zoomed.x)
         await expect(page.locator('.react-flow')).toHaveCSS('touch-action', 'none')
@@ -812,14 +814,14 @@ test.describe('brain map', () => {
         await expect(page.locator('[data-focus]')).toHaveCount(0)
       })
 
-      test('R44 the top bar: search and filters share one row, nothing scrolls sideways', async ({ page }) => {
+      test('R44 the top bar: back, search, filters and edges share one row, nothing scrolls sideways', async ({ page }) => {
         await phone(page)
-        const [s, f, e] = await Promise.all(['map-search', 'map-filters', 'map-edges-menu'].map((t) => page.getByTestId(t).boundingBox()))
+        const [s, f, e] = await Promise.all(['map-search-open', 'map-filters', 'map-edges-menu'].map((t) => page.getByTestId(t).boundingBox()))
         expect(Math.abs(s!.y - f!.y)).toBeLessThan(12)
         expect(Math.abs(s!.y - e!.y)).toBeLessThan(12)
-        expect(f!.height).toBeGreaterThanOrEqual(36)
+        expect(f!.height).toBeGreaterThanOrEqual(44)
         expect(await noHorizontalScroll(page)).toBe(true)
-        await shoot(page, ['R44'], 'top-bar-with-search-and-filters', async () => { await expect(page.getByTestId('map-search')).toBeVisible() }, PHONE)
+        await shoot(page, ['R44'], 'top-bar-with-search-and-filters', async () => { await expect(page.getByTestId(page.viewportSize()!.width < 768 ? 'map-search-open' : 'map-search')).toBeVisible() }, PHONE)
       })
 
       test('R45 the edges menu: a switch turns a kind on, its lines appear', async ({ page }) => {

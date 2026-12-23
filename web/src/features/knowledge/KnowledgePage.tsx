@@ -3,6 +3,7 @@ import { LoadError, PageHeader } from '@/features/settings/layout'
 import { useSearchParams } from 'react-router'
 import { BrainReview } from './BrainReview'
 import { BrainMapView } from './map/BrainMap'
+import type { KnowledgeView } from './map/MapToolbar'
 import { ImpactView } from './ImpactView'
 import { ProfileCard } from './ProfileCard'
 import { RetiredByChallenger } from './RetiredByChallenger'
@@ -11,7 +12,7 @@ import { usePageTitle } from '@/hooks/use-page-title'
 import { useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-type View = 'notes' | 'map' | 'impact'
+type View = KnowledgeView
 
 export default function KnowledgePage() {
   usePageTitle(['Knowledge', useOptionalRepoId()])
@@ -24,10 +25,19 @@ export default function KnowledgePage() {
     else next.delete('view')
     return next
   }, { replace: true })
+  if (view === 'map') {
+    // the map fills the window under one toolbar; on a phone it ends above the tab bar
+    return (
+      <div className="flex h-[calc(100dvh-var(--banner-h,0px))] flex-col overflow-hidden max-md:h-[calc(100dvh-var(--banner-h,0px)-3.5rem-env(safe-area-inset-bottom))]">
+        <div className="max-md:hidden"><SiteHeader /></div>
+        <main className="min-h-0 min-w-0 flex-1"><BrainMapView view={view} onView={setView} /></main>
+      </div>
+    )
+  }
   return (
     <div className="min-h-dvh">
       <SiteHeader />
-      <main className={cn('mx-auto min-w-0 px-4 py-8 sm:px-6 sm:py-10', view === 'map' ? 'max-w-[96rem]' : 'max-w-4xl')}>
+      <main className={cn('mx-auto min-w-0 px-4 py-8 sm:px-6 sm:py-10', 'max-w-4xl')}>
         <PageHeader title="Knowledge" description="How this repo runs, and what agents have learned about working in it." />
         <Segmented
           value={view}
@@ -37,7 +47,7 @@ export default function KnowledgePage() {
           className="mb-6"
           options={[{ value: 'notes', label: 'Notes' }, { value: 'map', label: 'Map' }, { value: 'impact', label: 'Impact' }]}
         />
-        {view === 'map' ? <BrainMapView /> : view === 'impact' ? <ImpactView /> : (
+        {view === 'impact' ? <ImpactView /> : (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-8 md:gap-10">
             <ProfileCard />
             <BrainReview

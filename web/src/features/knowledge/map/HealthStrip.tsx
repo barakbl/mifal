@@ -6,8 +6,10 @@ import { HealthMark, OkMark } from './HealthMark'
 
 /** The health summary over the map: what needs attention in the repo, as counts. A click on a count filters the boxes
  *  (any of the chosen); a chosen count shows an x and a click removes it. All healthy: no counts. */
-export function HealthStrip({ repo, notes, filters, onToggle, onClear }: {
+export function HealthStrip({ repo, notes, filters, onToggle, onClear, floating }: {
   repo: string
+  /** on the desktop map: a card that floats over the canvas, not a row */
+  floating?: boolean
   notes: BrainMapNote[]
   filters: ReadonlySet<HealthKey>
   onToggle: (k: HealthKey) => void
@@ -44,7 +46,10 @@ export function HealthStrip({ repo, notes, filters, onToggle, onClear }: {
       role="group"
       aria-label="Note health"
       data-testid="health-strip"
-      className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 text-xs [scrollbar-width:thin] max-md:order-2"
+      className={cn(
+        'flex flex-nowrap items-center gap-2 overflow-x-auto text-xs [scrollbar-width:thin]',
+        floating ? 'pointer-events-auto max-w-[min(100%,42rem)] rounded-xl border bg-card/95 px-2.5 py-1.5 shadow-sm backdrop-blur' : 'shrink-0 border-b bg-background px-3 py-2',
+      )}
     >
       <span className="shrink-0 font-medium text-muted-foreground">{repo}</span>
       {issues === 0 && filters.size === 0 ? (
