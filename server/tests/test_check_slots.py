@@ -134,30 +134,42 @@ def test_xdist_workers_share_the_cpus():
     assert xdist_workers(32) == 10
 
 
-PYTEST_VAR, VITEST_VAR = "PYTEST_XDIST_AUTO_NUM_WORKERS", "VITEST_MAX_WORKERS"
+PYTEST_VAR, VITEST_VAR, PLAYWRIGHT_VAR = "PYTEST_XDIST_AUTO_NUM_WORKERS", "VITEST_MAX_WORKERS", "PLAYWRIGHT_WORKERS"
 
 
 def _clear(monkeypatch) -> None:
     monkeypatch.delenv(PYTEST_VAR, raising=False)
     monkeypatch.delenv(VITEST_VAR, raising=False)
+    monkeypatch.delenv(PLAYWRIGHT_VAR, raising=False)
 
 
 def test_worker_env_keeps_an_explicit_setting(monkeypatch):
     _clear(monkeypatch)
     n = str(xdist_workers(performance_cores()))
-    assert worker_env({}) == {PYTEST_VAR: n, VITEST_VAR: n}
-    assert worker_env({PYTEST_VAR: "8", VITEST_VAR: "4"}) == {}
+    assert worker_env({}) == {PYTEST_VAR: n, VITEST_VAR: n, PLAYWRIGHT_VAR: n}
+    assert worker_env({PYTEST_VAR: "8", VITEST_VAR: "4", PLAYWRIGHT_VAR: "2"}) == {}
     monkeypatch.setenv(PYTEST_VAR, "6")
     monkeypatch.setenv(VITEST_VAR, "3")
+    monkeypatch.setenv(PLAYWRIGHT_VAR, "1")
     assert worker_env({}) == {}
+
+
+def test_the_playwright_workers_follow_the_share_and_an_own_setting_wins(monkeypatch):
+    """#1348: a Playwright config reads `PLAYWRIGHT_WORKERS`; the repo's env and mifal's environment win over the share."""
+    _clear(monkeypatch)
+    assert worker_env({}, check_slots=2, cpu_count=10)[PLAYWRIGHT_VAR] == "5"  # the share of a check
+    assert worker_env({}, cpu_count=10)[PLAYWRIGHT_VAR] == "3"  # an agent's
+    assert PLAYWRIGHT_VAR not in worker_env({PLAYWRIGHT_VAR: "1"}, check_slots=2, cpu_count=10)
+    monkeypatch.setenv(PLAYWRIGHT_VAR, "7")
+    assert PLAYWRIGHT_VAR not in worker_env({}, check_slots=2, cpu_count=10)
 
 
 def test_an_explicit_value_for_one_runner_does_not_hide_the_other(monkeypatch):
     _clear(monkeypatch)
-    assert worker_env({PYTEST_VAR: "8"}, check_slots=2, cpu_count=10) == {VITEST_VAR: "5"}
-    assert worker_env({VITEST_VAR: "1"}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5"}
+    assert worker_env({PYTEST_VAR: "8"}, check_slots=2, cpu_count=10) == {VITEST_VAR: "5", PLAYWRIGHT_VAR: "5"}
+    assert worker_env({VITEST_VAR: "1"}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5", PLAYWRIGHT_VAR: "5"}
     monkeypatch.setenv(VITEST_VAR, "7")
-    assert worker_env({}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5"}
+    assert worker_env({}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5", PLAYWRIGHT_VAR: "5"}
 
 
 def test_a_check_gets_its_share_of_the_check_slots():
@@ -170,9 +182,9 @@ def test_a_check_gets_its_share_of_the_check_slots():
 
 def test_worker_env_for_a_check_and_for_an_agent(monkeypatch):
     _clear(monkeypatch)
-    assert worker_env({}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5", VITEST_VAR: "5"}
-    assert worker_env({}, cpu_count=10) == {PYTEST_VAR: "3", VITEST_VAR: "3"}
-    assert worker_env({PYTEST_VAR: "8"}, check_slots=2, cpu_count=10) == {VITEST_VAR: "5"}
+    assert worker_env({}, check_slots=2, cpu_count=10) == {PYTEST_VAR: "5", VITEST_VAR: "5", PLAYWRIGHT_VAR: "5"}
+    assert worker_env({}, cpu_count=10) == {PYTEST_VAR: "3", VITEST_VAR: "3", PLAYWRIGHT_VAR: "3"}
+    assert worker_env({PYTEST_VAR: "8"}, check_slots=2, cpu_count=10) == {VITEST_VAR: "5", PLAYWRIGHT_VAR: "5"}
 
 
 def test_lint_and_typecheck_skip_the_slots_and_test_and_build_keep_them():

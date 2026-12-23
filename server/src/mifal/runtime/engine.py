@@ -152,7 +152,7 @@ from .status_comment import StatusComment
 from . import integration, leftovers, spec_shots, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
 from . import inspector as inspector_mod
-from . import origin
+from . import origin, port_blocks
 from ..schemas.run_origin import ActorAction, ReplanOf
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
@@ -1290,6 +1290,10 @@ class Runtime:
                     gone = await asyncio.to_thread(disk.sweep_pytest_temp)
                     if gone:
                         log.info("temp sweep: removed %d old pytest folders", len(gone))
+                    # #1348: the temp folders of port blocks a stopped mifal left (a block a live step holds stays)
+                    left = await asyncio.to_thread(port_blocks.sweep, self.project.home)
+                    if left:
+                        log.info("temp sweep: removed %d folders of port blocks nobody holds", len(left))
                 try:
                     await self._disk_tick()
                 except asyncio.CancelledError:

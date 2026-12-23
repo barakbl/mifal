@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AbstractAsyncContextManager
+from contextvars import ContextVar
 import hashlib
 import inspect
 import json
@@ -131,6 +132,7 @@ from .brief import (
     runtime_rules_text,
     wants_api_inventory,
 )
+from . import port_blocks
 from .check_slots import UNSLOTTED_KINDS, check_env, load_snapshot, slots_dir, worker_env
 from .checks_runner import run_shell
 from .baseline import BASELINE_TICKET
@@ -277,6 +279,10 @@ CHECK_MAX_TURNS = 20
 CHECK_TIMEOUT_S = 180
 CHECK_BUDGET_USD = 0.5
 BASELINE_JSON = "baseline.json"
+#: #1348: the port block of the step this task runs (`_execute` sets it); `_agent_env` and `_check_env` add its variables
+_STEP_PORTS: ContextVar[port_blocks.Lease | None] = ContextVar("mifal_step_ports", default=None)
+#: nodes that start no process: no port block
+_NO_PORTS_NODES = frozenset({"start", "end", "join"})
 #: issue #218: only these check kinds get their baseline prefetched; `test` and `build` run theirs on first failure
 CHEAP_BASELINE_KINDS = frozenset({"lint", "typecheck"})
 VERIFY_JSON = "verify.json"
@@ -1981,17 +1987,48 @@ class RunExecutor:
         git = self.env.ports.git
         counter = getattr(git, "count", None)
         before = counter if isinstance(counter, int) else None
+        ports = await self._lease_ports(step)  # #1348: before the step counts as running, so a cancel here leaves nothing
         if self._steps_running == 0 and self._diff_snap is not None:  # a person may have committed since: HEAD is
             self._diff_snap.checked = False                           # compared again by the first reader
         self._steps_running += 1
+        token = _STEP_PORTS.set(ports)
         try:
             return await self._execute_node(step)
         finally:
+            _STEP_PORTS.reset(token)
             self._steps_running -= 1
-            await self._reap(step)
+            try:
+                await self._reap(step)
+            finally:  # after the reap: nothing of the step still listens on the block; also when cancelled
+                await port_blocks.arelease(ports)
             after = getattr(git, "count", None)
             if before is not None and isinstance(after, int):
                 step.git_calls = after - before
+
+    async def _lease_ports(self, step: StepRecord) -> port_blocks.Lease:
+        """#1348: the step's own block of 10 ports and temp folder (`MIFAL_PORT_BASE`, `MIFAL_TEST_TMP`). None free: the step
+        starts without them and an event says so. Never raises."""
+        if step.node_type in _NO_PORTS_NODES:
+            return port_blocks.Lease()
+        label = f"{self.record.ticket}/{self.record.seq} {step.node_name}"
+        try:
+            held = await port_blocks.alease(self.env.project.home, label)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a port block is a help; the step runs without it
+            log.exception("could not lease a port block for %s", label)
+            return port_blocks.Lease()
+        if not held.held and self.env.project.home is not None:
+            self._event(
+                "warning", f"No free port block: {step.node_name} starts without MIFAL_PORT_BASE and MIFAL_TEST_TMP",
+                step=step.id,
+            )
+        return held
+
+    @staticmethod
+    def _step_ports_env() -> dict[str, str]:
+        held = _STEP_PORTS.get()
+        return dict(held.env) if held is not None else {}
 
     async def _reap(self, step: StepRecord | None = None) -> None:
         """Stop what an agent left running (#487): the step's marked processes, or the whole run's. Runs in a thread, shielded,
@@ -2472,6 +2509,7 @@ class RunExecutor:
         env = {
             **self._allowed, **worker_env(self._allowed),
             "BASH_DEFAULT_TIMEOUT_MS": str(default_ms), "BASH_MAX_TIMEOUT_MS": str(max_ms),
+            **self._step_ports_env(),  # #1348
         }
         if step is not None:  # #487: every process the agent starts carries these, so what it leaves can be found
             env.update(leftovers.marker_env(self.record.ticket, self.record.seq, step.id, self.env.project.root))
@@ -2678,6 +2716,7 @@ class RunExecutor:
             "MIFAL_PROJECT": str(self.env.project.root), "MIFAL_TICKET": r.ticket, "MIFAL_RUN_DIR": str(self.run_dir),
             "MIFAL_STEP_DIR": str(step_dir), "MIFAL_WORKTREE": str(self.worktree),
             "MIFAL_PYTHON": sys.executable,  # the publish checks run mifal's own code (`python -m mifal.publish_guard`)
+            **self._step_ports_env(),  # #1348
         }
 
     async def _check_script_env(self, step_dir: Path, step: StepRecord | None = None) -> dict[str, str]:
@@ -4327,8 +4366,8 @@ class RunExecutor:
 
     async def _take_spec_shots(self, step: StepRecord, outcome: Outcome) -> None:
         """#953: a design ticket's Run tests also runs the planned Playwright screenshot specs (only those), with
-        `MIFAL_SPEC_SHOTS_DIR` set, against the fake app of the e2e harness. A failing spec does not fail Run tests (CI
-        runs it); the result goes to `<run>/spec-shots/status.json` and the step summary. Never raises."""
+        `MIFAL_SPEC_SHOTS_DIR` set, against the fake app of the e2e harness. A failing spec does not fail Run tests (the
+        summary names it); the result goes to `<run>/spec-shots/status.json` and the step summary. Never raises."""
         r, env = self.record, self.env
         shots = spec_review.SHOTS_DIR
         specs: list[str] = []
@@ -4362,18 +4401,19 @@ class RunExecutor:
             reason = str(result.details.get("reason") or "") if isinstance(result.details, dict) else ""
             if reason or (result.error and result.exit_code is None):
                 return await self._shots_not_run(step, reason or result.error or "error", specs)
-            tail = ""
+            tail, failed = "", []
             if result.status == "fail":  # a failed spec: its output tail goes to the finding that blocks the merge
                 try:
-                    tail = (step_dir / STDOUT_LOG).read_text(encoding="utf-8", errors="replace")[-spec_shots.MAX_OUTPUT:]
-                    tail = self.redactor.text(tail)
+                    out = (step_dir / STDOUT_LOG).read_text(encoding="utf-8", errors="replace")
+                    failed = spec_shots.failed_specs(out)
+                    tail = self.redactor.text(out[-spec_shots.MAX_OUTPUT:])
                 except OSError:
                     tail = ""
             await asyncio.to_thread(spec_shots.write_status, self.run_dir, shots, "ran", "", specs, tail)
             n = len(spec_review.built_shots(self.run_dir))
             note = f"Design screenshots: {n} shot{'s' if n != 1 else ''} from {len(specs)} spec{'s' if len(specs) != 1 else ''}"
             if result.status == "fail":
-                note += " (a spec failed; CI runs it too)"
+                note += f"; {spec_shots.summarize_failed(failed)}"  # #1348: named; CI may not run it, so it says nothing of CI
             step.summary = f"{step.summary} · {note}" if step.summary else note
             self._event("info", f"{step.node_name}: {note}", step=step.id)
         except Exception as exc:  # noqa: BLE001 - the screenshot run must never break Run tests

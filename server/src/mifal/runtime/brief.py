@@ -188,6 +188,11 @@ COMPLETE_TESTS_RULE = (
     "If a command is moved to the background (\"was moved to the background\"), wait for its completion notice "
     "before you end; never end your turn while it runs."
 )
+#: #1348: every step has its own ports and temp folder, so browser tests of two runs do not meet
+PORT_BLOCK_RULE = (
+    "Browser tests: this step has its own ports and temp folder in `MIFAL_PORT_BASE` (the first of 10 free ports) and "
+    "`MIFAL_TEST_TMP`; run `npx playwright test` as it is and never set the ports (8790, 8791) by hand."
+)
 #: #1329: the Coder's earlier round ended while its tests still ran
 UNFINISHED_TESTS_BRIEF = (
     "## Your last round ended before its tests finished\n\nIn your previous round the step ended while a test command "
@@ -1245,6 +1250,7 @@ def _system_prompt(ctx: BriefContext, secs: list[PromptSection] | None = None) -
         "The runtime handles all of that.",
         _ROLE_RULES[ctx.role],
         *([COMPLETE_TESTS_RULE] if ctx.role == "coder" and getattr(ctx, "test_after_coder", False) else []),
+        *([PORT_BLOCK_RULE] if ctx.role == "coder" else []),
         *([STRUCTURED_RULE] if ctx.role in _STRUCTURED_ROLES else []),
         *SHELL_RULES,
         *memory_rules(ctx.project),

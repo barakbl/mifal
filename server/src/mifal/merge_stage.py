@@ -48,7 +48,7 @@ from . import publish_guard
 from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
-from .runtime import explore_after_merge, integration, targeted_tests, testmap
+from .runtime import explore_after_merge, integration, port_blocks, targeted_tests, testmap
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
@@ -1169,7 +1169,9 @@ class MergeStage:
                 entry.update(slot_wait_ms=int(waited_s * 1000), load_start=load, workers=int(workers) if workers.isdigit() else None)
 
         # no git lock is held here, so waiting for a slot blocks nothing; the timeout starts once the slot is held
-        async with check_slot(slots_dir(self.project.home), slots, waiting, acquired, tracker.on_queue):
+        async with check_slot(slots_dir(self.project.home), slots, waiting, acquired, tracker.on_queue), \
+                port_blocks.held(self.project.home, f"merge #{self.req.number} tests") as ports:  # #1348
+            env = {**env, **ports.env}
             failed = await self._run_test_commands(commands, wt, env, timeout_s, running, suffix, bool(skipped))
             if failed is not None and rerun:
                 # a failure in the turn: rerun the failed tests once; a pass is a flake, not a failure

@@ -57,6 +57,31 @@ exit 0
 """
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+#: the header of a failure in Playwright's reporters: `  1) [desktop-chromium] › e2e/foo.spec.ts:12:5 › title` (the
+#: numbered header only: a passed test is listed without a number)
+_FAILED_SPEC = re.compile(r"^\s*\d+\) \[[^\]\n]+\] › ([^\s:›]+\.spec\.[mc]?[jt]sx?):\d+", re.MULTILINE)
+MAX_NAMED = 3
+
+
+def failed_specs(output: str) -> list[str]:
+    """The spec files with a failed test in the output of a Playwright run, in the order they appear, each once."""
+    out: list[str] = []
+    for m in _FAILED_SPEC.finditer(_ANSI.sub("", output or "")):
+        if m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
+def summarize_failed(names: list[str]) -> str:
+    """`failed: a.spec.ts, b.spec.ts, c.spec.ts and 2 more` (at most three names); `a spec failed` when none is known."""
+    if not names:
+        return "a spec failed"
+    shown = ", ".join(names[:MAX_NAMED])
+    more = len(names) - MAX_NAMED
+    return f"failed: {shown} and {more} more" if more > 0 else f"failed: {shown}"
+
+
 SCREENSHOT_CHOICES = ("accept", "retry")
 
 

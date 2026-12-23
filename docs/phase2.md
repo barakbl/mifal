@@ -617,7 +617,9 @@ Tests step and the tests after a restack or retarget. `lint` and `typecheck` che
 so they never wait behind a test suite. A step that waits says "waiting for another check to finish"; its timeout starts
 once it holds the slot, and a cancelled or stopped step frees the slot.
 
-Every check, merge stage test and restack test also gets `PYTEST_XDIST_AUTO_NUM_WORKERS` and `VITEST_MAX_WORKERS`, both
+Every step that can start an app (agents, checks, merge stage tests) has its own block of 10 free ports and a temp folder, `MIFAL_PORT_BASE` and `MIFAL_TEST_TMP` (docs/port-blocks.md).
+
+Every check, merge stage test and restack test also gets `PYTEST_XDIST_AUTO_NUM_WORKERS`, `VITEST_MAX_WORKERS` and `PLAYWRIGHT_WORKERS`, all
 `max(2, performance cores // max_concurrent_checks)` (performance cores: `hw.perflevel0.physicalcpu` on Apple silicon, else the CPU count; `result.json` records `workers`) (agents keep `cpus // 3`; a value in the repo's env or mifal's own environment
 wins, per variable), and the two variables below:
 

@@ -39,7 +39,7 @@ from ..schemas import BlockerRef, FeedbackRef, RunRecord, StackHold
 from .executor import HOLD_REASONS
 from ..settings import load_settings
 from .check_slots import check_env, check_slot, slots_dir
-from . import origin
+from . import origin, port_blocks
 from .paths import issue_branch
 from .ports import GitError, GitHubError
 from .runindex import append_event, end_wait, now_iso, save_record
@@ -501,25 +501,27 @@ class Stacker:
                 told = reason
                 self._event(rec, "info", reason)
             await asyncio.sleep(disk.WAIT_POLL_S)
-        with disk.bounded_pytest_temp(rt.paths.ticket_dir(rec.ticket), env) as temp_env:  # #359
-            env = {**env, **temp_env}
-            for cmd in commands:
-                result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
-                if result.timed_out:
-                    return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
-                if result.exit_code == 5 and skipped:
-                    continue
-                if result.exit_code not in (0, None) and not (result.exit_code == 5 and skipped):
-                    # the whole targeted command again: it is already narrowed to the tests selected for this PR
-                    self._event(rec, "info", "The tests failed after the rebase; running them once more, like the merge turn")
+        async with port_blocks.held(rt.project.home, f"restack #{rec.ticket} tests") as ports:  # #1348
+            env = {**env, **ports.env}
+            with disk.bounded_pytest_temp(rt.paths.ticket_dir(rec.ticket), env) as temp_env:  # #359
+                env = {**env, **temp_env}
+                for cmd in commands:
                     result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
                     if result.timed_out:
                         return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
                     if result.exit_code == 5 and skipped:
                         continue
-                if result.exit_code != 0:
-                    tail = "\n".join(result.output.strip().splitlines()[-8:])
-                    return f"`{cmd.command[:160]}` exited with {result.exit_code} on both tries:\n{tail}"
+                    if result.exit_code not in (0, None) and not (result.exit_code == 5 and skipped):
+                        # the whole targeted command again: it is already narrowed to the tests selected for this PR
+                        self._event(rec, "info", "The tests failed after the rebase; running them once more, like the merge turn")
+                        result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
+                        if result.timed_out:
+                            return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
+                        if result.exit_code == 5 and skipped:
+                            continue
+                    if result.exit_code != 0:
+                        tail = "\n".join(result.output.strip().splitlines()[-8:])
+                        return f"`{cmd.command[:160]}` exited with {result.exit_code} on both tries:\n{tail}"
         return None
 
     def _move_review_mark(self, rec: RunRecord, pr: Any, new_head: str) -> None:
