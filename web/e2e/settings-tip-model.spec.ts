@@ -13,7 +13,7 @@ for (const vp of VIEWPORTS) {
     test.describe(`model tip row, ${vp.name}, ${theme}`, () => {
       test.use({ viewport: vp.size, hasTouch: vp.mobile, isMobile: vp.mobile, colorScheme: theme })
 
-      test('Compare of the model tip is off while the effort tip is on Compare, and the row says why', async ({ page }) => {
+      test('Compare of the model tip is off while the effort tip is on Compare, and the row says why', async ({ page }, testInfo) => {
         await page.goto(rp('/settings'))
         await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
         const effort = page.getByTestId('settings-tip-effort')
@@ -29,6 +29,7 @@ for (const vp of VIEWPORTS) {
         await expect(why).toBeVisible()
         await expect(why).toContainText('Only one comparison at a time')
         expect(await noHorizontalScroll(page)).toBe(true)
+        await testInfo.attach(`tip-rows-${vp.name}-${theme}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
         await model.click()
         await expect(page.getByRole('option', { name: 'Compare' })).toHaveAttribute('aria-disabled', 'true')

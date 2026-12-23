@@ -162,7 +162,9 @@ def test_off_and_an_easy_tip_run_on_the_default_model(tmp_path):
         await h.rt.start()
         n = h.issue("Rework the queue [fake:tip:opus:high]")
         await h.run_to_idle()
-        assert h.record(n).tip_model is None and all(s.model == SONNET_ID for s in coders(h, n))
+        off = h.record(n).tip_model  # off is pinned too (mode "off"), and says nothing on the run page or the dashboard
+        assert off is not None and (off.mode, off.group, off.hard) == ("off", "easy", False)
+        assert all(s.model == SONNET_ID for s in coders(h, n)) and "(" not in coder_tip_line(h.record(n)).split("ran:")[-1]
         await h.rt.stop()
         h2 = Harness(tmp_path / "two", runtime_settings={"tip_model": "on"})
         await h2.rt.start()
@@ -172,6 +174,21 @@ def test_off_and_an_easy_tip_run_on_the_default_model(tmp_path):
         await h2.rt.stop()
 
     asyncio.run(main())
+
+
+def test_a_run_that_started_keeps_its_model_even_when_the_setting_changes():
+    off = TipModelRecord(mode="off", hard=False, group="easy", from_=SONNET_ID, to=SONNET_ID)
+    on = RuntimeSettings(tip_model="on")
+    pinned = mo.pin_tip_model(on, off)  # started with the tip off, then the owner turned it on
+    assert pinned.tip_model == "off"
+    assert mo.resolve_coder_decision(None, None, None, pinned, None, None, OPUS, 2)[0] == SONNET_ID
+    assert mo.resolve_coder_decision(None, None, None, on, None, None, OPUS, 2)[0] == OPUS_ID  # not pinned: it would raise
+    raised = model_rec(mode="on")  # started on, then turned off or to compare
+    for live_mode in ("off", "compare"):
+        pinned = mo.pin_tip_model(RuntimeSettings(tip_model=live_mode), raised)
+        assert pinned.tip_model == "on"
+        assert mo.resolve_coder_decision(None, None, None, pinned, None, None, OPUS, 3)[0] == OPUS_ID
+    assert mo.pin_tip_model(on, None) is on  # no record yet: the first Coder step decides
 
 
 def test_compare_splits_by_ticket_number_and_a_retry_keeps_its_group(tmp_path):
@@ -326,6 +343,7 @@ def test_runs_without_a_record_or_an_opus_tip_or_not_finished_are_not_counted():
     assert dm.parse_run({"status": "succeeded", "steps": []}) is None
     assert dm.parse_run(run("opus", hard=False)) is None
     assert dm.parse_run(run("easy")) is None
+    assert dm.parse_run({**run("opus"), "tip_model": {"mode": "off", "hard": False, "group": "easy"}}) is None  # a pinned off
     assert dm.parse_run(run("opus", status="running")) is None
     assert dm.compare([]).groups == []
 

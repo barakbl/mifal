@@ -146,6 +146,14 @@ def decide_tip_model(
     )
 
 
+def pin_tip_model(settings: RuntimeSettings, recorded: TipModelRecord | None) -> RuntimeSettings:
+    """Issue #1350: a run that has started keeps its model. Once the run has a `tip_model` record (also one of mode `off`),
+    its mode replaces the live setting, so turning the tip on or off between two Coder steps changes nothing."""
+    if recorded is None or settings.tip_model == recorded.mode:
+        return settings
+    return settings.model_copy(update={"tip_model": recorded.mode})
+
+
 def resolve_coder_decision(
     node_model: str | None, node_effort: str | None, meta: AgentMeta | None, settings: RuntimeSettings,
     override_model: str | None = None, override_effort: str | None = None,

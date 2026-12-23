@@ -3522,9 +3522,13 @@ class RunExecutor:
 
     def _record_tip_model(self, step: StepRecord, record: TipModelRecord | None) -> None:
         """Issue #1350: keep what the model tip decided in `run.json` once per run (the first Coder step's record stays,
-        so a run that has started keeps its model); say it once when it raised the model."""
+        so a run that has started keeps its model, even with the tip off, which is recorded as mode "off" and ignored by the
+        run page and the dashboard); say it once when it raised the model."""
         r = self.record
-        if record is None or r.tip_model is not None:
+        if r.tip_model is not None:
+            return
+        if record is None:  # the tip was off: pin that too, so turning it on mid-run changes no later Coder step
+            r.tip_model = TipModelRecord(mode="off", hard=False, group="easy", from_=step.model, to=step.model, reason="off: unchanged")
             return
         r.tip_model = record
         if record.group == "opus" and not record.own_setting and record.reason.startswith("raised"):
@@ -3556,9 +3560,7 @@ class RunExecutor:
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
         step.effort = resolve_effort(node.effort, meta, env.settings.default_effort, step.model)  # type: ignore[assignment]
         if role == "coder":  # issue #832: the ticket's own model and effort win, from this step on
-            settings = env.settings
-            if r.tip_model is not None and settings.tip_model != r.tip_model.mode:  # #1350: decided once per run
-                settings = settings.model_copy(update={"tip_model": r.tip_model.mode})
+            settings = model_override.pin_tip_model(env.settings, r.tip_model)  # #1350: decided once per run
             step.model, step.effort, tip_record, model_record = model_override.resolve_for_ticket_decision(  # type: ignore[assignment]
                 env.engine, int(r.ticket), node.model, node.effort, meta, settings, r.coder_tip,
             )

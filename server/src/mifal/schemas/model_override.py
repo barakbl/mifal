@@ -50,7 +50,7 @@ class TipModelRecord(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
 
-    mode: Literal["on", "compare"]
+    mode: Literal["off", "on", "compare"]  # off: only pins the decision, so a run that started keeps its model
     hard: bool  # the tip says opus
     # the model that ran: opus = a hard ticket on Opus, sonnet = a hard ticket that stayed (compare), easy = no opus tip
     group: Literal["opus", "sonnet", "easy"]

@@ -153,7 +153,7 @@ export interface JoinState { arrived: string[] }
 
 /** #1308: the effort tip's decision, kept in run.json */
 /** #1350: what the Planner's model tip decided for the Coder (`run.json` `tip_model`) */
-export interface TipModelRecord { mode: 'on' | 'compare'; hard: boolean; group: 'opus' | 'sonnet' | 'easy'; own_setting?: boolean; from: string | null; to: string | null; reason: string }
+export interface TipModelRecord { mode: 'off' | 'on' | 'compare'; hard: boolean; group: 'opus' | 'sonnet' | 'easy'; own_setting?: boolean; from: string | null; to: string | null; reason: string }
 export interface TipEffortRecord { mode: 'on' | 'compare'; hard: boolean; group: 'high' | 'medium' | 'easy' | 'low'; own_setting?: boolean | null; from: string | null; to: string | null; reason: string }
 
 export interface RunRecord {
