@@ -1,80 +1,75 @@
 import { useState } from 'react'
+import { GitCompareIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { useIsMobile } from '@/hooks/use-mobile'
 import type { BriefVersion } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
-import { diffLines, type DiffLine } from './briefDiff'
+import { diffLines } from './briefDiff'
+import { noteDate } from './NotesSection'
 import { SECTION_BTN } from './touch'
 
-const BY: Record<string, string> = { ai: 'first version', grill: 'after a grill', review: 'review applied', chat: 'chat edit accepted', you: 'edited by you', cli: 'from the CLI' }
+const BY: Record<string, string> = { ai: 'First version', grill: 'Updated after a grill', review: 'Review findings applied', chat: 'Chat edit accepted', you: 'Edited by you', cli: 'From the CLI' }
 export const byLabel = (by: string) => BY[by] ?? by
 
-const LINE = { same: '', add: 'bg-emerald-100 text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-100', del: 'bg-red-100 text-red-950 line-through dark:bg-red-950/50 dark:text-red-100' }
-
-function Lines({ lines, label }: { lines: DiffLine[]; label: string }) {
-  return (
-    <div aria-label={label} className="min-w-0 flex-1 rounded-lg border bg-card p-2 font-mono text-xs leading-relaxed">
-      {lines.map((l, i) => (
-        <p key={i} data-diff={l.kind} className={cn('min-h-4 px-1 break-words whitespace-pre-wrap', LINE[l.kind])}>{l.kind === 'add' ? '+ ' : l.kind === 'del' ? '− ' : '  '}{l.text}</p>
-      ))}
-    </div>
-  )
+interface Props {
+  versions: BriefVersion[]
+  current: number
+  busy: boolean
+  /** the two versions to compare when it opens (Compare with v1, the grill's Compare) */
+  initial?: { from: number; to: number }
+  onRestore: (v: number) => void
+  onClose: () => void
 }
 
-interface Props { versions: BriefVersion[]; current: number; busy: boolean; onRestore: (v: number) => void; onClose: () => void }
-
-/** The versions of a brief, a from / to pick and the changes between them: two columns side by side on a desktop, one
- *  column in a full-screen sheet on a phone. */
-export function BriefHistory({ versions, current, busy, onRestore, onClose }: Props) {
-  const mobile = useIsMobile()
+/** History inside the brief card: the versions on the left, the comparison of the picked one with the one before it on the
+ *  right (stacked on a phone), with Restore and Done. Added lines are green, removed ones red. */
+export function BriefHistory({ versions, current, busy, initial, onRestore, onClose }: Props) {
   const last = versions.at(-1)?.version ?? 1
-  const [to, setTo] = useState(last)
-  const [from, setFrom] = useState(Math.max(1, last - 1))
+  const [range, setRange] = useState(initial ?? { from: Math.max(1, last - 1), to: last })
+  const { from, to } = range
   const text = (v: number) => versions.find((x) => x.version === v)?.text ?? ''
-  const diff = diffLines(text(from), text(to))
-  const pick = (value: number, set: (n: number) => void, label: string) => (
-    <label className="flex items-center gap-2 text-sm">
-      {label}
-      <select value={value} onChange={(e) => set(Number(e.target.value))} className="h-11 rounded-lg border bg-background px-2 md:h-9">
-        {versions.map((v) => <option key={v.version} value={v.version}>v{v.version} · {byLabel(v.by)}</option>)}
-      </select>
-    </label>
-  )
-  const body = (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 md:p-0" data-testid="brief-history">
-      <div className="flex flex-wrap items-center gap-3">
-        {pick(from, setFrom, 'Compare')}{pick(to, setTo, 'with')}
-        {from !== current && (
-          <Button type="button" variant="outline" className={SECTION_BTN} disabled={busy} onClick={() => onRestore(from)}>Restore v{from}</Button>
-        )}
-      </div>
-      {from === to ? (
-        <p className="text-sm text-muted-foreground">Pick two different versions to see what changed.</p>
-      ) : mobile ? (
-        <Lines lines={diff} label={`Changes from v${from} to v${to}`} />
-      ) : (
-        <div className="flex gap-3">
-          <Lines lines={diff.filter((l) => l.kind !== 'add')} label={`v${from}`} />
-          <Lines lines={diff.filter((l) => l.kind !== 'del')} label={`v${to}`} />
-        </div>
-      )}
-    </div>
-  )
-  if (mobile) {
-    return (
-      <Sheet open onOpenChange={(o) => { if (!o) onClose() }}>
-        <SheetContent side="bottom" className="h-dvh max-h-dvh w-full">
-          <SheetHeader><SheetTitle>Brief history</SheetTitle><SheetDescription>Changes between two versions.</SheetDescription></SheetHeader>
-          {body}
-        </SheetContent>
-      </Sheet>
-    )
-  }
+  const changed = from === to ? [] : diffLines(text(from), text(to)).filter((l) => l.kind !== 'same' && l.text.trim() !== '')
   return (
-    <div className="mt-3 rounded-xl border bg-muted/30 p-3">
-      <div className="mb-2 flex items-center justify-between"><h3 className="text-sm font-semibold">Brief history</h3><Button type="button" variant="ghost" className={SECTION_BTN} onClick={onClose}>Close history</Button></div>
-      {body}
+    <div data-testid="brief-history" className="grid gap-3 md:grid-cols-[minmax(11rem,1fr)_2fr]">
+      <ol aria-label="Versions" className="flex flex-col gap-2">
+        {[...versions].reverse().map((v) => {
+          const on = v.version === to
+          return (
+            <li key={v.version}>
+              <button
+                type="button"
+                aria-current={on ? 'true' : undefined}
+                onClick={() => setRange({ from: Math.max(1, v.version - 1), to: v.version })}
+                className={cn('flex min-h-11 w-full flex-col gap-0.5 rounded-lg border p-2.5 text-left text-sm outline-offset-2', on ? 'border-blue-400 bg-blue-50 dark:border-blue-500/60 dark:bg-blue-500/10' : 'border-dashed hover:bg-muted/50')}
+              >
+                <span className="font-semibold">v{v.version}{v.version === current ? ' · current' : ''}</span>
+                <span>{byLabel(v.by)}</span>
+                <span className="text-xs text-muted-foreground">{noteDate(v.created_at)}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+      <div className="flex min-w-0 flex-col overflow-hidden rounded-lg border">
+        <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-2 text-sm font-medium">
+          <GitCompareIcon className="size-4" aria-hidden />
+          {from === to ? <>v{to}</> : <>Compare <strong>v{from}</strong> → <strong>v{to}</strong></>}
+        </div>
+        <div className="flex justify-end gap-2 p-2">
+          {from !== to && from !== current && <Button type="button" variant="outline" className={SECTION_BTN} disabled={busy} onClick={() => onRestore(from)}>Restore v{from}</Button>}
+          <Button type="button" className={SECTION_BTN} onClick={onClose}>Done</Button>
+        </div>
+        <div aria-label={`Changes from v${from} to v${to}`} className="min-h-24 flex-1">
+          {from === to ? (
+            <p className="p-3 text-sm text-muted-foreground">This is the first version: nothing to compare it with.</p>
+          ) : changed.length === 0 ? (
+            <p className="p-3 text-sm text-muted-foreground">No difference between these two versions.</p>
+          ) : changed.map((l, i) => (
+            <p key={i} data-diff={l.kind} className={cn('flex gap-2 px-3 py-1.5 text-sm break-words whitespace-pre-wrap', l.kind === 'add' ? 'bg-emerald-100 text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100' : 'bg-red-100 text-red-950 line-through dark:bg-red-500/15 dark:text-red-100')}>
+              <span aria-hidden>{l.kind === 'add' ? '+' : '−'}</span><span>{l.text}</span>
+            </p>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ArrowLeftIcon, CheckIcon, MessageCircleIcon, PencilIcon, SparklesIcon, TicketIcon, Undo2Icon } from 'lucide-react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { ArrowLeftIcon, CheckIcon, MessageCircleIcon, PencilIcon, SparklesIcon, Undo2Icon } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { SiteHeader } from '@/components/site-header'
 import { Button } from '@/components/ui/button'
@@ -14,31 +14,24 @@ import { repoPath, useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { TriageDialog } from '../triage/TriageDialog'
 import { useCloseIdea, useDeleteIdea, useIdea, usePatchIdea, useReopenIdea } from '../hooks'
-import { maturityLabel, sourceInfo, STATUSES } from '../lib'
-import { ChatPanel } from '../ai/ChatPanel'
-import { GrillPanel } from '../ai/GrillPanel'
-import { ReviewPanel } from '../ai/ReviewPanel'
+import { noteColor, sourceInfo, STATUSES } from '../lib'
+import { useMoveIdea } from '../useMove'
 import { ActionRow } from './ActionRow'
-import { BriefSection } from './BriefSection'
+import { AiCard, type Tool } from './AiCard'
+import { BriefSection, type HistoryRequest } from './BriefSection'
 import { CostLine } from './CostLine'
 import { FilesSection } from './FilesSection'
-import { JumpBar, type Tool } from './JumpBar'
-
+import { JumpBar } from './JumpBar'
 import { LinksSection } from './LinksSection'
-import { NotesSection } from './NotesSection'
-import { SketchSection } from './SketchSection'
+import { MaturityStepper } from './MaturityStepper'
+import { NotesSection, noteDate } from './NotesSection'
+import { TagEditor } from './TagEditor'
+import { TicketBanner, TicketRef } from './TicketBanner'
 import { ACTION_BTN } from './touch'
 import { useUndoableDelete } from './useUndoableDelete'
+import '../ideas.css'
 
-const CHIP: Record<Idea['maturity'], string> = {
-  spark: 'bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-100',
-  shaping: 'bg-sky-100 text-sky-900 dark:bg-sky-950/50 dark:text-sky-100',
-  ready: 'bg-violet-100 text-violet-900 dark:bg-violet-950/50 dark:text-violet-100',
-  in_work: 'bg-blue-100 text-blue-900 dark:bg-blue-950/50 dark:text-blue-100',
-  closed: 'bg-muted text-muted-foreground',
-}
-
-function Banner({ tone, children, testId }: { tone: 'violet' | 'blue' | 'amber' | 'muted'; children: React.ReactNode; testId: string }) {
+function Banner({ tone, children, testId }: { tone: 'violet' | 'blue' | 'amber' | 'muted'; children: ReactNode; testId: string }) {
   const tones = {
     violet: 'border-violet-300 bg-violet-50 dark:border-violet-800/60 dark:bg-violet-950/30',
     blue: 'border-blue-300 bg-blue-50 dark:border-blue-800/60 dark:bg-blue-950/30',
@@ -46,12 +39,6 @@ function Banner({ tone, children, testId }: { tone: 'violet' | 'blue' | 'amber' 
     muted: 'bg-muted/50',
   }
   return <div data-testid={testId} className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border p-3 text-sm', tones[tone])}>{children}</div>
-}
-
-function TicketRef({ n, slug, prefix = '' }: { n: number; slug?: string; prefix?: string }) {
-  return slug
-    ? <a href={`https://github.com/${slug}/issues/${n}`} target="_blank" rel="noreferrer noopener" className="font-semibold underline underline-offset-2">{prefix}#{n}</a>
-    : <span className="font-semibold">{prefix}#{n}</span>
 }
 
 /** Where the idea came from: the channel, its detail (a run links to its ticket) and one line on what that means. */
@@ -93,7 +80,9 @@ function Title({ idea }: { idea: Idea }) {
   )
 }
 
-/** One idea, in a full-window page: header, actions, the AI jump bar, then notes, the brief, files, sketch and links. */
+/** One idea, in a full-window page (design #976): head with the maturity stepper, tags and cost; at the left Notes, The brief,
+ *  Files and sketch and Links; at the right one card with Grill me, Review and Chat. On a phone it is one column and the card
+ *  comes last, with a bar under the actions that scrolls to it. */
 export default function IdeaDetailPage() {
   const params = useParams()
   const id = Number(params.id)
@@ -107,23 +96,25 @@ export default function IdeaDetailPage() {
   const reopen = useReopenIdea(id)
   const del = useDeleteIdea()
   const undo = useUndoableDelete(() => del.mutate(id))
-  const [tool, setTool] = useState<Tool | null>(null)
+  const [tool, setTool] = useState<Tool>('grill')
   const [notYet, setNotYet] = useState(false)
-  const [compare, setCompare] = useState(0) // bumped when the grill's "Compare" opens the brief's history
+  const [compare, setCompare] = useState<HistoryRequest>({ n: 0 }) // bumped when the grill's "Compare" opens the brief's history
   const [triage, setTriage] = useState(false)
+  const openTriage = useCallback(() => setTriage(true), [])
+  const { move } = useMoveIdea(openTriage)
   const listPath = repoPath(repo ?? '', '/ideas')
 
   useEffect(() => { if (undo.sent) navigate(listPath) }, [undo.sent, navigate, listPath])
 
   const back = (
-    <Link to={listPath} className="inline-flex min-h-11 items-center gap-1.5 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+    <Link to={listPath} className="inline-flex min-h-11 items-center gap-1.5 self-start text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
       <ArrowLeftIcon className="size-4" aria-hidden />Ideas
     </Link>
   )
-  const shell = (children: React.ReactNode) => (
+  const shell = (children: ReactNode) => (
     <div className="min-h-dvh">
       <SiteHeader />
-      <main className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))]">{children}</main>
+      <main className="idea-scope mx-auto flex max-w-[100rem] flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))]">{children}</main>
     </div>
   )
 
@@ -145,36 +136,62 @@ export default function IdeaDetailPage() {
     )
   }
 
-  const ticket = idea.ticket_numbers?.length ? idea.ticket_numbers : idea.ticket_number != null ? [idea.ticket_number] : []
   const m = idea.maturity
   const suggest = idea.ready_suggested && (m === 'spark' || m === 'shaping') && !notYet
   const status = STATUSES.find((s) => s.id === idea.status)?.label ?? idea.status
+  const pickTool = (t: Tool) => {
+    setTool(t)
+    document.getElementById('ai-card')?.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }
+  const onCompare = (from: number, to: number) => {
+    setCompare((c) => ({ n: c.n + 1, from, to }))
+    document.getElementById('brief-h')?.scrollIntoView({ block: 'start' })
+  }
+  const stepTo = (to: Idea['maturity']) => {
+    if (to === 'closed') close.mutate('')
+    else move(idea, to)
+  }
 
   return shell(
     <>
       {back}
-      <header className="flex flex-col gap-2" data-testid="idea-header">
-        <Title key={idea.title} idea={idea} />
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span data-testid="maturity-chip" className={cn('rounded-full px-2.5 py-0.5 text-xs font-medium', CHIP[m])}>{maturityLabel(m)}</span>
-          <label className="inline-flex items-center">
-            <span className="sr-only">Status</span>
-            <select
-              data-testid="status-chip"
-              value={idea.status}
-              onChange={(e) => patch.mutate({ id: idea.id, body: { status: e.target.value as Idea['status'] } })}
-              className={cn('h-7 rounded-full border bg-background px-2 text-xs max-md:h-11 max-md:px-3 max-md:text-sm', idea.status !== 'active' && 'font-medium')}
-              aria-label={`Status: ${status}`}
-            >
-              {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-            </select>
-          </label>
-          {idea.tags.length > 0 && (
-            <ul aria-label="Tags" className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">{idea.tags.map((t) => <li key={t}>#{t}</li>)}</ul>
-          )}
+      <header className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between" data-testid="idea-header">
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <div className="flex items-start gap-3">
+            <span aria-hidden data-color={noteColor(idea.tags)} className="paper mt-1.5 size-6 shrink-0 rounded-[2px_2px_8px_2px] border border-foreground/10 md:mt-2" />
+            <div className="min-w-0 flex-1"><Title key={idea.title} idea={idea} /></div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <MaturityStepper idea={idea} onPick={stepTo} disabled={patch.isPending || close.isPending} />
+            <label className="inline-flex items-center">
+              <span className="sr-only">Status</span>
+              <select
+                data-testid="status-chip"
+                value={idea.status}
+                onChange={(e) => patch.mutate({ id: idea.id, body: { status: e.target.value as Idea['status'] } })}
+                className={cn('h-8 rounded-full border bg-background px-3 text-sm max-md:h-11', idea.status !== 'active' && 'font-medium')}
+                aria-label={`Status: ${status}`}
+              >
+                {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+              </select>
+            </label>
+            <TagEditor idea={idea} />
+            <CostLine usd={idea.total_cost_usd ?? 0} byKind={idea.cost_by_kind} />
+          </div>
+          {idea.source_kind !== 'page' && <SourceBanner idea={idea} slug={slug} />}
         </div>
-        <SourceBanner idea={idea} slug={slug} />
+        <ActionRow
+          idea={idea}
+          busy={close.isPending || reopen.isPending}
+          onTriage={openTriage}
+          onClose={() => close.mutate('')}
+          onReopen={() => reopen.mutate()}
+          onDelete={undo.start}
+        />
       </header>
+      {triage && <TriageDialog idea={idea} open={triage} onOpenChange={setTriage} slug={slug} />}
+      <JumpBar active={tool} onPick={pickTool} />
+      {(close.error || reopen.error || patch.error) && <p role="alert" className="text-sm text-destructive">{(close.error ?? reopen.error ?? patch.error)?.message}</p>}
 
       {suggest && (
         <Banner tone="violet" testId="ready-banner">
@@ -186,55 +203,28 @@ export default function IdeaDetailPage() {
           </span>
         </Banner>
       )}
-      {m === 'in_work' && ticket.length > 0 && (
-        <Banner tone="blue" testId="ticket-banner">
-          <TicketIcon className="size-4 shrink-0 text-blue-600" aria-hidden />
-          <p className="min-w-48 flex-1">
-            <strong>In work → </strong>
-            {ticket.length > 1 ? <>split into {ticket.length} tickets: </> : null}
-            {ticket.map((n, i) => <span key={n}>{i > 0 && ', '}<TicketRef n={n} slug={slug} /></span>)}
-            {idea.ticket_state && <span className="text-muted-foreground"> · #{ticket[0]} is {idea.ticket_state}</span>}
-          </p>
-        </Banner>
-      )}
+      {m === 'in_work' && repo && <TicketBanner idea={idea} repo={repo} slug={slug} />}
       {idea.ticket_closed_unmerged && (
         <Banner tone="amber" testId="ticket-closed-banner">
-          <p className="min-w-48 flex-1">Ticket #{idea.ticket_number} was closed without merging. The idea stays In work until you decide.</p>
+          <p className="min-w-48 flex-1">Ticket <TicketRef n={idea.ticket_number ?? 0} slug={slug} /> was closed without merging. The idea stays In work until you decide.</p>
           <Button type="button" variant="outline" className="h-11" disabled={reopen.isPending} onClick={() => reopen.mutate()}>Reopen idea</Button>
         </Banner>
       )}
       {m === 'closed' && (
         <Banner tone="muted" testId="closed-banner">
-          <p className="min-w-48 flex-1"><strong>Closed.</strong> {idea.closed_reason ? <>{idea.closed_reason}. </> : null}<span className="text-muted-foreground">It stays here and in search.</span></p>
+          <p className="min-w-48 flex-1"><strong>Closed {noteDate(idea.updated_at).split(',')[0]}.</strong> {idea.closed_reason ? <>{idea.closed_reason}. </> : null}<span className="text-muted-foreground">It stays here and in search.</span></p>
+          <Button type="button" variant="outline" className="h-11 max-md:w-full" disabled={reopen.isPending} onClick={() => reopen.mutate()}>Reopen</Button>
         </Banner>
       )}
 
-      <ActionRow
-        idea={idea}
-        busy={close.isPending || reopen.isPending}
-        onTriage={() => setTriage(true)}
-        onClose={() => close.mutate('')}
-        onReopen={() => reopen.mutate()}
-        onDelete={undo.start}
-      />
-      {triage && <TriageDialog idea={idea} open={triage} onOpenChange={setTriage} slug={slug} />}
-      <JumpBar active={tool} onPick={setTool} />
-      {tool === 'grill' && <GrillPanel idea={idea} onClose={() => setTool(null)} onCompare={() => setCompare((n) => n + 1)} />}
-      {tool === 'review' && <ReviewPanel idea={idea} onClose={() => setTool(null)} />}
-      {tool === 'chat' && <ChatPanel idea={idea} onClose={() => setTool(null)} />}
-      {(close.error || reopen.error || patch.error) && <p role="alert" className="text-sm text-destructive">{(close.error ?? reopen.error ?? patch.error)?.message}</p>}
-
-      <div className="flex flex-col gap-6 lg:grid lg:grid-cols-2 lg:items-start">
-        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
-          <NotesSection idea={idea} className="max-lg:order-1" />
-          <BriefSection idea={idea} className="max-lg:order-2" historyRequest={compare} />
-          <LinksSection idea={idea} className="max-lg:order-5" />
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(22.5rem,1fr)] lg:items-start">
+        <div className="flex min-w-0 flex-col gap-4">
+          <NotesSection idea={idea} />
+          <BriefSection idea={idea} historyRequest={compare} />
+          <FilesSection idea={idea} />
+          <LinksSection idea={idea} />
         </div>
-        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
-          <FilesSection idea={idea} className="max-lg:order-3" />
-          <SketchSection idea={idea} className="max-lg:order-4" />
-          <div className="max-lg:order-6"><CostLine usd={idea.total_cost_usd ?? 0} byKind={idea.cost_by_kind} /></div>
-        </div>
+        <AiCard idea={idea} tab={tool} onTab={setTool} onCompare={onCompare} className="lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto" />
       </div>
     </>,
   )

@@ -18,7 +18,7 @@ from .. import idea_ai, idea_triage, ideas
 from ..db import IdeaBriefVersionRow, IdeaFileRow, IdeaLinkRow, IdeaNoteRow, IdeaRow, utcnow
 from ..schemas import (
     AddNote, BriefSave, BriefVersion, BriefVersions, CloseIdea, IdeaCreated, IdeaFile, IdeaLink, IdeaList, IdeaNote, IdeaPatch,
-    IdeaView, LinkIn, NewIdea, SketchOps, SketchSave, SketchView, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, IdeaTriagedTicket,
+    IdeaTicket, IdeaView, LinkIn, NewIdea, SketchOps, SketchSave, SketchView, IdeaTriagePreview, IdeaTriageRequest, IdeaTriageResult, IdeaTriagedTicket,
 )
 from ..schemas.board import CreateBatchOptions, CreateIssueRequest, NewTask
 from ..runtime.ports import GitHubError
@@ -44,9 +44,14 @@ def _detail(s: Session, row: IdeaRow, versions: int | None = None) -> IdeaView:
     notes = ideas.notes_of(s, row.id)
     view = _view(row, notes, ideas.brief_versions_of(s, row.id) if versions is None else versions)
     view.ticket_state = ideas.ticket_state(s, row.ticket_number)  # type: ignore[assignment]
+    progress = ideas.ticket_progress(s, view.ticket_numbers)
+    view.tickets = [IdeaTicket(number=n, **progress[n]) for n in view.ticket_numbers]
+    if row.ticket_number is not None:
+        view.ticket_column, view.ticket_board = progress[row.ticket_number]["column"], progress[row.ticket_number]["board"]
     view.ticket_closed_unmerged = row.maturity == "in_work" and view.ticket_state == "closed"
     view.cost_by_kind = idea_ai.cost_by_kind(s, row.id)
     view.files = [_file_view(f) for f in ideas.files_of(s, row.id)]
+    view.file_count, view.image_count = len(view.files), sum(1 for f in view.files if f.is_image)
     view.links = [IdeaLink(id=ln.id or 0, kind=ln.kind, target=ln.target, label=ln.label) for ln in ideas.links_of(s, row.id)]  # type: ignore[arg-type]
     return view
 
@@ -86,6 +91,12 @@ def list_ideas(
         for n in s.exec(select(IdeaNoteRow).order_by(col(IdeaNoteRow.id))):
             notes_by.setdefault(n.idea_id, []).append(n)
         wanted = ideas.normalize_tags(tag)
+        # what the notes' feet need, in one query each however many ideas there are (#1304)
+        files_by: dict[int, tuple[int, int]] = {}
+        for f in s.exec(select(IdeaFileRow)):
+            n_all, n_img = files_by.get(f.idea_id, (0, 0))
+            files_by[f.idea_id] = (n_all + 1, n_img + (1 if f.mime in ideas.IMAGE_MIMES else 0))
+        progress = ideas.ticket_progress(s, sorted({r.ticket_number for r in rows if r.ticket_number is not None}))
         out: list[IdeaView] = []
         for r in rows:
             assert r.id is not None
@@ -100,7 +111,12 @@ def list_ideas(
             notes = notes_by.get(r.id, [])
             if q.strip() and not ideas.matches(ideas.haystack(r, [n.text for n in notes]), q):
                 continue
-            out.append(_view(r, notes))
+            view = _view(r, notes)
+            view.file_count, view.image_count = files_by.get(r.id, (0, 0))
+            if r.ticket_number is not None:
+                p = progress[r.ticket_number]
+                view.ticket_state, view.ticket_column, view.ticket_board = p["state"], p["column"], p["board"]
+            out.append(view)
         return IdeaList(ideas=out, starter_tags=ideas.STARTER_TAGS)
 
 
@@ -138,6 +154,8 @@ def patch_idea(idea_id: IdeaParam, body: IdeaPatch, request: Request) -> IdeaVie
             row.maturity = body.maturity
             if body.maturity != "closed":
                 row.closed_reason = None  # a reopened idea is no longer closed
+            elif "closed_reason" in body.model_fields_set:
+                row.closed_reason = (body.closed_reason or "").strip() or None
         if body.status is not None:
             row.status = body.status
         if body.tags is not None:

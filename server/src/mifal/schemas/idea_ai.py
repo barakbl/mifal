@@ -119,6 +119,7 @@ class IdeaAskReq(BaseModel):
 class IdeaAskChip(BaseModel):
     id: int
     title: str
+    tags: list[str] = []  # the chip is a small note in the color of the first tag (#1304)
 
 
 class IdeaAskRes(BaseModel):

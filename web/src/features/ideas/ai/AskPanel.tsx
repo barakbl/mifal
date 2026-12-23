@@ -8,6 +8,8 @@ import type { IdeaAskRes } from '@/lib/api/types'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
 import { approx, DEFAULT_ESTIMATES, usd } from './format'
 import { useEstimates } from './hooks'
+import { noteColor } from '../lib'
+import '../ideas.css'
 
 /** The Ask box of the Ideas page. A question is sent when the person presses Ask, and its cost is on the button. */
 export function AskBox({ busy, onAsk }: { busy: boolean; onAsk: (question: string) => void }) {
@@ -75,7 +77,7 @@ export function AskAnswer({ question, pending, error, data, onRetry, onDismiss }
         <ul aria-label="Ideas in the answer" className="flex flex-wrap gap-2">
           {data.ideas.map((i) => (
             <li key={i.id}>
-              <Link to={repoPath(repo, `/ideas/${i.id}`)} className="inline-flex min-h-11 max-w-full items-center rounded-full border px-3 text-sm hover:bg-muted md:min-h-8"><span className="truncate">{i.title}</span></Link>
+              <Link to={repoPath(repo, `/ideas/${i.id}`)} data-color={noteColor(i.tags ?? [])} className="mini-note inline-flex min-h-11 max-w-full items-center rounded-[2px_2px_10px_2px] px-3 text-sm shadow-xs hover:-translate-y-px md:min-h-8"><span className="truncate">{i.title}</span></Link>
             </li>
           ))}
         </ul>

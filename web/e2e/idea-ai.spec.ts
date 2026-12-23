@@ -140,25 +140,27 @@ const open = async (page: Page) => {
   await page.goto(rp('/ideas/7'))
   await expect(page.getByTestId('idea-title')).toBeVisible()
 }
-const openTool = async (page: Page, name: string) => { await page.getByRole('button', { name, exact: true }).click() }
+const TAB: Record<string, string> = { 'Grill me': 'grill', Review: 'review', Chat: 'chat' }
+/** The tabs of the AI card at the right of the page: no window, no drawer (#1304 D14). */
+const openTool = async (page: Page, name: string) => {
+  await page.getByTestId(`ai-tab-${TAB[name]}`).click()
+  await expect(page.getByTestId(`ai-panel-${TAB[name]}`)).toBeVisible()
+}
 
 test.describe('idea AI tools', () => {
   test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
   test.skip(({ isMobile }) => isMobile, 'it resizes to 360 px itself')
 
-  test('R75 nothing runs on its own: opening the page and every surface calls no model, and each start shows its cost', async ({ page }) => {
+  test('nothing runs on its own: opening the page and every surface calls no model, and each start shows its cost', async ({ page }) => {
     const s = await stub(page)
     await open(page)
     await openTool(page, 'Grill me')
     await expect(page.getByRole('button', { name: /Start normal grill · ~\$1\.20/ })).toBeVisible()
-    await page.keyboard.press('Escape')
     await openTool(page, 'Review')
     await expect(page.getByRole('button', { name: /Run review · ~\$0\.50/ })).toBeVisible()
-    await page.keyboard.press('Escape')
     await openTool(page, 'Chat')
     await expect(page.getByTestId('chat-empty')).toBeVisible()
     await expect(page.getByTestId('chat-panel')).toContainText('no spending cap')
-    await page.keyboard.press('Escape')
     expect(s.calls).toEqual([])
   })
 
@@ -167,7 +169,6 @@ test.describe('idea AI tools', () => {
     await open(page)
     await openTool(page, 'Grill me')
     for (const d of ['quick', 'normal', 'deep']) await expect(page.getByTestId(`depth-${d}`)).toContainText('~$')
-    await shoot(page, 'R27', 'grill-me', 'picking-depth', async () => { await expect(page.getByTestId('grill-panel')).toBeVisible(); await noHorizontalScroll(page) })
   })
 
   test('R28 R29 Grill me · a question, then the brief is updated', async ({ page }) => {
@@ -177,14 +178,13 @@ test.describe('idea AI tools', () => {
     await page.getByTestId('depth-quick').click()
     await page.getByRole('button', { name: /Start quick grill/ }).click()
     await expect(page.getByTestId('grill-question')).toContainText('Question 1 of 2')
-    await shoot(page, 'R28', 'grill-me', 'a-question', async () => { await expect(page.getByTestId('grill-question')).toBeVisible(); await noHorizontalScroll(page) })
+    await shoot(page, 'D14', 'grill-me', 'a-question', async () => { await expect(page.getByTestId('grill-question')).toBeVisible(); await noHorizontalScroll(page) })
     await page.getByLabel(/Every device/).check()
     await page.getByRole('button', { name: 'Answer', exact: true }).click()
     await page.getByLabel(/The newest change/).check()
     await page.getByRole('button', { name: 'Answer', exact: true }).click()
     await expect(page.getByTestId('grill-done')).toContainText('Brief updated to v2')
     expect(s.calls).toEqual(['POST /grill/questions', 'POST /grill/finish'])
-    await shoot(page, 'R29', 'grill-me', 'done-brief-updated', async () => { await expect(page.getByTestId('grill-done')).toBeVisible() })
     await page.getByRole('button', { name: 'Compare v1 → v2' }).click()
     await expect(page.getByTestId('brief-version')).toContainText('v2')
   })
@@ -201,7 +201,6 @@ test.describe('idea AI tools', () => {
     await page.getByLabel(/The newest change/).check()
     await page.getByRole('button', { name: 'Answer', exact: true }).click()
     await expect(page.getByTestId('grill-failed')).toContainText('The grill stopped')
-    await shoot(page, 'R30', 'grill-me', 'failed', async () => { await expect(page.getByTestId('grill-failed')).toBeVisible() })
     await page.getByRole('button', { name: 'Try again' }).click()
     await expect(page.getByTestId('grill-done')).toContainText('Brief updated to v2')
   })
@@ -213,7 +212,6 @@ test.describe('idea AI tools', () => {
     await openTool(page, 'Review')
     await page.getByRole('button', { name: /Run review/ }).click()
     await expect(page.getByTestId('review-running')).toContainText('Reviewing')
-    await shoot(page, 'R31', 'review', 'running', async () => { await expect(page.getByTestId('review-running')).toBeVisible() })
     s.release.get('/7/review')!()
     await expect(page.getByTestId('review-findings')).toBeVisible()
   })
@@ -225,8 +223,6 @@ test.describe('idea AI tools', () => {
     await page.getByRole('button', { name: /Run review/ }).click()
     await expect(page.getByTestId('review-findings')).toContainText('Overlaps ticket #41')
     await expect(page.getByTestId('finding-f2')).toContainText('idea 3')
-    await shoot(page, 'R32', 'review', 'findings', async () => { await expect(page.getByTestId('review-findings')).toBeVisible(); await noHorizontalScroll(page) })
-    await shoot(page, 'R68', 'review', 'findings-and-overlaps', async () => { await expect(page.getByTestId('finding-f1')).toBeVisible() })
     await page.getByTestId('finding-f2').getByRole('button', { name: 'Link them' }).click()
     expect(s.calls).toContain('POST /links')
   })
@@ -241,7 +237,6 @@ test.describe('idea AI tools', () => {
     await page.getByRole('button', { name: /Apply 3 to the brief/ }).click()
     await expect(page.getByTestId('review-applied')).toContainText('Applied to the brief: v2')
     expect(s.calls).toContain('POST /review/apply')
-    await shoot(page, 'R33', 'review', 'findings-applied-to-the-brief', async () => { await expect(page.getByTestId('review-applied')).toBeVisible() })
   })
 
   test('R34 Review · failed, and Try again runs it once more', async ({ page }) => {
@@ -251,7 +246,6 @@ test.describe('idea AI tools', () => {
     await openTool(page, 'Review')
     await page.getByRole('button', { name: /Run review/ }).click()
     await expect(page.getByTestId('review-failed')).toContainText('could not finish')
-    await shoot(page, 'R34', 'review', 'failed', async () => { await expect(page.getByTestId('review-failed')).toBeVisible() })
     await page.getByRole('button', { name: /Try again · ~\$0\.50/ }).click()
     await expect(page.getByTestId('review-findings')).toBeVisible()
   })
@@ -261,7 +255,6 @@ test.describe('idea AI tools', () => {
     await open(page)
     await openTool(page, 'Chat')
     await expect(page.getByTestId('chat-empty')).toContainText('Nothing is sent until you press Send')
-    await shoot(page, 'R35', 'chat', 'empty-with-example-prompts', async () => { await expect(page.getByTestId('chat-empty')).toBeVisible() })
     await page.getByRole('button', { name: 'Who would use this first?' }).click()
     await expect(page.getByLabel('Message')).toHaveValue('Who would use this first?')
     expect(s.calls).toEqual([])
@@ -275,7 +268,6 @@ test.describe('idea AI tools', () => {
     await page.getByLabel('Message').fill('What is the smallest version of this?')
     await page.getByRole('button', { name: /^Send/ }).click()
     await expect(page.getByTestId('chat-answering')).toBeVisible()
-    await shoot(page, 'R36', 'chat', 'answering', async () => { await expect(page.getByTestId('chat-answering')).toBeVisible() })
     s.release.get('/7/chat')!()
     await expect(page.getByTestId('chat-panel')).toContainText('$0.08')
   })
@@ -289,7 +281,6 @@ test.describe('idea AI tools', () => {
     await expect(page.getByTestId('proposal')).toContainText('+ Logged-in shoppers')
     expect(s.idea.brief).toBe(BRIEF_V1)
     expect(s.versions).toHaveLength(1)
-    await shoot(page, 'R37', 'chat', 'proposed-brief-edit-to-accept-or-reject', async () => { await expect(page.getByTestId('proposal')).toBeVisible() })
     await page.getByRole('button', { name: 'Reject' }).click()
     await expect(page.getByTestId('proposal')).toContainText('Edit rejected · the brief is unchanged')
     expect(s.versions).toHaveLength(1)
@@ -310,7 +301,6 @@ test.describe('idea AI tools', () => {
     await page.getByLabel('Message').fill('What could go wrong?')
     await page.getByRole('button', { name: /^Send/ }).click()
     await expect(page.getByTestId('chat-failed')).toContainText('could not finish')
-    await shoot(page, 'R38', 'chat', 'failed', async () => { await expect(page.getByTestId('chat-failed')).toBeVisible() })
     await page.getByRole('button', { name: 'Retry' }).click()
     await expect(page.getByTestId('chat-panel')).toContainText('guests can come later')
   })
@@ -321,16 +311,28 @@ test.describe('idea AI tools', () => {
     await openTool(page, 'Review')
     await page.getByRole('button', { name: /Run review/ }).click()
     await expect(page.getByTestId('review-findings')).toBeVisible()
-    await page.keyboard.press('Escape')
     await openTool(page, 'Chat')
     await page.getByLabel('Message').fill('What could go wrong?')
     await page.getByRole('button', { name: /^Send/ }).click()
     await expect(page.getByTestId('chat-panel')).toContainText('$0.08')
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('idea-cost')).toContainText('Total cost $0.60')
+    await expect(page.getByTestId('idea-cost')).toContainText('$0.60 total')
     await expect(page.getByTestId('idea-cost-kinds')).toContainText('Review $0.52 · Chat $0.08')
     expect(s.idea.total_cost_usd).toBe(0.6)
-    await shoot(page, 'R67', 'idea-detail', 'cost-per-tool', async () => { await page.getByTestId('idea-cost').scrollIntoViewIfNeeded(); await expect(page.getByTestId('idea-cost')).toBeVisible() })
+  })
+
+  test('D15 a running review goes on while the Chat tab is open', async ({ page }) => {
+    const s = await stub(page)
+    gate(s, '/7/review')
+    await open(page)
+    await openTool(page, 'Review')
+    await page.getByRole('button', { name: /Run review/ }).click()
+    await expect(page.getByTestId('review-running')).toBeVisible()
+    await openTool(page, 'Chat')
+    await expect(page.getByTestId('ai-panel-review')).toBeHidden()
+    s.release.get('/7/review')!()
+    await openTool(page, 'Review')
+    await expect(page.getByTestId('review-findings')).toBeVisible() // it finished in the background, not restarted
+    expect(s.calls.filter((c) => c === 'POST /review')).toHaveLength(1)
   })
 
   test('R7 Ideas page · Ask answering', async ({ page }) => {
@@ -343,7 +345,6 @@ test.describe('idea AI tools', () => {
     expect(s.calls).toEqual([])
     await page.getByRole('button', { name: /^Ask/ }).click()
     await expect(page.getByTestId('ask-answering')).toBeVisible()
-    await shoot(page, 'R7', 'ideas-page', 'ask-answering', async () => { await expect(page.getByTestId('ask-answering')).toBeVisible(); await noHorizontalScroll(page) })
     s.release.get('/ask')!()
     await expect(page.getByTestId('ask-answer')).toBeVisible()
   })
@@ -358,7 +359,6 @@ test.describe('idea AI tools', () => {
     await page.getByRole('button', { name: 'Retry' }).click()
     await expect(page.getByTestId('ask-answer')).toContainText('Two ideas touch the cart')
     await expect(page.getByTestId('ask-answer')).toContainText('This answer cost $0.14')
-    await shoot(page, 'R8', 'ideas-page', 'ask-with-links', async () => { await expect(page.getByRole('link', { name: 'One-tap reorder from the order history' }).first()).toBeVisible(); await noHorizontalScroll(page) })
     await page.getByTestId('ask-answer').getByRole('link', { name: 'One-tap reorder from the order history' }).click()
     await expect(page).toHaveURL(new RegExp(`${rp('/ideas/3')}$`))
   })

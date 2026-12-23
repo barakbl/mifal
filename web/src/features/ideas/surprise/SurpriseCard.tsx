@@ -8,13 +8,16 @@ import type { SurpriseBoard, SurpriseCard as Card, SurpriseEvidence, SurpriseTak
 import { repoPath } from '@/lib/repo'
 import { cn } from 'cn'
 import { useRejectCard, useTakeCard } from './hooks'
-import { evidenceHref, resultText, RISK_CHIP, runLabel, SIZE_CHIP, SIZE_LABEL } from './lib'
+import '../ideas.css'
+import { evidenceHref, resultText, RISK_CHIP, runLabel, SIZE_LABEL } from './lib'
 
 export type Done =
   | { kind: 'idea'; id: number }
   | { kind: 'run'; id: number; taken: SurpriseTaken }
   | { kind: 'closed'; id: number }
   | { kind: 'used' }
+
+const SIZE_COLOR: Record<Card['size'], string> = { small: 'yellow', medium: 'orange', bold: 'violet' }
 
 const KIND_ICON: Record<string, typeof TicketIcon> = { ticket: TicketIcon, note: BookOpenIcon, idea: LightbulbIcon, run: PlayIcon, file: FileTextIcon, doc: FileTextIcon }
 
@@ -26,7 +29,7 @@ function Evidence({ items, repo, slug }: { items: SurpriseEvidence[]; repo: stri
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md text-left text-xs font-medium text-muted-foreground hover:text-foreground md:min-h-8"
+        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md text-left text-xs font-medium text-foreground/80 hover:text-foreground md:min-h-8"
       >
         <span>Evidence · {items.length}</span>
         <ChevronDownIcon className={cn('size-4 transition-transform', open && 'rotate-180')} aria-hidden />
@@ -53,16 +56,20 @@ function Evidence({ items, repo, slug }: { items: SurpriseEvidence[]; repo: stri
   )
 }
 
+const VERDICT: Record<string, string> = {
+  Good: 'text-emerald-800 dark:text-emerald-300', Bad: 'text-amber-900 dark:text-amber-300', Ugly: 'text-red-800 dark:text-red-300',
+}
+
 function Critic({ card }: { card: Card }) {
   const rows: [string, string[]][] = [['Good', card.good], ['Bad', card.bad], ['Ugly', card.ugly]]
   return (
-    <div data-testid="card-critic" className="rounded-lg bg-muted/60 p-3 text-xs">
+    <div data-testid="card-critic" className="rounded-lg bg-background/60 p-3 text-xs">
       <p className="font-medium">Critic · risk {card.risk}</p>
-      <p className="mt-0.5 text-muted-foreground">{card.risk_reason}</p>
+      <p className="mt-0.5 text-foreground/80">{card.risk_reason}</p>
       <dl className="mt-2 space-y-1.5">
         {rows.map(([name, lines]) => (
           <div key={name} className="grid grid-cols-[3rem_1fr] gap-2">
-            <dt className="font-semibold">{name}</dt>
+            <dt className={cn('font-semibold', VERDICT[name])}>{name}</dt>
             <dd className="min-w-0 space-y-0.5 break-words">{lines.map((l) => <p key={l}>{l}</p>)}</dd>
           </div>
         ))}
@@ -106,9 +113,9 @@ export function SurpriseCard({ card, repo, slug, boards, done, onDone }: { card:
   }
 
   return (
-    <article data-testid="surprise-card" data-size={card.size} className="flex min-w-0 flex-col gap-3 rounded-xl border bg-card p-4 text-card-foreground">
+    <article data-testid="surprise-card" data-size={card.size} data-color={SIZE_COLOR[card.size]} className="paper flex min-w-0 flex-col gap-3 rounded-xl border border-[color-mix(in_srgb,var(--hue)_45%,var(--border))] p-4">
       <div className="flex items-center justify-between gap-2">
-        <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-semibold', SIZE_CHIP[card.size])}>{SIZE_LABEL[card.size]}</span>
+        <span className={cn('rounded-full bg-background/70 px-2.5 py-0.5 text-xs font-semibold')}>{SIZE_LABEL[card.size]}</span>
         <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-medium', RISK_CHIP[card.risk])}>Risk {card.risk}</span>
       </div>
       <h3 className="text-base leading-snug font-semibold">{card.title}</h3>

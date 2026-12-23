@@ -1,13 +1,22 @@
 import { AlertTriangleIcon, Loader2Icon, SparklesIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import type { SurpriseBoard, SurpriseRound } from '@/lib/api/types'
+import { useAutoFocus } from '@/hooks/use-mobile'
 import { SurpriseCard, type Done } from './SurpriseCard'
 import { roundCost } from './lib'
 
 export interface SurpriseDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** step one asks for the focus and shows the price; step two is the round */
+  step: 'start' | 'round'
+  focus: string
+  onFocus: (focus: string) => void
+  estimateUsd?: number
+  onStart: () => void
+  onNewRound: () => void
   pending: boolean
   error: Error | null
   round: SurpriseRound | undefined
@@ -48,13 +57,14 @@ function Panel({ icon, title, children, testId }: { icon: React.ReactNode; title
 
 /** The Surprise me modal: a wide one on desktop, a full-screen sheet on a phone. It shows what the round is doing
  *  (thinking, three cards, nothing new, failed); closing while it thinks ends the wait and the late answer is ignored; a finished round stays. */
-export function SurpriseDialog({ open, onOpenChange, pending, error, round, boards, repo, slug, results, onResult, onRetry, onMore }: SurpriseDialogProps) {
+export function SurpriseDialog({ open, onOpenChange, step, focus, onFocus, estimateUsd, onStart, onNewRound, pending, error, round, boards, repo, slug, results, onResult, onRetry, onMore }: SurpriseDialogProps) {
+  const autoFocusOk = useAutoFocus()
   const close = () => onOpenChange(false)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="surprise-dialog"
-        className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
+        className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1120px] max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
       >
         <header className="flex items-center gap-2 border-b px-4 py-3 pr-14 sm:px-5">
           <SparklesIcon className="size-4 text-amber-500" aria-hidden />
@@ -64,7 +74,21 @@ export function SurpriseDialog({ open, onOpenChange, pending, error, round, boar
           </div>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
-          {pending ? <Thinking />
+          {step === 'start' && !pending ? (
+            <form data-testid="surprise-start" className="mx-auto flex max-w-lg flex-col gap-4 py-8" onSubmit={(e) => { e.preventDefault(); onStart() }}>
+              <label className="flex flex-col gap-1.5 text-sm font-medium">
+                Focus (optional)
+                <Input value={focus} onChange={(e) => onFocus(e.target.value)} aria-label="Focus (optional)" placeholder="something for onboarding" maxLength={300} autoFocus={autoFocusOk} className="h-11 md:h-9" />
+                <span className="text-xs font-normal text-muted-foreground">Leave it empty and the critic picks what looks most useful.</span>
+              </label>
+              <p data-testid="surprise-cost" className="text-sm text-muted-foreground">
+                {estimateUsd != null ? `~${roundCost(estimateUsd)} · ` : ''}runs only when you click
+              </p>
+              <Button type="submit" className="h-11 border border-violet-300 bg-violet-100 text-violet-950 hover:bg-violet-200 md:h-10 dark:border-violet-500/40 dark:bg-violet-500/20 dark:text-violet-100 dark:hover:bg-violet-500/30">
+                <SparklesIcon aria-hidden /> Surprise me
+              </Button>
+            </form>
+          ) : pending ? <Thinking />
             : error && !round ? (
               <Panel testId="surprise-failed" icon={<AlertTriangleIcon className="size-8 text-destructive" aria-hidden />} title="That did not work">
                 <p role="alert" className="text-sm break-words text-muted-foreground">{error.message}</p>
@@ -98,7 +122,10 @@ export function SurpriseDialog({ open, onOpenChange, pending, error, round, boar
         {!pending && round && !round.empty && (
           <footer className="flex items-center justify-between gap-3 border-t max-md:flex-col max-md:items-stretch bg-popover px-4 py-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5">
             <p data-testid="surprise-round-cost" className="min-w-0 text-xs text-muted-foreground">This round cost {roundCost(round.cost_usd)}. Another round runs only when you click.</p>
-            <Button variant="outline" className="max-md:h-11" onClick={onMore}>3 more</Button>
+            <span className="flex gap-2 max-md:flex-col">
+              <Button variant="ghost" className="max-md:h-11" onClick={onNewRound}>New round</Button>
+              <Button variant="outline" className="max-md:h-11" onClick={onMore}>3 more</Button>
+            </span>
           </footer>
         )}
       </DialogContent>

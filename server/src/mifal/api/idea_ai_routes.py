@@ -50,7 +50,7 @@ async def ask(body: IdeaAskReq, request: Request) -> IdeaAskRes:
             idea_ai.record(s, None, "ask", cost, settings.default_model)
             raise _fail(exc) from exc
         usd = idea_ai.record(s, None, "ask", cost, settings.default_model)
-        chips = [IdeaAskChip(id=i, title=r.title) for i in ids if (r := s.get(IdeaRow, i)) is not None]
+        chips = [IdeaAskChip(id=i, title=r.title, tags=ideas.tags_of(r)) for i in ids if (r := s.get(IdeaRow, i)) is not None]
         return IdeaAskRes(answer=answer, ideas=chips, cost_usd=usd)
 
 
