@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from .models import MOVABLE, current_id, price_ratio
+from .models import MOVABLE, current_id, family_of, price_ratio
 from .agents import AgentMeta, load_agent_meta
 from .config import Project
 from .db import IssueRow, RunRow
@@ -23,7 +23,8 @@ from .runtime.coder_tip import family
 from .runtime.paths import RuntimePaths
 from .runtime.roles import resolve_effort, resolve_role
 from .schemas import (
-    AgentNode, CoderTip, ModelChange, ModelEffort, ModelEstimate, RuntimeSettings, TipEffortRecord, TipModelRecord,
+    AgentNode, CoderTip, ModelChange, ModelEffort, ModelEstimate, PlannerBoostRecord, RuntimeSettings, TipEffortRecord,
+    TipModelRecord,
 )
 from .settings import get_setting, load_settings, set_setting
 from .util import iso
@@ -152,6 +153,65 @@ def pin_tip_model(settings: RuntimeSettings, recorded: TipModelRecord | None) ->
     if recorded is None or settings.tip_model == recorded.mode:
         return settings
     return settings.model_copy(update={"tip_model": recorded.mode})
+
+
+def has_coder_node(project: Project, graph: Any) -> bool:
+    """Issue #1382: a normal run's workflow has a Coder node (a research or a single-agent workflow does not)."""
+    for n in graph.nodes:
+        if isinstance(n, AgentNode) and resolve_role(n, graph, load_agent_meta(project, n.agent) if n.agent else None) == "coder":
+            return True
+    return False
+
+
+def in_boosted_group(number: int) -> bool:
+    """Issue #1382: the Planner's half of the tickets. `(number // 2) % 2 == 1` is 2, 3, 6, 7, 10, 11 ...: each half holds as
+    many even as odd numbers, so it never lines up with the Coder's even/odd split (#1308, #1350)."""
+    return (number // 2) % 2 == 1
+
+
+def decide_planner_boost(
+    mode: str, number: int, model: str, effort: str | None,
+) -> tuple[str, str | None, PlannerBoostRecord | None]:
+    """Issue #1382: the Planner's (model id, effort, record) with the stronger Planner setting, in this one place. `model`
+    and `effort` are what the node, the agent file and the repo default give. Off: unchanged, no record. On, or Compare
+    for the boosted half: Opus at `high`, each raised on its own and never lowered. A configured model that is not Sonnet
+    or Haiku (Opus, Fable, a custom id) or an effort of high or more is the owner's own setting: the other dimension is
+    still raised in the boosted half, but the run is left out of the comparison (group `own_setting`)."""
+    if mode not in ("on", "compare"):
+        return model, effort, None
+    own = family_of(model) not in ("sonnet", "haiku") or effort in HIGH_EFFORTS
+    boosted = mode == "on" or in_boosted_group(number)
+    new_model, new_effort = model, effort
+    if boosted:
+        if family_of(model) in ("sonnet", "haiku"):
+            new_model = FAMILY_IDS["opus"]
+        if effort not in HIGH_EFFORTS:
+            new_effort = "high"
+    group = "own_setting" if own else "boosted" if boosted else "stays"
+    base = f"{family(model)} · {effort or 'default'}"
+    if own:
+        reason = "your setting" if not boosted or (new_model, new_effort) == (model, effort) else f"raised to {family(new_model)} · {new_effort}"
+    elif boosted:
+        reason = f"raised to {family(new_model)} · {new_effort}"
+    else:
+        reason = f"compare: stays on {base}"
+    return new_model, new_effort, PlannerBoostRecord(
+        mode=mode, group=group, from_=ModelEffort(model=model, effort=effort),  # type: ignore[arg-type]
+        to=ModelEffort(model=new_model, effort=new_effort), reason=reason,
+    )
+
+
+def pin_planner_boost(
+    live: str, own: PlannerBoostRecord | None, ran_without: bool, earlier: PlannerBoostRecord | None,
+) -> str:
+    """Issue #1382: the mode a Planner step uses, so a retry, a re-plan and a restart keep the ticket's group when the setting
+    changes: the run's own record, else `off` when an earlier Planner step of the run ran without one, else the record of
+    the ticket's newest earlier run that has one, else the live setting."""
+    if own is not None:
+        return own.mode
+    if ran_without:
+        return "off"
+    return earlier.mode if earlier is not None else live
 
 
 def resolve_coder_decision(

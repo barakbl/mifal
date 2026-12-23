@@ -184,6 +184,35 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).tip_model).toBe('compare')
   })
 
+  it('has a "Stronger Planner" select (Off, On, Compare) that says what it costs and saves the choice (#1382)', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const trigger = await screen.findByTestId('settings-planner-boost')
+    expect(trigger).toHaveTextContent('Off')
+    const row = screen.getByTestId('row-planner-boost')
+    expect(row).toHaveTextContent('about twice as much per plan')
+    expect(row).toHaveTextContent('same usage limit')
+    expect(row).toHaveTextContent('Compare can run beside a Coder comparison')
+    await userEvent.click(trigger)
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Off', 'On', 'Compare'])
+    await userEvent.click(screen.getByRole('option', { name: 'Compare' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).planner_boost).toBe('compare')
+  })
+
+  it('lets the Stronger Planner and the effort tip both be Compare, but not the two tips (#1382)', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    await userEvent.click(await screen.findByTestId('settings-tip-effort'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Compare' }))
+    await userEvent.click(screen.getByTestId('settings-planner-boost'))
+    expect(await screen.findByRole('option', { name: 'Compare' })).not.toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(screen.getByRole('option', { name: 'Compare' }))
+    expect(screen.queryByTestId('row-planner-boost-conflict')).toBeNull()
+    expect(screen.getByTestId('row-tip-model-conflict')).toBeInTheDocument()  // the two tips still exclude each other
+  })
+
   it('refuses two comparisons at once: Compare is disabled in the other row, with the reason (#1350)', async () => {
     m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })

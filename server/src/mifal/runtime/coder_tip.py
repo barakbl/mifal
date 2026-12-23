@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..schemas import RunRecord, StepRecord
+from ..schemas import PlannerBoostRecord, RunRecord, StepRecord
 
 
 #: the name Claude Code gives the messages it writes itself: not a model (issue #1308)
@@ -76,3 +76,23 @@ def _model_note(record: RunRecord) -> str | None:
     if tm.hard and tm.group == "opus" and tm.reason.startswith("raised"):
         return "raised by the tip"
     return None
+
+
+def planner_boost_note(boost: PlannerBoostRecord) -> str:
+    """Issue #1382: why the Planner ran on this model and effort, in words: the comparison, the setting, or the owner's own."""
+    if boost.group == "own_setting":
+        return "your setting"
+    if boost.group == "stays":
+        return f"comparison: stays on {family(boost.from_.model)} · {boost.from_.effort or 'default'}"
+    return "comparison" if boost.mode == "compare" else "stronger Planner"
+
+
+def planner_boost_line(record: RunRecord) -> str:
+    """`ran: opus · high (comparison)` for the Planner; "" without a `planner_boost` record (the setting was off)."""
+    boost = record.planner_boost
+    if boost is None:
+        return ""
+    ran = [s for s in record.steps if s.role == "planner" and s.node_type == "agent" and real_model(s.model)]
+    last = max(ran, key=lambda s: (s.index, s.attempt)) if ran else None
+    model, effort = (real_model(last.model), last.effort) if last is not None else (boost.to.model, boost.to.effort)
+    return f"ran: {family(model)} · {effort or 'default'} ({planner_boost_note(boost)})"

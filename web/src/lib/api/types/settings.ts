@@ -1,6 +1,6 @@
 import type { RunSummary } from './board'
 import type { RuntimeLimits, RuntimeSettings, RuntimeStatus } from './runtime'
-import type { Effort, TipEffort, TipModel, WorkflowCounts } from './workflow'
+import type { Effort, PlannerBoost, TipEffort, TipModel, WorkflowCounts } from './workflow'
 
 // =============================================================================================
 // Phase 3: multi-repo (docs/multirepo.md) — mirrors server/src/mifal/schemas.py
@@ -86,8 +86,8 @@ export interface GlobalSettings {
   default_effort: Effort | null
   /** #1308 */
   tip_effort?: TipEffort
-  /** #1350 */
-  tip_model?: TipModel
+  tip_model?: TipModel // #1350
+  planner_boost?: PlannerBoost // #1382
   limits: RuntimeLimits
   /** phase 6: the post-run retro proposes learnings */
   learn_from_runs: boolean
@@ -202,6 +202,7 @@ export interface RepoSettings {
   tip_effort?: TipEffort | null
   /** #1350: null = inherit */
   tip_model?: TipModel | null
+  planner_boost?: PlannerBoost | null // #1382: null = inherit
   limits: RuntimeLimitsOverride
   /** phase 4: null = first active `dev` workflow */
   default_workflow: string | null

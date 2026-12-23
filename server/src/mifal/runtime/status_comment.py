@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 
 from ..schemas import RunRecord, StepRecord
-from .coder_tip import coder_tip_line
+from .coder_tip import coder_tip_line, planner_boost_line
 from .ports import GitHub
 from .run_story import build_story, story_markdown
 
@@ -79,6 +79,9 @@ def render(record: RunRecord) -> str:
     if record.risk:
         note = f": {record.risk.note.strip()}" if record.risk.note.strip() else ""
         lines += ["", f"**Risk:** {record.risk.level.capitalize()}{note}"]
+    boost = planner_boost_line(record)
+    if boost:
+        lines += ["", f"**Planner:** {boost}"]
     tip = coder_tip_line(record)
     if tip:
         lines += ["", f"**Coder tip:** {tip}"]

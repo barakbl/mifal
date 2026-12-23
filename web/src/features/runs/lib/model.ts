@@ -1,7 +1,7 @@
 // Pure derivations for the run view: error reasons, timeline rows, outcome chips, Gantt geometry, flow chips.
 import type {
   ResearchAgentRecord, ResearchItem, BoardColumn, WorkflowEdge, WorkflowGraph, WorkflowNode, StepNodeType, RunDetail, RunError, RunRecord, StepRecord, StepStatus,
-  BoardCard, MergeStageRecord, Board, CoderTip, TipEffortRecord, TipModelRecord,
+  BoardCard, MergeStageRecord, Board, CoderTip, PlannerBoostRecord, TipEffortRecord, TipModelRecord,
 } from '@/lib/api/types'
 import { MERGE_OUTCOME, mergeBadge } from '@/features/board/merge'
 
@@ -454,6 +454,18 @@ function modelNote(applied?: TipModelRecord | null): string | null {
   if (applied.hard && applied.mode === 'compare' && applied.group === 'sonnet') return 'compare: stays on Sonnet'
   if (applied.hard && applied.group === 'opus' && applied.reason.startsWith('raised')) return 'raised by the tip'
   return null
+}
+
+/** #1382: "ran: opus · high (comparison)" for the Planner step; null without a `planner_boost` record (the setting was off). */
+export function formatPlannerBoost(boost: PlannerBoostRecord | null | undefined, step: Pick<StepRecord, 'model' | 'effort'>): string | null {
+  if (!boost) return null
+  const model = step.model ?? boost.to.model
+  const effort = step.effort ?? boost.to.effort
+  const ran = [model ? modelFamily(model) : null, effort].filter(Boolean).join(' · ') || 'default'
+  const note = boost.group === 'own_setting' ? 'your setting'
+    : boost.group === 'stays' ? `comparison: stays on ${boost.from.model ? modelFamily(boost.from.model) : 'default'} · ${boost.from.effort ?? 'default'}`
+      : boost.mode === 'compare' ? 'comparison' : 'stronger Planner'
+  return `ran: ${ran} (${note})`
 }
 
 /** The last Coder step that has a model or an effort. */

@@ -5,7 +5,7 @@ import { STEP_META } from '@/features/editor/lib/node-meta'
 import { StatusDot, StatusIcon, STATUS_META } from '@/components/run-status'
 import { Badge } from '@/components/ui/badge'
 import { useStepProgress } from '@/lib/api/stepProgress'
-import type { CoderTip, ModelChange, DecisionChange, PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
+import type { CoderTip, ModelChange, DecisionChange, PrRef, ResearchAgentRecord, RunDetail, StepProgressData, StepRecord, PlannerBoostRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
 import { elapsedMs, formatCost, formatTokenSummary, totalTokens, formatDuration, useNow } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckSourceChip, FailureCategoryBadge } from './CheckInfo'
@@ -123,6 +123,7 @@ interface RowProps {
   coderRan?: StepRecord | null
   tipEffort?: TipEffortRecord | null
   tipModel?: TipModelRecord | null
+  plannerBoost?: PlannerBoostRecord | null
   /** #832: the owner's model changes of the run; the one whose `first_step` is this step is marked */
   modelChanges?: ModelChange[]
   estimateMs: number | null
@@ -136,7 +137,7 @@ export function LiveStepProgress({ ticket, seq, step, now, estimateMs, seed }: {
   return <StepProgress label={step.node_name} startedAt={step.started_at} now={now} estimateMs={estimateMs} progress={progress} />
 }
 
-const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, decisionChanges, coderTip, coderRan, tipEffort, tipModel, modelChanges, estimateMs, progressSeed }: RowProps) {
+const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, ticket, seq, pr, base, decisionChanges, coderTip, coderRan, tipEffort, tipModel, plannerBoost, modelChanges, estimateMs, progressSeed }: RowProps) {
   const { step } = row
   const meta = STEP_META[step.node_type]
   const Icon = meta.icon
@@ -235,7 +236,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
         )}
         {expanded && expandable && (
           <div id={panelId} className="border-t bg-background/40 px-3 py-3">
-            <StepDetailPanel ticket={ticket} seq={seq} step={step} base={base} prUrl={pr?.url ?? null} decisionChanges={decisionChanges} coderTip={coderTip} coderRan={coderRan} tipEffort={tipEffort} tipModel={tipModel} modelChange={modelChanges?.find((c) => c.first_step === step.id) ?? null} />
+            <StepDetailPanel ticket={ticket} seq={seq} step={step} base={base} prUrl={pr?.url ?? null} decisionChanges={decisionChanges} coderTip={coderTip} coderRan={coderRan} tipEffort={tipEffort} tipModel={tipModel} plannerBoost={plannerBoost} modelChange={modelChanges?.find((c) => c.first_step === step.id) ?? null} />
           </div>
         )}
       </div>
@@ -291,6 +292,7 @@ export function Timeline({ detail, expanded, onToggle }: TimelineProps) {
       coderRan={coderRan}
       tipEffort={r.tip_effort}
       tipModel={r.tip_model}
+      plannerBoost={r.planner_boost}
       modelChanges={r.model_changes}
       estimateMs={detail.step_estimates?.[row.step.node_id] ?? null}
       progressSeed={detail.step_progress?.[row.step.id] ?? null}

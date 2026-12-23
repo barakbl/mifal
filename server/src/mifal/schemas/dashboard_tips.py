@@ -87,3 +87,45 @@ class DashEffortComparison(BaseModel):
     #: another model are never mixed in: each has its own comparison in `other_models`.
     model: str | None = None
     other_models: list[DashEffortComparison] = Field(default_factory=list)
+
+
+class DashPlannerGroup(BaseModel):
+    """One group of the Planner comparison (issue #1382). `key`: boosted | stays."""
+
+    key: str
+    label: str
+    runs: int = 0
+    enough: bool = False  # at least 20 runs: fewer is "not enough runs yet"
+    one_round_share: float | None = None  # finished in one Coder round
+    avg_coder_rounds: float | None = None
+    failed_share: float | None = None  # failed or cancelled
+    avg_planner_cost_usd: float | None = None
+    median_planner_cost_usd: float | None = None
+    avg_rework_cost_usd: float | None = None  # every step from the 2nd Coder step on
+    median_rework_cost_usd: float | None = None
+    avg_run_cost_usd: float | None = None
+    median_run_cost_usd: float | None = None
+    median_run_ms: int | None = None
+    drift_runs: int = 0  # runs whose drift is known (a first diff with code files and a plan with `files`)
+    median_drift: float | None = None  # share of the first diff's code files that the plan did not name
+    drift_over_share: float | None = None  # share of the drift runs with more than 25% outside the plan
+
+
+class DashPlannerSize(BaseModel):
+    """The same two groups for runs whose first Coder diff has 1-3, 4-8 or 9+ code files."""
+
+    key: str  # 1-3 | 4-8 | 9+
+    groups: list[DashPlannerGroup] = Field(default_factory=list)
+
+
+class DashPlannerComparison(BaseModel):
+    """The stronger Planner against the one that stays, counted by code (no model runs)."""
+
+    groups: list[DashPlannerGroup] = Field(default_factory=list)
+    sizes: list[DashPlannerSize] = Field(default_factory=list)
+    own_excluded: int = 0  # runs left out because the Planner's own model or effort was already Opus or high
+    #: the one-round share: not_enough | more_than_chance | could_be_chance
+    difference: str = "not_enough"
+    difference_points: float | None = None  # stronger Planner minus stays, in percentage points
+    extra_plan_cost_usd: float | None = None  # mean Planner cost, stronger minus stays (both groups enough)
+    rework_saved_usd: float | None = None  # mean rework cost, stays minus stronger (both groups enough)

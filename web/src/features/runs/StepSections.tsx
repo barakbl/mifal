@@ -9,13 +9,13 @@ import { ReviewAnswers, ReviewForm } from '@/features/review/ReviewForm'
 import { recommendedOption } from '@/features/review/QuestionOptions'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_LABEL, RISK_STYLE } from '@/features/review/lib'
-import type { CoderTip, ModelChange, Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
+import type { CoderTip, ModelChange, Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord, PlannerBoostRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
 import { useStepFile } from './hooks'
 import { settingText } from '@/features/modelpicker/lib'
-import { formatCoderTip, researchAgents } from './lib/model'
+import { formatCoderTip, formatPlannerBoost, researchAgents } from './lib/model'
 import { TraceView } from './TraceView'
 import { settledLabel } from './lib/decisions'
 
@@ -150,6 +150,15 @@ export function CoderTipLine({ tip, ran, applied, appliedModel }: { tip: CoderTi
     <p className="text-xs text-muted-foreground" data-testid="coder-tip-line">
       <span className="font-medium text-foreground/90">{formatCoderTip(tip, ran, applied, appliedModel)}</span>
       {tip.why && <span> · {tip.why}</span>}
+    </p>
+  )
+}
+
+/** #1382: what the Planner ran with and why, when the stronger Planner setting was on. */
+export function PlannerBoostLine({ boost, step }: { boost: PlannerBoostRecord; step: Pick<StepRecord, 'model' | 'effort'> }) {
+  return (
+    <p className="text-xs text-muted-foreground" data-testid="planner-boost-line">
+      <span className="font-medium text-foreground/90">Planner {formatPlannerBoost(boost, step)}</span>
     </p>
   )
 }

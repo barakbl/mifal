@@ -42,6 +42,7 @@ from ..agents import AgentMeta, load_agent_meta
 from ..config import Project
 from ..db import Check, CheckRun, FollowUp, IssueRow
 from ..schemas import (
+    PlannerBoostRecord,
     TipEffortRecord,
     TipModelRecord,
     AcceptedFinding,
@@ -3537,6 +3538,42 @@ class RunExecutor:
                 step=step.id, mode=record.mode, **{"from": record.from_, "to": record.to},
             )
 
+    def _planner_boost_mode(self, step: StepRecord) -> str:
+        """Issue #1382: the stronger Planner's mode for this Planner step, kept for the whole ticket: the run's record, else
+        `off` when an earlier Planner step of this run ran without one, else the record of the ticket's newest earlier run
+        with one, else the live setting. So a retry, a re-plan and a restart keep their group when the setting changes."""
+        r, env = self.record, self.env
+        if not r.ticket.isdigit() or not model_override.has_coder_node(env.project, self.workflow):
+            return "off"
+        ran_without = r.planner_boost is None and any(
+            s.role == "planner" and s.node_type == "agent" and s.model and s.index < step.index for s in r.steps
+        )
+        earlier: PlannerBoostRecord | None = None
+        if r.planner_boost is None and not ran_without:
+            for seq in sorted((q for q in self.paths.list_seqs(r.ticket) if q < r.seq), reverse=True):
+                try:
+                    earlier = env.index.load(r.ticket, seq).planner_boost
+                except (OSError, ValueError):
+                    continue
+                if earlier is not None:
+                    break
+        return model_override.pin_planner_boost(env.settings.planner_boost, r.planner_boost, ran_without, earlier)
+
+    def _record_planner_boost(self, step: StepRecord, record: PlannerBoostRecord | None) -> None:
+        """Issue #1382: keep what the stronger Planner decided in `run.json` (the first record of the run stays; it is saved
+        before the agent is called); say it once when the Planner was raised."""
+        r = self.record
+        if record is None or r.planner_boost is not None:
+            return
+        r.planner_boost = record
+        raised = (record.from_.model, record.from_.effort) != (record.to.model, record.to.effort)
+        if raised:
+            self._event(
+                "planner.boost", f"{step.node_name}: the Planner runs on {record.to.model} · {record.to.effort} ({record.reason})",
+                step=step.id, mode=record.mode, group=record.group,
+                **{"from": record.from_.model_dump(), "to": record.to.model_dump()},
+            )
+
     def _apply_model_changes(self, step: StepRecord) -> None:
         """Issue #832: the owner's changes made since the last Coder step first apply to this step; record them."""
         r = self.record
@@ -3557,8 +3594,14 @@ class RunExecutor:
             raise RunFailure("step_error", f"Agent file {node.agent} not found", step.id)
         role = resolve_role(node, self.workflow, meta)
         step.role = role
+        boost_mode = self._planner_boost_mode(step) if role == "planner" else "off"  # before the model is set
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
         step.effort = resolve_effort(node.effort, meta, env.settings.default_effort, step.model)  # type: ignore[assignment]
+        if boost_mode != "off":  # issue #1382: the stronger Planner
+            step.model, step.effort, boost_record = model_override.decide_planner_boost(  # type: ignore[assignment]
+                boost_mode, int(r.ticket), step.model, step.effort,
+            )
+            self._record_planner_boost(step, boost_record)
         if role == "coder":  # issue #832: the ticket's own model and effort win, from this step on
             settings = model_override.pin_tip_model(env.settings, r.tip_model)  # #1350: decided once per run
             step.model, step.effort, tip_record, model_record = model_override.resolve_for_ticket_decision(  # type: ignore[assignment]

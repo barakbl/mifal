@@ -1,0 +1,110 @@
+openapi: 3.1.0
+info: {title: Stronger Planner (#1382), version: '1'}
+paths:
+  /api/settings:
+    put:
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GlobalBoost'}
+            example: {planner_boost: compare}
+      responses:
+        '200':
+          description: saved (all other settings fields unchanged)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GlobalBoost'}
+              example: {planner_boost: compare}
+  /api/repos/{repo}/settings:
+    put:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RepoBoost'}
+            example: {planner_boost: null}
+      responses:
+        '200':
+          description: saved; the effective settings carry planner_boost
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  effective: {$ref: '#/components/schemas/GlobalBoost'}
+              example: {effective: {planner_boost: 'off'}}
+  /api/dashboard:
+    get:
+      responses:
+        '200':
+          description: adds breakdowns.planner_comparison
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  breakdowns:
+                    type: object
+                    properties:
+                      planner_comparison: {$ref: '#/components/schemas/PlannerComparison'}
+              example:
+                breakdowns:
+                  planner_comparison:
+                    groups:
+                      - {key: boosted, label: Stronger Planner, runs: 1, enough: false, one_round_share: 1.0, avg_coder_rounds: 1.0, failed_share: 0.0, avg_planner_cost_usd: 1.4, median_planner_cost_usd: 1.4, avg_rework_cost_usd: 0.0, median_rework_cost_usd: 0.0, avg_run_cost_usd: 3.1, median_run_cost_usd: 3.1, median_run_ms: 600000, drift_runs: 1, median_drift: 0.0, drift_over_share: 0.0}
+                    sizes: []
+                    own_excluded: 0
+                    difference: not_enough
+                    difference_points: null
+                    extra_plan_cost_usd: null
+                    rework_saved_usd: null
+components:
+  schemas:
+    Mode: {type: string, enum: ['off', 'on', compare]}
+    GlobalBoost:
+      type: object
+      properties:
+        planner_boost: {$ref: '#/components/schemas/Mode'}
+    RepoBoost:
+      type: object
+      properties:
+        planner_boost:
+          oneOf: [{$ref: '#/components/schemas/Mode'}, {type: 'null'}]
+    Group:
+      type: object
+      required: [key, label, runs, enough]
+      properties:
+        key: {type: string, enum: [boosted, stays]}
+        label: {type: string}
+        runs: {type: integer}
+        enough: {type: boolean}
+        one_round_share: {type: [number, 'null']}
+        avg_coder_rounds: {type: [number, 'null']}
+        failed_share: {type: [number, 'null']}
+        avg_planner_cost_usd: {type: [number, 'null']}
+        median_planner_cost_usd: {type: [number, 'null']}
+        avg_rework_cost_usd: {type: [number, 'null']}
+        median_rework_cost_usd: {type: [number, 'null']}
+        avg_run_cost_usd: {type: [number, 'null']}
+        median_run_cost_usd: {type: [number, 'null']}
+        median_run_ms: {type: [integer, 'null']}
+        drift_runs: {type: integer}
+        median_drift: {type: [number, 'null']}
+        drift_over_share: {type: [number, 'null']}
+    PlannerComparison:
+      type: object
+      properties:
+        groups: {type: array, items: {$ref: '#/components/schemas/Group'}}
+        sizes:
+          type: array
+          items:
+            type: object
+            properties:
+              key: {type: string, enum: ['1-3', '4-8', '9+']}
+              groups: {type: array, items: {$ref: '#/components/schemas/Group'}}
+        own_excluded: {type: integer}
+        difference: {type: string, enum: [not_enough, more_than_chance, could_be_chance]}
+        difference_points: {type: [number, 'null']}
+        extra_plan_cost_usd: {type: [number, 'null']}
+        rework_saved_usd: {type: [number, 'null']}
