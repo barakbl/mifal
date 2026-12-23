@@ -30,8 +30,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # One artifact name per attempt: a rerun of a failed job stays in the same workflow run, keeps the earlier
+      # attempt's "github-pages" artifact, and deploy-pages then fails on two artifacts of one name.
       - uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: public
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

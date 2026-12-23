@@ -329,6 +329,8 @@ id and timestamps with microseconds, and any of them can contain "83". The stabi
 the patterns' and rules' `text`), not on a whole JSON dump or page. A test that needs the chance to be zero sets the id and
 the time itself, to values that hold the digits. A long unique marker (`SECRET`, a token, a path) is fine in a dump.
 
+The same goes for the environment: don't search the whole `os.environ` (or a copy of it) for a short number such as a port, because the runner puts random ids in it (`PYTEST_XDIST_TESTRUNUID`, `GITHUB_RUN_ID`); clear what the test inherits and set what it needs (#1371).
+
 ### No leaks between tests, and a timeout
 
 - An autouse fixture and a teardown hook (`flakeguard.py`) fail a test that leaves an `asyncio` task, or a thread named

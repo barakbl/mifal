@@ -135,7 +135,24 @@ def item_of(h: Harness, n: int) -> list:
     return [i for i in attention._design_check_items(SimpleNamespace(engine=h.engine, id="test"), "test") if i.issue_number == n]
 
 
-def test_the_environment_and_the_ports_of_the_spec_run_hold_nothing_of_the_running_service(tmp_path, monkeypatch):
+# Values that hold the service's port next to a digit, like the random ids a test runner or a CI machine sets (#1371)
+RUNNER_IDS = {"PYTEST_XDIST_TESTRUNUID": "0a187650f", "GITHUB_RUN_ID": "187650", "RUNNER_TRACKING_ID": "github_187650"}
+
+
+def _holding_port(env: dict[str, str]) -> list[str]:
+    return [k for k, v in env.items() if "8765" in v]
+
+
+def _spec_run(tmp_path, monkeypatch):
+    """Runs the specs in an environment the test decides: only PATH and HOME are inherited, then the service's variables."""
+    for k in list(os.environ):
+        if k not in ("PATH", "HOME"):
+            monkeypatch.delenv(k)
+    ports = iter([8765, 40001, 40002, 40003, 40004])  # the service's port first: it must be avoided
+    monkeypatch.setattr(dsr, "_free_port", lambda: next(ports))
+    scratch = tmp_path / "scratch"  # a real random suffix could hold the digits too
+    scratch.mkdir()
+    monkeypatch.setattr(dsr, "tempfile", SimpleNamespace(mkdtemp=lambda prefix="": str(scratch)))
     service_home = tmp_path / "service-home"
     monkeypatch.setenv("MIFAL_HOME", str(service_home))
     monkeypatch.setenv("MIFAL_PORT", "8765")
@@ -158,10 +175,18 @@ def test_the_environment_and_the_ports_of_the_spec_run_hold_nothing_of_the_runni
         result = dsr.run_specs(root, dsr.find_specs(root), tmp_path / "out" / "spec-shots", 60)
     finally:
         listener.close()
+    return result, runner, root, service_home
+
+
+@pytest.mark.parametrize("inherited", [{}, RUNNER_IDS], ids=["clean", "runner-ids"])
+def test_the_environment_and_the_ports_of_the_spec_run_hold_nothing_of_the_running_service(tmp_path, monkeypatch, inherited):
+    for k, v in inherited.items():
+        monkeypatch.setenv(k, v)
+    result, runner, root, service_home = _spec_run(tmp_path, monkeypatch)
     assert result.state == "ran"
     (cmd, cwd, env), = runner.calls
     assert not [k for k in env if k.startswith("MIFAL_") and k != "MIFAL_SPEC_SHOTS_DIR"]
-    assert not [k for k, v in env.items() if "8765" in v], "nothing of the service's port"
+    assert not _holding_port(env), "nothing of the service's port"
     assert str(service_home) not in "".join(env.values())
     assert "E2E_REUSE" not in env
     ports = {env["PHONE_AUDIT_PORT"], env["E2E_TOGGLES_PORT"]}
@@ -169,6 +194,13 @@ def test_the_environment_and_the_ports_of_the_spec_run_hold_nothing_of_the_runni
     assert not Path(env["PHONE_AUDIT_ROOT"]).is_relative_to(service_home)
     assert cwd == root.resolve() / "web" and cmd[-3:] == ["e2e/shots.spec.ts", "--reporter=line,json"][-3:] or "e2e/shots.spec.ts" in cmd
     assert "e2e/plain.spec.ts" not in cmd
+
+
+def test_the_spec_run_check_still_catches_the_services_port(tmp_path, monkeypatch):
+    monkeypatch.setattr(dsr, "_names_port", lambda *_: False)  # the run's own filter lets VITE_API through
+    _, runner, _, _ = _spec_run(tmp_path, monkeypatch)
+    (_, _, env), = runner.calls
+    assert "VITE_API" in _holding_port(env)
 
 
 def test_the_walks_app_gets_the_same_isolation_and_never_the_address_of_the_service(tmp_path, monkeypatch):
