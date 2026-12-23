@@ -12,7 +12,8 @@ export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
   // One shared server runs real (fake-agent) git work for every spec: 3 workers keep its API responsive.
-  workers: process.env.CI ? 2 : 3,
+  // A mifal step sets PLAYWRIGHT_WORKERS (its share of the machine, #1348); a repo's own setting is this very line.
+  workers: Number(process.env.PLAYWRIGHT_WORKERS) || (process.env.CI ? 2 : 3),
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   reporter: [['list'], ['html', { open: 'never' }], ['./e2e/phone-audit-reporter.ts']],
@@ -45,7 +46,7 @@ export default defineConfig({
   },
   ...(shotsOnly ? [] : [{
     // The fake service beta's toggles live on: the reference module on SQLite, seeded (never a real server).
-    command: `rm -f "${E2E_TOGGLES_DB}" && cd ../server && uv run python tests/fake_toggle_service.py ${E2E_TOGGLES_PORT} "${E2E_TOGGLES_DB}"`,
+    command: `mkdir -p "${path.dirname(E2E_TOGGLES_DB)}" && rm -f "${E2E_TOGGLES_DB}" && cd ../server && uv run python tests/fake_toggle_service.py ${E2E_TOGGLES_PORT} "${E2E_TOGGLES_DB}"`,
     url: `http://127.0.0.1:${E2E_TOGGLES_PORT}/__mifal/toggles`, // 401 without the token still means "up"
     reuseExistingServer: !!process.env.E2E_REUSE,
     timeout: 120_000,

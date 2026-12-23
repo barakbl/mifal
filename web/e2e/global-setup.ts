@@ -1,17 +1,20 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { TOGGLES_DIR, e2eConfig } from './e2e-config.ts'
 
-// A run's phone shots (PHONE_AUDIT_PORT / PHONE_AUDIT_ROOT, docs/phone-audit.md) must not collide with the e2e suite or another run
-export const E2E_PORT = Number(process.env.PHONE_AUDIT_PORT ?? 8790)
+// Ports and folders (#1348): a run's own block (MIFAL_PORT_BASE, MIFAL_TEST_TMP) or the phone shots' (PHONE_AUDIT_PORT /
+// PHONE_AUDIT_ROOT, docs/phone-audit.md), so the e2e suite never collides with another run; see e2e-config.ts.
+const CONFIG = e2eConfig()
+export const E2E_PORT = CONFIG.port
 /** The fake toggle service (server/tests/fake_toggle_service.py) beta's prod config points at (toggles.spec.ts). */
-export const E2E_TOGGLES_PORT = Number(process.env.E2E_TOGGLES_PORT ?? 8791)
-export const E2E_TOGGLES_DB = path.join(os.tmpdir(), 'mifal-e2e-toggles.db')
+export const E2E_TOGGLES_PORT = CONFIG.togglesPort
+/** Inside E2E_ROOT (in its `toggles/` folder, which the wipe below keeps), so a second run has its own. */
+export const E2E_TOGGLES_DB = CONFIG.togglesDb
 /** Must match ADMIN_TOKEN in server/tests/fake_toggle_service.py; reaches the server through its environment only. */
 export const E2E_TOGGLES_TOKEN = 'fake-admin-token-0123456789abcdef'
 /** Everything the e2e run owns lives here (wiped by prepare.ts before the server starts). */
-export const E2E_ROOT = process.env.PHONE_AUDIT_ROOT ?? path.join(os.tmpdir(), 'mifal-e2e-multi')
+export const E2E_ROOT = CONFIG.root
 export const E2E_HOME = path.join(E2E_ROOT, 'home')
 export const E2E_AGENT = path.join(E2E_ROOT, 'agent.yaml')
 /** The Claude config dir of the e2e server (memory notes land here, never in the real ~/.claude). */
@@ -186,7 +189,10 @@ function makePyRepo(r: E2ERepo) {
 
 // Called by e2e/prepare.ts from the webServer command, before the server starts (so wiping is safe).
 export default async function globalSetup() {
-  fs.rmSync(E2E_ROOT, { recursive: true, force: true })
+  // the toggle service starts beside this script and keeps its database in `toggles/`: the wipe leaves that folder
+  for (const entry of fs.existsSync(E2E_ROOT) ? fs.readdirSync(E2E_ROOT) : []) {
+    if (entry !== TOGGLES_DIR) fs.rmSync(path.join(E2E_ROOT, entry), { recursive: true, force: true })
+  }
   fs.mkdirSync(path.join(E2E_ROOT, 'repos'), { recursive: true })
   fs.mkdirSync(path.join(E2E_ROOT, 'origins'), { recursive: true })
   fs.mkdirSync(E2E_HOME, { recursive: true })

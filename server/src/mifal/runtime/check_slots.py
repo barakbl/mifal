@@ -17,9 +17,10 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 POLL_S = 0.5
-#: test runners that size themselves from the CPU count (`pytest -n auto`, vitest); each variable is set only when
-#: neither the repo's env nor mifal's environment already sets it
-_WORKER_ENVS = ("PYTEST_XDIST_AUTO_NUM_WORKERS", "VITEST_MAX_WORKERS")
+#: test runners that size themselves from the CPU count (`pytest -n auto`, vitest) and the one that reads it from its
+#: config (Playwright: `workers: Number(process.env.PLAYWRIGHT_WORKERS) || ...`, docs/port-blocks.md, #1348); each
+#: variable is set only when neither the repo's env nor mifal's environment already sets it
+_WORKER_ENVS = ("PYTEST_XDIST_AUTO_NUM_WORKERS", "VITEST_MAX_WORKERS", "PLAYWRIGHT_WORKERS")
 #: check kinds that take seconds: they never wait for a slot behind a test suite
 UNSLOTTED_KINDS = frozenset({"lint", "typecheck", "ci"})  # `ci` only waits for GitHub (#393)
 
@@ -139,7 +140,7 @@ def xdist_workers(cpu_count: int | None = None, check_slots: int | None = None) 
 def worker_env(
     base: dict[str, str], *, check_slots: int | None = None, cpu_count: int | None = None,
 ) -> dict[str, str]:
-    """Worker caps (pytest-xdist, vitest) for agents and checks, each unless the repo's env or mifal's environment sets it.
+    """Worker caps (pytest-xdist, vitest, Playwright) for agents and checks, each unless the repo's env or mifal's environment sets it.
     Pass `check_slots` (the `max_concurrent_checks` setting) when the env is for a check script or a test run in a slot."""
     value = str(xdist_workers(cpu_count, check_slots))
     return {name: value for name in _WORKER_ENVS if name not in base and name not in os.environ}

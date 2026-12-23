@@ -20,7 +20,7 @@ from ..util import atomic_write, utc_now_iso
 from .main_ci import MainCi
 from .base_compare import JUNIT_ENV, JUNIT_FILE, failed_ids
 from .check_slots import check_env, slots_dir
-from . import progress
+from . import port_blocks, progress
 from . import junit
 from .paths import RuntimePaths
 from . import targeted_tests
@@ -194,6 +194,17 @@ class BaselineService:
                     self._install_failed.add(base_sha)
                     return None
             self._ready_sha = base_sha
+        if not use_slot:
+            return await self._run_baseline(base_sha, check_path, script_hash, env, timeout_s, use_slot)
+        # a test run (it takes a slot) gets a port block and temp folder of its own for the run and its retry (#1348);
+        # taken after the setup, so the setup clears `_ready_sha` with no await before it
+        async with port_blocks.held(self.project.home, f"baseline {base_sha[:7]}") as ports:
+            return await self._run_baseline(base_sha, check_path, script_hash, {**env, **ports.env}, timeout_s, use_slot)
+
+    async def _run_baseline(
+        self, base_sha: str, check_path: str, script_hash: str, env: dict[str, str], timeout_s: int, use_slot: bool,
+    ) -> CheckRunResult | None:
+        script = self.project.checks_dir / check_path
         step_dir = self.paths.root / "baseline" / "logs" / base_sha[:12] / re.sub(r"[^A-Za-z0-9._-]", "_", check_path)
         step_dir.mkdir(parents=True, exist_ok=True)
         from ..settings import load_settings

@@ -1448,6 +1448,27 @@ def test_the_tests_step_waits_for_a_check_slot_and_runs_once_it_is_free(live, st
     assert "load_start" in tests_step and "load_end" in tests_step
 
 
+def test_the_tests_step_has_its_own_port_block_and_temp_folder_and_gives_them_back(live, stage_env, monkeypatch):
+    """#1348: the merge stage's tests carry MIFAL_PORT_BASE and MIFAL_TEST_TMP, a folder that exists while they run."""
+    from mifal.runtime import port_blocks
+
+    monkeypatch.setattr(port_blocks, "port_busy", lambda port: False)  # the machine's real ports must not decide
+    inner, seen = merge_stage.run_shell, []
+
+    async def shell(command, *, cwd, env, timeout_s, cap=0):
+        seen.append((env.get(port_blocks.BASE_ENV), env.get(port_blocks.TMP_ENV), Path(env.get(port_blocks.TMP_ENV, "/nope")).is_dir()))
+        return await inner(command, cwd=cwd, env=env, timeout_s=timeout_s, cap=cap)
+
+    monkeypatch.setattr(merge_stage, "run_shell", shell)
+    conflicting_pr(live, 321)
+    set_resolver(live, Resolver("# demo\nresolved\n"))
+    assert merge_started(live, 321) == {321: "merging"}
+    wait_for_stages(live)
+    assert seen and all(base and tmp and exists for base, tmp, exists in seen), seen
+    home = ctx_of(live).project.home
+    assert not any(True for _ in port_blocks.folders(home))  # given back with the step
+
+
 def diff_risk_of(live, number: int):
     path = RuntimePaths(ctx_of(live).project).run_json(str(number), 1)
     return RunRecord.model_validate_json(path.read_text(encoding="utf-8")).risk_diff

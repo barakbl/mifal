@@ -283,11 +283,12 @@ def test_every_requirement_met_approves(tmp_path) -> None:
 
 class ShotChecks(ScriptedChecks):
     """The fake checks port: the screenshot script saves a shot for R1 (`shoot`) and says `reason` (the script's
-    `details.reason`) like the real script; no browser."""
+    `details.reason`) like the real script; no browser. `failing`: the spec files whose tests fail, printed the way
+    Playwright's line reporter does."""
 
-    def __init__(self, shoot: bool = True, reason: str = "") -> None:
+    def __init__(self, shoot: bool = True, reason: str = "", failing: list[str] | None = None) -> None:
         super().__init__()
-        self.shoot, self.reason = shoot, reason
+        self.shoot, self.reason, self.failing = shoot, reason, failing or []
 
     async def run(self, req):
         res = await super().run(req)
@@ -295,6 +296,10 @@ class ShotChecks(ScriptedChecks):
             if self.shoot:
                 write_shots(Path(req.env[spec_review.SHOTS_ENV]).parent, ("R1", "inbox", "empty"))
             res.details = {"reason": self.reason}
+            if self.failing:
+                lines = [f"  {i}) [desktop-chromium] › {f}:{10 + i}:5 › the inbox › shows a shot" for i, f in enumerate(self.failing, 1)]
+                (req.step_dir / "stdout.log").write_text("\n".join(lines) + f"\n  {len(lines)} failed\n")
+                res.status, res.exit_code = "fail", 1
         return res
 
 
@@ -326,6 +331,48 @@ def test_a_design_tickets_run_tests_runs_the_planned_screenshot_specs_and_the_sh
         await h.rt.stop()
 
     run(main())
+
+
+def failing_summary(tmp_path, monkeypatch, failing: list[str]) -> str:
+    with_spec(monkeypatch)
+
+    async def main() -> str:
+        h = Harness(tmp_path, responses=[plan_with("- e2e R1 in web/e2e/inbox.spec.ts")], checks=ShotChecks(failing=failing))
+        await h.rt.start()
+        n = h.gh.add_issue("Build", body=body_of(("R1", "screenshot"), design=True), labels=("mifal:ready",)).number
+        await h.run_to_idle()
+        text = steps(h.record(n), "Run tests")[0].summary
+        events = " ".join(e["message"] for e in h.events(n))
+        assert "Design screenshots" in events and "CI runs" not in events
+        await h.rt.stop()
+        return text
+
+    return run(main())
+
+
+def test_a_failed_design_spec_is_named_in_the_summary_and_the_summary_does_not_mention_ci(tmp_path, monkeypatch) -> None:
+    text = failing_summary(tmp_path, monkeypatch, ["e2e/inbox.spec.ts"])
+    assert "Design screenshots: 1 shot from 1 spec; failed: e2e/inbox.spec.ts" in text
+    assert "CI" not in text
+
+
+def test_the_summary_names_at_most_three_failed_specs_and_counts_the_rest(tmp_path, monkeypatch) -> None:
+    text = failing_summary(tmp_path, monkeypatch, [f"e2e/s{i}.spec.ts" for i in range(1, 6)])
+    assert "failed: e2e/s1.spec.ts, e2e/s2.spec.ts, e2e/s3.spec.ts and 2 more" in text
+    assert "s4.spec.ts" not in text and "CI" not in text
+
+
+def test_failed_specs_are_read_from_the_playwright_output() -> None:
+    out = (
+        "Running 4 tests using 2 workers\n\x1b[31m  1) [desktop-chromium] › e2e/a.spec.ts:12:5 › one\x1b[0m\n"
+        "  2) [phone-audit] › e2e/a.spec.ts:30:5 › two\n  3) [mobile] › e2e/sub/b.spec.mts:3:1 › three\n"
+        "  3 failed\n    [desktop-chromium] › e2e/a.spec.ts:12:5 › one\n"
+    )
+    assert spec_shots.failed_specs(out) == ["e2e/a.spec.ts", "e2e/sub/b.spec.mts"]
+    assert spec_shots.failed_specs("") == [] and spec_shots.failed_specs("Error: browser crashed") == []
+    assert spec_shots.summarize_failed([]) == "a spec failed"
+    assert spec_shots.summarize_failed(["a.spec.ts", "b.spec.ts", "c.spec.ts"]) == "failed: a.spec.ts, b.spec.ts, c.spec.ts"
+    assert spec_shots.summarize_failed(list("abcd")) == "failed: a, b, c and 1 more"
 
 
 def test_with_the_screenshot_tests_run_and_no_shot_the_requirement_is_missing_and_blocks(tmp_path, monkeypatch) -> None:

@@ -177,7 +177,7 @@ without changing what a test checks:
   limit that must stay under a child's lifetime). A timeout names the runs still active. mifal's check scripts (the
   Tests step, merge-stage tests, base baselines) get the factor from the load average per CPU (1 when idle, at most 6;
   `check_slots.time_factor_env`), unless the repo's env or mifal's environment sets it.
-- **Workers per check.** `check_slots.worker_env` caps `PYTEST_XDIST_AUTO_NUM_WORKERS` at `performance cores //
+- **Workers per check.** `check_slots.worker_env` caps `PYTEST_XDIST_AUTO_NUM_WORKERS` (and `VITEST_MAX_WORKERS`, `PLAYWRIGHT_WORKERS`, docs/port-blocks.md) at `performance cores //
   max_concurrent_checks` (at least 2; performance cores from `sysctl hw.perflevel0.physicalcpu` on a Mac, else the CPU
   count), so every check running at once together use about the performance cores. The Tests step, the baseline and the
   merge stage take the same cap, and `result.json` records it as `workers`.

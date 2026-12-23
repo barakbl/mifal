@@ -135,7 +135,7 @@ cd web && npx playwright install chromium # once
 cd web && npx playwright test              # e2e (desktop-chromium + mobile)
 ```
 
-The e2e run builds the UI and boots an isolated backend on port 8790 against a throwaway home with two
+The e2e run builds the UI and boots an isolated backend on port 8790 (a mifal step uses its own block, `MIFAL_PORT_BASE`, docs/port-blocks.md) against a throwaway home with two
 repos in the system temp dir. The HTML report lands in `web/playwright-report/`.
 
 New tests must not be flaky; see [docs/flaky-tests.md](docs/flaky-tests.md).
