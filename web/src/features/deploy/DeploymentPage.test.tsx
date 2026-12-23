@@ -72,7 +72,8 @@ describe('DeploymentPage', () => {
     open()
     const row = await screen.findByTestId('deploy-commit-2222222')
     expect(row).toHaveAttribute('data-risky', 'true')
-    expect(within(row).getByRole('alert')).toHaveTextContent('Changes the database schema')
+    expect(within(row).getByRole('list', { name: 'Risks in this commit' })).toHaveTextContent('Changes the database schema')
+    expect(within(row).queryByRole('alert')).toBeNull()
     expect(within(row).getByTestId('deploy-risk-fix')).toHaveTextContent('To lower the risk: Take a database backup first.')
     expect(screen.getByTestId('deploy-commit-3333333')).toHaveAttribute('data-risky', 'false')
     expect(screen.getByTestId('deploy-overall-level')).toHaveTextContent('high')
@@ -84,7 +85,7 @@ describe('DeploymentPage', () => {
     await screen.findByTestId('deploy-commits')
     await userEvent.click(screen.getByRole('checkbox', { name: /Include 2222222/ }))
     expect(screen.getByTestId('deploy-overall-level')).toHaveTextContent('high')
-    expect(screen.getByTestId('deploy-without-note')).toHaveTextContent('still ships every commit up to 3333333')
+    expect(screen.getByTestId('deploy-without-note')).toHaveTextContent('will still ship')
     await userEvent.click(screen.getByTestId('deploy-task-monitor'))
     await waitFor(() => expect(m.runDeployAgent).toHaveBeenCalledWith('test', SHA3, 'monitor', [SHA2]))
     expect(await screen.findByTestId('deploy-monitor')).toHaveTextContent('error rate')
@@ -104,7 +105,7 @@ describe('DeploymentPage', () => {
     expect(screen.getByTestId('deploy-patch')).toHaveTextContent('+print(2)')
     await userEvent.click(screen.getByTestId('deploy-task-risk'))
     expect(await screen.findByTestId('deploy-risk-report')).toHaveTextContent('Take a backup')
-    expect(within(screen.getByTestId('deploy-commit-3333333')).getByRole('alert')).toHaveTextContent('Touches billing')
+    expect(within(screen.getByTestId('deploy-commit-3333333')).getByRole('list', { name: 'Risks in this commit' })).toHaveTextContent('Touches billing')
     await userEvent.click(screen.getByTestId('deploy-task-rollback'))
     expect(await screen.findByTestId('deploy-rollback-gaps')).toHaveTextContent('No database backup')
     await userEvent.click(screen.getByTestId('deploy-task-monitor'))
@@ -210,6 +211,42 @@ describe('DeploymentPage', () => {
     await userEvent.click(screen.getByTestId('deploy-verify'))
     await waitFor(() => expect(m.startDeployVerify).toHaveBeenCalledWith('test', SHA3, [], 'staging'))
     expect(await screen.findByTestId('deploy-job-running')).toHaveTextContent('Waiting for sandbox staging')
+  })
+
+  it('names the sandbox on the Verify button when there are 2+ sandboxes, and the waiting text has no blank name', async () => {
+    m.getDeploy.mockResolvedValue(twoBoxes())
+    open()
+    expect(await screen.findByTestId('deploy-verify')).toHaveTextContent('Verify in local')
+    await userEvent.selectOptions(screen.getByTestId('deploy-sandbox-picker'), 'staging')
+    expect(screen.getByTestId('deploy-verify')).toHaveTextContent('Verify in staging')
+  })
+
+  it('a waiting job without a sandbox name reads "the sandbox", with no double space or stray colon', async () => {
+    m.getDeploy.mockResolvedValue(view({ job: job({ kind: 'verify', phase: 'waiting', sandbox_name: '' }) }))
+    open()
+    expect((await screen.findByTestId('deploy-job-running')).textContent).toBe('Waiting for the sandbox: another job is using it…')
+  })
+
+  it('a broken sandbox cannot be picked, and a broken default shows its problem and turns Verify off', async () => {
+    m.getDeploy.mockResolvedValue(view({ sandboxes: [box('local', { default: true }), box('staging', { status: 'broken', problems: ['sandbox.sh is missing'] })], default_sandbox: 'local' }))
+    open()
+    expect(await screen.findByRole('option', { name: 'staging · broken' })).toBeDisabled()
+  })
+
+  it('a broken default sandbox shows problems[0] and Verify is off', async () => {
+    m.getDeploy.mockResolvedValue(view({ sandboxes: [box('local', { default: true, status: 'broken', problems: ['start.cmd is missing'] }), box('staging')], default_sandbox: 'local' }))
+    open()
+    expect(await screen.findByTestId('deploy-sandbox-broken')).toHaveTextContent('start.cmd is missing')
+    expect(screen.getByTestId('deploy-verify')).toBeDisabled()
+  })
+
+  it('always says that "without" is only recorded, and shows the unverified warning once', async () => {
+    m.getDeployRelease.mockResolvedValue(release({ warnings: [{ kind: 'unverified', text: 'This commit has not been verified in the sandbox.' }, { kind: 'not_newer', text: 'Prod is not behind.' }] }))
+    open()
+    expect(await screen.findByTestId('deploy-without-caption')).toHaveTextContent('only records the choice')
+    expect(screen.queryByTestId('deploy-without-note')).toBeNull()
+    expect(screen.getAllByText(/has not been verified/)).toHaveLength(1)
+    expect(within(screen.getByTestId('deploy-warnings')).getByText('Prod is not behind.')).toBeInTheDocument()
   })
 
   it('without a deployment the Deploy button is disabled and links to the repo settings; without a sandbox Verify is disabled', async () => {

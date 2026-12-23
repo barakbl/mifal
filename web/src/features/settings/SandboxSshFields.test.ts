@@ -22,3 +22,15 @@ describe('sshReady', () => {
     expect(sshReady({ ...ok, ssh_port: 2222, user: 'ci', identity_file: '~/.ssh/id' })).toBe(true)
   })
 })
+
+describe('disk size', () => {
+  it('needs a size above zero', () => {
+    expect(sshErrors({ ...ok, min_disk_mb: 0 }).min_disk_mb).toBe('Enter a size')
+    expect(sshErrors({ ...ok, min_disk_mb: Number.NaN }).min_disk_mb).toBe('Enter a size')
+    expect(sshReady({ ...ok, min_disk_mb: 512 })).toBe(true)
+  })
+  it('refuses a port that is not a number', () => {
+    expect(sshReady({ ...ok, ssh_port: Number.NaN })).toBe(false)
+    expect(sshReady({ ...ok, remote_port: Number.NaN })).toBe(false)
+  })
+})

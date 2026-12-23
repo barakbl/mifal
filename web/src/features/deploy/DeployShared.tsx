@@ -3,6 +3,7 @@ import { CircleCheckIcon, CircleXIcon, LoaderCircleIcon, TriangleAlertIcon, Undo
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { api, qk } from '@/lib/api/client'
 import type { DeployJob, DeployRelease } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -26,13 +27,15 @@ export function Pill({ children, tone, testId }: { children: React.ReactNode; to
   )
 }
 
-export function ReleasePanel({ release }: { release: DeployRelease }) {
+/** `hideKinds`: warning kinds the page already says elsewhere, so the panel does not repeat them. */
+export function ReleasePanel({ release, hideKinds = [] }: { release: DeployRelease; hideKinds?: string[] }) {
+  const warnings = release.warnings.filter((w) => !hideKinds.includes(w.kind))
   return (
     <section data-testid="deploy-release" aria-label="What is in this release" className="space-y-3 rounded-xl border p-4">
       <h2 className="text-sm font-medium">In this release <code className="font-mono text-xs text-muted-foreground">{short(release.commit.sha)}</code></h2>
-      {release.warnings.length ? (
+      {warnings.length ? (
         <ul data-testid="deploy-warnings" className="space-y-1.5">
-          {release.warnings.map((w) => (
+          {warnings.map((w) => (
             <li key={w.kind + w.text} role="alert" data-kind={w.kind} className="flex items-start gap-2 rounded-lg border border-status-warn/30 bg-status-warn/10 p-2 text-sm text-status-warn-text">
               <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
               <span className="min-w-0 break-words">{w.text}</span>
@@ -97,7 +100,7 @@ export function JobPanel({ repo, job }: { repo: string; job: DeployJob }) {
       {job.state === 'running' ? (
         <p role="status" aria-live="polite" data-testid="deploy-job-running" className="flex items-center gap-2 text-sm">
           <LoaderCircleIcon className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden />
-          {job.phase === 'post_smoke' ? 'Deployed. Running the smoke tests against prod…' : job.phase === 'smoke' ? 'Running the smoke tests in the sandbox…' : job.phase === 'waiting' ? `Waiting for sandbox ${job.sandbox_name ?? ''}: another job is using it…` : job.kind === 'verify' ? `Starting the sandbox${job.sandbox_name ? ` ${job.sandbox_name}` : ''}…` : 'Deploying…'}
+          {job.phase === 'post_smoke' ? 'Deployed. Running the smoke tests against prod…' : job.phase === 'smoke' ? 'Running the smoke tests in the sandbox…' : job.phase === 'waiting' ? `Waiting for ${job.sandbox_name ? `sandbox ${job.sandbox_name}` : 'the sandbox'}: another job is using it…` : job.kind === 'verify' ? `Starting the sandbox${job.sandbox_name ? ` ${job.sandbox_name}` : ''}…` : 'Deploying…'}
         </p>
       ) : job.state === 'interrupted' ? (
         <p role="alert" className="text-sm text-status-fail-text">mifal restarted while this was running. Check prod before starting another deploy.</p>
@@ -117,17 +120,22 @@ export function JobPanel({ repo, job }: { repo: string; job: DeployJob }) {
         <div role="alert" data-testid="deploy-rollback" className="space-y-2 rounded-lg border border-status-fail/30 bg-status-fail/10 p-3 text-sm">
           <p className="font-medium text-status-fail-text">The smoke tests failed after the deploy. Rolling back to <code className="font-mono">{job.rollback_to}</code> is suggested. Nothing was rolled back.</p>
           <div className="flex flex-wrap items-center gap-2">
-            <input
+            <Input
               aria-label={`Type ${job.rollback_to} to confirm the rollback`}
               placeholder={job.rollback_to ?? ''}
               value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              className="h-9 min-w-0 flex-1 rounded-lg border bg-background px-3 font-mono text-sm"
+              onChange={(e) => { setConfirm(e.target.value); if (rollback.isError) rollback.reset() }}
+              className="min-w-0 flex-1 font-mono max-md:h-11"
             />
             <Button type="button" variant="destructive" data-testid="deploy-rollback-go" disabled={confirm !== job.rollback_to || rollback.isPending} onClick={() => rollback.mutate()}>
               <UndoIcon className="size-4" aria-hidden />Roll back
             </Button>
           </div>
+          {rollback.isError ? (
+            <p data-testid="deploy-rollback-error" className="break-words text-xs font-medium text-status-fail-text">
+              The rollback failed: {rollback.error.message}. Nothing was rolled back; your confirmation is kept, so you can try again.
+            </p>
+          ) : null}
         </div>
       ) : null}
       {job.rolled_back ? <p data-testid="deploy-rolled-back" className="text-sm text-status-ok-text">Rolled back to {job.rollback_to}.</p> : null}

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
@@ -125,5 +125,26 @@ describe('ProdSetupWizard', () => {
     expect(await screen.findByTestId('prod-wizard-apply-error')).toHaveTextContent('already exists')
     await userEvent.click(screen.getByRole('button', { name: 'Overwrite and apply' }))
     await waitFor(() => expect(m.prodSetupApply).toHaveBeenLastCalledWith('widgets', { settings: READY.settings, overwrite: true }))
+  })
+
+  it('closing after a conversation asks in an AlertDialog; Keep chatting stays, Discard closes', async () => {
+    m.prodSetupChat.mockResolvedValueOnce(FIRST).mockResolvedValueOnce(READY)
+    const confirm = vi.spyOn(window, 'confirm')
+    const onOpenChange = vi.fn()
+    renderApp(<ProdSetupWizard repo="widgets" open onOpenChange={onOpenChange} />)
+    await screen.findByText('What is the public URL?')
+    await userEvent.type(screen.getByTestId('prod-wizard-input'), 'https://app.example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByText('All set.')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    const dialog = await screen.findByTestId('prod-wizard-discard')
+    expect(dialog).toHaveTextContent('Discard conversation?')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Keep chatting' }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(within(await screen.findByTestId('prod-wizard-discard')).getByRole('button', { name: 'Discard' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(confirm).not.toHaveBeenCalled()
+    confirm.mockRestore()
   })
 })
