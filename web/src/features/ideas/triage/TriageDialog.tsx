@@ -34,7 +34,7 @@ export function TriageDialog({ idea, open, onOpenChange, slug }: Props) {
       <DialogContent
         data-testid="triage-dialog"
         className={cn(
-          'flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl',
+          'flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1120px]',
           'max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none',
         )}
       >
@@ -79,7 +79,7 @@ function Form({ idea, slug, preview, pending, onClose }: { idea: Idea; slug?: st
   const [one, setOne] = useState<IdeaTriageTicket>(preview.one)
   const [edited, setEdited] = useState<IdeaTriageTicket[] | null>(null)
   const [questions, setQuestions] = useState<IdeaTriageQuestion[]>(preview.questions)
-  const [qOpen, setQOpen] = useState(true)
+  const [qOpen, setQOpen] = useState(false) // the questions start closed (#1304 D20); the heading says how many there are
   const [tab, setTab] = useState<'write' | 'preview'>('write')
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<IdeaTriageResult | null>(null)

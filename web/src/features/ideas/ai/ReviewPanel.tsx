@@ -56,7 +56,7 @@ function FindingRow({ f, checked, onToggle, linked, onLink, linking, disabled }:
 
 /** Review: one click runs one model call that judges value, effort and risk and lists findings (overlaps with tickets,
  *  ideas and brain notes among them). The findings you tick are added to the brief; nothing is added before that click. */
-export function ReviewPanel({ idea, onClose }: { idea: Idea; onClose: () => void }) {
+export function ReviewPanel({ idea }: { idea: Idea }) {
   const estimates = useEstimates().data ?? DEFAULT_ESTIMATES
   const last = useLastReview(idea.id)
   const run = useRunReview(idea.id)
@@ -73,7 +73,7 @@ export function ReviewPanel({ idea, onClose }: { idea: Idea; onClose: () => void
 
   let footer: React.ReactNode
   if (run.isPending) {
-    footer = <div className="flex items-center gap-3"><Button type="button" variant="outline" className={ACTION_BTN} onClick={onClose}>Close</Button><p className="text-xs text-muted-foreground">Closing does not stop it: the review finishes and is saved.</p></div>
+    footer = <p className="text-xs text-muted-foreground">Switching tabs does not stop it: the review finishes and is saved.</p>
   } else if (run.isError) {
     footer = <Button type="button" className={cn(ACTION_BTN, 'w-full')} onClick={again}>Try again · {approx(estimates.review)}</Button>
   } else if (!review) {
@@ -87,7 +87,6 @@ export function ReviewPanel({ idea, onClose }: { idea: Idea; onClose: () => void
     footer = (
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" className={ACTION_BTN} onClick={again}>Review again · {approx(estimates.review)}</Button>
-        <Button type="button" className={cn(ACTION_BTN, 'ml-auto')} onClick={onClose}>Done</Button>
       </div>
     )
   } else {
@@ -100,7 +99,7 @@ export function ReviewPanel({ idea, onClose }: { idea: Idea; onClose: () => void
   }
 
   return (
-    <AiSurface kind="sheet" testId="review-panel" title="Review" description="Value, effort, risk, and what overlaps." onClose={onClose} footer={footer}>
+    <AiSurface testId="review-panel" title="Review" description="Value, effort, risk, and what overlaps." footer={footer}>
       {run.isPending ? (
         <div role="status" aria-live="polite" data-testid="review-running" className="flex flex-col gap-4">
           <p className="flex items-center gap-2 font-medium"><LoaderCircleIcon className="size-4 animate-spin" aria-hidden />Reviewing…</p>

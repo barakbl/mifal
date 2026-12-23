@@ -21,6 +21,9 @@ export interface IdeaLink { id: number; kind: IdeaLinkKind; target: string; labe
 export interface BriefVersion { version: number; text: string; by: string; created_at: string }
 export interface SketchView { scene: Record<string, unknown>[]; has_png: boolean; drawing: boolean; ops_id: number; ops: BoardOp[] }
 
+export type IdeaTicketStep = 'ticket' | 'queued' | 'running' | 'pr' | 'merged'
+export interface IdeaTicket { number: number; title: string; state: TicketState | null; column: string; board: string; step: IdeaTicketStep; pr_number: number | null }
+
 export interface Idea {
   id: number
   title: string
@@ -43,6 +46,11 @@ export interface Idea {
   files?: IdeaFile[]
   links?: IdeaLink[]
   has_sketch?: boolean
+  file_count?: number
+  image_count?: number
+  ticket_column?: string | null
+  ticket_board?: string | null
+  tickets?: IdeaTicket[]
   created_at: string
   updated_at: string
 }
@@ -70,6 +78,7 @@ export interface IdeaPatch {
   tags?: string[]
   title?: string
   ticket_number?: number | null
+  closed_reason?: string | null
 }
 
 // Move to Triage (server/src/mifal/schemas/idea_triage.py)

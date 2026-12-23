@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { CheckCircle2Icon, FlameIcon, LoaderCircleIcon, TriangleAlertIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { useAutoFocus } from '@/hooks/use-mobile'
 import { HttpError } from '@/lib/api/client/http'
 import type { GrillAnswer, GrillDepth, GrillQuestion, GrillRound, Idea, IdeaGrillFinishRes } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
@@ -23,7 +22,6 @@ function isBriefChanged(e: unknown): boolean {
 /** Grill me on one idea: pick a depth, answer one question at a time, and the answers are written into the brief as a new
  *  version. Nothing starts before the person clicks Start, and the cost is shown before it and after every call. */
 export function GrillPanel({ idea, onClose, onCompare }: { idea: Idea; onClose: () => void; onCompare: (from: number, to: number) => void }) {
-  const autoFocusOk = useAutoFocus()
   const estimates = useEstimates().data ?? DEFAULT_ESTIMATES
   const questionsCall = useGrillQuestions(idea.id)
   const finishCall = useGrillFinish(idea.id)
@@ -40,14 +38,10 @@ export function GrillPanel({ idea, onClose, onCompare }: { idea: Idea; onClose: 
   const [text, setText] = useState('')
   const [failure, setFailure] = useState<Failure | null>(null)
   const [result, setResult] = useState<IdeaGrillFinishRes | null>(null)
-  const [confirmClose, setConfirmClose] = useState(false)
 
   const asked = rounds.reduce((n, r) => n + r.questions.length, 0)
   const answered = rounds.reduce((n, r) => n + r.answers.length, 0) + answers.length
   const fail = (message: string, retry: () => void, resumeAt: number | null, briefChanged = false) => { setFailure({ message, retry, resumeAt, briefChanged }); setPhase('failed') }
-  // answers that are not in the brief yet: closing now would lose them
-  const unsaved = answered > 0 && phase !== 'done'
-  const requestClose = () => { if (unsaved) setConfirmClose(true); else onClose() }
 
   const finish = (all: GrillAnswer[], open: string[], d: GrillDepth, version: number) => {
     if (all.length === 0) { onClose(); return }
@@ -139,24 +133,12 @@ export function GrillPanel({ idea, onClose, onCompare }: { idea: Idea; onClose: 
     )
   }
 
-  if (confirmClose) {
-    footer = (
-      <div role="alertdialog" aria-label="Close Grill me?" data-testid="grill-close-confirm" className="flex flex-col gap-2">
-        <p className="text-sm">You have {answered} {answered === 1 ? 'answer' : 'answers'} that {answered === 1 ? 'is' : 'are'} not in the brief yet. Closing now loses {answered === 1 ? 'it' : 'them'}.</p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" autoFocus={autoFocusOk} className={ACTION_BTN} onClick={() => setConfirmClose(false)}>Keep going</Button>
-          <Button type="button" variant="outline" className={ACTION_BTN} onClick={onClose}>Close and lose answers</Button>
-        </div>
-      </div>
-    )
-  }
-
   return (
-    <AiSurface kind="dialog" testId="grill-panel" title="Grill me" description="Answer a few questions; the answers go into the brief." onClose={onClose} onRequestClose={requestClose} footer={footer}>
+    <AiSurface testId="grill-panel" title="Grill me" description="Answer a few questions; the answers go into the brief." footer={footer}>
       {phase === 'pick' && (
         <div className="flex flex-col gap-4">
           <p className="text-sm">Pick how deep to go. You can stop at any question and keep what you answered.</p>
-          <div role="radiogroup" aria-label="Depth" className="grid gap-2 md:grid-cols-3">
+          <div role="radiogroup" aria-label="Depth" className="grid gap-2">
             {DEPTHS.map((d) => (
               <button
                 key={d.id}

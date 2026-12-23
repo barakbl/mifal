@@ -1,4 +1,5 @@
-import { ArchiveIcon, ArchiveRestoreIcon, ArrowRightIcon, Trash2Icon } from 'lucide-react'
+import { ArchiveIcon, ArchiveRestoreIcon, GitPullRequestArrowIcon, Trash2Icon } from 'lucide-react'
+import { Hint } from '@/components/hint'
 import { Button } from '@/components/ui/button'
 import type { Idea } from '@/lib/api/types'
 import { ACTION_BTN } from './touch'
@@ -12,29 +13,33 @@ interface Props {
   busy?: boolean
 }
 
-/** Move to Triage, Close or Reopen, Delete: always with their words, in one left-aligned group, 44 px high (never two
- *  lone icons at opposite edges, also when the idea is In work). */
+/** Move to Triage (filled only when the idea is Ready), Close or Reopen and Delete as icons with their names (tooltip and
+ *  screen reader), all 44 px high. */
 export function ActionRow({ idea, onTriage, onClose, onReopen, onDelete, busy }: Props) {
   const m = idea.maturity
+  const canTriage = m === 'ready' || m === 'shaping'
   return (
-    <div role="group" aria-label="Idea actions" data-testid="idea-action-row" className="flex flex-wrap items-center gap-2">
-      {(m === 'ready' || m === 'shaping') && (
-        <Button type="button" className={ACTION_BTN} onClick={onTriage}>
-          <ArrowRightIcon aria-hidden />Move to Triage
-        </Button>
-      )}
-      {m === 'closed' ? (
-        <Button type="button" variant="outline" className={ACTION_BTN} disabled={busy} onClick={onReopen}>
-          <ArchiveRestoreIcon aria-hidden />Reopen idea
-        </Button>
-      ) : (
-        <Button type="button" variant="outline" className={ACTION_BTN} disabled={busy} onClick={onClose}>
-          <ArchiveIcon aria-hidden />Close idea
-        </Button>
-      )}
-      <Button type="button" variant="outline" className={`${ACTION_BTN} text-destructive hover:bg-destructive/10 hover:text-destructive`} onClick={onDelete}>
-        <Trash2Icon aria-hidden />Delete
-      </Button>
+    <div className="flex flex-col gap-1.5 lg:items-end">
+      <div role="group" aria-label="Idea actions" data-testid="idea-action-row" className="flex flex-wrap items-center gap-2">
+        {canTriage && (
+          <Button type="button" variant={m === 'ready' ? 'default' : 'outline'} className={`${ACTION_BTN} max-md:flex-1`} onClick={onTriage}>
+            <GitPullRequestArrowIcon aria-hidden />Move to Triage
+          </Button>
+        )}
+        {m === 'closed' ? (
+          <Hint text="Reopen this idea">
+            <Button type="button" variant="outline" aria-label="Reopen idea" className="size-11" disabled={busy} onClick={onReopen}><ArchiveRestoreIcon aria-hidden /></Button>
+          </Hint>
+        ) : (
+          <Hint text="Close this idea (kept, searchable, can be reopened)">
+            <Button type="button" variant="outline" aria-label="Close idea" className="size-11" disabled={busy} onClick={onClose}><ArchiveIcon aria-hidden /></Button>
+          </Hint>
+        )}
+        <Hint text="Delete permanently (short undo)">
+          <Button type="button" variant="outline" aria-label="Delete" className="size-11 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={onDelete}><Trash2Icon aria-hidden /></Button>
+        </Hint>
+      </div>
+      {canTriage && <p className="max-w-64 text-xs text-muted-foreground lg:text-right">Creates a GitHub issue from the brief. Best once the idea is Ready.</p>}
     </div>
   )
 }
