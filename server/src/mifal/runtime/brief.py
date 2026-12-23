@@ -121,6 +121,10 @@ class BriefContext:
     where_to_look: str = ""
     #: the reviewers' `## Declared stubs` section (issue #532)
     stubs: str = ""
+    #: #1351 (reviewers): the points a person accepted in a "Nothing changed?" review, as bullets
+    accepted: str = ""
+    #: #1351 (Spec review): (sha, state, url) of the `phone-audit` check of the reviewed commit; None = no result yet
+    phone_audit: tuple[str, str, str] | None = None
     #: issue #1309 (planner steps): the owner-accepted rules for the Coder tip of this repo (text only)
     tip_rules: list[str] = field(default_factory=list)
     #: issue #622 (planner steps): the ticket's autonomy level (3 decide for me, 2 ask when it matters, 1 ask everything)
@@ -983,6 +987,35 @@ def _layout_rule_section(ctx: BriefContext) -> str:
             "and say so in your summary. Screenshots you save for the Spec review show the whole page, not the first window.",
         ]
     return _cap("\n".join(out), 6 * 1024 + 400 * len(screens))
+
+
+def _accepted_section(ctx: BriefContext) -> str:
+    """#1351: what a person accepted, so a review does not raise it again."""
+    if not ctx.accepted.strip():
+        return ""
+    return (
+        "## Accepted by the owner\n\nAccepted by the owner. Do not raise these again, unless the code has changed there.\n\n"
+        + ctx.accepted.strip()
+    )
+
+
+def _phone_result_section(ctx: BriefContext) -> str:
+    """#1351: the Spec review reads the result of the phone audit of the reviewed commit, or that there is none yet."""
+    from . import spec_review
+
+    if ctx.role != "reviewer" or not spec_review.is_spec_agent(ctx.step.agent):
+        return ""
+    head = "## Phone audit result\n\n"
+    if ctx.phone_audit is None:
+        return head + "The phone audit has no result yet for this commit."
+    sha, state, url = ctx.phone_audit
+    link = f": {url}" if url else ""
+    return head + (
+        f"The `phone-audit` check of commit {sha[:7]} is {state}{link}. \"Not run\" is then not a finding. "
+        "What the audit does not open (dialogs, for example) may still be named as a `nice_to_have`."
+    ) if state != "pending" else head + (
+        f"The `phone-audit` check of commit {sha[:7]} is still pending{link}. There is no result yet."
+    )
 
 
 def _phone_section(ctx: BriefContext) -> str:
@@ -1909,6 +1942,8 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("net", "Safety net", "runtime", ctx.net_section.strip()),
             ("where_to_look", "Where to look", "runtime", ctx.where_to_look.strip()),
             ("stubs", "Stubs", "runtime", ctx.stubs.strip()),
+            ("accepted", "Accepted by the owner", "runtime", _accepted_section(ctx)),
+            ("phone_result", "Phone audit result", "runtime", _phone_result_section(ctx)),
             ("design", "Design", "runtime", _design_section(ctx)),
             ("phone", "Phone audit", "runtime", _phone_section(ctx)),
             ("missing_rows", "Missing rows", "runtime", _missing_rows_section(ctx)),
@@ -2216,7 +2251,7 @@ _CHECK_RULES = (
 )
 
 
-def build_findings_check_brief(project: Project, run: RunRecord, issue_title: str, findings: list[tuple[int, Finding]]) -> Brief:
+def build_findings_check_brief(project: Project, run: RunRecord, issue_title: str, findings: list[tuple[int, Finding]], accepted: str = "") -> Brief:
     """The "Check findings" step: the numbered blocking findings of a failed join, to be checked against the code."""
     rules = [
         "The working directory is the repository checkout (a git worktree); all paths are relative to it.",
@@ -2234,9 +2269,13 @@ def build_findings_check_brief(project: Project, run: RunRecord, issue_title: st
         who = f" ({', '.join(names)})" if names else ""
         evidence = f"\n   Evidence: {'; '.join(f.evidence)}" if f.evidence else ""
         lines.append(f"{fid}. **blocking**{who}{where}: {f.summary}{evidence}")
+    known = [
+        "", "Accepted by the owner (do not raise these again):", "", accepted.strip(),
+        "If a finding is one of these, answer `not_confirmed` with the reason \"this is the accepted one\".",
+    ] if accepted.strip() else []
     parts = [
         f"# Check findings: {issue_title}", "",
-        f"Run #{run.seq} of issue #{run.ticket}. Blocking findings to check:", "", *lines,
+        f"Run #{run.seq} of issue #{run.ticket}. Blocking findings to check:", "", *lines, *known,
         "", "Return `{\"answers\": [{\"id\": <id>, \"status\": \"confirmed|not_confirmed|unclear\", "
         "\"reason\": \"...\", \"looked_at\": [\"path\"]}]}`.",
     ]

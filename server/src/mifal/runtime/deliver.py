@@ -14,7 +14,7 @@ from typing import Any, TypeVar
 from .states import is_succeeded_or_failed
 from ..risk_diff import facts_from_git, risk_section, score
 from ..schemas import PlannerOutput, RiskRules, PrRef, ReplacedPr, RunRecord, StepRecord, VerdictOutput, pr_url_from_issue
-from . import integration
+from . import finding_merge, integration
 from .commit_msg import FINAL_DETAIL, branch_commit_message
 from .paths import OUTPUT_MD, VERDICT_JSON, RuntimePaths, issue_branch
 from ..github.undraft import undraft
@@ -343,6 +343,17 @@ def _open_findings(env: DeliverEnv, record: RunRecord) -> list[str]:
     return out + [""]
 
 
+def _accepted_section(record: RunRecord) -> list[str]:
+    """#1351: the points a person accepted in a "Nothing changed?" review, with who and why: nothing is hidden."""
+    if not record.accepted_findings:
+        return []
+    return [
+        "## Accepted by the owner", "",
+        "These points were left as they are on purpose; a person accepted them:", "",
+        finding_merge.accepted_lines(record.accepted_findings), "",
+    ]
+
+
 def _nice_to_have(env: DeliverEnv, record: RunRecord, steps: list[StepRecord]) -> list[str]:
     out: list[str] = []
     for s in steps:
@@ -397,6 +408,7 @@ def pr_body(env: DeliverEnv, record: RunRecord, stacked_on_pr: int | None = None
     if record.where_to_look is not None:
         out.append(render_markdown(record.where_to_look))
     out += _open_findings(env, record)
+    out += _accepted_section(record)
     out += risk_section(record.risk_diff, record.risk)
     plan = _plan(env, record)
     if plan:
