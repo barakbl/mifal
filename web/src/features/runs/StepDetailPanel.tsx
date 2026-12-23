@@ -4,7 +4,7 @@ import { RotateCcwIcon } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
-import type { CoderTip, ModelChange, ContextReport, DecisionChange, StepRecord, TipEffortRecord } from '@/lib/api/types'
+import type { CoderTip, ModelChange, ContextReport, DecisionChange, StepRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
 import { formatTokenSummary, totalTokens } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CheckResultView } from './CheckResultView'
@@ -95,7 +95,7 @@ function PromptPane({ text, jump }: { text: string; jump: PromptJump | null }) {
   )
 }
 
-export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null, prUrl = null, decisionChanges, coderTip, coderRan, modelChange, tipEffort }: { ticket: string; seq: number; step: StepRecord; base?: string | null; prUrl?: string | null; decisionChanges?: DecisionChange[]; coderTip?: CoderTip | null; coderRan?: StepRecord | null; modelChange?: ModelChange | null; tipEffort?: TipEffortRecord | null }) {
+export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step, base = null, prUrl = null, decisionChanges, coderTip, coderRan, modelChange, tipEffort, tipModel }: { ticket: string; seq: number; step: StepRecord; base?: string | null; prUrl?: string | null; decisionChanges?: DecisionChange[]; coderTip?: CoderTip | null; coderRan?: StepRecord | null; modelChange?: ModelChange | null; tipEffort?: TipEffortRecord | null; tipModel?: TipModelRecord | null }) {
   const q = useStepDetail(ticket, seq, step.id)
   const d0 = q.data
   // structured sections replace the raw Output tab (the same text, rendered with more context)
@@ -157,7 +157,7 @@ export const StepDetailPanel = memo(function StepDetailPanel({ ticket, seq, step
         </p>
       )}
       {modelChange && <ModelChangeLine change={modelChange} />}
-      {step.role === 'coder' && coderTip && <CoderTipLine tip={coderTip} ran={step.model || step.effort ? step : coderRan} applied={tipEffort} />}
+      {step.role === 'coder' && coderTip && <CoderTipLine tip={coderTip} ran={step.model || step.effort ? step : coderRan} applied={tipEffort} appliedModel={tipModel} />}
       {tab !== 'context' && ctxQ.data && ctxQ.data.warnings.length > 0 && <ContextWarnings warnings={ctxQ.data.warnings} />}
       {step.node_type === 'check' && <CheckStepInfo step={step} base={base} prUrl={prUrl} />}
       {step.node_type === 'check' && (step.check_kind === 'net' || step.check_kind === 'net_first') && <NetStepInfo step={step} result={d?.result} />}

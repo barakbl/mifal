@@ -49,6 +49,8 @@ export const ROLE_OUTCOMES: Record<AgentRole, Outcome[]> = {
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 /** #1308: "Use the Planner's effort tip": off | on | compare */
 export type TipEffort = 'off' | 'on' | 'compare'
+/** #1350: "Use the Planner's model tip": off | on | compare */
+export type TipModel = 'off' | 'on' | 'compare'
 export const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 export const RESEARCH_DEFAULT_MODEL = OPUS
 

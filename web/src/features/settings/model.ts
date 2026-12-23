@@ -125,6 +125,7 @@ export function toSettings(form: SettingsForm, base: RuntimeSettings): RuntimeSe
     default_model: form.model_choice === CUSTOM_MODEL ? form.custom_model.trim() : form.model_choice,
     default_effort: base.default_effort,
     tip_effort: base.tip_effort,
+    tip_model: base.tip_model,
     limits: {
       agent_timeout_s: same('agent_timeout_min') ? base.limits.agent_timeout_s : Math.round(Number(form.agent_timeout_min) * 60),
       agent_max_turns: Number(form.agent_max_turns),

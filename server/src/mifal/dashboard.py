@@ -27,6 +27,7 @@ from sqlmodel import Session, col, func, select
 
 from .dashboard_tips import model_tip_groups
 from .dashboard_effort import effort_comparison
+from .dashboard_model import model_comparison
 from .runtime.states import LISTED_ACTIVE, is_finished
 from . import features
 from . import home as home_mod
@@ -692,6 +693,9 @@ def build_dashboard(hub: Hub, q: DashQuery) -> DashboardResponse:
         attention=attention,
         reviewers=_reviewer_rows(current),
         effort_comparison=effort_comparison([
+            (RuntimePaths(r.repo.project), r.run.ticket, r.run.seq) for r in current if r.run.kind != "explore"
+        ]),
+        model_comparison=model_comparison([
             (RuntimePaths(r.repo.project), r.run.ticket, r.run.seq) for r in current if r.run.kind != "explore"
         ]),
         model_tips=model_tip_groups([

@@ -43,6 +43,7 @@ from ..config import Project
 from ..db import Check, CheckRun, FollowUp, IssueRow
 from ..schemas import (
     TipEffortRecord,
+    TipModelRecord,
     AcceptedFinding,
     ShotsWaiver,
     SETUP_TARGET,
@@ -3519,6 +3520,23 @@ class RunExecutor:
                 step=step.id, mode=record.mode, **{"from": record.from_, "to": record.to},
             )
 
+    def _record_tip_model(self, step: StepRecord, record: TipModelRecord | None) -> None:
+        """Issue #1350: keep what the model tip decided in `run.json` once per run (the first Coder step's record stays,
+        so a run that has started keeps its model, even with the tip off, which is recorded as mode "off" and ignored by the
+        run page and the dashboard); say it once when it raised the model."""
+        r = self.record
+        if r.tip_model is not None:
+            return
+        if record is None:  # the tip was off: pin that too, so turning it on mid-run changes no later Coder step
+            r.tip_model = TipModelRecord(mode="off", hard=False, group="easy", from_=step.model, to=step.model, reason="off: unchanged")
+            return
+        r.tip_model = record
+        if record.group == "opus" and not record.own_setting and record.reason.startswith("raised"):
+            self._event(
+                "tip.model", f"{step.node_name}: the Coder runs on Opus (raised from Sonnet by the tip)",
+                step=step.id, mode=record.mode, **{"from": record.from_, "to": record.to},
+            )
+
     def _apply_model_changes(self, step: StepRecord) -> None:
         """Issue #832: the owner's changes made since the last Coder step first apply to this step; record them."""
         r = self.record
@@ -3542,10 +3560,12 @@ class RunExecutor:
         step.model = node.model or (meta.model if meta else None) or env.settings.default_model
         step.effort = resolve_effort(node.effort, meta, env.settings.default_effort, step.model)  # type: ignore[assignment]
         if role == "coder":  # issue #832: the ticket's own model and effort win, from this step on
-            step.model, step.effort, tip_record = model_override.resolve_for_ticket_decision(  # type: ignore[assignment]
-                env.engine, int(r.ticket), node.model, node.effort, meta, env.settings, r.coder_tip,
+            settings = model_override.pin_tip_model(env.settings, r.tip_model)  # #1350: decided once per run
+            step.model, step.effort, tip_record, model_record = model_override.resolve_for_ticket_decision(  # type: ignore[assignment]
+                env.engine, int(r.ticket), node.model, node.effort, meta, settings, r.coder_tip,
             )
             self._record_tip_effort(step, tip_record)
+            self._record_tip_model(step, model_record)
             self._apply_model_changes(step)
             await self._unfinished_merge(step)
         stat = await self._diff_stat() if node.paths or role == "reviewer" else None

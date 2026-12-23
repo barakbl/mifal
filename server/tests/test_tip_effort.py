@@ -90,7 +90,7 @@ def test_compare_even_runs_high_and_odd_stays():
 
 
 def test_an_opus_tip_is_hard_even_at_low_effort_and_the_model_never_changes():
-    model, effort, rec = mo.resolve_coder_decision(None, None, None, settings("on"), None, None, LOW_OPUS, 2)
+    model, effort, rec, _ = mo.resolve_coder_decision(None, None, None, settings("on"), None, None, LOW_OPUS, 2)
     assert effort == "high" and model == "claude-sonnet-5-6" and rec is not None and rec.hard
 
 

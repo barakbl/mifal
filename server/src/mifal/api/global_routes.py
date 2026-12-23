@@ -23,6 +23,7 @@ from .. import dashboard as dashboard_mod
 from .. import time_report as time_report_mod
 from .. import features
 from .. import fs_browse as fs_browse_mod
+from .. import settings as settings_mod
 from .. import skills as skills_mod
 from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
@@ -468,6 +469,9 @@ def get_settings(request: Request) -> GlobalSettings:
 @router.put("/settings")
 async def put_settings(body: GlobalSettings, request: Request) -> GlobalSettings:  # on the loop: notify() wakes asyncio events
     hub = get_hub(request)
+    conflict = settings_mod.tip_conflict(body.tip_effort, body.tip_model)  # #1350: one comparison at a time
+    if conflict:
+        raise HTTPException(409, conflict)
     saved = home_mod.save_global_settings(hub.home, body)
     hub.slots.notify()  # a larger global cap lets waiting repos start now, not on their next tick
     for ctx in hub.contexts():

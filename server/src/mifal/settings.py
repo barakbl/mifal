@@ -99,6 +99,7 @@ def effective_settings(
         default_model=repo.default_model or global_.default_model,
         default_effort=repo.default_effort or global_.default_effort,
         tip_effort=repo.tip_effort or global_.tip_effort,
+        tip_model=repo.tip_model or global_.tip_model,
         limits=limits,
         env_allow=list(dict.fromkeys(repo.env_allow)),
         learn_from_runs=repo.learn_from_runs if repo.learn_from_runs is not None else global_.learn_from_runs,
@@ -128,6 +129,17 @@ def effective_settings(
         acceptance_max_cost_usd=repo.acceptance_max_cost_usd or 2.0,
         acceptance_max_rounds=repo.acceptance_max_rounds or 3,
     )
+
+
+def tip_conflict(effort: str | None, model: str | None) -> str | None:
+    """Issue #1350: one comparison at a time. The sentence when the effort tip and the model tip are both on Compare
+    (the page and the API 409 say it the same way), else None."""
+    if effort == "compare" and model == "compare":
+        return (
+            "Only one comparison at a time: the effort tip and the model tip can't both be on Compare, "
+            "or nobody can tell which one helped. Set one of them to Off or On."
+        )
+    return None
 
 
 def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSettings:

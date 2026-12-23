@@ -35,6 +35,8 @@ import { ProductionSection } from './ProductionSection'
 import { PublishSection } from './PublishSection'
 import { SandboxesSection } from './SandboxesSection'
 import { TipEffortRow } from './TipEffortRow'
+import { TipModelRow } from './TipModelRow'
+import { effectiveTip } from './TipRow'
 import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, ReuseAgentTestsRow, StackUmbrellasRow, TestsInRow, TextRow, WebAccessRow, WebAskRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
@@ -271,6 +273,9 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
   const inheritedModel = global.data?.default_model ?? view.effective.default_model
   const globalEffort = global.data ? global.data.default_effort : view.effective.default_effort
   const globalTip = (global.data ? global.data.tip_effort : view.effective.tip_effort) ?? 'off'
+  const globalTipModel = (global.data ? global.data.tip_model : view.effective.tip_model) ?? 'off'
+  const effortTipNow = effectiveTip(values.tip_effort, globalTip)  // #1350: one comparison at a time
+  const modelTipNow = effectiveTip(values.tip_model, globalTipModel)
   const detected = summary.github
 
   return (
@@ -313,7 +318,8 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
             <MoveModelsCard repo={repo} />
             <ModelRow values={values} set={set} errors={errors} inheritLabel={`Inherit (${inheritedModel})`} />
             <EffortRow values={values} set={set} inheritLabel={`Inherit (global: ${globalEffort ?? 'model default'})`} />
-            <TipEffortRow values={values} set={set} inheritLabel={`Inherit (global: ${globalTip})`} />
+            <TipEffortRow values={values} set={set} inheritLabel={`Inherit (global: ${globalTip})`} inheritedValue={globalTip} otherCompare={modelTipNow === 'compare'} />
+            <TipModelRow values={values} set={set} inheritLabel={`Inherit (global: ${globalTipModel})`} inheritedValue={globalTipModel} otherCompare={effortTipNow === 'compare'} />
             {LIMIT_KEYS.map((k) => <NumRow key={k} spec={SPECS[k]} values={values} set={set} errors={errors} inherit={inheritedLimits[k]} />)}
           </SectionCard>
 

@@ -170,6 +170,31 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).tip_effort).toBe('compare')
   })
 
+  it('has a "Use the Planner\'s model tip" select (Off, On, Compare) and saves the choice (#1350)', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const trigger = await screen.findByTestId('settings-tip-model')
+    expect(trigger).toHaveTextContent('Off')
+    expect(screen.queryByTestId('row-tip-model-conflict')).toBeNull()
+    await userEvent.click(trigger)
+    expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Off', 'On', 'Compare'])
+    await userEvent.click(screen.getByRole('option', { name: 'Compare' }))
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).tip_model).toBe('compare')
+  })
+
+  it('refuses two comparisons at once: Compare is disabled in the other row, with the reason (#1350)', async () => {
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    await userEvent.click(await screen.findByTestId('settings-tip-effort'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Compare' }))
+    expect(screen.getByTestId('row-tip-model-conflict')).toHaveTextContent("Only one comparison at a time")
+    await userEvent.click(screen.getByTestId('settings-tip-model'))
+    expect(await screen.findByRole('option', { name: 'Compare' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('option', { name: 'On' })).not.toHaveAttribute('aria-disabled', 'true')
+  })
+
   it('has a Learn from runs switch (on by default) and saves it off', async () => {
     m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })

@@ -9,7 +9,7 @@ import { ReviewAnswers, ReviewForm } from '@/features/review/ReviewForm'
 import { recommendedOption } from '@/features/review/QuestionOptions'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_LABEL, RISK_STYLE } from '@/features/review/lib'
-import type { CoderTip, ModelChange, Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord, TipEffortRecord } from '@/lib/api/types'
+import type { CoderTip, ModelChange, Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
 import { CodeBlock, CopyButton, SectionLabel } from './common'
@@ -145,10 +145,10 @@ export function ModelChangeLine({ change }: { change: ModelChange }) {
 }
 
 /** #827: the Planner's advice next to what ran; `why` is the reason. Advice only. */
-export function CoderTipLine({ tip, ran, applied }: { tip: CoderTip; ran?: Pick<StepRecord, 'model' | 'effort'> | null; applied?: TipEffortRecord | null }) {
+export function CoderTipLine({ tip, ran, applied, appliedModel }: { tip: CoderTip; ran?: Pick<StepRecord, 'model' | 'effort'> | null; applied?: TipEffortRecord | null; appliedModel?: TipModelRecord | null }) {
   return (
     <p className="text-xs text-muted-foreground" data-testid="coder-tip-line">
-      <span className="font-medium text-foreground/90">{formatCoderTip(tip, ran, applied)}</span>
+      <span className="font-medium text-foreground/90">{formatCoderTip(tip, ran, applied, appliedModel)}</span>
       {tip.why && <span> · {tip.why}</span>}
     </p>
   )

@@ -232,6 +232,16 @@ describe('formatCoderTip', () => {
     expect(formatCoderTip(tip, { model: 'claude-sonnet-5-5', effort: 'medium' }, stays)).toBe('Tip: opus · high, ran: sonnet · medium (compare: stays on medium)')
     expect(formatCoderTip(tip, ran, { ...raised, reason: 'already at high', from: 'high' })).toBe('Tip: opus · high, ran: sonnet · high')
   })
+  it('says why the Coder ran on this model (#1350)', () => {
+    const ran = { model: 'claude-opus-5-5', effort: 'high' } as const
+    const raised = { mode: 'on', hard: true, group: 'opus', from: 'claude-sonnet-5-5', to: 'claude-opus-5-5', reason: 'raised to opus by the tip' } as const
+    expect(formatCoderTip(tip, ran, null, raised)).toBe('Tip: opus · high, ran: opus · high (raised by the tip)')
+    const stays = { mode: 'compare', hard: true, group: 'sonnet', from: 'claude-sonnet-5-5', to: 'claude-sonnet-5-5', reason: 'compare: stays on sonnet' } as const
+    expect(formatCoderTip(tip, { model: 'claude-sonnet-5-5', effort: 'high' }, null, stays)).toBe('Tip: opus · high, ran: sonnet · high (compare: stays on Sonnet)')
+    expect(formatCoderTip(tip, ran, null, { ...raised, own_setting: true })).toBe('Tip: opus · high, ran: opus · high (your setting)')
+    const effortRaised = { mode: 'on', hard: true, group: 'high', from: 'medium', to: 'high', reason: 'raised to high by the tip' } as const
+    expect(formatCoderTip(tip, ran, effortRaised, raised)).toBe('Tip: opus · high, ran: opus · high (raised by the tip)')
+  })
   it('picks the last Coder step that ran', () => {
     expect(lastCoderRun(steps.filter((s) => s.role !== 'coder'))).toBeNull()
   })
