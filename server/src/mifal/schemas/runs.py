@@ -142,6 +142,7 @@ class RunRecord(WebRunState, RunOriginFields):
     main_merges: list[str] = Field(default_factory=list)  # #370: main shas merged in because the failing tests pass on main
     clean_merges: list[str] = Field(default_factory=list)  # #1314: main shas merged in cleanly before CI
     conflict_rounds: dict[str, int] = Field(default_factory=dict)  # #579: branch head + conflicted files -> times sent to the Coder
+    stability_rounds: int = 0  # #1373: times a changed test that is not stable went back to the Coder from the `ci` step (at most 2)
     retro: RetroRecord | None = None
     #: `verify` runs only
     verify: VerifyInfo | None = None

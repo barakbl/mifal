@@ -70,6 +70,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
     "agent-coder.md": frozenset({
         "f8ae92b50d58b3bd841331a3b065b23a591543307545bb5eed0f95ebfefb883d",  # #624: commits the fragment
         "790d576a0cb90deeb0c41c20ff61d314efcdbaead7d34b674cace620abae2cec",  # what makes a test flaky: the clock and the background jobs
+        "6d5b09b784597e5c458fba4930e09a426c6e84c048d266fce2a5db3d3a99eb75",  # #1373: no short number checked as missing from a whole dump
     }),
     "agent-reviewer.md": frozenset({
         # every version since the first: the list began with #624, so a repo set up before it kept its first reviewer for good
@@ -134,7 +135,7 @@ _SEED_UPDATE_NOTES = {
     "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain; it may also write one fact check, which the owner approves before it runs without network; an own action names its note, and a ticket draft has a title, the problem, the runs and what done means; a look also writes three plain texts for the owner: in short, what you get and the risk",
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
-    "agent-coder.md": "the Coder commits the API contract and knows what makes a test flaky",
+    "agent-coder.md": "the Coder commits the API contract, knows what makes a test flaky and does not check a short number as missing from a whole dump",
     "agent-reviewer.md": "the reviewer checks feature toggles, the API contract, undeclared placeholders and what makes a test flaky",
     "agent-spec.md": "the Spec review checks the API contract and the plan's layout, and reads a design's shots as .webp or .png, reads the built shots of its run, says what the list left out, and answers the ticket's surface as a requirement",
 }

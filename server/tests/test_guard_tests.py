@@ -80,3 +80,9 @@ def test_the_three_known_quick_rule_tests_of_this_repo_are_guards():
 def test_the_summary_names_the_files_and_the_time():
     text = guard_tests.summary(["server/tests/test_a.py", "web/src/b.test.ts"], 1.234)
     assert text == "Ran 2 repo-wide guard test files in 1.2 s: test_a.py, b.test.ts. CI runs the rest"
+
+
+def test_the_static_check_for_flaky_habits_is_a_guard_test_of_this_repo():
+    """#1373: the check on sleeps and short numbers runs in the Tests step before the PR, not only in CI."""
+    root = Path(__file__).resolve().parents[2]
+    assert "server/tests/test_test_infra.py" in guard_tests.find(root)

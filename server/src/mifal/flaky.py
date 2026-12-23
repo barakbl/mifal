@@ -194,7 +194,7 @@ def known_flaky(engine: Engine, test_ids: list[str], now: datetime | None = None
 
 SOURCE_TEXT = {"retry": "a CI retry", "rerun": "a CI rerun", "quarantine-job": "the CI quarantine job",
                "check": "a local check", "repair": "a repair step", "nightly": "the nightly flake hunt",
-               "base": "a base-commit run"}
+               "base": "a base-commit run", "stability": "the stability job"}
 
 
 def get(engine: Engine, test_id: str) -> FlakyTest | None:

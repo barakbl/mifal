@@ -4,6 +4,8 @@
 
 - No `time.sleep` to wait for something: wait for the event, or poll with a deadline.
 - No assertion on elapsed seconds outside a `perf` / `timing` test.
+- Don't check that a short number or word is missing from a whole dump, page or environment (`"83" not in json.dumps(x)`): random IDs and
+  times in it can contain it. Check the field or text that matters. `test_test_infra.py` rejects it, and new sleeps (`# flaky-ok: <reason>` for one that must stay).
 - No hand-written run under a live runtime: use the harness's `run_to_idle` (`server/tests/engine_stubs.py`).
 - The engine stands still in tests: name the loops a test needs (`@pytest.mark.engine("scheduler")`, `Harness.loops`), and
   ask for the rest (`sync_now()`, `tick(live)`). Never start all of them.
