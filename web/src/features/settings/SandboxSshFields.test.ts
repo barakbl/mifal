@@ -24,8 +24,8 @@ describe('sshReady', () => {
 })
 
 describe('disk size', () => {
-  it('needs a size above zero', () => {
-    expect(sshErrors({ ...ok, min_disk_mb: 0 }).min_disk_mb).toBe('Enter a size')
+  it('needs a size; 0 turns the check off and is valid', () => {
+    expect(sshErrors({ ...ok, min_disk_mb: 0 }).min_disk_mb).toBeUndefined()
     expect(sshErrors({ ...ok, min_disk_mb: Number.NaN }).min_disk_mb).toBe('Enter a size')
     expect(sshReady({ ...ok, min_disk_mb: 512 })).toBe(true)
   })

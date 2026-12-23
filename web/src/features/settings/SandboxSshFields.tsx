@@ -29,7 +29,7 @@ function dirError(value: string): string {
 }
 
 function diskError(value: number): string {
-  return Number.isInteger(value) && value > 0 ? '' : 'Enter a size'
+  return Number.isInteger(value) && value >= 0 ? '' : 'Enter a size'
 }
 
 function portError(value: number | null, required: boolean): string {
@@ -60,9 +60,9 @@ function toPort(raw: string): number | null {
   return /^\d+$/.test(t) ? Number.parseInt(t, 10) : Number.NaN
 }
 
-/** Disk size: empty is 0 and other text is NaN; both fail the size check. */
+/** Disk size: empty or non-numeric text is NaN, which fails the size check; an explicit 0 is valid (it turns the check off). */
 function toDisk(raw: string): number {
-  return toPort(raw) ?? 0
+  return toPort(raw) ?? Number.NaN
 }
 
 function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: React.ReactNode }) {
@@ -98,7 +98,7 @@ export function SandboxSshFields({ repo, value, onChange, template }: {
     const typed = raw[k]
     const v = value[k]
     if (typed !== undefined && Object.is(parse(typed), v)) return typed
-    return v === null || v === undefined ? '' : String(v)
+    return v === null || v === undefined || Number.isNaN(v) ? '' : String(v)
   }
   const setNumber = (k: 'remote_port' | 'ssh_port' | 'min_disk_mb', text: string, n: number | null) => {
     setRaw((r) => ({ ...r, [k]: text }))
@@ -149,7 +149,7 @@ export function SandboxSshFields({ repo, value, onChange, template }: {
           <Input aria-label="Key file" value={value.identity_file} onChange={(e) => set({ identity_file: e.target.value.trim() })} className="font-mono max-md:h-11" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
         </Field>
       </div>
-      <details className="rounded-lg border text-xs">
+      <details className="rounded-lg border text-xs" open={touched && !!errors.min_disk_mb ? true : undefined}>
         <summary className="cursor-pointer px-3 py-2 font-medium">Advanced</summary>
         <p data-testid="sandbox-ssh-advanced-hint" className="border-t px-3 pt-3 text-muted-foreground">
           Address and Ship are used only for the checks and the config block. They are not saved in sandbox.yaml, so Edit shows them at their defaults.
