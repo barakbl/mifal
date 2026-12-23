@@ -50,7 +50,18 @@ const DETAIL = {
   same_source: [{ id: `repos/${REPO}/_hub`, title: MAP.notes[0].title, weight: 1, label: 'run-212' }], same_paths: [],
 }
 
-async function stub(page: Page, mode: 'ok' | 'hold' | 'gone' = 'ok') {
+const LONG_ID = 'tests/test_schemas_package.py::test_modules_are_small_and_do_not_import_the_private_helpers_of_other_modules_xxxxxxxx'
+const LONG_PATH = 'repos/barakbl/mifal/conventions/a_very_long_directory_name_without_any_break/another_very_long_directory_name/note_file.md'
+const LONG = {
+  ...DETAIL,
+  note: { ...DETAIL.note, path: LONG_PATH, sources: [`run-${'9'.repeat(70)}`] },
+  body_md: `# T\n\nSee \`${LONG_ID}\` and ${LONG_ID}\n\n\`\`\`\n${LONG_ID} ${LONG_ID}\n\`\`\``,
+  why: `Because \`${LONG_ID}\` failed.`, solves: `It keeps ${LONG_PATH} right.`, evidence: [LONG_ID, LONG_PATH], paths: [LONG_PATH, LONG_ID],
+  history: [{ commit: 'a1b2c3d', date: '2026-12-01T09:00:00Z', msg: LONG_ID, diff: `@@ -1 +1 @@\n+${LONG_ID}${LONG_ID}` }],
+  log: [LONG_ID], rechecks: [{ date: '2026-12-01T09:00:00Z', result: 'confirmed', reason: LONG_ID, commit: 'a1b2c3d' }],
+}
+
+async function stub(page: Page, mode: 'ok' | 'hold' | 'gone' = 'ok', detail: typeof DETAIL = DETAIL) {
   const calls: string[] = []
   let queued = false
   let release: () => void = () => undefined
@@ -63,7 +74,7 @@ async function stub(page: Page, mode: 'ok' | 'hold' | 'gone' = 'ok') {
     if (req.method() === 'POST') { queued = true; return route.fulfill({ status: 202, json: { queued: true, position: 2 } }) }
     if (mode === 'hold') await held
     if (mode === 'gone' || req.url().endsWith(GONE)) return route.fulfill({ status: 404, json: { detail: `${GONE} is not in the vault`, code: 'not_found' } })
-    return route.fulfill({ json: { ...DETAIL, note: { ...DETAIL.note, recheck_pending: queued } } })
+    return route.fulfill({ json: { ...detail, note: { ...detail.note, recheck_pending: queued } } })
   })
   return { calls, release }
 }
@@ -215,6 +226,72 @@ test.describe('brain map side panel', () => {
     expect(Math.round(box.x)).toBe(0)
     expect(box.height).toBeLessThan(780)
     expect(await noHorizontalScroll(page)).toBe(true)
+  })
+
+  test('the panel never overflows sideways, in every tab, at desktop and phone width', async ({ page }) => {
+    await stub(page, 'ok', LONG)
+    for (const vp of [{ width: 1280, height: 800 }, { width: 360, height: 780 }]) {
+      await page.setViewportSize(vp)
+      await open(page)
+      const p = panel(page)
+      await expect(p.getByTestId('note-overview')).toBeVisible()
+      await expect.poll(async () => { const b = await p.boundingBox(); return b ? Math.round(b.x + b.width) : 0 }).toBe(vp.width)
+      for (const name of ['Overview', 'Usage', 'History', 'Links', 'full']) {
+        if (name === 'full') {
+          await p.getByRole('tab', { name: /overview/i }).click()
+          await p.getByRole('button', { name: /read the full note/i }).click()
+          await expect(p.getByTestId('note-full-text')).toBeVisible()
+        } else {
+          await p.getByRole('tab', { name: new RegExp(name, 'i') }).click()
+          await expect(p.getByTestId(`note-${name.toLowerCase()}`)).toBeVisible()
+        }
+        const bad = await p.evaluate((root) => {
+          const out: string[] = []
+          const rb = root.getBoundingClientRect()
+          for (const el of [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))]) {
+            const h = el as HTMLElement
+            if (h.scrollWidth > h.clientWidth + 0 && !['auto', 'scroll'].includes(getComputedStyle(h).overflowX) && h.clientWidth > 1 && !h.closest('.sr-only, pre')) out.push(`${h.tagName}.${h.className} ${h.scrollWidth}>${h.clientWidth}`)
+            const r = h.getBoundingClientRect()
+            if (r.width > 0 && h.closest('pre,table,[role=tablist]') === null && (r.right > rb.right + 1 || r.left < rb.left - 1)) out.push(`outside: ${h.tagName}.${h.className}`)
+          }
+          return out
+        })
+        expect(bad, `${vp.width}px ${name}`).toEqual([])
+      }
+      await p.getByRole('button', { name: /back to overview/i }).click()
+      const pb = (await p.boundingBox())!
+      for (const b of [p.getByRole('button', { name: /ask about this note/i }), p.getByRole('link', { name: /open in obsidian/i }), p.getByRole('button', { name: /^sources/i }), p.getByRole('button', { name: /re-check now/i })]) {
+        const bb = (await b.boundingBox())!
+        expect(bb.x).toBeGreaterThanOrEqual(pb.x)
+        expect(bb.x + bb.width).toBeLessThanOrEqual(pb.x + pb.width)
+      }
+    }
+  })
+
+  test('on a phone the sheet opens at about half height over the map, and the handle expands it', async ({ page }) => {
+    await stub(page)
+    await page.setViewportSize({ width: 360, height: 780 })
+    await open(page)
+    const p = panel(page)
+    await expect(p.getByTestId('note-overview')).toBeVisible()
+    await expect.poll(async () => { const b = await p.boundingBox(); return b ? Math.round(b.height) : 0 }).toBeGreaterThan(780 * 0.4)
+    await expect.poll(async () => { const b = await p.boundingBox(); return b ? b.height / 780 : 1 }).toBeLessThan(0.6)
+    expect((await p.boundingBox())!.y).toBeGreaterThanOrEqual(780 * 0.4)
+    await expect(page.locator('.react-flow').first()).toBeVisible()
+    const handle = page.getByTestId('note-sheet-handle')
+    await handle.click()
+    await expect(handle).toHaveAttribute('aria-label', 'Collapse note')
+    await expect.poll(async () => ((await p.boundingBox())?.height ?? 0) / 780).toBeGreaterThan(0.8)
+    await handle.click()
+    await expect(handle).toHaveAttribute('aria-label', 'Expand note')
+    await expect.poll(async () => ((await p.boundingBox())?.height ?? 0) / 780).toBeLessThan(0.6)
+    await page.waitForFunction(() => document.getAnimations().every((a) => a.playState === 'finished'))
+    const hb = (await handle.boundingBox())!
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 - 80, { steps: 4 })
+    await page.mouse.up()
+    await expect(handle).toHaveAttribute('aria-label', 'Collapse note')
   })
 
   test('R60 the panel is read-only: the only writes are the re-check and Ask', async ({ page }) => {
