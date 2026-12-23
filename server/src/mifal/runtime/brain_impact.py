@@ -299,6 +299,29 @@ def summary(
     }
 
 
+def window_reached(runtime_root: Path, since: datetime, until: datetime) -> set[str]:
+    """The notes that went into an agent prompt for a reason (`failure` or `paths`, not as filler) in steps that ran
+    between `since` and `until` (the step's `brain.json` modification time)."""
+    from .brain_usage import RELEVANT_REASONS
+
+    out: set[str] = set()
+    if not runtime_root.is_dir():
+        return out
+    for p in runtime_root.glob("*/runs/*/steps/*/" + BRAIN_JSON):
+        try:
+            at = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            continue
+        if not since <= at <= until:
+            continue
+        data = _read_json(p)
+        if not isinstance(data, dict):
+            continue
+        reasons = data.get("reasons") if isinstance(data.get("reasons"), dict) else {}
+        out |= {n for n in data.get("injected") or [] if isinstance(n, str) and reasons.get(n) in RELEVANT_REASONS}
+    return out
+
+
 # ---- the filler rule ----------------------------------------------------------------------------------------
 
 

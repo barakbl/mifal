@@ -115,9 +115,16 @@ A per-repo setting in the repo settings, **Brain > Ask me to approve**:
 
 The Knowledge page lists the notes that merged this way for 7 days under **Merged without approval**, each with **Remove**. Each is recorded in `raw/.auto-merged.json` (the main commit before the merge, and the note's blob after it). Remove (`POST /brain/auto-merged/remove`, body `{id, refusal}`) restores the note as it was before the merge, commits it on main, rebuilds the generated lists and the index, and saves the reason. It answers 404 for a note that is not in the list and 409 `note_changed` when the note was edited after it merged (nothing is undone then). The attention item for brain changes counts only what waits: a merged note is no longer pending.
 
+### Who let a note in (`Mifal-By`)
+
+The merge commit of an approval (`Vault.approve`) is `Approve N note(s)` with a second paragraph, the trailer
+`Mifal-By: owner`, `judge` or `evidence`: you approved, the judge let the notes in (`auto_merge` with `ids`), or the
+evidence check did (`auto_merge` without). The dashboard's Brain section ([dashboard.md](dashboard.md)) reads who let a
+note in from it. Merges from before the trailer have none: their source shows as "not recorded".
+
 ### Refusals
 
-Unticking a note in the approval diff, or removing a merged one, takes one click on a reason: `wrong`, `trivial`, `duplicate`, `out_of_date` or `other` (with a line of text, at most 300 characters). Merge stays disabled until every unticked note has one. Every refusal is saved (`Vault.record_refusal`) as an entry in `raw/feedback/` named `<date>-refused-<note id>`: its frontmatter has `refused: true`, `note_title`, `note_kind`, `code` and `reason`, and its text has the note's title, kind, the reason and the note itself (about 1,500 characters). The feedback entry is not a source to compile (it is marked ingested at once). The raw entries the note was compiled from (its `sources`) are marked **refused** in `raw/.refused.json` instead of compiled: they never wait for the librarian again. **Discard all** records a refusal only for notes that come with a reason.
+Unticking a note in the approval diff, or removing a merged one, takes one click on a reason: `wrong`, `trivial`, `duplicate`, `out_of_date` or `other` (with a line of text, at most 300 characters). Merge stays disabled until every unticked note has one. Every refusal is saved (`Vault.record_refusal`) as an entry in `raw/feedback/` named `<date>-refused-<note id>`: its frontmatter has `refused: true`, `note_title`, `note_kind`, `code`, `reason` and `note_path` (the note's path), and its text has the note's title, kind, the reason and the note itself (about 1,500 characters). The feedback entry is not a source to compile (it is marked ingested at once). The raw entries the note was compiled from (its `sources`) are marked **refused** in `raw/.refused.json` instead of compiled: they never wait for the librarian again. **Discard all** records a refusal only for notes that come with a reason.
 
 Refusing a **retirement** (§13: the re-check or the unused sweep moved a note to `retired/`) means "keep the note". It is
 saved (`Vault.record_keep`) as an entry `<date>-kept-<note id>` with `keeps: true`, `note_title`, `code` and `reason`, and

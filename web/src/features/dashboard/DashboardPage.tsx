@@ -12,6 +12,7 @@ import { useRepos, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { FilterBar, type RepoOption } from './FilterBar'
 import { ActivityPanel } from './ActivityPanel'
+import { BrainSection } from './BrainSection'
 import { ChallengerSection } from './ChallengerSection'
 import { ContextPanel } from './ContextPanel'
 import { FailuresPanel } from './FailuresPanel'
@@ -202,6 +203,7 @@ export default function DashboardPage() {
                 <p className="rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground" data-testid="tip-pick-repo">Pick one repo in the filter to see the post-mortem of its Planner tips.</p>
               )}
             </div>
+            <BrainSection from={win.from} to={win.to} repos={filters.repos} repoOptions={repoOptions} tz={apiParams.tz} />
             <ChallengerSection from={win.from} to={win.to} repos={filters.repos} repoOptions={repoOptions} tz={apiParams.tz} />
           </>
         )}

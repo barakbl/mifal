@@ -1,6 +1,7 @@
 import { SiteHeader } from '@/components/site-header'
 import { LoadError, PageHeader } from '@/features/settings/layout'
 import { useSearchParams } from 'react-router'
+import { BrainHistory } from './BrainHistory'
 import { BrainReview } from './BrainReview'
 import { BrainMapView } from './map/BrainMap'
 import type { KnowledgeView } from './map/MapToolbar'
@@ -25,6 +26,15 @@ export default function KnowledgePage() {
     else next.delete('view')
     return next
   }, { replace: true })
+  if (raw === 'history') {
+    // the rows behind a number of the dashboard's Brain section (#1357): its own page, with a way back
+    return (
+      <div className="min-h-dvh">
+        <SiteHeader />
+        <main className="mx-auto min-w-0 max-w-4xl px-4 py-8 sm:px-6 sm:py-10"><BrainHistory params={params} /></main>
+      </div>
+    )
+  }
   if (view === 'map') {
     // the map fills the window under one toolbar; on a phone it ends above the tab bar
     return (

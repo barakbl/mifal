@@ -32,6 +32,7 @@ from .schemas import (
 from .util import atomic_write, utc_now_iso
 
 ENV_DIR = "MIFAL_BRAIN_DIR"
+BY_TRAILER = "Mifal-By"  # in the merge commit of an approval: who let the notes in (owner, judge or evidence)
 MAIN = "main"
 PENDING = "pending"
 HUB_MAX_WORDS = 1500
@@ -609,6 +610,7 @@ class Vault:
 
     def approve(
         self, req: BrainApproveRequest, repo: str | None = None, *, keep_rest: bool = False, refuse_all: bool = True,
+        by: str = "owner",
     ) -> list[str]:
         """Merge the pending branch minus the unticked notes. Every unticked note's reason goes to raw/feedback/
         (`other` with no text when none was given; with `refuse_all` off only the notes with a reason). With
@@ -617,7 +619,8 @@ class Vault:
 
         With `repo`, only that repo's notes and its `log.md` merge. The other repos' pending notes and logs are kept on
         a fresh pending branch, and the generated root files (`index.md`, root `log.md`) never travel. After the merge
-        the generated index and hub lists are rebuilt (brain_gen)."""
+        the generated index and hub lists are rebuilt (brain_gen). `by` (owner, judge or evidence) goes into the merge
+        commit as a `Mifal-By` trailer: the dashboard's Brain section reads who let a note in from it."""
         from . import brain_gen
 
         with self.lock:
@@ -661,7 +664,9 @@ class Vault:
             merged = [n.id for n in full.notes if n.id in accepted]
             self._ensure_main()
             if self.git("diff", "--name-only", f"{MAIN}...{PENDING}").strip():
-                why = self._merge(PENDING, "--no-ff", "-m", f"Approve {len(merged)} note(s)")
+                why = self._merge(
+                    PENDING, "--no-ff", "-m", f"Approve {len(merged)} note(s)", "-m", f"{BY_TRAILER}: {by}",
+                )
                 if why is not None:
                     # put the notes the drop commit removed back, so none of the waiting notes is lost
                     self.git("reset", "-q", "--hard", tip, cwd=self.worktree)
@@ -729,7 +734,7 @@ class Vault:
             "feedback", f"Refused: {title}", body, repo=repo, stem=f"{utc_now_iso()[:10]}-refused-{path[:-3] if path.endswith('.md') else path}",
             extra={
                 "refused": True, "note_title": title[:200], "note_kind": kind, "code": refusal.code,
-                "reason": refusal.text.strip()[:300], **({"author": author} if author else {}),
+                "reason": refusal.text.strip()[:300], "note_path": path, **({"author": author} if author else {}),
             },
         )
         self.mark_ingested([entry.id])
@@ -877,7 +882,10 @@ class Vault:
             if not eligible:
                 return []
             before = self.git("rev-parse", MAIN).strip()
-            merged = self.approve(BrainApproveRequest(accepted=[n.id for n in eligible]), repo, keep_rest=True)
+            merged = self.approve(
+                BrainApproveRequest(accepted=[n.id for n in eligible]), repo, keep_rest=True,
+                by="judge" if ids is not None else "evidence",
+            )
             stamp = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
             horizon = (now or datetime.now(timezone.utc)) - timedelta(days=30)
             records = [r for r in self._auto_records() if _parse_time(r.get("merged_at")) > horizon]

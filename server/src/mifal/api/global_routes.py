@@ -18,6 +18,7 @@ from .. import doctor as doctor_mod
 from .. import home as home_mod
 from .. import hub as hub_mod
 from .. import templates as templates_mod
+from .. import brain_stats as brain_stats_mod
 from .. import challenger_numbers as challenger_numbers_mod
 from .. import dashboard as dashboard_mod
 from .. import time_report as time_report_mod
@@ -28,6 +29,7 @@ from .. import skills as skills_mod
 from ..runtime.ports import GitHubError
 from ..self_update import SelfUpdater
 from ..schemas import (
+    BrainStats,
     ChallengerNumbers,
     ChallengerOwn,
     TimeReport,
@@ -131,6 +133,27 @@ def get_dashboard(
     except dashboard_mod.DashboardError as exc:
         raise HTTPException(422, str(exc)) from exc
     return dashboard_mod.build_dashboard(get_hub(request), query)
+
+
+@router.get("/dashboard/brain", response_model_by_alias=True)
+def get_brain_stats(
+    request: Request,
+    from_: Annotated[str | None, Query(alias="from")] = None,
+    to: str | None = None,
+    repo: Annotated[list[str] | None, Query()] = None,
+    tz: str | None = None,
+    list_: Annotated[str | None, Query(alias="list")] = None,
+) -> BrainStats:
+    """What entered and left the brain, what was refused, what waits, whether the notes help and whether the judge is
+    right (#1357). With `list=<key>` the rows behind that one number come back in `items`. 422 on a bad window, time
+    zone or list key."""
+    if list_ is not None and list_ not in brain_stats_mod.KEYS:
+        raise HTTPException(422, f"`list` is not one of the numbers: {list_!r}")
+    try:
+        query = dashboard_mod.make_query(from_, to, tz, repo or [], [], None, None, None, None)
+    except dashboard_mod.DashboardError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return brain_stats_mod.build(get_hub(request), query, list_)
 
 
 @router.get("/dashboard/challenger", response_model_by_alias=True)

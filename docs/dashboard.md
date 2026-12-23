@@ -217,6 +217,77 @@ applied and not yet settled; only cards with a dollar unit count. They are drawn
 `state` is `not_enough_data` when a period has fewer than 10 merged tickets (`min_tickets`): the five values are then
 None and `merged_tickets` still says how many there are. It holds per period, per scope and per bucket.
 
+## Brain (`GET /api/dashboard/brain`, issue #1357)
+
+The section "Brain" sits above the Challenger section. It answers in one place what goes into the brain and what comes
+out. Its own endpoint, so `/api/dashboard` does not get slower (the git history is read once and cached by the tip of
+`main`). Query: `from`, `to`, `tz` (as the dashboard), `repo` (repeatable; none = all repos) and `list=<key>`. Only the repo
+and time range filters apply; workflow, status and the other filters do not. No model runs.
+
+**Every number is a list.** The count is `len` of the list behind it, so nothing is counted twice and a number equals the
+list it opens. `list=<key>` returns the rows of one number in `items` (`repo`, `id`, `title`, `at`, `reason`, `exists`);
+every number on the dashboard links to it on the Knowledge page (`?view=history&list=<key>&from=&to=&tz=&repos=`), with the
+window the dashboard resolved. A number links to the Knowledge page of the single filtered repo, else of the first repo.
+
+**Where notes come from.** Notes in and out are read from the vault's git history on `main` (permanent and dated;
+`raw/.auto-merged.json` is pruned after 30 days). A note is a `.md` under `repos/<owner>/<name>/{gotchas,conventions,decisions}/`
+or `topics/` (topics count only when no repo filter is set). Hubs, logs, `index.md` and `BRAIN.md` are not notes. A rename
+keeps a note's identity; a move into `retired/` is a leave, a move out of it an enter. A note that was let in, removed and
+let in again is one note with its last state.
+
+**The window rule.** `start` is the notes present at `from`, `end` the notes present at `to`. A note absent then present
+entered; present then absent left; absent at both ends but with events inside entered and left; present at both ends is
+neither. Each note is attributed by its last enter or leave event, so `start + entered - left = end`, for the window and
+for each week. Weeks start on Monday in `tz` and are clipped to the window; `notes` is the number at the end of the week.
+
+| Row | Key | What it counts | Source |
+|---|---|---|---|
+| Got in | `entered.owner` | notes you approved | the `Mifal-By: owner` trailer of the approval merge commit, a `Restore ` or `Let in ` commit |
+| | `entered.judge` | notes the judge let in | `Mifal-By: judge`, else a `let_in` verdict (`raw/.verdicts.json`) just before the merge |
+| | `entered.evidence` | notes the evidence check let in | `Mifal-By: evidence`, else a record in `raw/.auto-merged.json` with no verdict |
+| | `entered.not_recorded` | notes whose source cannot be proved | merges before the trailer existed |
+| | `entered.total` | all notes that got in | git history |
+| Left | `left.recheck`, `left.use`, `left.challenger` | notes retired by the re-check, by no use, by the Challenger | `retired_by` in the retired note's front matter |
+| | `left.owner` | notes you removed | a `Remove ` commit, or a delete in a `Mifal-By: owner` merge (a delete the librarian proposed and you approved counts as removed by you) |
+| | `left.not_recorded`, `left.total` | other leaves, all leaves | git history |
+| Not let in | `not_let_in.owner` | notes you refused | `raw/feedback/` entries with `refused: true` and no `author` |
+| | `not_let_in.judge` | notes the judge dropped | the same, `author: judge`; refusals you overruled ("Let it in anyway") are skipped |
+| | `not_let_in.evidence` | notes dropped for missing evidence | `dropped` events of `raw/.learning-events.jsonl`, once per title |
+| | `not_let_in.expired` | candidates that expired | `expired` events of the same log, once per title |
+| Waiting now | `waiting.owner` | notes waiting for you | the pending branch (not limited to the window) |
+| | `waiting.second_run` | candidates waiting for a second run | `learning_gate.open_candidates` (not limited to the window) |
+
+A refused note counts once (the newest refusal of that path) and not at all when the note is in the vault at `to`.
+`reasons` holds the top three reason codes of a "Not let in" row. The numbers are `notes.start`, `notes.end` (the lists of
+the notes present then).
+
+**"not recorded", never 0.** A source that did not exist yet shows as `count: null` with `recorded_since`: the trailer
+(`era`: the first commit with `Mifal-By`) for who let a note in or retired it, the first line of the event log for the
+evidence check and expiry, the first refusal or verdict for the judge. A count is null when `recorded_since` is missing
+or is not before `to`. When `recorded_since` is after `from` the section adds "recorded since <date>".
+
+**Do the notes help?** Taken from the Impact measure ([brain.md](brain.md) §11 to §12), not computed again:
+
+- `help.reached`: notes that went into an agent prompt for a reason (`failure` or `paths`, not filler) in the window
+  (`brain_impact.window_reached`, from each step's `brain.json`).
+- `help.unused`: notes in the vault at `to` that are at least 30 days old and were not used in the 30 days before `to`
+  (`last_used` of the usage counters).
+- `help.failures`, `help.with_note`, `help.missed`: failed checks in the window that a note warns about (`brain_impact.scan`),
+  those with the note in the Coder's prompt and those where it was missed. With fewer than 20 failures
+  (`too_few_failures`) the page says "too few to tell".
+
+**Is the judge right?** Hidden (`judge_shown` false) while Auto was never on: no repo has `brain_approval: auto`, and no
+verdict, judge refusal or judge trailer exists. Both numbers show as "3 of 41", not only as a percentage:
+
+- `judge.let_in_wrong` of `judge.let_in`: notes the judge let in during the window that you removed, or the re-check or
+  the Challenger retired, within 60 days (retired for no use is not wrong).
+- `judge.dropped_overruled` of `judge.dropped`: distinct notes the judge dropped in the window (overruled drops
+  included) that you let in anyway, with "Let it in anyway" or later by approving them.
+
+An empty brain (no notes, nothing refused, nothing waiting) shows one sentence and no chart. A source that fails to read
+logs and shows "not recorded" for its numbers; the route does not answer 500. The chart has a text alternative: its label
+and a table for screen readers.
+
 ## Needs you
 
 The dashboard has no "Needs you" list any more. The Failures panel starts with one line: the count of the attention list
