@@ -1,5 +1,5 @@
 import { LoaderCircleIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -89,11 +89,18 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
   }, [form, at, key])
 
   // a step change moves the focus to the step's heading; errors of another step go
+  // The guard opens only once the new step is in the DOM (not when navigate() resolves: the router applies its state in a transition), and
+  // never while rebuild() is still writing entries (`target`). rebuild() and a failed advance() release it themselves.
+  const seen = useRef(at)
+  useLayoutEffect(() => {
+    if (seen.current === at) return
+    seen.current = at
+    if (target === null) moving.current = false
+  }, [at, target])
   const was = useRef(at)
   useEffect(() => {
     if (was.current === at) return
     was.current = at
-    moving.current = false // the step shown changed: a Back or Change has landed
     document.getElementById('form-step')?.focus()
     setErrors((e) => (e && e.step === at ? e : null))
   }, [at])
@@ -122,7 +129,7 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
     void (async () => {
       await navigate({ search: search(at) }, { replace: true, state: { wiz: depth } })
       await navigate({ search: search(to) }, { state: { wiz: depth + 1 } })
-    })().finally(() => { moving.current = false })
+    })().catch((e: unknown) => { moving.current = false; throw e }) // on success the step-change effect releases the guard
   }
   /** Back and Change: through the history when it has the entries, else by replacing the address; so the button and the browser agree. */
   function goTo(to: number) {
