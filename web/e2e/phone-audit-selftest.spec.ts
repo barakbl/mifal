@@ -180,4 +180,12 @@ test.describe('a label wider than its button (#1376)', () => {
     await page.setContent(`<!doctype html><html><head>${STYLE}</head><body>${row('<button style="flex:none;white-space:nowrap">Merge 3 notes now</button>')}</body></html>`)
     expect(await page.evaluate(measureClipped, null)).toEqual([])
   })
+  test('an absolute hit area that is wider than the button is not a spilling label', async ({ page }) => {
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body><button style="position:relative;width:22px;border:0">—<span style="position:absolute;left:-20px;width:60px;height:10px"></span></button></body></html>`)
+    expect(await page.evaluate(measureClipped, null)).toEqual([])
+  })
+  test('a label cut by an ellipsis line further out is judged by that line, not by the control', async ({ page }) => {
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body><p style="width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span role="button" tabindex="0">A long subtitle that is shown whole in a hint</span></p></body></html>`)
+    expect(await page.evaluate(measureClipped, null)).toEqual([])
+  })
 })

@@ -183,7 +183,7 @@ export function TopBar() {
         size={compact ? 'icon' : 'default'}
       >
         <Upload />
-        <span className="max-md:sr-only">Publish</span>
+        <span className={compact ? 'sr-only' : undefined}>Publish</span>
       </Button>
     </Tip>
   )

@@ -221,7 +221,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
               </span></Hint>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
-              {(step.cost_usd > 0 || totalTokens(step.tokens) > 0) && <Hint focusable={false} text={totalTokens(step.tokens) > 0 ? formatTokenSummary(step.tokens) : undefined}><span className={cn('shrink-0 font-mono text-xs text-muted-foreground tabular-nums', totalTokens(step.tokens) > 0 && 'underline decoration-dotted underline-offset-2')} data-testid="step-cost" aria-label={totalTokens(step.tokens) > 0 ? `${formatCost(step.cost_usd)}, ${formatTokenSummary(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
+              {(step.cost_usd > 0 || totalTokens(step.tokens) > 0) && <Hint focusable={false} className="shrink-0" text={totalTokens(step.tokens) > 0 ? formatTokenSummary(step.tokens) : undefined}><span className={cn('shrink-0 font-mono text-xs text-muted-foreground tabular-nums', totalTokens(step.tokens) > 0 && 'underline decoration-dotted underline-offset-2')} data-testid="step-cost" aria-label={totalTokens(step.tokens) > 0 ? `${formatCost(step.cost_usd)}, ${formatTokenSummary(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
             </div>
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>

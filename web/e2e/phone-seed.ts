@@ -34,6 +34,8 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   const seen = await waitFor(async () => (await request.post(`${api()}/issues/70/move`, { data: { to: 'ready', workflow: 'default' } })).status() < 300)
   if (!seen) notes.push('issue 70 never reached the board: no run to look at')
   for (const n of [71, 72, 74]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready', workflow: 'default' } }).catch(() => null)
+  // 80 and 81 sit on the board's Backlog (the other plain cards stay untriaged): the board's "Ticket sheet of a card without a run" opens one of them
+  for (const n of [80, 81]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'backlog', workflow: 'default' } }).catch(() => null)
   const run = await waitFor(async () => {
     const res = await request.get(`${api()}/runs?ticket=70`)
     const list = (await res.json()) as { status?: string; state?: string; seq?: number }[]

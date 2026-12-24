@@ -200,14 +200,16 @@ function Pending({ view }: { view: BrainView }) {
       { onSuccess: () => { setRejected(new Set()); setReasons({}) } },
     )
 
+  // max-md:contents: the bar below sticks inside the nearest box, so a box that starts low on the screen pins the bar under the tab bar;
+  // on phones the boxes up to the page column go away (the section too: its Brain heading can sit low on the screen)
   return (
-    <div data-testid="brain-pending" className="space-y-3">
+    <div data-testid="brain-pending" className="space-y-3 max-md:contents">
       <ul className="space-y-3" aria-label="Pending notes">
         {notes.map((n) => (
           <PendingCard key={n.id} note={n} showProvenance={view.learning_stats != null} accepted={!rejected.has(n.id)} reason={reasons[n.id]} onToggle={() => toggle(n.id)} onReason={(v) => setReasons((r) => ({ ...r, [n.id]: v }))} />
         ))}
       </ul>
-      <div data-testid="approve-bar" className={cn('sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur md:mb-(--safe-bottom)', ABOVE_TAB_BAR)}>
+      <div data-testid="approve-bar" className={cn('sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur md:bottom-[calc(0.75rem+var(--safe-bottom))]', ABOVE_TAB_BAR)}>
         {confirmDiscard ? (
           <>
             <p className="min-w-0 flex-1 basis-48 text-sm font-medium max-md:basis-full" role="alert" data-testid="discard-confirm">
@@ -700,7 +702,7 @@ function BrainBody({ view }: { view: BrainView }) {
   // a fresh pending diff starts with every note ticked
   const key = `${view.pending.branch ?? ''}:${view.pending.created_at ?? ''}:${pending.map((n) => n.id).join(',')}`
   return (
-    <section aria-labelledby="brain-title" data-testid="knowledge-brain" className="space-y-6">
+    <section aria-labelledby="brain-title" data-testid="knowledge-brain" className="space-y-6 max-md:contents">
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 basis-64">
           <h2 id="brain-title" className="text-base font-semibold tracking-tight">Brain</h2>
@@ -740,7 +742,7 @@ function BrainBody({ view }: { view: BrainView }) {
       {view.learning_stats && <LearningCounter stats={view.learning_stats} />}
       {(view.candidates ?? []).length > 0 && <SeenOnce candidates={view.candidates ?? []} />}
       {pending.length > 0 ? (
-        <div>
+        <div className="max-md:contents">
           <h3 className="mb-3 text-sm font-semibold">Pending changes <span className="font-normal text-muted-foreground">({pending.length})</span></h3>
           <Pending key={key} view={view} />
         </div>

@@ -150,6 +150,39 @@ export function measureTargets(arg: string[] | readonly [string[], string | null
 
 /** Runs in the page: text cut by `overflow: hidden` with no ellipsis and no way to see the rest. */
 export function measureClipped(scope?: string | null): Measured[] {
+  // whether the visible text of a control lies outside the control's own box. `scrollWidth` alone also counts an absolute hit area
+  // (touch-target-inline), a screen-reader span and a child cut by its own box, none of which is a label that spills out; the rects of the
+  // real text nodes are measured instead. (Inside the function: Playwright serialises this function alone.)
+  function labelSpills(el: HTMLElement): boolean {
+    const box = el.getBoundingClientRect()
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n.textContent ?? '').trim()) continue
+      let hidden = false
+      for (let p: HTMLElement | null = n.parentElement; p && p !== el.parentElement; p = p.parentElement) {
+        const cs = getComputedStyle(p)
+        if (cs.position === 'absolute' || cs.position === 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || cs.overflowX === 'hidden' || cs.overflowX === 'clip' || (p !== el && (p.clientWidth <= 1 || p.clientHeight <= 1))) { hidden = true; break }
+      }
+      if (hidden) continue
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      const r = range.getBoundingClientRect()
+      if (r.width === 0) continue
+      if (r.right > box.right + 1 || r.left < box.left - 1) {
+      // cut by a box further out (an ellipsis line, a scroller): that box's own rule judges it, not this control
+      let cut = false
+      for (let a: HTMLElement | null = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const acs = getComputedStyle(a)
+        if (acs.overflowX === 'hidden' || acs.overflowX === 'clip' || acs.overflowX === 'auto' || acs.overflowX === 'scroll') {
+          const ab = a.getBoundingClientRect()
+          if (r.right > ab.right + 1 || r.left < ab.left - 1) { cut = true; break }
+        }
+      }
+      if (!cut) return true
+    }
+    }
+    return false
+  }
   const out: Measured[] = []
   const seen = new Set<string>()
   for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
@@ -159,7 +192,7 @@ export function measureClipped(scope?: string | null): Measured[] {
     const hiddenX = cs.overflowX === 'hidden' || cs.overflowX === 'clip'
     const hiddenY = cs.overflowY === 'hidden' || cs.overflowY === 'clip'
     // a button or link whose label is wider than the button (a flex item squeezed under its text): the text spills out of the control or is cut by it
-    if (!hiddenX && !hiddenY && el.matches('button, a[href], [role="button"], [role="tab"]') && cs.textOverflow !== 'ellipsis' && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1 && (el.textContent ?? '').trim() && !el.closest('[data-phone-audit="skip"]')) {
+    if (!hiddenX && !hiddenY && el.matches('button, a[href], [role="button"], [role="tab"]') && cs.textOverflow !== 'ellipsis' && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1 && (el.textContent ?? '').trim() && !el.closest('[data-phone-audit="skip"]') && labelSpills(el)) {
       const text = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)
       const key = `${el.tagName.toLowerCase()}:${text}`
       if (!seen.has(key)) {
