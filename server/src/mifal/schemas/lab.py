@@ -49,6 +49,8 @@ class LabExperiment(BaseModel):
     #: why a paused experiment waits (#1386): the gate's code and its words; empty when it is not paused
     pause_code: Literal["", "usage_limit", "ticket", "hours", "experiment", "budget", "no_runner"] = ""
     pause_reason: str = ""
+    #: #1409: the experiment does not wait for tickets (not a plan field)
+    no_wait: bool = False
     #: #1388: `same_against_same` for the owner's self-check, empty for a real Trial
     self_check: str = ""
 

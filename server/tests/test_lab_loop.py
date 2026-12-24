@@ -20,6 +20,8 @@ from mifal.lab_runner import JobSpec
 from mifal.runtime import lab_loop
 from mifal.runtime.runindex import save_record
 from mifal.runtime.usage_limit import UsageLimit
+from mifal.schemas import RepoSettings
+from mifal.settings import save_repo_settings
 
 NOON = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
 
@@ -172,6 +174,141 @@ def test_after_the_usage_limit_resets_the_real_run_starts_before_the_lab(tmp_pat
         await until(lambda: state(h, i) == "counted", "the Lab runs after the ticket")
         assert seen and all(seq == 2 and started for seq, started in seen)  # the resumed run had started before every job
         assert h.record(n).status != "waiting"
+        await h.rt.stop()
+
+    run(main())
+
+
+# -- an experiment that does not wait for tickets (#1409) -------------------------------------------------------------
+
+
+def test_a_job_runs_in_spite_of_a_running_ticket_when_the_experiment_does_not_wait(tmp_path, runner):
+    async def main():
+        h = make(tmp_path)
+        n = h.issue()
+        await h.rt.start()
+        await h.rt.sync_now()
+        set_status(h, n, "running")
+        i = approved(h.engine, budget_usd=10, no_wait=True)
+        await until(lambda: state(h, i) == "counted", "the experiment counts with a ticket running")
+        assert runner.calls == {"a": 1, "b": 1}
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_paused_experiment_goes_on_after_no_wait_without_a_restart(tmp_path, runner):
+    async def main():
+        h = make(tmp_path)
+        n = h.issue()
+        await h.rt.start()
+        await h.rt.sync_now()
+        set_status(h, n, "running")
+        i = approved(h.engine, budget_usd=10)
+        await until(lambda: lab.get_row(h.engine, i).pause_code == "ticket", "paused for the ticket")
+        before = lab.get_row(h.engine, i).plan_hash
+        lab.set_no_wait(h.engine, REPO, i, True, "owner")
+        await until(lambda: state(h, i) == "counted", "the experiment goes on")
+        row = lab.get_row(h.engine, i)
+        assert row.plan_hash == before
+        assert [(e["kind"], e["who"], e["note"]) for e in lab.events_of(h.engine, i) if e["kind"] == "no_wait"] == [("no_wait", "owner", "on")]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_after_no_wait_is_off_the_running_job_finishes_and_the_next_one_waits_for_the_ticket(tmp_path, runner):
+    async def main():
+        h = make(tmp_path)
+        n = h.issue()
+        await h.rt.start()
+        await h.rt.sync_now()
+        set_status(h, n, "running")
+        i = approved(h.engine, budget_usd=10, no_wait=True)
+        release = runner.holding("a")
+        await until(lambda: runner.begin_event("a").is_set(), "job a begins with the ticket running")
+        lab.set_no_wait(h.engine, REPO, i, False, "owner")
+        release.set()
+        await until(lambda: statuses(h, i).get("a") == "done", "job a finishes")
+        await until(lambda: state(h, i) == "paused", "the next job waits")
+        row = lab.get_row(h.engine, i)
+        assert (row.pause_code, row.pause_reason) == ("ticket", f"ticket #{n} is running")
+        assert "b" not in runner.calls
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_with_no_wait_the_paused_ticket_starts_before_the_first_lab_job(tmp_path, runner):
+    async def main():
+        h = make(tmp_path, loops=("scheduler", "lab"))
+        clock = Clock(datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc))
+        h.rt.usage_limit = UsageLimit(clock)
+        agent = LimitedAgent(h.agents, "Coder", clock=clock)
+        h.ports.agents = agent  # type: ignore[assignment]
+        await h.rt.start()
+        n = h.issue()
+        await h.rt.sync_now()
+        await until(lambda: h.record(n).wait_reason == "usage_limit", "the run waits for the limit")
+        seen: list[tuple[int, bool]] = []
+        original = runner.run
+
+        async def spy(job, ctx):
+            latest = h.rt.index.latest_for_issue(n)
+            seen.append((latest.seq, (latest.ticket, latest.seq) in h.rt._run_tasks or latest.status != "queued"))
+            return await original(job, ctx)
+
+        runner.run = spy  # type: ignore[method-assign]
+        i = approved(h.engine, budget_usd=10, no_wait=True)
+        await until(lambda: lab.get_row(h.engine, i).pause_code == "usage_limit", "the Lab waits for the limit")
+        assert runner.calls == {}
+        clock.at = datetime(2026, 12, 4, 19, 21, 1, tzinfo=ul_tz())  # the window is over
+        await until(lambda: state(h, i) == "counted", "the Lab runs after the ticket")
+        assert seen and all(seq == 2 and started for seq, started in seen)  # the resumed run had started before every job
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_with_no_wait_a_resumed_ticket_that_is_still_queued_holds_the_lab_until_it_runs(tmp_path, runner):
+    async def main():
+        h = make(tmp_path, loops=("scheduler", "lab"), runtime_settings={"max_concurrent": 2})
+        clock = Clock(datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc))
+        h.rt.usage_limit = UsageLimit(clock)
+        agent = LimitedAgent(h.agents, "Coder", clock=clock)
+        held = asyncio.Event()
+        release = asyncio.Event()
+        real = h.agents
+
+        class Holding:
+            """The first real agent call waits until the test lets it go; the others pass."""
+
+            async def run(self, req, on_trace):
+                if req.node_name == "Coder" and not held.is_set():
+                    held.set()
+                    await release.wait()
+                return await real.run(req, on_trace)
+
+        agent.inner = Holding()
+        h.ports.agents = agent  # type: ignore[assignment]
+        await h.rt.start()
+        first, second = h.issue(), h.issue()
+        await h.rt.sync_now()
+        await until(
+            lambda: all(h.record(n).wait_reason == "usage_limit" for n in (first, second)), "both runs wait for the limit"
+        )
+        save_repo_settings(h.project, RepoSettings(max_concurrent=1))  # one slot: the second resumed run must queue
+        i = approved(h.engine, budget_usd=10, no_wait=True)
+        await until(lambda: lab.get_row(h.engine, i).pause_code == "usage_limit", "the Lab waits for the limit")
+        clock.at = datetime(2026, 12, 4, 19, 21, 1, tzinfo=ul_tz())  # the window is over
+        await until(held.is_set, "the first resumed run is at work")
+        await until(
+            lambda: lab.get_row(h.engine, i).pause_reason.endswith("is being resumed after the usage limit"),
+            "the Lab waits for the resumed run that is still queued",
+        )
+        assert runner.calls == {}
+        release.set()
+        await until(lambda: state(h, i) == "counted", "the Lab runs once the tickets have started")
         await h.rt.stop()
 
     run(main())

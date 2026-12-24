@@ -161,6 +161,51 @@ def test_the_writers_call_the_server(fake):
     assert out.exit_code == 0 and fake.calls[-1] == ("POST", "/lab/experiments", {"replicates": 3, "budget_usd": 20.0})
 
 
+WARNING = lab.NO_WAIT_WARNING
+
+
+def test_approve_with_no_wait_sends_the_option_and_prints_the_warning(fake):
+    out = runner.invoke(app, ["lab", "approve", "3", "--no-wait"])
+    assert out.exit_code == 0 and f"warning: {WARNING}" in out.stderr
+    assert fake.calls[-1] == ("POST", "/lab/experiments/3/approve", {"no_wait": True})
+    out = runner.invoke(app, ["lab", "approve", "3"])
+    assert out.exit_code == 0 and "warning" not in out.stderr and fake.calls[-1] == ("POST", "/lab/experiments/3/approve", None)
+    data = json.loads(runner.invoke(app, ["lab", "approve", "3", "--no-wait", "--json"]).stdout)
+    assert data["warnings"] == [WARNING] and "no_wait" in data
+
+
+def test_no_wait_switches_it_on_and_off_and_the_warning_comes_with_on_only(fake):
+    out = runner.invoke(app, ["lab", "no-wait", "3"])
+    assert out.exit_code == 0 and f"warning: {WARNING}" in out.stderr
+    assert fake.calls[-1] == ("POST", "/lab/experiments/3/no-wait", {"on": True})
+    out = runner.invoke(app, ["lab", "no-wait", "3", "--off"])
+    assert out.exit_code == 0 and "warning" not in out.stderr
+    assert fake.calls[-1] == ("POST", "/lab/experiments/3/no-wait", {"on": False})
+    assert json.loads(runner.invoke(app, ["lab", "no-wait", "3", "--json"]).stdout)["warnings"] == [WARNING]
+    assert not json.loads(runner.invoke(app, ["lab", "no-wait", "3", "--off", "--json"]).stdout).get("warnings")
+
+
+def test_a_dry_run_of_no_wait_prints_the_warning_and_calls_nothing(fake, on):
+    out = runner.invoke(app, ["lab", "no-wait", "3", "--dry-run"])
+    assert out.exit_code == 0 and "dry run: would" in out.stdout and f"warning: {WARNING}" in out.stderr
+    out = runner.invoke(app, ["lab", "approve", "3", "--no-wait", "--dry-run"])
+    assert out.exit_code == 0 and f"warning: {WARNING}" in out.stderr and '{"no_wait": true}' in out.stdout
+    data = json.loads(runner.invoke(app, ["lab", "no-wait", "3", "--dry-run", "--json"]).stdout)
+    assert data["dry_run"] is True and data["warnings"] == [WARNING]
+    assert "warning" not in runner.invoke(app, ["lab", "no-wait", "3", "--off", "--dry-run"]).stderr
+    assert fake.calls == []
+
+
+def test_list_and_show_say_that_it_does_not_wait_for_tickets(fake, monkeypatch):
+    from mifal.cli_style import format_lab, format_lab_list
+
+    on_ = {**DETAIL, "state": "paused", "no_wait": True}
+    assert "does not wait for tickets" in "\n".join(format_lab(on_, color=False))
+    assert "does not wait for tickets" in "\n".join(format_lab_list({"items": [on_], "count": COUNT}, color=False))
+    assert "does not wait for tickets" not in "\n".join(format_lab({**on_, "no_wait": False}, color=False))
+    assert "does not wait for tickets" not in "\n".join(format_lab_list({"items": [{**on_, "no_wait": False}], "count": COUNT}, color=False))
+
+
 def test_edit_sends_the_file_as_a_patch(fake, tmp_path):
     f = tmp_path / "e.yaml"
     f.write_text("budget_usd: 50\n")
@@ -207,6 +252,7 @@ def test_with_the_toggle_off_every_command_says_how_to_turn_it_on(fake, tmp_path
     fake.error = ic.ApiError(404, OFF, "feature_off")
     for argv in (["list"], ["bench"], ["show", "3"], ["new", "--file", str(f)], ["new", "--replicates", "3"], ["edit", "3", "--submit"], ["edit", "3", "--new-version"],
                  ["edit", "3", "--file", str(f)], ["approve", "3"], ["stop", "3", "--reason", "x"], ["decide", "3", "adopted", "--note", "x"],
+                 ["approve", "3", "--no-wait"], ["no-wait", "3"], ["no-wait", "3", "--off"], ["no-wait", "3", "--dry-run"], ["approve", "3", "--no-wait", "--dry-run"],
                  ["new", "--template"], ["new", "--file", str(f), "--dry-run"], ["approve", "3", "--dry-run"], ["stop", "3", "--reason", "x", "--dry-run"],
                  ["decide", "3", "adopted", "--note", "x", "--dry-run"], ["edit", "3", "--submit", "--dry-run"]):
         out = runner.invoke(app, ["lab", *argv])
@@ -233,7 +279,7 @@ def test_usage_errors(fake, tmp_path):
     assert fake.calls == []
 
 
-@pytest.mark.parametrize("argv", [["approve", "3"], ["stop", "3", "--reason", "x"], ["decide", "3", "adopted", "--note", "x"]])
+@pytest.mark.parametrize("argv", [["approve", "3"], ["approve", "3", "--no-wait"], ["no-wait", "3"], ["no-wait", "3", "--off"], ["stop", "3", "--reason", "x"], ["decide", "3", "adopted", "--note", "x"]])
 def test_a_mifal_agent_cannot_approve_stop_or_decide(fake, monkeypatch, argv):
     monkeypatch.setenv("MIFAL_AGENT", "1")
     out = runner.invoke(app, ["lab", *argv])

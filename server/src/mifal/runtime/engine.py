@@ -422,6 +422,8 @@ class Runtime:
         self.lab_clock: Callable[[], datetime] = lambda: datetime.now().astimezone()
         #: #1386: tickets whose usage-limit pause is being resumed: their old run is cancelled and the new one not created yet
         self._limit_resuming: set[str] = set()
+        #: (ticket, seq) of runs made by a resume after the usage limit that may still be `queued` (#1409); in memory only
+        self._limit_queued: set[tuple[str, int]] = set()
         #: #1386: ticket number -> merge-stage agent calls in flight (the Coder resolving conflicts or fixing tests)
         self._merge_agents: dict[int, int] = {}
         #: umbrella number -> queued sub-ticket runs that wait only for a slot (set by `_schedule`)
@@ -1723,7 +1725,8 @@ class Runtime:
             try:
                 detail = await self._fresh_issue(int(fresh.ticket))
                 async with self.issue_guard(int(fresh.ticket)):
-                    self.create_run("issue", fresh.ticket, detail, resume=fresh)
+                    new = self.create_run("issue", fresh.ticket, detail, resume=fresh)
+                self._limit_queued.add((new.ticket, new.seq))
             except (ValueError, LookupError, WorkflowInactive) as exc:  # stopped between two steps: nothing to resume from
                 log.warning("usage limit: could not resume #%s: %s", fresh.ticket, exc)
                 fresh.status = "failed"
@@ -1881,6 +1884,27 @@ class Runtime:
                 return f"ticket #{r.ticket} waits for the usage limit and has not started again"
         for t in sorted(self._limit_resuming):
             return f"ticket #{t} is being resumed after the usage limit"
+        return self._queued_after_limit()
+
+    def _queued_after_limit(self) -> str | None:
+        """#1409: a run resumed after the usage limit that is still `queued` and could start now (no free slot yet). The
+        ticket gate held the Lab back for it; an experiment that does not wait for tickets still waits for it. One that
+        is blocked, or in a paused repo, does not hold the Lab."""
+        if not self._limit_queued:
+            return None
+        active = self.index.active()
+        by_key = {(r.ticket, r.seq): r for r in active}
+        self._limit_queued = {k for k in self._limit_queued if k in by_key and by_key[k].status == "queued" and k not in self._run_tasks}
+        if not self._limit_queued or self.is_paused():
+            return None
+        settings = load_settings(self.project)
+        with Session(self.engine) as s:
+            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+        candidates, _ = self._candidates(active, rows, settings, False)
+        startable = {(r.ticket, r.seq) for r in candidates}
+        for key in sorted(self._limit_queued):
+            if key in startable:
+                return f"ticket #{key[0]} is being resumed after the usage limit"
         return None
 
     def _note_slot_waiters(self, waiting: list[RunRecord], rows: dict[int, IssueRow]) -> None:

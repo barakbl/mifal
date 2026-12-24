@@ -131,10 +131,10 @@ def _experiment_gate(rt: Runtime, row: LabExperimentRow, peers: list[Runtime]) -
 
 def may_start(rt: Runtime, row: LabExperimentRow, max_usd: float) -> Gate:
     """May the next job of `row` (it may cost up to `max_usd`) start now? Yes, or no with a code and the reason in plain
-    words. In this order: the usage limit, a ticket, the hours, another experiment, the money."""
+    words. In this order: the usage limit, a ticket (skipped when `row.no_wait`), the hours, another experiment, the money."""
     peers = _peers(rt)
     gate = _usage_gate(rt, peers)
-    if gate.ok:
+    if gate.ok and not row.no_wait:  # an experiment that does not wait for tickets (#1409) skips only this reason
         gate = _ticket_gate(rt, peers)
     if gate.ok:
         spec = load_global_settings(_home(rt)).lab.hours

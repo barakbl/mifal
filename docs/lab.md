@@ -63,6 +63,7 @@ only the question, background and budget. The error names every missing field at
 |---|---|
 | draft → waiting (`mifal lab edit ID --submit`) | a person or an agent, when the draft is complete |
 | waiting → running (`approve`) | a person only; locks the plan |
+| "does not wait for tickets" on or off (`approve --no-wait`, `no-wait ID [--off]`) | a person only; only while running or paused |
 | running ⇄ paused, running → counted | code only: the loop `mifal-lab` (see "The gate") |
 | waiting / running / paused → stopped (`stop --reason`) | a person only |
 | counted → decided (`decide adopted\|rejected\|new_experiment --note`) | a person only |
@@ -189,6 +190,19 @@ tickets, so it shares their usage limit, and it gives way. The answer is no when
 A ticket that only waits (for its blocker, for the owner, for a merge, or for CI or its turn in the merge stage) does not count, and neither does the queue of a paused
 repo: otherwise one waiting ticket would stop the Lab for days. "Could start now" is the scheduler's own rule, in one method that both
 use, so the two cannot disagree. A ticket's explore run is named as such.
+
+### Run anyway: `--no-wait` (#1409)
+
+On a day with many tickets an experiment can wait for hours. A person can set **one experiment** to not wait for tickets: at
+approval (`mifal lab approve ID --no-wait`) or later while it is `running` or `paused` (`mifal lab no-wait ID`, and
+`mifal lab no-wait ID --off` to wait again). It is off by default, and a new version or a replication starts with it off.
+A change counts from the next job on: a job that runs finishes, and a paused experiment goes on at the next look of the loop.
+
+It skips **only** the `ticket` reason. `usage_limit` still waits, also for the tickets the limit paused (they start again first,
+also when a resumed run is still queued for a free slot); `hours`, `experiment` (one job at a time) and `budget` stay as they are.
+Both commands say: "This experiment now shares your Claude usage limit with running tickets. If the limit is reached, tickets
+pause too." The option is not part of the plan (`plan_hash` does not move); a `no_wait` event in the list says who switched it,
+and when. `mifal lab show` and `mifal lab list` say "does not wait for tickets", also with `--json` (`no_wait`). An agent is refused.
 
 ## Hours
 
