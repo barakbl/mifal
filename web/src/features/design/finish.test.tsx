@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, HttpError } from '@/lib/api/client'
 import type {
-  BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, Requirement, ReviewState, SplitDraft, SplitProposal, StudioState,
+  BriefState, DesignOptionState, FinishGate, FinishResult, Flow, OptionsPlan, Requirement, ReviewState, SplitBlocker, SplitCheck, SplitDraft, SplitProposal, StudioState,
 } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
 import { buildFinishRequest, buildingOrder, freeKey, moved, pairFlows, requirementProblems, swapPair, wouldCycle } from './FinishDialog'
@@ -16,7 +16,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       getDesign: vi.fn(), getBrief: vi.fn(), getDesignOption: vi.fn(), listPins: vi.fn(), getDesignChat: vi.fn(), listRepos: vi.fn(),
-      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), getDesignSplit: vi.fn(), finishDesign: vi.fn(), addSpecReview: vi.fn(), checkDesignRestated: vi.fn(), decideFinding: vi.fn(),
+      getDesignShots: vi.fn(), getDesignReview: vi.fn(), getFinishGate: vi.fn(), saveAnswers: vi.fn(), getOptionsPlan: vi.fn(), proposeDesignSplit: vi.fn(), getDesignSplit: vi.fn(), finishDesign: vi.fn(), addSpecReview: vi.fn(), checkDesignRestated: vi.fn(), checkDesignSplit: vi.fn(), takeDesignShots: vi.fn(), decideFinding: vi.fn(),
     },
   }
 })
@@ -32,6 +32,8 @@ const proposal = (over: Partial<SplitProposal> = {}): SplitProposal => ({
   has_ui: true, files: ['brief.md', 'demo/index.html'], fallback: false, paused: false, workflows: ['default', 'other'],
   default_workflow: 'default', flows: [], flows_note: '', requirements: [], ...over,
 })
+const check = (over: Partial<SplitCheck> = {}): SplitCheck => ({ stale: false, blockers: [], restated: [], ...over })
+const blocker = (over: Partial<SplitBlocker>): SplitBlocker => ({ kind: 'owner', message: '', ticket: '', requirement: '', flow: '', screen: '', criterion: '', suggest: '', ...over })
 const flow = (id: string, from: string, label: string, to: string, over: Partial<Flow> = {}): Flow => ({
   id, from: { screen: from, state: '', element: { selector: `#${id}`, label } }, to: { screen: to, state: '' }, kind: 'navigate',
   ambiguous: false, note: '', ...over,
@@ -50,6 +52,13 @@ const result = (over: Partial<FinishResult> = {}): FinishResult => ({
     { key: 't2', number: 32, url: 'https://x/32', started: false, error: null, warning: null },
   ], ...over,
 })
+
+/** The Create button once the server's check of the list has answered (it is asked a moment after the last edit). */
+async function createReady() {
+  const b = screen.getByTestId('finish-create')
+  await waitFor(() => expect(b).toBeEnabled())
+  return b
+}
 
 function renderPage(path = '/r/test/design/9') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -80,6 +89,7 @@ beforeEach(() => {
   m.proposeDesignSplit.mockResolvedValue(proposal())
   m.getDesignSplit.mockRejectedValue(new HttpError(404, 'no saved split for this version'))
   m.finishDesign.mockResolvedValue(result())
+  m.checkDesignSplit.mockResolvedValue(check())
 })
 
 describe('split helpers', () => {
@@ -119,7 +129,7 @@ describe('the finish dialog', () => {
     await user.clear(title)
     await user.type(title, 'Settings page')
     await user.click(screen.getByTestId('split-start-t1'))
-    await user.click(screen.getByTestId('finish-create'))
+    await user.click(await createReady())
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
     const body = m.finishDesign.mock.calls[0][2]
     expect(body.docs_pr).toBe(true)
@@ -139,7 +149,7 @@ describe('the finish dialog', () => {
     expect(await screen.findByTestId('split-title-s1')).toHaveValue('Saved ticket')
     expect(m.getDesignSplit).toHaveBeenCalledWith('test', 9, 'a')
     expect(m.proposeDesignSplit).not.toHaveBeenCalled()
-    expect(screen.getByTestId('split-warnings')).toHaveTextContent('3 joined states split')
+    expect(screen.getByTestId('finish-please-check')).toHaveTextContent('3 joined states split')
     await user.click(screen.getByTestId('split-again'))
     expect(await screen.findByTestId('split-title-t1')).toBeInTheDocument()
     expect(m.proposeDesignSplit).toHaveBeenCalledTimes(1)
@@ -185,6 +195,10 @@ describe('the finish dialog', () => {
     it('shows it with both actions and keeps Finish disabled until it is dropped', async () => {
       const user = userEvent.setup()
       m.getDesignSplit.mockResolvedValue(saved())
+      m.checkDesignSplit.mockImplementation(async (_r: string, _n: number, body: { tickets: { body: string }[] }) => {
+        const still = body.tickets[0].body.includes(`- ${criterion}`)
+        return check({ restated: still ? [flagged()] : [], blockers: still ? [blocker({ kind: 'restated', ticket: 's1', criterion, message: 'restates a finding' })] : [] })
+      })
       renderPage()
       await user.click(await screen.findByTestId('finish-design'))
       const box = await screen.findByTestId('split-restated')
@@ -195,8 +209,7 @@ describe('the finish dialog', () => {
       expect(screen.getByTestId('finish-create')).toBeDisabled()
       await user.click(screen.getByTestId('restated-drop-p3'))
       expect(screen.queryByTestId('split-restated')).not.toBeInTheDocument()
-      expect(screen.getByTestId('finish-create')).toBeEnabled()
-      await user.click(screen.getByTestId('finish-create'))
+      await user.click(await createReady())
       await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
       const body = m.finishDesign.mock.calls[0][2].tickets[0].body as string
       expect(body).not.toContain(`- ${criterion}`)
@@ -206,8 +219,11 @@ describe('the finish dialog', () => {
     it('reopens the finding, takes its line out of the ticket and asks the server again', async () => {
       const user = userEvent.setup()
       m.getDesignSplit.mockResolvedValue(saved())
-      m.decideFinding.mockResolvedValue({})
+      let reopened = false
+      m.decideFinding.mockImplementation(async () => { reopened = true; return {} })
       m.checkDesignRestated.mockResolvedValue({ restated: [] })
+      // reopening a finding changes the design: the list is out of date (#1416)
+      m.checkDesignSplit.mockImplementation(async () => check(reopened ? { stale: true } : { restated: [flagged()], blockers: [blocker({ kind: 'restated', ticket: 's1', criterion, message: 'restates a finding' })] }))
       renderPage()
       await user.click(await screen.findByTestId('finish-design'))
       await user.click(await screen.findByTestId('restated-reopen-p3'))
@@ -216,7 +232,9 @@ describe('the finish dialog', () => {
       const sent = m.checkDesignRestated.mock.calls[0][2].tickets[0].body as string
       expect(sent).not.toContain('left as is (screen approved)')
       expect(sent).toContain(criterion)
-      expect(screen.getByTestId('finish-create')).toBeEnabled()
+      expect(await screen.findByTestId('split-stale')).toHaveTextContent('The design changed after this list was made')
+      expect(screen.getByTestId('finish-needs-fresh')).toBeInTheDocument()
+      expect(screen.getByTestId('finish-create')).toBeDisabled()
     })
   })
 
@@ -234,7 +252,7 @@ describe('the finish dialog', () => {
     expect(screen.getByTestId('split-ticket-t3')).toBeInTheDocument()
     expect(screen.getByTestId('split-backend-t3')).toBeChecked()
     expect(screen.getByTestId('split-block-t3-t1')).toBeChecked()
-    await user.click(screen.getByTestId('finish-create'))
+    await user.click(await createReady())
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
     const added = m.finishDesign.mock.calls[0][2].tickets[2]
     expect(added).toMatchObject({ key: 't3', title: 'Challenge store', body: 'The store', blocked_by: ['t1'], backend: true, flows: [], requirements: [] })
@@ -255,7 +273,7 @@ describe('the finish dialog', () => {
     await user.click(await screen.findByTestId('finish-design'))
     expect(await screen.findByTestId('split-title-t1')).toBeInTheDocument()
     expect(m.proposeDesignSplit).toHaveBeenCalledTimes(1)
-    expect(screen.queryByTestId('split-warnings')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('finish-please-check')).not.toBeInTheDocument()
   })
 
   it('says the dark screenshots are not in the docs PR when the design was too big (#1135)', async () => {
@@ -304,7 +322,7 @@ describe('the finish dialog', () => {
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByTestId('finish-design'))
-    await user.click(await screen.findByTestId('finish-create'))
+    await user.click(await createReady())
     m.getDesign.mockResolvedValue({ ...studio(), status: 'succeeded' })
     m.finishDesign.mockImplementation(async () => result())
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
@@ -335,7 +353,7 @@ describe('the finish dialog', () => {
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByTestId('finish-design'))
-    await user.click(await screen.findByTestId('finish-create'))
+    await user.click(await createReady())
     expect(await screen.findByText('Not everything was created. Try again to make what is missing.')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('GitHub refused')
     await user.click(screen.getByRole('button', { name: 'Try again' }))
@@ -348,7 +366,7 @@ describe('the finish dialog', () => {
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByTestId('finish-design'))
-    await user.click(await screen.findByTestId('finish-create'))
+    await user.click(await createReady())
     expect(await screen.findByTestId('finish-error')).toHaveTextContent('not ready')
   })
 })
@@ -393,7 +411,7 @@ describe('the busy states', () => {
     const user = fake()
     renderPage()
     await user.click(await screen.findByTestId('finish-design'))
-    await user.click(await screen.findByTestId('finish-create'))
+    await user.click(await createReady())
     const btn = await screen.findByTestId('finish-create')
     await waitFor(() => expect(btn).toHaveTextContent('Creating 2 tickets…'))
     expect(btn).toBeDisabled()
@@ -451,7 +469,7 @@ describe('the flows panel', () => {
     expect(screen.getByTestId('finish-create')).toBeDisabled()
     await user.click(screen.getByTestId('flow-owner-f2-t2'))
     expect(screen.queryByTestId('flows-problems')).not.toBeInTheDocument()
-    await user.click(screen.getByTestId('finish-create'))
+    await user.click(await createReady())
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
     expect(m.finishDesign.mock.calls[0][2].tickets.map((t: { flows: string[] }) => t.flows)).toEqual([['f1'], ['f2']])
   })
@@ -478,7 +496,7 @@ describe('the flows panel', () => {
     expect(await screen.findByTestId('flows-doubled')).toHaveTextContent('Ticket detail · Esc → Triage list')
     expect(screen.getByTestId('finish-create')).toBeDisabled()
     await user.click(screen.getByTestId('flow-owner-f2-t2'))
-    expect(screen.getByTestId('finish-create')).toBeEnabled()
+    await waitFor(() => expect(screen.getByTestId('finish-create')).toBeEnabled())
   })
 
   it('hands the transitions of a removed ticket to the first one left', async () => {
@@ -545,7 +563,7 @@ describe('the no-UI path', () => {
     await user.click(btn)
     const docs = await screen.findByTestId('split-docs-pr')
     expect(docs).not.toBeChecked() // the brief is kept only when asked for
-    await user.click(screen.getByTestId('finish-create'))
+    await user.click(await createReady())
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
     expect(m.finishDesign.mock.calls[0][2].docs_pr).toBe(false)
   })
@@ -643,19 +661,25 @@ describe('the requirements panel', () => {
 
   it('lists the unassigned ones in red, keeps Create off and sends the owners once each has one', async () => {
     m.proposeDesignSplit.mockResolvedValue(proposal({ requirements: reqs, tickets: [draft('t1', { requirements: ['R1'] }), draft('t2')] }))
+    // the server's check of the tickets as they are now: a requirement nobody owns, or two tickets own
+    m.checkDesignSplit.mockImplementation(async (_r: string, _n: number, body: { tickets: { requirements: string[] }[] }) => check({
+      blockers: reqs.flatMap((r) => (body.tickets.filter((t) => t.requirements.includes(r.id)).length === 1 ? [] : [blocker({ requirement: r.id, message: `no ticket owns [${r.id}]` })])),
+    }))
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByTestId('finish-design'))
     expect(await screen.findByTestId('requirements-unassigned')).toHaveTextContent('[R2] Reachable from the board view')
     expect(screen.getByTestId('requirement-R2')).toHaveTextContent('verify: screenshot')
     expect(screen.getByTestId('finish-create')).toBeDisabled()
-    expect(screen.getByTestId('finish-needs-owner')).toHaveTextContent('1 requirement needs an owner')
+    await waitFor(() => expect(screen.getByTestId('finish-needs-fix')).toHaveTextContent('1 thing to fix before Finish'))
+    expect(await screen.findByTestId('finish-must-fix')).toHaveTextContent('Must be fixed before Finish (1)')
     await user.selectOptions(screen.getByTestId('requirement-owner-R2'), 't2')
     expect(screen.queryByTestId('requirements-problems')).not.toBeInTheDocument()
     await user.selectOptions(screen.getByTestId('requirement-owner-R1'), 't2') // moving takes it from the first ticket: never two owners
     expect(screen.getByTestId('requirement-owner-R1')).toHaveValue('t2')
-    expect(screen.queryByTestId('finish-needs-owner')).not.toBeInTheDocument()
-    await user.click(screen.getByTestId('finish-create'))
+    await waitFor(() => expect(screen.queryByTestId('finish-needs-fix')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('finish-create')).toBeEnabled())
+    await user.click(await createReady())
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
     expect(m.finishDesign.mock.calls[0][2].tickets.map((t: { requirements: string[] }) => t.requirements)).toEqual([[], ['R2', 'R1']])
   })
@@ -674,27 +698,52 @@ describe('the contract from the demo (#1303)', () => {
     await user.click(await screen.findByTestId('finish-design'))
     expect(await screen.findByTestId('not-requirement-R2')).toHaveTextContent('Reason: a note about the process')
     expect(screen.queryByTestId('requirement-R2')).not.toBeInTheDocument() // nobody has to own it
-    expect(screen.getByTestId('finish-create')).toBeEnabled()
+    await waitFor(() => expect(screen.getByTestId('finish-create')).toBeEnabled())
     await user.click(screen.getByTestId('undo-not-requirement-R2'))
     expect(screen.queryByTestId('not-requirements')).not.toBeInTheDocument()
     expect(screen.getByTestId('requirement-owner-R2')).toHaveValue('t2')
-    await user.click(screen.getByTestId('finish-create'))
+    await user.click(await createReady())
     await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
     expect(m.finishDesign.mock.calls[0][2].tickets.map((t: { requirements: string[] }) => t.requirements)).toEqual([['R1'], ['R2']])
   })
 
-  it('names what the Layout gets wrong against the demo and sends the reason the person writes', async () => {
-    m.proposeDesignSplit.mockResolvedValue(proposal({
-      layout_problems: { 'Ideas page': ["'Ideas page': the Layout leaves out the columns Ready, Closed that the demo shows"] },
+  it('names what the Layout gets wrong against the demo and sends the reason the person writes; the box stays while they type', async () => {
+    const wrong = "'Ideas page': the Layout leaves out the columns Ready, Closed that the demo shows"
+    m.proposeDesignSplit.mockResolvedValue(proposal({ layout_problems: { 'Ideas page': [wrong] } }))
+    // the check never sees the reason (so the row with the box stays); the client counts a screen with a reason as settled
+    m.checkDesignSplit.mockImplementation(async () => check({ blockers: [blocker({ kind: 'facts', screen: 'Ideas page', message: wrong })] }))
+    const user = userEvent.setup()
+    renderPage()
+    await user.click(await screen.findByTestId('finish-design'))
+    expect(await screen.findByTestId('must-fix-facts-Ideas page')).toHaveTextContent('leaves out the columns Ready, Closed')
+    expect(screen.getByTestId('finish-must-fix')).toHaveTextContent('Must be fixed before Finish (1)')
+    await user.type(screen.getByTestId('layout-reason-Ideas page'), 'four columns')
+    await waitFor(() => expect(screen.getByTestId('finish-create')).toBeEnabled())
+    // past the 300 ms pause of the check, the box is still there with what was typed, and typing goes on
+    const calls = m.checkDesignSplit.mock.calls.length
+    await user.type(screen.getByTestId('layout-reason-Ideas page'), ' on purpose')
+    expect(screen.getByTestId('layout-reason-Ideas page')).toHaveValue('four columns on purpose')
+    expect(m.checkDesignSplit.mock.calls.length).toBe(calls) // the reason is not part of the check
+    expect(screen.queryByText(/Must be fixed before Finish/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('finish-needs-fix')).not.toBeInTheDocument()
+    await user.click(await createReady())
+    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
+    expect(m.finishDesign.mock.calls[0][2].layout_overrides).toEqual({ 'Ideas page': 'four columns on purpose' })
+  })
+
+  it('counts a screen with two facts problems once, in the heading and in the footer', async () => {
+    m.checkDesignSplit.mockResolvedValue(check({
+      blockers: [
+        blocker({ kind: 'facts', screen: 'Ideas page', message: 'leaves out the columns Ready' }),
+        blocker({ kind: 'facts', screen: 'Ideas page', message: 'leaves out the tab Closed' }),
+      ],
     }))
     const user = userEvent.setup()
     renderPage()
     await user.click(await screen.findByTestId('finish-design'))
-    expect(await screen.findByTestId('layout-problem-Ideas page')).toHaveTextContent('leaves out the columns Ready, Closed')
-    await user.type(screen.getByTestId('layout-reason-Ideas page'), '  four columns on purpose ')
-    await user.click(screen.getByTestId('finish-create'))
-    await waitFor(() => expect(m.finishDesign).toHaveBeenCalled())
-    expect(m.finishDesign.mock.calls[0][2].layout_overrides).toEqual({ 'Ideas page': 'four columns on purpose' })
+    expect(await screen.findByTestId('finish-must-fix')).toHaveTextContent('Must be fixed before Finish (1)')
+    expect(screen.getByTestId('finish-needs-fix')).toHaveTextContent('1 thing to fix before Finish')
+    expect(screen.getByTestId('finish-create')).toBeDisabled()
   })
 
   it('sends no layout_overrides when no reason is written', () => {

@@ -735,8 +735,8 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
   links (a state that has no screenshot but an override reason reads `no screenshot: <reason>`; a state with neither is not
   listed, so no ticket has a bare state line), "Match the demo's layout, flow, states and copy; implement with the repo's real components and patterns, do not
   copy the demo code.", the path `docs/design/<issue>-<slug>/`, out of scope, the `Decided:` review points (settled: do not raise them) and, apart, a `## Carry into implementation`
-  section with the findings left for implementation. These are also added to the acceptance criteria of every ticket as
-  `Address: <finding>`. The dev reviewers' brief says the same: `Decided:` is settled, `Carry into implementation` is open work.
+  section with the findings left for implementation. Each one is also an acceptance criterion `Address: <finding>`, in
+  **one** ticket only: the one that owns its requirement (#1416, "The Finish list" below). The dev reviewers' brief says the same: `Decided:` is settled, `Carry into implementation` is open work.
   #1155: a decided finding goes only to the tickets that own its screen (none, or a screen no ticket owns: the first ticket; a
   `Decided:` line written by hand: every ticket), the split agent gets the findings as their own list ("Settled in the design
   review: write no criterion that fixes or reverses these"), and Finish refuses (422 `restated_criteria`) a criterion of the
@@ -756,8 +756,9 @@ Code: `design_finish.py` (`DesignFinisher`), routes in `api/design_routes.py`, t
     `(screen, state)` pairs.
   - Every state has an owner (`assign_unowned`): a state no draft lists goes to the draft that owns most other states of
     its screen, else to the first draft that owns the screen. A screen no draft owns is left alone (the agent's grouping).
-  - The proposal's `warnings` say what was repaired ("3 joined states split", "'Idea' read as 'Idea: the card kept as a Spark
-    idea'", "2 states had no ticket: added to t5", "N states have no screenshot") and the Finish dialog shows them.
+  - What was repaired ("3 joined states split", "'Idea' read as 'Idea: the card kept as a Spark idea'", "2 states had no ticket:
+    added to t5") is in the proposal's `notes`, folded in the dialog (#1416); what the owner should look at ("N states have
+    no screenshot", "R7 has no clear owner") is in `warnings`.
   - "See the screenshots in the design folder." is only for a design whose brief has no states. Finish refuses (422
     `bad_split`) a UI ticket with no state line under `## Screens and states`, naming the ticket, so `check_layout` always
     sees the screens.
@@ -881,14 +882,15 @@ span screens with no owner, findings cut mid-word). Code: `design_spec.py`, `sch
   about the split itself (the build order, "at Finish"; `split_check: true`, `ticket: "split"`) is owned by no build
   ticket: Finish records that it holds under `## Checked at Finish (no build ticket)` in the umbrella. Finish refuses
   (`error: ... next: ...`) a ticket that owns a requirement its own `## Out of scope` excludes (word overlap), and a
-  criterion that names a requirement another ticket owns. A requirement text that names an issue (`(#1128)`) gets
+  criterion that names a requirement another ticket owns and whose owner does not name it too (#1416: a criterion the
+  owner also has is a reference). A requirement text that names an issue (`(#1128)`) gets
   "already built in #1128: check it, do not build it again" in the ticket.
 - **`verify`** is the planned evidence: `screenshot` for screens, states, data and carry items; `e2e` for flows and
   behaviour; `unit` for backend rules (constraints that mention permissions, limits, storage, validation…); `manual` only
   when nothing else can work (mifal never picks it; the reviewer then says "can't verify").
-- **Ownership, like flows**: the proposal gives each requirement to one ticket (a screen or state to the ticket that
-  covers it, a flow to the ticket that wires it, a constraint or data item to the ticket that owns the screen it names,
-  else the first). The split editor's **Requirements** panel shows each one with its `verify`, source and a ticket
+- **Ownership, like flows**: the proposal gives each requirement to one ticket (the ticket whose acceptance criterion names
+  it when the split agent did not list it as its own; else a screen or state to the ticket that covers it, a flow to the
+  ticket that wires it, a constraint or data item to the ticket that owns the screen it names, else the best fit). The split editor's **Requirements** panel shows each one with its `verify`, source and a ticket
   choice. Unassigned or doubly assigned ones are listed in red and Create stays off; the server answers 422
   `bad_requirements` (naming each) before anything is created. Removing a ticket hands its requirements to the first one.
 - **In the tickets** the server writes `## Requirements` between `<!-- mifal:requirements -->` markers (replaced, never
@@ -904,6 +906,54 @@ span screens with no owner, findings cut mid-word). Code: `design_spec.py`, `sch
 - **No truncation**: findings keep their full text and fix in the brief, `Decided:`, `Carry into implementation` and the
   tickets. A cap exists only at 1,000 characters (`design_brief.clip`): it cuts at a word and ends with `…`. The dismiss
   **reason** the person types keeps its 200-character limit.
+
+### The Finish list: placement, repair, three groups, an old list (#1416)
+
+On #1408 the dialog showed 22 `error:` lines that mifal had made itself and did not say the list was old. Code:
+`design_finish.py`, `design_spec.py`, `FinishChecks.tsx`, `splitMerge.ts`.
+
+- **Place by the criteria first.** A requirement the split agent did not list goes to the ticket whose acceptance criterion
+  names it (`[R33]`; several: the one that builds its screen, else the first), then the rules above. A transition goes to the
+  ticket that names it, else the one that builds its `from` screen, else (any screen, or one nobody builds) the one that builds
+  the screen it opens, else the first UI ticket. `order_by_flows` never moves a named transition.
+- **Repair, then report** (`repair_owners`, one pass, after the placement): a requirement whose owner does not name it while
+  exactly one other ticket's criterion does goes there (not when the owner builds its screen); one its owner's Out of scope
+  excludes goes to its only candidate (the ticket that names it, else the one that builds its screen, else the only ticket
+  whose scope does not exclude it). A flow requirement takes its transition along. Only what is left is shown; "N requirements
+  given to the ticket whose criterion names it" is a note.
+- **Fewer false conflicts.** A scope line does not exclude a requirement whose own screen (a Layout line: its screen from
+  `source`) is a screen the ticket builds. `common_words` (the words of the title, a word in two or more screen names, a word in
+  a quarter of the requirements and `page`/`screen`) do not count as overlap or as a restatement; a restatement also needs two
+  shared words from the finding's own text, not only from its fix.
+- **A carried finding is in one ticket**: the one that owns its requirement (else the one that would own it, else the first),
+  as the `Address:` criterion and under `## Carry into implementation` (`apply_carry`, written again at Finish from the owners
+  in the request, so moving the requirement moves the finding).
+- **"Not a modal"**: `surfaces_named` ignores a surface the text rules out (`not a modal`, `no drawer`, `without a sheet`,
+  `non-modal`, `instead of a popover`, and what follows with `or`); "not a modal, a drawer" still names the drawer.
+- **An old list.** The proposal carries `fingerprint` (a hash of the brief and the review's changes, taken before the split
+  job). `POST …/design/finish` takes it back (`FinishRequest.fingerprint`; else the saved `split.json`'s) and refuses a list
+  made from something else with 409 `stale_split` before anything is settled or made: a finding carried or decided while the
+  split ran or after it, or an edit of the brief. Finish's own settle of the proposed findings writes the new fingerprint into
+  `finish.json` and `split.json`, so a retry is not refused; once the docs PR or a ticket exists the check is skipped (a retry
+  finishes what the person saw). Lists from before fingerprints are not checked. A design without UI is checked the same way (its brief is all the fingerprint holds). Reopening a finding from the dialog makes the
+  list old; **Drop the criterion** does not.
+- **What stops Finish** is asked of `POST …/design/split/check` (`FinishRequest` in, `SplitCheck` out: `stale`, `blockers`,
+  `restated`; read only; the same checks as Finish, one blocker each with `kind`, `message`, the ticket, requirement, flow or
+  screen and `suggest`, the one clear ticket). It runs after every edit of the dialog, so it never starts a browser walk: it reads
+  the saved flows and facts of the version (else the flows of the saved list). `POST …/design/split/restated` stays.
+- **Three groups** in the dialog: **Must be fixed before Finish (n)** (each with its fix in place: *Give to #k* or a ticket
+  list for an owner, scope or criteria problem, *Drop from the criterion*, a ticket list for a transition, the reason box for a
+  Layout that differs from the demo, *Edit ticket* for a missing Layout, state or title, *Retake screenshots*, *Drop the
+  criterion* / *Reopen the finding* for a restated finding), **Please check (n)** and **Notes (n)** (folded: repairs and layout
+  checks). The count is made once for the heading and the footer (the facts problems of one screen are one thing). The reason box
+  stays while the owner types: the reason is not sent to the check, and a screen with a reason counts as settled in the dialog
+  (Finish still gets it as `layout_overrides`). *Retake screenshots* stays "Taking the screenshots…" until they are done, then the
+  check is asked again. With nothing to fix it says "Ready to create 7 tickets". An old list shows "The design changed after this list was
+  made" with **Make the list again**, and Finish says why it is off.
+- **Make the list again keeps the owner's edits** (`mergeEdits`): titles, workflow, "start now", the tickets the owner added,
+  the umbrella title, the docs switch and the layout reasons. Not kept, and listed with the reason: edited bodies (each with
+  **Use my text**), removed tickets, requirements or transitions moved to another ticket (or given to a ticket after "not a requirement"), and the
+  build order (a moved ticket counts, not only changed blockers).
 
 ### The contract comes from the demo (#1303)
 
@@ -924,7 +974,7 @@ the design, and nothing compared them with it. Code: `design_facts.py`, `design_
   `role="menu"` or `role="listbox"` so they can be found). One finding per rule and element, naming the screen, the state,
   the size and the element (`facts["checks"]`: `{rule, screen, state, size, element, detail}`; the first place found, 360 before
   `iphone-open`). They have a deadline of their own (90 s); a failure keeps the other facts. They are **warnings, never blockers**:
-  they appear in the split proposal's warnings (Finish) and in a review's warnings. The **design acceptance** of the built app
+  they appear in the split proposal's **notes** (folded in the Finish dialog, #1416) and in a review's warnings. The **design acceptance** of the built app
   runs the same page check in its walk on the light 360 and `iphone-open` pages and adds the findings as `should_fix`
   ("Layout check, off-center on Main · Empty at 360: …"), after the model's findings and with a cap of 15 of their own; they
   never fail the check. A repo that has only screenshot tests (no `acceptance_command`) has no live page, so it gets no

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, designUrl, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, ApproveScreenExtra, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult, RestatedCheck,
+  AddPinRequest, ApproveScreenExtra, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult, RestatedCheck, SplitCheck,
   PatchPinRequest, Pin, PublishedDemo, PublishedList, PublishSettingsView, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan, ReviewImport,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -698,6 +698,33 @@ export function useAddSpecReview() {
 export function useRestatedCheck(number: number) {
   const repo = useRepoId()
   return useMutation<RestatedCheck, Error, FinishRequest>({ mutationFn: (body) => api.checkDesignRestated(repo, number, body) })
+}
+
+/** #1416: what Finish would refuse for the tickets on screen, asked of the server a moment after the last edit (the same checks
+ * Finish runs, so the count is what it would refuse). `pending`: the answer is for an older list, or is on its way. `failed`:
+ * the check could not run (Finish then still checks by itself). The key sits under the brief: a decision or a carried finding
+ * (here or in another tab) asks again. */
+export function useSplitCheck(number: number, request: FinishRequest, enabled: boolean) {
+  const repo = useRepoId()
+  const key = JSON.stringify(request)
+  // asked a moment after the last edit; the first time it is asked at once (the list was just drafted)
+  const [debounced, setDebounced] = useState(key)
+  const [started, setStarted] = useState(false)
+  useEffect(() => {
+    if (enabled && !started) { setStarted(true); setDebounced(key); return }
+    const t = window.setTimeout(() => setDebounced(key), 300)
+    return () => window.clearTimeout(t)
+  }, [key, enabled, started])
+  const settled = started ? debounced : key
+  const q = useQuery<SplitCheck, Error>({
+    queryKey: qk.designSplitCheck(repo, number, settled),
+    queryFn: () => api.checkDesignSplit(repo, number, JSON.parse(settled) as FinishRequest),
+    enabled,
+    placeholderData: keepPreviousData,
+    retry: false,
+    gcTime: 30_000,
+  })
+  return { check: q.data, pending: enabled && !q.isError && (settled !== key || q.isFetching || q.isPlaceholderData), failed: q.isError }
 }
 
 export function useFinishDesign(number: number) {

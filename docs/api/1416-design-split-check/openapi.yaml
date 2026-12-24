@@ -1,0 +1,92 @@
+openapi: 3.1.0
+info:
+  title: Design split check
+  version: "1"
+paths:
+  /api/repos/{repo}/issues/{number}/design/split/check:
+    post:
+      summary: Run the Finish checks on these tickets. Read only.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FinishRequest'}
+            example: {option: a, version: v3, fingerprint: 9f2c1a, tickets: [{key: T1, title: Experiment list, body: "## Acceptance criteria"}]}
+      responses:
+        '200':
+          description: What blocks Finish
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SplitCheck'}
+              example:
+                stale: false
+                blockers:
+                  - {kind: owner, message: "R33 has no owner", ticket: "", requirement: R33, flow: "", screen: "", criterion: "", suggest: T2}
+                restated: []
+        '409':
+          description: "Same errors as the other design split routes (for example not_latest)"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: a newer version exists, reason: not_latest}
+  /api/repos/{repo}/issues/{number}/design/finish:
+    post:
+      summary: Existing route; takes an optional fingerprint and can refuse an out-of-date list.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FinishRequest'}
+            example: {option: a, version: v3, fingerprint: 9f2c1a, tickets: [{key: T1, title: Experiment list}]}
+      responses:
+        '409':
+          description: The design changed after the list was made
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: "The design changed after this list was made. next: make the list again.", reason: stale_split}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    FinishRequest:
+      type: object
+      description: The existing FinishRequest, plus the optional fingerprint.
+      required: [tickets]
+      properties:
+        option: {type: string, default: a}
+        version: {type: [string, 'null']}
+        fingerprint: {type: [string, 'null'], description: SplitProposal.fingerprint of the list on screen}
+        tickets: {type: array, minItems: 1, maxItems: 20, items: {type: object}}
+        umbrella_title: {type: [string, 'null']}
+        docs_pr: {type: boolean}
+        layout_overrides: {type: object, additionalProperties: {type: string}}
+    Blocker:
+      type: object
+      required: [kind, message]
+      properties:
+        kind: {type: string, enum: [split, state, flow, owner, scope, criteria, layout, facts, restated, screenshots]}
+        message: {type: string}
+        ticket: {type: string, description: ticket key or empty}
+        requirement: {type: string}
+        flow: {type: string}
+        screen: {type: string}
+        criterion: {type: string}
+        suggest: {type: string, description: key of the ticket to give it to, or empty}
+    SplitCheck:
+      type: object
+      required: [stale, blockers, restated]
+      properties:
+        stale: {type: boolean}
+        blockers: {type: array, items: {$ref: '#/components/schemas/Blocker'}}
+        restated: {type: array, items: {type: object}, description: existing Restated items}
