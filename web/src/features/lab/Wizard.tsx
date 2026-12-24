@@ -35,7 +35,7 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
   const fresh = (): WizardForm => (draft ? fromDraft(draft) ?? blank() : blank())
   const [start] = useState(() => { const kept = readKept(key); return { form: kept ?? fresh(), kept: kept !== null } })
   const [form, setForm] = useState<WizardForm>(start.form)
-  const [restored, setRestored] = useState(start.kept && !params.get('step'))
+  const [restored, setRestored] = useState(start.kept)
   const [cleared, setCleared] = useState<WizardForm | null>(null) // the form "Start over" dropped, for Undo
   const [errors, setErrors] = useState<Errors | null>(null)
   const [focusId, setFocusId] = useState<string | null>(null)
@@ -60,6 +60,7 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
   }
   /** Replace the entry with step 1 and push one entry per step up to `to`, so Back goes step by step. */
   async function rebuild(to: number) {
+    if (budgetOnly) return // one screen: no entries to build
     setTarget(to)
     try {
       await navigate({ search: search(0) }, { replace: true, state: { wiz: 0 } })
@@ -154,6 +155,7 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
       goTo(bad.step)
       return fail(bad.step, bad.errors)
     }
+    setErrors(null)
     save.mutate(toBody(form, draft), {
       onSuccess: (d) => {
         toast('Draft saved. Nothing was spent.')
@@ -210,14 +212,14 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
             <StepShell key={id} id={id} kind="current">
               <h3 id="form-step" tabIndex={-1} className="scroll-mt-20 text-base leading-6 font-semibold outline-none">{TITLES[id]}</h3>
               <form id="wizard" noValidate onSubmit={submit} className="mt-3 grid gap-4">
-                {save.isError && at === last ? (
+                {problems ? (
+                  <p id="form-problem" role="alert" className="rounded-lg border border-destructive p-4">{problems === 1 ? 'One answer needs a change.' : `${problems} answers need a change.`}</p>
+                ) : save.isError && at === last ? (
                   <ErrorBox
                     title="The draft was not saved."
                     hint={notDraft ? 'This experiment is not a draft any more, so it cannot be changed here.' : 'Everything you wrote is still here. Try to save again.'}
                     message={save.error.message}
                   />
-                ) : problems ? (
-                  <p id="form-problem" role="alert" className="rounded-lg border border-destructive p-4">{problems === 1 ? 'One answer needs a change.' : `${problems} answers need a change.`}</p>
                 ) : null}
                 <StepFields id={id} form={form} update={update} errors={shown} edit={edit !== null} saving={saving} draft={budgetOnly ? draft : null} />
                 <div className="flex flex-wrap gap-2">
