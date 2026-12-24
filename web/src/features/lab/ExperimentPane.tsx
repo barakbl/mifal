@@ -118,7 +118,7 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
           <span className="tabular-nums">Experiment {head.id}</span>
           <StateChip label={chip.label} kind={chip.kind} />
           {head.replicates != null ? (
-            <Link data-action="open-experiment" to={repoPath(repo, `/lab/${head.replicates}`)} className="text-primary underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:w-full">
+            <Link data-action="open-experiment" to={repoPath(repo, `/lab/${head.replicates}`)} className="inline-flex items-center text-primary underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:w-full">
               Repeats experiment {head.replicates}
             </Link>
           ) : null}
