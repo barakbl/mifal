@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from mifal.design_brief import parse_brief_markdown
-from test_design_build import BRIEF, FakeGithub, built, design_of, parked
+from test_design_build import BRIEF, FakeGithub, built, design_of, no_shots, parked
 from test_design_run import run
 
 from mifal import design_build as db
@@ -209,6 +209,7 @@ def test_without_chromium_the_review_fails_with_the_hint_and_costs_nothing(tmp_p
 
     async def main():
         h, studio, b, n = await built(tmp_path)
+        no_shots(h, n)  # the build took them already; a version with none is what the review then tries to shoot
         monkeypatch.setattr(shots, "SHOOTER", missing)
         rv = dr.DesignReview(b)
         rv.start(n, "a", "v1")
@@ -238,6 +239,8 @@ def test_taking_the_shots_on_demand_and_retaking(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
         rv = dr.DesignReview(b)
+        assert rv.shots_state(n, "a", "v1").status == "ok"  # the build of a one-option round took them (#1410)
+        no_shots(h, n)
         assert rv.shots_state(n, "a", "v1").status == "none"
         assert rv.take_shots(n, "a", "v1").status == "running"
         assert rv.take_shots(n, "a", "v1").status == "running"  # one at a time
@@ -458,11 +461,11 @@ def test_a_second_review_is_told_what_the_first_found_and_how_each_finding_was_d
 def test_a_review_after_an_apply_gets_the_diff_of_the_versions(tmp_path):
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
+        COLORS["v2"] = (9, 9, 200)  # the Apply takes v2's shots by itself (#1410): paint them before
         b.apply(n, "a", ApplyRequest(version="v1", note="Make it bigger"))
         await db.drain()
         new = design_of(h, n) / "options" / "a" / "v2" / "index.html"
         new.write_text(new.read_text() + "\n<!-- a new line in v2 -->\n")
-        COLORS["v2"] = (9, 9, 200)
         rv.start(n, "a", "v2")
         await db.drain()
         prompt = _review_prompts(h, n)

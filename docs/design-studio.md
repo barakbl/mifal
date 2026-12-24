@@ -112,6 +112,8 @@ design/changes.json           the changes list: {option: [change]} (before #610 
 design/briefs/<k>-<v>.md      the brief a version was made from
 design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   the screenshots of a version
 design/reviews/<k>-<v>.json   the reviews of a version
+design/assumptions.json       {option: [assumption]}: what the designer assumed and the owner's answers (#1414)
+design/review-docs/<k>-<v>-<r>/   the repo documents a review reads; removed when the review ends (#1414)
 design/reviews-in/<id>.json   a tester's review file as it was loaded (#1095); `<id>.chat.json` beside it: the import (warnings,
                               unresolved comment ids, the agent's message, the ids of the changes it proposed)
 design/approvals.json         {option: {screen: {version, shots: {<shot key>: <sha256>}, at}}}: the approved screens (#612);
@@ -262,6 +264,64 @@ result is checked like a build and renamed to `v<n+1>`. Then, for each item that
 `approved`, so the next Apply sends it again; skipped and the target is gone → `rejected` ("the target no longer exists in
 v2"). The list belongs to the option, so nothing is copied to the new version.
 
+## The designer reads the documents and says what it guessed (#1414)
+
+The demo of #1408 broke five rules of the product it was made for (6 to 60 tickets where the server allows 10 to 60, no upper
+limit for the budget, a "Not now" the server refuses, a pause that does not exist, a daily budget where each experiment has
+its own). The brief said "use the API of `docs/lab.md`", but the designer's folder held only the demo, so it guessed, said so
+in a list nobody saw, and the reviewers did not know the rules either. Four things change that.
+
+**1. The documents** (`design_documents.py`). The files that the brief or the design issue names (`docs/lab.md`,
+`docs/api/…/openapi.yaml`) are read from the **committed tree** (`git ls-tree` and `git cat-file` on HEAD, no shell) and copied
+read-only to `_docs/<path>` in the working folder of a build and of an Apply, and to `design/review-docs/<k>-<v>-<r>/` for the
+two reviewers. They are removed before the demo is checked (`design_state.strip_reference_dirs`; `validate_demo` refuses a
+`_docs` or `_ref` folder), so a saved or published version never holds them. Only document types are copied (`.md .mdx .rst
+.txt .adoc .yaml .yml .json`), at most 12 files, 200 KB each and 600 KB together, redacted like every prompt. Everything a
+text names that is not copied is listed in the prompt with the reason, so the designer never has to guess what a missing
+file says: `outside the repo` (absolute, `~`, `..`), `not in the repo`, `not committed to git` (untracked), `a link`,
+`too big`, `over the total limit`, `not text`, `not a document` (a code file), `mifal's own folder`, `may hold secrets`.
+Names beyond the caps (40 looked at, 20 listed) are counted, and the prompt says "N more named files were not looked at or
+listed: assume nothing about them".
+
+The prompt block is `## Documents of the product`: read every file before writing a screen; where the brief and a document
+differ, follow the brief and list the difference as an assumption.
+
+**Limits of the types.** The "Fake data" block adds a `Limits:` line under each chosen type (`design_limits.py`), worked out
+from the whole definition, not the 40 lines the prompt shows: `Field(ge/gt/le/lt/multiple_of/min_length/max_length)` (also
+inside `Annotated`), `Literal[…]`, an `Enum`, aliases and number constants of the same file (Python, with `ast`), and unions
+of string literals (TypeScript). Example: `Limits: tickets 10 to 60; budget_usd above 0, at most 100; mode one of trial, explore`.
+
+**2. Assumptions to check.** A build and an Apply answer with `assumptions`: a list of `{text, screen, settles}` (what it
+assumed, on which screen, what would settle it). The list is optional: an answer without one, or one that is not a list, is
+still accepted. They are stored in `design/assumptions.json` (`design_assumptions.py`; at most 12 per answer; one that repeats
+a stored one is dropped: the same words, or one wording that holds all the words of the other, at least 0.7 of them, **with the same
+numbers and the same negations** (`not`, `no`, `never`, `cannot`, `only`), so "6 to 60" and "10 to 60", or "can be resumed"
+and "cannot be resumed", stay two guesses; in doubt it is new) and shown in Refine as **Assumptions to check**, above the Load review row. The owner says **Right** or **Correct
+it**: a correction becomes an approved change (source `you`, on the assumption's screen), so the next Apply sends it and
+the changes list and the Finish popup need no new path. A correction about an approved screen is refused (`screen_frozen`):
+reopen the screen first. A confirmed one can be taken back; a corrected one cannot (its change is on the list).
+`POST /api/repos/{repo}/issues/{n}/design/options/{k}/assumptions/{id}/answer` with `{answer: right | correct | reopen,
+correction}`; `GET …/options/{k}` has `assumptions`. The next Apply and review prompts list what was confirmed (keep it, do
+not ask again), corrected and still open.
+
+**3. The rules check in the review.** The reviewers get the same documents and compare the screens, the code and `data.js`
+with them. A contradiction goes in the reviewer's separate `contradictions` list (`design_rules.py`): `document`, `quote`,
+`demo`, `fix` and the shot. mifal makes each one a `should_fix` finding, `<what the demo does>. <document> says: "<quote>"`,
+after checking that the quote is in one of the given documents (white space, case, Markdown marks and table bars aside): a
+quote that is in none is dropped with a warning in the review. A contradiction that names no known shot is kept, on the first
+shot of its screen or on the whole page. The review says whether the rules were checked (`rules` on the review):
+`checked` (a reviewer opened a given document or gave a valid quote), `unread` (documents were given and no reviewer opened
+one), `no_documents` (none named; the reviewers are told not to judge the rules). The Review card shows it, with the documents
+left out.
+
+**4. Finish.** The Finish popup lists the assumptions nobody answered (`open_assumptions` of the finish gate) and does not
+stop on a clear gate; it **never blocks**. If the owner goes on, each ticket body gets a `## Not checked` block (between
+`<!-- mifal:not-checked -->` markers, so it is replaced, never repeated) with `- Not checked: <text> (<screen>). To settle:
+<settles>`, on the tickets that own the screen, else the first. It says they are not requirements. The split job is told to
+write no criterion, Look or Interactions line that states one; a criterion that does restate one is a warning of the
+proposal. The block is written again when the tickets are made, so an answer given after the proposal counts. A confirmed
+guess is not put into the tickets.
+
 ## Design profile and fake data
 
 So a demo looks like the product and uses realistic data. Both go into the prompts of `build` and `apply`
@@ -323,8 +383,29 @@ controls; `ScreensList` is a reusable component (the focus view's picker mounts 
 
 **Approve** covers every state of the screen. The dialog shows each state's thumbnail (360 px and desktop) first; a state
 with no reached shot cannot be approved unless it is overridden as "not needed" (today's shot override, one state at a
-time). The shots must exist (else 422 `bad_pin` "take the screenshots first"). Approving stores the version and the
+time). The shots must exist, else 422 `bad_pin` "<screen> has no screenshots yet: run the review first, or take the screenshots"
+(with the pass's reason in brackets when it failed or there is no browser). Approving stores the version and the
 SHA-256 of every shot of the screen in `approvals.json`.
+
+**What the Approve step says (#1410).** `GET .../screens` carries five more fields about the newest version: `shots_status`
+(`none`, `running` while any version of the option is being shot, `ok`, `unavailable`, `failed`; an `ok` pass that took nothing
+reads `failed`, "the demo has nothing to shoot"), `shots_error`, `reviewed` (a review of the option ended normally),
+`review_running` and `review_error` (the newest review of the newest version). The step turns them into one notice above the cards:
+
+| State | What the owner sees |
+|---|---|
+| never reviewed | "Option C was not reviewed yet. Run the review first: it checks every screen and takes the screenshots." with **Run review** (up to $3) and a quieter **Approve without a review**; Approve all stays on (advised, not forced) |
+| a review is running | "The review is running"; Approve all and the card buttons are off with that reason |
+| screenshots being taken | "Taking the screenshots, about a minute"; Approve all is off with that reason and turns on by itself (the page polls every 3 s) |
+| none, failed, no browser | the reason, with **Run review** and **Take screenshots**; Approve all is off |
+| reviewed, screenshots there | no notice |
+
+A card with no screenshot (the gate lists a state no shot reached, or `shots_status` is not `ok`) is `no-shot`, never "To approve".
+**Approve without a review** does what Approve all does and is off until the screenshots are there. A failed approval keeps the
+server's message in the line that stays ("Approved 0 of 6. Experiment list has no screenshots yet: …"), for Approve all, for one
+card and in the Finish popup; with a missing screenshot the line also has **Take screenshots** and (when there are none at all)
+**Run review**. A restart of mifal in the middle of a pass leaves pictures but no `index.json` (it is written at the end): the
+state reads `none` and the step offers both buttons, so nothing waits for ever. Contract: `docs/api/1410-approve-step-state/`.
 
 **Approved means frozen.** Reviewers skip the screen (later rounds do not list it, and a finding about it is dropped); the
 Apply prompt has a `## Do not change` section naming the approved screens; approving an item (or Apply, for one that was
@@ -405,14 +486,20 @@ must be visible, else the shot is still taken but flagged `reached: false` (show
 `data-mifal-scaffold`, and the shot script injects `display:none` for that attribute (and the older `#state-switcher`,
 `.state-switcher`, `[data-state-switcher]`) before it checks `reached` and takes the picture, so no shot shows it and it
 cannot make a state look reached. Without Chromium the result is `unavailable` with the install hint, not an error. Shots are taken on
-demand (the Screenshots tab, or first thing in a review), not on every build, and cost nothing.
+demand (the Screenshots tab, or first thing in a review) and by themselves where the Approve step needs them (#1410): a **pick**
+(also the automatic pick of a round of one option when its build lands), a **restore** and every **Apply** take the newest
+version's shots in the background when it has none (`DesignReview.ensure_shots`, started through
+`design_auto_review.shots_if_none`; picking an option that has them takes nothing, and a `failed` or `unavailable` pass counts as
+none, so picking again tries again). They cost nothing and use no model. With approved screens the retake after an Apply is that
+pass. `design_approvals.shots_begin` / `shots_end` / `shots_wait` mark a running pass and wake whoever waits for it.
 A shot that was not reached carries `why`: the URL it used, the `data-screen` / `data-state` values the page showed instead,
 and the first console or page error (about 300 characters, `why_text`). The warning for that state repeats it.
 
 ## Review
 
 **Review** (`POST .../versions/<v>/review`, 202; only for the latest version, 409 `not_latest`; 409 `review_running`,
-`option_busy` while a build / change runs, 402 at the budget cap) runs the seed reviewers `agent-ui.md` and `agent-ux.md`
+`option_busy` while a build / change runs, 402 at the budget cap; a review that starts while the version's screenshots are being
+taken is accepted and waits for that pass, so they are taken once (#1410)) runs the seed reviewers `agent-ui.md` and `agent-ux.md`
 (the repo's copy, else the packaged seed) as two parallel studio jobs of kind `review` (Sonnet, 20 turns, 10 min, $1.50
 each). Reviewers have no browser: the prompt lists the absolute paths of the in-scope screenshots (grouped by screen and state)
 and **attaches them as images** (`AgentRequest.images`, a streaming user message with base64 `image` blocks; the first 24,
@@ -856,6 +943,7 @@ others stay built; `POST .../options/<k>/build` retries it with the same directi
 
 **Pick.** With more than one option in the active round, **Pick this option** (`POST .../options/<k>/pick`, the option needs
 a version) chooses the one that Apply, Restore and new pins work on (409 `not_picked`); chat and reading stay open for all.
+Picking also starts the screenshots of the option's newest version when it has none (#1410).
 A round of one option is picked when its build lands. Options of an earlier round can be viewed only (409
 `option_archived`).
 
@@ -967,7 +1055,8 @@ The Refine step is one column: the next action, the job that runs (or its failur
 - **Auto review.** `GET/PUT /issues/{n}/design/settings` holds `{auto_review}` (default `true`, stored in `design/settings.json`). When on, an
   **Apply** that ends starts a review of its new version (after the retake of the approved screens' shots). A build or a restore never
   does, and an Apply never fails because its review could not start (a busy option or an exhausted budget only logs). The review answer
-  carries `auto`, and the Refine card has the "Auto review" switch.
+  carries `auto`, and the Refine card has the "Auto review" switch. With the review off, over budget or refused, the Apply still
+  takes its version's screenshots (#1410), and a restore takes them too but never reviews.
 - **Finish never requires a review**, with the switch on or off. The Finish gate looks at approvals, not at reviews.
 - **Per-screen badge.** `ScreenStatus.review` is `reviewed` (the newest review that covered the screen raised a finding on it), `clean`
   (it covered the screen and found nothing) or `changed` (an applied change touched the screen in a version after that review);

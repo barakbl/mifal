@@ -22,6 +22,7 @@ import asyncio
 import difflib
 import logging
 import re
+import shutil
 import tempfile
 import threading
 import uuid
@@ -32,8 +33,11 @@ from typing import Any
 from .models import HAIKU as _M_HAIKU, SONNET as _M_SONNET
 from . import design_approvals as da
 from . import design_auto_review as aur
+from . import design_assumptions as das
 from . import design_changes as dc
 from . import design_docs as dd
+from . import design_documents as ddoc
+from . import design_rules as rules
 from . import design_selfcheck as sc
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from .design_brief import (
@@ -47,7 +51,7 @@ from .design_selector import parse_selector
 from .design_spec import build_requirements, shotless, shotless_message
 from . import design_shots
 from .design_facts import check_warnings, load_facts
-from .design_shots import all_shot_items, duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
+from .design_shots import all_shot_items, duplicate_state_slugs, has_shots, plan_shots, read_index, take_shots, unreached
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
@@ -55,8 +59,8 @@ from .runtime.paths import TRACE_JSONL
 from .runtime.runindex import now_iso
 from .runtime.trace import read_trace
 from .schemas import (
-    BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, DroppedChanges, FinishGate, MissingShot, Pin, ReviewInfo, ReviewState,
-    RunRecord, ScreenRequest, ScreensState, Shot, ShotsState,
+    Assumption, BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, DroppedChanges, FinishGate, MissingShot, Pin,
+    ReviewInfo, ReviewState, RunRecord, ScreenRequest, ScreensState, Shot, ShotsState, ShotsStatus,
 )
 from .studio import _EPS, StudioBudgetExceeded, _parked_step, remaining_usd
 
@@ -109,6 +113,7 @@ REVIEW_SCHEMA: dict[str, Any] = {
             },
             "required": ["severity", "summary", "screen", "viewport", "theme"],
         }},
+        "contradictions": rules.CONTRADICTIONS_SCHEMA,
         "shots_opened": {"type": "array", "items": {
             "type": "object",
             "properties": {"screen": {"type": "string"}, "viewport": {"type": "string", "enum": list(ds.SHOT_VIEWPORTS)}},
@@ -452,10 +457,34 @@ class DesignReview:
         reviews = self._reviews(design, option, version, record)
         if reviews and reviews[-1].get("status") == "running":
             raise ReviewRunning("a review of this version is running: wait for it")
-        brief = self._brief_for(design, option, version)
-        _SHOTS_ACTIVE.add(key)
-        _spawn(self._shots_task(key, design, option, version, brief))
+        self._begin_shots(key, design, option, version)
         return ShotsState(status="running")
+
+    def ensure_shots(self, record: RunRecord, option: str, version: str) -> bool:
+        """Take the screenshots of a version in the background when it has none (a pick, a restore, an Apply: they use no
+        model and no budget). Does nothing when it has some, when they are being taken, or when a review of the version
+        runs (that review takes them). A `failed` or `unavailable` pass counts as none, so a new pick tries again.
+        Returns whether a pass was started."""
+        design = self.b._design(record)
+        self.b._version_dir(design, option, version)
+        key = (record.ticket, record.seq, option, version)
+        if key in _SHOTS_ACTIVE or has_shots(read_index(design, option, version)):
+            return False
+        reviews = self._reviews(design, option, version, record)
+        if reviews and reviews[-1].get("status") == "running":
+            return False
+        self._begin_shots(key, design, option, version)
+        return True
+
+    def _begin_shots(self, key: tuple[str, int, str, str], design: Path, option: str, version: str) -> None:
+        brief = self._brief_for(design, option, version)
+        da.shots_begin(key)
+        try:
+            _spawn(self._shots_task(key, design, option, version, brief))
+        except BaseException:
+            da.shots_end(key)  # no task will end it
+            raise
+        self.studio.bus.run(key[0], key[1])  # the page sees "taking the screenshots" at once
 
     async def _shots_task(
         self, key: tuple[str, int, str, str], design: Path, option: str, version: str, brief: DesignBrief,
@@ -465,7 +494,8 @@ class DesignReview:
         except Exception:  # noqa: BLE001 - take_shots reports its own failures; this is the unexpected rest
             log.exception("design: screenshots of %s/%s failed", option, version)
         finally:
-            _SHOTS_ACTIVE.discard(key)
+            da.shots_end(key)
+            self.studio.bus.run(key[0], key[1])  # the page sees the end of the pass
 
     # -- the review records ------------------------------------------------------------------------
 
@@ -652,6 +682,7 @@ class DesignReview:
             overrides={_state_name(*k.split("::", 1)): v for k, v in overrides.items() if "::" in k},
             docs_bytes=None if plan is None else (plan.light_total if plan.dark_dropped else plan.total),
             dark_left_out=bool(docs_notice), docs_notice=docs_notice,
+            open_assumptions=[Assumption(**a) for a in das.open_items(design, option)],
         )
 
     # -- approving a screen (#612) -------------------------------------------------------------------
@@ -679,10 +710,33 @@ class DesignReview:
         versions = self.b._versions(design, option)
         if not versions:
             return ScreensState()
+        latest = versions[-1]
+        shots_status, shots_error = self._option_shots(record, design, option, latest)
+        reviews = self._reviews(design, option, latest, record)
+        newest = reviews[-1] if reviews else {}
         return ScreensState(
-            screens=self._screen_list(design, option, versions[-1], record), version=versions[-1],
+            screens=self._screen_list(design, option, latest, record), version=latest,
+            shots_status=shots_status, shots_error=shots_error, reviewed=self._any_done_review(design, option),
+            review_running=newest.get("status") == "running",
+            review_error=str(newest.get("error", "")) if newest.get("status") == "failed" else "",
             dropped=self._dropped(design, option),
         )
+
+    def _option_shots(self, record: RunRecord, design: Path, option: str, version: str) -> tuple[ShotsStatus, str]:
+        """What the Approve step knows about the screenshots of the newest version: `running` while any version of the
+        option is being shot (the rule of `_screen_target`), `none` when there is no index (also after a restart that
+        interrupted a pass: the index is written at the end), `failed` for a pass that took nothing."""
+        if any(k[:3] == (record.ticket, record.seq, option) for k in _SHOTS_ACTIVE):
+            return "running", ""
+        index = read_index(design, option, version)
+        if not index:
+            return "none", ""
+        status = index.get("status")
+        if status == "ok":
+            if has_shots(index):
+                return "ok", ""
+            return "failed", "the demo has nothing to shoot"
+        return ("unavailable" if status == "unavailable" else "failed"), str(index.get("error", ""))
 
     def _screen_target(self, number: int, option: str, screen: str) -> tuple[RunRecord, Path, str]:
         record = self.b._record(number)
@@ -853,8 +907,6 @@ class DesignReview:
         reviews = self._reviews(design, option, version, record)
         if reviews and reviews[-1].get("status") == "running":
             raise ReviewRunning("a review of this version is already running")
-        if (record.ticket, record.seq, option, version) in _SHOTS_ACTIVE:
-            raise ShotsRunning("the screenshots are being taken: try again in a moment")
         if remaining_usd(record) <= _EPS:
             raise StudioBudgetExceeded(
                 f"the run budget of ${record.studio_budget_usd:.2f} is used up: the studio is paused; raise it to go on"
@@ -881,7 +933,13 @@ class DesignReview:
             self._update(design, option, version, rid, status="failed", error=f"{type(exc).__name__}: {exc}"[:500])
         finally:
             _REVIEWS_ACTIVE.discard(key)
+            shutil.rmtree(self._docs_root(design, option, version, rid), ignore_errors=True)  # the review's copy of the documents
             self.studio.bus.run(record.ticket, record.seq)
+
+    @staticmethod
+    def _docs_root(design: Path, option: str, version: str, rid: str) -> Path:
+        """Where a review reads the repo documents: a folder of its own (the review works inside the saved version)."""
+        return design / "review-docs" / f"{option}-{version}-{rid}"
 
     def _reviewer(self, file: str) -> tuple[str | None, str, str]:
         """(agent file, system prompt, model): the repo's editable copy of the reviewer, else the packaged seed."""
@@ -998,7 +1056,8 @@ class DesignReview:
     def _prompt(
         self, agent: str, label: str, option: str, version: str, brief_md: str, shots: list[dict[str, Any]], root: Path,
         history: list[str] | None = None, changes: list[str] | None = None, first: bool = True,
-        frozen: list[str] | None = None, attached: int = 0,
+        frozen: list[str] | None = None, attached: int = 0, documents: ddoc.Documents | None = None,
+        docs_root: Path | None = None, assumptions: list[dict[str, Any]] | None = None,
     ) -> str:
         lines = [
             REVIEW_HEADER, "",
@@ -1045,6 +1104,8 @@ class DesignReview:
             "## What changed since the last reviewed version", "",
             *(changes or ["- (first review: nothing to compare)"]), "",
             "## Brief", "", brief_md.strip(), "",
+            *rules.prompt_lines(documents if documents is not None else ddoc.Documents(), str(docs_root or "")),
+            *das.prompt_lines(assumptions or []),
             "## Rules", "",
             "- Do not re-raise a finding listed under \"Earlier reviews\" (dismissed, carried, applied or still open) unless "
             "it got worse; focus on what changed since the last reviewed version and on what is new.",
@@ -1063,20 +1124,22 @@ class DesignReview:
             f"` > `. Use `{FALLBACK_SELECTOR}` when the finding is about the whole page.",
             "- `severity` is `blocking`, `should_fix` or `nice_to_have`; put a concrete suggestion in `fix`.", "",
             "## Answer", "",
-            "Reply with the structured result: `summary` (two or three sentences on the demo as a whole) and `findings`.",
+            "Reply with the structured result: `summary` (two or three sentences on the demo as a whole), `findings` and, when "
+            "documents are given above, `contradictions`.",
         ]
         return "\n".join(lines)
 
     async def _review(self, number: int, record: RunRecord, design: Path, option: str, version: str, rid: str) -> None:
         shots_key = (record.ticket, record.seq, option, version)
+        await da.shots_wait(shots_key)  # a pick or an Apply may be taking them: use that pass, do not take them twice
         index = read_index(design, option, version)
-        if index.get("status") != "ok" or not index.get("shots"):
-            _SHOTS_ACTIVE.add(shots_key)
+        if not has_shots(index):
+            da.shots_begin(shots_key)
             try:
                 index = await take_shots(design, option, version, self._brief_for(design, option, version))
             finally:
-                _SHOTS_ACTIVE.discard(shots_key)
-        if index.get("status") != "ok" or not index.get("shots"):
+                da.shots_end(shots_key)
+        if not has_shots(index):
             self._update(
                 design, option, version, rid, status="failed",
                 error=f"no screenshots to review: {index.get('error') or 'the demo has nothing to shoot'}"[:500],
@@ -1108,6 +1171,12 @@ class DesignReview:
         if getattr(self.studio.agents, "supports_images", False):
             images = [shot_path(root, s) for s in coverage_first(in_scope)][:MAX_REVIEW_IMAGES]
         brief_md = self.b._brief_text(design)
+        documents = await asyncio.to_thread(self.b._documents, number, brief_md)
+        docs_root = self._docs_root(design, option, version, rid)
+        if documents.files:
+            await asyncio.to_thread(ddoc.write, documents, docs_root)
+        wanted_docs = {str(docs_root / d.path): d.path for d in documents.files}
+        read_docs: set[str] = set()
         turns, timeout, cap = REVIEW_LIMITS
         vdir = self.b._version_dir(design, option, version)
         history = self._history(design, option, rid)
@@ -1118,7 +1187,7 @@ class DesignReview:
                 fl, body, model = self._reviewer(file)
                 prompt = self._prompt(
                     agent, label, option, version, brief_md, in_scope, root, history, changes, first=first, frozen=frozen,
-                    attached=len(images),
+                    attached=len(images), documents=documents, docs_root=docs_root, assumptions=das.items(design, option),
                 )
                 job, jdir = self.studio.begin_job(
                     number, kind="review", prompt=prompt, system_prompt=body, model=model, max_budget_usd=cap,
@@ -1142,10 +1211,12 @@ class DesignReview:
                 return await self.studio.execute_job(
                     number, record.seq, job, jdir, role="reviewer", agent_file=fl, cwd=vdir, tools=list(READ_ONLY_TOOLS),
                     system_prompt=body, prompt=prompt, max_turns=turns, timeout_s=timeout, effort=None,
-                    output_schema=REVIEW_SCHEMA, read_dirs=[root], images=attach,
+                    output_schema=REVIEW_SCHEMA, read_dirs=[root, docs_root] if documents.files else [root], images=attach,
                 )
             finally:
                 _ACTIVE.discard((record.ticket, record.seq, job.id))
+                if wanted_docs:
+                    read_docs.update(wanted_docs[p] for p in opened_shots(jdir, set(wanted_docs)))
 
         def seen_of(jdir: Path, attach: list[Path]) -> set[str]:
             return {str(p) for p in attach} | opened_shots(jdir, wanted)
@@ -1191,6 +1262,7 @@ class DesignReview:
         )
         refs: list[dict[str, Any]] = []
         found: list[tuple[str, dict[str, Any]]] = []
+        contradictions: list[tuple[str, dict[str, Any]]] = []
         summaries: dict[str, str] = {}
         for (agent, *_rest, job, _jdir), out in zip(begun, outcomes, strict=True):
             ref = {"agent": agent, "job": job.id, "status": "succeeded", "error": ""}
@@ -1208,11 +1280,17 @@ class DesignReview:
                 else:
                     summaries[agent] = _one_line(str(structured.get("summary", "")), 600)
                     found += [(agent, f) for f in structured["findings"][:MAX_FINDINGS] if isinstance(f, dict)]
+                    listed = structured.get("contradictions")
+                    contradictions += [
+                        (agent, c) for c in (listed if isinstance(listed, list) else [])[:rules.MAX_CONTRADICTIONS] if isinstance(c, dict)
+                    ]
             refs.append(ref)
         if all(r["status"] == "succeeded" for r in refs):
             stats = await self._add_findings(
                 number, record, design, option, version, rid, found, index["shots"], in_scope=in_scope, first=first,
+                contradictions=contradictions, documents=documents,
             )
+            stats.update(rules.status(documents, read_docs, stats.pop("quoted", set())))
             names = {
                 a: sorted(dict.fromkeys(f"{s['screen']} · {s['viewport']}" for s in in_scope if str(shot_path(root, s)) in seen))
                 for a, seen in opened.items()
@@ -1221,6 +1299,21 @@ class DesignReview:
         else:
             failed = [f"{r['agent']}: {r['error']}" for r in refs if r["status"] != "succeeded"]
             self._update(design, option, version, rid, status="failed", reviewers=refs, error="; ".join(failed)[:500])
+
+    @staticmethod
+    def _contradiction_shot(c: dict[str, Any], in_scope: list[dict[str, Any]], frozen: Any) -> dict[str, str] | None:
+        """Where a contradiction goes: the shot it names; else the first shot of its screen; else the whole page (a
+        contradiction with a document is kept even when its shot is unknown). None for a frozen (approved) screen."""
+        screen = _one_line(str(c.get("screen", "")), 120)
+        if screen and da.screen_key(frozen, screen) is not None:
+            return None
+        if sc.names_shot(c, in_scope):
+            return {k: _one_line(str(c.get(k, "")), 120) for k in ("screen", "state", "viewport", "theme")}
+        mine = [s for s in in_scope if screen and da.screen_key({str(s["screen"])}, screen) is not None]
+        if mine:
+            s = mine[0]
+            return {"screen": str(s["screen"]), "state": str(s.get("state", "")), "viewport": str(s["viewport"]), "theme": str(s["theme"])}
+        return {"screen": "", "state": "", "viewport": "", "theme": ""}
 
     # -- the merge step ---------------------------------------------------------------------------------
 
@@ -1299,6 +1392,7 @@ class DesignReview:
         self, number: int, record: RunRecord, design: Path, option: str, version: str, rid: str,
         found: list[tuple[str, dict[str, Any]]], shots: list[dict[str, Any]] | None = None,
         in_scope: list[dict[str, Any]] | None = None, first: bool = True,
+        contradictions: list[tuple[str, dict[str, Any]]] | None = None, documents: ddoc.Documents | None = None,
     ) -> dict[str, Any]:
         """The findings join the option's changes list, after the merge step. A finding about an unreachable screen or
         state is no item: it is a warning (mifal's build, not the design). Returns the round's counts for the review
@@ -1339,6 +1433,20 @@ class DesignReview:
                 "selector": selector if parse_selector(selector) is not None else FALLBACK_SELECTOR,
                 "screen": _one_line(red.text(str(f.get("screen", ""))), 120), "state": _one_line(red.text(str(f.get("state", ""))), 120),
                 "viewport": _one_line(str(f.get("viewport", "")), 20), "theme": _one_line(str(f.get("theme", "")), 20),
+            })
+        quoted: set[str] = set()
+        valid, dropped_warnings = rules.candidates(contradictions or [], documents or ddoc.Documents())
+        warnings.extend(dropped_warnings)
+        for agent, c, document in valid:
+            quoted.add(document)
+            shot = self._contradiction_shot(c, in_scope or [], frozen)
+            if shot is None:
+                continue  # an approved screen is frozen: nobody reviews it
+            selector = str(c.get("selector", "")).strip()
+            cands.append({
+                "source": agent, "text": red.text(rules.text_of(c, document))[:FINDING_CHARS],
+                "fix": red.text(str(c.get("fix", "")).strip())[:2000], "severity": "should_fix",
+                "selector": selector if parse_selector(selector) is not None else FALLBACK_SELECTOR, **shot,
             })
         snapshot = dc.read(design).get(option, [])
         merge = ""
@@ -1404,7 +1512,7 @@ class DesignReview:
         return {
             "findings": new, "bumped": bumped, "dropped": dropped, "reopened": reopened, "merge": merge,
             "previous": self._previous_review(design, option, rid), "warnings": warnings,
-            "no_shot": no_shot, "skipped_nice": skipped_nice,
+            "no_shot": no_shot, "skipped_nice": skipped_nice, "quoted": quoted,
         }
 
     # -- approve, reject or carry ---------------------------------------------------------------------

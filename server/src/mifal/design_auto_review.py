@@ -3,7 +3,11 @@
 
 An Apply that ends starts a review of its new version unless the design turned that off. A build, a restore or an off
 switch never reviews. The review is only a convenience: it is skipped, with a log line, when something else holds the
-option (a job, the screenshots, the budget), and it never fails the Apply. The Finish gate does not look at it.
+option (a job, the budget), and it never fails the Apply. The Finish gate does not look at it.
+
+The screenshots are not a convenience of the review: a pick, a restore and every Apply take them (`shots_if_none`, no
+model, no budget) when the newest version has none, so the Approve step has something to approve from. A review that
+starts meanwhile waits for that pass instead of taking them again.
 """
 
 from __future__ import annotations
@@ -51,6 +55,17 @@ def start_if_on(builder: DesignBuilder, record: RunRecord, option: str, version:
         log.info("design: no automatic review of %s/%s: %s", option, version, exc)
     except Exception:  # noqa: BLE001 - an Apply that landed must not fail because its review could not start
         log.exception("design: the automatic review of %s/%s could not start", option, version)
+
+
+def shots_if_none(builder: DesignBuilder, record: RunRecord, option: str, version: str) -> None:
+    """Take the screenshots of `version` in the background when it has none. Never raises: a pick, a restore or an Apply
+    must not fail because the shots could not start (the Approve step offers Take screenshots)."""
+    from .design_review import DesignReview  # review imports build: import it late
+
+    try:
+        DesignReview(builder).ensure_shots(record, option, version)
+    except Exception:  # noqa: BLE001 - see above
+        log.exception("design: the screenshots of %s/%s could not start", option, version)
 
 
 def _no(version: str) -> int:

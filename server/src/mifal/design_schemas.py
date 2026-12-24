@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import Project
+from .design_limits import py_limits, ts_limits
 from .runtime.redact import project_redactor
 
 MAX_DEFS = 10
@@ -52,6 +53,8 @@ class _Def:
     text: str
     fields: list[str]
     score: float = 0.0
+    #: `tickets 10 to 60; budget_usd above 0, at most 100; mode one of trial, explore`: worked out from the whole definition
+    limits: str = ""
 
 
 def _words(text: str) -> set[str]:
@@ -100,6 +103,11 @@ def _walk(root: Path):
 
 def _block(lines: list[str], start: int, indent_based: bool) -> list[str]:
     """The lines of a definition: by indentation (Python) or by braces/parens (others), capped."""
+    return _full_block(lines, start, indent_based)[:MAX_DEF_LINES]
+
+
+def _full_block(lines: list[str], start: int, indent_based: bool) -> list[str]:
+    """The same lines, not capped (the limits are read from all of them)."""
     out = [lines[start]]
     if indent_based:
         for ln in lines[start + 1:]:
@@ -115,7 +123,7 @@ def _block(lines: list[str], start: int, indent_based: bool) -> list[str]:
                 break
     while out and not out[-1].strip():
         out.pop()
-    return out[:MAX_DEF_LINES]
+    return out
 
 
 def _fields(block: list[str]) -> list[str]:
@@ -136,6 +144,7 @@ def _defs_of(path: Path, rel: str, text: str) -> list[_Def]:
         return text.count("\n", 0, pos)
 
     if suffix == ".py":
+        limits = py_limits(text) if _PY_CLASS.search(text) else {}
         for m in _PY_CLASS.finditer(text):
             name = m.group(1) or m.group(3)
             bases = m.group(2) or "dataclass"
@@ -143,11 +152,12 @@ def _defs_of(path: Path, rel: str, text: str) -> list[_Def]:
                 continue
             start = line_of(m.start()) if m.group(1) else line_of(m.start()) + 1
             block = _block(lines, start, True)
-            out.append(_Def(name, rel, "\n".join(block), _fields(block)))
+            out.append(_Def(name, rel, "\n".join(block), _fields(block), limits=limits.get(name, "")))
     elif suffix in (".ts", ".tsx", ".d.ts"):
         for m in _TS_DEF.finditer(text):
             block = _block(lines, line_of(m.start()), False)
-            out.append(_Def(m.group(1) or m.group(2), rel, "\n".join(block), _fields(block)))
+            full = _full_block(lines, line_of(m.start()), False)
+            out.append(_Def(m.group(1) or m.group(2), rel, "\n".join(block), _fields(block), limits=ts_limits(text, full)))
     elif suffix == ".prisma":
         for m in _PRISMA.finditer(text):
             block = _block(lines, line_of(m.start()), False)
@@ -208,7 +218,7 @@ def collect_schemas(project: Project | Path, data_shown: str, extra_text: str = 
         key = f"{d.path}:{d.name}"
         if key in seen:
             continue
-        size = len(d.text.encode("utf-8")) + len(d.path) + 8
+        size = len(d.text.encode("utf-8")) + len(d.path) + len(d.limits) + 8
         if len(chosen) >= MAX_DEFS or used + size > MAX_TOTAL_BYTES:
             truncated = True
             continue
@@ -216,7 +226,7 @@ def collect_schemas(project: Project | Path, data_shown: str, extra_text: str = 
         chosen.append(d)
         used += size
     red = project_redactor(project) if isinstance(project, Project) else None
-    parts = [f"### {d.name}  ({d.path})\n```\n{d.text}\n```" for d in chosen]
+    parts = [f"### {d.name}  ({d.path})\n```\n{d.text}\n```" + (f"\n{d.limits}" if d.limits else "") for d in chosen]
     text = "\n\n".join(parts)
     if red is not None:
         text = red.text(text)

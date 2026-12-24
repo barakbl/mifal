@@ -33,7 +33,7 @@ from ..design_review import DesignReview
 from ..design_theme import THEMES, themed_css
 from ..runtime import design_state
 from ..schemas import (
-    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
+    AddPinRequest, ApplyRequest, ApproveBriefRequest, Assumption, AssumptionAnswerRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask, RestatedCheck,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, UndoDropRequest, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
@@ -390,6 +390,18 @@ async def patch_pin(
 ) -> Pin:
     try:
         return _builder(request).patch_pin(number, option, version, pin_id, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/assumptions/{assumption_id}/answer")
+async def answer_assumption(
+    number: IssueParam, option: OptionParam, assumption_id: Annotated[str, PathParam(max_length=16)],
+    body: AssumptionAnswerRequest, request: Request,
+) -> Assumption:
+    """Confirm an assumption of the designer, correct it (the correction is an approved change) or take a confirmation back."""
+    try:
+        return _builder(request).answer_assumption(number, option, assumption_id, body)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

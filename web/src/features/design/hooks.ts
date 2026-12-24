@@ -327,7 +327,10 @@ export function useTakeShots(number: number, option: string, version: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => api.takeDesignShots(repo, number, option, version),
-    onSuccess: (state) => qc.setQueryData(qk.shots(repo, number, option, version), state),
+    onSuccess: (state) => {
+      qc.setQueryData(qk.shots(repo, number, option, version), state)
+      void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) }) // the Approve step shows "taking the screenshots"
+    },
     onError: (e) => toast.error('Could not take the screenshots', { description: errText(e) }),
   })
 }
@@ -365,6 +368,7 @@ export function useStartReview(number: number, option: string, version: string) 
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+      void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) }) // the Approve step shows "the review is running"
     },
     onError: (e) => toast.error('Could not start the review', { description: errText(e) }),
   })
@@ -433,13 +437,30 @@ export function useShotOverride(number: number, option: string, version: string)
 /** Each screen of the brief: not reviewed, has open items, approved or not needed (#612). */
 export function useScreens(number: number, option: string, enabled = true) {
   const repo = useRepoId()
-  return useQuery<ScreensState>({
+  const qc = useQueryClient()
+  const q = useQuery<ScreensState>({
     queryKey: qk.screens(repo, number, option),
     queryFn: () => api.getScreens(repo, number, option),
     enabled: enabled && Number.isInteger(number) && number > 0,
-    refetchInterval: 5_000,
+    // faster while the screenshots are being taken or a review runs: Approve all turns on by itself when they end
+    refetchInterval: (query) => (query.state.data?.shots_status === 'running' || query.state.data?.review_running ? 3_000 : 5_000),
     retry: false,
   })
+  const working = q.data?.shots_status === 'running' || q.data?.review_running === true
+  const was = useRef(working)
+  const version = q.data?.version ?? ''
+  useEffect(() => {
+    if (was.current && !working) {
+      // what was being taken or reviewed is there now: the gate, the review and the shots are stale
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+      if (version !== '') {
+        void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
+        void qc.invalidateQueries({ queryKey: qk.shots(repo, number, option, version) })
+      }
+    }
+    was.current = working
+  }, [working, qc, repo, number, option, version])
+  return q
 }
 
 /** Approve (freeze) or reopen one screen; the list, the review and the gate are stale afterwards. */
@@ -447,7 +468,7 @@ export function useScreens(number: number, option: string, enabled = true) {
 export const isChangesMoved = (e: unknown) =>
   e instanceof HttpError && typeof e.body === 'object' && e.body !== null && (e.body as { reason?: unknown }).reason === 'open_changes_changed'
 
-export function useScreenApproval(number: number, option: string) {
+export function useScreenApproval(number: number, option: string, opts: { quiet?: boolean } = {}) {
   const repo = useRepoId()
   const qc = useQueryClient()
   const refreshAll = () => {
@@ -465,8 +486,10 @@ export function useScreenApproval(number: number, option: string) {
       void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'option', option] })
     },
     onError: (e) => {
+      // the screenshots may have changed under the page: the cards and the buttons follow the new list
+      void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) })
       if (isChangesMoved(e)) return refreshAll() // the dialog shows the list again; no generic toast
-      toast.error('Could not change the screen', { description: errText(e) })
+      if (!opts.quiet) toast.error('Could not change the screen', { description: errText(e) })
     },
   })
 }
