@@ -187,7 +187,7 @@ export function IssuePreviewSheet({
             title={data?.title}
           />
         )}
-        <div className="flex flex-col-reverse gap-2 border-t p-4 pb-[max(1rem,var(--safe-bottom))] sm:flex-row sm:justify-end sm:p-4">
+        <div className="flex flex-col-reverse gap-2 border-t p-4 sm:flex-row sm:justify-end sm:p-4">
           <a
             href={data?.url ?? '#'}
             target="_blank"

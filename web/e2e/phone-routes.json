@@ -99,6 +99,22 @@
           ],
           "expect": "[data-testid=\"filters-sheet\"]",
           "below": 768
+        },
+        {
+          "label": "Run drawer (phone)",
+          "click": [
+            "[data-testid=\"mobile-run-row\"]"
+          ],
+          "expect": "[data-testid=\"run-drawer\"]",
+          "below": 768
+        },
+        {
+          "label": "Run drawer",
+          "click": [
+            "[data-testid=\"run-bar\"]"
+          ],
+          "expect": "[data-testid=\"run-drawer\"]",
+          "from": 768
         }
       ]
     },
@@ -172,6 +188,40 @@
         "web/src/features/review/"
       ],
       "opens": [
+        {
+          "label": "Ticket sheet of a card without a run (phone)",
+          "click": [
+            "[data-testid=\"chip-backlog\"]",
+            "[aria-label^=\"Open #80:\"]"
+          ],
+          "expect": "[data-testid=\"issue-sheet\"]",
+          "below": 768
+        },
+        {
+          "label": "Ticket sheet of a card without a run",
+          "click": [
+            "[aria-label^=\"Open #80:\"]"
+          ],
+          "expect": "[data-testid=\"issue-sheet\"]",
+          "from": 768
+        },
+        {
+          "label": "Run sheet of a card with a run (phone)",
+          "click": [
+            "[data-testid=\"chip-review\"]",
+            "[aria-label^=\"Open #70:\"]"
+          ],
+          "expect": "[data-testid=\"run-sheet\"]",
+          "below": 768
+        },
+        {
+          "label": "Run sheet of a card with a run",
+          "click": [
+            "[aria-label^=\"Open #70:\"]"
+          ],
+          "expect": "[data-testid=\"run-sheet\"]",
+          "from": 768
+        },
         {
           "label": "More board actions",
           "click": [
@@ -419,7 +469,7 @@
           "click": [
             "[data-testid=\"discard-all\"]"
           ],
-          "expect": "[data-testid=\"discard-confirm\"]"
+          "expect": "[data-testid=\"approve-bar\"]:has([data-testid=\"discard-confirm\"])"
         }
       ]
     },

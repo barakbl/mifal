@@ -210,7 +210,7 @@ function Pending({ view }: { view: BrainView }) {
       <div data-testid="approve-bar" className={cn('sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur md:mb-(--safe-bottom)', ABOVE_TAB_BAR)}>
         {confirmDiscard ? (
           <>
-            <p className="min-w-0 flex-1 basis-48 text-sm font-medium" role="alert" data-testid="discard-confirm">
+            <p className="min-w-0 flex-1 basis-48 text-sm font-medium max-md:basis-full" role="alert" data-testid="discard-confirm">
               Discard all {notes.length} pending {noun(notes.length)}? The librarian starts over on the next run. Discarding saves no reason; untick notes to say why.
             </p>
             <Button type="button" variant="outline" className="max-md:h-11 max-md:flex-1" disabled={busy} onClick={() => setConfirmDiscard(false)} data-testid="discard-cancel" autoFocus>
