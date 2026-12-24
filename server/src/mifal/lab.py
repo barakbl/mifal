@@ -67,6 +67,7 @@ GLOSSARY: dict[str, tuple[str, str]] = {
     "tickets": ("number of tickets", "sample size"),
     "min_difference": ("smallest difference worth having", "minimum effect of interest"),
     "looks": ("looks", "interim analyses, with corrected limits"),
+    "power": ("chance of finding it", "statistical power"),
     "replicates": ("repeat on other tickets", "replication"),
 }
 

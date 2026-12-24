@@ -239,6 +239,37 @@ def _lab_label(name: str) -> str:
     return f"{plain} ({science})"
 
 
+def lab_power(e: dict[str, Any]) -> float | None:
+    """The share (0 to 1) of Trials that find a real difference of the smallest size; None when it does not apply (lab_verdict.power)."""
+    from .lab_verdict import SPREADS, power
+
+    d = e.get("min_difference")
+    if e.get("state") not in ("draft", "waiting") or not e.get("tickets") or not d or d <= 0:
+        return None
+    spread = SPREADS.get(str(e.get("main_measure") or ""))
+    if spread is None:
+        return None
+    try:
+        return power(int(e["tickets"]), float(d), spread, e.get("looks") or None)
+    except ValueError:
+        return None
+
+
+def _lab_power(e: dict[str, Any]) -> str:
+    """The power as one line of text."""
+    from .lab_verdict import SPREADS
+
+    measure = str(e.get("main_measure") or "")
+    if measure not in SPREADS:
+        return f"not known: no spread for {clean(measure) or 'the main measure'}"
+    share = lab_power(e)
+    if share is None:
+        return "not known"
+    d = e["min_difference"]
+    return (f"a real difference of {d:g} passes the limit in about {share * 100:.0f}% of Trials; "
+            f"`clear` also needs the mean to reach {d:g}")
+
+
 def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
     """`mifal lab show`: the record, each field with its plain word and the scientific one next to it (docs/lab.md)."""
     ver = f" v{e['version']}" if e.get("version", 1) > 1 else ""
@@ -265,6 +296,8 @@ def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
         lines.append(f"  budget: ${e['budget_usd']:g}")
     if e.get("min_difference") is not None:
         lines.append(f"  {_lab_label('min_difference')}: {e['min_difference']:g}")
+        if e.get("state") in ("draft", "waiting") and e.get("tickets") and e["min_difference"] > 0:
+            lines.append(f"  {_lab_label('power')}: {_lab_power(e)}")
     if e.get("replicates") is not None:
         lines.append(f"  {_lab_label('replicates')}: repeats #{e['replicates']}")
     if e.get("plan_hash"):
