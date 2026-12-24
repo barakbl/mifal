@@ -177,3 +177,15 @@ def test_a_mifal_agent_cannot_approve_stop_or_decide(fake, monkeypatch, argv):
     monkeypatch.setenv("MIFAL_AGENT", "1")
     out = runner.invoke(app, ["lab", *argv])
     assert out.exit_code == 5 and f"`mifal lab {argv[0]}`" in out.stderr and "mifal issue" not in out.stderr and fake.calls == []
+
+
+def test_lab_power_is_a_share_for_a_draft_and_none_otherwise():
+    from mifal.cli_style import lab_power
+
+    draft = {**DETAIL, "state": "draft", "tickets": 30, "looks": [10, 20, 30], "min_difference": 0.15}
+    share = lab_power(draft)
+    assert share is not None and 0.5 < share <= 1
+    assert lab_power({**draft, "state": "counted"}) is None
+    assert lab_power({**draft, "main_measure": "cost_usd"}) is None
+    assert lab_power({**draft, "tickets": None}) is None
+    assert lab_power({"id": 1, "state": "counted"}) is None

@@ -1213,7 +1213,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines: the record with the scientific word next to the plain one, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, events[], earlier[], replications[], ...}
+output: text lines: the record with the scientific word next to the plain one, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, power (0 to 1, or null when it does not apply), events[], earlier[], replications[], ...}
 exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On

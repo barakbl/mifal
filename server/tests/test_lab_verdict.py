@@ -179,7 +179,7 @@ def test_one_very_large_difference():
     assert r.verdict in lv.VERDICTS
 
 
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "0.5", None, True, 1e101, [1]])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), "0.5", None, True, 1e101, [1], 10**400])
 def test_values_that_are_not_numbers(bad):
     with pytest.raises(ValueError, match="number"):
         judge([(1, 0.5, bad)], tickets=10, min_difference=0.1)

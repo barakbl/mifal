@@ -220,15 +220,33 @@ def _lab_label(name: str) -> str:
     return f"{plain} ({science})"
 
 
-def _lab_power(e: dict[str, Any]) -> str:
-    """How likely this plan is to find a real difference of the smallest size (lab_verdict.power)."""
+def lab_power(e: dict[str, Any]) -> float | None:
+    """The share (0 to 1) of Trials that find a real difference of the smallest size; None when it does not apply (lab_verdict.power)."""
     from .lab_verdict import SPREADS, power
+
+    d = e.get("min_difference")
+    if e.get("state") not in ("draft", "waiting") or not e.get("tickets") or not d or d <= 0:
+        return None
+    spread = SPREADS.get(str(e.get("main_measure") or ""))
+    if spread is None:
+        return None
+    try:
+        return power(int(e["tickets"]), float(d), spread, e.get("looks") or None)
+    except ValueError:
+        return None
+
+
+def _lab_power(e: dict[str, Any]) -> str:
+    """The power as one line of text."""
+    from .lab_verdict import SPREADS
 
     measure = str(e.get("main_measure") or "")
     if measure not in SPREADS:
         return f"not known: no spread for {clean(measure) or 'the main measure'}"
+    share = lab_power(e)
+    if share is None:
+        return "not known"
     d = e["min_difference"]
-    share = power(int(e["tickets"]), float(d), SPREADS[measure], e.get("looks") or None)
     return (f"a real difference of {d:g} passes the limit in about {share * 100:.0f}% of Trials; "
             f"`clear` also needs the mean to reach {d:g}")
 

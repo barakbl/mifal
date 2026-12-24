@@ -72,7 +72,10 @@ def _bad(msg: str) -> ValueError:
 def _clean_number(x: Any, what: str) -> float:
     if isinstance(x, bool) or not isinstance(x, (int, float)):
         raise _bad(f"{what} is not a number: {x!r}")
-    x = float(x)
+    try:
+        x = float(x)
+    except OverflowError:
+        raise _bad(f"{what} is not a usable number") from None
     if not math.isfinite(x) or abs(x) > MAX_ABS:
         raise _bad(f"{what} is not a usable number: {x!r}")
     return x
