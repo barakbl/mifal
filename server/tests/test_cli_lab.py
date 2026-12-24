@@ -84,7 +84,7 @@ def test_show_gives_the_scientific_word_next_to_the_plain_one(fake):
     for text in ("research hypothesis (research or alternative hypothesis, H1)", "null hypothesis (null hypothesis, H0)", "background (literature review, prior evidence)",
                  "the one change (independent variable)", "main measure (dependent variable, primary outcome)", "side measures (secondary outcomes)",
                  "other explanations (confounders)", "the locked plan (pre-registration)", "number of tickets (sample size)",
-                 "smallest difference worth having (minimum effect of interest)", "earlier experiments", "#1 stopped no result", "replication: not_repeated"):
+                 "smallest difference worth having (minimum effect of interest)", "looks (interim analyses, with corrected limits)", "earlier experiments", "#1 stopped no result", "replication: not_repeated"):
         assert text in out.stdout, text
 
 
@@ -165,4 +165,4 @@ def test_usage_errors(fake, tmp_path):
 def test_a_mifal_agent_cannot_approve_stop_or_decide(fake, monkeypatch, argv):
     monkeypatch.setenv("MIFAL_AGENT", "1")
     out = runner.invoke(app, ["lab", *argv])
-    assert out.exit_code == 5 and "agent" in out.stderr and fake.calls == []
+    assert out.exit_code == 5 and f"`mifal lab {argv[0]}`" in out.stderr and "mifal issue" not in out.stderr and fake.calls == []

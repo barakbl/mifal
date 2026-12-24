@@ -61,11 +61,11 @@ commands:
   challenger dismiss   Dismiss a challenge with a reason.
   challenger allow     Allow one thing a look asked for (one web page, or more budget for the second look).
   challenger deny      Deny one thing a look asked for.
-  lab list             List the Lab's experiments, newest first, with how many Trials were counted and how many false results to expect.
+  lab list             List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect.
   lab show             Show one experiment: its plan, what is known before it, its state and what happened to it.
   lab new              Start a draft from a YAML file or a replication of a counted Trial.
   lab edit             Change a draft, submit it, or make a new version.
-  lab approve          Approve a waiting experiment: it starts and its plan is locked.
+  lab approve          Approve a waiting experiment: it starts and its plan is locked (pre-registration).
   lab stop             Stop an experiment with a reason.
   lab decide           Decide what to do with a counted experiment.
   service install      Write the launchd agent and load it (safe to run again).
@@ -1187,7 +1187,7 @@ example: mifal challenger deny 7 2
 
 ```text
 mifal lab list [--state STATE] [--json] [-r REPO] [--url URL] [--home PATH]
-List the Lab's experiments, newest first, with how many Trials were counted and how many false results to expect.
+List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect.
 options:
   --state     str   draft, waiting, running, paused, counted, decided or stopped.
   --json            Print the raw JSON instead of formatted text.
@@ -1228,7 +1228,7 @@ Start a draft from a YAML file or a replication of a counted Trial.
 options:
   -f, --file    path   A YAML file with the fields (see --template).
   --template           Print a commented example: the Planner on Sonnet against Opus, both at high effort.
-  --replicates  int    Repeat a counted Trial on other tickets (a replication): same plan, own approval and budget.
+  --replicates  int    Repeat a counted Trial on other tickets (a replication, same plan, own approval and budget).
   --budget      float  With --replicates: the budget in dollars (default: the original's).
   --dry-run            Print what it would do and change nothing.
   -r, --repo    str    Repo id (default: the registered repo containing the current directory).
@@ -1251,7 +1251,7 @@ args:
   ID  int, required  Experiment id (see `mifal lab list`).
 options:
   -f, --file     path  A YAML file with the fields to change (draft only).
-  --submit             Send the complete draft to the owner for approval.
+  --submit             Send the complete draft to the owner for approval (the plan is locked then: pre-registration).
   --new-version        Make a new draft with the next version of a locked experiment; the old one stays as it was.
   --dry-run            Print what it would do and change nothing.
   -r, --repo     str   Repo id (default: the registered repo containing the current directory).
@@ -1269,7 +1269,7 @@ example: mifal lab edit 3 --submit
 
 ```text
 mifal lab approve ID [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
-Approve a waiting experiment: it starts and its plan is locked.
+Approve a waiting experiment: it starts and its plan is locked (pre-registration).
 args:
   ID  int, required  Experiment id (see `mifal lab list`).
 options:

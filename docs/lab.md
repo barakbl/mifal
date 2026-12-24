@@ -66,11 +66,14 @@ only the question, background and budget. The error names every missing field at
 | waiting / running / paused → stopped (`stop --reason`) | a person only |
 | counted → decided (`decide adopted\|rejected\|new_experiment --note`) | a person only |
 
+If the runner cannot start after approval, the experiment goes to `stopped` (final) with the reason kept; it never stays `waiting`
+with a lock.
+
 ## The lock
 
 Approving fixes the plan: `plan_hash` is a hash of every plan field and is set in the same update that starts the experiment.
 After that, and also while it waits, no route and no command can change a plan field. "Change" (`mifal lab edit ID --new-version`)
-makes a new draft with the next `version` that points to the old one with `previous_id`; the old record stays as it was.
+makes a new draft with the next `version` that points to the old one with `previous_id`; the old record stays as it was. A record can have only one newer version: a second `--new-version` on it is refused (409).
 
 ## Earlier experiments
 

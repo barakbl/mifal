@@ -77,7 +77,7 @@ triage_app = AgentTyper(help="Triage new GitHub issues: pick a board and a prior
 app.add_typer(triage_app, name="triage")
 challenger_app = AgentTyper(help="The Challenger's challenges: list, show, accept, dismiss (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(challenger_app, name="challenger")
-lab_app = AgentTyper(help="The Lab: locked experiments on old tickets. Plain word and scientific word side by side (docs/lab.md; talks to a running `mifal serve`).", no_args_is_help=True)
+lab_app = AgentTyper(help="The Lab: locked experiments on old tickets. Plain word and scientific word side by side, e.g. Explore / Trial (exploratory / confirmatory research), the locked plan (pre-registration), looks (interim analyses) (docs/lab.md; talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(lab_app, name="lab")
 
 HomeOpt = Annotated[
@@ -1284,9 +1284,9 @@ def smoke(
         raise typer.Exit(1)
 
 
-def _refuse_for_agents(action: str) -> None:
+def _refuse_for_agents(action: str, group: str = "issue") -> None:
     if os.environ.get(AGENT_ENV) == "1":
-        fail(f"`mifal issue {action}` is refused inside a mifal agent ({AGENT_ENV}=1): only a person drives a run", "ask the person to run it", EXIT_AGENT_REFUSED, code="agent_refused")
+        fail(f"`mifal {group} {action}` is refused inside a mifal agent ({AGENT_ENV}=1): only a person drives a run", "ask the person to run it", EXIT_AGENT_REFUSED, code="agent_refused")
 
 
 def _issue_client(repo: str | None, url: str | None, home: Path | None):
@@ -2375,7 +2375,7 @@ def lab_list(
     url: UrlOpt = None,
     home: HomeOpt = None,
 ) -> None:
-    """List the Lab's experiments, newest first, with how many Trials were counted and how many false results to expect."""
+    """List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect."""
     from .cli_style import format_lab_list
 
     client = _issue_client(repo, url, home)
@@ -2405,7 +2405,7 @@ def lab_show(number: LabArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None
 def lab_new(
     file: Annotated[Optional[Path], typer.Option("--file", "-f", help="A YAML file with the fields (see --template).")] = None,
     template: Annotated[bool, typer.Option("--template", help="Print a commented example: the Planner on Sonnet against Opus, both at high effort.")] = False,
-    replicates: Annotated[Optional[int], typer.Option("--replicates", help="Repeat a counted Trial on other tickets (a replication): same plan, own approval and budget.")] = None,
+    replicates: Annotated[Optional[int], typer.Option("--replicates", help="Repeat a counted Trial on other tickets (a replication, same plan, own approval and budget).")] = None,
     budget: Annotated[Optional[float], typer.Option("--budget", help="With --replicates: the budget in dollars (default: the original's).")] = None,
     dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
@@ -2441,7 +2441,7 @@ def lab_new(
 def lab_edit(
     number: LabArg,
     file: Annotated[Optional[Path], typer.Option("--file", "-f", help="A YAML file with the fields to change (draft only).")] = None,
-    submit: Annotated[bool, typer.Option("--submit", help="Send the complete draft to the owner for approval.")] = False,
+    submit: Annotated[bool, typer.Option("--submit", help="Send the complete draft to the owner for approval (the plan is locked then: pre-registration).")] = False,
     new_version: Annotated[bool, typer.Option("--new-version", help="Make a new draft with the next version of a locked experiment; the old one stays as it was.")] = False,
     dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
@@ -2474,8 +2474,8 @@ def lab_edit(
 @lab_app.command("approve")
 @doc(changes="the running server: a waiting experiment starts and its plan is locked for good (plan_hash); it needs a runner for its mode and step", needs=LAB_NEEDS_PERSON, output="one text line; --json: {schema, ok, id, state, version}", example="mifal lab approve 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not waiting, not complete, no runner yet, an agent, or the Lab is off)")
 def lab_approve(number: LabArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
-    """Approve a waiting experiment: it starts and its plan is locked. A draft must be submitted first."""
-    _refuse_for_agents("lab approve")
+    """Approve a waiting experiment: it starts and its plan is locked (pre-registration). A draft must be submitted first."""
+    _refuse_for_agents("approve", "lab")
     if dry_run:
         _lab_local_gate(home)
     client = _issue_client(repo, url, home)
@@ -2495,7 +2495,7 @@ def lab_stop(
     home: HomeOpt = None,
 ) -> None:
     """Stop an experiment with a reason."""
-    _refuse_for_agents("lab stop")
+    _refuse_for_agents("stop", "lab")
     if not reason or not reason.strip():
         fail("--reason must say why", 'pass --reason "..."', EXIT_USAGE)
     if dry_run:
@@ -2517,8 +2517,8 @@ def lab_decide(
     url: UrlOpt = None,
     home: HomeOpt = None,
 ) -> None:
-    """Decide what to do with a counted experiment."""
-    _refuse_for_agents("lab decide")
+    """Decide what to do with a counted experiment. A clear Trial is best confirmed by a replication (repeat on other tickets)."""
+    _refuse_for_agents("decide", "lab")
     if decision not in ("adopted", "rejected", "new_experiment"):
         fail(f"unknown decision {decision!r}", "use adopted, rejected or new_experiment", EXIT_USAGE)
     if not note or not note.strip():

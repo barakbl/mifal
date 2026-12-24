@@ -137,6 +137,15 @@ def test_an_agent_may_not_approve_stop_or_decide(client, on, runner, path, body)
     assert client.get(f"{L}/{i}").json()["state"] == "waiting"
 
 
+@pytest.mark.parametrize("path,body", [("stop", {"reason": "x", "foo": 1}), ("decide", {"decision": "adopted", "note": "x", "foo": 1})])
+def test_stop_and_decide_refuse_unknown_keys(client, on, path, body):
+    i = make(client)["id"]
+    client.post(f"{L}/{i}/submit")
+    r = client.post(f"{L}/{i}/{path}", json=body)
+    assert r.status_code == 422 and r.json()["reason"] == "lab_refused" and "foo" in r.json()["detail"]
+    assert client.get(f"{L}/{i}").json()["state"] == "waiting"
+
+
 def test_an_agent_may_draft_and_submit(client, on):
     r = client.post(L, json=trial(), headers=AGENT)
     assert r.status_code == 201 and r.json()["events"][0]["who"] == "agent"

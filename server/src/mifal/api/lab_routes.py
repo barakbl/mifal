@@ -34,6 +34,13 @@ def _who(request: Request) -> str:
     return "agent" if from_agent(request) else person_of(request)
 
 
+def _only_keys(body: Any, allowed: tuple[str, ...]) -> None:
+    """The contract closes the stop and decide bodies: a stray key is a typo, so say so."""
+    extra = sorted(k for k in body if k not in allowed) if isinstance(body, dict) else []
+    if extra:
+        raise ApiError(422, f"error: unknown field {', '.join(extra)}. next: send only {', '.join(allowed)}", "lab_refused")
+
+
 def _refused(exc: lab.LabError) -> ApiError:
     return ApiError(exc.status, exc.message, "lab_refused")
 
@@ -101,6 +108,7 @@ def approve(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
 def stop(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
     _gate(request)
     who = _owner_only(request)
+    _only_keys(body, ("reason",))
     try:
         reason = body.get("reason") if isinstance(body, dict) else None
         return _detail(request, lab.stop(ctx_of(request).engine, repo, experiment_id, reason, who))
@@ -112,6 +120,7 @@ def stop(request: Request, repo: str, experiment_id: int, body: Body_ = None) ->
 def decide(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
     _gate(request)
     who = _owner_only(request)
+    _only_keys(body, ("decision", "note"))
     body = body if isinstance(body, dict) else {}
     try:
         row, warnings = lab.decide(ctx_of(request).engine, repo, experiment_id, body.get("decision"), body.get("note"), who)

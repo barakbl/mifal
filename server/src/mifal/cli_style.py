@@ -238,7 +238,10 @@ def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
     if e.get("other_explanations"):
         lines.append(f"  {_lab_label('other_explanations')}: {clean(e['other_explanations'])}")
     if e.get("tickets") is not None:
-        lines.append(f"  {_lab_label('tickets')}: {e['tickets']}, looks after {e.get('looks') or '-'}; budget ${e.get('budget_usd'):g}" if e.get("budget_usd") is not None else f"  {_lab_label('tickets')}: {e['tickets']}")
+        lines.append(f"  {_lab_label('tickets')}: {e['tickets']}")
+        lines.append(f"  {_lab_label('looks')}: after {e.get('looks') or '-'}")
+        if e.get("budget_usd") is not None:
+            lines.append(f"  budget: ${e['budget_usd']:g}")
     elif e.get("budget_usd") is not None:
         lines.append(f"  budget: ${e['budget_usd']:g}")
     if e.get("min_difference") is not None:
