@@ -1,0 +1,125 @@
+name: E2E night
+
+# The whole browser suite (web/e2e), once a night and by hand (docs/ci.md, "Browser tests at night"). A pull request runs no
+# browser tests here: the Coder and the reviewers run the specs near their change, and the one required browser check is
+# the phone audit. Nobody ran the suite for weeks and 12 desktop tests broke unseen (#1391); this job is what looks.
+#
+# Never required and never run for a pull request: the triggers are the schedule and a manual run, so it cannot fail a PR.
+# A red night opens ONE issue (marker `<!-- e2e-night -->`, scripts/e2e_night.py), updated on the next red night and
+# closed on the next green one.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-night
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    # desktop-chromium in 4 parts and mobile in 2: each part has to take under 15 minutes (the suite is about 66 worker-minutes)
+    name: e2e (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.total }})
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: desktop-chromium, shard: 1, total: 4, port: 21480 }
+          - { project: desktop-chromium, shard: 2, total: 4, port: 21490 }
+          - { project: desktop-chromium, shard: 3, total: 4, port: 21500 }
+          - { project: desktop-chromium, shard: 4, total: 4, port: 21510 }
+          - { project: mobile, shard: 1, total: 2, port: 21520 }
+          - { project: mobile, shard: 2, total: 2, port: 21530 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - name: Configure git identity
+        run: |
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+          git config --file "$RUNNER_TEMP/gitconfig" user.name "ci"
+          git config --file "$RUNNER_TEMP/gitconfig" user.email "ci@example.invalid"
+      - name: Install server dependencies
+        run: uv sync --frozen
+        working-directory: server
+      - name: Install web dependencies
+        run: npm ci
+        working-directory: web
+      - name: Install the browser
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Run the browser tests
+        # Playwright's own limit (14 minutes) is below the job's (20), so a part that hangs still writes its report.
+        # Each part has its own ports (the app's and the toggle service's) and temp folder: they keep a run on the Mac away from a mifal run on 8790/8791.
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/e2e-night-${{ matrix.project }}-${{ matrix.shard }}.json
+          PLAYWRIGHT_HTML_OPEN: never
+          MIFAL_PORT_BASE: ${{ matrix.port }}
+          MIFAL_TEST_TMP: ${{ runner.temp }}/e2e-night-${{ matrix.project }}-${{ matrix.shard }}
+        run: |
+          npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ matrix.total }} \
+            --retries=1 --global-timeout=840000 --reporter=list,html,json
+        working-directory: web
+      - name: Upload the JSON report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-night-json-${{ matrix.project }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-night-${{ matrix.project }}-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Upload the HTML report and the screenshots of failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-night-report-${{ matrix.project }}-${{ matrix.shard }}
+          path: |
+            web/playwright-report/
+            web/test-results/
+          if-no-files-found: ignore
+          overwrite: true
+
+  e2e-night-issue:
+    # One issue for the night, whatever the parts did (also when one broke before it ran a test): see scripts/e2e_night.py.
+    name: e2e-night-issue
+    needs: e2e
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the JSON reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-night-json-*
+          path: e2e-night-reports
+        continue-on-error: true
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # only a run on main writes the issue: a manual run on a branch prints what it would do
+          DRY_RUN: ${{ github.ref == 'refs/heads/main' && 'no' || 'yes' }}
+        run: |
+          flags=""
+          if [ "$DRY_RUN" = "yes" ]; then flags="--dry-run"; fi
+          python3 scripts/e2e_night.py $flags \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --reports e2e-night-reports \
+            --expect desktop-chromium-1 --expect desktop-chromium-2 --expect desktop-chromium-3 --expect desktop-chromium-4 \
+            --expect mobile-1 --expect mobile-2

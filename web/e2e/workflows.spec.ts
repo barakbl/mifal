@@ -34,7 +34,7 @@ test.describe('workflows (boards, claims, drain)', () => {
     await expect(page.getByTestId('workflow-tab-security')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByTestId('active-workflow-chip')).toContainText('Security')
     await expect(page.getByTestId('column-backlog')).toBeVisible()
-    await expect(card(page, 2)).toBeVisible() // `backlog: all` lists unclaimed issues in the board's backlog
+    await expect(card(page, 7)).toBeVisible() // `backlog: all` lists unclaimed issues (#7 is nobody's) in the board's backlog
 
     await page.getByTestId('workflow-tab-default').click()
     await expect(page).toHaveURL(/\/r\/alpha\/w\/default$/)

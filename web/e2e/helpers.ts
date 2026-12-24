@@ -65,9 +65,42 @@ export async function setActive(request: APIRequestContext, id: string, version:
   }
 }
 
-/** Nodes of the Development template (`dev/standard.yaml`): Start, Planner, Research, Planner questions, Coder, Verify
- * task, Run tests, Lint, Typecheck (phase 6), five reviewers, All reviews, End. */
-export const DEV_TEMPLATE_NODES = 16
+/**
+ * Nodes of the Development template (`dev/standard.yaml`), read from the API so a change to the template never
+ * breaks a spec that only asks "is every node drawn".
+ */
+export async function devTemplateNodes(request: APIRequestContext) {
+  const res = await request.get('/api/workflow-templates?type=dev')
+  expect(res.status(), await res.text()).toBe(200)
+  const list = (await res.json()) as { id: string; graph: { nodes: unknown[] } }[]
+  const tpl = list.find((t) => t.id === 'standard')
+  expect(tpl, 'the dev template "standard" is listed').toBeTruthy()
+  const n = tpl!.graph.nodes.length
+  expect(n).toBeGreaterThan(2)
+  return n
+}
+
+/** Set a ticket's own autonomy level. The issue must be in the server's cache first, so this polls until it is. */
+export async function setAutonomy(request: APIRequestContext, n: number, level: number | null, repo = 'alpha') {
+  await expect
+    .poll(async () => (await request.put(`${api(repo)}/issues/${n}/autonomy`, { data: { level } })).status(), { timeout: 30_000 })
+    .toBe(200)
+}
+
+/** Claim an unclaimed ticket for a workflow's Backlog (a ticket with no board shows only on Triage, #522). */
+export async function claimToBacklog(request: APIRequestContext, n: number, workflow = 'default', repo = 'alpha') {
+  const res = await request.post(`${api(repo)}/issues/${n}/move`, { data: { to: 'backlog', workflow } })
+  expect(res.status(), await res.text()).toBeLessThan(300)
+}
+
+/** A header destination: in the bar when it fits, else in the More menu (opened here). */
+export async function navEntry(page: Page, id: string) {
+  const inBar = page.getByTestId(`nav-${id}`)
+  if (!(await inBar.isVisible())) await page.getByTestId('nav-more').click()
+  const item = page.getByTestId(`nav-${id}`)
+  await expect(item).toBeVisible()
+  return item
+}
 
 export function nodes(page: Page) {
   return page.locator('[data-testid^="node-"]')

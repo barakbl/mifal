@@ -94,7 +94,7 @@ test.describe('prod verify', () => {
     expect(calls[0]).toMatch(/^deploy [0-9a-f]{40}$/)
 
     // the run page shows the verify run with its release
-    await page.getByRole('link', { name: /^Run \d+$/ }).first().click()
+    await done.getByRole('link', { name: /^View run \d+$/ }).click()
     await expect(page.getByTestId('run-verify')).toBeVisible()
     await expect(page.getByTestId('run-verify-release')).toContainText('release r')
   })
