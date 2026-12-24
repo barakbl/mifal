@@ -261,7 +261,7 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
       </ul>
       {askingNow && askingNow.withChanges.length > 0 && (
         <DropDialog
-          open onOpenChange={(o) => { if (!o) setAsking(null) }} screens={askingNow.withChanges.map((s) => ({ screen: s, openItems: cards.find((c) => c.screen === s)?.openItems ?? 0 }))}
+          number={number} open onOpenChange={(o) => { if (!o) setAsking(null) }} screens={askingNow.withChanges.map((s) => ({ screen: s, openItems: cards.find((c) => c.screen === s)?.openItems ?? 0 }))}
           pins={pins} moved={many.moved} busy={many.running} onConfirm={(mode, lists) => void confirmDrop(mode, lists)}
         />
       )}

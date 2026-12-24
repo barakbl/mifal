@@ -1,11 +1,15 @@
 // Approving a screen that still has open changes (#1413): the full list of what will be dropped, the owner's own changes
 // first, and a clear choice: drop them, carry them to the build tickets, or cancel. The ids sent are exactly those listed.
+import { useEffect } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Loader2Icon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DisabledReason } from '@/components/hint'
+import { qk } from '@/lib/api/client'
 import type { Pin } from '@/lib/api/types'
+import { useRepoId } from '@/lib/repo'
 import { sameScreen } from './approveModel'
 import { dropOrder, SOURCE_LABEL } from './pins'
 
@@ -16,7 +20,8 @@ export type DropLists = Record<string, string[]>
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const isOpen = (p: Pin) => p.status === 'proposed' || p.status === 'approved'
 
-export function DropDialog({ open, onOpenChange, screens, pins, moved, busy, onConfirm }: {
+export function DropDialog({ number, open, onOpenChange, screens, pins, moved, busy, onConfirm }: {
+  number: number
   open: boolean; onOpenChange: (o: boolean) => void
   /** the screens to approve that have open changes, with the server's count of them */
   screens: DropScreen[]
@@ -31,6 +36,15 @@ export function DropDialog({ open, onOpenChange, screens, pins, moved, busy, onC
   const total = groups.reduce((n, g) => n + g.pins.length, 0)
   // the list on the page must be the server's: a different count means it is still loading or is out of date
   const stale = groups.some((g) => g.pins.length !== g.openItems)
+  // the changes list is not polled: when it is behind the server's count, load it again (keyed on the counts, so no loop)
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  const shown = groups.map((g) => g.pins.length).join(',')
+  const server = groups.map((g) => g.openItems).join(',')
+  useEffect(() => {
+    if (open && stale) void qc.invalidateQueries({ queryKey: qk.design(repo, number) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, stale, shown, server])
   const lists: DropLists = Object.fromEntries(groups.map((g) => [g.screen, g.pins.map((p) => p.id)]))
   const why = stale ? 'The list is loading or changed. Look at it again.' : busy ? 'Saving the last change…' : total === 0 ? 'Nothing to drop.' : null
   return (

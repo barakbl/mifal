@@ -159,6 +159,17 @@ describe('ApproveGrid', () => {
       expect(m.approveScreen).not.toHaveBeenCalled()
     })
 
+    it('loads the changes again when the server counts more than the list shows', async () => {
+      open()
+      const user = userEvent.setup()
+      grid({ pins: [pin('p1', 'Make the heading bigger')] }) // the server counts 2
+      await screen.findAllByTestId('approve-card')
+      const before = m.getScreens.mock.calls.length
+      await user.click(within((await screen.findAllByTestId('approve-card'))[0]).getByTestId('card-approve-anyway'))
+      await screen.findByTestId('drop-dialog')
+      await waitFor(() => expect(m.getScreens.mock.calls.length).toBeGreaterThan(before))
+    })
+
     it('says the list changed when the server refuses it, and stays open', async () => {
       open()
       m.approveScreen.mockRejectedValueOnce(new HttpError(409, 'the open changes of this screen changed', { reason: 'open_changes_changed' }))
