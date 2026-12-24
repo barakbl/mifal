@@ -655,7 +655,7 @@ def test_the_phone_audit_is_required_a_failure_fails_test_and_a_skip_does_not():
     assert run["timeout-minutes"] == 40
     # its own ports and folder per engine, never the 8790 a local e2e run uses
     env = next(s for s in run["steps"] if s.get("name") == "Run the phone audit")["env"]
-    assert "PHONE_AUDIT_PORT" in env and "PHONE_AUDIT_ROOT" in env and "8790" not in env["PHONE_AUDIT_PORT"]
+    assert "PHONE_AUDIT_PORT" in env and "PHONE_AUDIT_ROOT" in env and "8790" not in env["PHONE_AUDIT_PORT"]  # flaky-ok: one workflow field, not a dump
 
 
 SHARD_1 = (DATA / "junit_shard_1.xml").read_text()  # test_race failed once, then passed (a flake)
