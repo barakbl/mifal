@@ -231,7 +231,7 @@ export default function DeploymentPage() {
           <p role="alert" data-testid="deploy-release-error" className="break-words text-sm text-status-fail-text">Couldn’t read this deployment: {((release.error ?? q.error) as Error | null)?.message ?? 'unknown error'}</p>
         ) : (
           <>
-            <p className="text-sm text-muted-foreground" data-testid="deployment-intro">
+            <p className="text-sm break-words text-muted-foreground" data-testid="deployment-intro">
               Deploying <span className="font-medium text-foreground">{rel.commit.subject}</span> puts {rel.commits.length} commit{rel.commits.length === 1 ? '' : 's'} in prod
               {rel.last_deployed ? <>, after <code className="font-mono">{short(rel.last_deployed.sha)}</code>, the last deployed commit</> : null}.
             </p>
@@ -358,7 +358,7 @@ export default function DeploymentPage() {
               {!view.sandbox_configured ? (
                 <p data-testid="deploy-no-sandbox" id="deploy-no-sandbox" className="text-xs text-muted-foreground">
                   No sandbox is configured, so Verify is off.{' '}
-                  <Link to={`${repoPath(repo, '/settings')}#sandboxes`} data-testid="deploy-sandbox-settings-link" className="font-medium text-brand underline-offset-2 hover:underline max-md:inline-flex max-md:items-center">Set one up in the repo settings</Link>
+                  <Link to={`${repoPath(repo, '/settings')}#sandboxes`} data-testid="deploy-sandbox-settings-link" className="font-medium text-brand underline-offset-2 hover:underline touch-target-inline">Set one up in the repo settings</Link>
                 </p>
               ) : null}
             </div>

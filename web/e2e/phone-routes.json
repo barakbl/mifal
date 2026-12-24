@@ -1,5 +1,5 @@
 {
-  "_comment": "Every route of web/src/App.tsx (phone-routes.test.ts fails when one is missing). url: what the audit visits ({daily} = the seeded daily's id). tabBar: the bottom tab bar must show. redirect: only has to land on a page. also: more visits of the same route with other data (label, url, and `expect`, a selector that must be on the page, so a seed that fails does not pass quietly). featureDirs: the reviewers' contact sheet maps changed files to routes.",
+  "_comment": "Every route of web/src/App.tsx (phone-routes.test.ts fails when one is missing). url: what the audit visits ({daily} = the seeded daily's id). tabBar: the bottom tab bar must show. redirect: only has to land on a page. also: more visits of the same route with other data (label, url, and `expect`, a selector that must be on the page, so a seed that fails does not pass quietly). opens: the dialogs, sheets and menus that the page's main buttons open (label; click = locators clicked in order; expect = the popup root, default any dialog, sheet, drawer, menu or list; below/from = the widths where the button exists), checked like the page inside the popup; a button that is missing at a width where it should be is the failure `open-failed`. noOpens: the reason a page has none (phone-routes.test.ts fails when a page has neither). Redirects need neither. featureDirs: the reviewers' contact sheet maps changed files to routes.",
   "routes": [
     {
       "pattern": "/",
@@ -9,6 +9,14 @@
       "featureDirs": [
         "web/src/features/overview/",
         "web/src/features/repos/"
+      ],
+      "opens": [
+        {
+          "label": "Add repo",
+          "click": [
+            "[data-testid=\"overview-add-repo\"]"
+          ]
+        }
       ]
     },
     {
@@ -19,6 +27,16 @@
       "featureDirs": [
         "web/src/features/inbox/",
         "web/src/features/attention/"
+      ],
+      "opens": [
+        {
+          "label": "More",
+          "click": [
+            "[data-testid=\"tab-more\"]"
+          ],
+          "expect": "[data-testid=\"more-sheet\"]",
+          "below": 768
+        }
       ]
     },
     {
@@ -28,6 +46,14 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/triage/"
+      ],
+      "opens": [
+        {
+          "label": "New ticket",
+          "click": [
+            "[data-testid=\"triage-new-ticket\"]"
+          ]
+        }
       ]
     },
     {
@@ -37,7 +63,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/triage/"
-      ]
+      ],
+      "noOpens": "two tabs and a link: nothing opens"
     },
     {
       "pattern": "/time",
@@ -46,7 +73,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/time/"
-      ]
+      ],
+      "noOpens": "two native selects and links: a native picker belongs to the system, not to the page"
     },
     {
       "pattern": "/dashboard",
@@ -62,6 +90,32 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/dashboard/"
+      ],
+      "opens": [
+        {
+          "label": "Filters",
+          "click": [
+            "[data-testid=\"open-filters\"]"
+          ],
+          "expect": "[data-testid=\"filters-sheet\"]",
+          "below": 768
+        },
+        {
+          "label": "Run drawer (phone)",
+          "click": [
+            "[data-testid=\"mobile-run-row\"] span.truncate"
+          ],
+          "expect": "[data-testid=\"run-drawer\"]",
+          "below": 768
+        },
+        {
+          "label": "Run drawer",
+          "click": [
+            "[data-testid=\"run-bar\"]"
+          ],
+          "expect": "[data-testid=\"run-drawer\"]",
+          "from": 768
+        }
       ]
     },
     {
@@ -71,6 +125,15 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/toggles/"
+      ],
+      "opens": [
+        {
+          "label": "History",
+          "click": [
+            "[data-testid^=\"toggle-history-\"]"
+          ],
+          "expect": "[data-testid=\"history-drawer\"]"
+        }
       ]
     },
     {
@@ -80,6 +143,14 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/skills/"
+      ],
+      "opens": [
+        {
+          "label": "Import skills",
+          "click": [
+            "[data-testid=\"skills-import\"]"
+          ]
+        }
       ]
     },
     {
@@ -89,6 +160,14 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/settings/"
+      ],
+      "opens": [
+        {
+          "label": "Add repo",
+          "click": [
+            "[data-testid=\"settings-add-repo\"]"
+          ]
+        }
       ]
     },
     {
@@ -107,6 +186,106 @@
       "featureDirs": [
         "web/src/features/board/",
         "web/src/features/review/"
+      ],
+      "opens": [
+        {
+          "label": "Ticket sheet of a card without a run (phone)",
+          "click": [
+            "[data-testid=\"chip-backlog\"]",
+            "[aria-label^=\"Open #80:\"]"
+          ],
+          "expect": "[data-testid=\"issue-sheet\"]",
+          "below": 768
+        },
+        {
+          "label": "Ticket sheet of a card without a run",
+          "click": [
+            "[aria-label^=\"Open #80:\"]"
+          ],
+          "expect": "[data-testid=\"issue-sheet\"]",
+          "from": 768
+        },
+        {
+          "label": "Run sheet of a card with a run (phone)",
+          "click": [
+            "[data-testid=\"chip-review\"]",
+            "[aria-label^=\"Open #70:\"]"
+          ],
+          "expect": "[data-testid=\"run-sheet\"]",
+          "below": 768
+        },
+        {
+          "label": "Run sheet of a card with a run",
+          "click": [
+            "[aria-label^=\"Open #70:\"]"
+          ],
+          "expect": "[data-testid=\"run-sheet\"]",
+          "from": 768
+        },
+        {
+          "label": "More board actions",
+          "click": [
+            "[data-testid=\"board-more\"]"
+          ],
+          "expect": "[data-testid=\"board-toolbar-more\"]"
+        },
+        {
+          "label": "Merge manager",
+          "click": [
+            "[data-testid=\"board-more\"]",
+            "[data-testid=\"board-merge\"]"
+          ],
+          "expect": "[role=\"dialog\"]"
+        },
+        {
+          "label": "Answer a waiting card (phone)",
+          "click": [
+            "[data-testid=\"chip-review\"]",
+            "[data-testid=\"answer-70\"]"
+          ],
+          "expect": "[data-testid=\"review-panel\"]",
+          "below": 768
+        },
+        {
+          "label": "Answer a waiting card",
+          "click": [
+            "[data-testid=\"answer-70\"]"
+          ],
+          "expect": "[data-testid=\"review-panel\"]",
+          "from": 768
+        },
+        {
+          "label": "Card menu (phone)",
+          "click": [
+            "[data-testid=\"chip-review\"]",
+            "[data-testid=\"card-menu-70\"]"
+          ],
+          "expect": "[role=\"menu\"]",
+          "below": 768
+        },
+        {
+          "label": "Card menu",
+          "click": [
+            "[data-testid=\"card-menu-70\"]"
+          ],
+          "expect": "[role=\"menu\"]",
+          "from": 768
+        },
+        {
+          "label": "Quick add idea",
+          "click": [
+            "[data-testid=\"quick-add-idea\"]"
+          ],
+          "expect": "[data-testid=\"quick-add-popover\"]"
+        },
+        {
+          "label": "More",
+          "click": [
+            "[data-testid=\"tab-more\"]"
+          ],
+          "expect": "[data-testid=\"more-sheet\"]",
+          "below": 768
+        }
       ]
     },
     {
@@ -116,6 +295,21 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/workflows/"
+      ],
+      "opens": [
+        {
+          "label": "New workflow",
+          "click": [
+            "[data-testid=\"new-workflow-button\"]"
+          ]
+        },
+        {
+          "label": "Workflow actions",
+          "click": [
+            "[data-testid=\"workflow-card-menu\"]"
+          ],
+          "expect": "[role=\"menu\"]"
+        }
       ]
     },
     {
@@ -125,6 +319,27 @@
       "tabBar": false,
       "featureDirs": [
         "web/src/features/editor/"
+      ],
+      "opens": [
+        {
+          "label": "More actions",
+          "click": [
+            "[data-testid=\"overflow-menu\"]"
+          ],
+          "expect": "[role=\"menu\"]"
+        },
+        {
+          "label": "Workflow details",
+          "click": [
+            "[data-testid=\"workflow-details-button\"]"
+          ]
+        },
+        {
+          "label": "Add a node",
+          "click": [
+            "[data-testid=\"add-node-fab\"]"
+          ]
+        }
       ]
     },
     {
@@ -139,7 +354,7 @@
       "pattern": "/r/:repo/f/:name",
       "url": "/r/alpha/f/default",
       "area": "rest",
-      "tabBar": true,
+      "tabBar": false,
       "featureDirs": [],
       "redirect": true
     },
@@ -150,6 +365,14 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/runs/"
+      ],
+      "opens": [
+        {
+          "label": "Cancel the run",
+          "click": [
+            "button:has-text(\"Cancel\") >> nth=0"
+          ]
+        }
       ]
     },
     {
@@ -159,7 +382,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/design/"
-      ]
+      ],
+      "noOpens": "the seed has no design project for #60, so the page shows its not-found state (Design Studio has its own ticket, #1377)"
     },
     {
       "pattern": "/r/:repo/design/:issue/view",
@@ -168,7 +392,8 @@
       "tabBar": false,
       "featureDirs": [
         "web/src/features/design/"
-      ]
+      ],
+      "noOpens": "the seed has no design project for #60, so the page shows its not-found state (Design Studio has its own ticket, #1377)"
     },
     {
       "pattern": "/r/:repo/net",
@@ -177,6 +402,15 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/net/"
+      ],
+      "opens": [
+        {
+          "label": "Build safety net",
+          "click": [
+            "[data-testid=\"net-build\"]"
+          ],
+          "expect": "[data-testid=\"net-dialog\"]"
+        }
       ]
     },
     {
@@ -186,7 +420,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/net/"
-      ]
+      ],
+      "noOpens": "coverage gauges and links: nothing opens"
     },
     {
       "pattern": "/r/:repo/net/:issue/surface",
@@ -195,7 +430,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/net/"
-      ]
+      ],
+      "noOpens": "the seed has no safety-net run for #70: the page shows an error state with a Retry button"
     },
     {
       "pattern": "/r/:repo/net/:issue/findings",
@@ -204,7 +440,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/net/"
-      ]
+      ],
+      "noOpens": "the seed has no safety-net run for #70: the page shows an error state with a Retry button"
     },
     {
       "pattern": "/r/:repo/net/:issue",
@@ -213,7 +450,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/net/"
-      ]
+      ],
+      "noOpens": "the seed has no safety-net run for #70: the page shows an error state with a Retry button"
     },
     {
       "pattern": "/r/:repo/triage/:number",
@@ -222,7 +460,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/triage/"
-      ]
+      ],
+      "noOpens": "issue 1 is not in triage, so the page shows its not-found state with a back link"
     },
     {
       "pattern": "/r/:repo/knowledge",
@@ -231,6 +470,15 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/knowledge/"
+      ],
+      "opens": [
+        {
+          "label": "Discard all",
+          "click": [
+            "[data-testid=\"discard-all\"]"
+          ],
+          "expect": "[data-testid=\"approve-bar\"]:has([data-testid=\"discard-confirm\"])"
+        }
       ]
     },
     {
@@ -240,7 +488,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/followups/"
-      ]
+      ],
+      "noOpens": "the seed runs the page without the grouped-follow-ups feature, so Create ticket files the ticket at once (nothing opens) and the dialogs of the grouped page are not there; its chat (the Ask button) is off as well, and the notice only links to Toggles"
     },
     {
       "pattern": "/r/:repo/ideas",
@@ -249,6 +498,21 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/ideas/"
+      ],
+      "opens": [
+        {
+          "label": "Surprise me",
+          "click": [
+            "[data-testid=\"surprise-open\"]"
+          ]
+        },
+        {
+          "label": "Quick add idea",
+          "click": [
+            "[data-testid=\"quick-add-idea\"]"
+          ],
+          "expect": "[data-testid=\"quick-add-popover\"]"
+        }
       ]
     },
     {
@@ -258,7 +522,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/ideas/"
-      ]
+      ],
+      "noOpens": "the seed has no idea #1, so the page shows its not-found state with a back link"
     },
     {
       "pattern": "/r/:repo/challenger/:id?",
@@ -267,7 +532,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/challenger/"
-      ]
+      ],
+      "noOpens": "the Challenger is off in the seed: its only button turns it on (a change)"
     },
     {
       "pattern": "/r/:repo/challenger/rulings",
@@ -276,7 +542,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/challenger/"
-      ]
+      ],
+      "noOpens": "the Challenger is off in the seed: an empty list"
     },
     {
       "pattern": "/r/:repo/challenger/budget",
@@ -285,7 +552,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/challenger/"
-      ]
+      ],
+      "noOpens": "the Challenger is off in the seed: a link to turn it on"
     },
     {
       "pattern": "/r/:repo/lab/:id?",
@@ -316,6 +584,15 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/manager/"
+      ],
+      "opens": [
+        {
+          "label": "Kind filter",
+          "click": [
+            "[data-testid=\"manager-kind\"]"
+          ],
+          "expect": "[role=\"menu\"], [role=\"listbox\"], [role=\"dialog\"]"
+        }
       ]
     },
     {
@@ -325,7 +602,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/logs/"
-      ]
+      ],
+      "noOpens": "a native select, Refresh, and a button that copies a log id: nothing opens"
     },
     {
       "pattern": "/r/:repo/dailies",
@@ -334,7 +612,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/daily/"
-      ]
+      ],
+      "noOpens": "a list of past dailies and links: nothing opens"
     },
     {
       "pattern": "/r/:repo/dailies/:id",
@@ -343,7 +622,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/daily/"
-      ]
+      ],
+      "noOpens": "a read-only summary of a finished daily with links: nothing opens"
     },
     {
       "pattern": "/r/:repo/daily",
@@ -352,7 +632,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/daily/"
-      ]
+      ],
+      "noOpens": "its main button starts a real daily (a change); the recap counts expand in place"
     },
     {
       "pattern": "/r/:repo/daily/:id",
@@ -361,7 +642,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/daily/"
-      ]
+      ],
+      "noOpens": "the seeded daily is over: its buttons leave it (a change) and go back; nothing opens"
     },
     {
       "pattern": "/r/:repo/deploy",
@@ -370,7 +652,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/deploy/"
-      ]
+      ],
+      "noOpens": "no commit waits to be deployed in the seed: the page has only Refresh"
     },
     {
       "pattern": "/r/:repo/deploy/:sha",
@@ -379,7 +662,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/deploy/"
-      ]
+      ],
+      "noOpens": "production is not configured in the seed, so Deploy is disabled and nothing opens"
     },
     {
       "pattern": "/r/:repo/settings",
@@ -388,6 +672,15 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/settings/"
+      ],
+      "opens": [
+        {
+          "label": "Model",
+          "click": [
+            "[data-testid=\"settings-model\"]"
+          ],
+          "expect": "[role=\"listbox\"], [role=\"menu\"]"
+        }
       ]
     },
     {
@@ -395,7 +688,8 @@
       "url": "/r/alpha/no-such-page",
       "area": "rest",
       "tabBar": true,
-      "featureDirs": []
+      "featureDirs": [],
+      "noOpens": "the not-found page: two links"
     },
     {
       "pattern": "/factories",
@@ -417,7 +711,7 @@
       "pattern": "/f/:name",
       "url": "/f/default",
       "area": "rest",
-      "tabBar": true,
+      "tabBar": false,
       "featureDirs": [],
       "redirect": true
     },
@@ -434,7 +728,8 @@
       "url": "/no-such-page",
       "area": "rest",
       "tabBar": true,
-      "featureDirs": []
+      "featureDirs": [],
+      "noOpens": "the not-found page: one link"
     }
   ]
 }

@@ -40,7 +40,7 @@ export function MoreMenu({ items, pathname, className }: { items: NavDestination
       >
         More
         <ChevronDownIcon className="size-3.5" aria-hidden />
-        {dot && <MoreDot className="absolute -top-0.5 -right-0.5" />}
+        {dot && <MoreDot className="absolute top-0.5 right-0.5" />}
         {active && <span aria-hidden className="absolute inset-x-3 -bottom-[11px] h-0.5 rounded-full bg-brand" />}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56" data-testid="more-menu">

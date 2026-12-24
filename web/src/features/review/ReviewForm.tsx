@@ -644,7 +644,7 @@ function ReviewFormBody({
         {!answer.isPending && <kbd className="ml-1 hidden rounded bg-primary-foreground/15 px-1 font-sans text-[10px] font-medium sm:inline" aria-hidden>{SEND_HINT}</kbd>}
       </Button>
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <Button ref={closeBtn} variant="outline" className="max-md:h-11 max-sm:px-2" onClick={() => setConfirm('close')} disabled={busy} data-testid="review-close">
+        <Button ref={closeBtn} variant="outline" className="max-md:h-11 max-sm:h-auto max-sm:min-h-11 max-sm:px-2 max-sm:py-1.5 max-sm:whitespace-normal" onClick={() => setConfirm('close')} disabled={busy} data-testid="review-close">
           <XIcon /> Close: nothing to do
         </Button>
         <Button variant="outline" className="max-md:h-11 max-sm:px-2 sm:border-transparent sm:bg-transparent sm:shadow-none" onClick={() => setConfirm('backlog')} disabled={busy} data-testid="review-backlog">
@@ -673,10 +673,10 @@ function ReviewFormBody({
     >
       <div className={cn(sheet && 'min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5')}>{body}</div>
       {footer && (
-        <div className={cn(sheet ? 'border-t bg-popover p-4 pb-[max(1rem,var(--safe-bottom))] sm:px-5' : 'border-t pt-4')}>{footer}</div>
+        <div className={cn(sheet ? 'border-t bg-popover p-4 pb-4 sm:px-5' : 'border-t pt-4')}>{footer}</div>
       )}
       {finished && sheet && (
-        <div className="flex justify-end border-t p-4 pb-[max(1rem,var(--safe-bottom))]">
+        <div className="flex justify-end border-t p-4 pb-4">
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><ArrowRightIcon className="size-3.5" aria-hidden /> {REVIEW_KIND_LABEL[review.kind]} finished</p>
         </div>
       )}

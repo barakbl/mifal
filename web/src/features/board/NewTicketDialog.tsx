@@ -503,7 +503,7 @@ export function NewTicketDialog({
             'flex max-h-dvh flex-col gap-0 overflow-hidden p-0 sm:max-h-[90dvh] sm:max-w-2xl',
             chatOpen && 'lg:max-w-5xl',
             wide && 'lg:max-w-7xl',
-            'max-sm:top-0 max-sm:left-0 max-sm:h-dvh max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none',
+            'max-sm:top-0 max-sm:left-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-screen max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:[--dialog-close-top:calc(0.5rem+var(--safe-top))] max-sm:[--dialog-close-right:calc(0.5rem+var(--safe-right))] max-sm:pt-(--safe-top) max-sm:pr-(--safe-right) max-sm:pb-(--safe-bottom) max-sm:pl-(--safe-left)',
           )}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !(e.target as HTMLElement).closest('[data-chat-input], [data-board]')) {

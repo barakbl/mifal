@@ -214,9 +214,9 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
       <div ref={body} className="space-y-4" data-testid="import-dialog">
         <Tabs value={tab} onValueChange={(v) => switchTab(v as Tab)}>
           <TabsList className="w-full sm:w-fit">
-            <TabsTrigger value="github" className="max-md:h-9 max-md:flex-1" data-testid="import-tab-github">GitHub</TabsTrigger>
-            <TabsTrigger value="hub" className="max-md:h-9 max-md:flex-1" data-testid="import-tab-hub">skills-hub.ai</TabsTrigger>
-            <TabsTrigger value="local" className="max-md:h-9 max-md:flex-1" data-testid="import-tab-local">From this machine</TabsTrigger>
+            <TabsTrigger value="github" className="max-md:h-9 max-md:flex-auto" data-testid="import-tab-github">GitHub</TabsTrigger>
+            <TabsTrigger value="hub" className="max-md:h-9 max-md:flex-auto" data-testid="import-tab-hub">skills-hub.ai</TabsTrigger>
+            <TabsTrigger value="local" className="max-md:h-9 max-md:flex-auto" data-testid="import-tab-local">From this machine</TabsTrigger>
           </TabsList>
         </Tabs>
 

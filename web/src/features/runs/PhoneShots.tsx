@@ -6,7 +6,10 @@ import { cn } from '@/lib/utils'
 import { SectionLabel } from './common'
 import { usePhoneShots } from './hooks'
 
-const SIZES = ['360', '390'] as const
+/** The sizes of a run's shots: keep in step with `phone_audit.SHOT_SIZES`. `iphone-open` is the Duo open, between phone and desktop. */
+const SIZES = ['360', '390', 'iphone-open'] as const
+const SIZE_LABEL: Record<string, string> = { '360': '360 px', '390': '390 px', 'iphone-open': 'Open 951 px' }
+const sizeLabel = (size: string) => SIZE_LABEL[size] ?? `${size} px`
 const THEMES = ['light', 'dark'] as const
 
 /** The reviewers whose brief has the phone shots; keep in step with `phone_audit.UI_REVIEWERS` on the server. */
@@ -26,7 +29,7 @@ function Toggle<T extends string>({ label, value, options, onChange, testId }: {
           key={o} type="button" aria-pressed={value === o} onClick={() => onChange(o)}
           className={cn('min-h-11 min-w-11 rounded-lg border px-3 text-xs font-medium', value === o ? 'border-primary bg-primary/10 text-foreground' : 'text-muted-foreground')}
         >
-          {o === 'light' || o === 'dark' ? o : `${o} px`}
+          {o === 'light' || o === 'dark' ? o : sizeLabel(o)}
         </button>
       ))}
     </div>
@@ -58,10 +61,10 @@ function RouteShots({ route, size, theme, ticket, seq }: { route: PhoneRouteShot
       <h4 className="break-all font-mono text-xs font-semibold">{route.pattern}</h4>
       {pair ? (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Shot key={pair.before ?? "none"} side="before" path={pair.before} ticket={ticket} seq={seq} alt={`${route.pattern} before, ${size} px, ${theme}`} />
-          <Shot key={pair.after ?? "none"} side="after" path={pair.after} ticket={ticket} seq={seq} alt={`${route.pattern} after, ${size} px, ${theme}`} />
+          <Shot key={pair.before ?? "none"} side="before" path={pair.before} ticket={ticket} seq={seq} alt={`${route.pattern} before, ${sizeLabel(size)}, ${theme}`} />
+          <Shot key={pair.after ?? "none"} side="after" path={pair.after} ticket={ticket} seq={seq} alt={`${route.pattern} after, ${sizeLabel(size)}, ${theme}`} />
         </div>
-      ) : <p className="text-xs text-muted-foreground">No shots at {size} px, {theme}.</p>}
+      ) : <p className="text-xs text-muted-foreground">No shots at {sizeLabel(size)}, {theme}.</p>}
     </section>
   )
 }

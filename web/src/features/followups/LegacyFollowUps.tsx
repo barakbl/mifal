@@ -41,8 +41,8 @@ function Item({ item, busy, locked, onTicket, onClose }: { item: FollowUp; busy:
           </Link>
         </p>
       </div>
-      <div className="flex shrink-0 gap-2 max-sm:w-full">
-        <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-1" disabled={locked} onClick={onTicket}>
+      <div className="flex shrink-0 gap-2 max-sm:w-full max-sm:flex-wrap">
+        <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-[1_0_auto]" disabled={locked} onClick={onTicket}>
           <TicketPlusIcon /> {busy ? 'Working…' : 'Create ticket'}
         </Button>
         <Hint text="Close without creating a ticket" focusable={false}><Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={locked} onClick={onClose} aria-label="Close without a ticket">

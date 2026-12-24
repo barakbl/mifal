@@ -67,7 +67,7 @@ export function QuickAddDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       data-testid="quick-add-popover"
       className={cn(
         'z-50 border bg-popover p-4 text-popover-foreground shadow-lg',
-        mobile ? 'fixed inset-x-3 top-[calc(3.5rem+var(--safe-top)+0.5rem)] rounded-xl' : 'absolute top-[calc(100%+0.5rem)] right-0 w-[340px] rounded-xl',
+        mobile ? 'fixed inset-x-3 top-[calc(3.5rem+var(--safe-top)+0.5rem)] right-[calc(0.75rem+var(--safe-right))] left-[calc(0.75rem+var(--safe-left))] rounded-xl' : 'absolute top-[calc(100%+0.5rem)] right-0 w-[340px] rounded-xl',
       )}
     >
       {saved ? (

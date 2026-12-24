@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  RULES, SIZES, checkTabBar, expectTabBar, failuresByArea, ignoredConsole, judge, slug, type Known, type Result, type RouteDef,
+  RULES, SIZES, checkTabBar, expectTabBar, failuresByArea, ignoredConsole, judge, opensAt, slug, type Known, type Result, type RouteDef,
 } from '../e2e/phone-audit-rules'
 
 // #735: jsdom cannot measure layout, so what is covered here is the logic around the measurements (the tab-bar rule,
@@ -89,5 +89,25 @@ describe('sizes and engines (#1375)', () => {
     expect(judge([r], []).failures).toHaveLength(1)
     const known: Known = { route: route.pattern, size: 'iphone-open', theme: 'light', rule: 'off-center', count: 1, reason: 'part 2', ticket: 1376 }
     expect(judge([r], [known]).failures).toEqual([])
+  })
+})
+
+describe('open things (#1376)', () => {
+  it('knows the two rules of the pass, and the ratchet judges them like the others', () => {
+    expect(RULES).toContain('open-failed')
+    expect(RULES).toContain('popup-off-center')
+    const failed = { rule: 'open-failed' as const, detail: '[New ticket] [data-testid="x"] did not open: timeout' }
+    expect(judge([result({ violations: [failed] })], []).failures).toEqual([`${route.pattern} | 360 | light | open-failed: ${failed.detail}`])
+    const off = { rule: 'popup-off-center' as const, detail: 'the dialog is not in the middle' }
+    expect(judge([result({ violations: [off] })], []).failures).toHaveLength(1)
+  })
+  it('applies an entry below or from a width, and at every width without either', () => {
+    const open = { label: 'More', click: ['x'] }
+    expect(opensAt(open, 360)).toBe(true)
+    expect(opensAt({ ...open, below: 768 }, 767)).toBe(true)
+    expect(opensAt({ ...open, below: 768 }, 768)).toBe(false)
+    expect(opensAt({ ...open, from: 768 }, 767)).toBe(false)
+    expect(opensAt({ ...open, from: 768 }, 951)).toBe(true)
+    expect(opensAt({ ...open, from: 400, below: 700 }, 466)).toBe(true)
   })
 })

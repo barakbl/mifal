@@ -116,14 +116,14 @@ function Card({ item, repo, selected, locked, showTicket, onSelect, onClose, onC
             Run #{item.run_ticket}/{item.run_seq}
           </Link>
         </p>
-        <div className="flex gap-2 pt-1 max-sm:w-full">
-          <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-1" disabled={locked} onClick={() => onCreate(item)}>
+        <div className="flex flex-wrap gap-2 pt-1 max-sm:w-full">
+          <Button type="button" size="sm" className="max-md:h-11 max-sm:flex-auto" disabled={locked} onClick={() => onCreate(item)}>
             <TicketPlusIcon /> Create ticket
           </Button>
-          <Hint text="Close without creating a ticket" focusable={false} className="max-sm:flex-1"><Button type="button" size="sm" variant="outline" className="max-md:h-11 max-sm:w-full" disabled={locked} onClick={() => onClose(item)} aria-label={`Close: ${item.summary}`}>
+          <Hint text="Close without creating a ticket" focusable={false} className="max-sm:flex-auto"><Button type="button" size="sm" variant="outline" className="max-md:h-11 max-sm:w-full" disabled={locked} onClick={() => onClose(item)} aria-label={`Close: ${item.summary}`}>
             <XIcon /> Close
           </Button></Hint>
-          <SaveAsIdeaButton text={item.detail ? `${item.summary}\n\n${item.detail}` : item.summary} detail={`run #${item.run_ticket} · follow-up`} className="max-sm:flex-1" />
+          <SaveAsIdeaButton text={item.detail ? `${item.summary}\n\n${item.detail}` : item.summary} detail={`run #${item.run_ticket} · follow-up`} className="max-sm:flex-auto" />
         </div>
       </div>
     </li>

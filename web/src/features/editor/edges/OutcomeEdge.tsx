@@ -4,6 +4,7 @@ import { RotateCcw } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { OUTCOME_COLOR } from '../lib/node-meta'
 import { useEditorStoreApi } from '../lib/context'
+import { useCoarsePointer } from '../lib/hooks'
 import { useEditorUi } from '../lib/ui-store'
 import type { FlowEdge } from '../model/mapping'
 
@@ -29,7 +30,11 @@ const DIFF_STROKE = {
 function OutcomeEdgeImpl({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<FlowEdge>) {
   const store = useEditorStoreApi()
   // chips are unreadable when zoomed out (node cards collapse at the same threshold)
-  const zoomedOut = useViewportStore((s) => s.transform[2] < 0.5)
+  const zoom = useViewportStore((s) => s.transform[2])
+  const zoomedOut = zoom < 0.5
+  // a finger needs 44 px on the screen: on a touch screen a chip does not shrink with the canvas (it is 44 px tall at zoom 1)
+  const coarse = useCoarsePointer()
+  const keepSize = coarse && zoom < 1 ? Math.ceil(1000 / zoom) / 1000 : 1 // rounded up: never a hair under 44 px
   const edge = data!.edge
   const severity = data!.severity
   const diff = data!.diff
@@ -85,6 +90,8 @@ function OutcomeEdgeImpl({ id, sourceX, sourceY, targetX, targetY, sourcePositio
             type="button"
             data-testid={`edge-label-${id}`}
             data-outcome={edge.outcome}
+            // the chip floats over the graph where its edge runs, over nodes and other edges: on purpose, like a card's menu button
+            data-overlay-control
             onClick={(e) => {
               e.stopPropagation()
               store.getState().selectEdge(id)
@@ -92,7 +99,7 @@ function OutcomeEdgeImpl({ id, sourceX, sourceY, targetX, targetY, sourcePositio
               useEditorUi.getState().set({ inspectorOpen: true })
             }}
             // above edges elevated by a selection (z 1000), so a chip is never shadowed by another edge's hit area
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`, zIndex: 1001 }}
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)${keepSize === 1 ? '' : ` scale(${keepSize})`}`, zIndex: 1001 }}
             className={cn(
               'nodrag nopan pointer-events-auto absolute flex max-w-56 items-center gap-1.5 rounded-full border bg-card px-2 py-0.5 font-mono text-[10.5px] leading-4 shadow-sm outline-none',
               'focus-visible:ring-2 focus-visible:ring-ring',

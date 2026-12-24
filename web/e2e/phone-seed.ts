@@ -35,6 +35,8 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   const seen = await waitFor(async () => (await request.post(`${api()}/issues/70/move`, { data: { to: 'ready', workflow: 'default' } })).status() < 300)
   if (!seen) notes.push('issue 70 never reached the board: no run to look at')
   for (const n of [71, 72, 74]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready', workflow: 'default' } }).catch(() => null)
+  // 80 and 81 sit on the board's Backlog (the other plain cards stay untriaged): the board's "Ticket sheet of a card without a run" opens one of them
+  for (const n of [80, 81]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'backlog', workflow: 'default' } }).catch(() => null)
   const run = await waitFor(async () => {
     const res = await request.get(`${api()}/runs?ticket=70`)
     const list = (await res.json()) as { status?: string; state?: string; seq?: number }[]
@@ -65,6 +67,12 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
     }
   } else notes.push(`could not start a daily: ${started.status()}`)
   if (!dailyId) notes.push('no daily: /dailies/{id} and /daily/{id} show their not-found state')
+  // the merge manager is on, so the board shows its "Merge manager" button (and its dialog is audited); last, so the runs above finish as before
+  try {
+    const settings = await (await request.get('/api/settings')).json()
+    const put = await request.put('/api/settings', { data: { ...settings, merge_manager: true } })
+    if (!put.ok()) notes.push(`could not turn the merge manager on: ${put.status()}: the board has no Merge button`)
+  } catch (e) { notes.push(`could not turn the merge manager on: ${String(e)}`) }
   return { dailyId, notes }
 }
 
@@ -115,6 +123,25 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
         counts: { merged: 1, failed: 1, closed: 1, new: 1, open_items: 1 },
       }
       await route.fulfill({ json: { ...real, recap } })
+    })
+  }
+  if (pattern === '/r/:repo/deploy/:sha') {
+    // `abc1234` is not a pending commit of the fake repo, so the server answers 422 and the page shows its error state with a console
+    // error. A release with long content is what the page is for: the commits, tickets and warnings it lays out.
+    await page.route((u) => u.pathname === '/api/repos/alpha/deploy/release/abc1234', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const commit = (n: number) => ({ sha: `abc123${n}`, subject: n % 2 ? LONG : `Fix the badge that wraps at 360 px (#${70 + n})`, at: '2026-12-01T10:00:00Z', ticket: 70 + n, pr: 100 + n, in_prod: false, verified: n % 2 === 0 })
+      await route.fulfill({
+        json: {
+          commit: commit(1), commits: [commit(1), commit(2), commit(3)],
+          tickets: [70, 71, 72].map((number, i) => ({ number, title: i % 2 ? LONG.slice(0, 80) : `Phone audit: ticket ${number}`, sha: `abc123${i + 1}`, umbrella: false, parent: null, toggle_names: i === 0 ? ['mifal-70-phone-audit'] : [] })),
+          toggles: [{ name: 'mifal-70-phone-audit', state: 'off', ticket: 70, in_release: true }], toggles_available: true,
+          warnings: [{ kind: 'unverified', text: `Commit abc1231 was not verified in a sandbox. ${LONG.slice(0, 90)}` }],
+          verified: false, last_deployed: { sha: 'def5678', subject: 'The last release', at: '2026-11-30T10:00:00Z', source: 'deploy', release: 'r1', job: 'j1', commits: 3 },
+          summary: { features: ['Phone audit: a feature with a long description that wraps on a narrow screen'], fixes: [LONG.slice(0, 70)] },
+          risks: [{ sha: 'abc1231', why: LONG.slice(0, 100), mitigation: 'Turn the toggle off first', level: 'medium', source: 'rule' }], overall_risk: 'medium',
+        },
+      })
     })
   }
   if (pattern === '/r/:repo/follow-ups') {

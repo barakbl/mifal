@@ -61,18 +61,20 @@ def test_shots_are_listed_before_and_after_and_capped(tmp_path):
     for phase in ("before", "after"):
         d = run_dir / "phone-audit" / phase / "board"
         d.mkdir(parents=True)
-        for size in ("360", "390"):
+        for size in phone_audit.SHOT_SIZES:
             for theme in ("light", "dark"):
                 (d / f"r-repo-{size}-{theme}.png").write_bytes(b"x")
     text = phone_audit.reviewer_section(root, run_dir, DIFF, "agent-ui.md", "reviewer")
-    assert text.count("- /r/:repo") == 4
+    # the open Duo (951 px) is one of the three sizes the reviewers see (#1376)
+    assert phone_audit.SHOT_SIZES == ("360", "390", "iphone-open")
+    assert text.count("- /r/:repo") == 6 and "951 px (Duo open) · light" in text
     assert "before" in text and "after" in text and "360 px · dark" in text
     many = {"routes": [{"pattern": f"/p{i}", "area": "rest", "featureDirs": ["web/src/features/board/"]} for i in range(12)]}
     (root / phone_audit.ROUTES_FILE).write_text(json.dumps(many))
     for i in range(12):
         d = run_dir / "phone-audit" / "after" / "rest"
         d.mkdir(parents=True, exist_ok=True)
-        for size in ("360", "390"):
+        for size in phone_audit.SHOT_SIZES:
             for theme in ("light", "dark"):
                 (d / f"p{i}-{size}-{theme}.png").write_bytes(b"x")
     text = phone_audit.reviewer_section(root, run_dir, DIFF, "agent-ui.md", "reviewer")

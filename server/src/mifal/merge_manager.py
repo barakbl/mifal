@@ -522,13 +522,13 @@ QUARANTINE_CHECK = "quarantine"  # a check of an older CI layout (the quarantine
 
 
 STABILITY_CHECK = "stability"  # the changed tests run repeatedly (ci.yml, docs/flaky-tests.md): a warning, never a gate
-PHONE_AUDIT_CHECK = "phone-audit"  # the phone audit of web PRs (ci.yml, docs/phone-audit.md): not a gate until its known list is short
-# the phone audit runs in two parallel jobs (one per engine); `phone-audit` gathers them (ci.yml)
+PHONE_AUDIT_CHECK = "phone-audit"  # the phone audit of web PRs (ci.yml, docs/phone-audit.md): required since #1376; `test` needs it. A PR without web changes skips it
+# the audit runs in two parallel jobs (one per engine); `phone-audit` gathers them (ci.yml)
 PHONE_AUDIT_RUN_CHECKS = ("phone-audit-run (chromium)", "phone-audit-run (webkit)")
-OPTIONAL_CHECKS = frozenset({QUARANTINE_CHECK, STABILITY_CHECK, PHONE_AUDIT_CHECK, *PHONE_AUDIT_RUN_CHECKS})
+OPTIONAL_CHECKS = frozenset({QUARANTINE_CHECK, STABILITY_CHECK})
 
 
-NON_TEST_CHECKS = frozenset({"test", "lint", "changes", "typecheck", "build"})  # the aggregate `test` job and the jobs that run no tests
+NON_TEST_CHECKS = frozenset({"test", "lint", "changes", "typecheck", "build", PHONE_AUDIT_CHECK, *PHONE_AUDIT_RUN_CHECKS})  # the aggregate `test` job and the jobs that run no tests; the phone audit is slow, and a pending one must not hold the Coder back (it is still waited for before the merge)
 
 
 def test_jobs(checks: list[GhCheck]) -> list[GhCheck]:
