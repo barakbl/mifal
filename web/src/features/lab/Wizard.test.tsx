@@ -23,7 +23,12 @@ function page(path = '/new') {
 }
 const stepOf = () => screen.getByTestId('wizard-step-count').textContent
 const current = () => document.querySelector('[data-kind="current"]') as HTMLElement
-const clickNext = (u: ReturnType<typeof user>) => u.click(screen.getByRole('button', { name: 'Next' }))
+/** Click Next and wait until it has had its effect (the next step, or the error box), so a click never lands on a step change under way. */
+async function clickNext(u: ReturnType<typeof user>) {
+  const before = stepOf()
+  await u.click(screen.getByRole('button', { name: 'Next' }))
+  await waitFor(() => expect(stepOf() !== before || screen.queryByRole('alert') !== null).toBe(true))
+}
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -98,6 +103,26 @@ describe('the wizard', () => {
     await act(async () => { await router.navigate(-1) })
     await waitFor(() => expect(stepOf()).toBe('Step 2 of 4'))
     expect(router.state.location.pathname).toBe('/r/widgets/lab/new')
+    await act(async () => { await router.navigate(-1) })
+    await waitFor(() => expect(stepOf()).toBe('Step 1 of 4'))
+  })
+
+  it('a quick second click on Next, while the first step change is held, opens one step and writes one history entry', async () => {
+    const u = user()
+    const { router } = page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    const real = router.navigate.bind(router)
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const held = vi.fn(async (...args: Parameters<typeof real>) => { await gate; return real(...args) })
+    router.navigate = held as unknown as typeof router.navigate
+    const next = screen.getByRole('button', { name: 'Next' })
+    await u.click(next)
+    await u.click(next) // the first step change is still held
+    expect(held).toHaveBeenCalledTimes(1)
+    await act(async () => { release() })
+    await waitFor(() => expect(stepOf()).toBe('Step 2 of 4'))
+    router.navigate = real
     await act(async () => { await router.navigate(-1) })
     await waitFor(() => expect(stepOf()).toBe('Step 1 of 4'))
   })
