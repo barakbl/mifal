@@ -1,0 +1,182 @@
+[
+ {
+  "id": "f1",
+  "from": {
+   "screen": "Experiment list",
+   "state": "",
+   "element": {
+    "selector": "#new-experiment",
+    "label": "btn"
+   }
+  },
+  "to": {
+   "screen": "New experiment form",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk)"
+ },
+ {
+  "id": "f2",
+  "from": {
+   "screen": "Experiment list",
+   "state": "",
+   "element": {
+    "selector": "#first-experiment",
+    "label": "Write the first draft"
+   }
+  },
+  "to": {
+   "screen": "New experiment form",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk)"
+ },
+ {
+  "id": "f3",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"open-attention\"]",
+    "label": "Attention"
+   }
+  },
+  "to": {
+   "screen": "Attention page entry",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f4",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "#back-to-list",
+    "label": "back"
+   }
+  },
+  "to": {
+   "screen": "Experiment list",
+   "state": ""
+  },
+  "kind": "back",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f5",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "#edit-draft",
+    "label": "btn'"
+   }
+  },
+  "to": {
+   "screen": "New experiment form",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f6",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"open-lab\"]",
+    "label": "Lab"
+   }
+  },
+  "to": {
+   "screen": "Experiment list",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f7",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"home\"]",
+    "label": "mifal"
+   }
+  },
+  "to": {
+   "screen": "Attention page entry",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f8",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "#not-now",
+    "label": "Not now"
+   }
+  },
+  "to": {
+   "screen": "Experiment list",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f9",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "#repeat",
+    "label": "Repeat on other tickets"
+   }
+  },
+  "to": {
+   "screen": "New experiment form",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ },
+ {
+  "id": "f10",
+  "from": {
+   "screen": "",
+   "state": "",
+   "element": {
+    "selector": "a[data-action=\"open-experiment\"]",
+    "label": "Repeats experiment"
+   }
+  },
+  "to": {
+   "screen": "Experiment result",
+   "state": ""
+  },
+  "kind": "navigate",
+  "ambiguous": true,
+  "note": "found by reading the demo only (no browser walk); available on every screen"
+ }
+]
