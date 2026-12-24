@@ -202,3 +202,64 @@ def format_merged(report: dict[str, Any], *, color: bool) -> list[str]:
             f"{ago(t.get('merged_at'))}  {style(duration(t.get('total_ms')), 'gray', color=color)}  {style(clean(t.get('repo', '')), 'gray', color=color)}"
         )
     return lines or ["No merged tickets yet."]
+
+
+def format_lab_list(data: dict[str, Any], *, color: bool) -> list[str]:
+    """`mifal lab list`: one line per experiment, newest first, then the count of experiments."""
+    lines = []
+    for e in data["items"]:
+        verdict = f" {e['verdict']}" if e.get("verdict") else ""
+        lines.append(f"{style('#' + str(e['id']), 'blue', color=color)} {e['mode']:<7} {e['state']:<8}{verdict} {one_line(e.get('question') or '(no question yet)', 60)}  {ago(e.get('created'))}")
+    return [*(lines or ["No experiments."]), "", clean(data["count"]["text"])]
+
+
+def _lab_label(name: str) -> str:
+    from .lab import GLOSSARY
+
+    plain, science = GLOSSARY[name]
+    return f"{plain} ({science})"
+
+
+def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
+    """`mifal lab show`: the record, each field with its plain word and the scientific one next to it (docs/lab.md)."""
+    ver = f" v{e['version']}" if e.get("version", 1) > 1 else ""
+    lines = [
+        f"{style('#' + str(e['id']), 'blue', color=color)}{ver} {style(clean(e.get('question') or '(no question yet)'), bold=True, color=color)}",
+        f"  {_lab_label('mode')}: {e['mode']} · {e['state']}" + (f" · stopped: {clean(e['stop_reason'])}" if e.get("stop_reason") else ""),
+        f"  {_lab_label('background')}: {clean(e.get('background')) or '-'}",
+    ]
+    lines += [f"    from: {clean(r)}" for r in e.get("background_refs") or []]
+    lines += [f"  {_lab_label('h1')}: {clean(e.get('h1')) or '-'}", f"  {_lab_label('h0')}: {clean(e.get('h0')) or '-'}"]
+    ch = e.get("change")
+    lines.append(f"  {_lab_label('change')}: " + (f"{ch['field']}: {ch['a']} against {ch['b']}" if ch else "-"))
+    lines.append(f"  {_lab_label('main_measure')}: {clean(e.get('main_measure')) or '-'}")
+    if e.get("side_measures"):
+        lines.append(f"  {_lab_label('side_measures')}: {', '.join(e['side_measures'])}")
+    if e.get("other_explanations"):
+        lines.append(f"  {_lab_label('other_explanations')}: {clean(e['other_explanations'])}")
+    if e.get("tickets") is not None:
+        lines.append(f"  {_lab_label('tickets')}: {e['tickets']}")
+        lines.append(f"  {_lab_label('looks')}: after {e.get('looks') or '-'}")
+        if e.get("budget_usd") is not None:
+            lines.append(f"  budget: ${e['budget_usd']:g}")
+    elif e.get("budget_usd") is not None:
+        lines.append(f"  budget: ${e['budget_usd']:g}")
+    if e.get("min_difference") is not None:
+        lines.append(f"  {_lab_label('min_difference')}: {e['min_difference']:g}")
+    if e.get("replicates") is not None:
+        lines.append(f"  {_lab_label('replicates')}: repeats #{e['replicates']}")
+    if e.get("plan_hash"):
+        lines.append(f"  {_lab_label('plan_hash')}: locked {str(e.get('locked_at') or '')[:19]} ({e['plan_hash'][:12]})")
+    if e.get("verdict"):
+        lines.append(f"  verdict: {e['verdict']}" + (f" · replication: {e['replication']}" if e.get("replication") else ""))
+    if e.get("decision"):
+        lines.append(f"  decision: {e['decision']} - {clean(e.get('decision_note'))}")
+    if e.get("earlier"):
+        lines.append("  earlier experiments on this step and change:")
+        lines += [f"    #{x['id']} {x['state']} {x.get('verdict') or 'no result'} {one_line(x.get('question') or '', 50)}" for x in e["earlier"]]
+    if e.get("replications"):
+        lines.append("  replications:")
+        lines += [f"    #{x['id']} {x['state']} {x.get('verdict') or 'no result'}" for x in e["replications"]]
+    for ev in e.get("events") or []:
+        lines.append(f"  {ago(ev['at'])}: {ev.get('kind')} {ev.get('from_state') or ''}{' -> ' if ev.get('to_state') else ''}{ev.get('to_state') or ''} by {ev.get('who')}" + (f" ({clean(ev['note'])})" if ev.get("note") else ""))
+    return lines
