@@ -7,9 +7,9 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Request
 
-from .. import lab, lab_bench
+from .. import lab, lab_bench, lab_budget, lab_trial
 from ..repo_base import base_branch_of
-from ..schemas import LabBench, LabDecided, LabExperimentDetail, LabList
+from ..schemas import LabBench, LabDecided, LabExperimentDetail, LabList, LabTicketPlans
 from .deps import ApiError, ctx_of, resolve_ctx
 from .fact_check_routes import from_agent
 from .manager_routes import person_of
@@ -49,7 +49,11 @@ def _refused(exc: lab.LabError) -> ApiError:
 
 
 def _detail(request: Request, row: Any) -> dict[str, Any]:
-    return lab.detail(ctx_of(request).engine, row)
+    ctx = ctx_of(request)
+    out = lab.detail(ctx.engine, row)
+    if row.mode == "trial" and row.step == "planner":  # #1388: the estimate, the counts and the limit of the measure
+        out.update(lab_trial.extras(ctx.project, ctx.engine, row))
+    return out
 
 
 @router.get("", response_model=LabList)
@@ -75,6 +79,23 @@ def read(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
     _gate(request)
     try:
         return _detail(request, lab.get_row(ctx_of(request).engine, experiment_id, repo))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.get("/{experiment_id}/tickets/{ticket}", response_model=LabTicketPlans)
+def ticket_plans(request: Request, repo: str, experiment_id: int, ticket: int) -> dict[str, Any]:
+    """#1388: both plans of one ticket of a Trial of the Planner. Only after the Trial has ended: before that no plan and no
+    measure is shown, so that nobody reads a result before a look."""
+    _gate(request)
+    engine = ctx_of(request).engine
+    try:
+        row = lab.get_row(engine, experiment_id, repo)
+        if row.state not in ("counted", "decided", "stopped"):
+            raise lab.refusal(409, f"experiment {experiment_id} has not ended", f"mifal lab show {experiment_id}")
+        if row.mode != "trial" or row.step != "planner":
+            raise lab.refusal(404, f"experiment {experiment_id} has no plans of tickets", f"mifal lab show {experiment_id}")
+        return lab_trial.ticket_plans(row, lab_budget.jobs_of(engine, experiment_id), ticket)
     except lab.LabError as exc:
         raise _refused(exc) from exc
 

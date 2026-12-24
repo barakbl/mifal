@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from .. import lab, lab_budget
 from ..db import LabExperimentRow, LabJobRow
 from ..home import home_dir, load_global_settings
-from ..lab_runner import JobContext, JobResult, LabRunner, LabUsageLimited
+from ..lab_runner import JobContext, JobResult, LabRunner, LabStop, LabUsageLimited
 from ..schemas.settings import parse_lab_hours
 from . import usage_limit as usage_limit_mod
 
@@ -176,7 +176,15 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
         return False
     job = lab_budget.next_open(engine, row.id or 0)
     if job is None:
-        specs = await runner.plan(engine, row, lab_budget.jobs_of(engine, row.id or 0))
+        try:
+            prepare = getattr(runner, "prepare", None)
+            if prepare is not None:
+                await prepare(rt, row)
+                row = lab.get_row(engine, row.id or 0)
+            specs = await runner.plan(engine, row, lab_budget.jobs_of(engine, row.id or 0))
+        except LabStop as stop:  # the runner ends the experiment: no job is open, so no money is held
+            _stop(rt, row, stop.reason)
+            return False
         if specs:
             lab_budget.add_jobs(engine, row.id or 0, specs, _now())
             job = lab_budget.next_open(engine, row.id or 0)
@@ -203,6 +211,14 @@ async def _work(rt: Runtime, row: LabExperimentRow) -> bool:
     job = lab_budget.get_job(engine, job.id or 0) or job
     await _drive(rt, runner, lab.get_row(engine, row.id or 0), job, billing)
     return True
+
+
+def _stop(rt: Runtime, row: LabExperimentRow, reason: str) -> None:
+    try:
+        lab.stop(rt.engine, row.repo, row.id or 0, reason, "lab")
+        log.info("lab: experiment %s stopped by its runner: %s", row.id, reason)
+    except lab.LabError as exc:  # stopped by a person in the meantime
+        log.info("lab: experiment %s was not stopped: %s", row.id, exc.message)
 
 
 async def _conclude(rt: Runtime, runner: LabRunner, row: LabExperimentRow) -> None:

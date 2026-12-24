@@ -77,6 +77,23 @@ class PoolEntry:
     def group(self) -> tuple[str, str]:
         return (self.size, self.area)
 
+    def as_dict(self) -> dict[str, Any]:
+        """What the experiment stores of the entry, so that a Trial replays the facts it was picked with (#1388)."""
+        return {
+            "ticket": self.ticket, "run": self.run, "step_id": self.step_id, "start_commit": self.start_commit,
+            "merge_commit": self.merge_commit, "planned_files": list(self.planned_files), "merged_files": list(self.merged_files),
+            "renames": [list(r) for r in self.renames], "size": self.size, "area": self.area, "created_at": self.created_at,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> PoolEntry:
+        return cls(
+            ticket=int(d["ticket"]), run=int(d["run"]), step_id=str(d["step_id"]), start_commit=str(d["start_commit"]),
+            merge_commit=str(d["merge_commit"]), planned_files=tuple(d.get("planned_files") or ()),
+            merged_files=tuple(d.get("merged_files") or ()), renames=tuple((str(n), str(o)) for n, o in d.get("renames") or ()),
+            size=str(d.get("size") or ""), area=str(d.get("area") or ""), created_at=str(d.get("created_at") or ""),
+        )
+
 
 @dataclass
 class Pool:
@@ -456,17 +473,48 @@ def pick(
     return chosen
 
 
-def pick_for(engine: Engine, project: Project, base_branch: str, experiment_id: int, seed: int | None = None) -> list[PoolEntry]:
+def first_side(seed: int, ticket: int) -> str:
+    """Which side of a ticket runs first, `a` or `b`: seeded, so that it is the same on every read and after a restart."""
+    return random.Random(f"{seed}:order:{ticket}").choice(("a", "b"))
+
+
+def pick_reserve(
+    entries: list[PoolEntry], chosen: list[PoolEntry], n: int, seed: int, exclude: set[int] | frozenset[int] = frozenset(),
+) -> list[PoolEntry]:
+    """Up to `n` more tickets, seeded, from those the pick did not take: they take the place of a ticket that is left out
+    (#1388). Pure; fewer than `n` when the pool has no more."""
+    taken = {e.ticket for e in chosen}
+    left = sorted((e for e in entries if e.ticket not in exclude and e.ticket not in taken), key=lambda e: e.ticket)
+    if n <= 0 or not left:
+        return []
+    return random.Random(f"{seed}:reserve").sample(left, min(n, len(left)))
+
+
+def pick_for(
+    engine: Engine, project: Project, base_branch: str, experiment_id: int, seed: int | None = None, *, reserve: int = 0,
+    planner: dict[str, Any] | None = None,
+) -> list[PoolEntry]:
     """Pick the tickets of a running experiment and store them with the seed. The only writer: no route or command takes a
-    seed or a ticket. Under the Lab's lock, so two replications cannot pick the same ticket."""
+    seed or a ticket. Under the Lab's lock, so two replications cannot pick the same ticket.
+
+    With `reserve`, that many more tickets are drawn and stored apart (they are not used until a ticket is left out). The
+    stored facts of every ticket (`bench`) and the side that runs first (`first`) go with them, and `planner` (what the Planner
+    Trial pinned) is kept as given. The return value is the picks only."""
     with lab._LOCK:
         row = lab.get_row(engine, experiment_id)
         if not row.tickets:
             raise lab.refusal(422, f"experiment {experiment_id} has no number of tickets", "set tickets in the plan")
         pool = build_pool(project, base_branch)
         used = seed if seed is not None else secrets.randbelow(2**31)
-        chosen = pick(pool.entries, row.tickets, used, lab.ticket_uses(engine, row.repo), lab.excluded_tickets(engine, row))
-        lab.set_tickets(engine, experiment_id, [e.ticket for e in chosen], seed=used, runs={e.ticket: e.run for e in chosen})
+        uses, exclude = lab.ticket_uses(engine, row.repo), lab.excluded_tickets(engine, row)
+        chosen = pick(pool.entries, row.tickets, used, uses, exclude)
+        spare = pick_reserve(pool.entries, chosen, reserve, used, exclude)
+        extra = {e.ticket: {"bench": e.as_dict(), "first": first_side(used, e.ticket)} for e in [*chosen, *spare]}
+        lab.set_tickets(
+            engine, experiment_id, [e.ticket for e in chosen], seed=used, runs={e.ticket: e.run for e in chosen},
+            reserve=[e.ticket for e in spare], extra=extra, planner=planner,
+            reserve_runs={e.ticket: e.run for e in spare},
+        )
         return chosen
 
 

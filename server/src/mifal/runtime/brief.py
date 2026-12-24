@@ -1261,22 +1261,32 @@ def _compose_system(secs: list[PromptSection], body: str, rules: list[str], sour
     return f"{body}\n\n{section}\n" if body else f"{section}\n"
 
 
-def _system_prompt(ctx: BriefContext, secs: list[PromptSection] | None = None) -> str:
-    rules = [
+def _system_rules(project: Project, role: str, test_after_coder: bool = False) -> list[str]:
+    return [
         "The working directory is the repository checkout (a git worktree); all paths are relative to it.",
         "Do not push, open pull requests, change issue labels, or touch the `.mifal/` directory. "
         "The runtime handles all of that.",
-        _ROLE_RULES[ctx.role],
-        *([COMPLETE_TESTS_RULE] if ctx.role == "coder" and getattr(ctx, "test_after_coder", False) else []),
-        *([PORT_BLOCK_RULE] if ctx.role == "coder" else []),
-        *([STRUCTURED_RULE] if ctx.role in _STRUCTURED_ROLES else []),
+        _ROLE_RULES[role],
+        *([COMPLETE_TESTS_RULE] if role == "coder" and test_after_coder else []),
+        *([PORT_BLOCK_RULE] if role == "coder" else []),
+        *([STRUCTURED_RULE] if role in _STRUCTURED_ROLES else []),
         *SHELL_RULES,
-        *memory_rules(ctx.project),
+        *memory_rules(project),
     ]
+
+
+def _system_prompt(ctx: BriefContext, secs: list[PromptSection] | None = None) -> str:
+    rules = _system_rules(ctx.project, ctx.role, getattr(ctx, "test_after_coder", False))
     # reviewers of one round share one system prompt (one prompt cache): their role text goes in the brief, after the
     # shared part (see `build_brief`)
     body = "" if ctx.role == "reviewer" else ctx.agent_body.strip()
     return _compose_system([] if secs is None else secs, body, rules, getattr(getattr(ctx, "step", None), "agent", None) or "agent file")
+
+
+def planner_system_prompt(project: Project, body: str, agent_file: str | None = None) -> str:
+    """Today's Planner system prompt for an agent file's `body`: the body, then the runtime rules of the Planner. The Lab
+    (#1388) replays an old ticket with it, so both sides get the Planner of today and not the one of the old run."""
+    return _compose_system([], body, _system_rules(project, "planner"), agent_file or "agent file")
 
 
 def _cap(text: str, limit: int, note: str = "") -> str:

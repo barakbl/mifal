@@ -1,0 +1,217 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab Trial of the Planner
+  version: '1'
+  description: >-
+    Only additions to docs/api/1385-lab-experiments and 1386-lab-budget. Every field those list stays.
+paths:
+  /api/repos/{repo}/lab/experiments:
+    parameters: [{$ref: '#/components/parameters/repo'}]
+    post:
+      description: As before; `template` is one more accepted body and makes the self-check draft.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                template: {enum: [same-against-same]}
+                budget_usd: {type: number, exclusiveMinimum: 0, maximum: 100}
+              additionalProperties: true
+            example: {template: same-against-same, budget_usd: 60}
+      responses:
+        '201':
+          description: The draft
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+              example: &detail
+                id: 1
+                repo: mifal
+                mode: trial
+                state: draft
+                version: 1
+                previous_id: null
+                replicates: null
+                stop_reason: ''
+                verdict: null
+                result: null
+                decision: null
+                decision_note: ''
+                locked_at: null
+                plan_hash: ''
+                replication: null
+                created: '2026-12-24T19:00:00+00:00'
+                updated: '2026-12-24T19:00:00+00:00'
+                question: Do two equal Planners come out equal?
+                source: owner
+                background: Self-check
+                background_refs: []
+                h1: One side names more of the right files
+                h0: Both name the same share
+                other_explanations: ''
+                change: {field: planner_model, a: {model: sonnet, effort: high}, b: {model: sonnet, effort: high}}
+                step: planner
+                main_measure: file_match
+                side_measures: [cost_usd]
+                min_difference: 0.1
+                tickets: 20
+                looks: [20]
+                budget_usd: 60
+                pause_code: ''
+                pause_reason: ''
+                budget: {limit_usd: 60, spent_usd: 0, held_usd: 0, left_usd: 60, by_billing: {api: 0, subscription: 0}}
+                jobs: {open: 0, running: 0, done: 0, failed: 0, items: []}
+                events: []
+                earlier: []
+                replications: []
+                estimate:
+                  usd: 48.0
+                  hours: 5.3
+                  sides:
+                    a: {basis: history, usd: 1.2, minutes: 8, samples: 12}
+                    b: {basis: history, usd: 1.2, minutes: 8, samples: 12}
+                  text: 'about $48 and 5.3 hours, from 12 past Planner steps'
+                progress: {tickets: 20, counted: 0, left_out: 0}
+                self_check: same_against_same
+                limit_note: The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it.
+        '422': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}:
+    parameters: [{$ref: '#/components/parameters/repo'}, {$ref: '#/components/parameters/id'}]
+    get:
+      responses:
+        '200':
+          description: One experiment; estimate, progress and limit_note are new
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+              example: *detail
+        '404': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}/tickets/{ticket}:
+    parameters:
+      - {$ref: '#/components/parameters/repo'}
+      - {$ref: '#/components/parameters/id'}
+      - {name: ticket, in: path, required: true, schema: {type: integer}, example: 101}
+    get:
+      responses:
+        '200':
+          description: Both plans of one ticket, after the Trial has ended
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TicketPlans'}
+              example:
+                ticket: 101
+                first: b
+                left_out: null
+                merged_files: [server/a.py]
+                a: {model: claude-sonnet, effort: high, plan_md: '# Plan A', files: [server/a.py], file_match: 1.0, recall: 1.0, precision: 1.0, cost_usd: 1.1, minutes: 7.5, turns: 20, questions: 0, refused_calls: 1, error: ''}
+                b: null
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+components:
+  parameters:
+    repo: {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+    id: {name: id, in: path, required: true, schema: {type: integer}, example: 1}
+  responses:
+    Error:
+      description: One-line refusal
+      content:
+        application/json:
+          schema: {type: object, required: [detail], properties: {detail: {type: string}, reason: {type: string}}}
+          example: {detail: 'error: experiment 1 has not ended. next: mifal lab show 1', reason: lab_refused}
+  schemas:
+    Detail:
+      type: object
+      required: [id, repo, mode, state, version, created, updated, budget, jobs, events, earlier, replications]
+      properties:
+        id: {type: integer}
+        repo: {type: string}
+        mode: {enum: [trial, explore]}
+        state: {enum: [draft, waiting, running, paused, counted, decided, stopped]}
+        version: {type: integer}
+        previous_id: {type: [integer, 'null']}
+        replicates: {type: [integer, 'null']}
+        stop_reason: {type: string}
+        verdict: {type: [string, 'null']}
+        result: {type: [object, 'null'], description: 'verdict reason, counts, mean and range, per-side cost and time, left out, one row per ticket, limit_note'}
+        decision: {type: [string, 'null']}
+        decision_note: {type: string}
+        locked_at: {type: [string, 'null']}
+        plan_hash: {type: string}
+        replication: {type: [string, 'null']}
+        created: {type: string}
+        updated: {type: string}
+        question: {type: string}
+        source: {type: string}
+        background: {type: string}
+        background_refs: {type: array, items: {type: string}}
+        h1: {type: string}
+        h0: {type: string}
+        other_explanations: {type: string}
+        change: {type: [object, 'null']}
+        step: {type: string}
+        main_measure: {type: string}
+        side_measures: {type: array, items: {type: string}}
+        min_difference: {type: [number, 'null']}
+        tickets: {type: [integer, 'null']}
+        looks: {type: array, items: {type: integer}}
+        budget_usd: {type: [number, 'null']}
+        pause_code: {type: string}
+        pause_reason: {type: string}
+        budget: {type: [object, 'null']}
+        jobs: {type: object}
+        events: {type: array}
+        earlier: {type: array}
+        replications: {type: array}
+        estimate: {oneOf: [{$ref: '#/components/schemas/Estimate'}, {type: 'null'}]}
+        progress:
+          type: [object, 'null']
+          properties: {tickets: {type: integer}, counted: {type: integer}, left_out: {type: integer}}
+        self_check: {type: string, description: 'same_against_same for the self-check, else empty'}
+        limit_note: {type: [string, 'null']}
+    Estimate:
+      type: object
+      required: [usd, hours, sides, text]
+      properties:
+        usd: {type: [number, 'null']}
+        hours: {type: [number, 'null']}
+        sides:
+          type: object
+          properties:
+            a: {$ref: '#/components/schemas/EstimateSide'}
+            b: {$ref: '#/components/schemas/EstimateSide'}
+        text: {type: string}
+    EstimateSide:
+      type: object
+      properties:
+        basis: {enum: [history, price_ratio, none]}
+        usd: {type: [number, 'null']}
+        minutes: {type: [number, 'null']}
+        samples: {type: integer}
+    Side:
+      type: [object, 'null']
+      properties:
+        model: {type: string}
+        effort: {type: [string, 'null']}
+        plan_md: {type: string}
+        files: {type: array, items: {type: string}}
+        file_match: {type: number, minimum: 0, maximum: 1}
+        recall: {type: number}
+        precision: {type: number}
+        cost_usd: {type: number}
+        minutes: {type: number}
+        turns: {type: [integer, 'null']}
+        questions: {type: integer}
+        refused_calls: {type: [integer, 'null']}
+        error: {type: string}
+    TicketPlans:
+      type: object
+      required: [ticket, first, a, b]
+      properties:
+        ticket: {type: integer}
+        first: {enum: [a, b]}
+        left_out: {type: [string, 'null']}
+        merged_files: {type: array, items: {type: string}}
+        a: {$ref: '#/components/schemas/Side'}
+        b: {$ref: '#/components/schemas/Side'}

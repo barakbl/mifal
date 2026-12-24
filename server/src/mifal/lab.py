@@ -2,7 +2,7 @@
 count of experiments. No FastAPI: the API and the CLI call these functions, so they cannot differ.
 
 Everything is behind the toggle `mifal-1384-lab` (`enabled`). Nothing here runs an experiment: the loop `mifal-lab`
-(`runtime/lab_loop.py`) does, through the runner of `RUNNERS`, which is empty until #1388 adds the first one."""
+(`runtime/lab_loop.py`) does, through the runner of `RUNNERS` (the Trial of the Planner, `lab_trial.py`, registers itself when a Runtime starts)."""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ change:
   a: {model: sonnet, effort: high}
   b: {model: opus, effort: high}
 step: planner          # what is replayed
-main_measure: right_files   # one main measure; the side measures explain and never decide
+main_measure: file_match   # one main measure (how well the plan names the files the merged change touched, 0 to 1); the side measures explain and never decide
 side_measures: [cost_usd]
 min_difference: 0.1    # the smallest difference worth having (optional)
 tickets: 20            # 10 to 60
@@ -96,7 +96,12 @@ looks: [10, 20]        # look after this many tickets (10, 20 or 30)
 budget_usd: 40         # above 0, at most 100
 """
 
-#: (mode, step) -> the runner of that kind of experiment (`lab_runner.LabRunner`). #1388 adds the first one.
+#: the self-check the owner can make (docs/lab.md "The self-check"): two equal sides, the only case where equal sides are allowed
+SELF_CHECK_TEMPLATE = "same-against-same"
+SELF_CHECK_KIND = "same_against_same"
+SELF_CHECK_BUDGET_USD = 60.0
+
+#: (mode, step) -> the runner of that kind of experiment (`lab_runner.LabRunner`). The first one is `lab_trial.PlannerTrial` (#1388).
 RUNNERS: dict[tuple[str, str], LabRunner] = {}
 
 _LOCK = threading.RLock()  # the ticket lists of replications are checked against each other under it
@@ -278,7 +283,7 @@ def view(row: LabExperimentRow, replication: str | None = None) -> dict[str, Any
         "stop_reason": row.stop_reason, "verdict": row.verdict, "result": json.loads(row.result_json or "null"),
         "decision": row.decision, "decision_note": row.decision_note, "locked_at": row.locked_at, "plan_hash": row.plan_hash,
         "replication": replication, "created": row.created, "updated": row.updated, "pause_code": row.pause_code,
-        "pause_reason": row.pause_reason, **plan_of(row),
+        "pause_reason": row.pause_reason, "self_check": row.self_check, **plan_of(row),
     }
 
 
@@ -384,6 +389,8 @@ def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
     are checked at once."""
     if isinstance(body, dict) and "replicates" in body:
         return _replicate(engine, repo, body, who)
+    if isinstance(body, dict) and "template" in body:
+        return _from_template(engine, repo, body, who)
     values = clean(body)
     values.setdefault("mode", "trial")
     _cross_check(values)
@@ -394,6 +401,36 @@ def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
         s.add(row)
         s.flush()
         _event(s, row.id or 0, "created", who, to_state="draft")
+        s.commit()
+        s.refresh(row)
+    return row
+
+
+def _from_template(engine: Engine, repo: str, body: dict[str, Any], who: str) -> LabExperimentRow:
+    """The self-check (#1388, d3): a Trial of the Planner with two equal sides, made by the server because it is the only case
+    where equal sides are allowed. It is marked, and it is not counted among the Trials."""
+    extra = sorted(set(body) - {"template", "budget_usd"})
+    if extra:
+        raise _bad(f"a template takes only budget_usd, not {', '.join(extra)}", "give template and budget_usd")
+    if body["template"] != SELF_CHECK_TEMPLATE:
+        raise _bad(f"unknown template {body['template']!r}", f"use {SELF_CHECK_TEMPLATE}")
+    budget = _clean_one("budget_usd", body["budget_usd"]) if body.get("budget_usd") is not None else SELF_CHECK_BUDGET_USD
+    same = {"model": "sonnet", "effort": "high"}
+    values: dict[str, Any] = {
+        "mode": "trial", "question": "Do two equal Planners come out equal?", "source": "owner",
+        "background": "Self-check: both sides are the same Planner, so the Lab should find no difference. A difference here would be chance, or a fault in the Lab.",
+        "background_refs": [], "h1": "One side names more of the right files", "h0": "Both sides name the same share of the right files",
+        "other_explanations": "None: the sides are equal. Any difference is noise in the Planner.",
+        "step": "planner", "main_measure": "file_match", "side_measures": ["cost_usd"], "min_difference": 0.1, "tickets": 20,
+        "looks": [20], "budget_usd": budget,
+    }
+    row = LabExperimentRow(repo=repo, created=_now(), updated=_now(), self_check=SELF_CHECK_KIND)
+    _apply(row, values)
+    row.change_json = json.dumps({"field": "planner_model", "a": dict(same), "b": dict(same)})
+    with Session(engine) as s:
+        s.add(row)
+        s.flush()
+        _event(s, row.id or 0, "created", who, note=f"template {SELF_CHECK_TEMPLATE}", to_state="draft")
         s.commit()
         s.refresh(row)
     return row
@@ -422,6 +459,8 @@ def _replicate(engine: Engine, repo: str, body: dict[str, Any], who: str) -> Lab
         orig = get_row(engine, rid, repo)
         if orig.mode != "trial" or orig.state not in ("counted", "decided") or orig.verdict is None:
             raise refusal(409, f"experiment {rid} is not a counted Trial ({orig.mode}, {orig.state})", "replicate a Trial that has a result")
+        if orig.self_check:
+            raise refusal(409, f"experiment {rid} is a self-check: it is not repeated", "mifal lab new --template same-against-same makes another")
         if orig.replicates is not None:
             raise refusal(409, f"experiment {rid} is itself a replication", f"replicate the original, experiment {orig.replicates}")
         row = LabExperimentRow(repo=repo, created=_now(), updated=_now(), replicates=orig.id)
@@ -446,6 +485,10 @@ def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str) -> 
         extra = sorted(k for k in (body if isinstance(body, dict) else {}) if k != "budget_usd")
         if extra:
             raise _bad(f"a replication keeps the plan of its original; only budget_usd can change, not {', '.join(extra)}", "give only budget_usd")
+    if row.self_check:
+        extra = sorted(k for k in (body if isinstance(body, dict) else {}) if k != "budget_usd")
+        if extra:
+            raise _bad(f"a self-check has a fixed plan; only budget_usd can change, not {', '.join(extra)}", "give only budget_usd")
     values = clean(body)
     merged = {**plan_of(row), **values}
     _cross_check(merged)
@@ -490,6 +533,9 @@ def submit(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExperi
     if row.state != "draft":
         raise refusal(409, f"experiment {row.id} is {row.state}, not a draft", f"mifal lab show {row.id}")
     _require_complete(row)
+    check = getattr(RUNNERS.get((row.mode, row.step)), "check", None)  # a runner may refuse a plan it cannot run (#1388)
+    if check is not None:
+        check(row)
     fields: dict[str, Any] = {}
     if row.mode == "trial" and not _get_field(row, "looks"):
         fields["looks_json"] = json.dumps([x for x in LOOKS if x <= (row.tickets or 0)])
@@ -506,7 +552,7 @@ def approve(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExper
     _require_complete(row)
     runner = RUNNERS.get((row.mode, row.step))
     if runner is None:
-        raise refusal(409, f"no runner exists yet for a {row.mode} on the {row.step} step", "wait for the ticket that adds the first runner (#1388)")
+        raise refusal(409, f"no runner exists yet for a {row.mode} on the {row.step} step", "only the Planner step can be replayed so far, as a Trial")
     now = _now()
     moved = _move(engine, experiment_id, "running", who, note="approved", locked_at=now, plan_hash=plan_hash(row))
     try:
@@ -567,8 +613,18 @@ def ticket_seed(row: LabExperimentRow) -> int | None:
     return raw.get("seed") if isinstance(raw, dict) else None
 
 
-def _store(row: LabExperimentRow, seed: int | None, entries: list[dict[str, Any]]) -> None:
-    row.ticket_list_json = json.dumps({"seed": seed, "tickets": entries})
+def ticket_list(row: LabExperimentRow) -> dict[str, Any]:
+    """The raw ticket list `{seed, tickets, ...}`; the keys a runner added (`reserve`, `planner`, the facts of each ticket) are in
+    it. Empty before the pick. `ticket_entries` is the stable view of it."""
+    raw = json.loads(row.ticket_list_json or "[]")
+    if isinstance(raw, dict):
+        return raw
+    return {"seed": None, "tickets": [{"ticket": int(i)} for i in raw]}
+
+
+def _store(row: LabExperimentRow, seed: int | None, entries: list[dict[str, Any]], **more: Any) -> None:
+    raw = ticket_list(row) if row.ticket_list_json not in ("", "[]") else {}
+    row.ticket_list_json = json.dumps({**{k: v for k, v in raw.items() if k not in ("seed", "tickets")}, **more, "seed": seed, "tickets": entries})
 
 
 def ticket_uses(engine: Engine, repo: str) -> dict[int, dict[str, int]]:
@@ -601,31 +657,79 @@ def excluded_tickets(engine: Engine, row: LabExperimentRow) -> set[int]:
 
 def set_tickets(
     engine: Engine, experiment_id: int, tickets: list[int], *, seed: int | None = None, runs: dict[int, int] | None = None,
+    reserve: list[int] | None = None, extra: dict[int, dict[str, Any]] | None = None, planner: dict[str, Any] | None = None,
+    reserve_runs: dict[int, int] | None = None,
 ) -> LabExperimentRow:
     """The tickets code picked, once, while running (with the seed and the run of each). A replication may not share a ticket
     with its original or with another replication of it, and a Trial may not use a ticket its Explore saw. Only code calls
-    this (no route)."""
+    this (no route).
+
+    A runner may also store `reserve` (tickets that take the place of one that is left out, with their `reserve_runs`), the
+    facts of each ticket as `extra[ticket]` (kept inside its entry) and what it pinned as `planner`; none of it counts as used
+    until a reserve takes a place (`replace_ticket`)."""
     with _LOCK, Session(engine) as s:
         row = s.get(LabExperimentRow, experiment_id)
         if row is None:
             raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
-        if row.state != "running":
+        if row.state not in ("running", "paused"):
             raise refusal(409, f"experiment {experiment_id} is {row.state}: tickets are picked while it runs", f"mifal lab show {experiment_id}")
         if ticket_entries(row):
             raise refusal(409, f"experiment {experiment_id} already has its tickets", "the list is fixed once picked")
         if len(set(tickets)) != len(tickets) or len(tickets) != row.tickets:
             raise refusal(422, f"the list needs {row.tickets} different tickets", "pick the number the plan says")
-        shared = sorted(_excluded(list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == row.repo)).all()), row) & set(tickets))
+        spare = list(reserve or [])
+        if set(spare) & set(tickets) or len(set(spare)) != len(spare):
+            raise refusal(422, "a reserve ticket is also in the list", "the reserve holds other tickets")
+        shared = sorted(_excluded(list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == row.repo)).all()), row) & set(tickets + spare))
         if shared:
             raise refusal(422, f"tickets {', '.join(map(str, shared))} were used by the original, another replication or the Explore of this experiment",
                           "a replication needs other tickets")
-        _store(row, seed, [{"ticket": t, "run": (runs or {}).get(t), "use": row.mode} for t in tickets])
+        facts = extra or {}
+        more: dict[str, Any] = {}
+        if spare:
+            more["reserve"] = [{"ticket": t, "run": (reserve_runs or {}).get(t), "use": row.mode, **facts.get(t, {})} for t in spare]
+        if planner is not None:
+            more["planner"] = planner
+        _store(row, seed, [{"ticket": t, "run": (runs or {}).get(t), "use": row.mode, **facts.get(t, {})} for t in tickets], **more)
         row.updated = _now()
         s.add(row)
         _event(s, experiment_id, "tickets", "lab", note=f"{len(tickets)} tickets")
         s.commit()
         s.refresh(row)
         return row
+
+
+def replace_ticket(engine: Engine, experiment_id: int, ticket: int, reason: str) -> dict[str, Any] | None:
+    """A ticket is left out (a side failed twice): it stays in the list marked with its `reason`, and the first reserve takes
+    its place at the end of the list. A reserve ticket that the original, another replication or the Explore it came from holds
+    meanwhile is dropped, not used. Returns the ticket that came in, or None when no reserve is left. Idempotent for a ticket
+    already left out. Only code calls this (no route)."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None:
+            raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
+        if row.state not in ("running", "paused"):
+            raise refusal(409, f"experiment {experiment_id} is {row.state}: no ticket can be replaced", f"mifal lab show {experiment_id}")
+        raw = ticket_list(row)
+        entries = raw.get("tickets") or []
+        mine = next((e for e in entries if isinstance(e, dict) and e.get("ticket") == ticket), None)
+        if mine is None:
+            raise refusal(404, f"ticket {ticket} is not in experiment {experiment_id}", f"mifal lab show {experiment_id}")
+        if mine.get("left_out"):
+            return None
+        mine["left_out"] = reason
+        # a reserve ticket is in no list until it takes a place, so another replication may have picked it meanwhile
+        blocked = _excluded(list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == row.repo)).all()), row)
+        spare = [e for e in raw.get("reserve") or [] if e.get("ticket") not in blocked]
+        taken = spare.pop(0) if spare else None
+        if taken is not None:
+            entries.append(taken)
+        _store(row, raw.get("seed"), entries, reserve=spare)
+        row.updated = _now()
+        s.add(row)
+        _event(s, experiment_id, "ticket", "lab", note=f"ticket {ticket} left out: {reason}" + (f"; ticket {taken['ticket']} takes its place" if taken else ""))
+        s.commit()
+        return taken
 
 
 def mark_seen(engine: Engine, experiment_id: int, ticket: int, run: int | None = None) -> LabExperimentRow:
@@ -674,7 +778,7 @@ def new_version(engine: Engine, repo: str, experiment_id: int, who: str) -> LabE
     with _LOCK:
         if any(r.previous_id == old.id for r in _rows(engine, old.repo)):
             raise refusal(409, f"experiment {old.id} already has a newer version", "mifal lab list")
-        row = LabExperimentRow(repo=old.repo, created=_now(), updated=_now(), version=old.version + 1, previous_id=old.id)
+        row = LabExperimentRow(repo=old.repo, created=_now(), updated=_now(), version=old.version + 1, previous_id=old.id, self_check=old.self_check)
         _apply(row, plan_of(old))
         with Session(engine) as s:
             s.add(row)

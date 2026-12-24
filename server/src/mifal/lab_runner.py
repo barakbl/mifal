@@ -1,4 +1,4 @@
-"""What a Lab runner must do (#1386, docs/lab.md "The runner"). #1388 brings the first one; tests use a fake.
+"""What a Lab runner must do (#1386, docs/lab.md "The runner"). The first one is `lab_trial.PlannerTrial` (#1388); small tests use a fake.
 
 The loop `mifal-lab` (`runtime/lab_loop.py`) asks the gate, then hands ONE job at a time to the runner of the experiment's
 mode and step (`lab.RUNNERS`). Money, state, stop and restart are the loop's; the runner only does the work."""
@@ -45,6 +45,15 @@ class LabUsageLimited(Exception):
         self.reset = reset
 
 
+class LabStop(Exception):
+    """Raised by a runner's `prepare` or `plan`: the experiment ends here as `stopped`, with `reason` in plain words (for
+    example when too many tickets were left out). No job is open then, so no money is held."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 class JobContext:
     """What a running job gets. `report_cost` tells the loop what the job has spent so far (the total, not a step), so a
     cost is not lost when the job is cut off."""
@@ -77,8 +86,13 @@ class LabRunner(Protocol):
     def start(self, engine: Engine, row: LabExperimentRow) -> None:
         """Checked when the experiment is approved, quickly. Raising stops the experiment with the reason."""
 
+    # Optional, found with `getattr` so that a fake runner needs neither:
+    #   `check(row)`: called when the plan is submitted; raises `lab.LabError` (a 422) for a plan it cannot run
+    #   `async prepare(rt, row)`: called before `plan` when no job is open (the pick of the tickets needs the repo); may raise
+    #   `LabStop`
+
     async def plan(self, engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) -> list[JobSpec]:
-        """Called when no job is open: the jobs still to do. Empty means there are no more."""
+        """Called when no job is open: the jobs still to do. Empty means there are no more. May raise `LabStop`."""
 
     async def run(self, job: LabJobRow, ctx: JobContext) -> JobResult:
         """Do one job."""

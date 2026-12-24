@@ -317,7 +317,9 @@ def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
     lines += [f"    from: {clean(r)}" for r in e.get("background_refs") or []]
     lines += [f"  {_lab_label('h1')}: {clean(e.get('h1')) or '-'}", f"  {_lab_label('h0')}: {clean(e.get('h0')) or '-'}"]
     ch = e.get("change")
-    lines.append(f"  {_lab_label('change')}: " + (f"{ch['field']}: {ch['a']} against {ch['b']}" if ch else "-"))
+    from .cli_lab_trial import side_text, trial_lines
+
+    lines.append(f"  {_lab_label('change')}: " + (f"{ch['field']}: {side_text(ch['a'])} against {side_text(ch['b'])}" if ch else "-"))
     lines.append(f"  {_lab_label('main_measure')}: {clean(e.get('main_measure')) or '-'}")
     if e.get("side_measures"):
         lines.append(f"  {_lab_label('side_measures')}: {', '.join(e['side_measures'])}")
@@ -329,6 +331,7 @@ def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
     if (budget_line := _lab_budget_line(e)) is not None:
         lines.append(budget_line)
     lines += _lab_jobs_lines(e)
+    lines += trial_lines(e, color=color)
     if e.get("min_difference") is not None:
         lines.append(f"  {_lab_label('min_difference')}: {e['min_difference']:g}")
         if e.get("state") in ("draft", "waiting") and e.get("tickets") and e["min_difference"] > 0:

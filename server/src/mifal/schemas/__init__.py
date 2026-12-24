@@ -1070,3 +1070,9 @@ from .lab import LabExperimentDetail as LabExperimentDetail
 from .lab import LabJob as LabJob
 from .lab import LabJobs as LabJobs
 from .lab import LabList as LabList
+from .lab_trial import LabEstimate as LabEstimate
+from .lab_trial import LabEstimateSide as LabEstimateSide
+from .lab_trial import LabEstimateSides as LabEstimateSides
+from .lab_trial import LabProgress as LabProgress
+from .lab_trial import LabTicketPlans as LabTicketPlans
+from .lab_trial import LabTicketSide as LabTicketSide
