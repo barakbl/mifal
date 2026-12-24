@@ -419,6 +419,17 @@ class GitError(RuntimeError):
     pass
 
 
+@dataclass
+class WorktreeState:
+    """What a worktree holds against a base commit, uncommitted and new files included (#1392)."""
+
+    #: (path, added, deleted, old path of a rename or None), every file once, net of commits and uncommitted work
+    files: list[tuple[str, int, int, str | None]] = field(default_factory=list)
+    #: files not committed yet: changed (modified, deleted, renamed) and new
+    changed: int = 0
+    new: int = 0
+
+
 @runtime_checkable
 class Git(Protocol):
     """Operations on the project's repository (root = project root)."""
@@ -570,6 +581,11 @@ class Git(Protocol):
         """The tree hash of the worktree as it is now, uncommitted and new files included (the real index is untouched)."""
         ...
 
+    def worktree_state(self, worktree: Path, base: str) -> WorktreeState:
+        """The worktree as it is now against `base` (uncommitted and new files included; ignored files, `.mifal/` and
+        nested worktrees left out) and how many files are not committed yet. The real index is untouched."""
+        ...
+
     def unmerged_files(self, worktree: Path) -> list[str]:
         """Files with an unresolved merge conflict in the worktree's index ([] = none)."""
         ...
@@ -701,6 +717,10 @@ class AgentRequest:
     #: #739 (reviewers): the first `prompt_shared` characters of `prompt` are what every reviewer of a round shares; the SDK
     #: sends them as their own cacheable block, then the rest (0 = one block)
     prompt_shared: int = 0
+    #: #1387: the Lab's closed doors (`runtime.closed_doors.ClosedDoors`) for an agent that works in a clean copy of the repo;
+    #: `cwd` must be the copy. Set, the guard replaces every other hook, and there is no web and no plugin. None for every
+    #: other agent.
+    closed_doors: Any = None
     #: #1390: the Lab's box (`lab_box.Box`, locked and checked). Set, the agent keeps running on the host, every built-in tool is
     #: off and the only tools are the box's (`lab_tools`); any other call is refused and counted. None for every other agent.
     box: Any = None
@@ -740,6 +760,8 @@ class AgentResult:
     unfinished_tests: list[str] = field(default_factory=list)
     #: #1349: the answer ended with the stop reason `schema_enforcement_failed` (Claude 5.6): no valid structured part
     schema_failed: bool = False
+    #: #1387: how many tool calls the Lab's closed doors refused (None: the request had no closed doors)
+    refused_calls: int | None = None
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,

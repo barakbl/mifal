@@ -11,7 +11,7 @@ import threading
 from collections import Counter, OrderedDict
 from pathlib import Path
 
-from ..runtime.ports import GitError
+from ..runtime.ports import GitError, WorktreeState
 from .keep_both import keep_both
 
 _EXCLUDE_LINES = ("/.mifal/runtime/", "/.mifal/prod/", "/.mifal/sandbox/")  # private to the operator (docs/prod.md, docs/sandbox.md)
@@ -569,6 +569,46 @@ class GitCli:
                 os.remove(tmp)
             except OSError:
                 pass
+
+    def worktree_state(self, worktree: Path, base: str) -> WorktreeState:
+        """The worktree as it is now against `base`, uncommitted and new files included (#1392). It compares `base` with
+        `tree_hash` (a snapshot through a temporary index), so the real index and the files are never touched. Ignored
+        files are not in the snapshot; `.mifal/` and nested worktrees (a directory where git sees a gitlink) are
+        dropped."""
+        tree = self.tree_hash(worktree)
+
+        def kept(path: str) -> bool:
+            return path != ".mifal" and not path.startswith(".mifal/") and not (worktree / path).is_dir()
+
+        files: list[tuple[str, int, int, str | None]] = []
+        parts = self._run(["diff", "--numstat", "-z", "-M", base, tree], cwd=worktree).stdout.split("\0")
+        i = 0
+        while i < len(parts) and parts[i]:
+            added, _, rest = parts[i].partition("\t")
+            deleted, _, name = rest.partition("\t")
+            old: str | None = None
+            if name == "" and i + 2 < len(parts):  # a rename: `a\td\t\0old\0new\0`
+                old, name = parts[i + 1], parts[i + 2]
+                i += 3
+            else:
+                i += 1
+            if name and kept(name):
+                files.append((name, int(added) if added.isdigit() else 0, int(deleted) if deleted.isdigit() else 0, old))
+        changed = new = 0
+        parts = self._run(["diff", "--name-status", "-z", "-M", "HEAD", tree], cwd=worktree).stdout.split("\0")
+        i = 0
+        while i < len(parts) and parts[i]:
+            code = parts[i][0]
+            step = 3 if code in "RC" else 2
+            path = parts[i + step - 1] if i + step - 1 < len(parts) else ""
+            i += step
+            if not path or not kept(path):
+                continue
+            if code == "A":
+                new += 1
+            else:
+                changed += 1
+        return WorktreeState(files=files, changed=changed, new=new)
 
     def unmerged_files(self, worktree: Path) -> list[str]:
         out = self._run(["diff", "--name-only", "--diff-filter=U", "-z"], cwd=worktree).stdout

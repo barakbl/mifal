@@ -30,7 +30,7 @@ objects are JSON columns.
 |---|---|
 | `id`, `repo`, `mode` | `trial` or `explore` |
 | `question` | plain words, ends with a question mark |
-| `source` | `owner`, or a challenge id |
+| `source` | `owner`, a challenge id, or `explore:ID` (the Explore a Trial came from, #1387) |
 | `background`, `background_refs` | what is already known, and where from: experiments, runs, tickets or links. "Nothing known" is allowed, but it must be written |
 | `h1`, `h0` | research hypothesis and null hypothesis |
 | `replicates` | the experiment that this one repeats, or empty |
@@ -93,15 +93,45 @@ attempts do not disappear.
 
 ## The verdicts
 
-#1389 defines them exactly. In one sentence each:
+Code decides, never an agent (`server/src/mifal/lab_verdict.py`: no model, no database, no clock; the same input and seed give the
+same answer). For each ticket the Lab takes the main measure for A and for B (higher is better) and the difference B - A.
 
-- `clear`: the difference is bigger than the smallest one worth having, and the 90% range stays clear of zero.
-- `leaning`: it points one way, but the Lab can not call it yet.
-- `no_difference_seen`: the Lab looked at enough tickets and saw no difference worth having.
-- `worse`: like `clear`, but the change made things worse.
-- `not_proven`: the Lab could not tell, for example for lack of tickets or money.
+**The test.** A paired sign-flip test on those differences, two-sided: it flips the sign of each difference in every possible way
+(all patterns up to 14 tickets, 20,000 seeded random ones above) and asks how often the flipped total is as far from zero as the
+real one. That share is `p`. Tickets where A and B are equal stay in, as 0. Swapping A and B keeps `p` and turns the sign.
 
-**"Not proven" is not "no difference".** The Lab never says that the null hypothesis is true.
+**The limits.** Looking often and stopping at a good moment is how false results are made, so early looks are stricter. For looks
+after 10, 20 and 30 tickets the limits on `p` are **0.005, 0.014 and 0.04**. In 15,000 simulated Trials without a real difference
+these called 4.7% different; 0.05 at every look called 11.0% different. Other plans (1 to 4 looks, the end of the plan counts as
+one) use a row of the table `LIMITS` in the code: 0.05; 0.01 and 0.045; 0.005, 0.014 and 0.04; 0.001, 0.005, 0.014 and 0.04. Each
+row adds up to at most 0.06 and a simulation of 2,000 Trials without a difference keeps each under 6%. The Lab only tests when the
+number of finished tickets equals a planned look (or the end); in between it says "go on" and gives no `p`.
+
+**The table**, checked in this order (examples: 10 tickets, smallest difference worth having 0.1, limit 0.05):
+
+| Verdict | When | Example |
+|---|---|---|
+| `clear` | `p` is under the limit, B is better, and the mean difference is at least the smallest worth having | differences of +0.3 and +0.2 on every ticket: mean +0.25, p 0.002 |
+| `worse` | `p` is under the limit and B is worse | the same with the signs turned: mean -0.25, p 0.002 |
+| `leaning` | at the last look: B is better with `p` under the limit but by less than the smallest worth having, or `p` is under 0.20 without passing. It says which way it leans | differences of +0.05 and +0.04: p 0.002 but mean +0.045 only, so `leaning` towards B |
+| `no_difference_seen` | at the last look: the whole 90% range of the mean difference lies within ± the smallest worth having | differences between -0.02 and +0.02: mean 0, range -0.007 to +0.007 |
+| `not_proven` | everything else | mean +0.04 with range -0.14 to +0.22 and p 0.76: the Lab could not tell |
+
+**"Not proven" is not "no difference".** Only `no_difference_seen` says that the Lab looked at enough tickets and saw none worth having.
+The mean difference comes with a 90% range (a t interval). The blind judge, later, can lower a verdict to `leaning` and never raise one.
+
+**Stopping early.** At the first and second look the Trial stops with `clear` or `worse`, or when it is hopeless: if a true
+difference of the smallest size in the tickets still to come would lead to `clear` in fewer than 1 of 10 seeded simulations. A
+hopeless Trial gets its verdict from the same table, and the reason says that it stopped early. Example: 30 tickets with looks at
+10, 20 and 30; after 10 the mean is +0.01 with range -0.18 to +0.20, so a real +0.1 in the other 20 would rarely show: stop, `not_proven`.
+
+**What a plan can show.** `power(tickets, min_difference, spread)` says how likely a real difference is found: in simulated
+Trials with a real difference, how often `p` passes the limit of some look in B's favour. For 30 tickets and the spread 0.29 of
+`file_match` (the chance of finding it, *statistical power*) a real difference of 0.10 is found in about 40% of Trials, 0.15 in about 75% and 0.20 in about 94% (the Lab's own
+earlier simulation gave 38%, 69% and 90%). `mifal lab show` prints it for a draft or a plan waiting for approval. The word `clear`
+also needs the mean to reach the smallest difference, so `clear` is rarer than "found".
+
+The Lab never says that the null hypothesis is true.
 
 ## One Trial is not the last word
 
@@ -151,6 +181,49 @@ Fields, commands and screens use the plain word; this page, the help texts and `
 | the judge that doesn't know the model | blinding |
 | repeat on other tickets | replication |
 
+## The bench (#1387)
+
+The bench says which old tickets a Planner Trial can replay, draws a fair set of them by code, and gives one ticket a copy of the
+repo that holds nothing newer than the ticket. No agent runs here: #1388 calls these functions.
+
+**The pool** (`mifal.lab_bench`). One entry per ticket: its newest run that succeeded, whose Planner's `prompt.md` and `planner.json`
+(with `files`) are saved, whose start commit is still in the repo and whose merged change is known. An entry has the ticket and run,
+the start commit, the merge commit, the planned and the merged code files, the size (1-3, 4-8, 9 or more code files) and the area
+(server, web, both). What a code file is comes from one function, `mifal.code_files.is_code_file`, the rule of the Planner comparison on
+the dashboard: tests, docs, lock files and generated files are not code. Every other run is counted under one reason: `not_succeeded`,
+`other_kind` (a feedback, review or verify run), `no_prompt`, `no_plan_files`, `not_a_fresh_start`, `start_commit_missing`,
+`unknown_merge`, `already_in_start`, `no_code_files` or `older_run`.
+
+Two traps in the run records. `run.json`'s `base_sha` is not always where the Planner started (the executor moves it when it merges main
+into the branch), so the start commit is the one the Planner's own prompt names in "The worktree". A continued branch started with earlier
+work in the worktree (the same section shows a non-empty real diff): a copy at the start commit would not be what that Planner saw, so the
+run is left out. The merge commit is found in the local first-parent history of the base branch by the PR number at the end of the subject
+(`(#N)` or `Merge pull request #N`); a merge without a PR number is `unknown_merge`. No GitHub call is made.
+
+**The pick.** Code picks, nobody names a ticket. A seeded random draw, spread over size and area as in the pool (largest remainder, so a
+group is never asked for more than it has), the least-used tickets first, and a draw from the newest `2 x needed` tickets of a group's
+tier, so the seed matters and newer runs come first. The seed and the list are stored with the locked plan in `ticket_list_json` as
+`{seed, tickets: [{ticket, run, use}]}`; `use` is `explore` or `trial`. A ticket seen in the Explore a Trial came from is left out
+(`source: explore:ID`, an Explore of the same repo), and a replication leaves out every ticket of the original and of its other
+replications. When too few are left the error says both numbers: `only 12 old tickets are left and the plan needs 20`.
+
+**The clean copy** (`mifal.lab_copy`). For one ticket, a fresh repo in a temporary folder that holds the start commit and its history:
+a pack of exactly what the start commit reaches, indexed in a new `git init`. No clone, no `alternates`, no remote, no other branches,
+tags, notes or stashes, and nothing is written in the real repo. Every git call drops inherited `GIT_*` variables. The copy is checked
+before it is handed out (the merge commit must not resolve) and removed when the job ends, also after a failure or a cancel. The
+temporary folder carries a mark `.mifal-lab-copy.json`; at server start, while the Lab is on, `clean_up` removes only folders that have
+the Lab's prefix and a valid mark, are owned by this user, and whose process is gone. The saved prompt is used as it was, brain notes
+included, with the paths of the old worktree (and the old step folder) replaced by the copy (and a `step/` folder next to it, where the
+replayed Planner writes `plan.md`).
+
+**Closed doors** (`mifal.runtime.closed_doors`). A request with `closed_doors` set has one hook that denies by default: file tools reach
+only the copy, a shell command must be proven read-only (`read_only_shell`), and everything else (web, `gh`, brain search, subagents,
+connectors) is refused. A refused call is counted and the result says how many (`AgentResult.refused_calls`). This is a tool hook, not an
+operating-system sandbox: it is enough for the read-only Planner; a bench for a Coder, which runs free shell commands, needs a real one.
+
+`mifal lab bench` (`GET /api/repos/{repo}/lab/bench`, contract `docs/api/1387-lab-bench/openapi.yaml`) shows the pool per size and area,
+how often tickets were used, and the counts of the runs left out per reason.
+
 ## What may go wrong
 
 - Many honest results are `not_proven`. That is the Lab working, not failing.
@@ -163,7 +236,7 @@ API under `/api/repos/{repo}/lab/experiments` (contract: `docs/api/1385-lab-expe
 with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft), `POST /{id}/submit`,
 `/approve`, `/stop`, `/decide`, `/new-version`. Approve answers 409 `error: ... next: ...` while no runner exists for the mode and step.
 
-CLI: `mifal lab list | show | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
+CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts.
 
 ## The box and `try-box` (#1390)
@@ -257,4 +330,5 @@ Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at
 ## Not in this part
 
 Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
-here: running an experiment, the budget ledger, the bench, a page in the web app, and proposals by the Challenger.
+here: running an experiment (an agent in a clean copy, the benches for a reviewer or for a full ticket), the budget ledger, a page in the
+web app, and proposals by the Challenger.

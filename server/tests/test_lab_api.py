@@ -150,3 +150,16 @@ def test_an_agent_may_draft_and_submit(client, on):
     r = client.post(L, json=trial(), headers=AGENT)
     assert r.status_code == 201 and r.json()["events"][0]["who"] == "agent"
     assert client.post(f"{L}/{r.json()['id']}/submit", headers=AGENT).json()["state"] == "waiting"
+
+
+def test_the_bench_is_a_404_feature_off_while_the_toggle_is_off(client):
+    r = client.get(f"{R}/lab/bench")
+    assert r.status_code == 404 and r.json()["reason"] == "feature_off"
+
+
+def test_the_bench_answers_with_the_pool_shape(client, on):
+    r = client.get(f"{R}/lab/bench")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert set(body) == {"runs", "usable", "groups", "uses", "left_out"} and body["usable"] <= body["runs"]
+    assert body["runs"] == body["usable"] + sum(x["runs"] for x in body["left_out"])

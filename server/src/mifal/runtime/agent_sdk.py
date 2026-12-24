@@ -1112,6 +1112,8 @@ def _box_kwargs(req: AgentRequest) -> dict[str, Any]:
     box = req.box
     if not getattr(box, "checked", False):
         raise ValueError("an agent gets a box only after the locked-box check passed")
+    if req.closed_doors is not None:
+        raise ValueError("a box agent has no closed doors: they are two ways to limit the tools, not one on top of the other")
     if req.web is not None or req.read_dirs or req.open_dirs or req.bash_only:
         raise ValueError("a box agent has no web, read_dirs, open_dirs or bash_only: its tools are the box's")
     return dict(
@@ -1133,10 +1135,14 @@ def _box_kwargs(req: AgentRequest) -> dict[str, Any]:
             **masked_markers(), "ENABLE_CLAUDEAI_MCP_SERVERS": "false", "ENABLE_TOOL_SEARCH": "false",
             "MCP_TOOL_TIMEOUT": _BOX_TOOL_TIMEOUT_MS, **req.env, "MIFAL_AGENT": "1",
         },
-        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[_box_hook(req)])]},
+        hooks={"PreToolUse": [HookMatcher(matcher=".*", hooks=[_box_hook(req)])]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
     )
+
+
+#: #1387: closed doors turn the web tools off in the request itself, not only in the hook
+_WEB_TOOLS = ("WebFetch", "WebSearch")
 
 
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
@@ -1149,27 +1155,38 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
 
 
 def _host_kwargs(req: AgentRequest) -> dict[str, Any]:
+    doors = req.closed_doors
+    if doors is not None and Path(req.cwd).resolve() != Path(doors.copy).resolve():
+        raise ValueError(f"closed doors need cwd to be the clean copy ({doors.copy}), not {req.cwd}")
     plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
-    web = req.web
+    web = None if doors is not None else req.web
     read_dirs = [*req.read_dirs, scratch_dir(req.step_dir), *([_web.downloads_dir(req.step_dir)] if web is not None else [])]
+    denied = list(req.disallowed_tools if req.disallowed_tools is not None else DENIED_TOOLS)
+    tools = list(req.tools)
+    if doors is not None:  # #1387: the guard's hook alone, for every tool; no web, no plugins (no brain search)
+        tools = [t for t in tools if t not in _WEB_TOOLS]
+        denied = list(dict.fromkeys([*denied, *_WEB_TOOLS]))
+        hook = HookMatcher(matcher=".*", hooks=[doors.make_hook()])
+    else:
+        hook = HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only, reads_shell="Bash" not in req.tools and set(READ_ONLY_TOOLS) <= set(req.tools))], timeout=_hook_timeout(req))
     return dict(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
         system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
         cwd=str(req.cwd),
         model=req.model,
-        allowed_tools=list(req.tools),
+        allowed_tools=tools,
         # only the role's built-in tool definitions reach the model (#924); permissions are unchanged
-        tools=builtin_tools(req.tools),
-        disallowed_tools=list(req.disallowed_tools if req.disallowed_tools is not None else DENIED_TOOLS),
+        tools=builtin_tools(tools),
+        disallowed_tools=denied,
         permission_mode="dontAsk",
         max_buffer_size=MAX_BUFFER_BYTES,
         max_turns=req.max_turns,
         max_budget_usd=req.max_budget_usd,
         setting_sources=["project"],
-        plugins=_brain_plugins(),
+        plugins=[] if doors is not None else _brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
-        env={**masked_markers(), **connectors_off(req.tools), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only, reads_shell="Bash" not in req.tools and set(READ_ONLY_TOOLS) <= set(req.tools))], timeout=_hook_timeout(req))]},
+        env={**masked_markers(), **connectors_off(tools), **req.env, "MIFAL_AGENT": "1"},
+        hooks={"PreToolUse": [hook]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
     )
@@ -1306,6 +1323,14 @@ class SdkAgentRunner:
     supports_images = True
 
     async def run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
+        result = await self._run(req, on_trace)
+        if req.closed_doors is not None:  # #1387: every result says how many calls the closed doors refused
+            result.refused_calls = req.closed_doors.refused
+        elif req.box is not None:  # #1390: and how many tool calls a box agent made that were not the box's
+            result.refused_calls = len(req.box.log.refused)
+        return result
+
+    async def _run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
         started = time.monotonic()
         mapper = TraceMapper()
         on_trace(mapper.prompt_entry(req.system_prompt, req.prompt, req.model, req.tools))

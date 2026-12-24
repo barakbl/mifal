@@ -16,6 +16,7 @@ from runner_helpers import Collector, agent_request
 from mifal import lab_box, lab_tools, lab_try
 from mifal.runtime import agent_sdk
 from mifal.runtime.agent_fake import FakeAgentRunner
+from mifal.runtime.closed_doors import ClosedDoors
 from mifal.runtime.agent_sdk import TraceMapper, _State, build_options
 from mifal.runtime.ports import AgentRequest
 
@@ -43,7 +44,7 @@ def box_request(tmp_path: Path, box: Any, **kw: Any) -> AgentRequest:
 
 def hook_of(options: Any) -> Any:
     (matcher,) = options.hooks["PreToolUse"]
-    assert matcher.matcher is None  # no matcher: the hook sees every call, whatever its name
+    assert matcher.matcher == ".*"  # every tool: the hook sees every call, whatever its name
     (hook,) = matcher.hooks
     return hook
 
@@ -82,6 +83,8 @@ def test_an_unchecked_box_or_a_box_with_host_tools_is_refused(tmp_path: Path) ->
         build_options(box_request(tmp_path, FakeBox(), read_dirs=[tmp_path]))
     with pytest.raises(ValueError, match="no web"):
         build_options(box_request(tmp_path, FakeBox(), bash_only="mifal brain search"))
+    with pytest.raises(ValueError, match="no closed doors"):
+        build_options(box_request(tmp_path, FakeBox(), closed_doors=ClosedDoors(tmp_path, None)))
 
 
 @pytest.mark.parametrize("name", [*BUILTINS, "mcp__other__x", "mcp__claude_ai_Gmail__send", "NoSuchTool", "mcp__box__delete"])

@@ -62,6 +62,7 @@ commands:
   challenger allow     Allow one thing a look asked for (one web page, or more budget for the second look).
   challenger deny      Deny one thing a look asked for.
   lab list             List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect.
+  lab bench            Show which old tickets a Planner Trial can replay (the pool), how often they were used, and why other runs cannot be used.
   lab show             Show one experiment: its plan, what is known before it, its state and what happened to it.
   lab new              Start a draft from a YAML file or a replication of a counted Trial.
   lab edit             Change a draft, submit it, or make a new version.
@@ -1202,6 +1203,23 @@ needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
 example: mifal lab list --state counted
 ```
 
+## mifal lab bench
+
+```text
+mifal lab bench [--json] [-r REPO] [--url URL] [--home PATH]
+Show which old tickets a Planner Trial can replay (the pool), how often they were used, and why other runs cannot be used.
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines: how many runs can be replayed, the pool by size and area, how often tickets were used, and why other runs cannot be used (one sentence per reason); --json: {schema, runs, usable, groups[{size,area,tickets,unused,explore,trial}], uses[{times,tickets}], left_out[{reason,text,runs}]}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
+example: mifal lab bench --json
+```
+
 ## mifal lab show
 
 ```text
@@ -1214,7 +1232,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines: the record with the scientific word next to the plain one, earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, events[], earlier[], replications[], ...}
+output: text lines: the record with the scientific word next to the plain one, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, power (0 to 1, or null when it does not apply), events[], earlier[], replications[], ...}
 exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
