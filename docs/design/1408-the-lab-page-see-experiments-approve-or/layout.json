@@ -1,0 +1,777 @@
+{
+ "checks": [
+  {
+   "detail": "summary \"Question23 Dec 2026Why it was \": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"Question23 Dec 2026Why it was \"",
+   "rule": "off-center",
+   "screen": "Experiment before approval",
+   "size": "360",
+   "state": "draft"
+  },
+  {
+   "detail": "summary \"PlanLow effort against high ef\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"PlanLow effort against high ef\"",
+   "rule": "off-center",
+   "screen": "Experiment before approval",
+   "size": "360",
+   "state": "draft"
+  },
+  {
+   "detail": "summary \"ApprovalUp to $26.00\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"ApprovalUp to $26.00\"",
+   "rule": "off-center",
+   "screen": "Experiment before approval",
+   "size": "360",
+   "state": "waiting for approval"
+  },
+  {
+   "detail": "summary \"Run7 of 20 tickets done\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"Run7 of 20 tickets done\"",
+   "rule": "off-center",
+   "screen": "Experiment running",
+   "size": "360",
+   "state": "waiting (usage limit, ticket, hours, another experiment, budget)"
+  },
+  {
+   "detail": "summary \"VerdictClear difference\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"VerdictClear difference\"",
+   "rule": "off-center",
+   "screen": "Experiment result",
+   "size": "360",
+   "state": "counted"
+  },
+  {
+   "detail": "summary \"VerdictStopped, no verdict\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"VerdictStopped, no verdict\"",
+   "rule": "off-center",
+   "screen": "Experiment result",
+   "size": "360",
+   "state": "stopped"
+  },
+  {
+   "detail": "summary \"VerdictLeaning to B\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"VerdictLeaning to B\"",
+   "rule": "off-center",
+   "screen": "Experiment result",
+   "size": "360",
+   "state": "decided"
+  },
+  {
+   "detail": "summary \"VerdictNo difference seen\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"VerdictNo difference seen\"",
+   "rule": "off-center",
+   "screen": "Experiment result",
+   "size": "360",
+   "state": "verdict: no difference"
+  },
+  {
+   "detail": "summary \"VerdictB is worse\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"VerdictB is worse\"",
+   "rule": "off-center",
+   "screen": "Experiment result",
+   "size": "360",
+   "state": "verdict: worse"
+  },
+  {
+   "detail": "summary \"VerdictNot proven\": the visible text is 10.0 px off the middle of its box",
+   "element": "summary \"VerdictNot proven\"",
+   "rule": "off-center",
+   "screen": "Experiment result",
+   "size": "360",
+   "state": "verdict: not proven"
+  }
+ ],
+ "pages": 62,
+ "screens": {
+  "Attention page entry": {
+   "states": {
+    "ended": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "waiting for approval": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    }
+   }
+  },
+  "Experiment before approval": {
+   "states": {
+    "confirm approval": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "draft": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "error": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "loading": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "waiting for approval": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    }
+   }
+  },
+  "Experiment list": {
+   "states": {
+    "empty": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "error": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "loading": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "many items": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "toggle off (address explains how to turn the Lab on)": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    }
+   }
+  },
+  "Experiment result": {
+   "states": {
+    "counted": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "decided": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "error": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "self-check": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "stopped": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "verdict: clear": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "verdict: leaning": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "verdict: no difference": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "verdict: not proven": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "verdict: worse": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    }
+   }
+  },
+  "Experiment running": {
+   "states": {
+    "error": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "paused": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "running": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "stop confirmation with reason": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "waiting (usage limit, ticket, hours, another experiment, budget)": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    }
+   }
+  },
+  "New experiment form": {
+   "states": {
+    "empty": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "error": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "saving": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    },
+    "validation error": {
+     "desktop": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [
+       {
+        "label": "Lab",
+        "side": "left",
+        "width": 380
+       }
+      ],
+      "tabs": []
+     },
+     "phone": {
+      "columns": [],
+      "dialogs": [],
+      "draggable": 0,
+      "panes": [],
+      "tabs": []
+     }
+    }
+   }
+  }
+ },
+ "seconds": 27.3,
+ "version": 1
+}

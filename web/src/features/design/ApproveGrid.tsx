@@ -199,12 +199,14 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
             <li key={c.screen} data-testid="approve-card" data-kind={c.kind} className={cn('space-y-2 rounded-xl border bg-card p-3', c.kind === 'not-needed' && 'bg-muted/30')}>
               <Thumb card={c} number={number} option={option} />
               <div className="flex flex-wrap items-center gap-2">
-                <p className="min-w-0 flex-1 break-words font-medium [overflow-wrap:anywhere]">{c.screen}</p>
+                <p data-testid="card-name" className="min-w-0 flex-1 basis-40 font-medium [overflow-wrap:anywhere]">{c.screen}</p>
+                <span data-testid="card-badges" className="flex min-w-0 max-w-full flex-wrap items-center gap-2 empty:hidden">
                 {c.kind === 'approved' && <Badge variant="outline" className="gap-1 text-status-ok-text"><CheckCircle2Icon className="size-3" aria-hidden /> Approved</Badge>}
                 {c.kind === 'not-needed' && <Badge variant="outline" className="gap-1 text-muted-foreground"><CircleSlashIcon className="size-3" aria-hidden /> Not needed</Badge>}
                 {c.kind === 'no-shot' && <Badge variant="outline" data-testid="badge-noshot" className="gap-1 text-status-warn-text"><ImageOffIcon className="size-3" aria-hidden /> No screenshot</Badge>}
                 <ReviewBadge review={c.review} />
                 {c.reopenedBy && <Badge variant="outline" data-testid="badge-reopened" className="gap-1 text-status-warn-text"><RotateCcwIcon className="size-3" aria-hidden /> Reopened by {c.reopenedBy}</Badge>}
+                </span>
               </div>
               {c.reopenedBy && (
                 <p data-testid="card-banner" className="rounded-md bg-status-warn/10 px-2 py-1.5 text-xs [overflow-wrap:anywhere]">
