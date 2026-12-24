@@ -28,6 +28,14 @@ DETAIL = {
 COUNT = {"counted": 20, "with_difference": 4, "expected_false": 1.0, "text": "20 Trials counted, 4 with a difference. Expected false results: 1.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance."}
 
 
+BENCH = {
+    "runs": 605, "usable": 407,
+    "groups": [{"size": "1-3", "area": "server", "tickets": 120, "unused": 100, "explore": 5, "trial": 15}],
+    "uses": [{"times": 0, "tickets": 385}, {"times": 1, "tickets": 22}],
+    "left_out": [{"reason": "not_succeeded", "text": "the run did not succeed", "runs": 90}],
+}
+
+
 class Fake:
     repo = "o-r"
     base = "http://x"
@@ -43,6 +51,8 @@ class Fake:
         self.calls.append((method, path, body))
         if self.error:
             raise self.error
+        if path == "/lab/bench":
+            return BENCH
         if method == "GET" and path.startswith("/lab/experiments?") or path == "/lab/experiments" and method == "GET":
             return {"items": [{**DETAIL, "created": "2026-12-24T09:00:00+00:00"}], "count": COUNT}
         return {**DETAIL, "state": "decided" if path.endswith("/decide") else "waiting", "warnings": ["This result is not confirmed by a replication."] if path.endswith("/decide") else []}
@@ -129,6 +139,21 @@ def test_a_dry_run_calls_nothing(fake, on):
     assert fake.calls == []
 
 
+def test_bench_prints_the_pool_the_uses_and_the_reasons(fake):
+    out = runner.invoke(app, ["lab", "bench"])
+    assert out.exit_code == 0, out.stderr
+    assert "407 of 605 runs can be replayed" in out.stdout
+    assert "1-3" in out.stdout and "server" in out.stdout and "120" in out.stdout
+    assert "385 tickets" in out.stdout and "1 time: 22 tickets" in out.stdout
+    assert "90  not_succeeded: the run did not succeed" in out.stdout
+    assert fake.calls == [("GET", "/lab/bench", None)]
+
+
+def test_bench_json_is_the_server_answer(fake):
+    out = runner.invoke(app, ["lab", "bench", "--json"])
+    assert out.exit_code == 0 and json.loads(out.stdout)["usable"] == 407
+
+
 def test_the_template_is_accepted_by_new_file(fake, on, tmp_path):
     out = runner.invoke(app, ["lab", "new", "--template"])
     assert out.exit_code == 0 and out.stdout == lab.TEMPLATE
@@ -144,7 +169,7 @@ def test_with_the_toggle_off_every_command_says_how_to_turn_it_on(fake, tmp_path
     f = tmp_path / "e.yaml"
     f.write_text("budget_usd: 50\n")
     fake.error = ic.ApiError(404, OFF, "feature_off")
-    for argv in (["list"], ["show", "3"], ["new", "--file", str(f)], ["new", "--replicates", "3"], ["edit", "3", "--submit"], ["edit", "3", "--new-version"],
+    for argv in (["list"], ["bench"], ["show", "3"], ["new", "--file", str(f)], ["new", "--replicates", "3"], ["edit", "3", "--submit"], ["edit", "3", "--new-version"],
                  ["edit", "3", "--file", str(f)], ["approve", "3"], ["stop", "3", "--reason", "x"], ["decide", "3", "adopted", "--note", "x"],
                  ["new", "--template"], ["new", "--file", str(f), "--dry-run"], ["approve", "3", "--dry-run"], ["stop", "3", "--reason", "x", "--dry-run"],
                  ["decide", "3", "adopted", "--note", "x", "--dry-run"], ["edit", "3", "--submit", "--dry-run"]):

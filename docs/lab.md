@@ -30,7 +30,7 @@ objects are JSON columns.
 |---|---|
 | `id`, `repo`, `mode` | `trial` or `explore` |
 | `question` | plain words, ends with a question mark |
-| `source` | `owner`, or a challenge id |
+| `source` | `owner`, a challenge id, or `explore:ID` (the Explore a Trial came from, #1387) |
 | `background`, `background_refs` | what is already known, and where from: experiments, runs, tickets or links. "Nothing known" is allowed, but it must be written |
 | `h1`, `h0` | research hypothesis and null hypothesis |
 | `replicates` | the experiment that this one repeats, or empty |
@@ -181,6 +181,49 @@ Fields, commands and screens use the plain word; this page, the help texts and `
 | the judge that doesn't know the model | blinding |
 | repeat on other tickets | replication |
 
+## The bench (#1387)
+
+The bench says which old tickets a Planner Trial can replay, draws a fair set of them by code, and gives one ticket a copy of the
+repo that holds nothing newer than the ticket. No agent runs here: #1388 calls these functions.
+
+**The pool** (`mifal.lab_bench`). One entry per ticket: its newest run that succeeded, whose Planner's `prompt.md` and `planner.json`
+(with `files`) are saved, whose start commit is still in the repo and whose merged change is known. An entry has the ticket and run,
+the start commit, the merge commit, the planned and the merged code files, the size (1-3, 4-8, 9 or more code files) and the area
+(server, web, both). What a code file is comes from one function, `mifal.code_files.is_code_file`, the rule of the Planner comparison on
+the dashboard: tests, docs, lock files and generated files are not code. Every other run is counted under one reason: `not_succeeded`,
+`other_kind` (a feedback, review or verify run), `no_prompt`, `no_plan_files`, `not_a_fresh_start`, `start_commit_missing`,
+`unknown_merge`, `already_in_start`, `no_code_files` or `older_run`.
+
+Two traps in the run records. `run.json`'s `base_sha` is not always where the Planner started (the executor moves it when it merges main
+into the branch), so the start commit is the one the Planner's own prompt names in "The worktree". A continued branch started with earlier
+work in the worktree (the same section shows a non-empty real diff): a copy at the start commit would not be what that Planner saw, so the
+run is left out. The merge commit is found in the local first-parent history of the base branch by the PR number at the end of the subject
+(`(#N)` or `Merge pull request #N`); a merge without a PR number is `unknown_merge`. No GitHub call is made.
+
+**The pick.** Code picks, nobody names a ticket. A seeded random draw, spread over size and area as in the pool (largest remainder, so a
+group is never asked for more than it has), the least-used tickets first, and a draw from the newest `2 x needed` tickets of a group's
+tier, so the seed matters and newer runs come first. The seed and the list are stored with the locked plan in `ticket_list_json` as
+`{seed, tickets: [{ticket, run, use}]}`; `use` is `explore` or `trial`. A ticket seen in the Explore a Trial came from is left out
+(`source: explore:ID`, an Explore of the same repo), and a replication leaves out every ticket of the original and of its other
+replications. When too few are left the error says both numbers: `only 12 old tickets are left and the plan needs 20`.
+
+**The clean copy** (`mifal.lab_copy`). For one ticket, a fresh repo in a temporary folder that holds the start commit and its history:
+a pack of exactly what the start commit reaches, indexed in a new `git init`. No clone, no `alternates`, no remote, no other branches,
+tags, notes or stashes, and nothing is written in the real repo. Every git call drops inherited `GIT_*` variables. The copy is checked
+before it is handed out (the merge commit must not resolve) and removed when the job ends, also after a failure or a cancel. The
+temporary folder carries a mark `.mifal-lab-copy.json`; at server start, while the Lab is on, `clean_up` removes only folders that have
+the Lab's prefix and a valid mark, are owned by this user, and whose process is gone. The saved prompt is used as it was, brain notes
+included, with the paths of the old worktree (and the old step folder) replaced by the copy (and a `step/` folder next to it, where the
+replayed Planner writes `plan.md`).
+
+**Closed doors** (`mifal.runtime.closed_doors`). A request with `closed_doors` set has one hook that denies by default: file tools reach
+only the copy, a shell command must be proven read-only (`read_only_shell`), and everything else (web, `gh`, brain search, subagents,
+connectors) is refused. A refused call is counted and the result says how many (`AgentResult.refused_calls`). This is a tool hook, not an
+operating-system sandbox: it is enough for the read-only Planner; a bench for a Coder, which runs free shell commands, needs a real one.
+
+`mifal lab bench` (`GET /api/repos/{repo}/lab/bench`, contract `docs/api/1387-lab-bench/openapi.yaml`) shows the pool per size and area,
+how often tickets were used, and the counts of the runs left out per reason.
+
 ## What may go wrong
 
 - Many honest results are `not_proven`. That is the Lab working, not failing.
@@ -193,9 +236,9 @@ API under `/api/repos/{repo}/lab/experiments` (contract: `docs/api/1385-lab-expe
 with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft), `POST /{id}/submit`,
 `/approve`, `/stop`, `/decide`, `/new-version`. Approve answers 409 `error: ... next: ...` while no runner exists for the mode and step.
 
-CLI: `mifal lab list | show | new | edit | approve | stop | decide` (see `public/agents/cli.md`). `mifal lab new --template` prints a
+CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts.
 
 ## Not in this part
 
-Running anything, the budget ledger, the bench, the box, a page in the web app, and proposals by the Challenger.
+Running anything (an agent in a clean copy, the benches for a reviewer or for a full ticket), the budget ledger, the box, a page in the web app, and proposals by the Challenger.

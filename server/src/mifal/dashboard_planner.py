@@ -19,21 +19,18 @@ import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
+from .code_files import SIZES, is_code_file
 from .dashboard_effort import more_than_chance
-from .risk_diff import GENERATED_GLOBS, glob_match
-from .runtime.brief import _LOCKFILES
-from .runtime.local_tests import is_doc
 from .runtime.paths import DIFF_PATCH, PLANNER_JSON, RuntimePaths
 from .runtime.states import is_finished, is_succeeded_or_failed, is_failed_or_cancelled
-from .runtime.where_to_look import covers, is_test_file
+from .runtime.where_to_look import covers
 from .schemas.dashboard_tips import DashPlannerComparison, DashPlannerGroup, DashPlannerSize
 
 MIN_RUNS = 20  # fewer runs in a group: "not enough runs yet"
 DRIFT_OVER = 0.25  # a run drifts when more than this share of its code files is outside the plan
 GROUPS = (("boosted", "Stronger Planner"), ("stays", "Stays"))
-SIZES = (("1-3", 1, 3), ("4-8", 4, 8), ("9+", 9, 10**9))
 
 _HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
 
@@ -61,13 +58,6 @@ def clear_cache() -> None:
         _cache.clear()
 
 
-def _is_code(path: str) -> bool:
-    name = PurePosixPath(path).name
-    return not (
-        is_test_file(path) or is_doc(path) or name in _LOCKFILES or any(glob_match(g, path) for g in GENERATED_GLOBS)
-    )
-
-
 def diff_files(patch: str) -> list[tuple[str, str]]:
     """[(old path, new path)] of every file a unified diff touches; a rename says both."""
     out: list[list[str]] = []
@@ -89,16 +79,21 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
-def _plan_files(paths: RuntimePaths, ticket: str, seq: int, steps: list[dict], before: int) -> list[str] | None:
-    """The `files` of the latest successful Planner step before index `before`; None: none, or it named no files."""
+def planner_step(steps: list[dict], before: int) -> dict | None:
+    """The latest successful Planner step before index `before` (the Lab's bench picks the same one); None: none."""
     planners = [
         s for s in steps
         if s.get("role") == "planner" and s.get("node_type") == "agent" and s.get("status") == "succeeded"
         and isinstance(s.get("index"), int) and s["index"] < before
     ]
-    if not planners:
+    return max(planners, key=lambda s: s["index"]) if planners else None
+
+
+def _plan_files(paths: RuntimePaths, ticket: str, seq: int, steps: list[dict], before: int) -> list[str] | None:
+    """The `files` of the latest successful Planner step before index `before`; None: none, or it named no files."""
+    step = planner_step(steps, before)
+    if step is None:
         return None
-    step = max(planners, key=lambda s: s["index"])
     files = step.get("files")
     name = (files.get("planner") if isinstance(files, dict) else None) or PLANNER_JSON
     text = _read_text(paths.step_dir(ticket, seq, str(step.get("id"))) / name)
@@ -135,7 +130,7 @@ def _first_diff(
     text = _read_text(paths.step_dir(ticket, seq, str(first.get("id"))) / name) if first.get("id") else None
     if text is None:
         return first["index"], None
-    return first["index"], [(a, b) for a, b in diff_files(text) if _is_code(b)]
+    return first["index"], [(a, b) for a, b in diff_files(text) if is_code_file(b)]
 
 
 def parse_run(data: dict, paths: RuntimePaths, ticket: str, seq: int) -> _Run | None:

@@ -16,7 +16,7 @@ class LabExperimentRow(SQLModel, table=True):
     repo: str = Field(default="", index=True)
     mode: str = "trial"  # trial | explore
     question: str = ""
-    source: str = "owner"  # owner | a challenge id
+    source: str = "owner"  # owner | a challenge id | explore:ID (the Explore a Trial came from, #1387)
     background: str = ""
     background_refs_json: str = "[]"
     h1: str = ""
@@ -42,7 +42,7 @@ class LabExperimentRow(SQLModel, table=True):
     locked_at: str | None = None
     plan_hash: str = ""
     self_check: str = ""  # "" for a real Trial; a self-check (same against same, good against bad) names its kind
-    ticket_list_json: str = "[]"  # the tickets code picked (not a plan field)
+    ticket_list_json: str = "[]"  # {"seed", "tickets": [{ticket, run, use}]} code picked (not a plan field); a plain list is read too
     created: str = ""
     updated: str = ""
 
