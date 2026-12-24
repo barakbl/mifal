@@ -285,8 +285,9 @@ class TimeWatch:
 
     def _grant(self, seconds: int) -> None:
         """A person gave time while the step runs: it is the new limit; no more checks or automatic extensions."""
-        self.limit_s += seconds
-        self.state.limit_s += seconds
+        over = int(max(self.elapsed() - self.limit_s, 0))  # given in the grace time: count from now, not from the old limit
+        self.limit_s += over + seconds
+        self.state.limit_s += over + seconds
         self.state.extra_s += seconds
         self.state.ask = None
         self.auto = False

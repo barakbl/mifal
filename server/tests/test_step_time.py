@@ -161,6 +161,28 @@ def _snap(n: int) -> st.Snapshot:
     return st.Snapshot("h", frozenset({("a.py", n, 1)}))
 
 
+def test_time_given_in_the_grace_time_counts_from_now():
+    from mifal.schemas import StepTimeAsk
+
+    clock = StillClock()
+    state = StepTime(base_s=3600, limit_s=3600, ask=StepTimeAsk(asked_at="a", until="b"))
+    watch = _watch(clock, state)
+    watch.checked = True
+    clock.now += 3600 + 20 * 60  # 20 minutes past the limit, in the grace time
+    watch.answer("extend", 15)
+
+    async def go() -> list[str | None]:
+        out = [await watch.tick()]
+        clock.now += 14 * 60
+        out.append(await watch.tick())
+        clock.now += 2 * 60
+        out.append(await watch.tick())
+        return out
+
+    assert asyncio.run(go()) == [None, None, "limit"]
+    assert state.extra_s == 15 * 60
+
+
 def test_an_edit_and_retest_loop_is_not_circles_even_when_the_last_run_still_goes():
     clock = StillClock()
     watch = _watch(clock, StepTime(base_s=7200, limit_s=7200), snapshot=lambda _w: _snap(0), worktree=Path("."))
