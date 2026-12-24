@@ -506,7 +506,53 @@ def _review_default(prompt: str) -> _Base:
                 "fix": "Support #screen=…&state=…", "screen": screen, "state": state, "viewport": "360", "theme": "light",
                 "selector": "body",
             })
-    return _Base(text=f"Fake {agent} review.", structured={"summary": f"Fake {agent} review.", "findings": findings})
+    structured: dict[str, Any] = {"summary": f"Fake {agent} review.", "findings": findings}
+    calls: list[dict[str, Any]] = []
+    if _DOC_HEADING in prompt:  # #1414: a reviewer opens the documents it was given (`[fake:unread-docs]`: it does not)
+        docs = re.findall(r"^- `([^`]+)` \(\d+ KB\)$", prompt.split(_DOC_HEADING, 1)[1].split("\n## ", 1)[0], re.M)
+        if "[fake:unread-docs]" not in prompt:
+            calls = [{"tool": "Read", "input": {"file_path": d}, "output": "(the document)"} for d in docs]
+        if "[fake:contradiction" in prompt:
+            structured["contradictions"] = [_fake_contradiction(prompt, screen, state)]
+    return _Base(text=f"Fake {agent} review.", structured=structured, tool_calls=calls)
+
+
+_DOC_HEADING = "## Documents of the product"
+#: the #1408 case: the demo takes 6 to 60 tickets, the document says 10 to 60
+FAKE_QUOTE = "how many tickets (10 to 60)"
+
+
+def _fake_assumptions(prompt: str) -> list[dict[str, Any]]:
+    """`[fake:assumptions]`: the #1408 guesses (6 to 60 tickets, "Not now" back to draft); `[fake:assumptions-reworded]`
+    words the first one again (a repeat mifal must not ask twice); `[fake:assumptions-bad]` answers something that is no list."""
+    if "[fake:assumptions-bad]" in prompt:
+        return "none"  # type: ignore[return-value]
+    first = (
+        "An experiment takes between 6 to 60 tickets" if "[fake:assumptions-reworded]" in prompt else "An experiment takes 6 to 60 tickets."
+    )
+    return [
+        {"text": first, "screen": _fake_screen(prompt), "settles": "The limits in docs/lab.md"},
+        {"text": "Not now puts an experiment back to draft.", "screen": "", "settles": "The allowed steps in docs/lab.md"},
+    ]
+
+
+def _fake_screen(prompt: str) -> str:
+    from mifal.design_brief import parse_brief_markdown
+
+    brief = parse_brief_markdown(prompt.split("## Brief (approved)", 1)[-1].split("## Rules", 1)[0])
+    return brief.screens[0].name if brief.screens else ""
+
+
+def _fake_contradiction(prompt: str, screen: str, state: str) -> dict[str, Any]:
+    """`[fake:contradiction]`: the demo says 6 to 60 against `docs/lab.md` (`-bad-quote`: a quote that is in no document;
+    `-noshot`: it names a screen with no shot)."""
+    return {
+        "document": "docs/lab.md",
+        "quote": "tickets can be any number" if "[fake:contradiction-bad-quote]" in prompt else FAKE_QUOTE,
+        "demo": "The demo lets an experiment take 6 to 60 tickets",
+        "fix": "Use 10 to 60", "screen": "Nowhere" if "[fake:contradiction-noshot]" in prompt else screen,
+        "state": "" if "[fake:contradiction-noshot]" in prompt else state, "viewport": "desktop", "theme": "light", "selector": "#main",
+    }
 
 
 def _merge_default(prompt: str) -> _Base:
@@ -683,7 +729,10 @@ def _design_default(req: AgentRequest) -> _Base | None:
             {"path": "app.js", "content": _FAKE_APP_JS},
             *flags,
         ]
-        return _Base(text="Built the demo.", edits=edits)
+        structured = (
+            {"summary": "Built the demo.", "assumptions": _fake_assumptions(prompt)} if "[fake:assumptions" in prompt else None
+        )
+        return _Base(text="Built the demo.", structured=structured, edits=edits)
     if prompt.startswith("# Design change request"):
         ids = re.findall(r"^- id: (p\d+)", prompt, re.M)
         outcome = "skipped" if "[fake:skip-pins]" in prompt else "applied"
@@ -693,7 +742,7 @@ def _design_default(req: AgentRequest) -> _Base | None:
             text="Applied the change request.",
             structured={"summary": "Applied the change request.", "pins": [
                 {"id": i, "outcome": outcome, "reason": "left as it was" if outcome == "skipped" else "done"} for i in ids
-            ]},
+            ], **({"assumptions": _fake_assumptions(prompt)} if "[fake:assumptions" in prompt else {})},
             edits=[{"path": "index.html", "append": "\n<!-- changed by the change request -->\n" + marks}, *flags],
         )
     return None

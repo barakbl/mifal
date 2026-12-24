@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from .studio_split import Flow, SplitDraft, SplitScreen  # noqa: F401 - re-exported for `.studio.X`
+from .studio_assumptions import Assumption
 
 #: a studio job's lifecycle (docs/design-studio.md)
 StudioJobStatus = Literal["running", "succeeded", "failed"]
@@ -214,3 +215,5 @@ class DesignOptionState(BaseModel):
     pending_messages: int = 0
     #: changes of the list that are `approved`: what "Apply changes" sends
     approved: int = 0
+    #: what the designer assumed about the product's rules, and the owner's answers (#1414)
+    assumptions: list[Assumption] = Field(default_factory=list)

@@ -1,6 +1,8 @@
 import type {
   AddPinRequest,
   ApplyRequest,
+  Assumption,
+  AssumptionAnswer,
   BriefState,
   BringFrom,
   BulkDecisionRequest,
@@ -116,6 +118,9 @@ export const designApi = {
     req<Pin[]>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins`)),
   addPin: (repo: string, n: number, option: string, version: string, body: AddPinRequest) =>
     req<Pin>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins`), body),
+  /** #1414: confirm an assumption of the designer, correct it (an approved change) or take a confirmation back */
+  answerAssumption: (repo: string, n: number, option: string, id: string, body: AssumptionAnswer) =>
+    req<Assumption>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/assumptions/${enc(id)}/answer`), body),
   patchPin: (repo: string, n: number, option: string, version: string, id: string, body: PatchPinRequest) =>
     req<Pin>('PATCH', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins/${enc(id)}`), body),
   getDesignChat: (repo: string, n: number, option: string, version: string) =>

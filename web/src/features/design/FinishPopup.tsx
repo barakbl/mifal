@@ -84,11 +84,14 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   const apply = useApplyChanges(number, option)
   const undo = useUndoDrop(number, option)
   const clear = isClear(gate, state.busy)
+  // #1414: guesses nobody answered are listed before Finish; they never block it
+  const unanswered = gate?.open_assumptions ?? []
+  const straight = clear && unanswered.length === 0
   // opening with nothing missing goes straight to the split; closing resets
   useEffect(() => {
     if (!open) setStage('fixes')
-    else if (clear) setStage((s) => (s === 'fixes' ? 'split' : s))
-  }, [open, clear])
+    else if (straight) setStage((s) => (s === 'fixes' ? 'split' : s))
+  }, [open, straight])
 
   const cards = cardsOf(screens, gate)
   // a screen with approved changes that are not applied yet is not approved here: they come first (#1413)
@@ -133,7 +136,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
             <DialogHeader>
               <DialogTitle>{clear ? 'Ready to finish' : 'Before you finish'}</DialogTitle>
               <DialogDescription>
-                {clear ? 'Nothing is missing.' : 'Fix each item here, or use the recommended choices. Nothing is lost if you close this.'}
+                {clear ? 'Nothing blocks Finish.' : 'Fix each item here, or use the recommended choices. Nothing is lost if you close this.'}
               </DialogDescription>
             </DialogHeader>
             <ul className="space-y-2" data-testid="fix-list">
@@ -208,6 +211,22 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
             </ul>
             {screens?.dropped && (
               <DroppedLine dropped={screens.dropped} why={state.busy ? 'A job is running. Wait for it to finish.' : null} pending={undo.isPending} onUndo={() => undo.mutate(screens.dropped!.batch)} />
+            )}
+            {unanswered.length > 0 && (
+              <div data-testid="popup-assumptions" className="space-y-2 rounded-lg border border-status-warn/40 bg-status-warn/5 p-3 text-sm">
+                <p className="font-medium">{plural(unanswered.length, 'assumption', 'assumptions')} nobody answered</p>
+                <p className="text-xs text-muted-foreground">
+                  If you go on, the build tickets list them as “Not checked”: a guess to verify, never a rule.
+                </p>
+                <ul className="space-y-1 text-xs">
+                  {unanswered.map((a) => (
+                    <li key={a.id} data-testid="popup-assumption" className="break-words [overflow-wrap:anywhere]">
+                      {a.text}{a.screen ? <span className="text-muted-foreground"> ({a.screen})</span> : null}
+                    </li>
+                  ))}
+                </ul>
+                <Button size="sm" variant="outline" className="max-md:h-11" data-testid="fix-assumptions" onClick={() => go(FIX.assumptions)}>Answer them in Refine</Button>
+              </div>
             )}
             {gate?.docs_bytes != null && (
               <p data-testid="popup-docs-size" className="text-xs text-muted-foreground">Docs PR: {docsMb(gate.docs_bytes)} MB of {DOCS_LIMIT_MB} MB</p>
