@@ -357,6 +357,12 @@ def list_experiments(engine: Engine, repo: str, state: str | None = None) -> dic
     return {"items": items, "count": count(rows)}
 
 
+def owner_rows(engine: Engine, repo: str) -> list[LabExperimentRow]:
+    """#1424: the experiments that need the owner now: waiting for approval, or counted (a verdict, no decision) and not a
+    self-check (the Lab page's own rule)."""
+    return [r for r in _rows(engine, repo) if r.state == "waiting" or (r.state == "counted" and not r.self_check)]
+
+
 def count(rows: list[LabExperimentRow]) -> dict[str, Any]:
     """The Trials counted (self-checks, drafts and stopped ones left out), those with a difference, and how many false
     results to expect if nothing really differed: 5% of the counted Trials, one decimal, half up (no float rounding)."""

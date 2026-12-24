@@ -59,9 +59,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "more_time": "⏳", "umbrella_stuck": "🧱", "design_check": "🎨", "challenge": "🤔"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "more_time": "⏳", "umbrella_stuck": "🧱", "design_check": "🎨", "challenge": "🤔", "lab": "🧪"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "more_time": "More time", "umbrella_stuck": "Umbrella stuck", "design_check": "Design check missing", "challenge": "Challenge"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "more_time": "More time", "umbrella_stuck": "Umbrella stuck", "design_check": "Design check missing", "challenge": "Challenge", "lab": "Lab"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 

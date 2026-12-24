@@ -59,7 +59,7 @@ export function MobileTabBar() {
           const Icon = item.icon
           return (
             <li key={item.id} className="flex min-w-0">
-              <Link to={item.to} aria-current={active ? 'page' : undefined} data-testid={`tab-${item.id}`} className={cn(TAB_CLASS, active && TAB_ACTIVE)}>
+              <Link to={item.to} data-action={item.action} aria-current={active ? 'page' : undefined} data-testid={`tab-${item.id}`} className={cn(TAB_CLASS, active && TAB_ACTIVE)}>
                 {active && <span aria-hidden className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-brand" />}
                 <span className="relative">
                   <Icon className={cn('size-5', active && 'text-brand')} />

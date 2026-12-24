@@ -157,6 +157,11 @@ describe('the Lab entry (#1418)', () => {
     expect(paletteNav('web').map((n) => n.id)).not.toContain('nav.lab')
   })
 
+  it('marks the Inbox link with data-action="open-attention" in the header and the phone tabs (#1424)', () => {
+    expect(headerNav('web').primary.find((i) => i.id === 'inbox')).toMatchObject({ to: '/inbox', action: 'open-attention' })
+    expect(tabBarNav('web').tabs.find((i) => i.id === 'inbox')).toMatchObject({ action: 'open-attention' })
+  })
+
   it('comes right after Challenger in the header, the phone sheet and the palette while it is on, and opens the list', () => {
     const header = headerNav('web', 0, null, 0, 0, true).primary
     expect(ids(header).slice(-2)).toEqual(['challenger', 'lab'])

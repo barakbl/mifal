@@ -618,8 +618,12 @@ Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at
 7. **Nothing is left behind**: `docker ps -a --filter label=mifal.lab` is empty after a normal run, after Ctrl-C and after `kill -9` of mifal (wait a moment after the kill).
 8. The limits you will hit: `/work` lives in memory (1 GB, counted against the 4 GB), there is no network (no `git clone`, no `npm install`), and this is not yet a place to run mifal's own checkout.
 
+## On the Attention page (#1424)
+
+An experiment that waits for approval, or has a verdict and no decision (a counted Trial that is not a self-check), is an item of kind `lab` in `GET /api/attention` (`docs/attention.md`). The Inbox shows it as "Lab, experiment N" with a solid "Review and sign" or "Read the verdict" button that opens `/r/<repo>/lab/<id>`. It leaves when the experiment moves on. With the toggle off there is no item and the page makes no Lab request. With the toggle on, the mifal logo opens the Inbox.
+
 ## Not in this part
 
 Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
 here: the blind judge, runners for other steps than the Planner, reading how full the usage window is, running the bench for a
-reviewer or for a full ticket, the rest of the web page (the run and the verdict of an experiment, the form for a new one, the Attention entries) and a field for the hours on the Settings page, and proposals by the Challenger.
+reviewer or for a full ticket, the rest of the web page (the run and the verdict of an experiment, the form for a new one) and a field for the hours on the Settings page, and proposals by the Challenger.

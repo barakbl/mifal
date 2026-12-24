@@ -59,10 +59,12 @@ function useMove(repo: string, id: number, call: (repo: string, id: number) => P
     onSuccess: (detail) => {
       qc.setQueryData(qk.labExperiment(repo, id), detail)
       void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
+      void qc.invalidateQueries({ queryKey: qk.attention }) // the Inbox's Lab entry leaves at once (#1424)
     },
     onError: () => {
       void qc.invalidateQueries({ queryKey: qk.labExperiment(repo, id) })
       void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
+      void qc.invalidateQueries({ queryKey: qk.attention })
     },
   })
 }

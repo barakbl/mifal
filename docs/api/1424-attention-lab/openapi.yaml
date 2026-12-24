@@ -1,0 +1,92 @@
+openapi: 3.1.0
+info:
+  title: Lab entries in the attention list
+  version: '1424'
+paths:
+  /api/attention:
+    get:
+      summary: What waits for the owner; now also Lab experiments (only while mifal-1384-lab is on)
+      parameters:
+        - {name: repo, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: The list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AttentionList'}
+              example:
+                items:
+                  - id: 3f2a9c1b7d4e
+                    kind: lab
+                    repo: alpha
+                    repo_name: alpha
+                    workflow: null
+                    issue_number: null
+                    title: Does high effort still help the Planner name the right files?
+                    run_seq: null
+                    since: '2026-12-23T09:00:00+00:00'
+                    summary: Experiment 15 waits for your approval, up to $26.00. Nothing is spent until you sign.
+                    action: review_experiment
+                    link: /r/alpha/lab/15
+                    lab:
+                      experiment_id: 15
+                      question: Does high effort still help the Planner name the right files?
+                      budget_usd: 26
+                      spent_usd: 0
+                      verdict: null
+                      result: null
+                      change: {field: planner_effort, a: medium, b: high}
+                      min_difference: 0.05
+                counts: {total: 1, by_kind: {lab: 1}, by_repo: {alpha: 1}}
+        '404':
+          description: Unknown repo
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}, required: [detail]}
+              example: {detail: unknown repo}
+components:
+  schemas:
+    AttentionList:
+      type: object
+      required: [items, counts]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AttentionItem'}}
+        counts:
+          type: object
+          properties:
+            total: {type: integer}
+            by_kind: {type: object, additionalProperties: {type: integer}}
+            by_repo: {type: object, additionalProperties: {type: integer}}
+    AttentionItem:
+      type: object
+      description: Existing item. 'lab' is added to the kind values, two action values are added, and the lab field is new.
+      required: [id, kind, repo, repo_name, summary, action, link]
+      properties:
+        id: {type: string}
+        kind: {type: string, description: "includes 'lab'"}
+        repo: {type: string}
+        repo_name: {type: string}
+        workflow: {type: [string, 'null']}
+        issue_number: {type: [integer, 'null']}
+        title: {type: string}
+        run_seq: {type: [integer, 'null']}
+        since: {type: [string, 'null']}
+        summary: {type: string}
+        action: {type: string, description: "includes 'review_experiment' and 'read_verdict'"}
+        link: {type: string}
+        lab:
+          oneOf:
+            - {$ref: '#/components/schemas/AttentionLab'}
+            - {type: 'null'}
+    AttentionLab:
+      type: object
+      required: [experiment_id, question, spent_usd]
+      properties:
+        experiment_id: {type: integer}
+        question: {type: string}
+        budget_usd: {type: [number, 'null']}
+        spent_usd: {type: number}
+        verdict: {type: [string, 'null'], enum: [clear, leaning, no_difference_seen, worse, not_proven, null]}
+        result: {type: [object, 'null']}
+        change: {type: [object, 'null']}
+        min_difference: {type: [number, 'null']}

@@ -230,6 +230,7 @@ from .fact_check import FactCheckDetail as FactCheckDetail
 from .fact_check import FactCheckRun as FactCheckRun
 from .attention import AttentionAction as AttentionAction
 from .attention import AttentionChallenger as AttentionChallenger
+from .attention import AttentionLab as AttentionLab
 from .attention import AttentionCounts as AttentionCounts
 from .attention import AttentionItem as AttentionItem
 from .attention import AttentionKind as AttentionKind
