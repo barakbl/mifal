@@ -419,6 +419,17 @@ class GitError(RuntimeError):
     pass
 
 
+@dataclass
+class WorktreeState:
+    """What a worktree holds against a base commit, uncommitted and new files included (#1392)."""
+
+    #: (path, added, deleted, old path of a rename or None), every file once, net of commits and uncommitted work
+    files: list[tuple[str, int, int, str | None]] = field(default_factory=list)
+    #: files not committed yet: changed (modified, deleted, renamed) and new
+    changed: int = 0
+    new: int = 0
+
+
 @runtime_checkable
 class Git(Protocol):
     """Operations on the project's repository (root = project root)."""
@@ -568,6 +579,11 @@ class Git(Protocol):
 
     def tree_hash(self, worktree: Path) -> str:
         """The tree hash of the worktree as it is now, uncommitted and new files included (the real index is untouched)."""
+        ...
+
+    def worktree_state(self, worktree: Path, base: str) -> WorktreeState:
+        """The worktree as it is now against `base` (uncommitted and new files included; ignored files, `.mifal/` and
+        nested worktrees left out) and how many files are not committed yet. The real index is untouched."""
         ...
 
     def unmerged_files(self, worktree: Path) -> list[str]:

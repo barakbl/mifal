@@ -48,6 +48,7 @@ from . import publish_guard
 from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
 from . import merge_manager as mm
 from . import profile as repo_profile
+from .runtime.brief import time_limit_text
 from .runtime import explore_after_merge, integration, port_blocks, targeted_tests, testmap
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRateLimited
@@ -788,6 +789,8 @@ class MergeStage:
                 "Conflicted files:",
                 *[f"- `{f}`" for f in files],
             ])
+        if limit_text := time_limit_text("coder", timeout_s):  # #1392
+            prompt = f"{prompt}\n\n{limit_text}"
         coder_model, coder_effort = model_override.resolve_for_ticket(  # issue #832: the ticket's own model and effort
             self.engine, self.req.number, None, None, None, settings,
             model_override.tip_of_ticket(self.engine, self.project, self.req.number, self.req.run_seq),  # issue #1308
@@ -1063,6 +1066,8 @@ class MergeStage:
             "",
             context,
         ])
+        if limit_text := time_limit_text("coder", timeout_s):  # #1392
+            prompt = f"{prompt}\n\n{limit_text}"
         coder_model, coder_effort = model_override.resolve_for_ticket(  # issue #832: the ticket's own model and effort
             self.engine, self.req.number, None, None, None, settings,
             model_override.tip_of_ticket(self.engine, self.project, self.req.number, self.req.run_seq),  # issue #1308
