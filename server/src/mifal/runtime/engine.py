@@ -15,7 +15,7 @@ import logging
 import shutil
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Collection
+from collections.abc import AsyncIterator, Callable, Collection, Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
@@ -401,6 +401,8 @@ class Runtime:
         self.lab_clock: Callable[[], datetime] = lambda: datetime.now().astimezone()
         #: #1386: tickets whose usage-limit pause is being resumed: their old run is cancelled and the new one not created yet
         self._limit_resuming: set[str] = set()
+        #: #1386: ticket number -> merge-stage agent calls in flight (the Coder resolving conflicts or fixing tests)
+        self._merge_agents: dict[int, int] = {}
         #: umbrella number -> queued sub-ticket runs that wait only for a slot (set by `_schedule`)
         self._slot_wait: dict[int, int] = {}
 
@@ -1571,6 +1573,22 @@ class Runtime:
         with self._stages_guard:
             return len(self._stages)
 
+    @contextlib.contextmanager
+    def merge_agent(self, number: int) -> Iterator[None]:
+        """#1386: a merge stage has an agent call in flight for ticket `number`: it uses Claude, so the Lab's gate says no. A
+        stage that only waits for CI or its turn is not marked."""
+        with self._stages_guard:
+            self._merge_agents[number] = self._merge_agents.get(number, 0) + 1
+        try:
+            yield
+        finally:
+            with self._stages_guard:
+                left = self._merge_agents.get(number, 1) - 1
+                if left > 0:
+                    self._merge_agents[number] = left
+                else:
+                    self._merge_agents.pop(number, None)
+
     def merge_stage_active(self, number: int) -> bool:
         with self._stages_guard:
             return number in self._stages
@@ -1809,6 +1827,10 @@ class Runtime:
         """#1386: why a real ticket of this repo needs Claude now, in plain words, or None. A ticket that only waits (for its
         blocker, for the owner, for a merge) is not asked for: parked runs are `waiting` and not in `active()`. With no
         active run this is one cheap read."""
+        with self._stages_guard:
+            fixing = min(self._merge_agents, default=None)
+        if fixing is not None:  # the merge stage's Coder is working: it uses Claude though the run is not `active`
+            return f"ticket #{fixing} is being fixed for its merge"
         active = self.index.active()
         if not active:
             return None

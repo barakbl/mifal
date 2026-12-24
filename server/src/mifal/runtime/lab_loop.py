@@ -254,14 +254,18 @@ async def _drive(rt: Runtime, runner: LabRunner, row: LabExperimentRow, job: Lab
     except asyncio.CancelledError:  # a shutdown: the job goes back to open, and runs again after the start
         await _cut_off(rt, task, ctx, job)
         raise
-    _settle(rt, task, ctx, job)
+    except Exception:  # noqa: BLE001 - the watching failed (a read): never leave the job running with its hold open
+        log.exception("lab: watching job %s of experiment %s failed; it is cut off", job.key, job.experiment_id)
+        await _cut_off(rt, task, ctx, job)
+        raise
+    _settle_safe(rt, task, ctx, job)
 
 
 async def _cut_off(rt: Runtime, task: asyncio.Task[Any], ctx: JobContext, job: LabJobRow) -> None:
     """Cancel the job, give it `CANCEL_S` to end, and give its reservation back. What it returns now is thrown away: a
     cancelled job is never `done`. One that does not end is logged and keeps every other job from starting while it lives."""
     if task.done():
-        _settle(rt, task, ctx, job)  # it ended before the cancel: book it as usual
+        _settle_safe(rt, task, ctx, job)  # it ended before the cancel: book it as usual
         return
     task.cancel()
     try:
@@ -274,7 +278,24 @@ async def _cut_off(rt: Runtime, task: asyncio.Task[Any], ctx: JobContext, job: L
             task.exception()  # read, so that it is never "never retrieved"; what it returned is thrown away
     finally:  # also when the shutdown cancels this wait: no reservation stays open
         spent = ctx.cost_usd if ctx.reported else 0.0
-        lab_budget.give_back(rt.engine, job.id or 0, _now(), spent, ctx.billing if spent > 0 else None)
+        lab_budget.give_back(rt.engine, job.id or 0, _now(), spent, _billing(ctx) if spent > 0 else None)
+
+
+def _billing(ctx: JobContext) -> str | None:
+    """The billing the runner reported, or None when it is not one the ledger knows (a bad value must not keep a hold open)."""
+    return ctx.billing if ctx.billing in lab_budget.BILLINGS else None
+
+
+def _settle_safe(rt: Runtime, task: asyncio.Task[Any], ctx: JobContext, job: LabJobRow) -> None:
+    """`_settle`, and when booking the result itself fails (a result that cannot be stored, an unknown billing, a cost that is
+    not a number) the job is `failed` with the whole maximum booked and is not run again: a broken runner cannot spend in a
+    loop (d4), and no reservation stays open."""
+    try:
+        _settle(rt, task, ctx, job)
+    except Exception as exc:  # noqa: BLE001 - whatever it is, the hold must end
+        log.error("lab: job %s of experiment %s could not be booked", job.key, job.experiment_id, exc_info=exc)
+        text = f"the result could not be booked: {str(exc) or type(exc).__name__}"[:ERROR_MAX]
+        lab_budget.fail_job(rt.engine, job.id or 0, text, None, None, _now())
 
 
 def _settle(rt: Runtime, task: asyncio.Task[Any], ctx: JobContext, job: LabJobRow) -> None:
@@ -282,23 +303,23 @@ def _settle(rt: Runtime, task: asyncio.Task[Any], ctx: JobContext, job: LabJobRo
     engine, now = rt.engine, _now()
     spent = ctx.cost_usd if ctx.reported else None
     if task.cancelled():  # the runner cancelled itself: it did not finish
-        lab_budget.give_back(engine, job.id or 0, now, spent or 0.0, ctx.billing if spent else None)
+        lab_budget.give_back(engine, job.id or 0, now, spent or 0.0, _billing(ctx) if spent else None)
         return
     exc = task.exception()
     if exc is None:
         out = task.result()
         if not isinstance(out, JobResult):
-            lab_budget.fail_job(engine, job.id or 0, "the runner returned no JobResult", spent, ctx.billing if spent else None, now)
+            lab_budget.fail_job(engine, job.id or 0, "the runner returned no JobResult", spent, _billing(ctx) if spent else None, now)
             return
         rt.usage_limit.ok()
         lab_budget.finish_job(engine, job.id or 0, out.result, out.cost_usd, out.billing, now)
     elif isinstance(exc, LabUsageLimited):
         rt.usage_limit.hit(exc.reset)
-        lab_budget.give_back(engine, job.id or 0, now, spent or 0.0, ctx.billing if spent else None)
+        lab_budget.give_back(engine, job.id or 0, now, spent or 0.0, _billing(ctx) if spent else None)
     else:
         log.error("lab: job %s of experiment %s failed", job.key, job.experiment_id, exc_info=exc)
         text = (str(exc) or type(exc).__name__)[:ERROR_MAX]
-        lab_budget.fail_job(engine, job.id or 0, text, spent, ctx.billing if spent is not None else None, now)
+        lab_budget.fail_job(engine, job.id or 0, text, spent, _billing(ctx) if spent is not None else None, now)
 
 
 # -- the loop --------------------------------------------------------------------------------------------------------

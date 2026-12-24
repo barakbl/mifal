@@ -241,6 +241,51 @@ def test_a_failed_job_is_kept_with_its_error_is_not_retried_and_costs_the_whole_
     assert any("job a" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records)
 
 
+def test_a_result_that_cannot_be_stored_fails_the_job_and_leaves_no_reservation(tmp_path, runner, caplog):
+    async def main():
+        h = make(tmp_path)
+        runner.unbookable.add("a")
+        i = approved(h.engine, budget_usd=10)
+        await h.rt.start()
+        await until(lambda: state(h, i) == "counted", "the experiment goes on")
+        (a, b) = lab_budget.jobs_of(h.engine, i)
+        assert (a.status, a.attempts, b.status) == ("failed", 1, "done")
+        assert "could not be booked" in a.error
+        assert rows(h) == [("booked", 2.0), ("booked", 1.0)]  # the whole maximum, and nothing is `reserved`
+        assert runner.calls == {"a": 1, "b": 1}  # not run again
+        await h.rt.stop()
+
+    run(main())
+    assert any("could not be booked" in r.getMessage() for r in caplog.records)
+
+
+def test_a_watch_that_fails_cuts_the_job_off_and_gives_its_reservation_back(tmp_path, runner, monkeypatch, caplog):
+    async def main():
+        h = make(tmp_path)
+        release = runner.holding("a")
+        real, calls = lab_loop._stop_reason, []
+
+        def flaky(rt, row_id):
+            calls.append(row_id)
+            if len(calls) == 1:
+                raise RuntimeError("the database could not be read")
+            return real(rt, row_id)
+
+        monkeypatch.setattr(lab_loop, "_stop_reason", flaky)
+        i = approved(h.engine, budget_usd=10)
+        await h.rt.start()
+        await until(lambda: runner.cancelled == ["a"], "the job is cancelled")
+        await until(lambda: ("released", 2.0) in rows(h), "the reservation is given back")
+        assert "reserved" not in [status for status, _ in rows(h)]
+        release.set()  # the job runs again from its start
+        await until(lambda: state(h, i) == "counted", "the experiment goes on")
+        assert statuses(h, i) == {"a": "done", "b": "done"}
+        await h.rt.stop()
+
+    run(main())
+    assert any("watching job a" in r.getMessage() for r in caplog.records)
+
+
 def test_a_job_the_usage_limit_cuts_off_starts_the_limit_and_runs_again_after_it(tmp_path, runner):
     async def main():
         h = make(tmp_path, loops=("scheduler", "lab"))

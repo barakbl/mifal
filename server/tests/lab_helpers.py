@@ -34,6 +34,7 @@ class FakeRunner:
         self.hold: dict[str, asyncio.Event] = {}
         self.fail: set[str] = set()
         self.limited: set[str] = set()
+        self.unbookable: set[str] = set()  # returns a result that cannot be stored
         self.report_then_wait: set[str] = set()
         self.returns_after_cancel = False
         self.cancelled: list[str] = []
@@ -70,6 +71,8 @@ class FakeRunner:
             raise RuntimeError(f"job {job.key} broke")
         if job.key in self.limited:
             raise LabUsageLimited(None)
+        if job.key in self.unbookable:
+            return JobResult({"key": object()}, self.cost, "subscription")
         return JobResult({"key": job.key}, self.cost, "subscription")
 
     async def finish(self, engine, row, jobs) -> tuple[str, dict[str, Any]]:

@@ -181,12 +181,12 @@ tickets, so it shares their usage limit, and it gives way. The answer is no when
 | Code | The Lab waits because |
 |---|---|
 | `usage_limit` | the usage limit is in effect, or it is over but the real runs that waited for it have not started again (a ticket that is being resumed counts as waiting). mifal only knows when the limit is hit; it does not read how full the window is |
-| `ticket` | a ticket is running, or is queued and could start **now**, in **any** repo of this mifal; or mifal just started and is still reading the tickets |
+| `ticket` | a ticket is running, or is queued and could start **now**, in **any** repo of this mifal; or the merge stage of a ticket has its Coder at work (resolving conflicts, or fixing tests after a rebase); or mifal just started and is still reading the tickets |
 | `hours` | now is outside `lab.hours` |
 | `experiment` | another experiment has a job in flight, or is `running` and was approved earlier, in any repo (a paused or stopped one does not block the others, so two approved experiments cannot wait for each other) |
 | `budget` | the money left cannot cover the next job's maximum (see "Budget") |
 
-A ticket that only waits (for its blocker, for the owner or for a merge) does not count, and neither does the queue of a paused
+A ticket that only waits (for its blocker, for the owner, for a merge, or for CI or its turn in the merge stage) does not count, and neither does the queue of a paused
 repo: otherwise one waiting ticket would stop the Lab for days. "Could start now" is the scheduler's own rule, in one method that both
 use, so the two cannot disagree. A ticket's explore run is named as such.
 
@@ -230,6 +230,9 @@ A runner is one object for one mode and step (`lab.RUNNERS[(mode, step)]`, inter
 - **Turning the toggle off** while a job runs does the same, and the job runs again when the toggle is on.
 - **A shutdown of mifal** does not wait for a job: it is cancelled, its reservation is released, and after the start it runs again,
   from its start, with the same key. A job that a killed process left `running` is given back at the next start.
+- **An error while the job is watched or booked** (a read that fails, a result that cannot be stored, an unknown billing) leaves no
+  reservation open: a job whose watch failed is cut off and open again; one whose result cannot be booked is `failed` with the
+  whole maximum booked, and is not run again.
 - **The usage limit** hitting a job releases it the same way and starts the limit window; the job runs again after the window.
 
 ## What you see

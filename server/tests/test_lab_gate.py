@@ -118,6 +118,28 @@ def test_a_queued_ticket_that_waits_for_a_blocker_does_not_stop_the_lab(tmp_path
     run(main())
 
 
+def test_a_merge_stage_whose_coder_is_working_stops_the_lab_but_one_that_waits_does_not(tmp_path, runner):
+    async def main():
+        h = make(tmp_path)
+        i = approved(h.engine, budget_usd=10)
+        await h.rt.start()
+        await h.rt.sync_now()
+        assert gate(h, i).ok
+        with h.rt.merge_agent(7):  # the stage's Coder resolves conflicts or fixes tests: it uses Claude
+            with h.rt.merge_agent(7):  # two calls at once: still one ticket
+                g = gate(h, i)
+            assert (g.ok, g.code, g.reason) == (False, "ticket", "ticket #7 is being fixed for its merge")
+            assert gate(h, i).code == "ticket"
+        assert h.rt.claude_need() is None and gate(h, i).ok  # the call is over: a stage that waits for CI does not count
+        with pytest.raises(RuntimeError):
+            with h.rt.merge_agent(7):
+                raise RuntimeError("the agent failed")
+        assert h.rt.claude_need() is None  # also after an error
+        await h.rt.stop()
+
+    run(main())
+
+
 @pytest.mark.parametrize("status", ["waiting", "succeeded", "failed", "cancelled"])
 def test_a_ticket_that_waits_for_the_owner_or_a_merge_or_is_over_does_not_count(tmp_path, runner, status):
     async def main():
