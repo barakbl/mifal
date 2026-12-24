@@ -1,0 +1,129 @@
+"""The Lab's experiments (#1385, docs/lab.md): list, create, read, edit a draft, submit, approve, stop, decide, new version.
+Every route answers 404 `reason: feature_off` while the toggle `mifal-1384-lab` is off. All rules live in `mifal.lab`."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Body, Depends, Request
+
+from .. import lab
+from ..schemas import LabDecided, LabExperimentDetail, LabList
+from .deps import ApiError, ctx_of, resolve_ctx
+from .fact_check_routes import from_agent
+from .manager_routes import person_of
+
+router = APIRouter(prefix="/api/repos/{repo}/lab/experiments", dependencies=[Depends(resolve_ctx)])
+
+Body_ = Annotated[Any, Body()]
+
+
+def _gate(request: Request) -> None:
+    if not lab.enabled(ctx_of(request).project.home):
+        raise ApiError(404, lab.off_message(), "feature_off")
+
+
+def _owner_only(request: Request) -> str:
+    """Approve, stop and decide are for a person: the Lab may never start an experiment the owner did not approve."""
+    if from_agent(request):
+        raise ApiError(403, "error: a mifal agent may not do this. next: ask the person to do it", "agent_refused")
+    return person_of(request)
+
+
+def _who(request: Request) -> str:
+    return "agent" if from_agent(request) else person_of(request)
+
+
+def _refused(exc: lab.LabError) -> ApiError:
+    return ApiError(exc.status, exc.message, "lab_refused")
+
+
+def _detail(request: Request, row: Any) -> dict[str, Any]:
+    return lab.detail(ctx_of(request).engine, row)
+
+
+@router.get("", response_model=LabList)
+def list_(request: Request, repo: str, state: str | None = None) -> dict[str, Any]:
+    _gate(request)
+    try:
+        return lab.list_experiments(ctx_of(request).engine, repo, state)
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("", response_model=LabExperimentDetail, status_code=201)
+def create(request: Request, repo: str, body: Body_ = None) -> dict[str, Any]:
+    _gate(request)
+    try:
+        return _detail(request, lab.create(ctx_of(request).engine, repo, body, _who(request)))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.get("/{experiment_id}", response_model=LabExperimentDetail)
+def read(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
+    _gate(request)
+    try:
+        return _detail(request, lab.get_row(ctx_of(request).engine, experiment_id, repo))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.patch("/{experiment_id}", response_model=LabExperimentDetail)
+def edit(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
+    _gate(request)
+    try:
+        return _detail(request, lab.edit(ctx_of(request).engine, repo, experiment_id, body, _who(request)))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{experiment_id}/submit", response_model=LabExperimentDetail)
+def submit(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
+    _gate(request)
+    try:
+        return _detail(request, lab.submit(ctx_of(request).engine, repo, experiment_id, _who(request)))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{experiment_id}/approve", response_model=LabExperimentDetail)
+def approve(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
+    _gate(request)
+    who = _owner_only(request)
+    try:
+        return _detail(request, lab.approve(ctx_of(request).engine, repo, experiment_id, who))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{experiment_id}/stop", response_model=LabExperimentDetail)
+def stop(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
+    _gate(request)
+    who = _owner_only(request)
+    try:
+        reason = body.get("reason") if isinstance(body, dict) else None
+        return _detail(request, lab.stop(ctx_of(request).engine, repo, experiment_id, reason, who))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{experiment_id}/decide", response_model=LabDecided)
+def decide(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
+    _gate(request)
+    who = _owner_only(request)
+    body = body if isinstance(body, dict) else {}
+    try:
+        row, warnings = lab.decide(ctx_of(request).engine, repo, experiment_id, body.get("decision"), body.get("note"), who)
+        return {**_detail(request, row), "warnings": warnings}
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{experiment_id}/new-version", response_model=LabExperimentDetail, status_code=201)
+def new_version(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
+    _gate(request)
+    try:
+        return _detail(request, lab.new_version(ctx_of(request).engine, repo, experiment_id, _who(request)))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc

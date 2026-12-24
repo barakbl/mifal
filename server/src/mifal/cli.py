@@ -77,6 +77,8 @@ triage_app = AgentTyper(help="Triage new GitHub issues: pick a board and a prior
 app.add_typer(triage_app, name="triage")
 challenger_app = AgentTyper(help="The Challenger's challenges: list, show, accept, dismiss (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(challenger_app, name="challenger")
+lab_app = AgentTyper(help="The Lab: locked experiments on old tickets. Plain word and scientific word side by side (docs/lab.md; talks to a running `mifal serve`).", no_args_is_help=True)
+app.add_typer(lab_app, name="lab")
 
 HomeOpt = Annotated[
     Optional[Path],
@@ -2302,6 +2304,232 @@ def challenger_allow(number: ChallengeArg, request_id: RequestArg, dry_run: DryR
 def challenger_deny(number: ChallengeArg, request_id: RequestArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Deny one thing a look asked for."""
     _answer_request(number, request_id, False, dry_run, repo, url, home)
+
+
+# -- mifal lab -----------------------------------------------------------------------------------
+
+LabArg = Annotated[int, typer.Argument(metavar="ID", help="Experiment id (see `mifal lab list`).")]
+LAB_NEEDS = "mifal serve running, a registered repo, the toggle mifal-1384-lab On"
+LAB_NEEDS_PERSON = LAB_NEEDS + "; a person (refused inside a mifal agent)"
+LAB_OFF = ("the Lab is off", "turn on mifal-1384-lab on the Toggles page")
+
+
+def _lab_call(fn):
+    """`_issue_call`, plus: the toggle off is a refusal with its own message, and a refusal of the store is shown as the
+    server wrote it (`error: ... next: ...`)."""
+    from . import issue_client as ic
+
+    try:
+        return fn()
+    except ic.ApiError as e:
+        if e.reason == "feature_off":
+            fail(*LAB_OFF, EXIT_REFUSED, code="feature_off")
+        parsed = parse_error_line(str(e.detail))
+        if parsed is not None:
+            code = EXIT_NOT_FOUND if e.status == 404 else EXIT_USAGE if e.status == 422 else EXIT_REFUSED
+            fail(parsed[0], parsed[1], code, code=e.reason or None)
+        raise
+
+
+def _lab(fn):
+    return _issue_call(lambda: _lab_call(fn))
+
+
+def _lab_local_gate(home: Path | None) -> None:
+    """For what never calls the server (`--template`, `--dry-run`): the same refusal when the toggle is off."""
+    from . import lab as lab_mod
+
+    if not lab_mod.enabled(_open_home(home)):
+        fail(*LAB_OFF, EXIT_REFUSED, code="feature_off")
+
+
+def _lab_body(file: Path | None) -> dict[str, Any]:
+    import yaml
+
+    if file is None or not file.is_file():
+        fail(f"no such file: {file}", "mifal lab new --template > experiment.yaml", EXIT_USAGE)
+    try:
+        body = yaml.safe_load(file.read_text())
+    except (OSError, yaml.YAMLError) as e:
+        fail(f"{file} is not valid YAML: {e}".splitlines()[0], "mifal lab new --template shows the shape", EXIT_USAGE)
+    if not isinstance(body, dict):
+        fail(f"{file} must hold one object of fields", "mifal lab new --template shows the shape", EXIT_USAGE)
+    return body
+
+
+def _lab_done(row: dict[str, Any], verb: str) -> None:
+    if cli_json.active():
+        cli_json.emit({"ok": True, "id": row["id"], "state": row["state"], "version": row["version"], **({"warnings": row["warnings"]} if "warnings" in row else {})})
+        return
+    typer.echo(f"{verb} experiment #{row['id']}: {row['state']}.")
+    for w in row.get("warnings") or []:
+        typer.echo(f"warning: {w}", err=True)
+
+
+@lab_app.command("list")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines, newest first, then the count of experiments; --json: {schema, items[{id,mode,state,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}", example="mifal lab list --state counted", exit="0 ok, 2 bad usage (unknown state), 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off")
+def lab_list(
+    state: Annotated[Optional[str], typer.Option("--state", help="draft, waiting, running, paused, counted, decided or stopped.")] = None,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """List the Lab's experiments, newest first, with how many Trials were counted and how many false results to expect."""
+    from .cli_style import format_lab_list
+
+    client = _issue_client(repo, url, home)
+    data = _lab(lambda: client.get("/lab/experiments" + (f"?state={state}" if state else "")))
+    if as_json:
+        _print_json(data)
+        return
+    _print_lines(format_lab_list(data, color=_color()))
+
+
+@lab_app.command("show")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, events[], earlier[], replications[], ...}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off")
+def lab_show(number: LabArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Show one experiment: its plan, what is known before it, its state and what happened to it."""
+    from .cli_style import format_lab
+
+    client = _issue_client(repo, url, home)
+    data = _lab(lambda: client.get(f"/lab/experiments/{number}"))
+    if as_json:
+        _print_json(data)
+        return
+    _print_lines(format_lab(data, color=_color()))
+
+
+@lab_app.command("new")
+@doc(changes="the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial", needs=LAB_NEEDS, output="one text line; --template prints a commented YAML file; --json: {schema, ok, id, state, version}", example="mifal lab new --template > experiment.yaml && mifal lab new --file experiment.yaml", exit="0 ok, 2 bad usage or a value the Lab refuses (a budget over 100, two changes, two equal sides), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the Lab is off, or the original is not a counted Trial)")
+def lab_new(
+    file: Annotated[Optional[Path], typer.Option("--file", "-f", help="A YAML file with the fields (see --template).")] = None,
+    template: Annotated[bool, typer.Option("--template", help="Print a commented example: the Planner on Sonnet against Opus, both at high effort.")] = False,
+    replicates: Annotated[Optional[int], typer.Option("--replicates", help="Repeat a counted Trial on other tickets (a replication): same plan, own approval and budget.")] = None,
+    budget: Annotated[Optional[float], typer.Option("--budget", help="With --replicates: the budget in dollars (default: the original's).")] = None,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Start a draft from a YAML file or a replication of a counted Trial. A draft is saved even when it is not complete yet."""
+    from . import lab as lab_mod
+
+    if template:
+        _lab_local_gate(home)
+        if cli_json.active():
+            cli_json.emit({"template": lab_mod.TEMPLATE})
+            return
+        typer.echo(lab_mod.TEMPLATE, nl=False)
+        return
+    if (file is None) == (replicates is None):
+        fail("give exactly one of --file, --template or --replicates", "mifal lab new --template", EXIT_USAGE)
+    if budget is not None and replicates is None:
+        fail("--budget goes with --replicates", "put budget_usd in the file instead", EXIT_USAGE)
+    body = _lab_body(file) if file is not None else {"replicates": replicates, **({"budget_usd": budget} if budget is not None else {})}
+    if dry_run:
+        _lab_local_gate(home)
+        client = _issue_client(repo, url, home)
+        return _would_post(client, "/lab/experiments", "create an experiment draft", body)
+    client = _issue_client(repo, url, home)
+    row = _lab(lambda: client.post("/lab/experiments", body))
+    _lab_done(row, "Created")
+
+
+@lab_app.command("edit")
+@doc(changes="the running server: changes a draft from a YAML file (--file), submits it for approval (--submit), or makes a new draft of a locked experiment (--new-version); a locked plan never changes", needs=LAB_NEEDS, output="one text line; --json: {schema, ok, id, state, version}", example="mifal lab edit 3 --submit", exit="0 ok, 2 bad usage or a value the Lab refuses (a draft that is not complete lists every missing field), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not a draft, the Lab is off)")
+def lab_edit(
+    number: LabArg,
+    file: Annotated[Optional[Path], typer.Option("--file", "-f", help="A YAML file with the fields to change (draft only).")] = None,
+    submit: Annotated[bool, typer.Option("--submit", help="Send the complete draft to the owner for approval.")] = False,
+    new_version: Annotated[bool, typer.Option("--new-version", help="Make a new draft with the next version of a locked experiment; the old one stays as it was.")] = False,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Change a draft, submit it, or make a new version. After approval no plan field can change."""
+    if [file is not None, submit, new_version].count(True) != 1:
+        fail("give exactly one of --file, --submit or --new-version", f"mifal lab edit {number} --submit", EXIT_USAGE)
+    body = _lab_body(file) if file is not None else None
+    if dry_run:
+        _lab_local_gate(home)
+        client = _issue_client(repo, url, home)
+        if body is not None:
+            from .cli_safe import dry_run_report as _report
+            import json as _json
+
+            return _report([f"change draft #{number} (PATCH /lab/experiments/{number} {_json.dumps(body, ensure_ascii=False)})"])
+        path = f"/lab/experiments/{number}/" + ("submit" if submit else "new-version")
+        return _would_post(client, path, f"{'submit' if submit else 'make a new version of'} experiment #{number}")
+    client = _issue_client(repo, url, home)
+    if body is not None:
+        row = _lab(lambda: client.request("PATCH", f"/lab/experiments/{number}", body))
+        return _lab_done(row, "Changed")
+    if submit:
+        return _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/submit")), "Submitted")
+    _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/new-version")), "Created a new version as")
+
+
+@lab_app.command("approve")
+@doc(changes="the running server: a waiting experiment starts and its plan is locked for good (plan_hash); it needs a runner for its mode and step", needs=LAB_NEEDS_PERSON, output="one text line; --json: {schema, ok, id, state, version}", example="mifal lab approve 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not waiting, not complete, no runner yet, an agent, or the Lab is off)")
+def lab_approve(number: LabArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Approve a waiting experiment: it starts and its plan is locked. A draft must be submitted first."""
+    _refuse_for_agents("lab approve")
+    if dry_run:
+        _lab_local_gate(home)
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/lab/experiments/{number}/approve", f"approve experiment #{number} and lock its plan")
+    _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/approve")), "Approved")
+
+
+@lab_app.command("stop")
+@doc(changes="the running server: a waiting, running or paused experiment is stopped for good, with the reason kept", needs=LAB_NEEDS_PERSON, output="one text line; --json: {schema, ok, id, state, version}", example='mifal lab stop 3 --reason "too costly"', exit="0 ok, 2 bad usage (no --reason), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (a draft, counted, decided or stopped one, an agent, or the Lab is off)")
+def lab_stop(
+    number: LabArg,
+    reason: Annotated[Optional[str], typer.Option("--reason", help="Why it stops (required).")] = None,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Stop an experiment with a reason."""
+    _refuse_for_agents("lab stop")
+    if not reason or not reason.strip():
+        fail("--reason must say why", 'pass --reason "..."', EXIT_USAGE)
+    if dry_run:
+        _lab_local_gate(home)
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/lab/experiments/{number}/stop", f"stop experiment #{number}", {"reason": reason})
+    _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/stop", {"reason": reason})), "Stopped")
+
+
+@lab_app.command("decide")
+@doc(changes="the running server: a counted experiment is decided (adopted, rejected or new_experiment) with a note; adopting a clear Trial that no replication confirmed prints a warning and still works", needs=LAB_NEEDS_PERSON, output="one text line, the warnings on stderr; --json: {schema, ok, id, state, version, warnings[]}", example='mifal lab decide 3 adopted --note "worth the cost"', exit="0 ok, 2 bad usage (unknown decision, no --note), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not counted, an agent, or the Lab is off)")
+def lab_decide(
+    number: LabArg,
+    decision: Annotated[str, typer.Argument(help="adopted, rejected or new_experiment.")],
+    note: Annotated[Optional[str], typer.Option("--note", help="Why (required).")] = None,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Decide what to do with a counted experiment."""
+    _refuse_for_agents("lab decide")
+    if decision not in ("adopted", "rejected", "new_experiment"):
+        fail(f"unknown decision {decision!r}", "use adopted, rejected or new_experiment", EXIT_USAGE)
+    if not note or not note.strip():
+        fail("--note must say why", 'pass --note "..."', EXIT_USAGE)
+    if dry_run:
+        _lab_local_gate(home)
+    client = _issue_client(repo, url, home)
+    body = {"decision": decision, "note": note}
+    if dry_run:
+        return _would_post(client, f"/lab/experiments/{number}/decide", f"decide experiment #{number} as {decision}", body)
+    _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/decide", body)), "Decided")
 
 
 @app.command("merged")
