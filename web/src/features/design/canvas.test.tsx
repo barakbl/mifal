@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import type { BriefState, ChatState, DesignOptionState, DesignVersion, OptionsPlan, Pin, StudioJob, StudioState } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
 
@@ -247,6 +247,20 @@ describe('a built demo', () => {
     expect(screen.queryByTestId('approve-p1')).not.toBeInTheDocument() // already approved
     await userEvent.click(screen.getByTestId('hold-p1'))
     await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { status: 'proposed' }))
+  })
+
+  it('asks to reopen the approved screens before it applies, and sends them with Reopen and apply', async () => {
+    two()
+    m.listPins.mockResolvedValue([pin('p1', { screen: 'Main screen' })])
+    m.applyDesignChanges.mockRejectedValueOnce(new HttpError(409, 'frozen', { reason: 'screen_frozen', screens: ['Main screen'] })).mockResolvedValue(job())
+    renderPage()
+    const apply = await screen.findByTestId('apply-changes')
+    await waitFor(() => expect(apply).toBeEnabled())
+    await userEvent.click(apply)
+    expect(await screen.findByTestId('reopen-apply')).toHaveTextContent('These changes are about 1 approved screen. Reopen it and apply?')
+    expect(toasts.error).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByTestId('reopen-apply-confirm'))
+    await waitFor(() => expect(m.applyDesignChanges).toHaveBeenLastCalledWith('test', 9, 'a', { version: 'v2', reopen: ['Main screen'] }))
   })
 
   it('shows an empty changes list that points to the focus view, and Apply is disabled with its hint', async () => {

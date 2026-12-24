@@ -19,6 +19,7 @@ import type { ChatMessage, Pin } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ChangesPanel } from './ChangesPanel'
+import { ReopenApplyConfirm } from './ReopenApplyConfirm'
 import { ChatDock } from './ChatDock'
 import { ChatPanel } from './ChatPanel'
 import { FOCUS_KEY, contextBadges, promptsFor } from './chatContext'
@@ -33,7 +34,7 @@ import { OverflowMenu } from './OverflowMenu'
 import { PublishDialog } from './PublishDialog'
 import { activeOptions, bringChoices } from './options'
 import {
-  applyPreview, briefScreenStates, demoHash, FOCUS_VIEWS, focusSearch, isUnreached, parseFocusSearch, viewportOf, type FocusParams, type FocusView,
+  applyPreview, briefScreenStates, demoHash, FOCUS_VIEWS, screenNames, focusSearch, isUnreached, parseFocusSearch, viewportOf, type FocusParams, type FocusView,
   type PinClick,
 } from './pins'
 import { useDemoBridge } from './useDemoBridge'
@@ -236,6 +237,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
         blocked={needsPick ? 'needsPick' : archived ? 'archived' : undefined}
         onSaveDraft={() => undefined} onCancelDraft={() => undefined}
         onHold={(p, status) => patchPin.mutate({ id: p.id, body: { status } })}
+        screenChoices={screenNames(screens)} onChooseScreen={(p, screen) => patchPin.mutate({ id: p.id, body: { screen } })}
         onDecide={(p, action, reason) => decide.mutate({ id: p.id, body: { action, ...(reason ? { reason } : {}) } })}
         onBulk={(body) => decideMany.mutate(body)}
       />
@@ -275,6 +277,7 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-background" data-testid="focus-view">
+      <ReopenApplyConfirm ask={apply.ask} pending={apply.isPending} onConfirm={() => apply.confirmReopen()} onCancel={apply.cancelReopen} />
       <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2" data-testid="focus-toolbar">
         <Button
           variant="ghost" size="icon" className="size-9 max-md:size-11" aria-label="Back to the studio" data-testid="focus-back" nativeButton={false}

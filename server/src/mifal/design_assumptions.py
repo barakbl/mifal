@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import design_approvals as da
+from . import design_screens as dsc
 from .design_brief import parse_brief_markdown
 from .runtime import design_state as ds
 from .runtime.redact import Redactor
@@ -110,7 +110,7 @@ def add(
         text = _one_line(redactor.text(str(entry.get("text") or "")), TEXT_CHARS)
         if not text or any(_same(text, str(a.get("text", ""))) for a in mine):
             continue
-        screen = da.screen_key(screens, str(entry.get("screen") or "")) or ""
+        screen = dsc.match_name(screens, str(entry.get("screen") or "")) or ""
         mine.append({
             "id": f"s{number}", "text": text, "screen": _one_line(screen, SCREEN_CHARS),
             "settles": _one_line(redactor.text(str(entry.get("settles") or "")), SETTLES_CHARS), "status": "open",

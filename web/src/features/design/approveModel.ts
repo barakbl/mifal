@@ -1,5 +1,5 @@
 // The Approve step's grid: one card per screen, built from the screens list and the finish gate (pure, no fetching).
-import type { FinishGate, ReviewBadgeName, ScreenStatus, ScreensState } from '@/lib/api/types'
+import type { FinishGate, Pin, ReviewBadgeName, ScreenStatus, ScreensState } from '@/lib/api/types'
 
 export type CardFilter = 'all' | 'to-approve' | 'reopened' | 'no-shot' | 'not-needed'
 export type CardKind = 'to-approve' | 'reopened' | 'no-shot' | 'not-needed' | 'approved'
@@ -152,3 +152,6 @@ export function startWhy(editable: boolean, lockedReason: string | null, paused:
   if (!editable) return lockedReason
   return paused ? 'The run budget is used up. Raise it to review.' : null
 }
+
+/** The open changes that are not on a known screen (#1412): no screen's approval hides them. */
+export const unknownScreenPins = (pins: Pin[]): Pin[] => pins.filter((p) => p.screen_unknown === true && (p.status === 'proposed' || p.status === 'approved'))

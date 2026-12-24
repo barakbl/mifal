@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from . import design_screens as dsc
 from .runtime import design_state as ds
 
 #: old pin status → change status
@@ -71,15 +72,14 @@ def to_pins(changes: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, lis
     out: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for option, items in changes.items():
         for c in items:
-            p = {k: v for k, v in c.items() if k not in ("version", "notes", "bumps", "applied_in", "screen", "state", "viewport", "theme")}
+            p = {k: v for k, v in c.items() if k not in ("version", "notes", "bumps", "applied_in", "screen", "state", "viewport", "theme", "screen_unknown")}
             p["status"] = _PIN_STATUS.get(str(c.get("status")), "open")
             p["source"] = "user" if c.get("source") in ("you", "chat", "brief") else c.get("source", "user")
             out.setdefault(option, {}).setdefault(str(c.get("version") or "v1"), []).append(p)
     return out
 
 
-def read(design: Path) -> dict[str, list[dict[str, Any]]]:
-    """`{option: [change, …]}`: from `changes.json`, else (a design older than #610) converted from `pins.json`."""
+def _read_raw(design: Path) -> dict[str, list[dict[str, Any]]]:
     file = design / ds.CHANGES_JSON
     if file.is_file():
         data = ds.read_json(file, {})
@@ -88,8 +88,20 @@ def read(design: Path) -> dict[str, list[dict[str, Any]]]:
     return migrate(legacy) if isinstance(legacy, dict) else {}
 
 
+def read(design: Path) -> dict[str, list[dict[str, Any]]]:
+    """`{option: [change, …]}`: from `changes.json`, else (a design older than #610) converted from `pins.json`. The screen
+    of every change is the brief's own name (`design_screens`, #1412), however it was written; an open change that matches
+    no screen has `screen_unknown`. That is done here, on every read, so an older design needs no rewritten file."""
+    data = _read_raw(design)
+    dsc.name_screens(design, data)
+    return data
+
+
 def write(design: Path, data: dict[str, list[dict[str, Any]]]) -> None:
-    ds.write_json(design / ds.CHANGES_JSON, data)
+    """Saves the list with the screens matched to the brief; `screen_unknown` is computed and never stored."""
+    dsc.name_screens(design, data)
+    out = {o: [{k: v for k, v in c.items() if k != "screen_unknown"} for c in cs] for o, cs in data.items()}
+    ds.write_json(design / ds.CHANGES_JSON, out)
 
 
 def items(design: Path, option: str) -> list[dict[str, Any]]:

@@ -232,6 +232,26 @@ severity, screen and status, per item **Approve**, **Carry to dev**, **Reject** 
 (it jumps the demo to the item's `#screen=…&state=…`; in the focus view it moves the frame there), bulk selection with one reason, and the review controls on top.
 The page draws the approved and proposed items that have a spot on the demo.
 
+**Screen names (#1412).** A reviewer writes `experiment-running`, the brief says "Experiment running". The `screen` of every
+change is therefore matched to the brief's own name, in one place: `design_screens.name_screens`, run by `design_changes.read`
+and `write`, the one door every change goes through (a review, the chat, a loaded tester review, your own pins, an older
+design's `changes.json` or `pins.json`). The tiers, each needing one hit: the exact name; the name without case, spaces and
+hyphens; the `data-screen` value (`design_shots.slug`, cut at 40 characters, a trailing `( ... )` left out). Two hits in a tier
+are never guessed between, and a name with no Latin letter has no `data-screen` value to compare. The brief's own name is
+stored; the `state` is matched among that screen's states the same way (one that matches nothing is kept). A screen that was
+approved and renamed in the brief afterwards still matches its approval. An older design is **read** with the right names on
+every read; nothing rewrites its file (the names are stored the next time the list is saved). A change with no `screen` is about
+the whole page.
+
+A name that matches no screen, or two, is kept as written and shown as **Not on a known screen** (an open change gets
+`screen_unknown: true`, a computed flag that is never stored; `GET .../pins` and the decisions carry it). The change's card says
+what was written and has a **Screen** choice of the brief's names (`PATCH .../pins/<id>` with `{screen}`, an exact name of the
+brief, else 422 `bad_pin`; it clears the `state`); the Approve step lists them in a box above the cards, even when every screen is
+approved. Such a change belongs to no screen, so no screen's approval, **Approve anyway** or open-item count hides it: it counts as
+open for the whole design, a review that raised it is `reviewed`, not `clean`, and "reviewed, nothing open: approve it" is not
+shown while one exists. It blocks neither approving a screen nor Finish (the Finish popup counts it). While any screen is approved,
+an Apply with an approved change of this kind is refused: 409 `screen_unknown` "choose its screen first".
+
 **Migration.** A design older than #610 has `pins.json` (`{option: {version: [pin]}}`; statuses `open`, `resolved`,
 `applied`, `lost`, `proposed`, `dismissed`, `deferred`; source `user`). It is converted when the design is first written to:
 `open` → `approved`, `proposed` → `proposed`, `dismissed`, `lost` and `resolved` → `rejected`, `deferred` → `carried`,
@@ -308,8 +328,9 @@ not ask again), corrected and still open.
 with them. A contradiction goes in the reviewer's separate `contradictions` list (`design_rules.py`): `document`, `quote`,
 `demo`, `fix` and the shot. mifal makes each one a `should_fix` finding, `<what the demo does>. <document> says: "<quote>"`,
 after checking that the quote is in one of the given documents (white space, case, Markdown marks and table bars aside): a
-quote that is in none is dropped with a warning in the review. A contradiction that names no known shot is kept, on the first
-shot of its screen or on the whole page. The review says whether the rules were checked (`rules` on the review):
+quote that is in none is dropped with a warning in the review. A contradiction's screen and state are matched to the brief like a finding's: an approved screen drops it, a name that matches
+no screen is kept as written ("Not on a known screen"). One that names no known shot is kept on the first shot of its screen,
+else on its screen alone (the brief's name), else on the whole page. A designer's assumption matches its screen the same way. The review says whether the rules were checked (`rules` on the review):
 `checked` (a reviewer opened a given document or gave a valid quote), `unread` (documents were given and no reviewer opened
 one), `no_documents` (none named; the reviewers are told not to judge the rules). The Review card shows it, with the documents
 left out.
@@ -407,9 +428,21 @@ card and in the Finish popup; with a missing screenshot the line also has **Take
 **Run review**. A restart of mifal in the middle of a pass leaves pictures but no `index.json` (it is written at the end): the
 state reads `none` and the step offers both buttons, so nothing waits for ever. Contract: `docs/api/1410-approve-step-state/`.
 
-**Approved means frozen.** Reviewers skip the screen (later rounds do not list it, and a finding about it is dropped); the
-Apply prompt has a `## Do not change` section naming the approved screens; approving an item (or Apply, for one that was
-approved earlier) that targets an approved screen is refused with 409 `screen_frozen` "reopen the screen first".
+**Approved means frozen.** Reviewers skip the screen (later rounds do not list it, and a finding about it is dropped, in
+whatever way the reviewer wrote its name: it is matched to the brief first); the Apply prompt has a `## Do not change` section
+naming the approved screens; approving an item that targets an approved screen is refused with 409 `screen_frozen` "reopen the
+screen first".
+
+**Reopen and apply (#1412).** An Apply whose approved changes are about approved screens does not start. It answers 409
+`screen_frozen` with `screens`: **every** approved screen those changes are about. The page does not show an error: it asks
+"These changes are about 5 approved screens. Reopen them and apply?" (a bottom sheet on a phone) with the names, **Reopen and
+apply** and **Cancel**. **Reopen and apply** sends the Apply again with `reopen` (`ApplyRequest.reopen`, the screens the person
+saw). A screen of the changes that is not in `reopen` refuses the Apply again, with the screens that are left, and nothing
+starts. Once the job has started the listed screens are reopened (`reopened: {reason: "reopened to apply changes"}`; a job that is
+refused first, for the budget, reopens nothing), they are not in `## Do not change`, and the Apply prompt never asks to change a
+screen it also forbids to change. The person approves them again afterwards (a screen that the new version changed is reopened
+by the screenshot diff anyway). If the job fails after the reopen, the screens stay reopened. A reopen while the screenshots are
+being taken is refused (409 `option_busy`).
 
 **Reopen by screenshot diff.** After every Apply that made a version, when a screen is approved, mifal retakes the new
 version's shots in the background (the gate says "Screenshots are being taken" meanwhile, and leaves out the "approved screenshots … are gone" blocker: a retake clears the folder and the files come back; once it ends, a file that is really missing blocks again) and compares each approved shot
@@ -417,6 +450,9 @@ with the approved one, pixel by pixel. Pillow decodes and compares (`ImageChops.
 event loop is not starved) with a small tolerance (`design_approvals.TOLERANCE`: a channel may differ by 8, and at
 most 0.2 % of the pixels may). Another size or mode, a missing or an undecodable file counts as changed. A screen that changed goes back to `has open items` with `changed by v<n>: <the items applied>`; an
 unchanged one stays approved, now on the new version. Without Chromium nothing is compared and the approvals stay as they are.
+
+Findings of both reviewers count on the screen: the UX reviewer's `experiment-running` and the UI reviewer's "Experiment running"
+are the same screen, so **Approve** and **Approve anyway** list, count and leave out both.
 
 **Approve anyway (#996, #1413).** Open changes on a screen do not stop it from being approved, but nothing is dropped
 that the owner did not see in a list. `POST .../screens/approve` takes `drop` or `carry`: the ids of **every** open
@@ -504,9 +540,11 @@ taken is accepted and waits for that pass, so they are taken once (#1410)) runs 
 each). Reviewers have no browser: the prompt lists the absolute paths of the in-scope screenshots (grouped by screen and state)
 and **attaches them as images** (`AgentRequest.images`, a streaming user message with base64 `image` blocks; the first 24,
 one light desktop shot of every screen first, then one light 360 px shot of every screen; the rest the reviewer opens with the Read tool, `read_dirs` lets it read that folder), with the demo
-code as their working folder and the brief. They answer `{summary, findings: [{severity, summary, fix, screen, state,
+code as their working folder and the brief. Both prompts have a `## Names` section with the exact names of the screens and states in scope, and say to write a finding's
+`screen` and `state` exactly so (#1412); the names are matched to the brief anyway (Screen names, in the changes list). They answer `{summary, findings: [{severity, summary, fix, screen, state,
 viewport, theme, selector}]}`. **Every finding must name the shot it is about** (screen, state, viewport and theme of a shot
-in scope); one that names none is dropped and counted (`no_shot`). If the runner cannot attach images
+in scope, the names matched to the brief first); one that names none is dropped and counted (`no_shot`). The exception is a
+screen that matches no screen of the brief: it is kept, as "Not on a known screen", when its viewport and theme are those of a shot in scope. If the runner cannot attach images
 (`supports_images` false) the prompt keeps the paths and the job's trace is checked: a review that `Read` none of the
 in-scope shots is marked failed and retried once.
 

@@ -101,7 +101,8 @@ def _studio(request: Request) -> Studio:
 
 
 def _api_error(exc: StudioError) -> ApiError:
-    return ApiError(exc.status, str(exc), exc.reason)
+    screens = getattr(exc, "screens", None)  # screen_frozen on an Apply: the approved screens to ask about reopening
+    return ApiError(exc.status, str(exc), exc.reason, **({"screens": list(screens)} if screens else {}))
 
 
 def _builder(request: Request) -> DesignBuilder:

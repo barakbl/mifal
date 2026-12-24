@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, designUrl, HttpError, qk } from '@/lib/api/client'
@@ -142,14 +142,40 @@ export function useBuildOption(number: number, option: string) {
   })
 }
 
+/** An Apply that stopped because approved changes are about approved screens: the screens to ask about reopening (#1412). */
+export interface ReopenAsk { version: string; screens: string[] }
+
+const frozenScreens = (e: unknown): string[] | null => {
+  if (!(e instanceof HttpError) || e.status !== 409) return null
+  const b = e.body as { reason?: string; screens?: unknown } | null
+  return b?.reason === 'screen_frozen' && Array.isArray(b.screens) && b.screens.length > 0 ? b.screens.map(String) : null
+}
+
+/**
+ * Apply the approved changes. A 409 `screen_frozen` is no error: `ask` holds the approved screens the changes are about, the page
+ * asks "Reopen them and apply?", and `confirmReopen` sends the Apply again with those screens in `reopen`.
+ */
 export function useApplyChanges(number: number, option: string) {
   const repo = useRepoId()
   const refresh = useRefreshDesign(number)
-  return useMutation({
-    mutationFn: (version: string) => api.applyDesignChanges(repo, number, option, { version }),
-    onSuccess: () => void refresh(),
-    onError: (e) => toast.error('Could not apply the changes', { description: errText(e) }),
+  const [ask, setAsk] = useState<ReopenAsk | null>(null)
+  const m = useMutation({
+    mutationFn: (v: string | { version: string; reopen: string[] }) => {
+      const { version, reopen } = typeof v === 'string' ? { version: v, reopen: [] } : v
+      return api.applyDesignChanges(repo, number, option, reopen.length > 0 ? { version, reopen } : { version })
+    },
+    onSuccess: () => { setAsk(null); void refresh() },
+    onError: (e, v) => {
+      const screens = frozenScreens(e)
+      if (screens) setAsk({ version: typeof v === 'string' ? v : v.version, screens })
+      else toast.error('Could not apply the changes', { description: errText(e) })
+    },
   })
+  const { mutate } = m
+  return {
+    ...m, ask, cancelReopen: () => setAsk(null),
+    confirmReopen: (options?: Parameters<typeof mutate>[1]) => { if (ask) mutate({ version: ask.version, reopen: ask.screens }, options) },
+  }
 }
 
 export function useRestoreVersion(number: number, option: string, onRestored: (version: string) => void) {
@@ -239,7 +265,10 @@ export function usePatchPin(number: number, option: string, version: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: PatchPinRequest }) => api.patchPin(repo, number, option, version, id, body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.pins(repo, number, option, version) })
+      void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) }) // a chosen screen moves a change onto a screen's open items
+    },
     onError: (e) => toast.error('Could not change the pin', { description: errText(e) }),
   })
 }

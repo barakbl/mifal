@@ -259,7 +259,23 @@ def test_a_made_up_quote_is_dropped_with_a_warning_and_an_unknown_shot_is_kept(t
         await h.rt.stop()
         h, rv, b, n = await reviewed_with(tmp_path / "noshot", "[fake:contradiction-noshot]")
         found = [p for p in rv.review_state(n, "a", "v1").findings if "docs/lab.md says" in p.text]
-        assert found and found[0].screen == "" and found[0].severity == "should_fix"  # kept, on the whole page
+        assert found and found[0].severity == "should_fix"
+        assert (found[0].screen, found[0].screen_unknown) == ("Nowhere", True)  # kept as written, shown as not on a known screen (#1412)
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_contradiction_about_an_approved_screen_written_as_a_slug_is_dropped(tmp_path):
+    async def main():
+        h, studio, b, n = await built_with(tmp_path, "[fake:contradiction-slug]", BRIEF_DOCS)
+        rv = dr.DesignReview(b)
+        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen"))
+        rv.start(n, "a", "v1")
+        await db.drain()
+        state = rv.review_state(n, "a", "v1")
+        assert state.review is not None and state.review.status == "done"
+        assert not [p for p in state.findings if "docs/lab.md says" in p.text]
         await h.rt.stop()
 
     run(main())
@@ -337,3 +353,23 @@ def test_a_different_guess_is_never_taken_for_a_repeat_but_a_rewording_is():
     assert not same("Only the owner can pause an experiment", "Only the owner can delete an experiment")
     assert not same("A paused experiment can be resumed", "A paused experiment cannot be resumed")
     assert not same("An experiment can be stopped", "An experiment can never be stopped")
+
+
+def test_a_contradiction_about_a_known_open_screen_outside_the_scope_keeps_the_briefs_name():
+    shot = {"screen": "Other", "state": "", "viewport": "desktop", "theme": "light"}
+    screens = {"Experiment running": ()}
+    c = {"screen": "experiment-running", "state": "", "viewport": "desktop", "theme": "light"}
+    got = dr.DesignReview._contradiction_shot(c, [shot], set(), screens)
+    assert got is not None and got["screen"] == "Experiment running"
+
+
+def test_an_assumption_written_with_a_slug_keeps_the_briefs_screen_name(tmp_path):
+    from mifal.runtime.redact import Redactor
+
+    brief = "# D\n\n## Screens\n\n- **Main screen**: x\n"
+    design = tmp_path / "design"
+    design.mkdir()
+    n = das.add(design, "a", "v1", [{"text": "A limit of 5", "screen": "main-screen"}, {"text": "Other rule", "screen": "nope"}], brief, Redactor({}))
+    assert n == 2
+    got = {a["text"]: a["screen"] for a in das.items(design, "a")}
+    assert got == {"A limit of 5": "Main screen", "Other rule": ""}

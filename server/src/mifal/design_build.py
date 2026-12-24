@@ -33,6 +33,7 @@ from . import design_assumptions as das
 from . import design_auto_review as aur
 from . import design_changes as dc
 from . import design_documents as ddoc
+from . import design_screens as dsc
 from . import design_selfcheck as sc
 from . import design_shots as dc_shots
 from .config import Project
@@ -170,9 +171,20 @@ class PinClosed(DesignError):
 
 
 class ScreenFrozen(DesignError):
-    """The change is about an approved screen: reopen the screen first (#612)."""
+    """The change is about an approved screen: reopen the screen first (#612). On an Apply `screens` lists every approved
+    screen the approved changes are about: the page asks to reopen them (#1412)."""
 
     reason = "screen_frozen"
+
+    def __init__(self, message: str, screens: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.screens = list(screens or [])
+
+
+class ScreenUnknown(DesignError):
+    """An approved change is not on a known screen while screens are approved: Apply cannot tell whether it touches one."""
+
+    reason = "screen_unknown"
 
 
 class NotPicked(DesignError):
@@ -816,11 +828,24 @@ class DesignBuilder:
                 refs.setdefault(str(src["option"]), str(src["version"]))
         for src_option, src_version in refs.items():  # still there? (a bring-over was validated when it was written)
             self._version_dir(design, src_option, src_version)
-        frozen = da.approved(design, option)
+        approved_screens = da.approved(design, option)
         for item in pins:
-            hit = da.screen_key(set(frozen), str(item.get("screen", "")))
+            if approved_screens and dsc.is_unknown(item):
+                raise ScreenUnknown(f"{item['id']} is not on a known screen: choose its screen first")
+        about: dict[str, str] = {}  # approved screen → the first change about it
+        for item in pins:
+            hit = da.screen_key(set(approved_screens), str(item.get("screen", "")))
             if hit is not None:
-                raise ScreenFrozen(f"{item['id']} is about {hit}, which is approved: reopen the screen first")
+                about.setdefault(hit, str(item["id"]))
+        agreed = {da.screen_key(set(about), r) for r in req.reopen} - {None}
+        asked = [name for name in about if name not in agreed]
+        if asked:
+            first = asked[0]
+            raise ScreenFrozen(f"{about[first]} is about {first}, which is approved: reopen the screen first", asked)
+        if about and any(k[:3] == (record.ticket, record.seq, option) for k in da.SHOTS_ACTIVE):
+            raise OptionBusy("the screenshots are being taken: try again in a moment")
+        # what the prompt forbids never holds a screen that a change below asks to change: those are reopened
+        frozen = {name: entry for name, entry in approved_screens.items() if name not in about}
         diff = self._brief_diff(design, option, latest, approved_only=True)
         note = req.note.strip()
         if not (pins or diff or note):
@@ -888,6 +913,8 @@ class DesignBuilder:
             effort=effort,
         )
         _ACTIVE.add((record.ticket, record.seq, job.id))
+        for name in about:  # only now: a job that was refused (the budget) reopens nothing
+            da.reopen(design, option, name, reason="reopened to apply changes")
         self.studio.set_applying(number, record.seq, job.id, len(pins))
         job = job.model_copy(update={"applying": len(pins)})
         stage = ds.staging_dir(design, option, job.id)
@@ -1213,6 +1240,11 @@ class DesignBuilder:
             pin["unverified"], pin["applied_in"], pin["reason"] = False, None, ""
         if req.text is not None:
             pin["text"] = project_redactor(self.project).text(req.text.strip())
+        if req.screen is not None:
+            if req.screen not in dsc.known_names(design, option):
+                raise BadPin(f"{req.screen or 'nothing'} is not a screen of the brief")
+            if req.screen != pin.get("screen"):
+                pin["screen"], pin["state"] = req.screen, ""
         dc.write(design, data)
         return Pin(**pin)
 
