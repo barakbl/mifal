@@ -25,6 +25,7 @@ from .cli_help import (
     EXIT_REFUSED,
     EXIT_UNREACHABLE,
     EXIT_USAGE,
+    AgentCommand,
     AgentGroup,
     AgentTyper,
     display_path,
@@ -2401,12 +2402,24 @@ def lab_bench(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt =
 
 
 @lab_app.command("show")
-@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events; --json: {schema, id, state, pause_code, pause_reason, mode, question, h1, h0, change, verdict, replication, plan_hash, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), ...}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off")
-def lab_show(number: LabArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out}, limit_note, result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b},left_out[],rows[],limit_note}, ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error}, b{...}}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
+def lab_show(
+    number: LabArg,
+    ticket: Annotated[Optional[int], typer.Option("--ticket", help="Show both plans of this old ticket (a Trial of the Planner that has ended).")] = None,
+    as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None,
+) -> None:
     """Show one experiment: its plan, what is known before it, its state and what happened to it."""
+    from .cli_lab_trial import format_ticket
     from .cli_style import format_lab, lab_power
 
     client = _issue_client(repo, url, home)
+    if ticket is not None:
+        plans = _lab(lambda: client.get(f"/lab/experiments/{number}/tickets/{ticket}"))
+        if as_json:
+            _print_json(plans)
+            return
+        _print_lines(format_ticket(plans, color=_color()))
+        return
     data = _lab(lambda: client.get(f"/lab/experiments/{number}"))
     if as_json:
         _print_json({**data, "power": lab_power(data)})
@@ -2414,13 +2427,26 @@ def lab_show(number: LabArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None
     _print_lines(format_lab(data, color=_color()))
 
 
-@lab_app.command("new")
-@doc(changes="the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial", needs=LAB_NEEDS, output="one text line; --template prints a commented YAML file; --json: {schema, ok, id, state, version}", example="mifal lab new --template > experiment.yaml && mifal lab new --file experiment.yaml", exit="0 ok, 2 bad usage or a value the Lab refuses (a budget over 100, two changes, two equal sides), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the Lab is off, or the original is not a counted Trial)")
+class _OptionalTemplate(AgentCommand):
+    """`--template` alone prints the example; `--template NAME` makes a draft. Click has no option with an optional value, so a
+    bare `--template` (last, or followed by another option) gets the word `print` here."""
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        out = list(args)
+        for i, a in enumerate(out):
+            if a == "--template" and (i + 1 == len(out) or out[i + 1].startswith("-")):
+                out.insert(i + 1, "print")
+                break
+        return super().parse_args(ctx, out)
+
+
+@lab_app.command("new", cls=_OptionalTemplate)
+@doc(changes="the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial; with --template same-against-same, the self-check draft (two equal sides, 20 tickets, $60)", needs=LAB_NEEDS, output="one text line; a bare --template prints a commented YAML file; --json: {schema, ok, id, state, version}", example="mifal lab new --template > experiment.yaml && mifal lab new --file experiment.yaml", exit="0 ok, 2 bad usage or a value the Lab refuses (a budget over 100, two changes, two equal sides), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the Lab is off, or the original is not a counted Trial)")
 def lab_new(
     file: Annotated[Optional[Path], typer.Option("--file", "-f", help="A YAML file with the fields (see --template).")] = None,
-    template: Annotated[bool, typer.Option("--template", help="Print a commented example: the Planner on Sonnet against Opus, both at high effort.")] = False,
+    template: Annotated[Optional[str], typer.Option("--template", metavar="[NAME]", help="Alone: print a commented example (the Planner on Sonnet against Opus, both at high effort). With `same-against-same`: make the self-check draft, a Trial with two equal sides that should end with \"no difference seen\".")] = None,
     replicates: Annotated[Optional[int], typer.Option("--replicates", help="Repeat a counted Trial on other tickets (a replication, same plan, own approval and budget).")] = None,
-    budget: Annotated[Optional[float], typer.Option("--budget", help="With --replicates: the budget in dollars (default: the original's).")] = None,
+    budget: Annotated[Optional[float], typer.Option("--budget", help="With --replicates: the budget in dollars (default: the original's). With --template same-against-same: default $60.")] = None,
     dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
@@ -2429,18 +2455,25 @@ def lab_new(
     """Start a draft from a YAML file or a replication of a counted Trial. A draft is saved even when it is not complete yet."""
     from . import lab as lab_mod
 
-    if template:
+    if template == "print":
         _lab_local_gate(home)
         if cli_json.active():
             cli_json.emit({"template": lab_mod.TEMPLATE})
             return
         typer.echo(lab_mod.TEMPLATE, nl=False)
         return
-    if (file is None) == (replicates is None):
+    if template is not None and template != lab_mod.SELF_CHECK_TEMPLATE:
+        fail(f"unknown template {template!r}", f"use mifal lab new --template {lab_mod.SELF_CHECK_TEMPLATE}, or --template alone to print the example", EXIT_USAGE)
+    if template is not None and (file is not None or replicates is not None):
+        fail("--template goes alone", "give one of --file, --template NAME or --replicates", EXIT_USAGE)
+    if template is None and (file is None) == (replicates is None):
         fail("give exactly one of --file, --template or --replicates", "mifal lab new --template", EXIT_USAGE)
-    if budget is not None and replicates is None:
-        fail("--budget goes with --replicates", "put budget_usd in the file instead", EXIT_USAGE)
-    body = _lab_body(file) if file is not None else {"replicates": replicates, **({"budget_usd": budget} if budget is not None else {})}
+    if budget is not None and replicates is None and template is None:
+        fail("--budget goes with --replicates or --template same-against-same", "put budget_usd in the file instead", EXIT_USAGE)
+    if template is not None:
+        body: dict[str, Any] = {"template": template, **({"budget_usd": budget} if budget is not None else {})}
+    else:
+        body = _lab_body(file) if file is not None else {"replicates": replicates, **({"budget_usd": budget} if budget is not None else {})}
     if dry_run:
         _lab_local_gate(home)
         client = _issue_client(repo, url, home)

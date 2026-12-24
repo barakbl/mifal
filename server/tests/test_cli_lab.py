@@ -380,3 +380,95 @@ def test_try_box_names_what_a_box_could_reach(on, stub):
     out = runner.invoke(app, ["lab", "try-box", "--check-only"])
     assert out.exit_code == 1 and "FAIL GitHub: github.com" in out.stderr and "error: the locked-box check failed for: GitHub. next: " in out.stderr
     assert "no agent was started" in out.stderr
+
+
+# -- the Trial of the Planner (#1388) ----------------------------------------------------------------------------------------
+
+LIMIT = "The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it."
+SIDE_STATS = {"model": "claude-sonnet", "effort": "high", "tickets": 30, "cost_usd": 31.5, "mean_cost_usd": 1.05, "minutes": 240, "mean_minutes": 8.0, "mean_file_match": 0.55,
+              "mean_recall": 0.6, "mean_precision": 0.5, "turns": 600, "questions": 2, "refused_calls": 14, "failed_tries": 1}
+RESULT = {
+    "verdict": "leaning", "reason": "after 30 of 30 tickets, B minus A is +0.08: it leans towards B but is not proven", "n": 30,
+    "counts": {"n": 30, "b_better": 17, "a_better": 8, "equal": 5, "text": "better on 17, worse on 8, equal on 5 of 30"},
+    "mean_difference": 0.08, "low": 0.01, "high": 0.15, "sides": {"a": SIDE_STATS, "b": {**SIDE_STATS, "model": "claude-opus", "cost_usd": 60.0, "mean_cost_usd": 2.0}},
+    "left_out": [{"ticket": 9, "reason": "side A failed twice: timeout"}], "limit_note": LIMIT,
+    "rows": [{"ticket": 4, "a": 0.5, "b": 1.0, "difference": 0.5}, {"ticket": 7, "a": 1.0, "b": 0.5, "difference": -0.5}],
+}
+PLANNER = {**DETAIL, "step": "planner", "limit_note": LIMIT, "change": {"field": "planner_model", "a": {"model": "sonnet", "effort": "high"}, "b": {"model": "opus", "effort": "high"}}}
+
+
+def test_show_prints_the_counts_the_range_the_cost_the_left_out_tickets_the_rows_and_always_the_limit(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: {**PLANNER, "result": RESULT, "progress": {"tickets": 30, "counted": 30, "left_out": 1}})
+    out = runner.invoke(app, ["lab", "show", "3"])
+    assert out.exit_code == 0, out.stderr
+    for text in ("sonnet, high effort against opus, high effort", "verdict: leaning: after 30 of 30 tickets", "better on 17, worse on 8, equal on 5 of 30 (better means side B)",
+                 "mean difference (B minus A): +0.08 (90% range +0.01 to +0.15)", "side A (claude-sonnet, high effort): cost $31.50 in all, $1.05 a ticket; 8.0 minutes a ticket",
+                 "side B (claude-opus, high effort): cost $60 in all, $2 a ticket", "left out: ticket #9: side A failed twice: timeout", "0.50 1.00 +0.50", f"limit: {LIMIT}"):
+        assert text in out.stdout, text
+
+
+def test_show_while_it_runs_prints_counts_only_and_no_result(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: {**PLANNER, "state": "running", "verdict": None, "result": None, "progress": {"tickets": 30, "counted": 12, "left_out": 1}})
+    out = runner.invoke(app, ["lab", "show", "3"])
+    assert "progress: 12 of 30 tickets counted, 1 left out; no result is shown before a look" in out.stdout
+    assert "verdict" not in out.stdout and f"limit: {LIMIT}" in out.stdout
+
+
+def test_show_before_approval_prints_the_estimate_and_its_basis(fake, monkeypatch):
+    est = {"usd": 48.0, "hours": 5.3, "text": "about $48 and 5.3 hours, from 12 past Planner steps with these models and efforts",
+           "sides": {"a": {"basis": "history", "usd": 1.2, "minutes": 8, "samples": 12}, "b": {"basis": "price_ratio", "usd": 1.2, "minutes": None, "samples": 0}}}
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: {**PLANNER, "state": "waiting", "verdict": None, "estimate": est, "self_check": "same_against_same"})
+    out = runner.invoke(app, ["lab", "show", "3"])
+    assert "estimate: about $48 and 5.3 hours, from 12 past Planner steps" in out.stdout
+    assert "side A: $1.20 a ticket, 8 minutes (history, 12 past steps)" in out.stdout and "side B: $1.20 a ticket (price ratio, 0 past steps)" in out.stdout
+    assert 'self-check: both sides are the same Planner, so it should end with "no difference seen"' in out.stdout
+
+
+TICKET = {
+    "ticket": 4, "first": "b", "left_out": None, "merged_files": ["server/a.py"],
+    "a": {"model": "claude-sonnet", "effort": "high", "plan_md": "# Plan A\nChange a.", "files": ["server/a.py"], "file_match": 1.0, "recall": 1.0, "precision": 1.0,
+          "cost_usd": 1.1, "minutes": 7.5, "turns": 20, "questions": 0, "refused_calls": 1, "error": ""},
+    "b": None,
+}
+
+
+def test_show_a_ticket_prints_both_plans_and_calls_the_ticket_route(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: (fake.calls.append((method, path, body)), TICKET)[1])
+    out = runner.invoke(app, ["lab", "show", "3", "--ticket", "4"])
+    assert out.exit_code == 0, out.stderr
+    assert fake.calls[-1][:2] == ("GET", "/lab/experiments/3/tickets/4")
+    for text in ("ticket #4 (side B ran first)", "merged code files: server/a.py", "side A: claude-sonnet, high effort", "file match 1.00", "# Plan A", "side B: not run"):
+        assert text in out.stdout, text
+    as_json = runner.invoke(app, ["lab", "show", "3", "--ticket", "4", "--json"])
+    assert json.loads(as_json.stdout)["ticket"] == 4
+
+
+def test_show_a_ticket_before_the_trial_ended_is_a_refusal_with_next(fake):
+    fake.error = ic.ApiError(409, "error: experiment 3 has not ended. next: mifal lab show 3", "lab_refused")
+    out = runner.invoke(app, ["lab", "show", "3", "--ticket", "4"])
+    assert out.exit_code == 5 and out.stderr.strip() == "error: experiment 3 has not ended. next: mifal lab show 3"
+
+
+def test_new_with_the_template_name_makes_the_self_check_draft_and_a_bare_template_still_prints(fake, on):
+    out = runner.invoke(app, ["lab", "new", "--template", "same-against-same", "--budget", "70"])
+    assert out.exit_code == 0, out.stderr
+    assert fake.calls[-1] == ("POST", "/lab/experiments", {"template": "same-against-same", "budget_usd": 70.0}) and "Created experiment #3" in out.stdout
+    bare = runner.invoke(app, ["lab", "new", "--template"])
+    assert bare.exit_code == 0 and bare.stdout == lab.TEMPLATE
+    with_json = runner.invoke(app, ["lab", "new", "--template", "--json"])
+    assert json.loads(with_json.stdout)["template"] == lab.TEMPLATE
+    assert len(fake.calls) == 1  # printing the template calls nothing
+
+
+def test_new_with_a_template_refuses_what_does_not_go_with_it(fake, on, tmp_path):
+    f = tmp_path / "e.yaml"
+    f.write_text("budget_usd: 5\n")
+    for argv, why in ((["--template", "other"], "unknown template"), (["--template", "same-against-same", "--file", str(f)], "--template goes alone"),
+                      (["--budget", "5", "--file", str(f)], "--budget goes with")):
+        out = runner.invoke(app, ["lab", "new", *argv])
+        assert out.exit_code == 2 and why in out.stderr and " next: " in out.stderr, argv
+
+
+def test_new_with_a_template_and_dry_run_posts_nothing(fake, on):
+    out = runner.invoke(app, ["lab", "new", "--template", "same-against-same", "--dry-run"])
+    assert out.exit_code == 0 and not [c for c in fake.calls if c[0] == "POST"]

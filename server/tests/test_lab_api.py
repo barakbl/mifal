@@ -45,7 +45,7 @@ def test_the_toggle_is_declared_and_off_by_default():
 
 @pytest.mark.parametrize("method,path,body", [
     ("get", "", None), ("post", "", {}), ("get", "/1", None), ("patch", "/1", {}), ("post", "/1/submit", None), ("post", "/1/approve", None),
-    ("post", "/1/stop", {"reason": "x"}), ("post", "/1/decide", {"decision": "adopted", "note": "x"}), ("post", "/1/new-version", None),
+    ("get", "/1/tickets/5", None), ("post", "/1/stop", {"reason": "x"}), ("post", "/1/decide", {"decision": "adopted", "note": "x"}), ("post", "/1/new-version", None),
 ])
 def test_with_the_toggle_off_every_route_is_a_404_feature_off(client, method, path, body):
     r = getattr(client, method)(L + path, **({"json": body} if body is not None else {}))
@@ -83,6 +83,7 @@ def test_the_whole_way_with_a_runner(client, on, runner):
 def test_approve_without_a_runner_is_a_409_with_next(client, on):
     i = make(client)["id"]
     client.post(f"{L}/{i}/submit")
+    lab.RUNNERS.clear()  # the Runtime of the app registered the real runner (#1388): take it away
     r = client.post(f"{L}/{i}/approve")
     assert r.status_code == 409 and "error: " in r.json()["detail"] and " next: " in r.json()["detail"]
     assert client.get(f"{L}/{i}").json()["state"] == "waiting"
@@ -216,3 +217,50 @@ def test_hours_that_are_not_a_time_range_are_a_422_in_one_line_form(client, bad)
     assert r.status_code == 422
     assert "error: lab.hours" in r.text and "next:" in r.text
     assert client.get("/api/settings").json()["lab"] == {"hours": ""}
+
+
+# -- the Trial of the Planner (#1388) ---------------------------------------------------------------------------------------
+
+
+def test_the_template_makes_the_self_check_draft_with_the_estimate_progress_and_the_limit(client, on):
+    r = client.post(L, json={"template": "same-against-same", "budget_usd": 70})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["self_check"] == "same_against_same" and d["state"] == "draft" and d["tickets"] == 20 and d["looks"] == [20]
+    assert (d["min_difference"], d["budget_usd"], d["main_measure"]) == (0.1, 70, "file_match")
+    assert d["change"]["a"] == d["change"]["b"] == {"model": "sonnet", "effort": "high"}
+    assert d["progress"] == {"tickets": 20, "counted": 0, "left_out": 0} and d["limit_note"].startswith("The merged files were written by following")
+    assert d["estimate"]["usd"] is None and d["estimate"]["text"].startswith("no estimate")  # this repo has no past Planner steps
+    assert client.get(f"{L}/{d['id']}").json()["limit_note"] == d["limit_note"]
+    assert client.post(L, json={"template": "nope"}).status_code == 422
+    assert client.post(L, json={"template": "same-against-same", "tickets": 5}).status_code == 422
+
+
+def test_an_owner_plan_with_two_equal_sides_is_refused_at_the_draft_and_a_planner_change_it_cannot_run_at_submit(client, on):
+    equal = {"field": "planner_model", "a": {"model": "sonnet", "effort": "high"}, "b": {"model": "sonnet", "effort": "high"}}
+    assert client.post(L, json=trial(change=equal)).status_code == 422
+    bad = make(client, change={"field": "planner_model", "a": {"model": "sonnet", "effort": "high"}, "b": {"model": "opus", "effort": "low"}})
+    r = client.post(f"{L}/{bad['id']}/submit")
+    assert r.status_code == 422 and "effort must be equal" in r.json()["detail"] and " next: " in r.json()["detail"]
+    assert client.get(f"{L}/{bad['id']}").json()["state"] == "draft"
+
+
+def test_the_plans_of_a_ticket_are_refused_until_the_trial_has_ended(client, on):
+    i = client.post(L, json={"template": "same-against-same"}).json()["id"]
+    assert client.post(f"{L}/{i}/submit").json()["state"] == "waiting"
+    assert client.get(f"{L}/{i}/tickets/5").status_code == 409  # waiting
+    assert client.post(f"{L}/{i}/approve").json()["state"] == "running"
+    r = client.get(f"{L}/{i}/tickets/5")
+    assert r.status_code == 409 and r.json()["detail"] == f"error: experiment {i} has not ended. next: mifal lab show {i}"
+    assert r.json()["reason"] == "lab_refused"
+    detail = client.get(f"{L}/{i}").json()
+    assert detail["result"] is None and detail["estimate"] is None and detail["progress"]["counted"] == 0  # no interim result
+    assert client.post(f"{L}/{i}/stop", json={"reason": "enough"}).json()["state"] == "stopped"
+    gone = client.get(f"{L}/{i}/tickets/5")
+    assert gone.status_code == 404 and "ticket 5 is not in experiment" in gone.json()["detail"]
+    assert client.get(f"{L}/999/tickets/5").status_code == 404
+
+
+def test_an_explore_has_no_trial_fields_and_no_plans(client, on, runner):
+    d = client.post(L, json={"mode": "explore", "question": "What?", "background": "Nothing known.", "budget_usd": 5}).json()
+    assert d["estimate"] is None and d["progress"] is None and d["limit_note"] is None

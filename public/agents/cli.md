@@ -1223,17 +1223,18 @@ example: mifal lab bench --json
 ## mifal lab show
 
 ```text
-mifal lab show ID [--json] [-r REPO] [--url URL] [--home PATH]
+mifal lab show ID [--ticket INT] [--json] [-r REPO] [--url URL] [--home PATH]
 Show one experiment: its plan, what is known before it, its state and what happened to it.
 args:
   ID  int, required  Experiment id (see `mifal lab list`).
 options:
+  --ticket    int   Show both plans of this old ticket (a Trial of the Planner that has ended).
   --json            Print the raw JSON instead of formatted text.
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events; --json: {schema, id, state, pause_code, pause_reason, mode, question, h1, h0, change, verdict, replication, plan_hash, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), ...}
-exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off
+output: text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, "better on 17, worse on 8, equal on 5 of 30" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out}, limit_note, result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b},left_out[],rows[],limit_note}, ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error}, b{...}}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
 example: mifal lab show 3
@@ -1242,21 +1243,21 @@ example: mifal lab show 3
 ## mifal lab new
 
 ```text
-mifal lab new [-f PATH] [--template] [--replicates INT] [--budget BUDGET] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+mifal lab new [-f PATH] [--template [NAME]] [--replicates INT] [--budget BUDGET] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
 Start a draft from a YAML file or a replication of a counted Trial.
 options:
   -f, --file    path   A YAML file with the fields (see --template).
-  --template           Print a commented example: the Planner on Sonnet against Opus, both at high effort.
+  --template    str    Alone: print a commented example (the Planner on Sonnet against Opus, both at high effort). With `same-against-same`: make the self-check draft, a Trial with two equal sides that should end with "no difference seen".
   --replicates  int    Repeat a counted Trial on other tickets (a replication, same plan, own approval and budget).
-  --budget      float  With --replicates: the budget in dollars (default: the original's).
+  --budget      float  With --replicates: the budget in dollars (default: the original's). With --template same-against-same: default $60.
   --dry-run            Print what it would do and change nothing.
   -r, --repo    str    Repo id (default: the registered repo containing the current directory).
   --url         str    Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home        path   mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json               Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: one text line; --template prints a commented YAML file; --json: {schema, ok, id, state, version}
+output: one text line; a bare --template prints a commented YAML file; --json: {schema, ok, id, state, version}
 exit: 0 ok, 2 bad usage or a value the Lab refuses (a budget over 100, two changes, two equal sides), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the Lab is off, or the original is not a counted Trial)
-changes: the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial
+changes: the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial; with --template same-against-same, the self-check draft (two equal sides, 20 tickets, $60)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
 example: mifal lab new --template > experiment.yaml && mifal lab new --file experiment.yaml
 ```

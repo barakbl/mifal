@@ -149,7 +149,7 @@ def test_a_runner_that_fails_stops_the_experiment(engine, monkeypatch):
 def test_approve_without_a_runner_is_refused(engine):
     i = draft(engine)
     lab.submit(engine, REPO, i, "owner")
-    assert "#1388" in refused(409, lab.approve, engine, REPO, i, "owner")
+    assert "only the Planner step can be replayed" in refused(409, lab.approve, engine, REPO, i, "owner")  # #1388: the advice is no longer "wait"
     assert row_of(engine, i).state == "waiting" and not row_of(engine, i).plan_hash
 
 

@@ -160,7 +160,7 @@ def no_ui_process_markers(suite_patch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def fresh_process_caches() -> None:
     """Process-wide memo tables (#780) key on ids that fake GitHubs reuse from test to test: start each test empty."""
-    from mifal import base_health, base_red, design_profile, design_schemas, doctor, merge_tests_default, toggles
+    from mifal import base_health, base_red, design_profile, design_schemas, doctor, lab, merge_tests_default, toggles
 
     base_health._RUN_EVENTS.clear()
     base_red._CONFIRMED_OPEN.clear()
@@ -169,6 +169,7 @@ def fresh_process_caches() -> None:
     design_profile._FACTS.clear()
     design_schemas._DEFS.clear()
     merge_tests_default._MEMO.clear()
+    lab.RUNNERS.clear()  # #1388: a Runtime registers the real runner; no test inherits another test's
 
 
 @pytest.fixture(autouse=True)

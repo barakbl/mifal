@@ -5,8 +5,8 @@ the contract every Lab ticket builds on. Toggle: `mifal-1384-lab` (off by defaul
 `reason: feature_off`, every `mifal lab` command says how to turn it on, and nothing runs.
 
 #1385 holds the contract, the record, the states, the lock, the API and the CLI. #1386 adds the budget, the gate that lets the Lab
-run only when no real ticket needs Claude, and the loop that runs the jobs. **No real runner exists yet**: approving a plan needs a
-runner for its mode and step, and the first one comes with #1388.
+run only when no real ticket needs Claude, and the loop that runs the jobs. #1387 adds the bench. #1388 adds the first runner, the
+**Trial of the Planner** (below). Approving a plan needs a runner for its mode and step; the other runners come later.
 
 ## Two modes
 
@@ -222,6 +222,10 @@ A runner is one object for one mode and step (`lab.RUNNERS[(mode, step)]`, inter
   It raises `LabUsageLimited` when Claude refuses it with the usage limit;
 - `finish(engine, row, jobs)`: the verdict and the result once every job is done. Quick and free.
 
+Two more hooks are optional (found with `getattr`, so a small runner needs neither): `check(row)`, called when the plan is submitted, may
+refuse it with a 422 `LabError`; `async prepare(rt, row)`, called before `plan` when no job is open, may pick the tickets. `plan` and `prepare`
+may raise `LabStop(reason)`: the loop then moves the experiment to `stopped` with that reason (no job is open, so no money is held).
+
 ## Stop and restart
 
 - **Stop** (`mifal lab stop`) ends the running job within a few seconds: the loop reads the state every second, cancels the job, and
@@ -279,7 +283,7 @@ Fields, commands and screens use the plain word; this page, the help texts and `
 ## The bench (#1387)
 
 The bench says which old tickets a Planner Trial can replay, draws a fair set of them by code, and gives one ticket a copy of the
-repo that holds nothing newer than the ticket. No agent runs here: #1388 calls these functions.
+repo that holds nothing newer than the ticket. No agent runs here: the Trial of the Planner calls these functions.
 
 **The pool** (`mifal.lab_bench`). One entry per ticket: its newest run that succeeded, whose Planner's `prompt.md` and `planner.json`
 (with `files`) are saved, whose start commit is still in the repo and whose merged change is known. An entry has the ticket and run,
@@ -319,6 +323,84 @@ operating-system sandbox: it is enough for the read-only Planner; a bench for a 
 `mifal lab bench` (`GET /api/repos/{repo}/lab/bench`, contract `docs/api/1387-lab-bench/openapi.yaml`) shows the pool per size and area,
 how often tickets were used, and the counts of the runs left out per reason.
 
+## The Trial of the Planner (#1388)
+
+The first runner (`mifal.lab_trial.PlannerTrial`, mode `trial`, step `planner`) replays the Planner step of old tickets with two settings
+and measures the plans. With it, "Sonnet at high effort or Opus at high effort for the Planner?" is answered from the command line.
+
+**What runs.** For each picked ticket both sides, A and B, run in a seeded random order (stored with the ticket: `first`), each in its own
+clean copy. A side gets the saved user prompt of the old Planner step (brain notes included; the old system prompt and a repair note are cut
+off, the paths of the old worktree and step folder become the copy's, and the time limit is set to 20 minutes), today's Planner role, tools and
+output format (`brief.planner_system_prompt`, `roles.planner_schema`), and the closed doors of the bench: no web, no `gh`, no brain search, no
+shell command that is not read-only. The request goes through the normal `AgentRunner`, so models, costs and the usage limit work as for every
+step. The two requests differ in the named change and in nothing else (a test compares them field by field). A side stops at 20 minutes or
+$5; each job holds that maximum first (#1386). A question from the Planner is not answered: it is counted, and the plan it gave is used.
+
+**The change** is one of `planner_model`, `planner_effort` or `planner_model_effort` (both together, named as one change). A side is a word
+(`opus`) or `{model, effort}`. A setting the field does not name is equal on both sides (or left to today's default on both). What the
+sides leave out, the Planner agent file, its tools and turn limit are **pinned once at the pick** in `ticket_list_json`, with each ticket's bench
+facts, so a change of settings during the Trial cannot make the sides unequal. Equal sides are refused (422) except in the self-check.
+
+**The measure `file_match`** (`mifal.lab_match`), from 0 to 1. With P the planned code files and M the merged code files,
+`file_match = 2 x |P and M| / (|P| + |M|)`. A rename in the merged change is two paths in M, the old one and the new one. Tests, docs, lock files
+and generated files do not count on either side (`code_files.is_code_file`). A plan without code files gets 0. A directory or a glob in the
+plan (the plan format allows them) stands for the code files it covers at the start commit and in the merged change, so a broad entry costs
+precision. Side measures never decide: the share of merged files the plan named (`recall`), the share of planned files that were changed
+(`precision`), cost, minutes, turns, questions and refused calls.
+
+**It always prints this limit:** "The merged files were written by following an older plan, so this measure leans to the kind of Planner
+that wrote it." (`limit_note`, in `mifal lab show` and the API.)
+
+**Jobs and errors.** One job is one side, planned one at a time (`t<ticket>:<side>:<try>`), so a side that finished is kept after a restart and
+the open one runs again from its start. A technical error (a crash, a timeout, no valid plan) fails the job and repeats that side once under a
+new key; no repair retry runs inside a side. A second failure leaves the whole ticket out (with its reason), a seeded **reserve** ticket (one in
+five of the plan, drawn with the pick, not counted as used until it takes a place) replaces it, and when more than 1 in 5 tickets is left out the
+experiment stops with that reason (`LabStop`). A usage limit is not an error: the job goes back to `open`, no try is used, and it runs again when
+the limit is over.
+
+**Money.** A failure before the agent ran books 0. After the agent call the real cost is reported first. A failed call that says 0 although the
+model did work books the job's maximum (the cost is unknown, as for a job the loop cannot read). Failed tries and left-out tickets stay in the
+cost of the side. A job cut off by a stop or a restart reports no cost (the agent runner gives none until it ends): its hold is released.
+
+**The looks.** After 10, 20 and 30 tickets (as the plan says) the runner calls the comparison (`lab_verdict.judge`, #1389) and goes on, or
+stops with the verdict (`clear` or `worse`, or a hopeless remainder). In between it shows progress only (`progress`: tickets, counted, left out),
+never a result; the plans and measures of a ticket can be read only when the Trial is `counted`, `decided` or `stopped` (409 before).
+
+**The result** is in the record and in `mifal lab show ID` (`--json`): the verdict and its reason in a sentence, the counts ("better on 17,
+worse on 8, equal on 5 of 30", better means side B), the mean difference with its 90% range, cost and time per side (failed tries included), the
+tickets left out, and one row per ticket. `mifal lab show ID --ticket N` (`GET .../experiments/{id}/tickets/{n}`, contract
+`docs/api/1388-lab-trial/openapi.yaml`) gives both plans of one ticket. The traces of the sides are kept under `.mifal/runtime/_lab/<experiment>/`.
+
+**The estimate** (`mifal.lab_estimate`), shown before approval: for each side the average of the last 30 past Planner steps of this repo with
+that model id and effort when there are at least 5, else the repo's Planner cost normalised to Sonnet times the price ratio of the models. It
+says which one it used, and shows dollars and hours for both sides on every ticket. With no past Planner step it says there is no estimate.
+
+**The self-check.** `mifal lab new --template same-against-same` (`POST` with `{template: "same-against-same", budget_usd?}`) makes a Trial
+with two equal sides: Sonnet at high effort on both, 20 tickets, one look at 20, smallest difference 0.1, a budget of $60. It is the only case
+where equal sides are allowed, it is marked (`self_check: same_against_same`), its plan cannot be edited except the budget, it is not counted
+among the Trials and it is not repeated. It should end with `no_difference_seen`; honest noise of the model can also give `not_proven`.
+
+**What it does not do.** A Trial writes no run record, ticket, event, brain note or board card, and nothing of it shows in the dashboard
+totals or the Inbox. Images attached to design tickets are not replayed (the same for both sides). The Coder, the reviewers, the blind judge and
+a page in the web app are not here.
+
+### Your first real Trial
+
+You start it; nothing here runs without your approval, and every dollar is capped by the budget you set.
+
+1. Turn on `mifal-1384-lab` on the Toggles page and look at the bench: `mifal lab bench`. You need as many usable tickets as the plan says, plus
+   one in five (a reserve).
+2. **Self-check first.** `mifal lab new --template same-against-same`, then `mifal lab show <id>`: it shows the estimate (about $48 for 20
+   tickets at $1.20 a side, if you have the history). Send it (`mifal lab edit <id> --submit`), approve it (`mifal lab approve <id>`) and let it run
+   in the Lab's hours. It should end with "no difference seen"; `not_proven` is possible, and a `clear` or `worse` result means chance or a fault in
+   the Lab, so look at `mifal lab show <id> --ticket <n>` before you trust any other Trial.
+3. **The question.** `mifal lab new --template > experiment.yaml` is Sonnet at high effort against Opus at high effort. Set `tickets: 30`,
+   `looks: [10, 20, 30]`, `min_difference: 0.1` and a budget (the estimate tells you what to expect), then
+   `mifal lab new --file experiment.yaml --dry-run`, again without `--dry-run`, `mifal lab edit <id> --submit` and `mifal lab approve <id>`.
+4. Wait. `mifal lab show <id>` shows progress (counts only). The Trial may stop after 10 or 20 tickets with a verdict. When it ends, read the
+   verdict, the range, the cost per side and the limit sentence, then decide (`mifal lab decide`). One Trial is not the last word: repeat a result
+   you will act on (`mifal lab new --replicates <id>`).
+
 ## What may go wrong
 
 - Many honest results are `not_proven`. That is the Lab working, not failing.
@@ -329,11 +411,14 @@ how often tickets were used, and the counts of the runs left out per reason.
 
 API under `/api/repos/{repo}/lab/experiments` (contract: `docs/api/1385-lab-experiments/openapi.yaml`): `GET` list (`?state=`,
 with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft), `POST /{id}/submit`,
-`/approve`, `/stop`, `/decide`, `/new-version`. Approve answers 409 `error: ... next: ...` while no runner exists for the mode and step.
-Every answer for one experiment also carries `pause_code`, `pause_reason`, `budget` and `jobs` (#1386); the list carries the pause per item.
+`/approve`, `/stop`, `/decide`, `/new-version`, and `GET /{id}/tickets/{n}` (#1388: both plans of a ticket, once the Trial has ended). Approve
+answers 409 `error: ... next: ...` while no runner exists for the mode and step.
+Every answer for one experiment also carries `pause_code`, `pause_reason`, `budget` and `jobs` (#1386); the list carries the pause per item. A Trial
+of the Planner adds `estimate`, `progress` and `limit_note`, and every experiment `self_check` (#1388).
 
 CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
-commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts.
+commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts; `--template same-against-same`
+makes the self-check draft; `mifal lab show ID --ticket N` shows both plans of a ticket.
 
 ## The box and `try-box` (#1390)
 
@@ -426,5 +511,5 @@ Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at
 ## Not in this part
 
 Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
-here: a real runner (#1388) that reads how full the usage window is, running an experiment (an agent in a clean copy, the benches for a
-reviewer or for a full ticket), a page in the web app (and a field for the hours on the Settings page), and proposals by the Challenger.
+here: the blind judge, runners for other steps than the Planner, reading how full the usage window is, running the bench for a
+reviewer or for a full ticket, a page in the web app (and a field for the hours on the Settings page), and proposals by the Challenger.

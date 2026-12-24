@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import challenges, disk, features, ticket_questions
+from .. import challenges, disk, features, lab, lab_trial, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -397,6 +397,8 @@ class Runtime:
         self.lab_peers: Callable[[], list[Runtime]] = lambda: [self]
         #: #1386: Lab job tasks that did not end after a cancel; while one lives no other job starts
         self.lab_stuck: set[asyncio.Task[Any]] = set()
+        #: #1388: the first Lab runner, the Trial of the Planner; one for every repo, set once (a test may put in its own first)
+        lab.RUNNERS.setdefault(("trial", "planner"), lab_trial.PlannerTrial())
         #: #1386: the local time the Lab's hours are read against (aware); tests put in a fixed one
         self.lab_clock: Callable[[], datetime] = lambda: datetime.now().astimezone()
         #: #1386: tickets whose usage-limit pause is being resumed: their old run is cancelled and the new one not created yet

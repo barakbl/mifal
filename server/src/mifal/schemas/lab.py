@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .lab_trial import LabEstimate, LabProgress
+
 
 class LabExperiment(BaseModel):
     """One experiment: its plan, state and result. The same fields as `LabExperimentRow`, with lists and objects as JSON."""
@@ -47,6 +49,8 @@ class LabExperiment(BaseModel):
     #: why a paused experiment waits (#1386): the gate's code and its words; empty when it is not paused
     pause_code: Literal["", "usage_limit", "ticket", "hours", "experiment", "budget", "no_runner"] = ""
     pause_reason: str = ""
+    #: #1388: `same_against_same` for the owner's self-check, empty for a real Trial
+    self_check: str = ""
 
 
 class LabEvent(BaseModel):
@@ -99,6 +103,10 @@ class LabExperimentDetail(LabExperiment):
     events: list[LabEvent]
     earlier: list[LabExperiment]
     replications: list[LabExperiment]
+    #: #1388, a Trial of the Planner only: the estimate before it runs, the counts while it runs, and the limit of the measure
+    estimate: LabEstimate | None = None
+    progress: LabProgress | None = None
+    limit_note: str | None = None
 
 
 class LabDecided(LabExperimentDetail):
