@@ -685,4 +685,4 @@ An experiment that waits for approval, or has a verdict and no decision (a count
 
 Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
 here: the blind judge, runners for other steps than the Planner, reading how full the usage window is, running the bench for a
-reviewer or for a full ticket, the rest of the web page (the running view of an experiment) and a field for the hours on the Settings page, and proposals by the Challenger.
+reviewer or for a full ticket, a field for the hours on the Settings page, and proposals by the Challenger.
