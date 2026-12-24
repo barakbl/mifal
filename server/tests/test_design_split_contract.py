@@ -208,7 +208,8 @@ def test_finish_compares_the_layout_with_the_facts_and_a_written_reason_lets_it_
 
         monkeypatch.setattr(design_facts, "EXTRACTOR", extractor)
         prop = await fin.propose(n)
-        assert any("Todo, Doing, Done" in w for w in prop.warnings)  # the proposal says it too
+        assert any("Todo, Doing, Done" in w for ws in prop.layout_problems.values() for w in ws)  # the proposal says it too
+        assert not any("Todo, Doing, Done" in w for w in prop.warnings)  # it is a blocker (#1416), listed by the check
         tickets = [FinishTicket(**t.model_dump()) for t in prop.tickets]
         with pytest.raises(df.BadLayout) as err:
             await fin.finish(n, FinishRequest(tickets=tickets), create_tickets=Calls(h.gh), end_run=h.rt.finish_design)

@@ -196,3 +196,5 @@ def test_the_design_routes_answer_404_for_an_issue_without_a_design_run(live):
     body = {"tickets": [{"key": "a", "title": "A"}]}
     r = live.post(f"{R}/issues/9/design/finish", json=body)
     assert r.status_code == 404 and r.json()["reason"] == "not_a_design_run"
+    r = live.post(f"{R}/issues/9/design/split/check", json=body)  # #1416: the same answer as the other design routes
+    assert r.status_code == 404 and r.json()["reason"] == "not_a_design_run"

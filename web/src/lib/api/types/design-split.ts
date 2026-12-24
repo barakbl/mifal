@@ -54,7 +54,11 @@ export interface SplitProposal {
   flows: Flow[]
   flows_note: string
   /** every item of the brief with an id (`spec.json`) */
-  requirements: Requirement[]; not_requirements?: import('./restated').NotRequirement[]; layout_problems?: Record<string, string[]> /* #1303: screen -> what its Layout gets wrong against the demo */; warnings?: string[]; restated?: import('./restated').Restated[]; version?: string | null // #1150 warnings: repairs; #1155 restated criteria
+  requirements: Requirement[]; not_requirements?: import('./restated').NotRequirement[]; layout_problems?: Record<string, string[]> /* #1303: screen -> what its Layout gets wrong against the demo */; warnings?: string[]; restated?: import('./restated').Restated[]; version?: string | null // #1150 warnings; #1155 restated criteria
+  /** #1416: what mifal repaired by itself and layout checks that never block (shown folded) */
+  notes?: string[]
+  /** #1416: a hash of the brief and the review's changes when the list was made; Finish refuses the list once they differ */
+  fingerprint?: string
 }
 export interface FinishTicket { key: string; title: string; body: string; blocked_by: string[]; workflow: string | null; start: boolean; flows: string[]; requirements: string[]; backend?: boolean }
 export interface FinishRequest {
@@ -63,7 +67,22 @@ export interface FinishRequest {
   tickets: FinishTicket[]
   umbrella_title?: string | null
   docs_pr: boolean; layout_overrides?: Record<string, string> // #1303: screen -> why its Layout differs from the demo on purpose
+  /** #1416: `SplitProposal.fingerprint` of the list on screen */
+  fingerprint?: string | null
 }
+/** #1416: one thing that stops Finish (`POST .../design/split/check`); `suggest` is the key of the ticket to give the requirement to. */
+export type BlockerKind = 'split' | 'state' | 'flow' | 'owner' | 'scope' | 'criteria' | 'layout' | 'facts' | 'restated' | 'screenshots'
+export interface SplitBlocker {
+  kind: BlockerKind
+  message: string
+  ticket: string
+  requirement: string
+  flow: string
+  screen: string
+  criterion: string
+  suggest: string
+}
+export interface SplitCheck { stale: boolean; blockers: SplitBlocker[]; restated: import('./restated').Restated[] }
 export interface FinishRef { number: number; url: string }
 export interface FinishResultItem { key: string; number: number | null; url: string; started: boolean; error: string | null; warning: string | null }
 export interface FinishResult {

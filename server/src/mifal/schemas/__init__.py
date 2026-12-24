@@ -964,6 +964,9 @@ from .studio_split import FlowElement as FlowElement
 from .studio_split import FlowEnd as FlowEnd
 from .studio_split import FlowFrom as FlowFrom
 from .studio_split import FlowKind as FlowKind
+from .studio_split import BlockerKind as BlockerKind
+from .studio_split import SplitBlocker as SplitBlocker
+from .studio_split import SplitCheck as SplitCheck
 from .studio_split import SplitDraft as SplitDraft
 from .studio_split import NotRequirement as NotRequirement
 from .studio_split import SplitProposal as SplitProposal

@@ -274,9 +274,26 @@ SURFACES: dict[str, re.Pattern[str]] = {
 }
 
 
+_SURFACE_WORD = r"(?:drawers?|modals?|dialogs?|(?:bottom\s+)?sheets?|popovers?|panels?)"
+_SURFACE_UNIT = rf"(?:(?:an?|the)\s+)?(?:[\w-]+\s+)?{_SURFACE_WORD}\b"
+#: a surface the text says it does not use: "not a modal", "no drawer", "without a side panel", "instead of a dialog", "non-modal"
+#: (also what follows: "not a modal or a drawer"). "not a modal, a drawer" still names the drawer.
+_NEGATED_SURFACE = re.compile(
+    rf"\b(?:not|no|nor|without|instead\s+of|rather\s+than)\s+{_SURFACE_UNIT}(?:\s*,?\s*(?:or|nor)\s+{_SURFACE_UNIT})*"
+    r"|\bnon-?(?:modal|drawer|dialog)\b",
+    re.I,
+)
+
+
+def without_negated_surfaces(text: str) -> str:
+    """`text` without the surfaces it rules out ("not a modal", "no drawer")."""
+    return _NEGATED_SURFACE.sub(" ", text or "")
+
+
 def surfaces_named(text: str) -> set[str]:
-    """The kinds of surface (`SURFACES`) that `text` names."""
-    return {kind for kind, rx in SURFACES.items() if rx.search(text or "")}
+    """The kinds of surface (`SURFACES`) that `text` names. A surface the text rules out ("not a modal") is not named."""
+    text = without_negated_surfaces(text)
+    return {kind for kind, rx in SURFACES.items() if rx.search(text)}
 
 
 def surface_sentence(text: str, kind: str) -> str:

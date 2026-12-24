@@ -68,6 +68,8 @@ interface Scenario {
   refuse?: string
   /** the requests that started a review or took the screenshots */
   started?: string[]
+  /** what `POST /split/check` answers (#1416): the default is a list with nothing to fix */
+  check?: Record<string, unknown>
 }
 
 /** What the server says about the newest version: reviewed, screenshots there. */
@@ -107,6 +109,7 @@ async function stub(page: Page, s: Scenario = {}) {
         return route.fulfill({ status: 202, json: { id: 'r1', version: 'v2', status: 'running', reviewers: [], started_at: '', error: '', summaries: {} } })
       }
       if (p === '/split/propose') return json(PROPOSAL)
+      if (p === '/split/check') return json(s.check ?? { stale: false, blockers: [], restated: [] })
       if (p === '/finish') {
         s.finishBodies?.push(route.request().postDataJSON() as Record<string, unknown>)
         return json(RESULT)
@@ -253,6 +256,7 @@ test.describe('approve, finish and tour', () => {
       await expect(dialog.getByTestId(`requirement-${id}`)).toBeVisible()
       await expect(dialog.getByTestId(`requirement-owner-${id}`)).toBeVisible()
     }
+    await expect(dialog.getByTestId('finish-ready')).toContainText('Ready to create 2 tickets') // #1416: nothing to fix
     await expect(dialog.getByTestId('split-umbrella')).toHaveValue('Saved searches on the board')
     await shoot(page, 'R63', 'finish-popup', 'requirements-with-owners', async () => { await expect(dialog.getByTestId('split-requirements')).toBeVisible() }, false)
     // R76: the second ticket waits for the first
@@ -267,6 +271,44 @@ test.describe('approve, finish and tour', () => {
     expect(tickets.find((t) => t.key === 't2')?.blocked_by).toEqual(['t1'])
     await shoot(page, 'R48', 'finish-popup', 'done', async () => { await expect(dialog.getByTestId('finish-result')).toBeVisible() }, false)
   })
+
+  const CHECKS = {
+    stale: false,
+    blockers: [
+      { kind: 'owner', message: 'no ticket owns [R3] Saved searches survive a reload', ticket: '', requirement: 'R3', flow: '', screen: '', criterion: '', suggest: 't2' },
+      { kind: 'criteria', message: "error: ticket 't1' criterion 'The board shows [R2]' names [R2], owned by ticket 't2'. next: give [R2] to this ticket too, or drop it from the criterion.", ticket: 't1', requirement: 'R2', flow: '', screen: '', criterion: 'The board shows [R2]', suggest: 't1' },
+    ],
+    restated: [],
+  }
+
+  for (const [name, size] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 360, height: 780 }]] as const) {
+    test(`#1416 finish dialog on ${name}: the groups, a fix in place and an out-of-date list`, async ({ page }) => {
+      const check: Record<string, unknown> = { ...CHECKS }
+      await stub(page, { screens: SCREENS.map((x) => screenOf(x.screen, x.status === 'not needed' ? 'not needed' : 'approved')), gate: { can_finish: true }, check })
+      await page.setViewportSize(size)
+      await page.goto(rp(`/design/${ISSUE}`))
+      await page.getByTestId('finish-design').click()
+      const dialog = page.getByTestId('finish-dialog')
+      await expect(dialog.getByTestId('finish-must-fix')).toContainText('Must be fixed before Finish (2)')
+      await expect(dialog.getByTestId('fix-give-R3')).toBeVisible()
+      await expect(dialog.getByTestId('fix-drop-ref-R2')).toBeVisible()
+      await expect(dialog.getByTestId('finish-create')).toBeDisabled()
+      expect(await noHorizontalScroll(page)).toBe(true)
+      if (name === 'phone') for (const id of ['fix-give-R3', 'fix-drop-ref-R2', 'finish-create']) await expect.poll(async () => (await dialog.getByTestId(id).boundingBox())?.height ?? 0, { message: `${id} height` }).toBeGreaterThanOrEqual(43.5)
+      await shoot(page, '#1416', 'finish-popup', `must-fix-${name}`, async () => { await expect(dialog.getByTestId('finish-must-fix')).toBeVisible() }, false)
+      await page.setViewportSize(size) // `shoot` visited every size
+      // the design changed after the list was made: a banner, and Finish says why it is off
+      check.blockers = []
+      check.stale = true
+      await dialog.getByTestId('split-title-t1').fill('Saved searches, again')
+      await expect(dialog.getByTestId('split-stale')).toContainText('The design changed after this list was made')
+      await expect(dialog.getByTestId('split-stale-again')).toBeVisible()
+      await expect(dialog.getByTestId('finish-needs-fresh')).toBeVisible()
+      await expect(dialog.getByTestId('finish-create')).toBeDisabled()
+      expect(await noHorizontalScroll(page)).toBe(true)
+      await shoot(page, '#1416', 'finish-popup', `out-of-date-${name}`, async () => { await expect(dialog.getByTestId('split-stale')).toBeVisible() }, false)
+    })
+  }
 
   test('R51 first-run tour: each tour step', async ({ page }) => {
     await stub(page)

@@ -56,11 +56,36 @@ def meaningful(text: str) -> set[str]:
     return {w for w in words if w not in _MEANING_STOP}
 
 
-def overlap(requirement: str, scope_line: str) -> bool:
-    """Does `requirement` fall inside `scope_line` (an Out of scope bullet)? Most of the line's words are in the text."""
-    a, b = meaningful(requirement), meaningful(scope_line)
+def common_words(title: str, screen_names: list[str], reqs: list[Requirement]) -> frozenset[str]:
+    """The words that belong to the whole design, so a shared one says nothing about a scope: the words of its title, a
+    word in two or more screen names, a word in at least a quarter of the requirements (and at least four), and `page` /
+    `screen`."""
+    words = set(meaningful(title)) | {"page", "screen"}
+    count: dict[str, int] = {}
+    for name in screen_names:
+        for w in meaningful(name):
+            count[w] = count.get(w, 0) + 1
+    words |= {w for w, n in count.items() if n >= 2}
+    texts = [meaningful(r.text) for r in reqs]
+    in_texts: dict[str, int] = {}
+    for ws in texts:
+        for w in ws:
+            in_texts[w] = in_texts.get(w, 0) + 1
+    words |= {w for w, n in in_texts.items() if n >= 4 and n * 4 >= len(texts)}
+    return frozenset(words)
+
+
+def overlap(requirement: str, scope_line: str, common: frozenset[str] | set[str] = frozenset()) -> bool:
+    """Does `requirement` fall inside `scope_line` (an Out of scope bullet)? Most of the line's words are in the text. The
+    `common` words of the design are not counted on either side; a line that lost words that way needs only as many shared
+    words as it has left (at most `OVERLAP_MIN`), and a line with none left matches nothing."""
+    full = meaningful(scope_line)
+    a, b = meaningful(requirement) - common, full - common
+    if not b:
+        return False
+    need = OVERLAP_MIN if len(b) == len(full) else min(OVERLAP_MIN, len(b))
     shared = len(a & b)
-    return bool(b) and shared >= OVERLAP_MIN and shared / len(b) >= OVERLAP_SHARE
+    return shared >= need and shared / len(b) >= OVERLAP_SHARE
 
 
 def out_of_scope_lines(body: str) -> list[str]:
@@ -220,32 +245,63 @@ def shotless_message(missing: list[Requirement]) -> str:
     return ", ".join(names)
 
 
+_CRIT_REQ = re.compile(r"\[(R\d+)\]")
+
+
+def named_requirements(drafts: list[Any], criteria_of: Any) -> dict[str, list[str]]:
+    """requirement id → the keys of the tickets whose acceptance criteria name it (`[R7]`), in ticket order.
+    `criteria_of(body)` gives the criteria of a body; the line that lists every owned requirement is not a naming."""
+    out: dict[str, list[str]] = {}
+    for d in drafts:
+        for crit in criteria_of(d.body):
+            if "mifal:requirements-met" in crit:
+                continue
+            for rid in dict.fromkeys(_CRIT_REQ.findall(crit)):
+                if d.key not in out.setdefault(rid, []):
+                    out[rid].append(d.key)
+    return out
+
+
+def req_screen(r: Requirement) -> str | None:
+    """The screen a requirement is about: its own, or the one of the Layout line it came from (`layout: <screen> (<key>)`;
+    an Interactions line has no screen of its own)."""
+    if r.screen:
+        return r.screen
+    m = re.match(r"^layout:\s*(.+?)\s*\([^()]*\)\s*$", r.source or "")
+    return m.group(1) if m else None
+
+
 def default_req_owners(
     drafts: list[SplitDraft], reqs: list[Requirement], agent: dict[str, str] | None = None,
+    named: dict[str, list[str]] | None = None, common: frozenset[str] | set[str] = frozenset(),
 ) -> list[str]:
-    """Give each requirement to one ticket: a screen or state to the ticket that covers it, a flow to the ticket that
-    wires it, one whose subject is a screen to the ticket that owns the screen. A requirement about the split itself
-    (`split_check`) goes to no ticket. A requirement with no clear screen goes to the ticket the split agent chose
-    (`agent`: id → ticket key), else to the ticket whose words fit it best, never to one whose Out of scope excludes it.
-    Returns the ids that had no agent choice (the person at Finish should look). Call after `default_owners` /
-    `order_by_flows`."""
+    """Give each requirement to one ticket. One nobody listed (`agent`: id → ticket key, what the split agent listed) goes
+    to the ticket whose acceptance criterion names it (`named`: id → keys; several: the one that builds its screen, else
+    the first). Else a screen or state goes to the ticket that covers it, a flow to the ticket that wires it, one whose
+    subject is a screen to the ticket that owns the screen. A requirement about the split itself (`split_check`) goes to
+    no ticket. A requirement with no clear screen goes to the ticket the split agent chose, else to the ticket whose
+    words fit it best, never to one whose Out of scope excludes it (`common`: the words of the whole design, not counted).
+    Returns the ids that had no agent choice and no ticket naming them (the person at Finish should look). Call after
+    `default_owners` / `order_by_flows`."""
     agent = agent or {}
+    named = named or {}
     for d in drafts:
         d.requirements = []
     if not drafts:
         return []
 
-    def by_screen(screen: str | None, state: str | None = None) -> SplitDraft | None:
+    def by_screen(screen: str | None, state: str | None = None, among: list[SplitDraft] | None = None) -> SplitDraft | None:
         if not screen:
             return None
-        exact = next((d for d in drafts if any(s.screen == screen and s.state == (state or "") for s in d.screens)), None)
-        return exact or next((d for d in drafts if any(s.screen == screen for s in d.screens)), None)
+        pool = among if among is not None else drafts
+        exact = next((d for d in pool if any(s.screen == screen and s.state == (state or "") for s in d.screens)), None)
+        return exact or next((d for d in pool if any(s.screen == screen for s in d.screens)), None)
 
     def fit(r: Requirement) -> SplitDraft:
         chosen = next((d for d in drafts if d.key == agent.get(r.id)), None)
         if chosen is not None:
             return chosen
-        allowed = [d for d in drafts if not any(overlap(r.text, ln) for ln in out_of_scope_lines(d.body))] or drafts
+        allowed = [d for d in drafts if not any(overlap(r.text, ln, common) for ln in out_of_scope_lines(d.body))] or drafts
 
         def score(d: SplitDraft) -> int:
             return len(meaningful(r.text) & meaningful(f"{d.title} {d.body.split('## ')[0]}"))
@@ -257,13 +313,16 @@ def default_req_owners(
         if r.split_check:
             continue
         owner: SplitDraft | None = None
-        if r.kind == "flow":
+        namers = [d for d in drafts if d.key in named.get(r.id, [])]
+        if namers and r.id not in agent:
+            owner = by_screen(req_screen(r), r.state, namers) or namers[0]
+        if owner is None and r.kind == "flow":
             fid = r.source.removeprefix("flow ").strip()
             owner = next((d for d in drafts if fid in d.flows), None)
         if owner is None:
             owner = by_screen(r.screen, r.state)
         if owner is None and r.kind in ("data", "constraint", "carry"):
-            if r.id not in agent:
+            if r.id not in agent and not namers:
                 unclear.append(r.id)
             owner = fit(r)
         (owner or drafts[0]).requirements.append(r.id)
@@ -292,7 +351,7 @@ def decisions_by_ticket(
     return out
 
 
-def _add_acceptance(body: str, line: str) -> str:
+def add_acceptance(body: str, line: str) -> str:
     m = re.search(rf"^{re.escape(ACCEPTANCE_HEADING)}[ \t]*\n", body, re.M)
     if m is None:
         return body.rstrip() + f"\n\n{ACCEPTANCE_HEADING}\n\n{line}\n"
@@ -317,7 +376,7 @@ def apply_requirements(body: str, owned: list[Requirement], decisions: list[tupl
     body = _MET_LINE.sub("", body).rstrip() + "\n"
     if owned:
         ids = " ".join(f"[{r.id}]" for r in owned)
-        body = _add_acceptance(body, f"- Every requirement under Requirements is met: {ids} <!-- mifal:requirements-met -->")
+        body = add_acceptance(body, f"- Every requirement under Requirements is met: {ids} <!-- mifal:requirements-met -->")
         lines = [
             REQ_OPEN, REQ_HEADING, "",
             "Each requirement has an ID; the acceptance criteria refer to them. `verify` is the planned evidence.", "",

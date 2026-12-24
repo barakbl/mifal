@@ -28,6 +28,7 @@ import type {
   ProfileScreenshot,
   PublishedList,
   RestatedCheck,
+  SplitCheck,
   ReviewImport,
   ReviewInfo,
   ReviewState,
@@ -184,6 +185,9 @@ export const designApi = {
   /** #1155: the criteria of these tickets that restate a finding the design review decided */
   checkDesignRestated: (repo: string, n: number, body: FinishRequest) =>
     req<RestatedCheck>('POST', r(repo, `/issues/${n}/design/split/restated`), body),
+  /** #1416: what Finish would refuse for these tickets (read only) */
+  checkDesignSplit: (repo: string, n: number, body: FinishRequest) =>
+    req<SplitCheck>('POST', r(repo, `/issues/${n}/design/split/check`), body),
   /** #940: add the Spec review step to a workflow as a new (active) version; `changed` is false when it is there */
   addSpecReview: (repo: string, workflow: string) =>
     req<{ version: number; changed: boolean }>('POST', r(repo, `/design/workflows/${enc(workflow)}/spec-review`)),
@@ -214,6 +218,8 @@ export const designKeys = {
   designProfile: (repo: string) => ['repo', repo, 'design-profile'] as const,
   design: (repo: string, n: number) => ['repo', repo, 'design', n] as const,
   brief: (repo: string, n: number) => ['repo', repo, 'design', n, 'brief'] as const,
+  /** under the brief: a decision or a carried finding changes the brief and so asks for the check again */
+  designSplitCheck: (repo: string, n: number, request: string) => ['repo', repo, 'design', n, 'brief', 'split-check', request] as const,
   optionsPlan: (repo: string, n: number) => ['repo', repo, 'design', n, 'plan'] as const,
   designJobTrace: (repo: string, n: number, jobId: string) => ['repo', repo, 'design', n, 'job', jobId, 'trace'] as const,
   designOption: (repo: string, n: number, option: string) => ['repo', repo, 'design', n, 'option', option] as const,

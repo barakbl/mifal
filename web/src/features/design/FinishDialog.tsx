@@ -4,7 +4,8 @@
 // The two long waits (drafting ~25 s, creating ~40 s) show a spinner, what is happening, how long it usually takes and the
 // elapsed seconds, in a live region. While creating, the dialog can NOT be closed (Escape, outside click, the X and Cancel are
 // all off) and says why: closing mid-way could leave it half done. The server reports no steps yet; a step list is a follow-up.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowDownIcon, ArrowUpIcon, CircleAlertIcon, ExternalLinkIcon, Loader2Icon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useNow } from '@/lib/format-run'
 import { Button } from '@/components/ui/button'
@@ -13,10 +14,14 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Hint } from '@/components/hint'
-import { HttpError } from '@/lib/api/client'
+import { HttpError, qk } from '@/lib/api/client'
+import { useRepoId } from '@/lib/repo'
 import type { FinishRequest, FinishResult, Flow, NotRequirement, Requirement, Restated, SplitDraft, SplitProposal } from '@/lib/api/types'
-import { useAddSpecReview, useDecideFinding, useFinishDesign, useProposeSplit, useRestatedCheck, useSavedSplit } from './hooks'
-import { dropCriterion, RestatedCriteria, withoutDecided } from './RestatedCriteria'
+import { useAddSpecReview, useDecideFinding, useFinishDesign, useProposeSplit, useRestatedCheck, useSavedSplit, useShots, useSplitCheck, useTakeShots } from './hooks'
+import { dropReference, FinishChecks, MergeNotice, mustFixCount } from './FinishChecks'
+import { dropCriterion, withoutDecided } from './RestatedCriteria'
+import { mergeEdits } from './splitMerge'
+import type { NotKept } from './splitMerge'
 
 /** the docs PR limit (`MAX_DOCS_BYTES` on the server) and a size in whole MB, rounded up */
 export const DOCS_LIMIT_MB = 25
@@ -97,10 +102,14 @@ export function freeKey(tickets: SplitDraft[]): string {
   return `t${n}`
 }
 
-export function buildFinishRequest(option: string, tickets: SplitDraft[], docsPr: boolean, umbrellaTitle: string, layoutReasons: Record<string, string> = {}): FinishRequest {
+export function buildFinishRequest(
+  option: string, tickets: SplitDraft[], docsPr: boolean, umbrellaTitle: string, layoutReasons: Record<string, string> = {},
+  list: { version?: string | null; fingerprint?: string } = {},
+): FinishRequest {
   const reasons = Object.fromEntries(Object.entries(layoutReasons).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v !== ''))
   return {
     ...(Object.keys(reasons).length > 0 ? { layout_overrides: reasons } : {}),
+    ...(list.version ? { version: list.version } : {}), ...(list.fingerprint ? { fingerprint: list.fingerprint } : {}),
     option, docs_pr: docsPr, umbrella_title: tickets.length > 1 ? umbrellaTitle.trim() || null : null,
     tickets: tickets.map((t) => ({
       key: t.key, title: t.title.trim(), body: t.body, blocked_by: t.blocked_by, workflow: t.workflow, start: t.start, flows: t.flows, requirements: t.requirements, backend: t.backend ?? false,
@@ -423,31 +432,6 @@ function NotRequirements({ items, onUndo }: { items: NotRequirement[]; onUndo: (
   )
 }
 
-/** #1303: where a ticket's Layout leaves out or gets wrong what the demo shows. Finish refuses until the text is right or a reason is written. */
-function LayoutProblems({ problems, reasons, onReason }: {
-  problems: Record<string, string[]>; reasons: Record<string, string>; onReason: (screen: string, text: string) => void
-}) {
-  const screens = Object.keys(problems)
-  if (screens.length === 0) return null
-  return (
-    <section aria-label="Layout and demo differ" data-testid="layout-problems" className="space-y-2.5 rounded-xl border border-status-fail-text/30 p-3.5">
-      <div>
-        <h3 className="text-sm font-medium">The Layout does not match the demo</h3>
-        <p className="text-xs text-muted-foreground">Fix the Layout text of the ticket, or write why a screen differs on purpose. A reason lets Finish go on.</p>
-      </div>
-      {screens.map((screen) => (
-        <div key={screen} data-testid={`layout-problem-${screen}`} className="space-y-1.5 rounded-lg bg-muted/30 p-2.5 text-sm">
-          <ul className="list-disc space-y-0.5 pl-5">{problems[screen].map((p) => <li key={p} className="break-words">{p}</li>)}</ul>
-          <Input
-            aria-label={`Reason the Layout of ${screen} differs`} data-testid={`layout-reason-${screen}`} placeholder="Why it differs, or leave empty and fix the text"
-            value={reasons[screen] ?? ''} maxLength={300} onChange={(e) => onReason(screen, e.target.value)} className="max-md:h-11"
-          />
-        </div>
-      ))}
-    </section>
-  )
-}
-
 function RequirementsPanel({ requirements, tickets, onMove }: {
   requirements: Requirement[]; tickets: SplitDraft[]; onMove: (id: string, key: string) => void
 }) {
@@ -575,23 +559,42 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const [specAdded, setSpecAdded] = useState<string[]>([])
   const [restated, setRestated] = useState<Restated[]>([])
   const [layoutReasons, setLayoutReasons] = useState<Record<string, string>>({})
+  const [notKept, setNotKept] = useState<NotKept[]>([])
   const { mutate: ask, isPending: asking, isError: askFailed } = propose
   const loadingSaved = !proposal && saved !== 'done' && !asking
   const drafting = !loadingSaved && (asking || (!proposal && !askFailed && !savedError))
   const draftSecs = useElapsed(open && !result && drafting)
   const finishSecs = useElapsed(finish.isPending)
 
-  const adopt = useCallback((p: SplitProposal) => {
+  const { reset: resetFinish } = finish
+  /** `before`: the list and the edits the new one replaces (#1416): the person's titles, workflow, start and added tickets stay. */
+  const adopt = useCallback((p: SplitProposal, before?: { original: SplitDraft[]; edited: SplitDraft[]; umbrella: string | null; docsPr: boolean | null }) => {
     setProposal(p)
-    setTickets(p.tickets)
     setRestated(p.restated ?? [])
+    resetFinish()
+    if (before) {
+      const merged = mergeEdits(before.original, before.edited, p.tickets)
+      setTickets(merged.tickets)
+      setNotKept(merged.notKept)
+      setUmbrella(before.umbrella ?? p.umbrella_title)
+      setDocsPr(before.docsPr ?? p.has_ui)
+      return
+    }
+    setTickets(p.tickets)
+    setNotKept([])
     setLayoutReasons({})
     setDocsPr(p.has_ui)
     setUmbrella(p.umbrella_title)
-  }, [])
+  }, [resetFinish])
   const edited = proposal !== null && JSON.stringify(tickets) !== JSON.stringify(proposal.tickets)
-  const runAgain = () => { setConfirmAgain(false); ask(undefined, { onSuccess: adopt }) }
-  // A paid run that replaces the person's edits: ask first when there are edits.
+  const runAgain = () => {
+    setConfirmAgain(false)
+    const before = proposal ? {
+      original: proposal.tickets, edited: tickets, umbrella: umbrella !== proposal.umbrella_title ? umbrella : null, docsPr: docsPr !== proposal.has_ui ? docsPr : null,
+    } : undefined
+    ask(undefined, { onSuccess: (p) => adopt(p, before) })
+  }
+  // A paid run (up to $0.50) that keeps some of the person's edits and says which: ask first when there are edits.
   const askAgain = () => (edited ? setConfirmAgain(true) : runAgain())
 
   // The saved proposal (the one the person saw) first; only "Propose again", or no saved one, runs the agent.
@@ -608,7 +611,7 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
 
   useEffect(() => {
     if (!open || saved !== 'done' || savedError || proposal || asking || askFailed) return
-    ask(undefined, { onSuccess: adopt })
+    ask(undefined, { onSuccess: (p) => adopt(p) })
   }, [open, saved, savedError, proposal, asking, askFailed, ask, adopt])
 
   const flowList = proposal?.flows ?? []
@@ -620,8 +623,8 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
   const hiddenReqs = new Set(notReqs.filter((n) => !ownedIds.has(n.id)).map((n) => n.id)) // #1303: nobody owns it until Undo
   const reqList = (proposal?.requirements ?? []).filter((r) => !hiddenReqs.has(r.id))
   const reqProblems = requirementProblems(reqList, tickets)
-  const needOwner = reqProblems.unassigned.length + reqProblems.doubled.length
-  const valid = tickets.length > 0 && tickets.every((t) => t.title.trim().length > 0) && problems.unassigned.length === 0 && problems.doubled.length === 0
+  const untitled = tickets.flatMap((t, i) => (t.title.trim() ? [] : [i + 1]))
+  const localOk = tickets.length > 0 && untitled.length === 0 && problems.unassigned.length === 0 && problems.doubled.length === 0
     && reqProblems.unassigned.length === 0 && reqProblems.doubled.length === 0 && restated.length === 0
   const decide = useDecideFinding(number, option, proposal?.version ?? '')
   const recheck = useRestatedCheck(number)
@@ -636,7 +639,49 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
       recheck.mutate({ ...buildFinishRequest(option, next, docsPr, umbrella), version: proposal?.version ?? null }, { onSuccess: (c) => setRestated(c.restated) })
     },
   })
-  const request = useMemo(() => buildFinishRequest(option, tickets, docsPr, umbrella, layoutReasons), [option, tickets, docsPr, umbrella, layoutReasons])
+  const request = useMemo(
+    () => buildFinishRequest(option, tickets, docsPr, umbrella, layoutReasons, { version: proposal?.version, fingerprint: proposal?.fingerprint }),
+    [option, tickets, docsPr, umbrella, layoutReasons, proposal?.version, proposal?.fingerprint],
+  )
+  // what Finish would refuse for the tickets on screen, asked of the server (#1416): the count here is what it would refuse.
+  // The reasons for a Layout that differs are not sent: the row that holds the box stays while the person types, and the client counts it as settled.
+  const checkRequest = useMemo(
+    () => buildFinishRequest(option, tickets, docsPr, umbrella, {}, { version: proposal?.version, fingerprint: proposal?.fingerprint }),
+    [option, tickets, docsPr, umbrella, proposal?.version, proposal?.fingerprint],
+  )
+  const sc = useSplitCheck(number, checkRequest, open && proposal !== null && !result)
+  const blockers = sc.check?.blockers ?? []
+  const finishStale = finish.error instanceof HttpError && (finish.error.body as { reason?: string } | null)?.reason === 'stale_split'
+  const stale = sc.check?.stale === true || finishStale
+  const serverOpen = mustFixCount({ blockers, untitled: [], restated: [], layoutReasons })
+  const serverOk = sc.failed || (sc.check !== undefined && !sc.pending && serverOpen === 0 && !sc.check.stale)
+  const valid = localOk && serverOk && !finishStale
+  const localOwners = problems.unassigned.length + problems.doubled.length + reqProblems.unassigned.length + reqProblems.doubled.length
+  const mustFix = sc.failed || !sc.check
+    ? untitled.length + localOwners + restated.length
+    : mustFixCount({ blockers, untitled, restated, layoutReasons })
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  const retake = useTakeShots(number, option, proposal?.version ?? '')
+  // the shots are taken in the background: when they are done the check is asked again, so the blocker goes by itself
+  const shots = useShots(number, option, proposal?.version ?? '', proposal !== null)
+  const shotsRunning = shots.data?.status === 'running'
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    if (shotsRunning) { wasRunning.current = true; return }
+    if (wasRunning.current) { wasRunning.current = false; void qc.invalidateQueries({ queryKey: qk.brief(repo, number) }) }
+  }, [shotsRunning, qc, repo, number])
+  const retakeShots = () => retake.mutate()
+  useEffect(() => { if (sc.check && !sc.pending) setRestated(sc.check.restated) }, [sc.check, sc.pending])
+  const wire = (fid: string, key: string) => setTickets((all) => all.map((t) => (
+    t.key === key ? { ...t, flows: [...new Set([...t.flows, fid])] } : { ...t, flows: t.flows.filter((f) => f !== fid) }
+  )))
+  const dropRef = (ticket: string, criterion: string, rid: string) => setTickets((all) => all.map((t) => (t.key === ticket ? { ...t, body: dropReference(t.body, criterion, rid) } : t)))
+  const editTicket = (key: string, field: 'body' | 'title') => {
+    const el = document.querySelector<HTMLElement>(`[data-testid="split-${field}-${key}"]`)
+    if (typeof el?.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' })
+    el?.focus()
+  }
   const patch = (key: string, p: Partial<SplitDraft>) => setTickets((all) => all.map((t) => (t.key === key ? { ...t, ...p } : t)))
   const remove = (key: string) => setTickets((all) => {
     const gone = all.find((t) => t.key === key)
@@ -707,25 +752,27 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
                 {proposal.paused ? 'The run budget is used up, so this is one ticket made from the brief. Edit it, or raise the budget and try again.' : 'The draft failed, so this is one ticket made from the brief. Edit it as you like.'}
               </p>
             )}
-            {(proposal.warnings ?? []).length > 0 && (
-              <div role="status" data-testid="split-warnings" className="rounded-lg bg-status-warn/10 p-2.5 text-sm text-status-warn-text">
-                <p className="font-medium">We fixed the draft to match your brief:</p>
-                <ul className="list-disc space-y-0.5 pl-5">{(proposal.warnings ?? []).map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}</ul>
-              </div>
-            )}
-            <LayoutProblems problems={proposal.layout_problems ?? {}} reasons={layoutReasons} onReason={(screen, text) => setLayoutReasons((r) => ({ ...r, [screen]: text }))} />
-            <RestatedCriteria items={restated} busy={decide.isPending || recheck.isPending} onDrop={dropRestated} onReopen={reopenRestated} />
+            <FinishChecks
+              tickets={tickets} blockers={blockers} restated={restated} warnings={proposal.warnings ?? []} notes={proposal.notes ?? []} untitled={untitled}
+              stale={stale} checking={sc.pending} failed={sc.failed} layoutReasons={layoutReasons} busy={decide.isPending || recheck.isPending || asking}
+              retaking={retake.isPending || shotsRunning} onReason={(screen, text) => setLayoutReasons((r) => ({ ...r, [screen]: text }))} onGive={moveRequirement} onWire={wire} onDropRef={dropRef}
+              onEdit={editTicket} onRetake={retakeShots} onAgain={runAgain} onDropRestated={dropRestated} onReopenRestated={reopenRestated}
+            />
+            <MergeNotice
+              items={notKept} onDismiss={() => setNotKept([])}
+              onUseText={(n) => { setTickets((all) => all.map((t) => (t.key === n.ticket ? { ...t, body: n.body ?? t.body } : t))); setNotKept((all) => all.filter((x) => x.id !== n.id)) }}
+            />
             <div className="flex flex-wrap items-center justify-end gap-2">
               <span className="mr-auto text-xs text-muted-foreground">Saved proposal</span>
               {confirmAgain ? (
                 <div role="alert" data-testid="split-again-confirm" className="flex flex-wrap items-center gap-2 text-sm">
-                  <span>Replace your edits with a new draft? Costs up to $0.50.</span>
-                  <Button size="sm" className="max-md:h-11" data-testid="split-again-yes" onClick={runAgain}>Replace</Button>
-                  <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => setConfirmAgain(false)}>Keep my edits</Button>
+                  <span>Make the list again? Costs up to $0.50. Your titles, workflow, “start now” and added tickets are kept; edited text is not (you can put it back).</span>
+                  <Button size="sm" className="max-md:h-11" data-testid="split-again-yes" onClick={runAgain}>Make the list again</Button>
+                  <Button variant="outline" size="sm" className="max-md:h-11" onClick={() => setConfirmAgain(false)}>Cancel</Button>
                 </div>
               ) : (
-                <Hint text="Runs the agent again (up to $0.50) and replaces the tickets below, with your edits.">
-                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="split-again" onClick={askAgain}>Propose again</Button>
+                <Hint text="Runs the agent again (up to $0.50). Your titles, workflow, “start now” and added tickets are kept; what is not kept is listed.">
+                  <Button variant="outline" size="sm" className="max-md:h-11" data-testid="split-again" onClick={askAgain}>Make the list again</Button>
                 </Hint>
               )}
             </div>
@@ -799,14 +846,13 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
             </>
           ) : (
             <>
-              {restated.length > 0 && (
-                <p data-testid="finish-needs-restated" className="self-center text-sm text-status-fail-text max-md:w-full">
-                  {restated.length} criteri{restated.length === 1 ? 'on restates' : 'a restate'} a settled finding
+              {stale ? (
+                <p data-testid="finish-needs-fresh" className="self-center text-sm text-status-fail-text max-md:w-full">
+                  The design changed after this list was made: make the list again
                 </p>
-              )}
-              {needOwner > 0 && (
-                <p data-testid="finish-needs-owner" className="self-center text-sm text-status-fail-text max-md:w-full">
-                  {needOwner} requirement{needOwner === 1 ? ' needs' : 's need'} an owner
+              ) : mustFix > 0 && (
+                <p data-testid="finish-needs-fix" className="self-center text-sm text-status-fail-text max-md:w-full">
+                  {mustFix} thing{mustFix === 1 ? '' : 's'} to fix before Finish
                 </p>
               )}
               <Button variant="outline" className="max-md:h-11" onClick={() => onOpenChange(false)} disabled={finish.isPending}>Cancel</Button>
