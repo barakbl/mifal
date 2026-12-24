@@ -30,16 +30,31 @@ class Clock:
 
 
 class LimitedAgent:
-    """Wraps the fake agent: the first `times` calls of `node` are refused by the usage limit."""
+    """Wraps the fake agent: the first `times` calls of `node` are refused by the usage limit.
 
-    def __init__(self, inner, node: str, message: str = MSG, times: int = 1, clock: Clock | None = None) -> None:
+    `together` is a meeting point for tests with several runs: a refused call waits until that many calls
+    of `node` have arrived, then all are refused. So every run is at its agent before the limit begins:
+    none slips through to the real agent, none is still queued when the scheduler stops starting runs.
+    `times` must be at least `together`.
+    """
+
+    def __init__(
+        self, inner, node: str, message: str = MSG, times: int = 1, clock: Clock | None = None, together: int = 1
+    ) -> None:
         self.inner, self.node, self.message, self.left, self.clock = inner, node, message, times, clock
+        self.together = together
+        self.arrived = 0
+        self.met = asyncio.Event()
         self.calls: list[tuple[str, str]] = []
 
     async def run(self, req, on_trace):
         self.calls.append((req.node_name, req.prompt))
         if req.node_name == self.node and self.left > 0:
             self.left -= 1
+            self.arrived += 1
+            if self.arrived >= self.together:
+                self.met.set()
+            await self.met.wait()
             return AgentResult(
                 status="usage_limited", error=self.message, limit_until=ul.parse_reset(self.message, self.clock()),
             )
@@ -267,17 +282,18 @@ def test_no_time_in_the_message_waits_30_minutes_then_backs_off(tmp_path):
 
 def test_one_start_and_one_end_notification_for_many_runs(tmp_path):
     async def main():
-        h, clock, agent = _harness(tmp_path)
-        agent.left = 2
+        h, clock, agent = _harness(tmp_path, runtime_settings={"max_concurrent": 2})
+        agent.left = agent.together = 2  # both runs reach the Coder before the limit begins
         await h.rt.start()
-        h.issue("One")
-        h.issue("Two")
-        await settle(h)
+        a, b = h.issue("One"), h.issue("Two")
+        await h.rt.sync_now()
+        await wait_for(lambda: all(h.record(n).wait_reason == "usage_limit" for n in (a, b)))
         limit = h.rt.usage_limit
         since = limit.since
         assert since is not None and limit.active()
         clock.at = datetime(2026, 12, 4, 19, 21, 1, tzinfo=JLM)
-        await h.rt.tick()
+        # the running scheduler ends the window and resumes both; a tick by hand next to it could resume a run twice
+        await wait_for(lambda: all(h.record(n).seq >= 2 for n in (a, b)))
         assert not limit.end()  # the first runtime to tick already ended the window
         await h.rt.stop()
 
