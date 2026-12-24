@@ -19,6 +19,7 @@ from typing import Any
 from PIL import Image, ImageChops
 
 from . import design_changes as dc
+from . import design_screens as dsc
 from .design_shots import plan_shots, read_index, take_shots
 from .runtime import design_state as ds
 from .runtime.runindex import now_iso
@@ -303,6 +304,7 @@ def screen_list(
     """Every screen of the brief with its status (docs/design-studio.md): approved, not needed (every state overridden),
     has open items (an open item on the list, or reopened by a screenshot diff), or not reviewed."""
     appr, stored = approved(design, option), of_option(design, option)
+    unknown = any(dsc.is_unknown(c) for c in dc.items(design, option))  # a change on no known screen is open for the whole design
     by_screen: dict[str, list[Any]] = {}
     for item in plan_shots(brief):
         by_screen.setdefault(item.screen, []).append(item)
@@ -330,7 +332,7 @@ def screen_list(
             reason = str(reopened.get("reason", "")) if isinstance(reopened, dict) else ""
         else:
             status, version = "not reviewed", ""
-            reason = "reviewed, nothing open: approve it" if reviewed else ""
+            reason = "reviewed, nothing open: approve it" if reviewed and not unknown else ""
         out.append(ScreenStatus(
             screen=screen, status=status, reason=reason, version=version, states=states, open_items=todo,  # type: ignore[arg-type]
             approved_items=sum(1 for c in open_items(design, option, screen) if c.get("status") == "approved"),

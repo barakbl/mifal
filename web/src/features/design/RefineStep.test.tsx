@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import type { DesignOptionState, DesignVersion, FinishGate, Pin, ReviewState, ScreensState, ShotsState, StudioJob, StudioState } from '@/lib/api/types'
 import DesignStudioPage from './DesignStudioPage'
 
@@ -100,6 +100,64 @@ describe('the Refine step', () => {
     expect(screen.getByTestId('apply-hint')).toHaveTextContent('Makes v3. Up to $2.00 · review runs after.')
     expect(screen.getByTestId('pin-source-p1')).toHaveTextContent('Chat')
     expect(screen.getByTestId('pin-source-p2')).toHaveTextContent('UI review')
+  })
+
+  it('asks before it reopens the approved screens that the approved changes are about, and applies after Reopen and apply', async () => {
+    m.listPins.mockResolvedValue([pin('p1', { screen: 'Board' })])
+    const frozen = new HttpError(409, 'p1 is about Board, which is approved: reopen the screen first', { reason: 'screen_frozen', screens: ['Board', 'Save dialog'] })
+    m.applyDesignChanges = vi.fn().mockRejectedValueOnce(frozen).mockResolvedValue(job())
+    renderPage()
+    const apply = await screen.findByTestId('apply-changes')
+    await waitFor(() => expect(apply).toBeEnabled())
+    await userEvent.click(apply)
+    const ask = await screen.findByTestId('reopen-apply')
+    expect(ask).toHaveTextContent('These changes are about 2 approved screens. Reopen them and apply?')
+    expect(screen.getByTestId('reopen-apply-screens')).toHaveTextContent('BoardSave dialog')
+    expect(screen.getByTestId('reopen-apply-confirm')).toHaveTextContent('Reopen and apply')
+    expect(screen.getByTestId('reopen-apply-cancel')).toHaveTextContent('Cancel')
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(m.applyDesignChanges).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByTestId('reopen-apply-confirm'))
+    await waitFor(() => expect(m.applyDesignChanges).toHaveBeenLastCalledWith('test', 9, 'a', { version: 'v2', reopen: ['Board', 'Save dialog'] }))
+    await waitFor(() => expect(screen.queryByTestId('reopen-apply')).toBeNull())
+  })
+
+  it('Cancel on the reopen question starts nothing, and one screen reads in the singular', async () => {
+    m.listPins.mockResolvedValue([pin('p1', { screen: 'Board' })])
+    m.applyDesignChanges = vi.fn().mockRejectedValue(new HttpError(409, 'frozen', { reason: 'screen_frozen', screens: ['Board'] }))
+    renderPage()
+    const apply = await screen.findByTestId('apply-changes')
+    await waitFor(() => expect(apply).toBeEnabled())
+    await userEvent.click(apply)
+    expect(await screen.findByTestId('reopen-apply')).toHaveTextContent('These changes are about 1 approved screen. Reopen it and apply?')
+    await userEvent.click(screen.getByTestId('reopen-apply-cancel'))
+    await waitFor(() => expect(screen.queryByTestId('reopen-apply')).toBeNull())
+    expect(m.applyDesignChanges).toHaveBeenCalledTimes(1)
+  })
+
+  it('any other refusal of an Apply is still a toast, not a question', async () => {
+    m.listPins.mockResolvedValue([pin('p1', { screen: 'Board' })])
+    m.applyDesignChanges = vi.fn().mockRejectedValue(new HttpError(409, 'p7 is not on a known screen: choose its screen first', { reason: 'screen_unknown' }))
+    renderPage()
+    const apply = await screen.findByTestId('apply-changes')
+    await waitFor(() => expect(apply).toBeEnabled())
+    await userEvent.click(apply)
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not apply the changes', { description: 'p7 is not on a known screen: choose its screen first' }))
+    expect(screen.queryByTestId('reopen-apply')).toBeNull()
+  })
+
+  it('shows a change that is not on a known screen with the written name, and lets you choose the screen', async () => {
+    m.listPins.mockResolvedValue([pin('p1', { screen: 'experiment-runing', screen_unknown: true, status: 'proposed', source: 'ux' })])
+    m.patchPin = vi.fn().mockResolvedValue(pin('p1', { screen: 'Board' }))
+    renderPage()
+    const box = await screen.findByTestId('pin-unknown-p1')
+    expect(box).toHaveTextContent('Not on a known screen')
+    expect(box).toHaveTextContent('written as “experiment-runing”')
+    expect(screen.queryByTestId('jump-p1')).toBeNull()
+    const choose = screen.getByTestId('choose-screen-p1')
+    expect([...(choose as HTMLSelectElement).options].map((o) => o.text)).toEqual(['Choose the screen…', 'Board', 'Save dialog'])
+    await userEvent.selectOptions(choose, 'Board')
+    await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { screen: 'Board' }))
   })
 
   it('marks the sent changes Applying and the ones added since Next round, and lets you keep working', async () => {

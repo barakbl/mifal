@@ -38,6 +38,7 @@ from . import design_changes as dc
 from . import design_docs as dd
 from . import design_documents as ddoc
 from . import design_rules as rules
+from . import design_screens as dsc
 from . import design_selfcheck as sc
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from .design_brief import (
@@ -1081,8 +1082,12 @@ class DesignReview:
             "shots, and you never report it.", "",
         ]
         groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        names: dict[str, list[str]] = {}
         for s in shots:
             groups.setdefault((str(s.get("screen", "")), str(s.get("state", ""))), []).append(s)
+            seen = names.setdefault(str(s.get("screen", "")), [])
+            if s.get("state") and s["state"] not in seen:
+                seen.append(str(s["state"]))
         for (screen, state), group in groups.items():
             lines.append(f"### {screen}" + (f" · {state}" if state else ""))
             for s in group:
@@ -1092,6 +1097,10 @@ class DesignReview:
                 )
             lines.append("")
         lines += [
+            "## Names", "",
+            "Write the `screen` and `state` of a finding exactly as in this list: not the `data-screen` value, not a shortened "
+            "or re-cased form (a finding on a name that is not here is shown to the person as not on a known screen).",
+            *[f"- screen “{screen}”" + (f"; states: {', '.join(f'“{st}”' for st in states)}" if states else "") for screen, states in names.items()], "",
             "## Coverage", "",
             "Open at least one desktop shot and one 360 shot of every screen listed above, and an `iphone-open` shot where "
             "one is listed (the first shot of each viewport is enough), and list what you opened in `shots_opened` (`screen` and `viewport`). On a phone a screen is "
@@ -1301,18 +1310,28 @@ class DesignReview:
             self._update(design, option, version, rid, status="failed", reviewers=refs, error="; ".join(failed)[:500])
 
     @staticmethod
-    def _contradiction_shot(c: dict[str, Any], in_scope: list[dict[str, Any]], frozen: Any) -> dict[str, str] | None:
-        """Where a contradiction goes: the shot it names; else the first shot of its screen; else the whole page (a
-        contradiction with a document is kept even when its shot is unknown). None for a frozen (approved) screen."""
-        screen = _one_line(str(c.get("screen", "")), 120)
-        if screen and da.screen_key(frozen, screen) is not None:
+    def _contradiction_shot(
+        c: dict[str, Any], in_scope: list[dict[str, Any]], frozen: Any, screens: dict[str, tuple[str, ...]] | None = None,
+    ) -> dict[str, str] | None:
+        """Where a contradiction goes. Its screen and state are first matched to the brief's names (`dsc.resolve`, as for a
+        finding). None for a frozen (approved) screen. A name that matches no screen is kept as written, with its viewport and
+        theme, so it shows as "Not on a known screen". Else the shot it names; else the first shot of its screen; else, for a
+        known screen with no shot in scope, its resolved names; else the whole page (a contradiction with a document is kept even when its shot is unknown). `c` is already cut and redacted."""
+        written = str(c.get("screen", ""))
+        screen, state, known = dsc.resolve(screens or {}, frozen, written, str(c.get("state", "")))
+        if screen and known and da.screen_key(frozen, screen) is not None:
             return None
-        if sc.names_shot(c, in_scope):
-            return {k: _one_line(str(c.get(k, "")), 120) for k in ("screen", "state", "viewport", "theme")}
+        got = {"screen": screen, "state": state, "viewport": str(c.get("viewport", "")), "theme": str(c.get("theme", ""))}
+        if screen and not known:
+            return got
+        if sc.names_shot({**c, "screen": screen, "state": state}, in_scope):
+            return got
         mine = [s for s in in_scope if screen and da.screen_key({str(s["screen"])}, screen) is not None]
         if mine:
             s = mine[0]
             return {"screen": str(s["screen"]), "state": str(s.get("state", "")), "viewport": str(s["viewport"]), "theme": str(s["theme"])}
+        if screen in (screens or {}):
+            return got  # a known, open screen with no shot in this round's scope keeps the brief's name
         return {"screen": "", "state": "", "viewport": "", "theme": ""}
 
     # -- the merge step ---------------------------------------------------------------------------------
@@ -1409,6 +1428,7 @@ class DesignReview:
         cands: list[dict[str, Any]] = []
         no_shot = skipped_nice = 0
         frozen = da.frozen_screens(design, option)
+        screens = {sc_.name: tuple(sc_.states) for sc_ in brief.screens}
         for agent, f in found:
             summary = red.text(str(f.get("summary", ""))).strip()[:FINDING_CHARS]
             if not summary:
@@ -1418,10 +1438,15 @@ class DesignReview:
                 if warning not in warnings:
                     warnings.append(warning)
                 continue
-            if in_scope is not None and not sc.names_shot(f, in_scope):  # a finding must name the shot it is about
-                no_shot += 1
-                continue
-            if da.screen_key(frozen, str(f.get("screen", ""))) is not None:
+            screen, state, known = dsc.resolve(
+                screens, frozen, _one_line(red.text(str(f.get("screen", ""))), 120), _one_line(red.text(str(f.get("state", ""))), 120),
+            )  # the brief's own name, however the reviewer wrote it (#1412)
+            if in_scope is not None:  # a finding must name the shot it is about: by its resolved names, a name that is none of the brief's by viewport and theme only
+                named = sc.names_shot({**f, "screen": screen, "state": state}, in_scope) if known else sc.names_viewport(f, in_scope)
+                if not named:
+                    no_shot += 1
+                    continue
+            if known and da.screen_key(frozen, screen) is not None:
                 continue  # an approved screen is frozen: nobody reviews it
             if not first and f.get("severity") not in ("blocking", "should_fix"):
                 skipped_nice += 1  # after round 1 the bar is higher: nice-to-haves are dropped (and counted)
@@ -1431,7 +1456,7 @@ class DesignReview:
                 "source": agent, "text": summary, "fix": red.text(str(f.get("fix", "")).strip())[:2000],
                 "severity": f.get("severity") if f.get("severity") in SEVERITIES else "should_fix",
                 "selector": selector if parse_selector(selector) is not None else FALLBACK_SELECTOR,
-                "screen": _one_line(red.text(str(f.get("screen", ""))), 120), "state": _one_line(red.text(str(f.get("state", ""))), 120),
+                "screen": screen, "state": state,
                 "viewport": _one_line(str(f.get("viewport", "")), 20), "theme": _one_line(str(f.get("theme", "")), 20),
             })
         quoted: set[str] = set()
@@ -1439,7 +1464,8 @@ class DesignReview:
         warnings.extend(dropped_warnings)
         for agent, c, document in valid:
             quoted.add(document)
-            shot = self._contradiction_shot(c, in_scope or [], frozen)
+            written = {k: _one_line(red.text(str(c.get(k, ""))), 120) for k in ("screen", "state", "viewport", "theme")}
+            shot = self._contradiction_shot(written, in_scope or [], frozen, screens)
             if shot is None:
                 continue  # an approved screen is frozen: nobody reviews it
             selector = str(c.get("selector", "")).strip()

@@ -10,14 +10,16 @@ import { shotUrl } from '@/lib/api/client'
 import type { Pin } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { type CardFilter, type ScreenCard, approvable, approvedTotal, approveNotice, cardsOf, failLine, filterCounts, matches, sameScreen, startWhy, toApprove } from './approveModel'
+import { type CardFilter, type ScreenCard, approvable, approvedTotal, approveNotice, cardsOf, failLine, filterCounts, matches, sameScreen, startWhy, toApprove, unknownScreenPins } from './approveModel'
 import { ApproveNotice, RunReviewButton, TakeShotsButton } from './ApproveNotice'
 import { type DropLists, DropDialog } from './DropDialog'
 import { ApplyFirst, DroppedLine } from './DropNotices'
-import { useApplyChanges, useDecideFinding, useFinishGate, useScreenApproval, useScreens, useShotOverride, useUndoDrop } from './hooks'
+import { ReopenApplyConfirm } from './ReopenApplyConfirm'
+import { useApplyChanges, useDecideFinding, useFinishGate, usePatchPin, useScreenApproval, useScreens, useShotOverride, useUndoDrop } from './hooks'
 import { useApproveMany } from './useApproveMany'
 import { ReviewBadge } from './ReviewBadge'
 import { ScreenChanges } from './ScreenChanges'
+import { UnknownScreenChanges } from './UnknownScreenChanges'
 
 const FILTERS: { id: CardFilter; label: string }[] = [
   { id: 'all', label: 'All' }, { id: 'to-approve', label: 'To approve' }, { id: 'reopened', label: 'Reopened' },
@@ -106,6 +108,7 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
   const approval = useScreenApproval(number, option)
   const many = useApproveMany(number, option)
   const decide = useDecideFinding(number, option, version)
+  const patchPin = usePatchPin(number, option, version)
   const apply = useApplyChanges(number, option)
   const undo = useUndoDrop(number, option)
   /** the approval waiting for the owner's answer on what to do with open changes: the screens with changes and the clean ones */
@@ -184,6 +187,7 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
       {approvedCount > 0 && (
         <ApplyFirst count={approvedCount} why={applyWhy} pending={apply.isPending} onApply={() => apply.mutate(version, { onSuccess: () => onRefine?.() })} />
       )}
+      <ReopenApplyConfirm ask={apply.ask} pending={apply.isPending} onConfirm={() => apply.confirmReopen({ onSuccess: () => onRefine?.() })} onCancel={apply.cancelReopen} />
       {screensQ.data?.dropped && (
         <DroppedLine dropped={screensQ.data.dropped} why={!editable ? lockedReason : null} pending={undo.isPending} onUndo={() => undo.mutate(screensQ.data!.dropped!.batch)} />
       )}
@@ -199,6 +203,10 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
           </Button>
         </DisabledReason>
       </div>
+      <UnknownScreenChanges
+        pins={unknownScreenPins(pins)} choices={cards.map((c) => c.screen)} editable={editable} busy={patchPin.isPending}
+        onChoose={(p, screen) => patchPin.mutate({ id: p.id, body: { screen } })}
+      />
       {many.progress && (many.running || many.progress.failed) && (
         <div className="space-y-2">
           <p role="status" data-testid="approve-progress" className={cn('break-words text-sm [overflow-wrap:anywhere]', many.progress.failed ? 'text-status-fail-text' : 'text-muted-foreground')}>

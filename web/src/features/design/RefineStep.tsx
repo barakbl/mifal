@@ -11,6 +11,7 @@ import { repoPath, useRepoId } from '@/lib/repo'
 import { AssumptionsCard } from './AssumptionsCard'
 import { RaiseBudgetDialog } from './BudgetBar'
 import { ChangesPanel } from './ChangesPanel'
+import { ReopenApplyConfirm } from './ReopenApplyConfirm'
 import { DemoCard } from './DemoCard'
 import { FeedbackChat } from './FeedbackChat'
 import {
@@ -19,7 +20,7 @@ import {
 } from './hooks'
 import { Failed, JobsList } from './JobParts'
 import { InspectorBox } from './InspectorBox'
-import { applyPreview, briefScreenStates, demoHash, focusSearch, type PinClick, type ScreenState } from './pins'
+import { applyPreview, briefScreenStates, demoHash, focusSearch, screenNames, type PinClick, type ScreenState } from './pins'
 import { optionLabel } from './options'
 import { refineNext } from './refineNext'
 import { PublishDialog } from './PublishDialog'
@@ -151,6 +152,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
 
   return (
     <div className="space-y-4" data-testid="design-canvas">
+      <ReopenApplyConfirm ask={apply.ask} pending={apply.isPending} onConfirm={() => apply.confirmReopen({ onSuccess: () => setPicked(null) })} onCancel={apply.cancelReopen} />
       <header className="space-y-0.5">
         <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
           <span data-testid="option-title">{optionLabel({ id: option, name })}</span>
@@ -235,6 +237,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
           onJump={(p) => { setSel({ screen: p.screen ?? '', state: p.state ?? '' }); setFocused(p.id) }}
           onSaveDraft={() => undefined} onCancelDraft={() => undefined}
           onHold={(p, status) => patchPin.mutate({ id: p.id, body: { status } })}
+          screenChoices={screenNames(screens)} onChooseScreen={(p, screen) => patchPin.mutate({ id: p.id, body: { screen } })}
           onDecide={(p, action, reason) => decide.mutate({ id: p.id, body: { action, ...(reason ? { reason } : {}) } })}
           onBulk={(body) => decideMany.mutate(body)}
           empty={(

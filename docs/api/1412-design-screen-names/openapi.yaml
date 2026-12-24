@@ -1,0 +1,99 @@
+openapi: 3.1.0
+info:
+  title: Design Studio screen names and reopen-and-apply
+  version: '1412'
+paths:
+  /api/repos/{repo}/issues/{number}/design/options/{option}/apply:
+    post:
+      parameters: &base
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+        - {name: option, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: {type: string, pattern: '^v[1-9][0-9]{0,3}$'}
+                note: {type: string, maxLength: 2000}
+                reopen:
+                  type: array
+                  maxItems: 200
+                  items: {type: string}
+                  default: []
+                  description: Approved screens the person agreed to reopen.
+            example: {version: v2, reopen: [Experiment running]}
+      responses:
+        '202':
+          description: The Apply job started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, kind, status]
+                properties:
+                  id: {type: string}
+                  kind: {type: string}
+                  status: {type: string}
+              example: {id: j4, kind: apply, status: running}
+        '409':
+          description: Nothing started.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [detail]
+                properties:
+                  detail: {type: string}
+                  reason: {type: string, description: 'screen_frozen, screen_unknown or an existing reason'}
+                  screens: {type: array, items: {type: string}, description: Only with screen_frozen.}
+              examples:
+                frozen:
+                  value: {detail: 'p3 is about Experiment running, which is approved: reopen the screen first', reason: screen_frozen, screens: [Experiment running]}
+                unknown:
+                  value: {detail: 'p7 is not on a known screen: choose its screen first', reason: screen_unknown}
+  /api/repos/{repo}/issues/{number}/design/options/{option}/versions/{version}/pins/{pin_id}:
+    patch:
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+        - {name: option, in: path, required: true, schema: {type: string}}
+        - {name: version, in: path, required: true, schema: {type: string}}
+        - {name: pin_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: {type: [string, 'null'], enum: [approved, proposed, null]}
+                text: {type: [string, 'null'], maxLength: 1000}
+                screen: {type: [string, 'null'], maxLength: 200, description: An exact screen name of the brief.}
+            example: {screen: Experiment running}
+      responses:
+        '200':
+          description: The change. screen_unknown is new and also appears in the pins list and decision responses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, screen, screen_unknown]
+                properties:
+                  id: {type: string}
+                  screen: {type: string}
+                  screen_unknown: {type: boolean}
+              example: {id: p7, screen: Experiment running, screen_unknown: false}
+        '422':
+          description: Not a screen of the brief.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail: {type: string}
+                  reason: {type: string}
+              example: {detail: Nowhere is not a screen of the brief, reason: bad_pin}

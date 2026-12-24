@@ -104,6 +104,13 @@ def names_shot(shot: Any, shots: list[dict[str, Any]]) -> bool:
     return shot_mismatch(shot, shots) == ""
 
 
+def names_viewport(shot: Any, shots: list[dict[str, Any]]) -> bool:
+    """Whether `shot` has the viewport and theme of one of the taken shots (its screen is not checked: it is not on a known screen)."""
+    if not isinstance(shot, dict):
+        return False
+    return any(_viewport(s.get("viewport")) == _viewport(shot.get("viewport")) and _theme(s.get("theme")) == _theme(shot.get("theme")) for s in shots)
+
+
 def touched_screens(
     design: Path, option: str, before: str | None, check: Path, after_shots: list[dict[str, Any]], applied: list[dict[str, Any]],
 ) -> list[str]:

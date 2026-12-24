@@ -479,12 +479,15 @@ window.addEventListener('hashchange',show);show();
 def _review_default(prompt: str) -> _Base:
     """The review jobs (design_review.py): the prompt says which reviewer it is. Flags in the prompt (the brief's open
     questions): `[fake:no-findings]` (a clean review), `[fake:review-fail]` (the UX reviewer's job fails), `[fake:blocking]` (the first finding is blocking),
-    `[fake:unreachable]` (one more finding says a state cannot be reached from the demo's links)."""
+    `[fake:unreachable]` (one more finding says a state cannot be reached from the demo's links),
+    `[fake:ux-slug-names]` (the UX reviewer writes the screen as its `data-screen` slug)."""
     agent = "ux" if "Reviewer: ux" in prompt else "ui"
     if agent == "ux" and "[fake:review-fail]" in prompt:
         return _Base(text="", error="Fake review failure")
     m = re.search(r"^### (.+?)(?: · (.+))?$", prompt, re.M)
     screen, state = (m.group(1), m.group(2) or "") if m else ("", "")
+    if agent == "ux" and "[fake:ux-slug-names]" in prompt:  # the UX reviewer writes `main-screen`, the brief says "Main screen" (#1412)
+        screen, state = re.sub(r"[^a-z0-9]+", "-", screen.lower()).strip("-"), state.lower()
     findings: list[dict[str, Any]] = []
     if "[fake:no-findings]" not in prompt:
         findings = [
@@ -545,12 +548,13 @@ def _fake_screen(prompt: str) -> str:
 
 def _fake_contradiction(prompt: str, screen: str, state: str) -> dict[str, Any]:
     """`[fake:contradiction]`: the demo says 6 to 60 against `docs/lab.md` (`-bad-quote`: a quote that is in no document;
-    `-noshot`: it names a screen with no shot)."""
+    `-noshot`: it names a screen with no shot; `-slug`: it writes its screen as a slug)."""
     return {
         "document": "docs/lab.md",
         "quote": "tickets can be any number" if "[fake:contradiction-bad-quote]" in prompt else FAKE_QUOTE,
         "demo": "The demo lets an experiment take 6 to 60 tickets",
-        "fix": "Use 10 to 60", "screen": "Nowhere" if "[fake:contradiction-noshot]" in prompt else screen,
+        "fix": "Use 10 to 60", "screen": "Nowhere" if "[fake:contradiction-noshot]" in prompt
+        else screen.lower().replace(" ", "-") if "[fake:contradiction-slug]" in prompt else screen,
         "state": "" if "[fake:contradiction-noshot]" in prompt else state, "viewport": "desktop", "theme": "light", "selector": "#main",
     }
 

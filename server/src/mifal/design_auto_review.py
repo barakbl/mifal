@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import design_approvals as da
 from . import design_changes as dc
+from . import design_screens as dsc
 from .runtime import design_state as ds
 from .schemas import DesignSettings, ScreenStatus
 from .studio import StudioError
@@ -89,7 +90,8 @@ def badges(design: Path, option: str, screens: list[ScreenStatus]) -> None:
             continue
         version = str(last.get("version", ""))
         found = any(
-            c.get("source") in ("ui", "ux") and c.get("review") == last.get("id") and da.screen_key({s.screen}, str(c.get("screen", ""))) is not None
+            c.get("source") in ("ui", "ux") and c.get("review") == last.get("id")
+            and (da.screen_key({s.screen}, str(c.get("screen", ""))) is not None or dsc.is_unknown(c))  # not on a known screen: open for every screen
             for c in items
         )
         touched = any(

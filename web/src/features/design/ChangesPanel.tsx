@@ -102,7 +102,7 @@ function ReasonForm({ id, label, confirm, busy, onSubmit, onCancel }: {
   )
 }
 
-function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, bringLabel, job, onSelect, onFocus, onJump, onDecide, onHold }: {
+function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, bringLabel, job, screenChoices, onChooseScreen, onSelect, onFocus, onJump, onDecide, onHold }: {
   pin: Pin; index: number; focused: boolean; editable: boolean; busy: boolean; selected: boolean
   /** the status filter shows only carried or only rejected changes: they can be ticked, to undo them together */
   canSelectUndo: boolean
@@ -110,6 +110,9 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
   bringLabel?: string
   /** an Apply is running: its start */
   job: { startedAt: string } | null
+  /** the brief's screens: a change that is not on a known screen is given one of them */
+  screenChoices: string[]
+  onChooseScreen?: (screen: string) => void
   onSelect: (on: boolean) => void; onFocus: () => void; onJump: () => void
   onDecide: (action: DecisionAction, reason?: string) => void; onHold: (status: 'approved' | 'proposed') => void
 }) {
@@ -119,7 +122,8 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
   const decidable = editable && (pin.status === 'proposed' || pin.status === 'approved')
   const undoable = editable && (pin.status === 'carried' || pin.status === 'rejected')
   const long = pin.text.length > LONG
-  const where = [pin.screen, pin.state, viewportLabel(pin.viewport, pin.viewport ?? '')].filter(Boolean).join(' · ')
+  const unknown = pin.screen_unknown === true
+  const where = [unknown ? '' : pin.screen, unknown ? '' : pin.state, viewportLabel(pin.viewport, pin.viewport ?? '')].filter(Boolean).join(' · ')
   const bumps = pin.bumps ?? 0
   return (
     <li
@@ -160,6 +164,26 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
           </Hint>
         )}
       </div>
+      {unknown && (
+        <div data-testid={`pin-unknown-${pin.id}`} className="space-y-1.5">
+          <p className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="rounded-full bg-status-warn/15 px-2 py-0.5 font-medium text-status-warn-text">Not on a known screen</span>
+            <span className="min-w-0 break-words text-muted-foreground">written as “{pin.screen}”</span>
+          </p>
+          {editable && onChooseScreen && screenChoices.length > 0 && (
+            <label className="grid gap-1 text-xs font-medium">
+              Screen
+              <select
+                data-testid={`choose-screen-${pin.id}`} value="" disabled={busy} onChange={(e) => e.target.value && onChooseScreen(e.target.value)}
+                className="h-8 w-full min-w-0 rounded-lg border bg-background px-2 text-xs font-normal max-md:h-11 max-md:text-sm"
+              >
+                <option value="">Choose the screen…</option>
+                {screenChoices.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
       {(where || pin.version) && (
         <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           {where && <span data-testid={`pin-where-${pin.id}`} className="break-words">{where}</span>}
@@ -196,7 +220,7 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
       )}
       {pin.reason && <p className="text-xs text-muted-foreground" data-testid={`pin-reason-${pin.id}`}>{pin.status === 'rejected' ? 'Why: ' : ''}{pin.reason}</p>}
       {pin.bring_from && <p className="text-xs text-muted-foreground" data-testid={`pin-bring-${pin.id}`}>Bring an idea over from {bringLabel ?? `Option ${pin.bring_from.option.toUpperCase()}`}</p>}
-      {pin.screen && (
+      {pin.screen && !unknown && (
         <Button variant="ghost" size="sm" className="-ml-2 max-md:h-11" data-testid={`jump-${pin.id}`} onClick={onJump}>
           <CrosshairIcon /> Show in the demo
         </Button>
@@ -275,7 +299,7 @@ function Select({ id, label, value, options, onChange }: {
 
 export function ChangesPanel({
   pins, loading, error, editable, draft, saving, focused, deciding, onFocus, onJump, onSaveDraft, onCancelDraft, onHold, onDecide, onBulk,
-  bringChoices = [], blocked, job = null, statusRequest = null, empty, foot, children,
+  bringChoices = [], screenChoices = [], onChooseScreen, blocked, job = null, statusRequest = null, empty, foot, children,
 }: {
   pins: Pin[]; loading: boolean; error: string | null
   /** changes can be added and decided only on the version you can still change (the latest one) */
@@ -287,6 +311,9 @@ export function ChangesPanel({
   onBulk: (body: BulkDecisionRequest) => void
   /** the other built options of this round: a change can ask to bring an idea over from one of them */
   bringChoices?: { id: string; label: string }[]
+  /** the brief's screen names, and what choosing one for a change that is not on a known screen does (#1412) */
+  screenChoices?: string[]
+  onChooseScreen?: (pin: Pin, screen: string) => void
   /** why nothing can be changed here, when it is not just an old version */
   blocked?: 'needsPick' | 'archived'
   /** an Apply is running (its start): the approved changes say Applying, the ones added since say Next round */
@@ -394,6 +421,7 @@ export function ChangesPanel({
               <Item
                 key={p.id} pin={p} index={pins.indexOf(p)} focused={focused === p.id} editable={editable} busy={deciding} canSelectUndo={undoFilter}
                 bringLabel={p.bring_from ? bringChoices.find((c) => c.id === p.bring_from?.option)?.label : undefined} job={job}
+                screenChoices={screenChoices} onChooseScreen={onChooseScreen ? (screen) => onChooseScreen(p, screen) : undefined}
                 selected={selected.includes(p.id)} onSelect={(on) => toggle(p.id, on)} onFocus={() => onFocus(p.id)} onJump={() => onJump(p)}
                 onDecide={(action, reason) => onDecide(p, action, reason)} onHold={(status) => onHold(p, status)}
               />
