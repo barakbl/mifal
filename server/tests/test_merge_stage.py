@@ -147,6 +147,7 @@ def test_a_conflict_is_rebased_tested_force_pushed_and_merged(live, stage_env):
         "Rebase", "Resolve conflict (Coder)", "Local checks", "Tests", "Push", "Checks", "Merge"]
     assert len(resolver.requests) == 1 and resolver.requests[0].role == "coder"
     assert "README.md" in resolver.requests[0].prompt
+    assert f"## Time limit\n\nThis step has {resolver.requests[0].timeout_s // 60} minutes." in resolver.requests[0].prompt  # #1392
     # only the tests of the PR's files (test_feature.py imports feature.py; test_other.py is itself changed), not the
     # whole suite: test_unrelated.py stays out
     assert [c for c, _ in ran] == [f"{PYTEST} tests/test_feature.py tests/test_other.py{NOT_PERF}"]
@@ -987,6 +988,7 @@ def test_the_fix_brief_has_the_merged_pr_its_criteria_the_shared_diff_and_the_ru
     assert "-BOTTOM = 1" in prompt and "+BOTTOM = 2" in prompt  # the diff of the file both sides touch
     assert "FAILED tests/test_move_rules.py::test_x" in prompt
     assert "merged code wins" in prompt and "Do not push" in prompt
+    assert f"This step has {fixer.requests[0].timeout_s // 60} minutes. Commands count." in prompt  # #1392
 
 
 def test_a_failed_fix_round_keeps_the_agents_error_in_the_step(live, moving, stage_env, monkeypatch):

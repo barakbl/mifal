@@ -128,6 +128,8 @@ from .brief import (
     ResearchBriefContext,
     build_brief,
     spec_pictures,
+    time_limit_text,
+    with_time_limit,
     build_findings_check_brief,
     build_repair_brief,
     build_research_brief,
@@ -201,8 +203,9 @@ from .ports import (
     GitError,
     GitHubError,
     Ports,
+    WorktreeState,
 )
-from . import in_flight, inspector, integration, review_panel
+from . import in_flight, inspector, integration, review_panel, stopped_step
 from ..risk_diff import effective as risk_effective
 from .in_flight import overlap_line  # noqa: F401 - re-exported: the plan and the PR body use it
 from .issue_watch import criteria_of, diff_issue, overlap_choice, render_change_md
@@ -642,6 +645,8 @@ class RunExecutor:
         # issue #257: the run's diff against its base, read once and reused by every reader of the same step
         self._diff_snap: _DiffSnap | None = None
         self._diff_lock = asyncio.Lock()
+        #: #1392: step id -> the stopped step before it on the same node (the time limit text says the limit is the same)
+        self._stopped_before: dict[str, stopped_step.Stopped] = {}
         count = getattr(self.env.ports.git, "count", None)
         self._git_count0 = count if isinstance(count, int) else None  # the run's share is what starts after this
         self._steps_running = 0
@@ -3077,6 +3082,7 @@ class RunExecutor:
         cap_budget = float("inf")
         if caps is not None:
             max_turns, timeout_s, cap_budget = min(max_turns, caps[0]), min(timeout_s, caps[1]), caps[2]
+        brief = with_time_limit(brief, time_limit_text(role, timeout_s, self._stopped_before.get(step.id)))  # #1392
         if agent is None:  # #1206: the turn limit this step really got (a research sub-agent has its own)
             step.max_turns = max_turns
         if agent is not None:
@@ -3397,6 +3403,31 @@ class RunExecutor:
         """[(path, added, deleted)] of the run's change; None when unavailable (no git, no base)."""
         return (await self._step_diff(False))[0]
 
+    async def _worktree_state(self) -> WorktreeState | None:
+        """The worktree against the run's base with its uncommitted and new files (#1392); None when unavailable (no git,
+        no base, a git that cannot tell): the brief then shows the committed diff only."""
+        git, base = self.env.ports.git, self.record.base_sha
+        if git is None or not base or not hasattr(git, "worktree_state"):
+            return None
+        try:  # read-only (a snapshot through a temporary index), so not under the repository lock
+            return await asyncio.to_thread(git.worktree_state, self.worktree, base)
+        except (GitError, OSError) as exc:
+            log.warning("could not read the worktree state: %s", exc)
+            return None
+
+    def _coder_timeout_s(self) -> int:
+        """The time limit of the shortest Coder step of the workflow, in seconds (0 = the workflow has no Coder)."""
+        if self.workflow is None:
+            return 0
+        limits: list[int] = []
+        for n in self.workflow.nodes:
+            if not isinstance(n, AgentNode):
+                continue
+            meta = load_agent_meta(self.env.project, n.agent) if n.agent else None
+            if resolve_role(n, self.workflow, meta) == "coder":
+                limits.append(step_limits(meta, self.record.limits)[1])
+        return min(limits, default=0)
+
     async def _refresh_where_to_look(self) -> None:
         """Rebuild the "Where to look" block of the whole run (issue #249). Never fails the step."""
         git, base, r = self.env.ports.git, self.record.base_sha, self.record
@@ -3654,6 +3685,13 @@ class RunExecutor:
         if stat is None and (role == "reviewer" or (role == "coder" and reason)):
             stat = await self._diff_stat()
         branch_stat = stat if stat is not None else (await self._diff_stat() if role in ("planner", "coder") else None)
+        worktree_state = await self._worktree_state() if role in ("planner", "coder") else None
+        stopped = (
+            await asyncio.to_thread(stopped_step.facts, r, step, self.paths, self.redactor.text)
+            if role in ("planner", "coder") else None
+        )
+        if stopped is not None and stopped.node_id == node.id:
+            self._stopped_before[step.id] = stopped
         parent = next((s for s in self.record.steps if step.parents and s.id == step.parents[0]), None)
         after_failed_check = (
             role == "coder" and bool(reason) and parent is not None and parent.node_type == "check" and parent.outcome == "fail"
@@ -3695,7 +3733,8 @@ class RunExecutor:
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
-            failure_notes=failure_notes, branch_stat=branch_stat,
+            failure_notes=failure_notes, branch_stat=branch_stat, worktree_state=worktree_state, stopped=stopped,
+            coder_timeout_s=self._coder_timeout_s() if planner else 0,
             test_after_coder=role == "coder" and self._test_check_after(node.id),
             where_to_look=render_markdown(r.where_to_look, markers=False) if role == "reviewer" and r.where_to_look else "",
             stubs=stubs_mod.brief_section(

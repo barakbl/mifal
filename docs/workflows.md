@@ -883,6 +883,38 @@ nothing else running: **when the Coder is done**, and **when GitHub CI or the re
 - Not asked for stacked runs (the restack does it), or for a branch that carries commits of a merged blocker (the CI step
   drops them first).
 
+## A resumed step: the real worktree and the time limit (issue #1392)
+
+A step that hits its time limit (or is interrupted by a restart) has committed nothing: its work is in the worktree. The next
+Planner or Coder brief says so, and every agent step is told how long it has.
+
+**The worktree section** (Planner and Coder). The file list compares the run's base commit with the files as they are now:
+`GitCli.worktree_state` snapshots the worktree through a temporary index (`tree_hash`), so the real index and the files are
+never touched. Changed, new, deleted and renamed files are listed once each with their net line counts, whether committed
+or not. Ignored files, `.mifal/` and nested worktrees (such as a leftover `.base-wt`) are not listed. More than 60 files are
+cut with a count.
+
+- When some of it is not committed: "76 changed and 6 new files are not committed yet." After a stopped step, also "They are
+  the work of the step before (Coder, stopped after 2 h 0 min: time limit). Continue from them."
+- "(empty: the branch is at `main`)" appears only when nothing at all is changed.
+- After a stopped step (`runtime/stopped_step.py`) a "What the step before did last" part follows: the last line the
+  agent wrote and up to 5 of its longest Bash commands with minutes and result (`ok`, `failed`, `did not finish`), read from
+  its `trace.jsonl`, each cut to one short line and redacted. The stopped step is the newest earlier Coder step (or step of the
+  same node) that was interrupted, cancelled or failed with an error; a resumed run also looks at the step it was resumed
+  from. A finished step before means there is no such part, and a missing or broken trace gives less text, never a failed
+  brief.
+
+**The time limit line.** `RunExecutor._call_agent` appends "## Time limit: This step has N minutes." to the brief of every
+run step (Planner, Coder, reviewers, researchers, repairer, checker, explorer), with the limit the step really has (the agent
+file's `timeout_s`, else the run's `limits.agent_timeout_s`, under the caps of a check). The merge stage's two Coder calls
+get it too. The one-shot calls (Librarian, manager, daily, grill) get none, and a step without a limit has no line.
+
+- The Coder is also told: "Commands count. A test suite that takes long: run only the part near your change, and once."
+- After a stop at the time limit on the same node: "This step has the same limit, and the step before used all of it" (when it
+  ran at least 95% of it), otherwise "The step before was stopped at its time limit after X."
+- The Planner is told the Coder's limit (the shortest among the workflow's Coder nodes) and that the checks it lists for the
+  Coder should fit into a third of it; what is longer belongs to CI, or is named as not run.
+
 ## What each agent got (issue #714)
 
 Every agent step writes `context.json` (the prompt by section, what the session loaded, the context size per turn) and shows it in a Context tab. See [context.md](context.md).
