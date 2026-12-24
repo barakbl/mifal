@@ -115,7 +115,7 @@ def touched_screens(
     base = ds.shots_dir(design, option, before)
     for s in after_shots:
         key = ds.shot_key(str(s["viewport"]), str(s["theme"]), str(s["file"]))
-        if base is None or da.png_changed(base / key, check / key):
+        if da.shot_changed(base, check, key):
             touched.add(str(s["screen"]))
     return [n for n in names if n in touched]
 

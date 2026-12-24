@@ -222,6 +222,9 @@ def pair_shots_report(
             hit["built"] = s["path"]
         else:
             rows.append({"screen": screen, "state": state, "viewport": vp, "theme": theme, "design": None, "built": s["path"], "_full": full})
+    # `iphone-open` (#1377): a repo's own screenshot tests may not shoot that size, and old designs have none: a design
+    # row with no built shot is not a missing screen
+    rows = [e for e in rows if not (e["viewport"] == "iphone-open" and e["design"] is not None and e["built"] is None)]
     if owned:
         kept: list[dict[str, Any]] = []
         for e in rows:

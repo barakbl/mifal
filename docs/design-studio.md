@@ -30,11 +30,19 @@ the page has an **Open full screen** button (a link with `target=_blank`, `rel=n
 view of one demo, to judge and change the design at real size on a desktop and a phone. The demo is in the **same sandboxed
 frame with the same CSP** as everywhere (`sandbox="allow-scripts allow-forms"`, opaque origin, no `allow-same-origin`; `DemoFrame`); only
 mifal's toolbar and panel are around it, and a test pins both. The state is in the URL, so a link reopens the same view:
-`option`, `version` (default: the latest), `view` (`phone` | `desktop`; default `phone`), `theme` (`light` | `dark`; default
+`option`, `version` (default: the latest), `view` (`phone` | `iphone-closed` | `iphone-open` | `desktop`; default `phone`), `theme` (`light` | `dark`; default
 `light`), `screen` and `state` (names from the brief). A value it does not know falls back to its default.
 
-- **Toolbar:** Phone / Desktop (phone is a **360 px** frame centred on the page, the width of the reviewers' phone shots;
-  desktop fills the window; on a phone, Desktop renders at **1280 px** and is scaled to fit), Light / Dark for the demo, a
+- **Toolbar:** four sizes (#1377): **Phone** (a **360 px** frame centred on the page, the width of the reviewers' phone shots),
+  **iPhone closed** (466 x 678) and **iPhone open** (951 x 669: a foldable iPhone, the desktop layout on a touch screen), and
+  **Desktop** (fills the window; on a phone, Desktop renders at **1280 px** and is scaled to fit). The two iPhone sizes are a
+  fixed frame, centred and scaled down to fit both the width and the height of the window. Below 1100 px the buttons show
+  their icon only (the name stays as the accessible label), so the toolbar fits between 768 and 1100 px; on a phone the
+  other three sizes are in the overflow menu. The control sets the **size only**: the frame has no touch emulation, so what
+  `@media (pointer: coarse)` does is decided by the viewer's own device (the studio's shots and checks do emulate touch, below).
+  A change request (pin) or a chat question made at a size keeps it (`viewport`: `360`, `iphone-closed`, `iphone-open` or
+  `desktop`): the changes list and the chat chip name it ("iPhone open"), and the apply and chat prompts give its pixels and
+  "touch". Light / Dark for the demo, a
   **screen and state picker** (every screen × state of the brief; it only changes the frame's hash to
   `#screen=…&state=…`, no reload; unreached ones are marked), the version switcher, and the inspector toggle. On a phone the
   toolbar collapses into an overflow menu (view, theme, versions) with the picker on its own row.
@@ -354,10 +362,20 @@ pass itself fails) nothing is penalised and the first answer stands.
 `POST .../options/a/versions/<v>/screenshots` (202) takes the screenshots of a version in the background; `GET` on the
 same path says `none`, `running`, `ok`, `unavailable` or `failed` with the list of shots (screen, state, viewport, theme,
 file, `reached`). `design_shots.py` renders every **screen x state of the brief** (a screen without states counts once, at
-most 150: `design_shots.MAX_ITEMS`, so 600 shots) at **360 px and 1280 px** wide, in **light and dark** (`color_scheme`), with Playwright's Chromium: full page PNGs
+most 150: `design_shots.MAX_ITEMS`, so 750 shots) at **360 px, 951 x 669 (`iphone-open`, an open iPhone Duo) and 1280 px** wide, in **light and dark** (`color_scheme`; `iphone-open` in light only, as dark has the same layout: `design_state.shot_themes`), with Playwright's Chromium: full page PNGs
 under `design/shots/<option>/<version>/<viewport>-<theme>/<screen>--<state>.png` with an `index.json`. Names are slugged
 (lower case, other characters → `-`); `GET .../screenshots/<viewport>/<theme>/<file>` serves one as a PNG (a plain `.png`
 inside that folder only, with the demo CSP and `nosniff`).
+
+**Touch (#1377).** The 360 px and `iphone-open` shots are taken as a touch phone (`has_touch`, `is_mobile`), so styles under
+`@media (pointer: coarse)` show in them; desktop is not. A page with no `<meta name="viewport">` gets the tag added in the
+shot (a phone would otherwise lay it out at 980 px). `index.json` has `"touch": true` for such a set. A version shot before
+this change has no `iphone-open` shots and no `touch` mark: **that is never an error and blocks nothing**. The gallery says
+"Retake to add them", the review, Spec review and acceptance ignore a missing `iphone-open` shot, and the comparisons
+(Apply's "did an approved screen change", the review's "what changed") shoot the old version again with today's settings
+(`design_approvals.comparable_base`) so an unchanged screen is not reopened only because 360 became touch. Finished designs get
+no new shots. The sizes are in one place with the phone audit (`server/src/mifal/layout_rules/sizes.json`, see
+`docs/phone-audit.md`); a test fails when the studio's or the audit's differ.
 
 No socket is opened: the page lives at `http://demo.invalid/` and every request is answered from the version folder and the
 vendored kit through `page.route`, with the same CSP headers the real route sends; any other host is aborted. The demo opens
@@ -754,6 +772,21 @@ the design, and nothing compared them with it. Code: `design_facts.py`, `design_
   docs folder as **`layout.json`** (`{version, pages, seconds, screens: {name: {states: {state: {desktop, phone}}}}}`; counts and
   prices are cut from the names). On #976: 122 pages in 6.3 s. A browser that is missing, or a read that fails, gives no
   facts: the comparison is skipped and everything else works. A design from before this file has none either.
+- **Layout checks, no model (#1377).** The same pass opens every screen × state as a touch phone at 360 px and at `iphone-open`
+  (scaffold hidden) and runs the phone audit's rules (`layout_rules/rules.mjs`, same meaning and limits): **`off-center`**
+  (text or icon 4 px or more off the middle of a button, tab or pill), **`overlap`** (two controls overlap by more than 3 px
+  both ways) and **`popup-outside`** (it clicks up to 6 visible `[aria-haspopup]`, `[aria-expanded=false]` and `summary`
+  triggers one by one and checks that the menu, select or popover that opens lies inside the screen; give popups
+  `role="menu"` or `role="listbox"` so they can be found). One finding per rule and element, naming the screen, the state,
+  the size and the element (`facts["checks"]`: `{rule, screen, state, size, element, detail}`; the first place found, 360 before
+  `iphone-open`). They have a deadline of their own (90 s); a failure keeps the other facts. They are **warnings, never blockers**:
+  they appear in the split proposal's warnings (Finish) and in a review's warnings. The **design acceptance** of the built app
+  runs the same page check in its walk on the light 360 and `iphone-open` pages and adds the findings as `should_fix`
+  ("Layout check, off-center on Main · Empty at 360: …"), after the model's findings and with a cap of 15 of their own; they
+  never fail the check. A repo that has only screenshot tests (no `acceptance_command`) has no live page, so it gets no
+  built-app check. The designer's rules for this are in `seeds/agents/agent-designer.md` ("Layout rules"); repos that use the
+  built-in designer get them by the seed refresh (an unedited `agents/agent-designer.md` is replaced), repos that edited it
+  keep their copy.
 - **The split sees the design.** Its prompt has a `## Facts read from the demo` section, and a light desktop and a light 360
   picture of every screen are attached (`MAX_SPLIT_IMAGES` 40). A job that saw too few screens (`design_review.coverage_gaps`:
   not attached and not opened with Read) is failed and runs once more with the missing ones attached and named

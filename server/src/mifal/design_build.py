@@ -805,7 +805,7 @@ class DesignBuilder:
                 "Each one was approved by the person. Where it has a selector, it is a comment on that spot of the demo.", "",
             ]
             for p in pins:
-                where = " · ".join(x for x in (p.get("screen"), p.get("state"), p.get("viewport")) if x)
+                where = " · ".join(x for x in (p.get("screen"), p.get("state"), ds.viewport_prompt(str(p.get("viewport") or ""))) if x)
                 spot = (
                     f" · selector: `{p['selector']}` · at {round(float(p.get('rx', 0.5)) * 100)}% / {round(float(p.get('ry', 0.5)) * 100)}%"
                     if p.get("source") != "chat" else ""
@@ -1164,7 +1164,7 @@ class DesignBuilder:
             shot = self._element_shot(design, option, version, element)
             about = (
                 f"\nThe person points at this element: selector `{element.selector}`, text \"{message['element']['text']}\", label "
-                f"\"{message['element']['label']}\", screen \"{element.screen}\", state \"{element.state}\", viewport {element.viewport}, "
+                f"\"{message['element']['label']}\", screen \"{element.screen}\", state \"{element.state}\", viewport {ds.viewport_prompt(element.viewport)}, "
                 f"theme {element.theme}."
             )
             if shot is not None:

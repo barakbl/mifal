@@ -86,7 +86,7 @@ jobs:
             # a change to the workflow or the CI scripts tests everything
             if ! echo "$files" | grep -qE '^(\.github/workflows/ci\.yml|scripts/)'; then
               echo "$files" | grep -q '^server/' || server=false
-              echo "$files" | grep -q '^web/' || web=false
+              echo "$files" | grep -qE '^(web/|server/src/mifal/layout_rules/)' || web=false
             fi
             if echo "$files" | grep -qE '^(server/src/mifal/(lab_|runtime/agent_|runtime/ports\.py)|server/tests/test_lab_box|\.github/workflows/ci\.yml)'; then
               box=true

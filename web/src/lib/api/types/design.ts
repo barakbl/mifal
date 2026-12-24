@@ -190,7 +190,7 @@ export interface AddPinRequest {
   selector: string; rx: number; ry: number; text: string; bring_from?: BringFrom
   /** `chat` adds a `proposed` item from a chat suggestion; the default is your own request, `approved` */
   source?: 'you' | 'chat'
-  screen?: string; state?: string; viewport?: '' | '360' | 'desktop'
+  screen?: string; state?: string; viewport?: '' | '360' | 'iphone-closed' | 'iphone-open' | 'desktop'
   /** the chat message and suggestion it came from: a suggestion is added once */
   from_suggestion?: { message: string; index: number }
 }
@@ -199,7 +199,7 @@ export interface PatchPinRequest { status?: 'approved' | 'proposed'; text?: stri
 /** The element the person asked about in the focus view. */
 export interface ChatElement {
   selector: string; text: string; label: string; screen: string; state: string
-  viewport: '360' | 'desktop'; theme: 'light' | 'dark'
+  viewport: '360' | 'iphone-closed' | 'iphone-open' | 'desktop'; theme: 'light' | 'dark'
 }
 /** A change the chat agent proposes: one editable line with "Add to changes". `added` is the id of the item the click made. */
 export interface ChatSuggestion { text: string; screen: string; state: string; selector?: string | null; added?: string | null }
@@ -213,7 +213,7 @@ export interface ApplyRequest { version: string; note?: string }
 // -- screenshots, review and the finish gate ----------------------------------------------------------------
 
 export type ShotsStatus = 'none' | 'running' | 'ok' | 'unavailable' | 'failed'
-export type ShotViewport = '360' | 'desktop'
+export type ShotViewport = '360' | 'iphone-open' | 'desktop'
 export type ShotTheme = 'light' | 'dark'
 
 export interface Shot {

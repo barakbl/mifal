@@ -124,6 +124,17 @@ def test_pair_shots_report_gives_four_paired_rows_for_the_four_colon_lines_of_12
     assert all(r["design"] is not None and r["built"] is not None for r in rows)
 
 
+def test_a_design_shot_of_the_open_iphone_without_a_built_one_is_no_row() -> None:
+    """#1377: old designs and the repo's own screenshot tests have no `iphone-open` shot: it is not a missing screen."""
+    def shot(kind: str, viewport: str) -> dict:
+        return {"screen": "Main", "state": "", "viewport": viewport, "theme": "light", "path": Path(f"/{kind}/{viewport}.png")}
+
+    rows, omitted = spec_review.pair_shots_report([shot("d", "360"), shot("d", "iphone-open")], [shot("b", "360")])
+    assert omitted == [] and [(r["viewport"], r["built"] is not None) for r in rows] == [("360", True)]
+    rows, _ = spec_review.pair_shots_report([shot("d", "iphone-open")], [shot("b", "iphone-open")])
+    assert [(r["viewport"], r["design"] is not None and r["built"] is not None) for r in rows] == [("iphone-open", True)]
+
+
 def test_enforce_adds_a_missing_row_and_a_blocking_finding_for_a_requirement_without_a_verdict() -> None:
     body = body_of(("R1", "e2e"), ("R2", "e2e"))
     out = spec_review.enforce(verdict(met("R1")), body, [], "")

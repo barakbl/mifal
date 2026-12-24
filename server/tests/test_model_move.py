@@ -110,3 +110,26 @@ def test_the_api_lists_first_then_changes_then_finds_nothing(project: Project, c
     again = client.post(R).json()
     assert again["count"] == 0 and again["items"] == []
     assert client.get(R).json()["count"] == 0
+
+
+def test_an_unedited_designer_of_before_the_iphone_rules_is_replaced(project: Project, monkeypatch):
+    """#1377: the designer's new layout rules reach repos that use the built-in designer, like other seed changes."""
+    seeds = dict(_seed_files("agents"))
+    text = seeds["agent-designer.md"]
+    assert "Layout rules" in text and "safe-area-inset" in text and "pointer: coarse" in text and "768 and 1100" in text
+    # the file as shipped just before this change is registered (its hash was taken from the commit before)
+    assert "4ca6c0a62c15d94c92fec803157fb7784ae75aca21aaf26dffc02be810e059ef" in initialize.OLD_AGENT_SEED_HASHES["agent-designer.md"]
+    previous = "---\nmodel: claude-opus-5-6\n---\nthe designer before the foldable iPhone rules\n"
+    monkeypatch.setitem(
+        initialize.OLD_AGENT_SEED_HASHES, "agent-designer.md",
+        initialize.OLD_AGENT_SEED_HASHES["agent-designer.md"] | {_sha(previous)},
+    )
+    agents = project.agents_dir
+    agents.mkdir(parents=True, exist_ok=True)
+    (agents / "agent-designer.md").write_text(previous)  # nobody edited it
+    assert "agent-designer.md" in initialize._refresh_seed_agents(project)
+    assert (agents / "agent-designer.md").read_text() == text
+    edited = previous + "My own rule.\n"
+    (agents / "agent-designer.md").write_text(edited)  # an edited copy stays
+    assert "agent-designer.md" not in initialize._refresh_seed_agents(project)
+    assert (agents / "agent-designer.md").read_text() == edited

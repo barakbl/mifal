@@ -214,8 +214,30 @@ def chat_file(design: Path, option: str, version: str) -> Path | None:
     return None if base is None else design / "chat" / f"{option}-{version}.json"
 
 
-SHOT_VIEWPORTS = ("360", "desktop")
+SHOT_VIEWPORTS = ("360", "iphone-open", "desktop")
 SHOT_THEMES = ("light", "dark")
+#: The sizes that are shot as a touch phone (`has_touch`, `is_mobile`): `@media (pointer: coarse)` applies there (#1377).
+TOUCH_VIEWPORTS = ("360", "iphone-open")
+#: A viewport shot in light only: an open iPhone has the desktop layout, dark has the same layout (#1377).
+LIGHT_ONLY_VIEWPORTS = ("iphone-open",)
+
+
+#: How the prompts spell a size a person picked in the focus view: the iPhone sizes carry their pixels and touch (#1377).
+VIEWPORT_PROMPT = {"iphone-closed": "iphone-closed (466 x 678 px, touch)", "iphone-open": "iphone-open (951 x 669 px, touch)"}
+
+
+def viewport_prompt(viewport: str) -> str:
+    return VIEWPORT_PROMPT.get(viewport, viewport)
+
+
+def shot_themes(viewport: str) -> tuple[str, ...]:
+    """The themes shot at a viewport: both, except the sizes that are light only."""
+    return ("light",) if viewport in LIGHT_ONLY_VIEWPORTS else SHOT_THEMES
+
+
+def is_optional_shot_key(key: str) -> bool:
+    """Whether a shot key (`iphone-open-light/x.png`) may be missing: versions made before the size existed have none."""
+    return key.split("-light/", 1)[0] in LIGHT_ONLY_VIEWPORTS if "-light/" in key else False
 _SHOT_FILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}\.png$")
 
 
@@ -227,7 +249,7 @@ def shots_dir(design: Path, option: str, version: str) -> Path | None:
 def shot_file(design: Path, option: str, version: str, viewport: str, theme: str, name: str) -> Path | None:
     """One screenshot, or None unless it is a plain `.png` file strictly inside the version's shots folder."""
     base = shots_dir(design, option, version)
-    if base is None or viewport not in SHOT_VIEWPORTS or theme not in SHOT_THEMES or not _SHOT_FILE_RE.match(name):
+    if base is None or viewport not in SHOT_VIEWPORTS or theme not in shot_themes(viewport) or not _SHOT_FILE_RE.match(name):
         return None
     cur = base / f"{viewport}-{theme}" / name
     for part in (base, base / f"{viewport}-{theme}", cur):

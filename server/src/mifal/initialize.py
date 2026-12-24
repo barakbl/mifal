@@ -99,6 +99,10 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "02e586d9c203fb7dfcf1e2cc9b1f809d6e44453bdb33f5bba7f3c58058dfe522", "6d8f215c05d85f2cfc088e65264834a8c1280ddd9cb7efab562d552d363cef13",
         "54b5987f4a613f0e0e2f8ca0fa28f65af853baf50b8fde2bf1f3948e6bbde06e",
     }),
+    "agent-designer.md": frozenset({
+        "4ca6c0a62c15d94c92fec803157fb7784ae75aca21aaf26dffc02be810e059ef",  # #1377: before the foldable iPhone rules
+        "ec739a0faff961897384d5a3e68344fbb1126c6b86515ad30fbef6e8d044874e",  # #1377: this text with the 5.5 ids (test_model_move registers every seed so)
+    }),
     "agent-manager.md": frozenset({
         "45b81786df6ea665cb723855901b93974c2ae670ef669a9998fbe83e629c21b4",
         "6b0ba560773107f40846469626c8d2d202ebb2a372ad9900c77e21c549d37d28",  # #1034: good/bad/ugly and a forecast
@@ -135,6 +139,7 @@ for _name, _hash in _MOVED_TO_56.items():
 _SEED_UPDATE_NOTES = {
     "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain; it may also write one fact check, which the owner approves before it runs without network; an own action names its note, and a ticket draft has a title, the problem, the runs and what done means; a look also writes three plain texts for the owner: in short, what you get and the risk",
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
+    "agent-designer.md": "the designer follows rules for a foldable iPhone: centred text, menus inside the screen, safe areas and no overlap between 768 and 1100 px",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
     "agent-coder.md": "the Coder commits the API contract, knows what makes a test flaky and does not check a short number as missing from a whole dump",
     "agent-reviewer.md": "the reviewer checks feature toggles, the API contract, undeclared placeholders and what makes a test flaky",
