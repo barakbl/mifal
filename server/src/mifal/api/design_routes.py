@@ -34,7 +34,7 @@ from ..design_theme import THEMES, themed_css
 from ..runtime import design_state
 from ..schemas import (
     AddPinRequest, ApplyRequest, ApproveBriefRequest, Assumption, AssumptionAnswerRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
-    DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask, RestatedCheck,
+    DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask, RestatedCheck, SplitCheck,
     PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, UndoDropRequest, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
     DesignPublishRequest, PublishedList, UnpublishResult,
@@ -742,6 +742,15 @@ async def restated_criteria(number: IssueParam, body: FinishRequest, request: Re
     except StudioError as exc:
         raise _api_error(exc) from exc
     return RestatedCheck(restated=found)
+
+
+@router.post("/issues/{number}/design/split/check")
+async def check_split(number: IssueParam, body: FinishRequest, request: Request) -> SplitCheck:
+    """What Finish would refuse for these tickets, one blocker each, and whether the list is out of date. Read only."""
+    try:
+        return await _finisher(request).check_split_for(number, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
 
 
 @router.post("/issues/{number}/design/finish")

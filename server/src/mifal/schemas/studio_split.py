@@ -107,8 +107,13 @@ class SplitProposal(BaseModel):
     layout_problems: dict[str, list[str]] = Field(default_factory=dict)
     #: lines of the brief the split marked "not a requirement" (#1303): shown with their reason; undo = own it again
     not_requirements: list[NotRequirement] = Field(default_factory=list)
-    #: what was repaired in the agent's split ("3 joined states split", "2 states had no ticket: added to T5")
+    #: what the owner should look at ("R7 has no clear owner", an oversize ticket, a line marked not a requirement)
     warnings: list[str] = Field(default_factory=list)
+    #: #1416: what mifal repaired by itself and layout checks that never block ("3 joined states split", "2 states had no
+    #: ticket: added to T5"); shown folded
+    notes: list[str] = Field(default_factory=list)
+    #: #1416: a hash of the brief and the review's changes when the list was started: Finish refuses the list once they differ
+    fingerprint: str = ""
     #: criteria that restate a finding the design review decided (#1155): Finish refuses while one is open
     restated: list[Restated] = Field(default_factory=list)
     #: the option and version the proposal was made for (set when it is saved as `split.json`)
@@ -138,6 +143,8 @@ class FinishRequest(BaseModel):
     docs_pr: bool = True
     #: screen name -> why its Layout may differ from what the demo shows (#1303); the check passes for that screen
     layout_overrides: dict[str, str] = Field(default_factory=dict, max_length=200)
+    #: `SplitProposal.fingerprint` of the list on screen; a different one now = the design changed after the list was made
+    fingerprint: str | None = Field(None, max_length=128)
 
 
 class FinishResultItem(BaseModel):
@@ -158,3 +165,28 @@ class FinishResult(BaseModel):
     #: the design run ended (every ticket exists and the PR, when asked for, is open)
     closed: bool = False
     errors: list[str] = Field(default_factory=list)
+
+
+BlockerKind = Literal["split", "state", "flow", "owner", "scope", "criteria", "layout", "facts", "restated", "screenshots"]
+
+
+class SplitBlocker(BaseModel):
+    """One thing that stops Finish, as `POST /issues/{n}/design/split/check` lists it. `suggest` is the key of the ticket the
+    requirement should go to (mifal's own advice where there is one clear answer), else empty."""
+
+    kind: BlockerKind
+    message: str
+    ticket: str = ""
+    requirement: str = ""
+    flow: str = ""
+    screen: str = ""
+    criterion: str = ""
+    suggest: str = ""
+
+
+class SplitCheck(BaseModel):
+    """What Finish would refuse for these tickets, without running it (read only)."""
+
+    stale: bool = False
+    blockers: list[SplitBlocker] = Field(default_factory=list)
+    restated: list[Restated] = Field(default_factory=list)

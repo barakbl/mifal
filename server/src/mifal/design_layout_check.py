@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .design_brief import surfaces_named
+from .design_brief import surfaces_named, without_negated_surfaces
 
 SURFACES = ("modal", "drawer", "sheet", "popover")
 _PANE_WORDS = re.compile(r"\b(side ?pane|side ?bar|sidebar|beside|aside|side|pane|rail|split|two[- ]pane|right|left)\b", re.I)
@@ -69,6 +69,6 @@ def screen_problems(facts: dict[str, Any], screen: str, entry: dict[str, str]) -
             f"{screen!r}: the Layout says {'/'.join(sorted(named))} but the demo has no dialog in any state of the screen: "
             "it is part of the page"
         )
-    elif dialogs and all(dialogs) and not named and not _DIALOG_WORDS.search(text):
+    elif dialogs and all(dialogs) and not named and not _DIALOG_WORDS.search(without_negated_surfaces(text)):
         out.append(f"{screen!r}: the demo shows a dialog in every state of the screen but the Layout says nothing of it")
     return out

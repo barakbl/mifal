@@ -414,12 +414,14 @@ def test_a_criterion_that_names_a_requirement_another_ticket_owns_is_flagged():
     ids, reqs = _split_reqs()
     a, b = ids[R85], ids[ONE]
     body = "## Goal\n\nx\n\n## Acceptance criteria\n\n- The cost shows [%s]\n- Every requirement under Requirements is met: [%s] <!-- mifal:requirements-met -->\n"
-    t1 = _ft("t1", body % (b, b), [b])
+    t1 = _ft("t1", body.replace("The cost shows [%s]", "The cost shows") % (b,), [b])  # the owner's criteria do not name it
     t2 = _ft("t2", body % (b, a), [a])
     with pytest.raises(df.OutOfScopeOwned) as err:
         df.check_criteria_refs(reqs, [t1, t2])
     assert f"[{b}]" in str(err.value) and "'t1'" in str(err.value) and "next:" in str(err.value)
     df.check_criteria_refs(reqs, [t1, _ft("t2", body % (a, a), [a])])
+    # #1416: when the owner's own criteria name it too, the other ticket's criterion is a reference, not an error
+    df.check_criteria_refs(reqs, [_ft("t1", body % (b, b), [b]), t2])
 
 
 def test_a_split_requirement_is_recorded_as_checked_and_owned_by_no_ticket():
