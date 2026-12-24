@@ -800,12 +800,41 @@ def test_a_change_the_planner_cannot_run_is_refused_at_submit_with_a_next(tmp_pa
     assert err.value.status == 422 and why in err.value.message and " next: " in err.value.message
 
 
+def test_the_self_check_takes_model_effort_tickets_and_budget_and_keeps_equal_sides(tmp_path, monkeypatch):
+    h, world, agent = make(tmp_path, monkeypatch, tickets=2)
+    row = lab.create(h.engine, REPO, {"template": "same-against-same", "model": "opus", "effort": "medium", "tickets": 30, "budget_usd": 15}, "owner")
+    change = lab._get_field(row, "change")
+    assert change == {"field": "planner_model", "a": {"model": "opus", "effort": "medium"}, "b": {"model": "opus", "effort": "medium"}}
+    assert (row.tickets, row.budget_usd, lab._get_field(row, "looks")) == (30, 15.0, [30])
+    row = lab.edit(h.engine, REPO, row.id, {"model": "haiku", "effort": "low", "tickets": 20}, "owner")
+    assert lab._get_field(row, "change")["a"] == lab._get_field(row, "change")["b"] == {"model": "haiku", "effort": "low"}
+    assert (row.tickets, row.budget_usd, lab._get_field(row, "looks")) == (20, 15.0, [20])
+    assert lab.edit(h.engine, REPO, row.id, {"tickets": 10}, "owner").tickets == 10
+    assert lab._get_field(lab.get_row(h.engine, row.id), "looks") == [10]
+    assert lab.missing(lab.get_row(h.engine, row.id)) == []
+
+
+@pytest.mark.parametrize("given", [
+    {"tickets": 9}, {"tickets": 61}, {"tickets": 10.5}, {"tickets": "20"}, {"budget_usd": 0}, {"budget_usd": 100.01},
+    {"model": 3}, {"effort": "huge"}, {"effort": 5}, {"model": "not a model"},
+])
+def test_the_self_check_refuses_values_outside_the_limits(tmp_path, monkeypatch, given):
+    h, world, agent = make(tmp_path, monkeypatch, tickets=2)
+    with pytest.raises(lab.LabError) as err:
+        lab.create(h.engine, REPO, {"template": "same-against-same", **given}, "owner")
+    assert err.value.status == 422
+    row = lab.create(h.engine, REPO, {"template": "same-against-same"}, "owner")
+    with pytest.raises(lab.LabError) as err:
+        lab.edit(h.engine, REPO, row.id, given, "owner")
+    assert err.value.status == 422
+
+
 def test_the_self_check_cannot_be_edited_except_its_budget_and_cannot_be_replicated(tmp_path, monkeypatch):
     h, world, agent = make(tmp_path, monkeypatch, tickets=2)
     row = lab.create(h.engine, REPO, {"template": "same-against-same"}, "owner")
     assert row.budget_usd == 60.0
     with pytest.raises(lab.LabError) as err:
-        lab.edit(h.engine, REPO, row.id, {"tickets": 30}, "owner")
+        lab.edit(h.engine, REPO, row.id, {"question": "Is it?"}, "owner")
     assert err.value.status == 422 and "fixed plan" in err.value.message
     assert lab.edit(h.engine, REPO, row.id, {"budget_usd": 70}, "owner").budget_usd == 70.0
     with pytest.raises(lab.LabError):

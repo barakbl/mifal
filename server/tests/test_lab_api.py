@@ -374,3 +374,34 @@ def test_no_wait_refuses_a_stray_key_an_agent_a_draft_and_an_ended_experiment(cl
     r = client.post(f"{L}/{i}/no-wait", json={"on": True})
     assert r.status_code == 409 and r.json()["reason"] == "lab_refused"
     assert client.post(f"{L}/99/no-wait", json={"on": True}).status_code == 404
+
+
+# -- the wizard (#1423) -----------------------------------------------------------------------------------------------------
+
+
+def test_the_self_check_takes_model_effort_and_tickets_by_post_and_patch(client, on):
+    r = client.post(L, json={"template": "same-against-same", "model": "opus", "effort": "medium", "tickets": 30, "budget_usd": 15})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["change"]["a"] == d["change"]["b"] == {"model": "opus", "effort": "medium"}
+    assert (d["tickets"], d["looks"], d["budget_usd"], d["missing"]) == (30, [30], 15, [])
+    r = client.patch(f"{L}/{d['id']}", json={"model": "haiku", "effort": "low", "tickets": 10})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["change"]["a"] == d["change"]["b"] == {"model": "haiku", "effort": "low"} and (d["tickets"], d["looks"]) == (10, [10])
+    for bad in ({"tickets": 9}, {"tickets": 61}, {"budget_usd": 0}, {"budget_usd": 100.01}, {"effort": "huge"}, {"question": "Is it?"}):
+        assert client.patch(f"{L}/{d['id']}", json=bad).status_code == 422, bad
+        assert client.post(L, json={"template": "same-against-same", **bad}).status_code == 422, bad
+
+
+def test_the_exact_planner_body_of_the_wizard_makes_a_complete_draft_that_can_be_submitted(client, on):
+    body = {
+        "mode": "trial", "question": "Does low effort plan small tickets as well as medium effort?", "background": "Nothing known yet.",
+        "h1": "Low effort names the right files as often as medium effort", "h0": "Low effort names fewer of the right files",
+        "change": {"field": "planner_effort", "a": {"model": "opus", "effort": "medium"}, "b": {"model": "opus", "effort": "low"}},
+        "min_difference": 0.05, "tickets": 20, "budget_usd": 15, "main_measure": "file_match", "side_measures": ["cost_usd"], "looks": [10, 20],
+    }
+    r = client.post(L, json=body)
+    assert r.status_code == 201, r.text
+    assert r.json()["missing"] == []
+    assert client.post(f"{L}/{r.json()['id']}/submit").json()["state"] == "waiting"

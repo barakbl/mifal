@@ -593,3 +593,10 @@ def test_a_new_version_and_a_replication_start_with_it_off(engine, runner):
         s.add(row)
         s.commit()
     assert lab.create(engine, REPO, {"replicates": done}, "owner").no_wait is False
+
+
+def test_the_wizard_limits_file_is_the_one_of_the_server():
+    from pathlib import Path
+
+    limits = json.loads((Path(__file__).resolve().parents[2] / "web" / "src" / "features" / "lab" / "limits.json").read_text())
+    assert limits == {"tickets_min": lab.TICKETS_MIN, "tickets_max": lab.TICKETS_MAX, "budget_max_usd": lab.BUDGET_MAX_USD, "looks": list(lab.LOOKS)}
