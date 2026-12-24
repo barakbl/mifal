@@ -9,6 +9,7 @@ first and are not touched."""
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -154,6 +155,9 @@ def _inside(text: str, glob: bool, dirs: set[Path], root: Path) -> bool:
     if glob:
         head = re.split(r"[*?\[]", text, maxsplit=1)[0]
         if ".." in Path(text[len(head):]).parts:
+            return False
+        # bash before 5.2 lets `.*` stand for `..`: a dotted glob part that can match it climbs out
+        if any(p.startswith(".") and re.search(r"[*?\[]", p) and fnmatch.fnmatchcase("..", p) for p in text.split("/")):
             return False
         text = head.rpartition("/")[0] or ("/" if head.startswith("/") else ".")
     for d in dirs:

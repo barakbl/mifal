@@ -196,9 +196,9 @@ def test_the_result_says_how_many_calls_were_refused(world, monkeypatch):
 def test_a_glob_in_echo_or_printf_cannot_list_files_outside_the_copy(world):
     real, copy, _, _ = world
     d = doors(world)
-    for command in (f"echo {real}/*", f"printf '%s\\n' {real}/*", f"echo {real}/.mifal/*", "echo ../*"):
+    for command in (f"echo {real}/*", f"printf '%s\\n' {real}/*", f"echo {real}/.mifal/*", "echo ../*", "cat .*/x", "ls .*/.*/*", "echo .?/*", "cat .[.]/x"):
         assert d.check("Bash", {"command": command}), command
-    assert d.refused == 4
+    assert d.refused == 8
     assert d.check("Bash", {"command": "echo '---' && echo server/*"}) is None
 
 
