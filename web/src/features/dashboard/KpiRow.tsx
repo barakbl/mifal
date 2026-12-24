@@ -18,7 +18,7 @@ export function DeltaChip({ d, what, className }: { d: Delta; what: string; clas
       data-dir={d.dir}
       aria-label={deltaLabel(d, what)}
       className={cn(
-        'inline-flex h-5 items-center gap-0.5 rounded-full px-1.5 text-[11px] font-medium tabular-nums',
+        'inline-flex h-5 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 text-[11px] font-medium tabular-nums',
         d.tone === 'good' && 'bg-status-ok/12 text-foreground [&_svg]:text-status-ok-text',
         d.tone === 'bad' && 'bg-status-fail/12 text-foreground [&_svg]:text-status-fail-text',
         d.tone === 'neutral' && 'bg-muted text-muted-foreground',

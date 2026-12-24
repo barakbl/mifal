@@ -208,7 +208,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
               <span className="ml-auto flex shrink-0 items-center gap-2">
                 {step.shallow && <ShallowBadge />}
                 {skipped && step.node_type === 'agent' && (
-                  <Badge data-testid="skipped-badge" variant="outline" className="h-[18px] px-1.5 text-[10.5px] font-normal text-muted-foreground">skipped</Badge>
+                  <Badge data-testid="skipped-badge" variant="outline" className="h-[18px] px-1.5 py-0 text-[10.5px] font-normal text-muted-foreground">skipped</Badge>
                 )}
                 {step.agent?.split('/').pop() === 'agent-spec.md' && <SpecMet ticket={ticket} seq={seq} step={step} />}
                 {step.verdict ? <VerdictChip verdict={step.verdict} /> : row.chip ? <Chip chip={row.chip} /> : null}
@@ -221,7 +221,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
                 {summaryText(step) || <span className="opacity-60">&nbsp;</span>}
               </span></Hint>
               <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{formatDuration(dur)}</span>
-              {(step.cost_usd > 0 || totalTokens(step.tokens) > 0) && <Hint focusable={false} text={totalTokens(step.tokens) > 0 ? formatTokenSummary(step.tokens) : undefined}><span className={cn('shrink-0 font-mono text-xs text-muted-foreground tabular-nums', totalTokens(step.tokens) > 0 && 'underline decoration-dotted underline-offset-2')} data-testid="step-cost" aria-label={totalTokens(step.tokens) > 0 ? `${formatCost(step.cost_usd)}, ${formatTokenSummary(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
+              {(step.cost_usd > 0 || totalTokens(step.tokens) > 0) && <Hint focusable={false} className="shrink-0" text={totalTokens(step.tokens) > 0 ? formatTokenSummary(step.tokens) : undefined}><span className={cn('shrink-0 font-mono text-xs text-muted-foreground tabular-nums', totalTokens(step.tokens) > 0 && 'underline decoration-dotted underline-offset-2')} data-testid="step-cost" aria-label={totalTokens(step.tokens) > 0 ? `${formatCost(step.cost_usd)}, ${formatTokenSummary(step.tokens)}` : undefined}>{formatCost(step.cost_usd)}</span></Hint>}
             </div>
           </div>
           <div className="hidden self-center @2xl:block"><Track row={row} axis={axis} /></div>

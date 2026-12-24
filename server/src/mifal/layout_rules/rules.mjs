@@ -9,6 +9,9 @@ export const CONTROL_SELECTOR = 'a[href], button, input:not([type="hidden"]), se
 /** Selector of open popups (menus, selects, popovers, tooltips) for the `popup-outside` rule. */
 export const POPUP_SELECTOR = '[role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="context-menu-content"], [data-slot="tooltip-content"], [data-slot="sheet-content"], [role="dialog"][data-slot="drawer-content"]'
 
+/** The popups that sit in the middle of the screen (sheets, drawers and menus hang on an edge or on their button): `popup-off-center` applies to these only. */
+export const CENTRED_POPUP_SELECTOR = '[data-slot="dialog-content"], [data-slot="alert-dialog-content"]'
+
 /** What the layout rules never look at: a native checkbox or radio inside a label that is the target. The audit and Design Studio both pass it as `allow`. */
 export const LAYOUT_ALLOW = 'input[type="checkbox"], input[type="radio"]'
 
@@ -17,7 +20,7 @@ export const LAYOUT_ALLOW = 'input[type="checkbox"], input[type="radio"]'
  * uses the visible rectangle of an element (clipped by every ancestor that is not `overflow: visible`) and skips what the
  * user cannot see: hidden, `inert`, transparent, `sr-only`. `allow` = TARGET_ALLOW selectors; `controlSel` = CONTROL_SELECTOR.
  */
-export function measureLayout([allow, controlSel]) {
+export function measureLayout([allow, controlSel, scope]) {
   const out = []
   const vv = window.visualViewport
   const VW = vv?.width ?? window.innerWidth
@@ -48,7 +51,7 @@ export function measureLayout([allow, controlSel]) {
   const visibleRect = (el, base) => {
     const r0 = base ?? el.getBoundingClientRect()
     let r = { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom }
-    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
       const cs = getComputedStyle(p)
       const clipX = cs.overflowX !== 'visible'
       const clipY = cs.overflowY !== 'visible'
@@ -66,12 +69,23 @@ export function measureLayout([allow, controlSel]) {
     return 'flow'
   }
 
-  const controls = [...document.querySelectorAll (controlSel)]
+  // pinned to the bottom of the screen: fixed, or sticky with a `bottom` offset (a save bar), and not inside a scroller of its own.
+  // A sticky element with only a `top` offset (a side nav) lies in the flow until it sticks, so the bottom strip does not apply to it.
+  const pinnedBottom = (el) => {
+    for (let e = el; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e)
+      if (cs.position === 'fixed' || (cs.position === 'sticky' && cs.bottom !== 'auto')) return true
+      // inside a scroller of its own (the list of a sheet): the control reaches the clear area by scrolling, whose padding keeps it off the strip
+      if (e !== el && (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && e.scrollHeight > e.clientHeight + 1) return false
+    }
+    return false
+  }
+  const controls = [...document.querySelectorAll (controlSel)].filter((el) => !scope || el.closest(scope))
   const live = []
   for (const el of controls) {
     if (!usable(el)) continue
     const rect = visibleRect(el)
-    if (rect) live.push({ el, rect, layer: layerOf(el) })
+    if (rect) live.push({ el, rect, layer: layerOf(el), pinned: pinnedBottom(el) })
   }
 
   // ---- off-center: the visible text or icon sits 4 px or more off the middle of its box or its row ----
@@ -79,8 +93,12 @@ export function measureLayout([allow, controlSel]) {
   const seenCentre = new Set ()
   for (const el of document.querySelectorAll (centreSel)) {
     if (!usable(el) || el.closest('[data-multi-row]')) continue
+    if (scope && !el.closest(scope)) continue
     const box = visibleRect(el)
     if (!box || box.bottom - box.top > 120) continue
+    // half out of a scroller (the end of a list that scrolls): its visible part has no middle of its own
+    const whole = el.getBoundingClientRect()
+    if (box.bottom - box.top < whole.height - 1 || box.right - box.left < whole.width - 1) continue
     const texts = []
     const icons = []
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
@@ -148,7 +166,7 @@ export function measureLayout([allow, controlSel]) {
   const safe = { top: inset('top'), right: inset('right'), bottom: inset('bottom'), left: inset('left') }
   if (safe.top + safe.right + safe.bottom + safe.left > 0) {
     const seenSafe = new Set ()
-    for (const { el, rect, layer } of live) {
+    for (const { el, rect, layer, pinned } of live) {
       if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= VH || rect.left >= VW) continue
       const firstScreen = rect.top < VH
       if (layer === 'flow' && !firstScreen) continue
@@ -156,7 +174,7 @@ export function measureLayout([allow, controlSel]) {
       if (rect.right > VW - safe.right + 1) sides.push(`right (${Math.round(rect.right)} > ${Math.round(VW - safe.right)})`)
       if (rect.left < safe.left - 1) sides.push('left')
       if (rect.top < safe.top - 1) sides.push(`top (${Math.round(rect.top)} < ${safe.top})`)
-      if (layer === 'fixed' && rect.bottom > VH - safe.bottom + 1) sides.push(`bottom (${Math.round(rect.bottom)} > ${Math.round(VH - safe.bottom)})`)
+      if (pinned && rect.bottom > VH - safe.bottom + 1) sides.push(`bottom (${Math.round(rect.bottom)} > ${Math.round(VH - safe.bottom)})`)
       if (sides.length === 0) continue
       const key = name(el)
       if (seenSafe.has(key)) continue
@@ -179,7 +197,7 @@ export function measureLayout([allow, controlSel]) {
  * Runs in the page: every open menu, select, popover or tooltip must lie fully inside the visible screen (`visualViewport`,
  * 1 px of slack). A popup taller than the screen scrolls inside itself, so it must not be taller than the screen.
  */
-export function measurePopups([popupSel, trigger]) {
+export function measurePopups([popupSel, trigger, centredSel, safe]) {
   const vv = window.visualViewport
   const left = vv?.offsetLeft ?? 0
   const top = vv?.offsetTop ?? 0
@@ -188,10 +206,34 @@ export function measurePopups([popupSel, trigger]) {
   const out = []
   for (const el of document.querySelectorAll (popupSel)) {
     const cs = getComputedStyle(el)
-    const r = el.getBoundingClientRect()
-    if (cs.display === 'none' || cs.visibility === 'hidden' || r.width === 0 || r.height === 0) continue
-    if (r.left >= left - 1 && r.top >= top - 1 && r.right <= right + 1 && r.bottom <= bottom + 1) continue
+    const r0 = el.getBoundingClientRect()
+    if (cs.display === 'none' || cs.visibility === 'hidden' || r0.width === 0 || r0.height === 0) continue
+    // a list inside a popup that scrolls (a select with many items) shows only what its popup shows: use the visible part
+    let r = { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom, width: r0.width, height: r0.height }
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      // only a wrapper that is part of a popup clips it: a page wrapper with overflow hidden must not hide a popup that is cut off
+      if (!p.closest(popupSel)) continue
+      const pcs = getComputedStyle(p)
+      if (pcs.overflowX === 'visible' && pcs.overflowY === 'visible') continue
+      const pr = p.getBoundingClientRect()
+      const l = pcs.overflowX !== 'visible' ? Math.max(r.left, pr.left) : r.left
+      const rt = pcs.overflowX !== 'visible' ? Math.min(r.right, pr.right) : r.right
+      const t = pcs.overflowY !== 'visible' ? Math.max(r.top, pr.top) : r.top
+      const b = pcs.overflowY !== 'visible' ? Math.min(r.bottom, pr.bottom) : r.bottom
+      r = { left: l, right: rt, top: t, bottom: b, width: rt - l, height: b - t }
+    }
+    if (r.width <= 0 || r.height <= 0) continue
     const tag = el.getAttribute('role') ?? el.getAttribute('data-slot') ?? el.tagName.toLowerCase()
+    // a dialog sits in the middle: its middle is the middle of the screen or of the screen without the safe-area strips (4 px of slack)
+    if (centredSel && el.matches(centredSel)) {
+      const mid = (r.left + r.right) / 2
+      const inScreen = (left + right) / 2
+      const inSafe = (left + (safe?.left ?? 0) + right - (safe?.right ?? 0)) / 2
+      if (Math.abs(mid - inScreen) > 4 && Math.abs(mid - inSafe) > 4) {
+        out.push({ rule: 'popup-off-center', key: `${trigger}:${tag}`, detail: `the ${tag} of ${trigger} is not in the middle: its middle is at x ${Math.round(mid)}, the screen's at ${Math.round(inScreen)}${safe && (safe.left || safe.right) ? ` (${Math.round(inSafe)} without the safe area)` : ''}` })
+      }
+    }
+    if (r.left >= left - 1 && r.top >= top - 1 && r.right <= right + 1 && r.bottom <= bottom + 1) continue
     out.push({ rule: 'popup-outside', key: `${trigger}:${tag}`, detail: `the ${tag} of ${trigger} is outside the screen: x ${Math.round(r.left)}-${Math.round(r.right)}, y ${Math.round(r.top)}-${Math.round(r.bottom)} in ${Math.round(right - left)} x ${Math.round(bottom - top)}` })
   }
   return out

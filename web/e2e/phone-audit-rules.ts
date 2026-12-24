@@ -23,19 +23,25 @@ export const SIZES = [
 export const THEMES = ['light', 'dark'] as const
 export type SizeName = (typeof SIZES)[number]['name']
 export type Theme = (typeof THEMES)[number]
-export type Rule = 'sideways-scroll' | 'touch-target' | 'clipped-text' | 'tab-bar' | 'console-error' | 'load' | 'off-center' | 'overlap' | 'popup-outside' | 'safe-area'
-export const RULES: Rule[] = ['sideways-scroll', 'touch-target', 'clipped-text', 'tab-bar', 'console-error', 'load', 'off-center', 'overlap', 'popup-outside', 'safe-area']
+export type Rule = 'sideways-scroll' | 'touch-target' | 'clipped-text' | 'tab-bar' | 'console-error' | 'load' | 'off-center' | 'overlap' | 'popup-outside' | 'popup-off-center' | 'open-failed' | 'safe-area'
+export const RULES: Rule[] = ['sideways-scroll', 'touch-target', 'clipped-text', 'tab-bar', 'console-error', 'load', 'off-center', 'overlap', 'popup-outside', 'popup-off-center', 'open-failed', 'safe-area']
 
 /** What the `safe-area` rule sets on <html>: Playwright's WebKit reports 0 for env(safe-area-inset-*), the real phone does not. */
 export const SAFE_AREA = { top: 20, right: 75, bottom: 34, left: 0 } as const
 
-// The layout rules (off-center, overlap, popup-outside, safe-area), their selectors and the iPhone sizes live in the Python
-// package, because Design Studio runs the same rules in its own browser (#1377): server/src/mifal/layout_rules/.
-import { CONTROL_SELECTOR, LAYOUT_ALLOW, POPUP_SELECTOR, measureLayout, measurePopups } from '../../server/src/mifal/layout_rules/rules.mjs'
-export { CONTROL_SELECTOR, POPUP_SELECTOR, measureLayout, measurePopups }
+// The layout rules (off-center, overlap, popup-outside, popup-off-center, safe-area), their selectors and the iPhone sizes live in the
+// Python package, because Design Studio runs the same rules in its own browser (#1377): server/src/mifal/layout_rules/.
+import { CENTRED_POPUP_SELECTOR, CONTROL_SELECTOR, LAYOUT_ALLOW, POPUP_SELECTOR as MENU_POPUP_SELECTOR, measureLayout, measurePopups } from '../../server/src/mifal/layout_rules/rules.mjs'
+export { CENTRED_POPUP_SELECTOR, CONTROL_SELECTOR, measureLayout, measurePopups }
+
+/** Selector of open popups (menus, selects, popovers, tooltips, dialogs, sheets, drawers) for the `popup-outside` rule. */
+export const POPUP_SELECTOR = `${MENU_POPUP_SELECTOR}, [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [role="dialog"], [role="alertdialog"]`
+
+/** What the "open things" pass waits for when a page's `opens` entry names none: a dialog, sheet, drawer, menu or list that opened. */
+export const OPEN_ROOT = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
 
 export interface Violation { rule: Rule; detail: string }
-export interface Result { route: string; url: string; area: string; size: SizeName; theme: Theme; violations: Violation[]; screenshot: string }
+export interface Result { route: string; url: string; area: string; size: SizeName; theme: Theme; violations: Violation[]; screenshot: string; /** the shots of what the page's buttons opened (dialogs, sheets, menus), by label */ opens?: { label: string; screenshot: string }[] }
 
 /** Console messages that are not a defect of the page (an aborted stream when the page navigates away). */
 export const CONSOLE_IGNORE: { pattern: RegExp; reason: string }[] = [
@@ -56,7 +62,7 @@ export interface Measured { rule: Rule; detail: string; key: string }
 /**
  * Runs in the page: sideways scroll of the document, naming the widest elements. A page can also hide its overflow
  * (an ancestor with `overflow: hidden` cuts the content at the screen edge): those elements are named too, unless they
- * sit in a scroller on purpose (`overflow-x: auto | scroll`) or are parked off screen (closed sheets, `inert`, hidden).
+ * sit in a scroller on purpose (`overflow-x: auto | scroll`, or the pannable canvas of the editor) or are parked off screen (closed sheets, `inert`, hidden).
  */
 export function measureSideways(): Measured[] {
   const doc = document.documentElement
@@ -86,6 +92,8 @@ export function measureSideways(): Measured[] {
     for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
       const ps = getComputedStyle(p)
       if (ps.overflowX === 'auto' || ps.overflowX === 'scroll') { scroller = true; break }
+      // the canvas of the editor pans and zooms: what lies outside the screen is reached by dragging, not cut off
+      if (p.classList.contains('react-flow__viewport')) { scroller = true; break }
       if (ps.position === 'fixed') { scroller = true; break }
     }
     if (!scroller && (el.textContent ?? '').trim()) offending.add(el)
@@ -98,12 +106,15 @@ export function measureSideways(): Measured[] {
   return out
 }
 
-/** Runs in the page: visible controls under 44 x 44 px. `allow` = TARGET_ALLOW selectors. */
-export function measureTargets(allow: string[]): Measured[] {
+/** Runs in the page: visible controls under 44 x 44 px. `allow` = TARGET_ALLOW selectors; a scope limits it to the controls inside an open popup. */
+export function measureTargets(arg: string[] | readonly [string[], string | null]): Measured[] {
+  // a list of allowed selectors, or [allowed selectors, a scope]: with a scope only the controls inside it count (an open dialog)
+  const [allow, scope] = Array.isArray(arg[0]) ? (arg as readonly [string[], string | null]) : [arg as string[], null]
   const sel = 'a[href], button, input:not([type="hidden"]), select, textarea, [role="button"], [role="tab"], [role="switch"], [role="menuitem"], [role="checkbox"], [data-hint]'
   const out: Measured[] = []
   const seen = new Set<string>()
   for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+    if (scope && !el.closest(scope)) continue
     if (allow.some((a) => el.matches(a) || el.closest(a))) continue
     // a control inside another control (a hint span in a tab-bar link) is part of that target, which is measured itself
     if (el.parentElement?.closest(sel)) continue
@@ -138,14 +149,58 @@ export function measureTargets(allow: string[]): Measured[] {
 }
 
 /** Runs in the page: text cut by `overflow: hidden` with no ellipsis and no way to see the rest. */
-export function measureClipped(): Measured[] {
+export function measureClipped(scope?: string | null): Measured[] {
+  // whether the visible text of a control lies outside the control's own box. `scrollWidth` alone also counts an absolute hit area
+  // (touch-target-inline), a screen-reader span and a child cut by its own box, none of which is a label that spills out; the rects of the
+  // real text nodes are measured instead. (Inside the function: Playwright serialises this function alone.)
+  function labelSpills(el: HTMLElement): boolean {
+    const box = el.getBoundingClientRect()
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!(n.textContent ?? '').trim()) continue
+      let hidden = false
+      for (let p: HTMLElement | null = n.parentElement; p && p !== el.parentElement; p = p.parentElement) {
+        const cs = getComputedStyle(p)
+        if (cs.position === 'absolute' || cs.position === 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || cs.overflowX === 'hidden' || cs.overflowX === 'clip' || (p !== el && cs.display !== 'inline' && (p.clientWidth <= 1 || p.clientHeight <= 1))) { hidden = true; break }
+      }
+      if (hidden) continue
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      const r = range.getBoundingClientRect()
+      if (r.width === 0) continue
+      if (r.right > box.right + 1 || r.left < box.left - 1) {
+      // cut by a box further out (an ellipsis line, a scroller): that box's own rule judges it, not this control
+      let cut = false
+      for (let a: HTMLElement | null = el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const acs = getComputedStyle(a)
+        if (acs.overflowX === 'hidden' || acs.overflowX === 'clip' || acs.overflowX === 'auto' || acs.overflowX === 'scroll') {
+          const ab = a.getBoundingClientRect()
+          if (r.right > ab.right + 1 || r.left < ab.left - 1) { cut = true; break }
+        }
+      }
+      if (!cut) return true
+    }
+    }
+    return false
+  }
   const out: Measured[] = []
   const seen = new Set<string>()
   for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
+    if (scope && !el.closest(scope)) continue
     const cs = getComputedStyle(el)
     if (cs.display === 'none' || cs.visibility === 'hidden') continue
     const hiddenX = cs.overflowX === 'hidden' || cs.overflowX === 'clip'
     const hiddenY = cs.overflowY === 'hidden' || cs.overflowY === 'clip'
+    // a button or link whose label is wider than the button (a flex item squeezed under its text): the text spills out of the control or is cut by it
+    if (!hiddenX && !hiddenY && el.matches('button, a[href], [role="button"], [role="tab"]') && cs.textOverflow !== 'ellipsis' && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1 && (el.textContent ?? '').trim() && !el.closest('[data-phone-audit="skip"]') && labelSpills(el)) {
+      const text = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30)
+      const key = `${el.tagName.toLowerCase()}:${text}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        out.push({ rule: 'clipped-text', key, detail: `${el.tagName.toLowerCase()} "${text}" is wider than its control (${el.scrollWidth} px of content in ${el.clientWidth} px): the label spills out or is cut` })
+      }
+      continue
+    }
     if (!hiddenX && !hiddenY) continue
     const clipX = hiddenX && el.scrollWidth > el.clientWidth + 1
     const clipY = hiddenY && el.scrollHeight > el.clientHeight + 1
@@ -180,7 +235,20 @@ export function measureTabBar(): { present: boolean; visible: boolean } {
 // ---- plain logic (vitest: src/phone-audit-rules.test.ts) ----
 
 export interface RouteVisit { label: string; url: string; expect?: string }
-export interface RouteDef { pattern: string; url: string; area: string; tabBar: boolean; redirect?: boolean; featureDirs: string[]; also?: RouteVisit[]; /** why no menu, select or popover opens on this page (the audit has nothing to open) */ noOpens?: string }
+/**
+ * A dialog, sheet, drawer or menu that a main button of a page opens (the "open things" pass of the audit). The page is
+ * loaded again, the `click` selectors are clicked in order (Playwright locators: `[data-testid="x"]`, `text=...`), and `expect`
+ * (default: any dialog, sheet, drawer, menu or list) must show. A button that is missing, or a popup that does not appear, is
+ * the violation `open-failed`, never a silent skip: give `below` or `from` (a width in px) for a button that exists at some sizes only.
+ * The audit only opens; it never submits or changes anything.
+ */
+export interface RouteOpen { label: string; click: string[]; expect?: string; below?: number; from?: number }
+export interface RouteDef { pattern: string; url: string; area: string; tabBar: boolean; redirect?: boolean; featureDirs: string[]; also?: RouteVisit[]; opens?: RouteOpen[]; /** why no menu, select or popover opens on this page (the audit has nothing to open) */ noOpens?: string }
+
+/** Whether an `opens` entry applies at a width (`below`: narrower than, `from`: at least). */
+export function opensAt(open: RouteOpen, widthPx: number): boolean {
+  return (open.below === undefined || widthPx < open.below) && (open.from === undefined || widthPx >= open.from)
+}
 
 /** The tab bar is a phone element (`md:hidden`): it shows below 768 px on the pages that do not bring their own chrome. */
 export function expectTabBar(route: RouteDef, widthPx: number): boolean {

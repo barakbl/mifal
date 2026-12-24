@@ -69,7 +69,7 @@ export function SketchDialog({ ideaId, onClose }: { ideaId: number; onClose: () 
       <DialogContent
         showCloseButton
         data-testid="sketch-dialog"
-        className="flex h-[85dvh] flex-col max-md:inset-0 max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none sm:max-w-5xl"
+        className="flex h-[85dvh] flex-col max-md:inset-0 max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-none max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:[--dialog-close-top:calc(0.5rem+var(--safe-top))] max-md:[--dialog-close-right:calc(0.5rem+var(--safe-right))] max-md:pt-[calc(1rem+var(--safe-top))] max-md:pr-[calc(1rem+var(--safe-right))] max-md:pb-[calc(1rem+var(--safe-bottom))] max-md:pl-[calc(1rem+var(--safe-left))] sm:max-w-5xl"
       >
         <DialogTitle>Sketch</DialogTitle>
         <DialogDescription className="sr-only">A whiteboard for this idea. It saves by itself.</DialogDescription>

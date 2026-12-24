@@ -241,3 +241,19 @@ def test_the_real_shooter_makes_the_base_checkout_with_the_current_harness_and_r
 def test_the_real_shooter_without_installed_dependencies_names_why(tmp_path):
     out = phone_shots.GitPhoneShooter().audit(tmp_path / "web", tmp_path / "out", ["/r/:repo"], 10)
     assert out.error == "web dependencies are not installed" and not out.timed_out
+
+
+def test_the_real_shooter_names_a_missing_webkit_as_the_reason_for_the_missing_shots(tmp_path, monkeypatch):
+    """#1376: the open Duo is a WebKit size. Without WebKit the shots are skipped with the install command, not "made no shots"."""
+    web = tmp_path / "web"
+    (web / "node_modules").mkdir(parents=True)
+    seen = {}
+
+    def fake_run_audit(web_dir, **kwargs):
+        seen.update(kwargs)
+        return phone_audit.AuditResult(code=0, report=tmp_path / "report.json", failures=[], warning=f"WebKit is not installed: the iPhone sizes did not run. next: {phone_audit.WEBKIT_INSTALL}")
+
+    monkeypatch.setattr(phone_audit, "run_audit", fake_run_audit)
+    out = phone_shots.GitPhoneShooter().audit(web, tmp_path / "out", ["/r/:repo"], 240)
+    assert "WebKit is not installed" in out.error and phone_audit.WEBKIT_INSTALL in out.error
+    assert seen["sizes"] == ["360", "390", "iphone-open"] and seen["timeout"] == 240

@@ -1,14 +1,16 @@
-// The phone audit (docs/phone-audit.md, issue #735): every router page at 360, 390 and 768 px, light and dark.
+// The phone audit (docs/phone-audit.md, issue #735): every router page at 360, 390 and 768 px and the iPhone Duo sizes, light and dark.
 // Per page, size and theme: no sideways scroll, no control under 44 x 44 px, no text cut without an ellipsis, the tab
-// bar where it belongs, no console errors. Screenshots, report.json and the contact sheet land in e2e/__phone__/.
-// A violation that is not in phone-audit-known.json fails the test; the reporter (phone-audit-reporter.ts) fails the
-// run for a known entry that no longer happens. With PHONE_AUDIT_URL the audit only reports (no seed, no ratchet).
+// bar where it belongs, no console errors. Then the dialogs, sheets and menus that the page's main buttons open
+// (`opens` in phone-routes.json) get the same checks inside the popup. Screenshots, report.json and the contact sheet
+// land in e2e/__phone__/. A violation that is not in phone-audit-known.json fails the test; the reporter
+// (phone-audit-reporter.ts) fails the run for a known entry that no longer happens. With PHONE_AUDIT_URL the audit only
+// reports (no seed, no ratchet).
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, request as pwRequest, test, type Page } from '@playwright/test'
 import {
-  CONTROL_SELECTOR, POPUP_SELECTOR, SAFE_AREA, SIZES, THEMES, TARGET_ALLOW, caseId, checkTabBar, ignoredConsole, judge, loadKnown, loadRoutes,
-  measureClipped, measureLayout, measurePopups, measureSideways, measureTabBar, measureTargets, slug, type Result, type Violation,
+  CENTRED_POPUP_SELECTOR, CONTROL_SELECTOR, OPEN_ROOT, POPUP_SELECTOR, SAFE_AREA, SIZES, THEMES, TARGET_ALLOW, caseId, checkTabBar, ignoredConsole, judge, loadKnown, loadRoutes,
+  opensAt, measureClipped, measureLayout, measurePopups, measureSideways, measureTabBar, measureTargets, slug, type Result, type RouteDef, type Violation,
 } from './phone-audit-rules'
 import { PHONE_DIR, RESULTS_DIR } from './phone-report'
 import { saveShot } from './phone-shot'
@@ -22,6 +24,8 @@ const csv = (v?: string) => (v ?? '').split(',').map((x) => x.trim()).filter(Boo
 const ONLY_SIZES = csv(process.env.PHONE_AUDIT_SIZES)
 const ONLY_THEMES = csv(process.env.PHONE_AUDIT_THEMES)
 const KNOWN = LIVE ? [] : loadKnown()
+// a run's before/after shots (`mifal phone-audit --out`) skip the dialogs: they need the time for the pages themselves (docs/phone-audit.md)
+const SKIP_OPENS = !!process.env.PHONE_AUDIT_OUT
 const SEED_FILE = path.join(PHONE_DIR, 'seed.json')
 
 let seeded: Seeded = { dailyId: null, notes: [] }
@@ -58,7 +62,7 @@ async function settle(page: Page) {
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 }).catch(() => undefined)
 }
 
-/** Waits until the boxes of `sel` are the same for 3 frames (at most 180): never for a while. */
+/** Waits until the boxes of `sel` are the same for 3 frames and no finite animation or transition runs (at most 180 frames): never for a while. */
 async function stable(page: Page, sel: string) {
   await page.evaluate((sel) => new Promise<void>((resolve) => {
     let last = ''
@@ -66,7 +70,8 @@ async function stable(page: Page, sel: string) {
     let frames = 0
     const tick = () => {
       const now = [...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect(); return `${r.left},${r.top},${r.width},${r.height}` }).join('|')
-      same = now === last ? same + 1 : 0
+      const moving = document.getAnimations().some((an) => an.playState === 'running' && an.effect?.getComputedTiming().endTime !== Infinity)
+      same = now === last && !moving ? same + 1 : 0
       last = now
       if (same >= 3 || ++frames > 180) resolve()
       else requestAnimationFrame(tick)
@@ -103,6 +108,73 @@ async function auditPopups(page: Page): Promise<Violation[]> {
   return out
 }
 
+/** The safe area of the phone: Playwright's WebKit reports no inset, so the audit sets them (the status pill covers the top right). */
+async function setSafeArea(page: Page) {
+  await page.addStyleTag({ content: `:root{--safe-top:${SAFE_AREA.top}px !important;--safe-right:${SAFE_AREA.right}px !important;--safe-bottom:${SAFE_AREA.bottom}px !important;--safe-left:${SAFE_AREA.left}px !important}` })
+}
+
+/** The first line of an error and, from Playwright's call log, the last line that says why a click could not happen (what covers the button, that it moves). */
+const shortError = (e: unknown) => {
+  const lines = (e instanceof Error ? e.message : String(e)).split('\n')
+  const why = [...lines].reverse().find((l) => /intercepts pointer events|not stable|not visible|not enabled|outside of the viewport/.test(l))
+  return `${lines[0].slice(0, 120)}${why ? ` (${why.trim().replace(/\s+/g, ' ').slice(0, 200)})` : ''}`
+}
+
+/**
+ * The "open things" pass: for each `opens` entry of the route that applies at this width, loads the page again, clicks the
+ * button(s), waits for the popup, checks it like a page (inside the screen, centred, 44 px targets, no overlap, safe area, no
+ * cut text, all scoped to the popup), saves a shot and closes it with Escape. A button or a popup that does not show is the
+ * violation `open-failed`. It only opens: nothing is submitted.
+ */
+async function auditOpens(page: Page, route: RouteDef, url: string, size: (typeof SIZES)[number], stem: string, expected: string | undefined): Promise<{ violations: Violation[]; shots: { label: string; screenshot: string }[] }> {
+  const violations: Violation[] = []
+  const shots: { label: string; screenshot: string }[] = []
+  const allow = TARGET_ALLOW.map((a) => a.selector)
+  for (const open of route.opens ?? []) {
+    if (!opensAt(open, size.width)) continue
+    const root = open.expect ?? OPEN_ROOT
+    const tag = `[${open.label}]`
+    await page.goto(url, { waitUntil: 'domcontentloaded' })
+    await settle(page)
+    if (size.iphone) await setSafeArea(page)
+    await stable(page, `header, header *, ${CONTROL_SELECTOR}`)
+    if (expected) await expect(page.locator(expected).first(), `${route.pattern}: the seed shows no ${expected}`).toBeVisible({ timeout: 15_000 })
+    let step = ''
+    try {
+      for (const sel of open.click) {
+        step = `the button ${sel} did not show`
+        const target = page.locator(sel).first()
+        await target.waitFor({ state: 'visible', timeout: 5000 })
+        step = `the click on ${sel} failed`
+        await target.click({ timeout: 5000 })
+      }
+      step = `nothing matching ${root} opened`
+      await page.locator(root).first().waitFor({ state: 'visible', timeout: 5000 })
+    } catch (e) {
+      if (process.env.PHONE_AUDIT_DEBUG) console.log('inert:', await page.evaluate(() => [...document.querySelectorAll('[inert]')].map((e) => e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 60) + ' ' + e.getAttribute('data-testid')).join(' | ') + ' // open dialogs: ' + [...document.querySelectorAll('[role=dialog]')].map((e) => e.getAttribute('data-testid') + ':' + e.className.slice(0,40)).join(' | ')))
+      if (process.env.PHONE_AUDIT_DEBUG) console.log(`open-failed ${tag}: ${e instanceof Error ? e.message : String(e)}`)
+      violations.push({ rule: 'open-failed', detail: `${tag} ${step}: ${shortError(e)}` })
+      continue
+    }
+    // a popup that slides or zooms in is measured when it has settled
+    await stable(page, `${POPUP_SELECTOR}, ${root}, ${root} *`)
+    const measured = [
+      ...(size.touch ? await page.evaluate(measureTargets, [allow, root] as const) : []),
+      ...(await page.evaluate(measureClipped, root)),
+      ...(size.iphone ? await page.evaluate(measureLayout, [allow, CONTROL_SELECTOR, root] as const) : []),
+      ...(await page.evaluate(measurePopups, [POPUP_SELECTOR, open.label, CENTRED_POPUP_SELECTOR, { left: size.iphone ? SAFE_AREA.left : 0, right: size.iphone ? SAFE_AREA.right : 0 }] as const)),
+    ]
+    for (const m of measured) {
+      const detail = `${tag} ${m.detail}`
+      if (!violations.some((v) => v.detail === detail)) violations.push({ rule: m.rule, detail })
+    }
+    shots.push({ label: open.label, screenshot: await saveShot(page, path.join(PHONE_DIR, `${stem}-${slug(open.label)}`), PHONE_DIR) })
+    await page.keyboard.press('Escape')
+    await page.locator(root).first().waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined)
+  }
+  return { violations, shots }
+}
+
 for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.includes(String(s.width)) || ONLY_SIZES.includes(s.name))) {
   for (const theme of THEMES.filter((t) => ONLY_THEMES.length === 0 || ONLY_THEMES.includes(t))) {
     test.describe(`${size.name} ${theme}`, () => {
@@ -118,6 +190,8 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
       for (const { route: base, name, url: visitUrl, expect: expected } of VISITS) {
         const route = { ...base, pattern: name }
         test(`${name}`, async ({ page }) => {
+          // each thing the page opens loads the page again (WebKit takes a few seconds for that)
+          test.setTimeout(30_000 + 25_000 * (base.opens?.length ?? 0))
           const errors: string[] = []
           page.on('console', (m) => { if (m.type() === 'error' && !ignoredConsole(m.text())) errors.push(m.text()) })
           page.on('pageerror', (e) => { if (!ignoredConsole(e.message)) errors.push(e.message) })
@@ -125,13 +199,13 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
           const url = visitUrl.replace('{daily}', seeded.dailyId ?? 'missing')
           const violations: Violation[] = []
           if (!LIVE) await mockContent(page, base.pattern)
-          // animated icons move while they are measured: the iPhone sizes run without motion
-          if (size.iphone) await page.emulateMedia({ reducedMotion: 'reduce' })
+          // animated icons, sheets and dialogs move while they are measured: every size runs without motion
+          await page.emulateMedia({ reducedMotion: 'reduce' })
           const resp = await page.goto(url, { waitUntil: 'domcontentloaded' })
           if (!resp || resp.status() >= 500) violations.push({ rule: 'load', detail: `the page answered ${resp?.status() ?? 'nothing'}` })
           await settle(page)
           // the status pill of the phone covers the top right: Playwright's WebKit reports no inset, so the audit sets them
-          if (size.iphone) await page.addStyleTag({ content: `:root{--safe-top:${SAFE_AREA.top}px !important;--safe-right:${SAFE_AREA.right}px !important;--safe-bottom:${SAFE_AREA.bottom}px !important;--safe-left:${SAFE_AREA.left}px !important}` })
+          if (size.iphone) await setSafeArea(page)
           // the header moves items into "More" after the safe area is set: measure when the controls stopped moving
           await stable(page, `header, header *, ${CONTROL_SELECTOR}`)
           if (expected && !LIVE) await expect(page.locator(expected).first(), `${name}: the seed shows no ${expected}`).toBeVisible({ timeout: 15_000 })
@@ -150,9 +224,16 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
           fs.mkdirSync(path.join(PHONE_DIR, route.area), { recursive: true })
           const shot = await saveShot(page, path.join(PHONE_DIR, stem), PHONE_DIR)
           if (size.iphone) violations.push(...(await auditPopups(page)))
+          // the dialogs, sheets and menus behind the page's main buttons (not for an `also` visit: the same page with other data)
+          let opened: { label: string; screenshot: string }[] = []
+          if (!SKIP_OPENS && name === base.pattern) {
+            const res = await auditOpens(page, base, url, size, stem, expected)
+            violations.push(...res.violations)
+            opened = res.shots
+          }
 
           // an `also` visit is judged like its route: the same known failures apply
-          const result: Result = { route: base.pattern, url, area: route.area, size: size.name, theme, violations, screenshot: shot }
+          const result: Result = { route: base.pattern, url, area: route.area, size: size.name, theme, violations, screenshot: shot, ...(opened.length > 0 ? { opens: opened } : {}) }
           fs.mkdirSync(RESULTS_DIR, { recursive: true })
           fs.writeFileSync(path.join(RESULTS_DIR, `${slug(route.pattern)}-${size.name}-${theme}.json`), JSON.stringify([result]))
           test.info().annotations.push({ type: 'phone-audit-result' })

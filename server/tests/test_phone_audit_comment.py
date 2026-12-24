@@ -44,10 +44,27 @@ def test_main_reads_the_files_and_prints_nothing_without_any_report(tmp_path, ca
     assert pac.main(["x", "--check", f"chromium={ok}", f"webkit={tmp_path / 'none.json'}"]) == 1
 
 
-def test_the_two_engine_jobs_are_optional_checks_and_never_block_a_merge():
+def test_the_phone_audit_is_a_required_check_and_a_pending_or_failed_one_blocks_the_merge():
+    """#1376: `phone-audit` and its two engine jobs are no longer optional; only quarantine and stability are."""
+    assert merge_manager.PHONE_AUDIT_CHECK not in merge_manager.OPTIONAL_CHECKS
+    assert not set(merge_manager.PHONE_AUDIT_RUN_CHECKS) & merge_manager.OPTIONAL_CHECKS
+    names = ["phone-audit", "phone-audit-run (chromium)", "phone-audit-run (webkit)", "stability", "server (1)"]
+    for state in ("failure", "pending"):
+        checks = [GhCheck(name=n, state=state, url="") for n in names]  # type: ignore[arg-type]
+        assert [c.name for c in merge_manager.counted(checks)] == ["phone-audit", "phone-audit-run (chromium)", "phone-audit-run (webkit)", "server (1)"]
+
+
+def test_a_skipped_phone_audit_does_not_block_a_pr_without_web_changes():
+    """A job skipped by the path filter reads as success (github/gh.py), so a PR with no web change still merges."""
+    from mifal.github.gh import _check_run_state  # the one place a conclusion becomes a state
+
+    assert _check_run_state({"status": "completed", "conclusion": "skipped", "completed_at": "2026-12-24T00:00:00Z"}) == "success"
+
+
+def test_the_phone_audit_jobs_never_hold_the_coder_back_while_pending():
     names = ["phone-audit", "phone-audit-run (chromium)", "phone-audit-run (webkit)", "server (1)"]
-    checks = [GhCheck(name=n, state="failure", url="") for n in names]  # type: ignore[arg-type]
-    assert [c.name for c in merge_manager.counted(checks)] == ["server (1)"]
+    checks = [GhCheck(name=n, state="pending", url="") for n in names]  # type: ignore[arg-type]
+    assert [c.name for c in merge_manager.test_jobs(checks)] == ["server (1)"]
 
 
 def test_a_failed_rules_test_makes_the_check_red_and_shows_in_the_comment():

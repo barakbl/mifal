@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
-  ArrowLeft, CircleAlert, CircleCheck, Keyboard, KanbanSquare, LayoutDashboard, Map as MapIcon, MessageSquare, MoreHorizontal,
+  ArrowLeft, CircleAlert, CircleCheck, Home, Keyboard, KanbanSquare, LayoutDashboard, Map as MapIcon, MessageSquare, MoreHorizontal,
   Power, Redo2, Settings2, TriangleAlert, Undo2, Undo as RevertIcon, Upload,
 } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -14,7 +14,7 @@ import { repoPath, useRepoId, workflowBoardPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
 import { useEditor } from '../lib/context'
-import { MOD_LABEL, useIsMobile } from '../lib/hooks'
+import { MOD_LABEL, useIsMobile, useMediaQuery } from '../lib/hooks'
 import { useIssues } from '../lib/queries'
 import { useEditorUi } from '../lib/ui-store'
 import { useView } from '../lib/context'
@@ -147,6 +147,9 @@ export function TopBar() {
   const p = usePersistence()
   const { readOnly } = useView()
   const actions = useEditorActions()
+  // Below xl the bar does not hold the board link, redo, auto-layout and the theme switch beside the title (44 px each on a touch screen,
+  // they ran past the right edge at 951 px, and Publish with them): they go into "More actions", as on a phone.
+  const compact = useMediaQuery('(max-width: 1279px)')
   const isMobile = useIsMobile()
   const canUndo = useEditor((s) => s.past.length > 0)
   const canRedo = useEditor((s) => s.future.length > 0)
@@ -177,32 +180,37 @@ export function TopBar() {
         aria-label={`Publish v${p.nextVersion}`}
         onClick={p.requestPublish}
         disabled={nothingToPublish || p.status === 'saving'}
-        className={cn(isMobile ? 'size-11' : 'px-3')}
-        size={isMobile ? 'icon' : 'default'}
+        className={cn(compact ? 'size-11' : 'px-3')}
+        size={compact ? 'icon' : 'default'}
       >
         <Upload />
-        <span className="max-md:sr-only">Publish</span>
+        <span className={compact ? 'sr-only' : undefined}>Publish</span>
       </Button>
     </Tip>
   )
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-1 border-b bg-background px-2 md:h-12 md:gap-1.5 md:px-3" data-testid="editor-topbar">
+    <header
+      // the status pill and the rounded corners of a phone: the bar starts below the top inset and keeps clear of the side insets.
+      // On a phone the name and the version go on a second row: two 44 px rows do not fit in one 56 px bar.
+      className="flex min-h-[calc(3.5rem+var(--safe-top))] shrink-0 flex-wrap items-center gap-1 border-b bg-background pt-(--safe-top) pr-[max(0.5rem,var(--safe-right))] pl-[max(0.5rem,var(--safe-left))] md:h-[calc(3rem+var(--safe-top))] md:min-h-0 md:flex-nowrap md:gap-1.5 md:pr-[max(0.75rem,var(--safe-right))] md:pl-[max(0.75rem,var(--safe-left))]"
+      data-testid="editor-topbar"
+    >
       <Tip label="Back to workflows">
         <Link to={listPath} onClick={(e) => { e.preventDefault(); p.go(listPath) }} aria-label="Back to workflows" data-testid="back-button" className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), ibtn)}>
           <ArrowLeft />
         </Link>
       </Tip>
-      <Link to="/" onClick={(e) => { e.preventDefault(); p.go('/') }} aria-label="mifal: all repos" className="hidden items-center rounded-md px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 md:flex">
+      <Link to="/" onClick={(e) => { e.preventDefault(); p.go('/') }} aria-label="mifal: all repos" className="hidden items-center rounded-md px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 xl:flex">
         <Logo />
       </Link>
-      <RepoSwitcher className="hidden h-8 max-w-48 md:inline-flex" />
-      <span aria-hidden className="hidden text-muted-foreground/50 md:inline">/</span>
-      <Link to={listPath} onClick={(e) => { e.preventDefault(); p.go(listPath) }} data-testid="breadcrumb-workflows" className="hidden rounded-md px-1 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:inline">
+      <RepoSwitcher className="hidden h-8 max-w-48 shrink-0 lg:inline-flex" />
+      <span aria-hidden className="hidden text-muted-foreground/50 xl:inline">/</span>
+      <Link to={listPath} onClick={(e) => { e.preventDefault(); p.go(listPath) }} data-testid="breadcrumb-workflows" className="hidden rounded-md px-1 text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 xl:inline">
         Workflows
       </Link>
-      <span aria-hidden className="hidden text-muted-foreground/50 md:inline">/</span>
-      <div className="flex min-w-0 flex-1 items-center gap-3 max-md:flex-col max-md:items-start max-md:gap-0.5 md:flex-none">
+      <span aria-hidden className="hidden text-muted-foreground/50 xl:inline">/</span>
+      <div className="flex min-w-0 flex-1 items-center gap-3 max-md:order-last max-md:basis-full max-md:gap-1 md:flex-none">
         <button
           type="button"
           data-testid="workflow-details-button"
@@ -213,16 +221,16 @@ export function TopBar() {
           <WorkflowTypeIcon type={type} />
           <h1 data-testid="workflow-name" className="max-w-[40vw] truncate text-[13px] font-medium max-md:max-w-full md:max-w-xs">{p.meta.name}</h1>
         </button>
-        {/* max-w-full: in the mobile column layout (items-start) the row would otherwise grow to its content and
-            run under the validation pill instead of truncating the save status */}
+        {/* max-w-full: the row would otherwise grow to its content and run under the validation pill instead of
+            truncating the save status */}
         <div className="flex max-w-full min-w-0 items-center gap-2">
           <VersionMenu />
           {!readOnly && <SaveStatusText className="max-md:text-[11px]" />}
         </div>
       </div>
-      <div className="hidden flex-1 md:block" />
+      <div className="flex-1" />
 
-      {!isMobile && (
+      {!compact && (
         <Tip label="Open board">
           <Link
             to={boardPath}
@@ -253,8 +261,8 @@ export function TopBar() {
         </Tip>
       )}
       {!readOnly && undo}
-      {!readOnly && !isMobile && redo}
-      {!readOnly && !isMobile && (
+      {!readOnly && !compact && redo}
+      {!readOnly && !compact && (
         <Tip label="Auto-layout" shortcut={`${MOD_LABEL}⇧L`}>
           <Button variant="ghost" size="icon" data-testid="autolayout-button" aria-label="Auto-layout" onClick={() => void actions.autoLayout()}><LayoutDashboard /></Button>
         </Tip>
@@ -267,7 +275,10 @@ export function TopBar() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60 min-w-56">
           <DropdownMenuItem data-testid="details-menu" className="min-h-11 md:min-h-0" onClick={() => p.setDetailsOpen(true)}><Settings2 /> Workflow details…</DropdownMenuItem>
-          {isMobile && (
+          {compact && (
+            <DropdownMenuItem data-testid="home-menu" className="min-h-11" onClick={() => p.go('/')}><Home /> All repos</DropdownMenuItem>
+          )}
+          {compact && (
             <DropdownMenuItem data-testid="board-menu" className="min-h-11" onClick={() => p.go(boardPath)}><KanbanSquare /> Open board</DropdownMenuItem>
           )}
           {!readOnly && latestInactive && p.latestVersion != null && (
@@ -275,7 +286,7 @@ export function TopBar() {
               <Power /> Activate v{p.latestVersion}
             </DropdownMenuItem>
           )}
-          {!readOnly && isMobile && (
+          {!readOnly && compact && (
             <>
               <DropdownMenuItem data-testid="redo-menu" className="min-h-11" disabled={!canRedo} onClick={actions.redo}><Redo2 /> Redo</DropdownMenuItem>
               <DropdownMenuItem data-testid="autolayout-menu" className="min-h-11" onClick={() => void actions.autoLayout()}><LayoutDashboard /> Auto-layout</DropdownMenuItem>
@@ -289,14 +300,14 @@ export function TopBar() {
             <DropdownMenuItem onClick={actions.toggleMinimap}><MapIcon /> {minimap ? 'Hide' : 'Show'} minimap</DropdownMenuItem>
           )}
           <DropdownMenuItem className="min-h-11 md:min-h-0" onClick={actions.showShortcuts}><Keyboard /> Keyboard shortcuts <DropdownMenuShortcut>?</DropdownMenuShortcut></DropdownMenuItem>
-          {isMobile && (
+          {compact && (
             <div className="flex min-h-11 items-center justify-between rounded-md px-1.5 text-sm">
               Theme <ThemeToggle />
             </div>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {!isMobile && <ThemeToggle />}
+      {!compact && <ThemeToggle />}
     </header>
   )
 }

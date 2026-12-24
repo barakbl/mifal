@@ -64,7 +64,7 @@ export function SurpriseDialog({ open, onOpenChange, step, focus, onFocus, estim
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="surprise-dialog"
-        className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1120px] max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none"
+        className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 md:max-w-[min(1120px,calc(100%-2rem-var(--safe-left)-var(--safe-right)))] max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-none max-md:w-screen max-md:max-w-none sm:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:[--dialog-close-top:calc(0.5rem+var(--safe-top))] max-md:[--dialog-close-right:calc(0.5rem+var(--safe-right))] max-md:pt-(--safe-top) max-md:pr-(--safe-right) max-md:pb-(--safe-bottom) max-md:pl-(--safe-left)"
       >
         <header className="flex items-center gap-2 border-b px-4 py-3 pr-14 sm:px-5">
           <SparklesIcon className="size-4 text-amber-500" aria-hidden />

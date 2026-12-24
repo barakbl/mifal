@@ -178,7 +178,7 @@ export default function DailyStartPage() {
           </>
         )}
         <p className="mt-8 text-center text-sm">
-          <Link to={repoPath(repo, '/dailies')} className="text-primary hover:underline max-md:inline-flex max-md:items-center" data-testid="daily-history-link">Past dailies</Link>
+          <Link to={repoPath(repo, '/dailies')} className="touch-target-inline text-primary hover:underline" data-testid="daily-history-link">Past dailies</Link>
         </p>
       </main>
     </div>

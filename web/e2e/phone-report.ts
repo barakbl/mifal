@@ -30,6 +30,7 @@ export function contactSheet(results: Result[], judged: Judged | null, notes: st
           if (!r) return '<td class="missing">not visited</td>'
           const bad = r.violations.length
           return `<td class="${bad ? 'bad' : 'ok'}"><a href="${esc(r.screenshot)}"><img loading="lazy" src="${esc(r.screenshot)}" alt="${esc(route)} ${s.name} ${t}"></a>` +
+            (r.opens ?? []).map((o) => `<a class="open" href="${esc(o.screenshot)}" title="${esc(o.label)}"><img loading="lazy" src="${esc(o.screenshot)}" alt="${esc(`${route} ${s.name} ${t}: ${o.label}`)}"><small>${esc(o.label)}</small></a>`).join('') +
             `<ul>${r.violations.map((v) => `<li><b>${esc(v.rule)}</b> ${esc(v.detail)}</li>`).join('') || '<li class="pass">pass</li>'}</ul></td>`
         }).join('')
         return `<tr><th>${s.width} px</th>${cells}</tr>`
@@ -43,7 +44,7 @@ export function contactSheet(results: Result[], judged: Judged | null, notes: st
   const seedHtml = notes.length ? `<p class="seed"><b>The seed was thin:</b></p><ul>${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''
   return `<!doctype html><meta charset="utf-8"><title>Phone audit</title>
 <style>body{font:14px system-ui;margin:1rem;background:#fafafa;color:#111}table{border-collapse:collapse;margin-bottom:2rem}td,th{vertical-align:top;padding:4px;border:1px solid #ddd}
-td img{max-height:520px;max-width:360px;display:block}td.bad{background:#fee}td.ok{background:#efe}ul{font-size:12px;padding-left:1rem;max-width:360px}.pass{color:#060;list-style:none;margin-left:-1rem}nav a{margin-right:1rem}</style>
+td img{max-height:520px;max-width:360px;display:block}td.bad{background:#fee}td.ok{background:#efe}a.open{display:inline-block;margin:4px 4px 0 0;font-size:11px}a.open img{max-height:200px;max-width:150px}ul{font-size:12px;padding-left:1rem;max-width:360px}.pass{color:#060;list-style:none;margin-left:-1rem}nav a{margin-right:1rem}</style>
 <h1>Phone audit</h1>${head}${seedHtml}<nav>${areas.map((a) => `<a href="#${esc(a)}">${esc(a)}</a>`).join('')}</nav>${body}`
 }
 

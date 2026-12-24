@@ -21,7 +21,7 @@ export function AutonomyChip({ number, className }: { number: number; className?
         data-testid="autonomy-chip"
         aria-label={`Autonomy: ${autonomyLabel(effective)}. Change`}
         className={cn(
-          'inline-flex min-h-8 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11',
+          'inline-flex min-h-8 flex-wrap items-center gap-x-1.5 gap-y-0 rounded-full border bg-card px-2.5 py-1 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11',
           className,
         )}
       >
