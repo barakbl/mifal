@@ -200,11 +200,13 @@ function Pending({ view }: { view: BrainView }) {
       { onSuccess: () => { setRejected(new Set()); setReasons({}) } },
     )
 
-  // max-md:contents: the bar below sticks inside the nearest box, so a box that starts low on the screen pins the bar under the tab bar;
-  // on phones the boxes up to the page column go away (the section too: its Brain heading can sit low on the screen)
+  // contents: the bar below sticks inside the nearest box, so a box that starts low on the screen pins the bar under the tab bar
+  // or the home indicator; on phones (max-md) and on every touch screen (pointer-coarse: an unfolded iPhone is 951 px wide) the boxes
+  // up to the page column go away (the section too: its Brain heading can sit low on the screen). The space-y margins go with them
+  // and the page grid's gap (24 px there) plus one negative margin keep the old distances.
   return (
-    <div data-testid="brain-pending" className="space-y-3 max-md:contents">
-      <ul className="space-y-3" aria-label="Pending notes">
+    <div data-testid="brain-pending" className="space-y-3 max-md:contents md:pointer-coarse:contents md:pointer-coarse:space-y-0">
+      <ul className="space-y-3 md:pointer-coarse:-mb-3" aria-label="Pending notes">
         {notes.map((n) => (
           <PendingCard key={n.id} note={n} showProvenance={view.learning_stats != null} accepted={!rejected.has(n.id)} reason={reasons[n.id]} onToggle={() => toggle(n.id)} onReason={(v) => setReasons((r) => ({ ...r, [n.id]: v }))} />
         ))}
@@ -702,7 +704,7 @@ function BrainBody({ view }: { view: BrainView }) {
   // a fresh pending diff starts with every note ticked
   const key = `${view.pending.branch ?? ''}:${view.pending.created_at ?? ''}:${pending.map((n) => n.id).join(',')}`
   return (
-    <section aria-labelledby="brain-title" data-testid="knowledge-brain" className="space-y-6 max-md:contents">
+    <section aria-labelledby="brain-title" data-testid="knowledge-brain" className="space-y-6 max-md:contents md:pointer-coarse:contents md:pointer-coarse:space-y-0">
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1 basis-64">
           <h2 id="brain-title" className="text-base font-semibold tracking-tight">Brain</h2>
@@ -742,8 +744,8 @@ function BrainBody({ view }: { view: BrainView }) {
       {view.learning_stats && <LearningCounter stats={view.learning_stats} />}
       {(view.candidates ?? []).length > 0 && <SeenOnce candidates={view.candidates ?? []} />}
       {pending.length > 0 ? (
-        <div className="max-md:contents">
-          <h3 className="mb-3 text-sm font-semibold">Pending changes <span className="font-normal text-muted-foreground">({pending.length})</span></h3>
+        <div className="max-md:contents md:pointer-coarse:contents">
+          <h3 className="mb-3 text-sm md:pointer-coarse:-mb-3 font-semibold">Pending changes <span className="font-normal text-muted-foreground">({pending.length})</span></h3>
           <Pending key={key} view={view} />
         </div>
       ) : (
