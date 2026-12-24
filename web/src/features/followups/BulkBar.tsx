@@ -17,7 +17,7 @@ export function BulkBar({ count, checking, onClose, onMerge, onFixed, onClear }:
       role="region"
       aria-label="Bulk actions"
       data-testid="bulk-bar"
-      className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 px-3 py-2 shadow-lg backdrop-blur max-md:bottom-[calc(3.5rem+var(--safe-bottom))]"
+      className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 px-3 py-2 shadow-lg backdrop-blur md:pb-[calc(0.5rem+var(--safe-bottom))] max-md:bottom-[calc(3.5rem+var(--safe-bottom))]"
     >
       <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2">
         <span className="mr-auto text-sm font-medium" data-testid="bulk-count" aria-live="polite">{count} selected</span>

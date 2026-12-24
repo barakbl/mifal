@@ -36,7 +36,7 @@ export function ActionBar(p: {
   return (
     <div
       data-testid="triage-actions" aria-busy={p.saving}
-      className={cn('sticky bottom-0 z-20 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 md:bottom-0', ABOVE_TAB_BAR)}
+      className={cn('sticky bottom-0 z-20 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 md:bottom-0 md:pb-[calc(0.75rem+var(--safe-bottom))]', ABOVE_TAB_BAR)}
     >
       <div className="mx-auto flex max-w-3xl flex-col gap-2">
         <p data-testid="triage-summary" className="text-sm text-muted-foreground break-words">{p.summary}</p>
