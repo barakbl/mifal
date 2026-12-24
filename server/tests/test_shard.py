@@ -129,3 +129,23 @@ def test_two_attempts_of_one_run_keep_the_failed_report_and_do_not_count_passes_
     assert race.attempts == 3 and race.flaky and not race.failed  # the failed attempt is listed; the rerun passed
     assert results["tests/test_a.py::test_ok"].attempts == 1  # a pass of attempt 1 is not counted again
     assert results["tests/test_b.py::test_fine"].attempts == 1
+
+
+def test_a_case_skipped_in_one_report_and_run_in_another_is_not_a_retry(tmp_path):
+    def report(name: str, body: str) -> str:
+        d = tmp_path / name
+        d.mkdir()
+        (d / "junit.xml").write_text(f'<testsuites><testsuite name="pytest">{body}</testsuite></testsuites>')
+        return str(d / "junit.xml")
+
+    case = '<testcase classname="tests.test_box" name="{}">{}</testcase>'
+    skip = '<skipped message="no docker"/>'
+    shard = report("server-junit-shard-1", case.format("test_ran", skip) + case.format("test_never", skip)
+                   + case.format("test_failed", skip))
+    box = report("server-junit-shard-box", case.format("test_ran", "") + case.format("test_failed", '<failure message="x"/>'))
+    out = tmp_path / "merged.xml"
+    assert load_script("merge_junit").main([str(out), shard, box]) == 0
+    results = {r.nodeid: r for r in junit.parse_junit(out.read_text())}
+    assert results["tests/test_box.py::test_ran"].attempts == 1 and not results["tests/test_box.py::test_ran"].flaky
+    assert results["tests/test_box.py::test_failed"].attempts == 1 and results["tests/test_box.py::test_failed"].failed
+    assert results["tests/test_box.py::test_never"].attempts == 1  # skipped everywhere: its one skipped case stays

@@ -8,6 +8,9 @@ A rerun of the failed jobs uploads `server-junit-shard-N-a<attempt>` again, so a
 attempt). The newest one is kept whole; of each older one only the failed or errored cases are kept. The failure of
 attempt 1 stays in the merged report (a test that failed, then passed on the rerun, reads as flaky) and the tests that
 only passed twice are not counted twice.
+
+A case that was skipped is dropped when another report has the same test run (a test the shards skip for want of Docker
+and the `lab-box` job runs): else the pair would read as a retry. A test skipped everywhere keeps its one skipped case.
 """
 
 from __future__ import annotations
@@ -32,6 +35,15 @@ def _failures_only(suite: ET.Element) -> ET.Element:
     return kept
 
 
+def _drop_skipped_twins(root: ET.Element) -> None:
+    """Drop a skipped case when another report ran the same test (a test the shards skip and a job runs, like the Docker tests)."""
+    ran = {(c.get("classname"), c.get("name")) for c in root.iter("testcase") if c.find("skipped") is None}
+    for parent in root.iter():
+        for case in [c for c in parent if c.tag == "testcase"]:
+            if case.find("skipped") is not None and (case.get("classname"), case.get("name")) in ran:
+                parent.remove(case)
+
+
 def merge(paths: list[str]) -> ET.ElementTree:
     newest: dict[str, int] = {}
     for path in paths:
@@ -43,6 +55,7 @@ def merge(paths: list[str]) -> ET.ElementTree:
         parsed = ET.parse(path).getroot()
         suites = [parsed] if parsed.tag == "testsuite" else list(parsed.iter("testsuite"))
         root.extend(suites if attempt == newest[shard] else [_failures_only(s) for s in suites])
+    _drop_skipped_twins(root)
     return ET.ElementTree(root)
 
 
