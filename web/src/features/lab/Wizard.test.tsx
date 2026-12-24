@@ -292,6 +292,33 @@ describe('the wizard', () => {
       expect(screen.queryByText('Form cleared.')).toBeNull()
     })
 
+    it('a click on Next while Undo is still writing the history entries is ignored, and one Back goes one step back', async () => {
+      const u = user()
+      const { router } = page()
+      await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+      await clickNext(u)
+      await act(async () => { await router.navigate('/r/widgets/lab') })
+      await screen.findByTestId('verdict-guide')
+      await act(async () => { await router.navigate('/r/widgets/lab/new') })
+      await u.click(await screen.findByRole('button', { name: 'Start over' }))
+      await screen.findByText('Form cleared.')
+      const real = router.navigate.bind(router)
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const held = vi.fn(async (...args: Parameters<typeof real>) => { await gate; return real(...args) })
+      router.navigate = held as unknown as typeof router.navigate
+      await u.click(screen.getByRole('button', { name: 'Undo' }))
+      await waitFor(() => expect(stepOf()).toBe('Step 2 of 4')) // shown at once, entries still held
+      await u.click(screen.getByRole('button', { name: 'Next' }))
+      expect(held).toHaveBeenCalledTimes(1) // only the rebuild's own first navigation
+      await act(async () => { release() })
+      await waitFor(() => expect(router.state.location.search).toContain('step=2'))
+      router.navigate = real
+      expect(stepOf()).toBe('Step 2 of 4')
+      await act(async () => { await router.navigate(-1) })
+      await waitFor(() => expect(stepOf()).toBe('Step 1 of 4'))
+    })
+
     it('the first edit after Start over removes the notice, so Undo cannot replace new text, and the focus stays in the field (R64)', async () => {
       const u = user()
       const { router } = page()
