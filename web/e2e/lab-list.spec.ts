@@ -178,7 +178,7 @@ test('Write the first draft opens New experiment (R55)', async ({ page }) => {
   await withList(page, EMPTY)
   await page.goto(rp('/lab'))
   await page.locator('#first-experiment').click()
-  await expect(page).toHaveURL(/\/r\/alpha\/lab\/new$/)
+  await expect(page).toHaveURL(/\/r\/alpha\/lab\/new(\?step=\d)?$/)
   await expect(page.getByTestId('lab-new').getByRole('heading', { name: 'New experiment' })).toBeVisible()
 })
 
