@@ -14,7 +14,8 @@ export type LabToggle = { state: 'loading' | 'on' | 'off' } | { state: 'error'; 
  *  says the Lab is turned off when it does not know. */
 export function useLabToggle(): LabToggle {
   const q = useFeatures()
-  if (q.isPending) return { state: 'loading' }
+  // A failed refetch with an answer already cached keeps that answer (as `useFeature` does): the page stays as it is.
+  if (q.data) return { state: q.data.toggles.find((t) => t.name === LAB_TOGGLE)?.state === 'on' ? 'on' : 'off' }
   if (q.isError) return { state: 'error', error: q.error, retry: () => void q.refetch(), retrying: q.isFetching }
-  return { state: q.data.toggles.find((t) => t.name === LAB_TOGGLE)?.state === 'on' ? 'on' : 'off' }
+  return { state: 'loading' }
 }

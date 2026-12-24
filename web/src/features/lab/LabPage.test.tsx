@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { featuresOn } from '@/test/features'
-import { api, HttpError } from '@/lib/api/client'
+import { api, HttpError, qk } from '@/lib/api/client'
 import { EMPTY, MANY } from './fixtures'
 import LabPage from './LabPage'
 
@@ -60,6 +60,17 @@ describe('LabPage', () => {
     m.getFeatures.mockResolvedValue(featuresOn('mifal-1384-lab'))
     await userEvent.click(within(box).getByRole('button', { name: 'Try again' }))
     expect(await screen.findByTestId('lab-chance')).toBeInTheDocument()
+  })
+
+  it('keeps the list on screen when a later read of the toggles fails', async () => {
+    const { qc } = page()
+    expect(await screen.findByTestId('lab-chance')).toBeInTheDocument()
+    m.getFeatures.mockRejectedValue(new HttpError(500, 'error: the toggles are unreadable'))
+    await qc.invalidateQueries({ queryKey: qk.features() })
+    await waitFor(() => expect(m.getFeatures).toHaveBeenCalledTimes(2))
+    expect(qc.getQueryState(qk.features())?.status).toBe('error')
+    expect(screen.getByTestId('lab-chance')).toBeInTheDocument()
+    expect(screen.queryByTestId('lab-error')).toBeNull()
   })
 
   it('shows the turned-off page when the list answers feature_off', async () => {

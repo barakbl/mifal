@@ -54,6 +54,16 @@ function Panes({ repo }: { repo: string }) {
   const paneTitleRef = useRef<HTMLHeadingElement>(null)
   const opened = useRef<{ id: string; scroll: number } | null>(null)
   const before = useRef(id)
+  const listScroll = useRef(0)
+
+  // The list's scroll, kept while the list is on screen: when a row opens, the list is hidden and the browser clamps `scrollY` to the
+  // shorter page, so it cannot be read then. The listener goes away with the list, before the clamp's (asynchronous) scroll event.
+  useLayoutEffect(() => {
+    if (id !== '') return
+    const onScroll = () => { listScroll.current = window.scrollY }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [id])
 
   // Opening a row remembers it and the scroll, and the reading title takes the focus; going back to the list gives the scroll and the
   // focus back to that row (or to the "Lab" title when the row is not there). Not on the first render: a direct visit keeps the browser's.
@@ -62,12 +72,15 @@ function Panes({ repo }: { repo: string }) {
     before.current = id
     if (prev === id) return
     if (prev === '' && id !== '') {
-      opened.current = { id, scroll: window.scrollY }
+      opened.current = { id, scroll: listScroll.current }
       if (!window.matchMedia('(min-width: 768px)').matches) window.scrollTo(0, 0)
       paneTitleRef.current?.focus({ preventScroll: true })
     } else if (id === '') {
       const row = opened.current ? document.getElementById(rowId(Number(opened.current.id))) : null
-      if (opened.current) window.scrollTo(0, opened.current.scroll)
+      if (opened.current) {
+        window.scrollTo(0, opened.current.scroll)
+        listScroll.current = opened.current.scroll
+      }
       ;(row ?? titleRef.current)?.focus({ preventScroll: true })
       opened.current = null
     } else if (prev !== '') {

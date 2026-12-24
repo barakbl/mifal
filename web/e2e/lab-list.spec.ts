@@ -201,6 +201,26 @@ test('Clicking back returns to the Experiment list (R57, R76)', async ({ page })
   await expect(page).toHaveURL(/\/r\/alpha\/lab$/)
 })
 
+test('Back on a phone returns to the row far down the list, in view (R76)', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 })
+  await withList(page)
+  await page.goto(rp('/lab'))
+  const ended = page.getByTestId('lab-group-ended')
+  await ended.getByRole('button', { name: 'Show 20 more of 44' }).click()
+  const row = ended.getByRole('listitem').last().getByRole('link')
+  await row.scrollIntoViewIfNeeded()
+  const id = await row.getAttribute('id')
+  expect(id).toMatch(/^experiment-\d+$/)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(1000) // settled low in the list
+  await row.click()
+  await expect(page).toHaveURL(/\/lab\/\d+$/)
+  await expect(page.getByTestId('lab-list-pane')).toBeHidden()
+  await page.locator('#back-to-list').click()
+  await expect(page).toHaveURL(/\/r\/alpha\/lab$/)
+  await expect(page.locator(`#${id}`)).toBeFocused()
+  await expect(page.locator(`#${id}`)).toBeInViewport() // the position came back with the focus
+})
+
 test('The browser Back button also gives the focus back to the row (R76)', async ({ page }) => {
   await withList(page)
   await page.goto(rp('/lab'))
