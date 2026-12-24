@@ -53,6 +53,8 @@ from .issues import SuggestionRow as SuggestionRow
 from .issues import TriageRow as TriageRow
 from .lab import LabEventRow as LabEventRow
 from .lab import LabExperimentRow as LabExperimentRow
+from .lab import LabJobRow as LabJobRow
+from .lab import LabSpendRow as LabSpendRow
 from .manager import ManagerEventRow as ManagerEventRow
 from .manager import ManagerProblemRow as ManagerProblemRow
 from .merge import CiRecoveryRow as CiRecoveryRow

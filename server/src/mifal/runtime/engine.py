@@ -67,7 +67,7 @@ from ..schemas import (
     WorkflowMeta,
     WorkflowVersion,
 )
-from ..schemas.settings import DEFAULT_MANAGER_SWEEP_S
+from ..schemas.settings import DEFAULT_MANAGER_SWEEP_S, RuntimeSettings
 from ..settings import (
     LAST_SYNC_AT,
     RUNTIME_PAUSED,
@@ -265,6 +265,7 @@ LOOPS: dict[str, tuple[str, str | None]] = {  # name -> (coroutine method, task 
     "manager": ("_manager_loop", "mifal-manager"),
     "scorecard_backfill": ("_scorecard_backfill", "mifal-scorecard-backfill"),  # one-time
     "challenger": ("_challenger_loop", "mifal-challenger"),
+    "lab": ("_lab_loop", "mifal-lab"),  # #1386: the Lab's jobs, one at a time, behind the real tickets
 }
 
 
@@ -392,6 +393,14 @@ class Runtime:
         self.daily = DailyService(self)
         #: stacked umbrellas (runtime/stack.py): restack, bottom-up merge, pause on a failed blocker
         self.stack = Stacker(self)
+        #: #1386: the runtimes of every open repo of this mifal (the hub sets it), which the Lab's gate asks; alone, only itself
+        self.lab_peers: Callable[[], list[Runtime]] = lambda: [self]
+        #: #1386: Lab job tasks that did not end after a cancel; while one lives no other job starts
+        self.lab_stuck: set[asyncio.Task[Any]] = set()
+        #: #1386: the local time the Lab's hours are read against (aware); tests put in a fixed one
+        self.lab_clock: Callable[[], datetime] = lambda: datetime.now().astimezone()
+        #: #1386: tickets whose usage-limit pause is being resumed: their old run is cancelled and the new one not created yet
+        self._limit_resuming: set[str] = set()
         #: umbrella number -> queued sub-ticket runs that wait only for a slot (set by `_schedule`)
         self._slot_wait: dict[int, int] = {}
 
@@ -1212,6 +1221,13 @@ class Runtime:
                 log.exception("challenger weekly pass failed")
             await asyncio.sleep(CHALLENGER_CHECK_S)
 
+    async def _lab_loop(self) -> None:
+        """#1386: the Lab's jobs, one at a time, when no real ticket needs Claude (`lab_loop.run`)."""
+        from . import lab_loop
+
+        with repo_context(self.repo_key):
+            await lab_loop.run(self)
+
     async def _reap_leftovers(self, what: str) -> None:
         """Stop every marked process of this repo that no live run owns (#487); one `warning` event per run it touched."""
         keep = [f"{ex.record.ticket}/{ex.record.seq}" for ex in self._executors.values()]
@@ -1657,22 +1673,26 @@ class Runtime:
         """Continue a run the usage limit paused, the way a stack resume does: the paused record ends, a resumed run
         starts at the step that was stopped (the agent starts it again: a session cannot be resumed)."""
         fresh = self.index.load(rec.ticket, rec.seq)
-        end_wait(fresh)
-        fresh.wait_reason, fresh.wait_until = None, None
-        fresh.status, fresh.finished_at = "cancelled", now_iso()
-        append_event(self.paths, fresh.ticket, fresh.seq, "usage_limit.resumed", "The Claude usage limit is over: resumed")
-        save_record(self.paths, fresh)
-        self.index.upsert(fresh)
+        self._limit_resuming.add(fresh.ticket)  # #1386: until its new run exists the ticket still waits for the limit (the Lab's gate)
         try:
-            detail = await self._fresh_issue(int(fresh.ticket))
-            async with self.issue_guard(int(fresh.ticket)):
-                self.create_run("issue", fresh.ticket, detail, resume=fresh)
-        except (ValueError, LookupError, WorkflowInactive) as exc:  # stopped between two steps: nothing to resume from
-            log.warning("usage limit: could not resume #%s: %s", fresh.ticket, exc)
-            fresh.status = "failed"
-            fresh.error = RunError(reason="usage_limit", message=f"Could not resume after the Claude usage limit: {exc}")
+            end_wait(fresh)
+            fresh.wait_reason, fresh.wait_until = None, None
+            fresh.status, fresh.finished_at = "cancelled", now_iso()
+            append_event(self.paths, fresh.ticket, fresh.seq, "usage_limit.resumed", "The Claude usage limit is over: resumed")
             save_record(self.paths, fresh)
             self.index.upsert(fresh)
+            try:
+                detail = await self._fresh_issue(int(fresh.ticket))
+                async with self.issue_guard(int(fresh.ticket)):
+                    self.create_run("issue", fresh.ticket, detail, resume=fresh)
+            except (ValueError, LookupError, WorkflowInactive) as exc:  # stopped between two steps: nothing to resume from
+                log.warning("usage limit: could not resume #%s: %s", fresh.ticket, exc)
+                fresh.status = "failed"
+                fresh.error = RunError(reason="usage_limit", message=f"Could not resume after the Claude usage limit: {exc}")
+                save_record(self.paths, fresh)
+                self.index.upsert(fresh)
+        finally:
+            self._limit_resuming.discard(fresh.ticket)
         self.bus.run(fresh.ticket, fresh.seq)
         self.bus.board()
         self._wake.set()
@@ -1731,9 +1751,35 @@ class Runtime:
             rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
         active = self.index.active()
         limited = self.usage_limit.active()  # #398: no run starts that would call an agent; started runs pause at theirs
-        deploys_paused = any(r.kind == "verify" for r in active) and prod_verify.deploys_paused(self.project)
         verify_busy = any(r.kind == "verify" and (r.ticket, r.seq) in self._run_tasks for r in active)
-        stacking: dict[tuple[str, int], int] = {}  # fresh runs that start now on top of their one open blocker
+        candidates, stacking = self._candidates(active, rows, settings, limited)
+        wanted = min(len(candidates), room)
+        ordered = sorted(candidates, key=lambda r: self._priority(r, rows))
+        granted = self.slots.acquire(key, wanted) if wanted > 0 else self.slots.acquire(key, 0)
+        granted = max(granted, 0) if wanted > 0 else 0
+        self._note_slot_waiters(ordered[granted:], rows)
+        if granted <= 0:
+            return
+        for record in ordered[:granted]:
+            if record.kind == "verify":  # one deploy at a time per repo: the train never overlaps two verifications
+                if verify_busy:
+                    self.slots.release(key)
+                    continue
+                verify_busy = True
+            blocker = stacking.get((record.ticket, record.seq))
+            if blocker is not None and not self._begin_stack(record, blocker):
+                self.slots.release(key)
+                continue
+            if not self._launch(record):
+                self.slots.release(key)  # nothing was started, so the slot goes back
+
+    def _candidates(
+        self, active: list[RunRecord], rows: dict[int, IssueRow], settings: RuntimeSettings, limited: bool,
+    ) -> tuple[list[RunRecord], dict[tuple[str, int], int]]:
+        """The runs that could start now: the scheduler's own rule, also asked by the Lab's gate (#1386), so the two cannot
+        disagree. Second: the fresh runs that would start on top of their one open blocker."""
+        deploys_paused = any(r.kind == "verify" for r in active) and prod_verify.deploys_paused(self.project)
+        stacking: dict[tuple[str, int], int] = {}
 
         def gated(r: RunRecord) -> bool:
             if not self._blocked(r, rows):
@@ -1757,25 +1803,42 @@ class Runtime:
             and not (r.kind != "verify" and r.ticket.isdigit() and self.merge_stage_active(int(r.ticket)))  # the stage owns the worktree
             and not (r.kind == "verify" and deploys_paused and not any(s.status == "succeeded" and s.node_id == "deploy" for s in r.steps))
         ]
-        wanted = min(len(candidates), room)
-        ordered = sorted(candidates, key=lambda r: self._priority(r, rows))
-        granted = self.slots.acquire(key, wanted) if wanted > 0 else self.slots.acquire(key, 0)
-        granted = max(granted, 0) if wanted > 0 else 0
-        self._note_slot_waiters(ordered[granted:], rows)
-        if granted <= 0:
-            return
-        for record in ordered[:granted]:
-            if record.kind == "verify":  # one deploy at a time per repo: the train never overlaps two verifications
-                if verify_busy:
-                    self.slots.release(key)
-                    continue
-                verify_busy = True
-            blocker = stacking.get((record.ticket, record.seq))
-            if blocker is not None and not self._begin_stack(record, blocker):
-                self.slots.release(key)
-                continue
-            if not self._launch(record):
-                self.slots.release(key)  # nothing was started, so the slot goes back
+        return candidates, stacking
+
+    def claude_need(self) -> str | None:
+        """#1386: why a real ticket of this repo needs Claude now, in plain words, or None. A ticket that only waits (for its
+        blocker, for the owner, for a merge) is not asked for: parked runs are `waiting` and not in `active()`. With no
+        active run this is one cheap read."""
+        active = self.index.active()
+        if not active:
+            return None
+        for r in active:
+            if r.status == "running" or (r.ticket, r.seq) in self._run_tasks:
+                return f"{self._run_name(r)} is running"
+        if self.is_paused():  # a paused repo starts nothing
+            return None
+        settings = load_settings(self.project)
+        with Session(self.engine) as s:
+            rows = {r.number: r for r in s.exec(select(IssueRow)).all()}
+        candidates, _ = self._candidates(active, rows, settings, False)
+        if not candidates:
+            return None
+        first = sorted(candidates, key=lambda r: self._priority(r, rows))[0]
+        return f"{self._run_name(first)} is queued and can start now"
+
+    @staticmethod
+    def _run_name(r: RunRecord) -> str:
+        return f"the explore run of {r.ticket}" if r.kind == "explore" else f"ticket #{r.ticket}"
+
+    def limit_waiter(self) -> str | None:
+        """#1386: a ticket that waits for the usage limit to end (or is being resumed after it), in plain words, or None. The
+        Lab starts again only after these have started."""
+        for r in self.index.waiting():
+            if r.wait_reason == "usage_limit":
+                return f"ticket #{r.ticket} waits for the usage limit and has not started again"
+        for t in sorted(self._limit_resuming):
+            return f"ticket #{t} is being resumed after the usage limit"
+        return None
 
     def _note_slot_waiters(self, waiting: list[RunRecord], rows: dict[int, IssueRow]) -> None:
         """Per umbrella: the fresh sub-ticket runs that could start now and wait only for a free slot."""

@@ -1194,7 +1194,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines, newest first, then the count of experiments; --json: {schema, items[{id,mode,state,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}
+output: text lines, newest first (a paused experiment says why), then the count of experiments; --json: {schema, items[{id,mode,state,pause_code,pause_reason,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}
 exit: 0 ok, 2 bad usage (unknown state), 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
@@ -1213,7 +1213,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines: the record with the scientific word next to the plain one, earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, events[], earlier[], replications[], ...}
+output: text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), the money used, held and left, the jobs done and open, earlier experiments on the same step and change, replications and events; --json: {schema, id, state, pause_code, pause_reason, mode, question, h1, h0, change, verdict, replication, plan_hash, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], ...}
 exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On

@@ -44,6 +44,9 @@ class LabExperiment(BaseModel):
     tickets: int | None = None
     looks: list[int] = []
     budget_usd: float | None = None
+    #: why a paused experiment waits (#1386): the gate's code and its words; empty when it is not paused
+    pause_code: Literal["", "usage_limit", "ticket", "hours", "experiment", "budget", "no_runner"] = ""
+    pause_reason: str = ""
 
 
 class LabEvent(BaseModel):
@@ -55,7 +58,44 @@ class LabEvent(BaseModel):
     note: str = ""
 
 
+class LabByBilling(BaseModel):
+    api: float = 0.0
+    subscription: float = 0.0
+
+
+class LabBudget(BaseModel):
+    """The money of an experiment (#1386): booked, held by the running job, and what is left. `subscription` amounts are a
+    measure, not a bill."""
+
+    limit_usd: float
+    spent_usd: float
+    held_usd: float
+    left_usd: float
+    by_billing: LabByBilling
+
+
+class LabJob(BaseModel):
+    key: str
+    title: str
+    status: Literal["open", "running", "done", "failed"]
+    max_usd: float
+    cost_usd: float | None = None
+    billing: Literal["api", "subscription"] | None = None
+    error: str = ""
+    attempts: int = 0
+
+
+class LabJobs(BaseModel):
+    open: int = 0
+    running: int = 0
+    done: int = 0
+    failed: int = 0
+    items: list[LabJob] = []
+
+
 class LabExperimentDetail(LabExperiment):
+    budget: LabBudget | None = None
+    jobs: LabJobs = LabJobs()
     events: list[LabEvent]
     earlier: list[LabExperiment]
     replications: list[LabExperiment]

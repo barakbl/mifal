@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Index
+from sqlalchemy import Index, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -43,6 +43,10 @@ class LabExperimentRow(SQLModel, table=True):
     plan_hash: str = ""
     self_check: str = ""  # "" for a real Trial; a self-check (same against same, good against bad) names its kind
     ticket_list_json: str = "[]"  # the tickets code picked (not a plan field)
+    #: why a paused experiment waits (#1386): the gate's code and its plain words; empty in every other state. Added with
+    #: `ensure_columns`
+    pause_code: str = ""
+    pause_reason: str = ""
     created: str = ""
     updated: str = ""
 
@@ -60,3 +64,42 @@ class LabEventRow(SQLModel, table=True):
     to_state: str = ""
     who: str = ""
     note: str = ""
+
+
+class LabSpendRow(SQLModel, table=True):
+    """The Lab's money ledger (#1386, docs/lab.md "Budget"): one line per reservation. `reserved` holds a job's maximum,
+    `booked` is its real cost, `released` is a hold that was given back. With `billing` `subscription` the amount is a
+    measure, not a bill."""
+
+    __tablename__ = "lab_spend"
+
+    id: int | None = Field(default=None, primary_key=True)
+    at: str = ""
+    experiment_id: int = Field(index=True)
+    job_id: int = Field(index=True)
+    status: str = "reserved"  # reserved | booked | released
+    amount: float = 0.0
+    billing: str = "api"  # api | subscription
+
+
+class LabJobRow(SQLModel, table=True):
+    """One job of an experiment's runner (#1386). A job and its ledger row change in one transaction."""
+
+    __tablename__ = "lab_jobs"
+    __table_args__ = (UniqueConstraint("experiment_id", "key", name="uq_lab_jobs_experiment_key"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    experiment_id: int = Field(index=True)
+    key: str = ""  # the runner's own name for the job; a key is planned once per experiment
+    title: str = ""
+    payload_json: str = "{}"
+    max_usd: float = 0.0
+    status: str = "open"  # open | running | done | failed
+    cost_usd: float | None = None
+    billing: str | None = None  # api | subscription
+    result_json: str = "null"
+    error: str = ""
+    attempts: int = 0
+    created: str = ""
+    started: str | None = None
+    finished: str | None = None

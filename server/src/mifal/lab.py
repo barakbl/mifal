@@ -1,8 +1,8 @@
 """The Lab's store (#1385, docs/lab.md): the experiment record, its states, the lock on the plan, replications and the
 count of experiments. No FastAPI: the API and the CLI call these functions, so they cannot differ.
 
-Everything is behind the toggle `mifal-1384-lab` (`enabled`). Nothing here runs an experiment: `RUNNERS` is empty until
-#1388 adds the first one."""
+Everything is behind the toggle `mifal-1384-lab` (`enabled`). Nothing here runs an experiment: the loop `mifal-lab`
+(`runtime/lab_loop.py`) does, through the runner of `RUNNERS`, which is empty until #1388 adds the first one."""
 
 from __future__ import annotations
 
@@ -10,15 +10,15 @@ import hashlib
 import json
 import re
 import threading
-from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Engine, update
 from sqlmodel import Session, col, select
 
-from . import features
+from . import features, lab_budget
 from .db import LabEventRow, LabExperimentRow
+from .lab_runner import LabRunner
 
 TOGGLE = "mifal-1384-lab"
 
@@ -95,9 +95,8 @@ looks: [10, 20]        # look after this many tickets (10, 20 or 30)
 budget_usd: 40         # above 0, at most 100
 """
 
-#: (mode, step) -> a function that starts the experiment after approval. #1388 adds the first one.
-Runner = Callable[[Engine, "LabExperimentRow"], None]
-RUNNERS: dict[tuple[str, str], Runner] = {}
+#: (mode, step) -> the runner of that kind of experiment (`lab_runner.LabRunner`). #1388 adds the first one.
+RUNNERS: dict[tuple[str, str], LabRunner] = {}
 
 _LOCK = threading.RLock()  # the ticket lists of replications are checked against each other under it
 
@@ -275,7 +274,8 @@ def view(row: LabExperimentRow, replication: str | None = None) -> dict[str, Any
         "id": row.id, "repo": row.repo, "state": row.state, "version": row.version, "previous_id": row.previous_id,
         "stop_reason": row.stop_reason, "verdict": row.verdict, "result": json.loads(row.result_json or "null"),
         "decision": row.decision, "decision_note": row.decision_note, "locked_at": row.locked_at, "plan_hash": row.plan_hash,
-        "replication": replication, "created": row.created, "updated": row.updated, **plan_of(row),
+        "replication": replication, "created": row.created, "updated": row.updated, "pause_code": row.pause_code,
+        "pause_reason": row.pause_reason, **plan_of(row),
     }
 
 
@@ -330,7 +330,8 @@ def earlier(engine: Engine, row: LabExperimentRow) -> list[dict[str, Any]]:
 
 def detail(engine: Engine, row: LabExperimentRow) -> dict[str, Any]:
     reps = [view(r) for r in _rows(engine, row.repo) if r.replicates == row.id]
-    return {**view(row, replication_of(engine, row)), "events": events_of(engine, row.id or 0), "earlier": earlier(engine, row), "replications": reps}
+    return {**view(row, replication_of(engine, row)), **lab_budget.summary(engine, row), "events": events_of(engine, row.id or 0),
+            "earlier": earlier(engine, row), "replications": reps}
 
 
 def list_experiments(engine: Engine, repo: str, state: str | None = None) -> dict[str, Any]:
@@ -455,6 +456,8 @@ def _move(engine: Engine, experiment_id: int, to: str, who: str, note: str = "",
         old = row.state
         if to not in MOVES.get(old, frozenset()):
             raise refusal(409, f"experiment {experiment_id} cannot go from {old} to {to}", f"mifal lab show {experiment_id}")
+        if to != "paused":
+            fields = {"pause_code": "", "pause_reason": "", **fields}  # the reason belongs to a paused experiment only
         done = s.execute(update(LabExperimentRow).where(col(LabExperimentRow.id) == experiment_id, col(LabExperimentRow.state) == old)
                       .values(state=to, updated=_now(), **fields))
         if done.rowcount != 1:
@@ -491,7 +494,7 @@ def approve(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExper
     now = _now()
     moved = _move(engine, experiment_id, "running", who, note="approved", locked_at=now, plan_hash=plan_hash(row))
     try:
-        runner(engine, moved)
+        runner.start(engine, moved)
     except Exception as exc:  # noqa: BLE001 - a runner that cannot start stops the experiment with its reason
         _move(engine, experiment_id, "stopped", "lab", note="the runner did not start", stop_reason=f"the runner did not start: {exc}")
         raise refusal(409, f"the runner of experiment {experiment_id} did not start: {exc}", f"mifal lab show {experiment_id}") from exc
@@ -505,8 +508,19 @@ def stop(engine: Engine, repo: str, experiment_id: int, reason: Any, who: str) -
     return _move(engine, experiment_id, "stopped", who, note=reason.strip(), stop_reason=reason.strip())
 
 
-def pause(engine: Engine, experiment_id: int, who: str = "lab", note: str = "") -> LabExperimentRow:
-    return _move(engine, experiment_id, "paused", who, note=note)
+def pause(engine: Engine, experiment_id: int, code: str, reason: str, who: str = "lab") -> LabExperimentRow:
+    """running -> paused with the gate's `code` and its plain-words `reason` (the event note). Already paused: a changed
+    reason is stored with no new event, so a reason that changes (ticket #12, then #13) does not fill the history."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is not None and row.state == "paused":
+            if (row.pause_code, row.pause_reason) != (code, reason):
+                row.pause_code, row.pause_reason, row.updated = code, reason, _now()
+                s.add(row)
+                s.commit()
+                s.refresh(row)
+            return row
+    return _move(engine, experiment_id, "paused", who, note=reason, pause_code=code, pause_reason=reason)
 
 
 def resume(engine: Engine, experiment_id: int, who: str = "lab") -> LabExperimentRow:
@@ -583,3 +597,29 @@ def new_version(engine: Engine, repo: str, experiment_id: int, who: str) -> LabE
             s.commit()
             s.refresh(row)
     return row
+
+
+# -- what the loop reads -----------------------------------------------------------------------------------------
+
+
+def live_rows(engine: Engine) -> list[LabExperimentRow]:
+    """The experiments the loop looks after (`running` or `paused`), the one approved first coming first. One query."""
+    with Session(engine) as s:
+        return list(s.exec(select(LabExperimentRow).where(col(LabExperimentRow.state).in_(("running", "paused")))
+                           .order_by(col(LabExperimentRow.locked_at), col(LabExperimentRow.id))).all())
+
+
+def budget_reason(row: LabExperimentRow, summary: dict[str, Any], max_usd: float) -> str:
+    """Why the next job cannot start for lack of money, with the amounts and what the owner can do. Running out of money
+    is no evidence about the hypothesis, so the experiment waits (paused) and never ends as `not_proven`."""
+    b = summary["budget"] or {}
+    used = float(b.get("spent_usd", 0.0)) + float(b.get("held_usd", 0.0))
+    text = (f"the budget cannot pay for the next job: ${used:.2f} of ${row.budget_usd or 0.0:.2f} is used, "
+            f"${float(b.get('left_usd', 0.0)):.2f} left, and the next job needs up to ${max_usd:.2f}.")
+    if (row.budget_usd or 0.0) >= BUDGET_MAX_USD - 1e-9:
+        return f"{text} The budget is already at the maximum of ${BUDGET_MAX_USD:g}, so the experiment can only be stopped."
+    if row.replicates is not None:
+        return (f"{text} Stop it, or start a new replication with a larger budget (mifal lab new --replicates {row.replicates}). "
+                "A new replication starts from the beginning, so its jobs run and cost again.")
+    return (f"{text} Stop it, or make a new version with a larger budget (mifal lab edit {row.id} --new-version). "
+            "A new version starts from the beginning, so its jobs run and cost again.")

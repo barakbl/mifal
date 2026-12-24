@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 import yaml
-from api_helpers import R
+from api_helpers import R, ctx_of
+from lab_helpers import install
 
-from mifal import features, lab
+from mifal import features, lab, lab_budget
 from mifal.home import Home, home_dir
+from mifal.lab_runner import JobSpec
 
 L = f"{R}/lab/experiments"
 AGENT = {"X-Mifal-Agent": "1"}
@@ -20,7 +24,7 @@ def on():
 
 @pytest.fixture
 def runner(monkeypatch):
-    monkeypatch.setitem(lab.RUNNERS, ("trial", "planner"), lambda engine, row: None)
+    install(monkeypatch)
 
 
 def trial(**kw) -> dict:
@@ -150,3 +154,52 @@ def test_an_agent_may_draft_and_submit(client, on):
     r = client.post(L, json=trial(), headers=AGENT)
     assert r.status_code == 201 and r.json()["events"][0]["who"] == "agent"
     assert client.post(f"{L}/{r.json()['id']}/submit", headers=AGENT).json()["state"] == "waiting"
+
+
+# -- #1386: the pause, the money, the jobs and the hours ---------------------------------------------------------------
+
+
+def test_every_experiment_carries_its_pause_its_money_and_its_jobs(client, on, runner):
+    d = make(client)
+    assert (d["pause_code"], d["pause_reason"], d["budget"]["left_usd"]) == ("", "", 40.0)
+    assert d["jobs"] == {"open": 0, "running": 0, "done": 0, "failed": 0, "items": []}
+    i = d["id"]
+    client.post(f"{L}/{i}/submit")
+    client.post(f"{L}/{i}/approve")
+    engine = ctx_of(client).engine
+    now = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+    lab_budget.add_jobs(engine, i, [JobSpec("t1", "ticket 1", 2.0), JobSpec("t2", "ticket 2", 2.0)], now)
+    first = lab_budget.jobs_of(engine, i)[0]
+    lab_budget.begin_job(engine, first.id, "subscription", now)
+    lab_budget.finish_job(engine, first.id, {}, 1.2, "subscription", now)
+    lab.pause(engine, i, "ticket", "ticket #12 is running")
+    got = client.get(f"{L}/{i}").json()
+    assert (got["state"], got["pause_code"], got["pause_reason"]) == ("paused", "ticket", "ticket #12 is running")
+    assert got["budget"] == {"limit_usd": 40.0, "spent_usd": 1.2, "held_usd": 0.0, "left_usd": 38.8, "by_billing": {"api": 0.0, "subscription": 1.2}}
+    assert {k: got["jobs"][k] for k in ("open", "running", "done", "failed")} == {"open": 1, "running": 0, "done": 1, "failed": 0}
+    assert got["jobs"]["items"][0] == {"key": "t1", "title": "ticket 1", "status": "done", "max_usd": 2.0, "cost_usd": 1.2,
+                                       "billing": "subscription", "error": "", "attempts": 1}
+    listed = client.get(L).json()["items"][0]
+    assert (listed["pause_code"], listed["pause_reason"]) == ("ticket", "ticket #12 is running")
+    stopped = client.post(f"{L}/{i}/stop", json={"reason": "enough"}).json()
+    assert (stopped["state"], stopped["pause_code"], stopped["pause_reason"]) == ("stopped", "", "")
+
+
+def test_the_lab_hours_are_a_global_setting_that_the_whole_body_put_keeps(client):
+    got = client.get("/api/settings").json()
+    assert got["lab"] == {"hours": ""}
+    saved = client.put("/api/settings", json={**got, "lab": {"hours": "23:00-07:00"}})
+    assert saved.status_code == 200 and saved.json()["lab"] == {"hours": "23:00-07:00"}
+    again = client.get("/api/settings").json()
+    assert again["lab"] == {"hours": "23:00-07:00"}
+    assert client.put("/api/settings", json={**again, "max_concurrent_total": 7}).json()["lab"] == {"hours": "23:00-07:00"}
+    assert client.put("/api/settings", json={**again, "lab": {"hours": ""}}).json()["lab"] == {"hours": ""}
+
+
+@pytest.mark.parametrize("bad", ["night", "25:00-07:00", "23:00-23:00", "9:00-17:00", 7])
+def test_hours_that_are_not_a_time_range_are_a_422_in_one_line_form(client, bad):
+    got = client.get("/api/settings").json()
+    r = client.put("/api/settings", json={**got, "lab": {"hours": bad}})
+    assert r.status_code == 422
+    assert "error: lab.hours" in r.text and "next:" in r.text
+    assert client.get("/api/settings").json()["lab"] == {"hours": ""}

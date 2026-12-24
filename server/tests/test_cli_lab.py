@@ -88,6 +88,41 @@ def test_show_gives_the_scientific_word_next_to_the_plain_one(fake):
         assert text in out.stdout, text
 
 
+PAUSED = {
+    **DETAIL, "state": "paused", "pause_code": "ticket", "pause_reason": "ticket #12 is running", "verdict": None,
+    "budget": {"limit_usd": 40.0, "spent_usd": 12.3, "held_usd": 2.0, "left_usd": 25.7, "by_billing": {"api": 0.0, "subscription": 12.3}},
+    "jobs": {"open": 13, "running": 1, "done": 6, "failed": 1, "items": [
+        {"key": "t7-a", "title": "ticket 7", "status": "failed", "max_usd": 2.0, "cost_usd": 2.0, "billing": "api", "error": "the box broke", "attempts": 1}]},
+}
+
+
+def test_show_says_why_it_waits_how_much_money_is_used_and_left_and_the_jobs(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: PAUSED)
+    out = runner.invoke(app, ["lab", "show", "3"])
+    assert out.exit_code == 0, out.stderr
+    assert "trial · paused: ticket #12 is running" in out.stdout
+    assert "budget: $40, used $12.30 (measured on the subscription, not a bill), held $2, left $25.70" in out.stdout
+    assert "jobs: 6 done, 1 running, 13 open, 1 failed" in out.stdout and "failed t7-a: the box broke" in out.stdout
+
+
+def test_show_names_both_billings_and_leaves_out_nothing_when_nothing_is_held(fake, monkeypatch):
+    both = {**PAUSED, "budget": {"limit_usd": 40.0, "spent_usd": 5.0, "held_usd": 0.0, "left_usd": 35.0, "by_billing": {"api": 3.0, "subscription": 2.0}}}
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: both)
+    out = runner.invoke(app, ["lab", "show", "3"])
+    assert "budget: $40, used $5 ($3 billed, $2 measured on the subscription, not a bill), left $35" in out.stdout
+
+
+def test_show_works_on_an_answer_without_the_new_keys(fake):
+    out = runner.invoke(app, ["lab", "show", "3"])  # DETAIL has no budget, jobs or pause: the plain budget line stays
+    assert out.exit_code == 0 and "budget: $40" in out.stdout and "jobs:" not in out.stdout and "paused" not in out.stdout
+
+
+def test_list_says_why_a_paused_experiment_waits(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: {"items": [PAUSED], "count": COUNT})
+    out = runner.invoke(app, ["lab", "list"])
+    assert "paused   ticket #12 is running" in out.stdout
+
+
 def test_the_writers_call_the_server(fake):
     assert runner.invoke(app, ["lab", "edit", "3", "--submit"]).exit_code == 0
     assert fake.calls[-1][:2] == ("POST", "/lab/experiments/3/submit")

@@ -396,6 +396,8 @@ class Hub:
                 ctx.runtime.usage_limit = self.usage_limit  # type: ignore[union-attr]
             if ctx.runtime is not None and hasattr(ctx.runtime, "first_sync_gate"):
                 ctx.runtime.first_sync_gate = self.first_sync_gate  # type: ignore[union-attr]
+            if ctx.runtime is not None and hasattr(ctx.runtime, "lab_peers"):  # #1386: the Lab's gate asks every open repo
+                ctx.runtime.lab_peers = lambda: [c.runtime for c in list(self._contexts.values()) if c.runtime is not None]  # type: ignore[union-attr]
             if ctx.runtime is not None and hasattr(ctx.runtime, "manager_attention"):  # the board manager reads the list
                 ctx.runtime.manager_attention = lambda: self._manager_attention(ctx, row)  # type: ignore[union-attr]
             if ctx.runtime is not None and hasattr(ctx.runtime, "manager_ctx"):  # the manager's actions run in it

@@ -785,6 +785,8 @@ from .settings import DEFAULT_CHALLENGER_WEEKLY_CAP_USD as DEFAULT_CHALLENGER_WE
 from .settings import ChallengerSettings as ChallengerSettings
 from .settings import EffectiveManager as EffectiveManager
 from .settings import GlobalSettings as GlobalSettings
+from .settings import LabSettings as LabSettings
+from .settings import parse_lab_hours as parse_lab_hours
 from .settings import ManagerDefaults as ManagerDefaults
 from .settings import ManagerSettings as ManagerSettings
 from .settings import PHASE2_DEFAULTS as PHASE2_DEFAULTS
@@ -1054,9 +1056,13 @@ from .challenge import ChallengeBudgetKind as ChallengeBudgetKind
 from .challenge import ChallengeCardFactCheck as ChallengeCardFactCheck
 from .challenge import ChallengeDroppedItem as ChallengeDroppedItem
 from .challenge import ChallengeStanding as ChallengeStanding
+from .lab import LabBudget as LabBudget
+from .lab import LabByBilling as LabByBilling
 from .lab import LabCount as LabCount
 from .lab import LabDecided as LabDecided
 from .lab import LabEvent as LabEvent
 from .lab import LabExperiment as LabExperiment
 from .lab import LabExperimentDetail as LabExperimentDetail
+from .lab import LabJob as LabJob
+from .lab import LabJobs as LabJobs
 from .lab import LabList as LabList
