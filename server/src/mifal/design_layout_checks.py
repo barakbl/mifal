@@ -42,10 +42,27 @@ _TRIGGERS_JS = """([sel, max]) => {
 }"""
 
 
-_MARK_JS = """(sel) => { for (const el of document.querySelectorAll(sel)) {
-  const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
-  if (cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0) el.setAttribute('data-mifal-seen', '1');
-} }"""
+#: the signature of a popup: what a click can change in it (display, visibility, opacity up the tree, transform, size, and the
+#: place of an absolute or fixed one). A static popup pushed down by another element keeps its signature.
+_SIGNATURE_FN = """const sig = (el) => {
+  const cs = getComputedStyle(el);
+  let op = 1;
+  for (let p = el; p; p = p.parentElement) op *= parseFloat(getComputedStyle(p).opacity || '1');
+  const pos = cs.position === 'absolute' || cs.position === 'fixed' ? el.offsetLeft + ',' + el.offsetTop : '';
+  return [cs.display, cs.visibility, op.toFixed(2), cs.transform, el.offsetWidth, el.offsetHeight, pos].join('|');
+};"""
+
+_MARK_JS = "(sel) => {" + _SIGNATURE_FN + """
+  for (const el of document.querySelectorAll('[data-mifal-seen]')) el.removeAttribute('data-mifal-seen');
+  for (const el of document.querySelectorAll(sel)) el.setAttribute('data-mifal-before', sig(el));
+}"""
+
+#: after the click: a popup whose signature is the same as before is not the trigger's, so it gets the `seen` mark
+_UNMARK_JS = "(sel) => {" + _SIGNATURE_FN + """
+  for (const el of document.querySelectorAll(sel)) {
+    if (el.getAttribute('data-mifal-before') === sig(el)) el.setAttribute('data-mifal-seen', '1');
+  }
+}"""
 
 #: wait until the boxes of the popups have not moved for 3 frames (a popup that slides in is measured where it stops)
 _STABLE_JS = """(sel) => new Promise((done) => {
@@ -63,8 +80,8 @@ _STABLE_JS = """(sel) => new Promise((done) => {
 
 
 async def _popups(page: Any, found: list[dict[str, Any]]) -> None:
-    """Click up to MAX_TRIGGERS menu triggers one by one and add the popups that open off the screen to `found`. A popup that was
-    already visible before the click is not the trigger's: it is left out."""
+    """Click up to MAX_TRIGGERS menu triggers one by one and add the popups that open off the screen to `found`. A popup the click did
+    not change (same display, opacity, transform, size and place) is not the trigger's: it is left out."""
     popup_sel = layout_rules.selectors()[1]
     new_only = ", ".join(f"{part}:not([data-mifal-seen])" for part in popup_sel.split(", "))
     measure = layout_rules.page_function("measurePopups")
@@ -76,7 +93,8 @@ async def _popups(page: Any, found: list[dict[str, Any]]) -> None:
             await page.evaluate(_MARK_JS, popup_sel)
             await trigger.click(timeout=2000)
             await page.wait_for_timeout(SETTLE_MS)
-            await page.evaluate(_STABLE_JS, new_only)
+            await page.evaluate(_STABLE_JS, popup_sel)
+            await page.evaluate(_UNMARK_JS, popup_sel)
             found += await page.evaluate(measure, [new_only, label])
             if page.url != url:
                 break  # the click left the page: nothing more to look at

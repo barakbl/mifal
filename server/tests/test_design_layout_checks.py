@@ -139,3 +139,35 @@ def test_an_inline_listbox_and_a_sliding_menu_are_not_findings(tmp_path, meta):
     (v1 / "index.html").write_text(_QUIET.format(meta=meta), encoding="utf-8")
     (v1 / "app.js").write_text(_QUIET_JS, encoding="utf-8")
     assert run(facts.extract_facts(design, "a", "v1", BRIEF))["checks"] == []
+
+
+_HIDDEN_MENU = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body {{ margin: 0; font: 16px/1.2 sans-serif }}
+#m {{ position: fixed; top: 200px; left: 10px; width: 200px; background: #eee; {closed} }}
+#m.open {{ {opened} }}
+button {{ position: absolute; left: 10px; top: 300px; height: 48px; display: flex; align-items: center; justify-content: center }}
+</style></head><body>
+<section data-screen="Main"><div data-state="Empty">
+<button id="op" aria-haspopup="menu" aria-expanded="false">Menu</button>
+<div id="m" role="menu"><div role="menuitem" tabindex="0">One</div></div>
+</div></section><script src="app.js"></script></body></html>"""
+_HIDDEN_JS = "document.getElementById('op').addEventListener('click', () => document.getElementById('m').classList.toggle('open'));"
+
+
+@needs_chromium
+@pytest.mark.parametrize(
+    "closed, opened",
+    [
+        ("opacity: 0", "opacity: 1; left: 900px"),
+        ("transform: translateX(-300px)", "transform: translateX(1200px)"),
+    ],
+    ids=["opacity", "transform"],
+)
+def test_a_menu_parked_by_opacity_or_transform_that_opens_outside_is_a_finding(tmp_path, closed, opened):
+    design = tmp_path / "design"
+    v1 = design / "options" / "a" / "v1"
+    v1.mkdir(parents=True)
+    (v1 / "index.html").write_text(_HIDDEN_MENU.format(closed=closed, opened=opened), encoding="utf-8")
+    (v1 / "app.js").write_text(_HIDDEN_JS, encoding="utf-8")
+    found = run(facts.extract_facts(design, "a", "v1", BRIEF))["checks"]
+    assert [c["rule"] for c in found] == ["popup-outside"], found
