@@ -25,9 +25,20 @@ function Marker({ kind }: { kind: StepKind }) {
   )
 }
 
-/** The five steps of an experiment on one vertical rail. */
-export function Timeline({ children }: { children: ReactNode }) {
-  return <ol data-testid="lab-timeline" className="mt-6 list-none p-0">{children}</ol>
+/** The steps of an experiment, or of the wizard, on one vertical rail. */
+export function Timeline({ children, testId = 'lab-timeline' }: { children: ReactNode; testId?: string }) {
+  return <ol data-testid={testId} className="mt-6 list-none p-0">{children}</ol>
+}
+
+/** One row of the rail: the marker, the line down to the next row and the content. The experiment's steps and the wizard's share it. */
+export function StepShell({ id, kind, children }: { id: string; kind: StepKind; children: ReactNode }) {
+  return (
+    <li data-step={id} data-kind={kind} className="group relative pb-7 pl-9 last:pb-0">
+      <Marker kind={kind} />
+      <span aria-hidden className={cn('absolute top-6 bottom-0 left-[7.5px] w-px group-last:hidden', kind === 'done' ? 'bg-foreground' : 'bg-border')} />
+      {children}
+    </li>
+  )
 }
 
 /**
@@ -55,9 +66,7 @@ function StepBody({ id, title, kind, date, summary, defaultOpen, children }: {
   const folds = kind !== 'next'
   const showBody = folds ? open : true
   return (
-    <li data-step={id} data-kind={kind} className="group relative pb-7 pl-9 last:pb-0">
-      <Marker kind={kind} />
-      <span aria-hidden className={cn('absolute top-6 bottom-0 left-[7.5px] w-px group-last:hidden', kind === 'done' ? 'bg-foreground' : 'bg-border')} />
+    <StepShell id={id} kind={kind}>
       <h3 className={cn('text-base leading-6 font-semibold', kind === 'next' && 'text-muted-foreground')}>
         {folds ? (
           <button
@@ -77,6 +86,6 @@ function StepBody({ id, title, kind, date, summary, defaultOpen, children }: {
       </h3>
       {summary && (!folds || !open) ? <p data-testid={`lab-summary-${id}`} className="text-base text-muted-foreground">{summary}</p> : null}
       {children ? <div id={panel} hidden={!showBody} className={cn(showBody && 'mt-3')}>{children}</div> : null}
-    </li>
+    </StepShell>
   )
 }

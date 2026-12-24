@@ -1,0 +1,144 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab, the fields of a self-check draft
+  version: '1423'
+  description: >-
+    Only additions to docs/api/1385-lab-experiments, 1388-lab-trial and 1419-lab-detail-sides. The template same-against-same also
+    takes model, effort and tickets, and a self-check draft can be edited in those fields and its budget. Every other body and every
+    answer stays as it is.
+paths:
+  /api/repos/{repo}/lab/experiments:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+    post:
+      summary: Create a draft; the body below is the one of the self-check
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SelfCheckCreate'}
+            example: {template: same-against-same, model: opus, effort: medium, tickets: 20, budget_usd: 15}
+      responses:
+        '201':
+          description: The draft. It spends nothing
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+              example: &detail
+                id: 18
+                repo: mifal
+                mode: trial
+                state: draft
+                version: 1
+                created: '2026-12-24T09:42:00+00:00'
+                updated: '2026-12-24T09:42:00+00:00'
+                question: Do two equal Planners come out equal?
+                self_check: same_against_same
+                change:
+                  field: planner_model
+                  a: {model: opus, effort: medium}
+                  b: {model: opus, effort: medium}
+                tickets: 20
+                looks: [20]
+                budget_usd: 15
+                sides:
+                  a: {model: claude-opus-5-6, effort: medium}
+                  b: {model: claude-opus-5-6, effort: medium}
+                missing: []
+        '404':
+          description: The toggle is off, or no such repo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the Lab is off. next: turn on mifal-1384-lab on the Toggles page', reason: feature_off}
+        '422':
+          description: A value or a field the Lab refuses
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: tickets must be a whole number from 10 to 60. next: choose how many old tickets to use', reason: lab_refused}
+  /api/repos/{repo}/lab/experiments/{experiment_id}:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+      - {name: experiment_id, in: path, required: true, schema: {type: integer}, example: 18}
+    patch:
+      summary: Change a draft; the body below is the one of a self-check draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SelfCheckEdit'}
+            example: {model: opus, effort: medium, tickets: 20, budget_usd: 15}
+      responses:
+        '200':
+          description: The changed draft
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+              example: *detail
+        '404':
+          description: The toggle is off, or no such repo or experiment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: no experiment 999. next: mifal lab list', reason: lab_refused}
+        '409':
+          description: The experiment is not a draft any more
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: experiment 18 is waiting: its plan is fixed. next: mifal lab edit 18 --new-version makes a new draft', reason: lab_refused}
+        '422':
+          description: A value or a field the Lab refuses
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: budget_usd must be above 0 and at most 100. next: set a budget in dollars', reason: lab_refused}
+components:
+  schemas:
+    Model: {type: string, minLength: 1, description: 'sonnet, opus, haiku or a full model id; the same on both sides'}
+    Effort: {enum: [low, medium, high, xhigh, max], description: The same on both sides}
+    Tickets: {type: integer, minimum: 10, maximum: 60}
+    Budget: {type: number, exclusiveMinimum: 0, maximum: 100}
+    SelfCheckCreate:
+      type: object
+      required: [template]
+      properties:
+        template: {enum: [same-against-same]}
+        model: {$ref: '#/components/schemas/Model'}
+        effort: {$ref: '#/components/schemas/Effort'}
+        tickets: {$ref: '#/components/schemas/Tickets'}
+        budget_usd: {$ref: '#/components/schemas/Budget'}
+    SelfCheckEdit:
+      type: object
+      properties:
+        model: {$ref: '#/components/schemas/Model'}
+        effort: {$ref: '#/components/schemas/Effort'}
+        tickets: {$ref: '#/components/schemas/Tickets'}
+        budget_usd: {$ref: '#/components/schemas/Budget'}
+    Detail:
+      type: object
+      description: The fields that matter here; the whole answer is in docs/api/1419-lab-detail-sides
+      required: [id, repo, mode, state, version, created, updated, sides, missing]
+      properties:
+        id: {type: integer}
+        repo: {type: string}
+        mode: {enum: [trial, explore]}
+        state: {enum: [draft, waiting, running, paused, counted, decided, stopped]}
+        version: {type: integer}
+        created: {type: string}
+        updated: {type: string}
+        question: {type: string}
+        self_check: {type: string}
+        change: {type: [object, 'null']}
+        tickets: {type: [integer, 'null']}
+        looks: {type: array, items: {type: integer}}
+        budget_usd: {type: [number, 'null']}
+        sides: {type: [object, 'null']}
+        missing: {type: array, items: {type: string}}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}

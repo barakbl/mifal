@@ -1,0 +1,333 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
+import { featuresOn } from '@/test/features'
+import { api, HttpError } from '@/lib/api/client'
+import { OPUS, SONNET } from '@/lib/models'
+import { labDetail, MANY } from './fixtures'
+import LabPage from './LabPage'
+import { blank, dropKept, keptKey } from './wizardRules'
+
+vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
+vi.mock('@/lib/api/client', async (orig) => {
+  const mod = await orig<typeof import('@/lib/api/client')>()
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), createLabExperiment: vi.fn(), editLabExperiment: vi.fn() } }
+})
+const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const user = () => userEvent.setup()
+function page(path = '/new') {
+  stubMatchMedia(false)
+  return renderApp(<LabPage />, { path: `/r/widgets/lab${path}`, route: '/r/:repo/lab/:id?' })
+}
+const stepOf = () => screen.getByTestId('wizard-step-count').textContent
+const current = () => document.querySelector('[data-kind="current"]') as HTMLElement
+const clickNext = (u: ReturnType<typeof user>) => u.click(screen.getByRole('button', { name: 'Next' }))
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  window.scrollTo = vi.fn()
+  window.sessionStorage.clear()
+  dropKept(keptKey('widgets', null))
+  dropKept(keptKey('widgets', 68))
+  m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
+  m.getFeatures.mockResolvedValue(featuresOn('mifal-1384-lab'))
+  m.getLabExperiments.mockResolvedValue(MANY)
+})
+
+/** Fill the four steps; the question and the two numbers are the only things the blank form lacks. */
+async function fill(u: ReturnType<typeof user>, tickets = '20', budget = '15') {
+  await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+  await clickNext(u)
+  await clickNext(u)
+  await u.type(await screen.findByLabelText('What do you expect?'), 'Low effort is as good.')
+  await clickNext(u)
+  await u.type(await screen.findByLabelText('Number of tickets'), tickets)
+  await u.type(screen.getByLabelText('Most it may spend'), budget)
+}
+
+describe('the wizard', () => {
+  it('opens at step 1 with the question first and no Back', async () => {
+    page()
+    expect(await screen.findByRole('heading', { name: 'New experiment' })).toBeInTheDocument()
+    expect(stepOf()).toBe('Step 1 of 4')
+    expect(within(current()).getByRole('heading', { name: 'Question' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    expect(screen.getByRole('radio', { name: /Two settings of the Planner/ })).toBeChecked()
+  })
+
+  it('Next names the problem next to the field and in a box, and puts the focus on the first bad field (R27, R112)', async () => {
+    const u = user()
+    page()
+    const field = await screen.findByLabelText('Your question')
+    await clickNext(u)
+    expect(screen.getByRole('alert')).toHaveTextContent('One answer needs a change.')
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveAccessibleDescription(/Write the question in one sentence\./)
+    await waitFor(() => expect(field).toHaveFocus())
+    expect(stepOf()).toBe('Step 1 of 4')
+  })
+
+  it('Next opens the following step; Back and Change return with the answers kept (R112, R113)', async () => {
+    const u = user()
+    const { router } = page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    await clickNext(u)
+    await waitFor(() => expect(stepOf()).toBe('Step 2 of 4'))
+    expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('Does low effort plan well?')
+    expect(router.state.location.search).toContain('step=2')
+    await u.selectOptions(screen.getByLabelText('B, the change'), 'low')
+    await clickNext(u)
+    await waitFor(() => expect(stepOf()).toBe('Step 3 of 4'))
+    await u.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(stepOf()).toBe('Step 2 of 4'))
+    expect(screen.getByLabelText('B, the change')).toHaveValue('low')
+    await u.click(screen.getByRole('button', { name: 'Change: Question' }))
+    await waitFor(() => expect(stepOf()).toBe('Step 1 of 4'))
+    expect(screen.getByLabelText('Your question')).toHaveValue('Does low effort plan well?')
+  })
+
+  it('browser Back moves one step (R114)', async () => {
+    const u = user()
+    const { router } = page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    await clickNext(u)
+    await clickNext(u)
+    await waitFor(() => expect(stepOf()).toBe('Step 3 of 4'))
+    await act(async () => { await router.navigate(-1) })
+    await waitFor(() => expect(stepOf()).toBe('Step 2 of 4'))
+    expect(router.state.location.pathname).toBe('/r/widgets/lab/new')
+    await act(async () => { await router.navigate(-1) })
+    await waitFor(() => expect(stepOf()).toBe('Step 1 of 4'))
+  })
+
+  it('refuses two equal sides on step 2 and says what to do (R109, R110)', async () => {
+    const u = user()
+    page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    await clickNext(u)
+    await u.selectOptions(await screen.findByLabelText('B, the change'), 'medium')
+    await clickNext(u)
+    const b = screen.getByLabelText('B, the change')
+    expect(b).toHaveAttribute('aria-invalid', 'true')
+    expect(b).toHaveAccessibleDescription(/A and B are the same/)
+    await waitFor(() => expect(b).toHaveFocus())
+  })
+
+  it('saves a draft through the API, spends nothing and opens it (R28)', async () => {
+    const u = user()
+    const { router } = page()
+    m.createLabExperiment.mockResolvedValue(labDetail({ id: 70, state: 'draft', replicates: null }))
+    m.getLabExperiment.mockResolvedValue(labDetail({ id: 70, state: 'draft', replicates: null }))
+    await fill(u)
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/lab/70'))
+    expect(m.createLabExperiment).toHaveBeenCalledTimes(1)
+    expect(m.createLabExperiment.mock.calls[0][1]).toMatchObject({
+      mode: 'trial', question: 'Does low effort plan well?', tickets: 20, budget_usd: 15, background: 'Nothing known yet.',
+      change: { field: 'planner_effort', a: { model: OPUS, effort: 'medium' }, b: { model: OPUS, effort: 'high' } },
+    })
+  })
+
+  it('a second submit while a save runs sends nothing more', async () => {
+    const u = user()
+    page()
+    let finish: (v: unknown) => void = () => {}
+    m.createLabExperiment.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    await fill(u)
+    const form = document.getElementById('wizard') as HTMLFormElement
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    await screen.findByText('Saving draft')
+    expect(screen.getByRole('button', { name: /Saving draft/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled()
+    act(() => { form.requestSubmit() })
+    expect(m.createLabExperiment).toHaveBeenCalledTimes(1)
+    await act(async () => { finish(labDetail({ id: 71, state: 'draft', replicates: null })) })
+  })
+
+  it('a failed save keeps everything typed and says what to do; Try again saves (R29)', async () => {
+    const u = user()
+    const { router } = page()
+    m.createLabExperiment.mockRejectedValueOnce(new HttpError(500, 'error: the database is busy'))
+    m.createLabExperiment.mockResolvedValueOnce(labDetail({ id: 72, state: 'draft', replicates: null }))
+    m.getLabExperiment.mockResolvedValue(labDetail({ id: 72, state: 'draft', replicates: null }))
+    await fill(u)
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    const box = await screen.findByTestId('lab-error')
+    expect(box).toHaveTextContent('The draft was not saved.')
+    expect(box).toHaveTextContent('Everything you wrote is still here. Try to save again.')
+    expect(box).toHaveTextContent('error: the database is busy')
+    expect(screen.getByLabelText('Number of tickets')).toHaveValue('20')
+    expect(screen.getByLabelText('Most it may spend')).toHaveValue('15')
+    expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('Does low effort plan well?')
+    await u.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/lab/72'))
+    expect(m.createLabExperiment).toHaveBeenCalledTimes(2)
+  })
+
+  it('goes back to the first bad step when the last step is saved with a problem on an earlier one', async () => {
+    const u = user()
+    page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    await clickNext(u)
+    await clickNext(u)
+    await u.type(await screen.findByLabelText('What do you expect?'), 'x')
+    await clickNext(u)
+    await u.type(await screen.findByLabelText('Number of tickets'), '20')
+    await u.type(screen.getByLabelText('Most it may spend'), '5')
+    // the owner empties an earlier answer through Change, then jumps to the end by keeping a later step
+    await u.click(screen.getByRole('button', { name: 'Change: What you expect' }))
+    await u.clear(await screen.findByLabelText('What do you expect?'))
+    await u.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByLabelText('What do you expect?')).toHaveAttribute('aria-invalid', 'true')
+    expect(m.createLabExperiment).not.toHaveBeenCalled()
+  })
+
+  describe('the text kept while the owner is away (R54)', () => {
+    it('comes back with a notice, on the step the owner left, and Back still goes step by step', async () => {
+      const u = user()
+      const { router } = page()
+      await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+      await clickNext(u)
+      await waitFor(() => expect(stepOf()).toBe('Step 2 of 4'))
+      await act(async () => { await router.navigate('/r/widgets/lab') })
+      await screen.findByTestId('verdict-guide')
+      await act(async () => { await router.navigate('/r/widgets/lab/new') })
+      expect(await screen.findByText('What you typed before is still here.')).toBeInTheDocument()
+      await waitFor(() => expect(stepOf()).toBe('Step 2 of 4'))
+      expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('Does low effort plan well?')
+      await act(async () => { await router.navigate(-1) })
+      await waitFor(() => expect(stepOf()).toBe('Step 1 of 4'))
+      expect(screen.getByLabelText('Your question')).toHaveValue('Does low effort plan well?')
+    })
+
+    it('a damaged value is ignored: a blank form, no notice', async () => {
+      window.sessionStorage.setItem(keptKey('widgets', null), '{nope')
+      page()
+      expect(await screen.findByLabelText('Your question')).toHaveValue('')
+      expect(screen.queryByText('What you typed before is still here.')).toBeNull()
+    })
+
+    it('Start over clears the form with an Undo that has the focus; Undo brings the text back (R64)', async () => {
+      const u = user()
+      const { router } = page()
+      await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+      await clickNext(u)
+      await act(async () => { await router.navigate('/r/widgets/lab') })
+      await screen.findByTestId('verdict-guide')
+      await act(async () => { await router.navigate('/r/widgets/lab/new') })
+      await u.click(await screen.findByRole('button', { name: 'Start over' }))
+      expect(await screen.findByText('Form cleared.')).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus())
+      expect(screen.getByLabelText('Your question')).toHaveValue('')
+      expect(stepOf()).toBe('Step 1 of 4')
+      await u.click(screen.getByRole('button', { name: 'Undo' }))
+      await waitFor(() => expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('Does low effort plan well?'))
+      expect(stepOf()).toBe('Step 2 of 4')
+      expect(screen.queryByText('Form cleared.')).toBeNull()
+    })
+
+    it('the first edit after Start over removes the notice, so Undo cannot replace new text, and the focus stays in the field (R64)', async () => {
+      const u = user()
+      const { router } = page()
+      await u.type(await screen.findByLabelText('Your question'), 'Old question?')
+      await act(async () => { await router.navigate('/r/widgets/lab') })
+      await screen.findByTestId('verdict-guide')
+      await act(async () => { await router.navigate('/r/widgets/lab/new') })
+      await u.click(await screen.findByRole('button', { name: 'Start over' }))
+      await screen.findByText('Form cleared.')
+      const field = screen.getByLabelText('Your question')
+      await u.click(field)
+      await u.type(field, 'N')
+      expect(screen.queryByText('Form cleared.')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+      expect(screen.getByLabelText('Your question')).toBe(field) // the same element: nothing was rebuilt
+      expect(field).toHaveFocus()
+      await u.type(field, 'ew?')
+      expect(field).toHaveValue('New?')
+    })
+  })
+
+  describe('the draft of an experiment (R58)', () => {
+    const open = (over: Parameters<typeof labDetail>[0] extends infer T ? Partial<T> : never = {}) => {
+      m.getLabExperiment.mockResolvedValue(labDetail({ id: 68, state: 'draft', replicates: null, ...over }))
+      return page('/new?edit=68')
+    }
+
+    it('opens prefilled, and a save changes the draft with the fields the form shows', async () => {
+      const u = user()
+      const { router } = open({
+        question: 'Is low effort enough?', change: { field: 'planner_effort', a: 'high', b: 'low' }, tickets: 20, looks: [10, 20], main_measure: 'file_match',
+        sides: { a: { model: OPUS, effort: 'high' }, b: { model: OPUS, effort: 'low' } },
+      })
+      m.editLabExperiment.mockResolvedValue(labDetail({ id: 68, state: 'draft', replicates: null }))
+      expect(await screen.findByRole('heading', { name: 'Edit the draft of experiment 68' })).toBeInTheDocument()
+      await waitFor(() => expect(stepOf()).toBe('Step 4 of 4'))
+      expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('Is low effort enough?')
+      expect(screen.getByLabelText('Number of tickets')).toHaveValue('20')
+      await u.click(screen.getByRole('button', { name: 'Save draft' }))
+      await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/lab/68'))
+      expect(m.editLabExperiment).toHaveBeenCalledWith('widgets', 68, expect.not.objectContaining({ looks: expect.anything() }))
+      expect(m.createLabExperiment).not.toHaveBeenCalled()
+    })
+
+    it('says the experiment is no longer a draft when the server refuses with a 409', async () => {
+      const u = user()
+      open({ sides: { a: { model: OPUS, effort: 'high' }, b: { model: OPUS, effort: 'low' } }, change: { field: 'planner_effort', a: 'high', b: 'low' } })
+      m.editLabExperiment.mockRejectedValue(new HttpError(409, 'error: experiment 68 is waiting: its plan is fixed. next: mifal lab edit 68 --new-version makes a new draft'))
+      await screen.findByLabelText('Number of tickets')
+      await u.click(screen.getByRole('button', { name: /Save draft|Try again/ }))
+      const box = await screen.findByTestId('lab-error')
+      expect(box).toHaveTextContent('This experiment is not a draft any more')
+      expect(box).not.toHaveTextContent('Try to save again')
+    })
+
+    it('a self-check cannot become a Trial: the other card is disabled', async () => {
+      open({ self_check: 'same_against_same', sides: { a: { model: SONNET, effort: 'high' }, b: { model: SONNET, effort: 'high' } } })
+      await screen.findByRole('heading', { name: 'Edit the draft of experiment 68' })
+      await waitFor(() => expect(stepOf()).toBe('Step 3 of 3'))
+      expect(screen.getByTestId('wizard-summary-sides')).toHaveTextContent('on both sides')
+      await user().click(screen.getByRole('button', { name: 'Change: Question' }))
+      await waitFor(() => expect(stepOf()).toBe('Step 1 of 3'))
+      expect(screen.getByRole('radio', { name: /The Lab itself/ })).toBeChecked()
+      expect(screen.getByRole('radio', { name: /Two settings of the Planner/ })).toBeDisabled()
+    })
+
+    it('a replication asks only for the budget, with the reason', async () => {
+      const u = user()
+      open({ replicates: 12, sides: null })
+      m.editLabExperiment.mockResolvedValue(labDetail({ id: 68, state: 'draft', replicates: 12 }))
+      expect(await screen.findByText(/This repeats experiment 12/)).toBeInTheDocument()
+      expect(screen.queryByLabelText('Number of tickets')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+      const budget = screen.getByLabelText('Most it may spend')
+      await u.clear(budget)
+      await u.type(budget, '40')
+      await u.click(screen.getByRole('button', { name: 'Save draft' }))
+      await waitFor(() => expect(m.editLabExperiment).toHaveBeenCalledWith('widgets', 68, { budget_usd: 40 }))
+    })
+
+    it('an Explore keeps the command-line text', async () => {
+      open({ mode: 'explore' })
+      expect(await screen.findByText(/cannot show this draft/)).toBeInTheDocument()
+      expect(screen.getByText('mifal lab edit 68 --file experiment.yaml')).toBeInTheDocument()
+    })
+
+    it('an experiment that is not a draft says so and links to it', async () => {
+      open({ state: 'waiting' })
+      expect(await screen.findByText(/is not a draft any more/)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Open experiment 68' })).toHaveAttribute('href', '/r/widgets/lab/68')
+    })
+
+    it('says there is no such experiment for a 404', async () => {
+      m.getLabExperiment.mockRejectedValue(new HttpError(404, 'error: no experiment 68'))
+      page('/new?edit=68')
+      expect(await screen.findByRole('heading', { name: 'There is no experiment 68' })).toBeInTheDocument()
+    })
+  })
+
+  it('the blank form is the Planner with the effort changing', () => {
+    expect(blank()).toMatchObject({ kind: 'planner', field: 'effort', a: 'medium', b: 'high', model: OPUS })
+  })
+})
