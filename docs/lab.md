@@ -431,8 +431,27 @@ The list has four groups, each with its count: **Waits for you** (waiting ones, 
 (running and paused), **Drafts**, and **Ended** (decided, stopped and counted self-checks; 20 rows, then "Show N more of M" for up to 20 more). A row
 shows the number, a state chip, the date of the last change, the question (cut after three lines), one plain status line and the cost against the
 budget. The line above the list is the server's `chance_text`. The page reads the list every 30 seconds and makes no other Lab request.
-With nothing selected, the reading pane says how to read the five verdicts. Until the timeline and the form arrive, an experiment shows its
-number, state, question, status and cost with the command that reads the rest (`mifal lab show ID`), and `/lab/new` shows the two commands that make a draft.
+With nothing selected, the reading pane says how to read the five verdicts. `/lab/new` shows the two commands that make a draft until the form arrives.
+
+## One experiment on the page (#1419)
+
+An experiment opens as a timeline of **Question, Plan, Approval, Run and Verdict**. The header (number, state chip, "Repeats experiment N" for a
+replication, the question) comes from the list row at once; the timeline comes from `GET /{id}` (read once, again when the list says the
+experiment changed, and every 30 seconds only while it runs or is paused). Loading shows bones in place of the timeline; an error shows its own
+box with the server's words and "Try again", and the header stays. The current step is open, earlier ones are folded to a line and unfold with their
+chevron. Run and Verdict show the status line, the cost and `mifal lab show ID` until their own tickets fill them.
+
+- **Draft.** Plan is the current step. Under Approval, "Move to approval" sends `submit` (it spends nothing). A draft that lacks fields says
+  "Still missing: ..." (the server's `missing`) and offers "Finish the draft", which opens `/lab/new?edit=ID`; until the form (#1423) reads it,
+  that address shows `mifal lab edit ID --file ...`.
+- **Waiting.** Approval is the current step: one review sheet with what is known, both hypotheses, the one change (A "As it is now" against B "The
+  change"), tickets, looks (the planned looks and the end of the plan), the smallest difference worth having, the estimate with its source per
+  side, and the most it may spend. "Approve and sign" does not approve: it opens the confirm box, "Spend up to $X?", with the comparison, what is
+  locked, when it starts (after the experiment that runs now, else when no ticket needs Claude) and that it can be stopped. Only "Approve up to $X"
+  sends `approve`. "Back to the review" and Escape close the box. "Not now" sends nothing and returns to the list: the experiment stays waiting.
+- The "does not wait for tickets" option is not on the page; it stays in the CLI.
+- After a move the page shows a notice under the title. When `approve` fails the page reads the experiment again: if it still waits the server's
+  words are in the box, if it moved on (a runner that could not start leaves it `stopped`) they are under the title.
 
 **Toggle off.** There is no menu entry and the page makes no Lab request. The Lab's address shows one page that says the Lab is turned off and how to
 turn it on: open Toggles, turn on `mifal-1384-lab`, come back. While the toggles cannot be read, the page says so and offers "Try again": it never says
@@ -453,7 +472,9 @@ answers 409 `error: ... next: ...` while no runner exists for the mode and step.
 Each item of the list also carries `spent_usd` (the money booked so far; money held by a running job is not in it) and `progress` (counts only,
 for a running or paused Trial of the Planner, else null), so a row of the page needs no second request (contract:
 `docs/api/1418-lab-list-facts/openapi.yaml`). Every answer for one experiment also carries `pause_code`, `pause_reason`, `budget` and `jobs` (#1386); the list carries the pause per item. A Trial
-of the Planner adds `estimate`, `progress` and `limit_note`, and every experiment `self_check` (#1388).
+of the Planner adds `estimate`, `progress` and `limit_note`, and every experiment `self_check` (#1388). #1419 adds `sides` (the two sides of a
+Planner Trial with the defaults filled in, the pinned ones once the tickets are picked; null for an Explore and for a change that cannot be run) and
+`missing` (what a draft still lacks, by the rule of submit; empty in every other state; contract: `docs/api/1419-lab-detail-sides/openapi.yaml`).
 
 CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts; `--template same-against-same`
@@ -551,4 +572,4 @@ Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at
 
 Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
 here: the blind judge, runners for other steps than the Planner, reading how full the usage window is, running the bench for a
-reviewer or for a full ticket, the rest of the web page (the timeline of an experiment, the form for a new one, the Attention entries) and a field for the hours on the Settings page, and proposals by the Challenger.
+reviewer or for a full ticket, the rest of the web page (the run and the verdict of an experiment, the form for a new one, the Attention entries) and a field for the hours on the Settings page, and proposals by the Challenger.

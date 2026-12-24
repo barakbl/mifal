@@ -15,6 +15,8 @@ export interface LabListItem {
   mode: 'trial' | 'explore'
   state: LabState
   version: number
+  /** the experiment this one repeats */
+  replicates: number | null
   question: string
   verdict: LabVerdict | null
   /** the server's result; the page reads only `mean_difference` (its sign) to say which side a leaning verdict leans to */
@@ -40,3 +42,38 @@ export interface LabCount {
 }
 
 export interface LabList { items: LabListItem[]; count: LabCount }
+
+/** One side of a Trial of the Planner with the defaults filled in (#1419); the pinned one once the tickets are picked. */
+export interface LabSide { model: string | null; effort: string | null }
+export interface LabSides { a: LabSide; b: LabSide }
+
+export interface LabEstimateSide { basis: 'history' | 'price_ratio' | 'none'; usd: number | null; minutes: number | null; samples: number }
+/** What a Trial will cost and take, and where the figure comes from; the page shows it and never works it out. */
+export interface LabEstimate { usd: number | null; hours: number | null; sides: { a: LabEstimateSide; b: LabEstimateSide }; text: string }
+
+export interface LabChange { field?: string; a?: unknown; b?: unknown; [k: string]: unknown }
+
+/** One experiment with its whole plan (docs/api/1385-lab-experiments, 1419-lab-detail-sides). */
+export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd'> {
+  stop_reason: string
+  locked_at: string | null
+  plan_hash: string
+  source: string
+  background: string
+  background_refs: string[]
+  h1: string
+  h0: string
+  other_explanations: string
+  change: LabChange | null
+  step: string
+  main_measure: string
+  side_measures: string[]
+  min_difference: number | null
+  tickets: number | null
+  looks: number[]
+  budget: { limit_usd: number; spent_usd: number; held_usd: number; left_usd: number } | null
+  estimate: LabEstimate | null
+  sides: LabSides | null
+  /** the plan fields a draft still lacks, by the rule of submit */
+  missing: string[]
+}

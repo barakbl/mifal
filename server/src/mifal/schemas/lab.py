@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from .lab_trial import LabEstimate, LabProgress
+from .lab_trial import LabEstimate, LabProgress, LabSides
 
 
 class LabExperiment(BaseModel):
@@ -109,6 +109,11 @@ class LabExperimentDetail(LabExperiment):
     estimate: LabEstimate | None = None
     progress: LabProgress | None = None
     limit_note: str | None = None
+    #: #1419: the two sides with the defaults filled in (the pinned ones once the tickets are picked); null for an Explore and for a
+    #: change that is missing or cannot be run
+    sides: LabSides | None = None
+    #: #1419: the plan fields a draft still lacks, by the rule of submit; empty in every other state
+    missing: list[str] = []
 
 
 class LabDecided(LabExperimentDetail):

@@ -571,13 +571,26 @@ def ticket_plans(row: LabExperimentRow, jobs: list[LabJobRow], ticket: int) -> d
     return out
 
 
+def _sides_for_page(project: Project, row: LabExperimentRow) -> dict[str, Any] | None:
+    """The two sides as the Trial will run them (#1419): the pinned ones once the tickets are picked, else the change with today's
+    defaults. None for a change that is missing or cannot be run."""
+    pinned = ((lab.ticket_list(row).get("planner") or {}).get("sides")) if row.ticket_list_json not in ("", "[]") else None
+    if pinned:
+        return pinned
+    try:
+        sides = sides_of((lab.plan_of(row) or {}).get("change"), equal_allowed=True)
+    except lab.LabError:
+        return None
+    return resolve(sides, load_agent_meta(project, AGENT_FILE), project)
+
+
 def extras(project: Project, engine: Engine, row: LabExperimentRow) -> dict[str, Any]:
     """The fields a Planner Trial adds to its detail (docs/api/1388-lab-trial): the estimate before it runs, progress counts
     (never a measure), and the limit of the measure, always."""
     from . import lab_estimate
 
     jobs = lab_budget.jobs_of(engine, row.id or 0)
-    return {
+    return {"sides": _sides_for_page(project, row),
         "estimate": lab_estimate.for_row(project, row) if row.state in ("draft", "waiting") else None,
         "progress": progress(row, jobs), "limit_note": LIMIT_NOTE,
     }

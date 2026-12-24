@@ -28,6 +28,18 @@ class LabEstimate(BaseModel):
     text: str
 
 
+class LabSide(BaseModel):
+    """One side of a Trial of the Planner with the defaults filled in (#1419)."""
+
+    model: str | None = None
+    effort: str | None = None
+
+
+class LabSides(BaseModel):
+    a: LabSide
+    b: LabSide
+
+
 class LabProgress(BaseModel):
     """Counts only: never a number of the measure before the Trial ends."""
 

@@ -1,6 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFeatureOff } from '@/features/challenger/hooks'
-import { api, qk } from '@/lib/api/client'
+import { api, HttpError, qk } from '@/lib/api/client'
+import type { LabExperimentDetail } from '@/lib/api/types'
 
 /**
  * The Lab's list, read again every 30 s like the Challenger's. `enabled` is true only once the toggle is known to be on, so a Lab
@@ -15,3 +17,54 @@ export function useExperiments(repo: string, enabled: boolean) {
     retry: (n, e) => !isFeatureOff(e) && n < 2,
   })
 }
+
+/**
+ * One experiment with its plan. Read again every 30 s only while it runs or is paused: a draft or waiting read scans the run records
+ * for the estimate, so it is read once, and again when the list says the experiment changed (`listUpdated` is newer than the read).
+ * No retry on a 404: there is no such experiment.
+ */
+export function useExperiment(repo: string, id: string, listUpdated: string | undefined) {
+  const numeric = /^\d+$/.test(id)
+  const q = useQuery({
+    queryKey: qk.labExperiment(repo, Number(id)),
+    queryFn: () => api.getLabExperiment(repo, Number(id)),
+    enabled: numeric,
+    retry: (n, e) => !(e instanceof HttpError && e.status === 404) && !isFeatureOff(e) && n < 2,
+    refetchInterval: (query) => (query.state.data?.state === 'running' || query.state.data?.state === 'paused' ? 30_000 : false),
+  })
+  const stale = !!q.data && !!listUpdated && listUpdated > q.data.updated
+  const refetch = q.refetch
+  const fetching = q.isFetching
+  // the list moved on (a refresh found a newer `updated`): read the experiment again, once per newer stamp
+  useStaleRefetch(stale && !fetching, listUpdated, refetch)
+  return q
+}
+
+function useStaleRefetch(stale: boolean, stamp: string | undefined, refetch: () => unknown) {
+  const done = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!stale || done.current === stamp) return
+    done.current = stamp
+    void refetch()
+  }, [stale, stamp, refetch])
+}
+
+/** Move a draft to approval, or approve a waiting experiment. On success the answer is stored and the list is read again; on an error
+ *  both are read again, because an approve can fail after it moved the experiment to `stopped`. */
+function useMove(repo: string, id: number, call: (repo: string, id: number) => Promise<LabExperimentDetail>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => call(repo, id),
+    onSuccess: (detail) => {
+      qc.setQueryData(qk.labExperiment(repo, id), detail)
+      void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
+    },
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: qk.labExperiment(repo, id) })
+      void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
+    },
+  })
+}
+
+export const useSubmitExperiment = (repo: string, id: number) => useMove(repo, id, api.submitLabExperiment)
+export const useApproveExperiment = (repo: string, id: number) => useMove(repo, id, api.approveLabExperiment)

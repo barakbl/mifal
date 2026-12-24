@@ -1,7 +1,8 @@
 // The Lab list's words and groups (#1418). Pure: verdicts, counts and estimates come from the server; this file only chooses
 // the words for them. docs/lab.md has the states and the verdicts.
 import { formatCost } from '@/lib/format-run'
-import type { LabListItem, LabVerdict } from '@/lib/api/types'
+import { friendlyModel } from '@/lib/models'
+import type { LabChange, LabEstimate, LabEstimateSide, LabExperimentDetail, LabListItem, LabSide, LabSides, LabVerdict } from '@/lib/api/types'
 
 export type GroupKey = 'waits' | 'running' | 'drafts' | 'ended'
 export interface Group { key: GroupKey; title: string; items: LabListItem[] }
@@ -11,7 +12,7 @@ export const GROUP_TITLE: Record<GroupKey, string> = { waits: 'Waits for you', r
 /** The Ended group shows this many rows, then "Show N more of M" (R75). */
 export const ENDED_SHOWN = 20
 
-const isSelfCheck = (e: LabListItem) => e.self_check !== ''
+const isSelfCheck = (e: Pick<LabListItem, 'self_check'>) => e.self_check !== ''
 
 /** Waiting ones first, then counted Trials that need a decision (a counted self-check has nothing to decide). */
 const group = (e: LabListItem): GroupKey => {
@@ -39,7 +40,7 @@ export type ChipKind = 'solid' | 'tint' | 'dashed' | 'plain'
 export interface Chip { label: string; kind: ChipKind }
 
 /** Waits for you is solid, Running a tinted outline, Draft and On hold dashed, Ended, Decided and Stopped plain (R68). */
-export function chipOf(e: LabListItem): Chip {
+export function chipOf(e: Pick<LabListItem, 'state' | 'pause_code'>): Chip {
   switch (e.state) {
     case 'waiting': return { label: 'Waits for you', kind: 'solid' }
     case 'running': return { label: 'Running', kind: 'tint' }
@@ -83,7 +84,7 @@ export function selfCheckName(verdict: LabVerdict): string {
 }
 
 /** One plain line of what the experiment is doing or what it found. */
-export function statusLine(e: LabListItem): string {
+export function statusLine(e: Omit<LabListItem, 'spent_usd'>): string {
   switch (e.state) {
     case 'draft': return 'Draft'
     case 'waiting': return 'Needs your approval'
@@ -100,7 +101,7 @@ export function statusLine(e: LabListItem): string {
 }
 
 /** "up to $26.00" or "no limit set yet" before it runs; "$9.84 of $14.00" after. */
-export function costLine(e: LabListItem): string {
+export function costLine(e: Pick<LabListItem, 'state' | 'budget_usd' | 'spent_usd'>): string {
   const budget = e.budget_usd
   if (e.state === 'draft' || e.state === 'waiting') return budget == null ? 'no limit set yet' : `up to ${formatCost(budget)}`
   return budget == null ? formatCost(e.spent_usd) : `${formatCost(e.spent_usd)} of ${formatCost(budget)}`
@@ -123,3 +124,110 @@ export const VERDICT_GUIDE: { name: string; text: string }[] = [
   { name: 'B is worse', text: "The whole range is on A's side of zero. The change does harm." },
   { name: 'Not proven', text: 'The range is so wide that B could be better or worse. It needs more tickets.' },
 ]
+
+// -- the plan in plain words (#1419) ------------------------------------------------------------------------------------------
+// The server resolves and judges; these functions only choose the words (docs/lab.md "The page").
+
+const EFFORT_NAME: Record<string, string> = { low: 'Low effort', medium: 'Medium effort', high: 'High effort', xhigh: 'Extra high effort', max: 'Max effort' }
+
+/** "High effort", "Extra high effort"; an unknown word as it is. */
+export function effortName(effort: string | null | undefined): string {
+  return effort ? (EFFORT_NAME[effort] ?? `${effort[0].toUpperCase()}${effort.slice(1)} effort`) : ''
+}
+
+const lower = (s: string) => (s ? `${s[0].toLowerCase()}${s.slice(1)}` : s)
+
+/** The side of the change as the plan wrote it, when the server gave no resolved sides. */
+function rawSide(change: LabChange, which: 'a' | 'b'): LabSide {
+  const v = change[which]
+  if (v && typeof v === 'object') {
+    const o = v as { model?: unknown; effort?: unknown }
+    return { model: typeof o.model === 'string' ? o.model : null, effort: typeof o.effort === 'string' ? o.effort : null }
+  }
+  if (typeof v !== 'string') return { model: null, effort: null }
+  return change.field === 'planner_effort' ? { model: null, effort: v } : { model: v, effort: null }
+}
+
+/** What differs on one side, by the field that names it: "High effort", "Opus 5.6" or "Opus 5.6, high effort". '' without a change. */
+export function sideName(change: LabChange | null, sides: LabSides | null, which: 'a' | 'b'): string {
+  if (!change || !change.field) return ''
+  const side = sides?.[which] ?? rawSide(change, which)
+  const model = friendlyModel(side.model)
+  switch (change.field) {
+    case 'planner_effort': return effortName(side.effort)
+    case 'planner_model': return model
+    default: return side.model || side.effort ? [model, lower(effortName(side.effort))].filter(Boolean).join(', ') : ''
+  }
+}
+
+/** "High effort against medium effort": B against A. A self-check says its two sides are equal. */
+export function comparisonLine(e: Pick<LabExperimentDetail, 'change' | 'sides' | 'self_check'>): string {
+  const a = sideName(e.change, e.sides, 'a')
+  const b = sideName(e.change, e.sides, 'b')
+  if (e.self_check) return `Two equal sides, ${lower(a || 'both the same')}`
+  return a && b ? `${b} against ${lower(a)}` : ''
+}
+
+/** What both sides share. A setting is named only when the server's sides have it equal on both. */
+export function sameOnBothLine(change: LabChange | null, sides: LabSides | null): string {
+  const held: string[] = []
+  if (sides && change?.field !== 'planner_model_effort') {
+    if (change?.field === 'planner_effort' && sides.a.model && sides.a.model === sides.b.model) held.push(friendlyModel(sides.a.model))
+    if (change?.field === 'planner_model' && sides.a.effort && sides.a.effort === sides.b.effort) held.push(lower(effortName(sides.a.effort)))
+  }
+  return `The same on both sides: ${['the Planner', ...held, 'the tickets and the code they start from'].join(', ')}.`
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** "20, each planned once per side". '' when the number is not filled in. */
+export function ticketsLine(tickets: number | null): string {
+  return tickets == null ? '' : `${tickets}, each planned once per side`
+}
+
+/** The planned looks plus the end of the plan, once each: 24 tickets with looks at 10 and 20 read "After 10, 20 and 24 tickets". */
+export function looksLine(looks: number[], tickets: number | null): string {
+  const all = [...new Set([...looks, ...(tickets ? [tickets] : [])])].sort((a, b) => a - b)
+  if (all.length === 0) return ''
+  const list = all.length === 1 ? String(all[0]) : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`
+  return `After ${list} ${all[all.length - 1] === 1 ? 'ticket' : 'tickets'}`
+}
+
+/** 0.05 -> "5 points of file match": the fraction x 100, one decimal. '' when none was set. */
+export function minDifferenceLine(min: number | null, measure: string): string {
+  if (min == null) return ''
+  const points = Math.round(min * 100 * 10) / 10
+  return `${plural(points, 'point', 'points')} of ${(measure || 'file_match').replace(/_/g, ' ')}`
+}
+
+/** "About $19.92 and 3.5 hours". With no figure the server's own words. */
+export function estimateLine(est: LabEstimate): string {
+  if (est.usd == null) return est.text
+  return `About ${formatCost(est.usd)}${est.hours == null ? '' : ` and ${est.hours} hours`}`
+}
+
+/** "A: $0.51 a plan, from 34 earlier plans with this model": where the figure of one side comes from. */
+export function estimateSideLine(label: 'A' | 'B', s: LabEstimateSide): string {
+  switch (s.basis) {
+    case 'history': return `${label}: ${formatCost(s.usd)} a plan, from ${plural(s.samples, 'earlier plan', 'earlier plans')} with this model`
+    case 'price_ratio': return `${label}: ${formatCost(s.usd)} a plan, too few earlier plans, so worked out from the price of the model`
+    case 'none': return `${label}: no earlier plans to go on`
+  }
+}
+
+const MISSING_WORDS: Record<string, string> = {
+  question: 'the question', background: 'what is known already', h1: 'what you expect', h0: 'what it means if the change does nothing',
+  change: 'the one change', main_measure: 'what is measured', tickets: 'the number of tickets', budget_usd: 'the most it may spend',
+}
+
+/** "the question, the number of tickets and the most it may spend": plain words for the keys the server says a draft lacks. */
+export function missingWords(keys: string[]): string {
+  const words = keys.map((k) => MISSING_WORDS[k] ?? k.replace(/_/g, ' '))
+  return words.length <= 1 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+}
+
+/** When it starts: after the experiment that is running now, else by itself once no ticket needs Claude. */
+export function startLine(items: LabListItem[] | undefined, id: number): string {
+  const other = items?.find((e) => e.state === 'running' && e.id !== id)
+  return other ? `It starts after experiment ${other.id} ends.` : 'It starts by itself when no ticket needs Claude.'
+}

@@ -1,11 +1,18 @@
-import type { LabList } from '../types'
+import type { LabExperimentDetail, LabList } from '../types'
 import { r, req } from './http'
 
 export const labApi = {
   /** The Lab's experiments, newest first, with the count over all of them (404 `feature_off` while the toggle is off). */
   getLabExperiments: (repo: string) => req<LabList>('GET', r(repo, '/lab/experiments')),
+  /** One experiment with its plan, estimate, sides and, for a draft, what it lacks. */
+  getLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('GET', r(repo, `/lab/experiments/${id}`)),
+  /** A complete draft waits for the owner's approval (a 422 names what is missing). Spends nothing. */
+  submitLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/submit`)),
+  /** Locks the plan and lets the experiment spend up to its budget. The default does not skip the wait for tickets. */
+  approveLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/approve`)),
 }
 
 export const labKeys = {
   labExperiments: (repo: string) => ['repo', repo, 'lab', 'experiments'] as const,
+  labExperiment: (repo: string, id: number) => ['repo', repo, 'lab', 'experiment', id] as const,
 }

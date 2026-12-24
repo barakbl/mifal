@@ -1,11 +1,17 @@
 import { ArrowLeftIcon } from 'lucide-react'
-import { forwardRef } from 'react'
-import { Link } from 'react-router'
+import { forwardRef, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { toast } from 'sonner'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { LabListItem } from '@/lib/api/types'
+import { HttpError } from '@/lib/api/client'
+import { formatCost } from '@/lib/format-run'
+import type { LabExperimentDetail, LabListItem } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { chipOf, costLine, formatLabDate, statusLine } from './lib'
+import { ErrorBox } from './ErrorBox'
+import { ExperimentTimeline } from './ExperimentTimeline'
+import { useApproveExperiment, useExperiment, useSubmitExperiment } from './hooks'
+import { chipOf } from './lib'
 import { StateChip } from './StateChip'
 
 /** "← All experiments" below md, where the pane replaces the list; the desktop keeps the list beside it. */
@@ -20,25 +26,67 @@ export function BackToList({ repo }: { repo: string }) {
 export const PANE = 'mx-auto max-w-[50rem] px-4 py-4 sm:px-6 md:py-8'
 export const PANE_TITLE = 'mt-2 text-xl font-semibold tracking-tight break-words outline-none md:mt-0'
 
+/** Five rows of two bones in place of the timeline (R81). */
+function TimelineBones() {
+  return (
+    <div aria-busy="true" aria-label="Loading the experiment" data-testid="lab-timeline-loading" className="mt-6 border-y">
+      {[['w-[85%]', 'w-1/3'], ['w-2/3', 'w-1/3'], ['w-3/4', 'w-1/3'], ['w-[85%]', 'w-1/3'], ['w-2/3', 'w-1/3']].map(([long, short], i) => (
+        <div key={i} className={cn('grid gap-2 py-4', i > 0 && 'border-t')}>
+          <Skeleton className={cn('h-4', long)} /><Skeleton className={cn('h-4', short)} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const HINT_NOTHING_SPENT = 'Nothing was approved and nothing was spent. Try again.'
+
 /**
- * The reading pane of one experiment. The timeline of Question, Plan, Approval, Run and Verdict plugs in here (#1419 to #1422); until
- * then it shows what the list knows and the command that reads the rest. It makes no request of its own.
+ * The reading pane of one experiment: its header from the list row at once, then the timeline of Question, Plan, Approval, Run and
+ * Verdict from the experiment's own read. A draft moves to approval, a waiting experiment is approved in a second step (R49); the run
+ * and the verdict are filled by #1420 to #1422.
  */
-export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id: string; item: LabListItem | undefined; pending: boolean; failed: boolean }>(
-  function ExperimentPane({ repo, id, item, pending, failed }, titleRef) {
-    if (!item) {
+export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id: string; item: LabListItem | undefined; items: LabListItem[] | undefined }>(
+  function ExperimentPane({ repo, id, item, items }, forwardedRef) {
+    const num = /^\d+$/.test(id) ? Number(id) : null
+    const q = useExperiment(repo, id, item?.updated)
+    const submit = useSubmitExperiment(repo, num ?? 0)
+    const approve = useApproveExperiment(repo, num ?? 0)
+    const navigate = useNavigate()
+    const [notice, setNotice] = useState('')
+    const title = useRef<HTMLHeadingElement | null>(null)
+    const setTitle = (node: HTMLHeadingElement | null) => {
+      title.current = node
+      if (typeof forwardedRef === 'function') forwardedRef(node)
+      else if (forwardedRef) forwardedRef.current = node
+    }
+
+    // after a move: the notice is under the title; the page goes up and the title takes the focus
+    useEffect(() => {
+      if (!notice) return
+      window.scrollTo(0, 0)
+      title.current?.focus({ preventScroll: true })
+    }, [notice])
+
+    const e: LabExperimentDetail | undefined = q.data
+    const head = e ?? item
+    const notFound = q.error instanceof HttpError && q.error.status === 404
+    const retry = () => void q.refetch()
+
+    if (!head) {
+      const loading = num !== null && !q.isError
       return (
-        <div className={PANE} data-testid="lab-pane">
+        <div className={PANE} data-testid="lab-pane" aria-busy={loading || undefined}>
           <BackToList repo={repo} />
-          {pending ? (
-            <div aria-busy="true" aria-label="Loading the experiment" className="mt-2 grid gap-3 md:mt-0">
+          {loading ? (
+            <div aria-label="Loading the experiment" className="mt-2 grid gap-3 md:mt-0">
               <Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-1/3" />
             </div>
           ) : (
             <>
-              <h2 ref={titleRef} tabIndex={-1} className={PANE_TITLE}>{failed ? 'The experiment could not be loaded' : `There is no experiment ${id}`}</h2>
+              <h2 ref={setTitle} tabIndex={-1} className={PANE_TITLE}>{num === null || notFound ? `There is no experiment ${id}` : 'The experiment could not be loaded'}</h2>
+              {num !== null && !notFound ? <ErrorBox className="mt-4" title="This experiment could not be loaded." message={q.error?.message ?? ''} onRetry={retry} retrying={q.isFetching} /> : null}
               <p className="mt-3 text-muted-foreground">
-                {failed ? 'The list did not load, so there is nothing to show yet. ' : ''}
                 <Link to={repoPath(repo, '/lab')} className="font-medium text-foreground underline underline-offset-4">Back to the list of experiments</Link>.
               </p>
             </>
@@ -46,19 +94,60 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
         </div>
       )
     }
-    const chip = chipOf(item)
+
+    const chip = chipOf(head)
+    const amount = head.budget_usd == null ? '' : formatCost(head.budget_usd)
+    const moved = approve.error && e && e.state !== 'waiting' ? approve.error.message : ''
+
+    const onMove = () => {
+      submit.mutate(undefined, { onSuccess: () => setNotice('Moved to approval. Nothing is spent until you sign.') })
+    }
+    const onApprove = () => {
+      approve.mutate(undefined, { onSuccess: (d) => setNotice(`Approved up to ${d.budget_usd == null ? amount : formatCost(d.budget_usd)}. The plan is locked.`) })
+    }
+    const onNotNow = () => {
+      toast('Still waiting for you. Nothing was spent.')
+      void navigate(repoPath(repo, '/lab'))
+    }
+
     return (
-      <div className={PANE} data-testid="lab-pane" data-experiment={item.id}>
+      <div className={PANE} data-testid="lab-pane" data-experiment={head.id}>
         <BackToList repo={repo} />
-        <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground md:mt-0">
-          <span className="tabular-nums">Experiment {item.id}</span>
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground md:mt-0">
+          <span className="tabular-nums">Experiment {head.id}</span>
           <StateChip label={chip.label} kind={chip.kind} />
-          <span className="ml-auto tabular-nums">{formatLabDate(item.updated)}</span>
+          {head.replicates != null ? (
+            <Link data-action="open-experiment" to={repoPath(repo, `/lab/${head.replicates}`)} className="text-primary underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:w-full">
+              Repeats experiment {head.replicates}
+            </Link>
+          ) : null}
         </p>
-        <h2 ref={titleRef} tabIndex={-1} className={cn(PANE_TITLE, 'mt-3 md:mt-3')}>{item.question || `Experiment ${item.id}`}</h2>
-        <p className="mt-3">{statusLine(item)}</p>
-        <p className="text-muted-foreground tabular-nums">{costLine(item)}</p>
-        <p className="mt-6 text-sm text-muted-foreground">Read the plan and the result with <code className="rounded bg-muted px-1 py-0.5 font-mono">mifal lab show {item.id}</code>.</p>
+        <h2 ref={setTitle} tabIndex={-1} className={cn(PANE_TITLE, 'mt-3 text-2xl md:mt-3')}>{head.question || `Experiment ${head.id}`}</h2>
+        {notice ? <p role="status" data-testid="lab-notice" className="mt-3 rounded-md bg-muted px-3 py-2 text-sm">{notice}</p> : null}
+        {moved ? <p role="alert" data-testid="lab-moved-error" className="mt-3 font-mono text-xs break-words text-destructive [overflow-wrap:anywhere]">{moved}</p> : null}
+        {e ? (
+          <ExperimentTimeline
+            e={e}
+            moves={{
+              repo, items, onMove, onNotNow, onApprove,
+              moving: submit.isPending, moveError: submit.error?.message ?? '',
+              approving: approve.isPending, approveError: approve.error && e.state === 'waiting' ? approve.error.message : '',
+            }}
+          />
+        ) : q.isError && !notFound ? (
+          <ErrorBox
+            className="mt-6"
+            title="This experiment could not be loaded."
+            hint={head.state === 'draft' || head.state === 'waiting' ? HINT_NOTHING_SPENT : undefined}
+            message={q.error?.message ?? ''}
+            onRetry={retry}
+            retrying={q.isFetching}
+          />
+        ) : notFound ? (
+          <p className="mt-6 text-muted-foreground">There is no experiment {head.id} any more.</p>
+        ) : (
+          <TimelineBones />
+        )}
       </div>
     )
   },

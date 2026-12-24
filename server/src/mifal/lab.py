@@ -343,7 +343,7 @@ def earlier(engine: Engine, row: LabExperimentRow) -> list[dict[str, Any]]:
 def detail(engine: Engine, row: LabExperimentRow) -> dict[str, Any]:
     reps = [view(r) for r in _rows(engine, row.repo) if r.replicates == row.id]
     return {**view(row, replication_of(engine, row)), **lab_budget.summary(engine, row), "events": events_of(engine, row.id or 0),
-            "earlier": earlier(engine, row), "replications": reps}
+            "earlier": earlier(engine, row), "replications": reps, "missing": missing(row) if row.state == "draft" else []}
 
 
 def list_experiments(engine: Engine, repo: str, state: str | None = None) -> dict[str, Any]:

@@ -288,6 +288,36 @@ def test_an_explore_has_no_trial_fields_and_no_plans(client, on, runner):
     assert d["estimate"] is None and d["progress"] is None and d["limit_note"] is None
 
 
+# -- the sides and what a draft lacks (#1419) ------------------------------------------------------------------------
+
+
+def test_missing_lists_the_gaps_of_a_partial_draft_and_equals_what_submit_names(client, on):
+    i = client.post(L, json={"question": "Is it?"}).json()["id"]
+    gaps = client.get(f"{L}/{i}").json()["missing"]
+    assert gaps == ["background", "h1", "h0", "change", "main_measure", "tickets", "budget_usd"]
+    refusal = client.post(f"{L}/{i}/submit").json()["detail"]
+    assert all(g in refusal for g in gaps)
+    done = make(client)
+    assert done["missing"] == []
+    assert client.post(f"{L}/{done['id']}/submit").json()["missing"] == []
+
+
+def test_the_sides_have_the_defaults_filled_in_and_are_null_without_a_usable_change(client, on):
+    change = {"field": "planner_effort", "a": "medium", "b": "high"}
+    d = make(client, change=change)
+    assert d["sides"]["a"]["effort"] == "medium" and d["sides"]["b"]["effort"] == "high"
+    assert d["sides"]["a"]["model"] and d["sides"]["a"]["model"] == d["sides"]["b"]["model"]  # the model both sides share
+    bare = client.post(L, json={"question": "Is it?"}).json()
+    assert bare["sides"] is None
+    cannot = make(client, change={"field": "planner_model", "a": {"model": "sonnet", "effort": "high"}, "b": {"model": "opus", "effort": "low"}})
+    assert cannot["sides"] is None
+
+
+def test_an_explore_has_no_sides(client, on, runner):
+    d = client.post(L, json={"mode": "explore", "question": "What?", "background": "Nothing known.", "budget_usd": 5}).json()
+    assert d["sides"] is None and d["missing"] == []
+
+
 # -- does not wait for tickets (#1409) --------------------------------------------------------------------------------
 
 

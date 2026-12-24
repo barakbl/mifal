@@ -4,13 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { featuresOn } from '@/test/features'
 import { api, HttpError, qk } from '@/lib/api/client'
-import { EMPTY, MANY } from './fixtures'
+import { EMPTY, labDetail, MANY } from './fixtures'
 import LabPage from './LabPage'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), submitLabExperiment: vi.fn(), approveLabExperiment: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -25,6 +25,10 @@ beforeEach(() => {
   m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
   m.getFeatures.mockResolvedValue(featuresOn('mifal-1384-lab'))
   m.getLabExperiments.mockResolvedValue(MANY)
+  m.getLabExperiment.mockImplementation((_repo: string, id: number) => {
+    const row = MANY.items.find((e) => e.id === id)
+    return Promise.resolve(labDetail({ id, question: row?.question, updated: row?.updated }))
+  })
 })
 
 describe('LabPage', () => {
@@ -125,13 +129,14 @@ describe('LabPage', () => {
     expect(router.state.location.pathname).toBe('/r/widgets/lab/66')
     const pane = await screen.findByTestId('lab-pane')
     expect(within(pane).getByRole('heading', { name: /Does Fable 5.2/ })).toBeInTheDocument()
-    expect(pane).toHaveTextContent('7 of 20 tickets done')
-    expect(pane).toHaveTextContent('mifal lab show 66')
     expect(document.getElementById('experiment-66')).toHaveAttribute('aria-current', 'page')
+    await waitFor(() => expect(m.getLabExperiment).toHaveBeenCalledTimes(1)) // the detail is read once, the list is not read again
+    expect(m.getLabExperiment).toHaveBeenCalledWith('widgets', 66)
     expect(m.getLabExperiments).toHaveBeenCalledTimes(1)
   })
 
   it('says there is no such experiment for an unknown number', async () => {
+    m.getLabExperiment.mockRejectedValue(new HttpError(404, 'error: no experiment 999. next: mifal lab list'))
     page('/999')
     expect(await screen.findByRole('heading', { name: 'There is no experiment 999' })).toBeInTheDocument()
   })
@@ -149,5 +154,176 @@ describe('LabPage', () => {
     await userEvent.click(await screen.findByRole('link', { name: 'All experiments' }))
     expect(router.state.location.pathname).toBe('/r/widgets/lab')
     await waitFor(() => expect(document.getElementById('experiment-66')).toHaveFocus())
+  })
+
+  describe('one experiment (#1419)', () => {
+    const open = async (id: number, over: Parameters<typeof labDetail>[0] extends infer T ? Partial<T> : never = {}) => {
+      m.getLabExperiment.mockResolvedValue(labDetail({ id, ...over }))
+      const r = page(`/${id}`)
+      await screen.findByTestId('lab-timeline')
+      return r
+    }
+    const waiting = () => open(67)
+
+    it('shows the five steps with the current one open and the earlier ones folded to a line (R7, R32, R33, R34)', async () => {
+      await waiting()
+      const steps = Array.from(document.querySelectorAll('[data-step]')).map((li) => `${li.getAttribute('data-step')}:${li.getAttribute('data-kind')}`)
+      expect(steps).toEqual(['question:done', 'plan:done', 'approval:current', 'run:next', 'verdict:next'])
+      expect(screen.getByTestId('lab-summary-plan')).toHaveTextContent('High effort against medium effort, 24 tickets')
+      const review = screen.getByTestId('lab-review')
+      expect(review).toHaveTextContent('Experiment 12 leaned towards high effort')
+      expect(review).toHaveTextContent('Read: Experiment 12')
+      expect(review).toHaveTextContent('24, each planned once per side')
+      expect(review).toHaveTextContent('After 12 and 24 tickets')
+      expect(review).toHaveTextContent('5 points of file match')
+      expect(review).toHaveTextContent('File match is how well the files named in the plan fit the files that were merged')
+      expect(review).toHaveTextContent('About $19.92 and 3.5 hours')
+      expect(review).toHaveTextContent('A: $0.32 a plan, from 34 earlier plans with this model')
+      expect(within(review).getByTestId('lab-max-spend')).toHaveTextContent('$26.00')
+      expect(review.querySelector('[data-side="A"]')).toHaveTextContent('As it is nowMedium effort')
+      expect(review.querySelector('[data-side="B"]')).toHaveTextContent('The changeHigh effort')
+      expect(screen.getByRole('link', { name: 'Repeats experiment 12' })).toHaveAttribute('href', '/r/widgets/lab/12')
+    })
+
+    it('a done or current step folds and unfolds with its header (R82)', async () => {
+      await waiting()
+      const plan = screen.getByRole('button', { name: /Plan/ })
+      expect(plan).toHaveAttribute('aria-expanded', 'false')
+      await userEvent.click(plan)
+      expect(plan).toHaveAttribute('aria-expanded', 'true')
+      expect(document.getElementById(plan.getAttribute('aria-controls') ?? '')).toBeVisible()
+      expect(screen.queryByTestId('lab-summary-plan')).toBeNull()
+      const approval = screen.getByRole('button', { name: /Approval/ })
+      await userEvent.click(approval)
+      expect(approval).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('one click on "Approve and sign" sends nothing; the second sends one approval (R49, R84)', async () => {
+      m.approveLabExperiment.mockResolvedValue(labDetail({ id: 67, state: 'running', locked_at: '2026-12-24T10:00:00+00:00', plan_hash: 'abc123' }))
+      await waiting()
+      await userEvent.click(screen.getByRole('button', { name: 'Approve and sign' }))
+      const box = screen.getByTestId('lab-confirm')
+      expect(within(box).getByRole('heading', { name: 'Spend up to $26.00?' })).toHaveFocus()
+      expect(box).toHaveTextContent('High effort against medium effort on 24 tickets. The estimate is $19.92 and 3.5 hours.')
+      expect(box).toHaveTextContent('The plan is locked and cannot be changed any more.')
+      expect(box).toHaveTextContent('It starts after experiment 66 ends.') // 66 is running in the list
+      expect(m.approveLabExperiment).not.toHaveBeenCalled()
+      expect(m.submitLabExperiment).not.toHaveBeenCalled()
+      await userEvent.click(within(box).getByRole('button', { name: 'Approve up to $26.00' }))
+      expect(m.approveLabExperiment).toHaveBeenCalledTimes(1)
+      expect(m.approveLabExperiment).toHaveBeenCalledWith('widgets', 67)
+      expect(await screen.findByTestId('lab-notice')).toHaveTextContent('Approved up to $26.00. The plan is locked.')
+      expect(screen.getByTestId('lab-summary-approval')).toHaveTextContent('Signed by you, up to $26.00')
+    })
+
+    it('"Back to the review" and Escape close the confirm box and give the focus back; nothing is sent (R85)', async () => {
+      await waiting()
+      await userEvent.click(screen.getByRole('button', { name: 'Approve and sign' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Back to the review' }))
+      expect(screen.queryByTestId('lab-confirm')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Approve and sign' })).toHaveFocus()
+      await userEvent.click(screen.getByRole('button', { name: 'Approve and sign' }))
+      await userEvent.click(within(screen.getByTestId('lab-confirm')).getByText(/Signed by you on/)) // a click on its text keeps Escape working
+      await userEvent.keyboard('{Escape}')
+      expect(screen.queryByTestId('lab-confirm')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Approve and sign' })).toHaveFocus()
+      expect(m.approveLabExperiment).not.toHaveBeenCalled()
+    })
+
+    it('"Not now" sends nothing and goes back to the list (R61)', async () => {
+      const { router } = await waiting()
+      await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
+      expect(router.state.location.pathname).toBe('/r/widgets/lab')
+      expect(m.approveLabExperiment).not.toHaveBeenCalled()
+      expect(m.submitLabExperiment).not.toHaveBeenCalled()
+    })
+
+    it('says "Starts by itself" when no experiment is running', async () => {
+      m.getLabExperiments.mockResolvedValue({ ...MANY, items: MANY.items.filter((e) => e.state !== 'running') })
+      await waiting()
+      await userEvent.click(screen.getByRole('button', { name: 'Approve and sign' }))
+      expect(screen.getByTestId('lab-confirm')).toHaveTextContent('It starts by itself when no ticket needs Claude.')
+    })
+
+    it('shows the server\'s words in the box when an approval is refused and the experiment still waits', async () => {
+      m.approveLabExperiment.mockRejectedValue(new HttpError(409, 'error: mifal cannot run this experiment. next: mifal doctor'))
+      await waiting()
+      await userEvent.click(screen.getByRole('button', { name: 'Approve and sign' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Approve up to $26.00' }))
+      expect(await within(screen.getByTestId('lab-confirm')).findByRole('alert')).toHaveTextContent('error: mifal cannot run this experiment. next: mifal doctor')
+      expect(screen.getByRole('button', { name: 'Approve up to $26.00' })).toBeEnabled()
+    })
+
+    it('shows the server\'s words under the title when the approval fails after the experiment moved on', async () => {
+      m.approveLabExperiment.mockRejectedValue(new HttpError(409, 'error: the runner could not start. next: mifal doctor'))
+      await waiting()
+      await userEvent.click(screen.getByRole('button', { name: 'Approve and sign' }))
+      m.getLabExperiment.mockResolvedValue(labDetail({ id: 67, state: 'stopped', locked_at: '2026-12-24T10:00:00+00:00', stop_reason: 'the runner could not start' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Approve up to $26.00' }))
+      expect(await screen.findByTestId('lab-moved-error')).toHaveTextContent('error: the runner could not start. next: mifal doctor')
+    })
+
+    it('a draft has Plan open and "Move to approval" and "Edit draft" under Approval (R6, R79, R83)', async () => {
+      m.submitLabExperiment.mockResolvedValue(labDetail({ id: 68 }))
+      await open(68, { state: 'draft', replicates: null, budget_usd: 20 })
+      expect(Array.from(document.querySelectorAll('[data-step]')).map((li) => li.getAttribute('data-kind'))).toEqual(['done', 'current', 'next', 'next', 'next'])
+      expect(screen.queryByRole('link', { name: /Repeats experiment/ })).toBeNull()
+      expect(screen.getByRole('link', { name: 'Edit draft' })).toHaveAttribute('href', '/r/widgets/lab/new?edit=68')
+      await userEvent.click(screen.getByRole('button', { name: 'Move to approval' }))
+      expect(m.submitLabExperiment).toHaveBeenCalledWith('widgets', 68)
+      expect(await screen.findByTestId('lab-notice')).toHaveTextContent('Moved to approval. Nothing is spent until you sign.')
+      expect(await screen.findByTestId('lab-review')).toBeInTheDocument()
+    })
+
+    it('a draft with gaps names them and offers only "Finish the draft"', async () => {
+      await open(68, { state: 'draft', change: null, sides: null, estimate: null, tickets: null, looks: [], missing: ['change', 'tickets'] })
+      expect(screen.getByText(/Still missing: the one change and the number of tickets/)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Move to approval' })).toBeNull()
+      expect(screen.getByRole('link', { name: 'Finish the draft' })).toBeInTheDocument()
+      expect(screen.getByText('Comes when the number of tickets and the change are filled in')).toBeInTheDocument()
+    })
+
+    it('shows a refused move to approval inline', async () => {
+      m.submitLabExperiment.mockRejectedValue(new HttpError(422, 'error: the trial draft 68 is not complete. next: mifal lab edit 68'))
+      await open(68, { state: 'draft', replicates: null })
+      await userEvent.click(screen.getByRole('button', { name: 'Move to approval' }))
+      expect(await screen.findByTestId('lab-move-error')).toHaveTextContent('error: the trial draft 68 is not complete. next: mifal lab edit 68')
+    })
+
+    it('keeps the header and shows the error box with its own hint when the experiment does not load (R9)', async () => {
+      m.getLabExperiment.mockRejectedValue(new HttpError(500, 'error: the Lab did not answer within 10 seconds'))
+      page('/67')
+      const box = await screen.findByTestId('lab-error', undefined, { timeout: 8000 })
+      expect(box).toHaveTextContent('This experiment could not be loaded.')
+      expect(box).toHaveTextContent('Nothing was approved and nothing was spent. Try again.')
+      expect(box).toHaveTextContent('error: the Lab did not answer within 10 seconds')
+      const pane = screen.getByTestId('lab-pane')
+      expect(within(pane).getByRole('heading', { name: /Does high effort still help/ })).toBeInTheDocument()
+      expect(within(pane).getByRole('link', { name: 'Repeats experiment 12' })).toBeInTheDocument()
+    }, 12_000)
+
+    it('shows bones in place of the timeline while the experiment loads (R8, R81)', async () => {
+      m.getLabExperiment.mockReturnValue(new Promise(() => {}))
+      page('/67')
+      const bones = await screen.findByTestId('lab-timeline-loading')
+      expect(bones.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(10)
+      expect(within(screen.getByTestId('lab-pane')).getByRole('heading', { name: /Does high effort still help/ })).toBeInTheDocument()
+    })
+
+    it('a running experiment has Approval done with its date and plan hash, and Run current', async () => {
+      await open(66, { state: 'running', locked_at: '2026-12-21T09:30:00+00:00', plan_hash: 'deadbeef', progress: { tickets: 20, counted: 7, left_out: 0 }, estimate: null, replicates: null })
+      expect(Array.from(document.querySelectorAll('[data-step]')).map((li) => li.getAttribute('data-kind'))).toEqual(['done', 'done', 'done', 'current', 'next'])
+      expect(screen.getByTestId('lab-summary-approval')).toHaveTextContent('Signed by you, up to $26.00')
+      expect(screen.getByTestId('lab-pane')).toHaveTextContent('7 of 20 tickets done')
+      expect(screen.getByTestId('lab-pane')).toHaveTextContent('mifal lab show 66')
+    })
+  })
+})
+
+describe('the experiment is read again when the list says it changed', () => {
+  it('reads it once more when the list row is newer than the detail', async () => {
+    m.getLabExperiment.mockResolvedValue(labDetail({ id: 67, updated: '2026-12-01T00:00:00+00:00' }))
+    page('/67')
+    await waitFor(() => expect(m.getLabExperiment).toHaveBeenCalledTimes(2))
   })
 })
