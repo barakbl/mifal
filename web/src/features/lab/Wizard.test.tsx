@@ -166,6 +166,32 @@ describe('the wizard', () => {
     expect(m.createLabExperiment).toHaveBeenCalledTimes(2)
   })
 
+  it('a corrected value shows no error while saving, and a later bad value after a failed save has its box (R110)', async () => {
+    const u = user()
+    page()
+    let finish: (v: unknown) => void = () => {}
+    m.createLabExperiment.mockReturnValueOnce(new Promise((_, reject) => { finish = reject }))
+    await fill(u, '20', '15')
+    const tickets = screen.getByLabelText('Number of tickets')
+    await u.clear(tickets)
+    await u.type(tickets, '9')
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('One answer needs a change.')
+    await u.clear(tickets)
+    await u.type(tickets, '20')
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    await screen.findByText('Saving draft')
+    expect(tickets).not.toHaveAttribute('aria-invalid', 'true')
+    expect(document.getElementById('form-problem')).toBeNull()
+    await act(async () => { finish(new HttpError(500, 'error: the database is busy')) })
+    await screen.findByTestId('lab-error')
+    await u.clear(tickets)
+    await u.type(tickets, '9')
+    await u.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('One answer needs a change.')
+    expect(screen.queryByTestId('lab-error')).toBeNull()
+  })
+
   it('goes back to the first bad step when the last step is saved with a problem on an earlier one', async () => {
     const u = user()
     page()
@@ -200,6 +226,19 @@ describe('the wizard', () => {
       await act(async () => { await router.navigate(-1) })
       await waitFor(() => expect(stepOf()).toBe('Step 1 of 4'))
       expect(screen.getByLabelText('Your question')).toHaveValue('Does low effort plan well?')
+    })
+
+    it('coming back by browser Back to an address with a step still shows the notice and Start over', async () => {
+      const u = user()
+      const { router } = page()
+      await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+      await clickNext(u)
+      await waitFor(() => expect(stepOf()).toBe('Step 2 of 4'))
+      await act(async () => { await router.navigate('/r/widgets/lab') })
+      await screen.findByTestId('verdict-guide')
+      await act(async () => { await router.navigate(-1) })
+      expect(await screen.findByText('What you typed before is still here.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
     })
 
     it('a damaged value is ignored: a blank form, no notice', async () => {
@@ -306,6 +345,13 @@ describe('the wizard', () => {
       await u.type(budget, '40')
       await u.click(screen.getByRole('button', { name: 'Save draft' }))
       await waitFor(() => expect(m.editLabExperiment).toHaveBeenCalledWith('widgets', 68, { budget_usd: 40 }))
+    })
+
+    it('a replication builds no history entries on arrival', async () => {
+      const { router } = open({ replicates: 12, sides: null })
+      await screen.findByText(/This repeats experiment 12/)
+      expect(router.state.location.search).not.toContain('step=') // no entries were pushed for steps 1 to 4
+      expect(router.state.historyAction).toBe('POP')
     })
 
     it('an Explore keeps the command-line text', async () => {
