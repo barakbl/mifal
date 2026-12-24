@@ -215,6 +215,37 @@ def test_a_long_list_is_cut_at_fifty(tmp_path):
     assert body.count("- `a.spec.ts:") == 50 and "and 10 more" in body and "## Failing tests (60)" in body
 
 
+def test_a_long_list_that_does_not_change_gets_no_comment(tmp_path):
+    write_report(tmp_path, PARTS[0], [make_spec("a.spec.ts", i, f"t{i}", "unexpected", message="x") for i in range(1, 61)])
+    write_report(tmp_path, PARTS[1], [make_spec("m.spec.ts", 3, "fine", "expected", "mobile")])
+    gh = FakeGitHub()
+    run(tmp_path, gh)
+    gh.calls.clear()
+    run(tmp_path, gh)
+    assert gh.writes() == ["update"] and gh.issues[0]["comments"] == []
+
+
+def test_a_red_and_broken_night_keeps_the_tests_it_cannot_see_and_calls_none_fixed(tmp_path):
+    red(tmp_path / "one", (14, "the repo card"), (36, "opens the board"))
+    gh = FakeGitHub()
+    run(tmp_path / "one", gh)
+    # tonight desktop-1 wrote no report; mobile-1 reports one failure
+    two = tmp_path / "two"
+    write_report(two, PARTS[1], [make_spec("m.spec.ts", 3, "mobile one", "unexpected", "mobile", message="boom")])
+    gh.calls.clear()
+    run(two, gh)
+    assert gh.writes() == ["update", "comment"]
+    comment = gh.issues[0]["comments"][0]
+    assert "New:" in comment and "mobile one" in comment and "Fixed:" not in comment
+    body = gh.issues[0]["body"]
+    assert "Not confirmed tonight" in body and "the repo card" in body and "opens the board" in body and "wrote no report" in body
+    assert issue_keys(body) >= {"overview.spec.ts:14 the repo card [desktop-chromium]", "m.spec.ts:3 mobile one [mobile]"}
+
+
+def issue_keys(body: str) -> set[str]:
+    return set(en.keys_in(body))
+
+
 def test_dry_run_writes_nothing_and_says_what_it_would_do(tmp_path, capsys):
     red(tmp_path, (14, "the repo card"))
     gh = FakeGitHub()

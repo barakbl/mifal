@@ -34,6 +34,7 @@ MARKER = "<!-- e2e-night -->"
 BOT = "github-actions[bot]"
 TITLE = "Browser tests failed last night"
 MAX_LISTED = 50
+KEYS_RE = re.compile(r"<!-- e2e-night:keys (\[.*?\]) -->", re.S)
 FAILING_OPEN, FAILING_CLOSE = "<!-- e2e-night:failing -->", "<!-- /e2e-night:failing -->"
 REPORT_NAME = re.compile(r"^e2e-night-(?P<part>.+)\.json$")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -162,11 +163,33 @@ def _listed(items: list[Failure]) -> list[str]:
 
 
 def keys_in(body: str) -> list[str]:
-    """The test keys of the failing section of an earlier body."""
+    """The test keys an earlier body stands for: the full list kept in a hidden comment, else the listed lines."""
+    m = KEYS_RE.search(body or "")
+    if m:
+        try:
+            keys = json.loads(m.group(1))
+            if isinstance(keys, list):
+                return [str(k) for k in keys]
+        except ValueError:
+            pass
     m = re.search(re.escape(FAILING_OPEN) + r"(.*?)" + re.escape(FAILING_CLOSE), body or "", re.S)
     if not m:
         return []
     return [k.group(1) for k in (re.match(r"- `([^`]+)`", ln) for ln in m.group(1).splitlines()) if k]
+
+
+def _keys_comment(keys: list[str]) -> str:
+    """All keys, so the next night compares with the whole list and not with the 50 that are shown."""
+    payload = json.dumps(keys).replace("<", "\\u003c").replace(">", "\\u003e").replace("-", "\\u002d")
+    return f"<!-- e2e-night:keys {payload} -->"
+
+
+def known_keys(night: Night, previous: str | None) -> list[str]:
+    """Tonight's failing tests, plus (when a part broke) the earlier ones that tonight cannot confirm or clear."""
+    keys = [f.key for f in night.failing]
+    if night.broken and previous:
+        keys += [k for k in keys_in(previous) if k not in keys]
+    return keys
 
 
 def failing_section(body: str) -> str:
@@ -178,14 +201,20 @@ def render(night: Night, run_url: str, previous: str | None) -> str:
     """The issue body of a red or broken night. `previous` is the old body, kept as "last known" when the night broke."""
     status = "red" if night.red else "broken"
     out = [MARKER, f"The browser tests (`web/e2e`) ran last night: **{status}**. [The run]({run_url}) has the HTML report and the screenshots of failures.", ""]
+    tonight = {f.key for f in night.failing}
+    unconfirmed = [k for k in known_keys(night, previous) if k not in tonight] if night.failing else []
     if night.failing:
         out += [f"## Failing tests ({len(night.failing)})", FAILING_OPEN, *_listed(night.failing), FAILING_CLOSE, ""]
+        if unconfirmed:
+            out += ["## Not confirmed tonight", "Failed on an earlier night; a part broke, so tonight cannot say whether they still fail.",
+                    *[f"- `{k}`" for k in unconfirmed[:MAX_LISTED]], ""]
     elif previous and failing_section(previous):
         out += ["## Last known failing tests", "This night broke before it could say whether they still fail.", FAILING_OPEN, failing_section(previous), FAILING_CLOSE, ""]
     if night.broken:
         out += ["## Parts that broke", *[f"- {b}" for b in night.broken], ""]
     if night.flaky:
         out += [f"## Passed on the retry ({len(night.flaky)})", *_listed(night.flaky), ""]
+    out += [_keys_comment(known_keys(night, previous)), ""]
     out += ["This issue is kept by `scripts/e2e_night.py`: it is updated on the next red night and closed on the next green one. Do not close it by hand."]
     return "\n".join(out)
 
@@ -317,7 +346,7 @@ def act(night: Night, gh: Issues, run_url: str) -> str:
     gh.update(issue["number"], render(night, run_url, body))
     said = "updated"
     if night.red:
-        note = change_comment(keys_in(body), [f.key for f in night.failing], run_url)
+        note = change_comment(keys_in(body), known_keys(night, body), run_url)
         if note:
             gh.comment(issue["number"], note)
             said += " and commented"
