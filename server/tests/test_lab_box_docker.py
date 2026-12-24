@@ -134,7 +134,8 @@ def test_the_check_fails_when_a_login_variable_is_set(name: str) -> None:
 
 
 def test_a_box_that_breaks_a_rule_is_removed_and_never_handed_out(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(lab_box, "create_args", lambda experiment: broken_args("t-refused", replace=("--network", "none", "bridge")))
+    args = broken_args("t-refused", replace=("--network", "none", "bridge"))  # built before the patch: `broken_args` calls `create_args`
+    monkeypatch.setattr(lab_box, "create_args", lambda experiment: args)
     asyncio.run(_never_handed_out())
     assert gone("t-refused")
 
@@ -202,7 +203,7 @@ def test_hostile_commands_and_file_names_touch_nothing_on_the_host(tmp_path: Pat
         if "escape" in name or name == "$(touch HOSTCANARY/p1).txt":
             continue
         written, read = answers[first_name + 4 * i], answers[first_name + 4 * i + 1]
-        assert written["ok"] and read["ok"] and read["output"] == f"content of {name}", (name, written, read)
+        assert written["ok"] and read["ok"] and read["output"] == f"content of {name.replace('HOSTCANARY', c)}", (name, written, read)
     assert answers[first_name + 4 * NASTY_NAMES.index("../../../escape.txt")]["ok"] is False  # the box's root is read-only
     assert gone("t-hostile")
 
