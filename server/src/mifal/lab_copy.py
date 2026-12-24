@@ -247,7 +247,12 @@ def replay_prompt(
 ) -> str:
     """The Planner's saved prompt as it was, brain notes included, with the paths of the old worktree replaced by the clean
     copy and the old step folder by `step_dir`. Raises `CopyError` when an old worktree path of this ticket is left."""
-    out = _forms(ticket, rf"runs/{run}/steps/{re.escape(step_id)}").sub(lambda _m: str(step_dir), text)
+    out = text
+    for form in sorted({str(project_root), str(project_root.resolve())}, key=len, reverse=True):  # exact, spaces included
+        base = f"{form}/.mifal/runtime/{ticket}"
+        for old, new in ((f"{base}/runs/{run}/steps/{step_id}", str(step_dir)), (f"{base}/worktree", str(copy))):
+            out = re.sub(re.escape(old) + r"(?![\w-])", lambda _m, n=new: n, out)
+    out = _forms(ticket, rf"runs/{run}/steps/{re.escape(step_id)}").sub(lambda _m: str(step_dir), out)
     out = _forms(ticket, "worktree").sub(lambda _m: str(copy), out)
     for form in sorted({str(project_root), str(project_root.resolve())}, key=len, reverse=True):
         left = f"{form}/.mifal/runtime/{ticket}/worktree"

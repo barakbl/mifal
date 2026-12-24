@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, Request
 
 from .. import lab, lab_bench
+from ..repo_base import base_branch_of
 from ..schemas import LabBench, LabDecided, LabExperimentDetail, LabList
 from .deps import ApiError, ctx_of, resolve_ctx
 from .fact_check_routes import from_agent
@@ -145,4 +146,5 @@ def bench(request: Request, repo: str) -> dict[str, Any]:
     """#1387: the pool of old tickets a Planner Trial can replay, how often they were used, and why other runs cannot be used."""
     _gate(request)
     ctx = ctx_of(request)
-    return lab_bench.bench(ctx.project, ctx.engine, repo)
+    github = ctx.runtime.ports.github if ctx.runtime is not None else None
+    return lab_bench.bench(ctx.project, ctx.engine, repo, base_branch_of(ctx.project, github))

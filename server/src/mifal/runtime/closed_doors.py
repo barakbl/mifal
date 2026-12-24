@@ -94,12 +94,13 @@ class ClosedDoors:
             if self._links:
                 return f"Bash is closed here: {self._links[0].name} is a link that leads out of the copy."
             command = str(tool_input.get("command", ""))
-            reason, after = bash_check(command, self._root, None, None, self._shell)
+            reason, _after = bash_check(command, self._root, None, None, self._shell)
             if reason:
                 return reason
             if self._shell is None or self._shell is UNKNOWN_CWD or not is_read_only(command, self._root, self._shell):
                 return "only read-only commands inside the copy may run here (git log, git diff, cat, grep, ls ...)."
-            self._shell = after if isinstance(after, Path) and after is not UNKNOWN_CWD else None
+            # a `cd` may not have run (`false && cd x`): the shell is always checked from the copy root, where any path that
+            # stays inside from the root also stays inside from a folder below it
             return None
         return f"{name} is closed here: only the files of the copy, read-only shell commands and the answer are open."
 
@@ -112,7 +113,10 @@ class ClosedDoors:
         async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
             name = str(input_data.get("tool_name", ""))
             tool_input = input_data.get("tool_input") or {}
-            reason = self.check(name, tool_input)
+            try:
+                reason = self.check(name, tool_input)
+            except Exception:  # noqa: BLE001 - a guard that cannot read a call refuses it (fail closed)
+                reason = self._refuse("the closed doors could not read this call")
             if reason:
                 return _deny(reason)
             if name == "Bash":  # proven read-only: allowed outright (Claude Code refuses `cd x && git diff` on its own)

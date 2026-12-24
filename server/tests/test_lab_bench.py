@@ -277,3 +277,19 @@ def test_pick_for_stores_the_seed_and_the_list_and_nobody_names_a_ticket(tmp_pat
         assert out["uses"] == [{"times": 0, "tickets": 20}, {"times": 1, "tickets": 10}]
     finally:
         lab.RUNNERS.clear()
+
+
+def _facts(diff_header: str, body: list[str]) -> bool:
+    from mifal.lab_bench import _prompt_facts
+
+    text = "\n".join(["## The worktree", "", "`git log --oneline abcdef1..HEAD`", "", diff_header, *body, "", "## Next"])
+    return _prompt_facts(text)[2]
+
+
+def test_the_brief_wording_of_1392_still_marks_a_continued_branch():
+    old, new = "The branch's real diff against `main` right now:", "The branch's real diff against `main` right now (uncommitted and new files included):"
+    for header in (old, new):
+        assert _facts(header, ["(empty: the branch is at `main`)"]) is True
+        assert _facts(header, ["- `server/a.py` (+1 -0)"]) is False
+        assert _facts(header, ["(empty: the files are the same as in `main`; the uncommitted changes undo the commits)"]) is False
+    assert _facts(new, ["(empty: the branch is at `main`)", "", "2 changed files are not committed yet."]) is False

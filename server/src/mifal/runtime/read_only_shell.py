@@ -199,8 +199,8 @@ def _known_options(tool: str, words: list[_Word]) -> bool:
 
 
 def _reads(tool: str, words: list[_Word], dirs: set[Path], root: Path) -> bool:
-    if tool in _TALK:
-        return True
+    if tool in _TALK:  # the shell expands a glob here, so what it lists must be inside too
+        return all(_inside(w.text, True, dirs, root) for w in words if w.glob)
     texts = [w.text for w in words]
     ended = "--" in texts  # everything after it is a name, also when it looks like an option
     if ended and any(t.startswith("-") for t in texts[texts.index("--") + 1:]):

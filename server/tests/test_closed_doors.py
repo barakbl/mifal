@@ -191,3 +191,27 @@ def test_the_result_says_how_many_calls_were_refused(world, monkeypatch):
     assert res.status == "error" and res.refused_calls == 2
     plain = asyncio.run(SdkAgentRunner().run(agent_request(world[3]), Collector()))
     assert plain.refused_calls is None
+
+
+def test_a_glob_in_echo_or_printf_cannot_list_files_outside_the_copy(world):
+    real, copy, _, _ = world
+    d = doors(world)
+    for command in (f"echo {real}/*", f"printf '%s\\n' {real}/*", f"echo {real}/.mifal/*", "echo ../*"):
+        assert d.check("Bash", {"command": command}), command
+    assert d.refused == 4
+    assert d.check("Bash", {"command": "echo '---' && echo server/*"}) is None
+
+
+def test_a_cd_that_never_ran_does_not_move_the_checked_folder(world):
+    _, copy, _, _ = world
+    d = doors(world)
+    assert d.check("Bash", {"command": "grep -q zzz server/a.py && cd server"}) is None  # grep fails: the shell stays at the root
+    assert d.check("Bash", {"command": "cat ../../x"}), "still checked from the copy root"
+    assert d.check("Bash", {"command": "cat ../x"})
+
+
+def test_a_call_the_guard_cannot_read_is_refused_and_counted(world):
+    d = doors(world)
+    hook = d.make_hook()
+    out = asyncio.run(hook({"tool_name": "Read", "tool_input": {"file_path": "a\x00b"}}, None, None))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and d.refused == 1

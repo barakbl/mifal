@@ -53,7 +53,8 @@ _WEB_TOP = frozenset({"web", "frontend"})
 _WEB_SUFFIXES = frozenset({".ts", ".tsx", ".js", ".jsx", ".css", ".scss", ".html", ".vue", ".svelte"})
 
 _START_RE = re.compile(r"git log --oneline ([0-9a-f]{7,40})\.\.HEAD")
-_REAL_DIFF_RE = re.compile(r"real diff against `[^`]*` right now:\n(.*?)(?:\n\n|\Z)", re.S)
+_REAL_DIFF_RE = re.compile(r"real diff against `[^`]*` right now[^\n]*:\n(.*?)(?:\n\n|\Z)", re.S)
+_DIRTY_RE = re.compile(r"not committed yet\.")
 _PR_RE = re.compile(r"\(#(\d+)\)\s*$|^Merge pull request #(\d+)")
 _MARK = "\x01"
 
@@ -241,7 +242,8 @@ def _prompt_facts(text: str) -> tuple[str | None, bool, bool]:
     section = text[at:end if end > 0 else len(text)]
     m = _START_RE.search(section)
     diff = _REAL_DIFF_RE.search(section)
-    fresh = not (diff is not None and diff.group(1).lstrip().startswith("- `"))
+    first = diff.group(1).lstrip() if diff is not None else ""
+    fresh = not (first.startswith(("- `", "(empty: the files are the same")) or _DIRTY_RE.search(section))
     return (m.group(1) if m else None), True, fresh
 
 

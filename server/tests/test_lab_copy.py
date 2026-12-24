@@ -273,3 +273,11 @@ def test_the_server_cleans_up_left_over_copies_only_while_the_toggle_is_on(monke
     assert calls == [1]
     monkeypatch.setattr(lab_copy, "clean_up", lambda base=None: (_ for _ in ()).throw(OSError("disk")))
     run(hub._clean_lab_copies())  # a failure never blocks the start
+
+
+def test_a_project_root_with_a_space_is_replaced_whole(tmp_path):
+    root = tmp_path / "My Projects" / "repo"
+    copy, step = Path("/tmp/mifal-lab-x/repo"), Path("/tmp/mifal-lab-x/step")
+    text = f"Work in {root}/.mifal/runtime/9/worktree/server and write {root}/.mifal/runtime/9/runs/1/steps/02-planner/plan.md."
+    out = replay_prompt(text, ticket=9, run=1, step_id="02-planner", project_root=root, copy=copy, step_dir=step)
+    assert out == "Work in /tmp/mifal-lab-x/repo/server and write /tmp/mifal-lab-x/step/plan.md."
