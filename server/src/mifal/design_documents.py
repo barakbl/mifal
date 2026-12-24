@@ -55,6 +55,8 @@ class LeftOut:
 class Documents:
     files: list[Document] = field(default_factory=list)
     left_out: list[LeftOut] = field(default_factory=list)
+    #: how many named files were neither copied nor listed in `left_out` (names past MAX_CANDIDATES, left-outs past MAX_LEFT_OUT)
+    not_listed: int = 0
 
     @property
     def paths(self) -> list[str]:
@@ -79,7 +81,7 @@ def named_paths(*texts: str) -> list[str]:
                 continue  # `1.2.3`, `example.com`, `e.g.`, `/api/kit.js`: not a file of the repo
             if name not in out:
                 out.append(name)
-    return out[:MAX_CANDIDATES]
+    return out
 
 
 def _git(root: Path, *args: str) -> bytes | None:
@@ -125,6 +127,8 @@ def collect(project: Project, *texts: str) -> Documents:
     names = named_paths(*texts)
     if not names:
         return docs
+    docs.not_listed = max(0, len(names) - MAX_CANDIDATES)
+    names = names[:MAX_CANDIDATES]
     root = project.root
     pending: list[str] = []
     for name in names:
@@ -139,12 +143,12 @@ def collect(project: Project, *texts: str) -> Documents:
         elif rel not in pending:
             pending.append(rel)
     if not pending:
-        docs.left_out = docs.left_out[:MAX_LEFT_OUT]
+        _cap_left_out(docs)
         return docs
     listing = _git(root, "ls-tree", "-z", "-l", "HEAD", "--", *pending)
     if listing is None:
         docs.left_out += [LeftOut(rel, "git could not be read") for rel in pending]
-        docs.left_out = docs.left_out[:MAX_LEFT_OUT]
+        _cap_left_out(docs)
         return docs
     tree: dict[str, tuple[str, str, str, int]] = {}  # path → (mode, type, sha, size)
     for entry in listing.split(b"\0"):
@@ -183,8 +187,13 @@ def collect(project: Project, *texts: str) -> Documents:
                 continue
             total += len(raw)
             docs.files.append(Document(rel, red.text(text), len(raw)))
-    docs.left_out = docs.left_out[:MAX_LEFT_OUT]
+    _cap_left_out(docs)
     return docs
+
+
+def _cap_left_out(docs: Documents) -> None:
+    docs.not_listed += max(0, len(docs.left_out) - MAX_LEFT_OUT)
+    docs.left_out = docs.left_out[:MAX_LEFT_OUT]
 
 
 def write(docs: Documents, folder: Path) -> None:
@@ -202,7 +211,7 @@ def prompt_lines(docs: Documents, base: str, *, for_review: bool = False) -> lis
     """The prompt block: where the files are (`base`, a folder as the job sees it), what is left out and why, and the
     rules for using them. With no names at all the block says there are none."""
     lines = [HEADING, ""]
-    if not docs.files and not docs.left_out:
+    if not docs.files and not docs.left_out and not docs.not_listed:
         return [
             *lines, "The brief and the design issue name no file of the repo. Where a rule of the product matters (a limit, an "
             "allowed step, a reason, the name of a state) and you cannot see it in the brief, do not invent it: list it as an "
@@ -222,5 +231,10 @@ def prompt_lines(docs: Documents, base: str, *, for_review: bool = False) -> lis
             "Named by the brief or the issue, and NOT copied (do not assume what they say"
             + ("" if for_review else ": list each rule you took from them as an assumption") + "):", "",
             *[f"- `{x.path}`: {x.reason}" for x in docs.left_out], "",
+        ]
+    if docs.not_listed:
+        lines += [
+            f"{docs.not_listed} more named file{'s were' if docs.not_listed != 1 else ' was'} not looked at or listed: "
+            "assume nothing about them.", "",
         ]
     return lines

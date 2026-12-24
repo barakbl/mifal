@@ -328,3 +328,12 @@ def test_a_criterion_that_restates_an_open_assumption_is_a_warning(tmp_path):
     c.assumptions = []
     assert df.DesignFinisher._assumption_warnings(c, [T()]) == []
     assert das.NOT_CHECKED_BEGIN in das.apply_not_checked("x", [{"text": "a", "status": "open"}])
+
+
+def test_a_different_guess_is_never_taken_for_a_repeat_but_a_rewording_is():
+    same = das._same
+    assert same("An experiment takes 6 to 60 tickets.", "An experiment takes between 6 to 60 tickets.")
+    assert not same("An experiment takes 6 to 60 tickets.", "An experiment takes 10 to 60 tickets.")
+    assert not same("Only the owner can pause an experiment", "Only the owner can delete an experiment")
+    assert not same("A paused experiment can be resumed", "A paused experiment cannot be resumed")
+    assert not same("An experiment can be stopped", "An experiment can never be stopped")

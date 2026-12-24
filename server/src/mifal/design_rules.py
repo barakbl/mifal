@@ -44,7 +44,7 @@ def prompt_lines(documents: Documents, base: str) -> list[str]:
     lines = document_lines(documents, base, for_review=True)
     if not documents.files:
         return [
-            *(lines(documents, base, for_review=True) if documents.left_out else ["## Documents of the product", ""]),
+            *(lines if documents.left_out or documents.not_listed else ["## Documents of the product", ""]),
             "No document is available: do not judge the product's rules (limits, allowed steps, reasons, names of states) "
             "and leave `contradictions` empty.", "",
         ]

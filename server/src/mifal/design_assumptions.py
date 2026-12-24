@@ -8,8 +8,9 @@ the brief or guessed, the screen it is about, and what would settle it. They are
     corrected   the owner said what is right: it became an approved change (a `Pin`), so the next Apply sends it
     open        nobody answered: Finish lists it and the build tickets say `Not checked: …`, never a rule
 
-An answered assumption is never asked twice: a new one that repeats a stored one (the same words, or mostly the same
-words and the same numbers) is dropped, while "6 to 60" and "10 to 60" stay two different guesses."""
+An answered assumption is never asked twice: a new one that repeats a stored one (the same words, or one wording that holds
+all the words of the other, with the same numbers and the same negations) is dropped, while "6 to 60" and "10 to 60", or
+"can be resumed" and "cannot be resumed", stay two different guesses."""
 
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ MAX_PER_ANSWER = 12
 TEXT_CHARS = 500
 SETTLES_CHARS = 300
 SCREEN_CHARS = 120
-#: a new assumption repeats a stored one when this share of the shorter side's words is in both, and the numbers are the same
+#: a new assumption repeats a stored one when one word set holds the other, this share of the shorter side is shared, and the numbers and negations are the same
 REPEAT_THRESHOLD = 0.7
 NOT_CHECKED_BEGIN = "<!-- mifal:not-checked -->"
 NOT_CHECKED_END = "<!-- /mifal:not-checked -->"
@@ -40,6 +41,7 @@ _BLOCK = re.compile(
 )
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _WORD = re.compile(r"[a-z]{3,}")
+_NEGATION = re.compile(r"\b(?:not|no|never|cannot|only|can't|cant|won't|doesn't|isn't)\b")
 
 #: the answer part of the build and Apply prompts
 ANSWER_LINES = [
@@ -73,7 +75,8 @@ def _one_line(text: Any, limit: int) -> str:
 
 
 def _same(a: str, b: str) -> bool:
-    """Whether two wordings are one assumption: the same text, or mostly the same words and exactly the same numbers."""
+    """Whether two wordings are one assumption: the same text, or one holds all the words of the other (and they are mostly
+    the same), with exactly the same numbers and the same negations. Doubt means new: asking twice costs less than losing a guess."""
     x, y = " ".join(a.lower().split()), " ".join(b.lower().split())
     if x == y:
         return True
@@ -82,6 +85,10 @@ def _same(a: str, b: str) -> bool:
     wa, wb = set(_WORD.findall(x)), set(_WORD.findall(y))
     if not wa or not wb:
         return False
+    if not (wa <= wb or wb <= wa):
+        return False  # a word the other side lacks may be the difference ("pause" against "delete")
+    if set(_NEGATION.findall(x)) != set(_NEGATION.findall(y)):
+        return False  # "can be resumed" against "cannot be resumed"
     return len(wa & wb) / min(len(wa), len(wb)) >= REPEAT_THRESHOLD
 
 

@@ -280,6 +280,9 @@ two reviewers. They are removed before the demo is checked (`design_state.strip_
 text names that is not copied is listed in the prompt with the reason, so the designer never has to guess what a missing
 file says: `outside the repo` (absolute, `~`, `..`), `not in the repo`, `not committed to git` (untracked), `a link`,
 `too big`, `over the total limit`, `not text`, `not a document` (a code file), `mifal's own folder`, `may hold secrets`.
+Names beyond the caps (40 looked at, 20 listed) are counted, and the prompt says "N more named files were not looked at or
+listed: assume nothing about them".
+
 The prompt block is `## Documents of the product`: read every file before writing a screen; where the brief and a document
 differ, follow the brief and list the difference as an assumption.
 
@@ -291,8 +294,9 @@ of string literals (TypeScript). Example: `Limits: tickets 10 to 60; budget_usd 
 **2. Assumptions to check.** A build and an Apply answer with `assumptions`: a list of `{text, screen, settles}` (what it
 assumed, on which screen, what would settle it). The list is optional: an answer without one, or one that is not a list, is
 still accepted. They are stored in `design/assumptions.json` (`design_assumptions.py`; at most 12 per answer; one that repeats
-a stored one is dropped: the same words, or at least 0.7 of them **and the same numbers**, so "6 to 60" and "10 to 60" stay
-two guesses) and shown in Refine as **Assumptions to check**, above the Load review row. The owner says **Right** or **Correct
+a stored one is dropped: the same words, or one wording that holds all the words of the other, at least 0.7 of them, **with the same
+numbers and the same negations** (`not`, `no`, `never`, `cannot`, `only`), so "6 to 60" and "10 to 60", or "can be resumed"
+and "cannot be resumed", stay two guesses; in doubt it is new) and shown in Refine as **Assumptions to check**, above the Load review row. The owner says **Right** or **Correct
 it**: a correction becomes an approved change (source `you`, on the assumption's screen), so the next Apply sends it and
 the changes list and the Finish popup need no new path. A correction about an approved screen is refused (`screen_frozen`):
 reopen the screen first. A confirmed one can be taken back; a corrected one cannot (its change is on the list).

@@ -16,7 +16,8 @@ export function RulesLine({ review }: { review: ReviewInfo }) {
         <span data-testid="review-rules-text">
           {checked ? `Rules checked against ${read.join(', ')}.`
             : rules === 'unread' ? `The rules were not checked: no reviewer opened ${unread.join(', ')}.`
-              : 'The rules were not checked: the brief and the design issue name no document.'}
+              : left.length > 0 ? 'The rules were not checked: none of the named documents could be read.'
+                : 'The rules were not checked: the brief and the design issue name no document.'}
         </span>
       </p>
       {checked && unread.length > 0 && <p data-testid="review-rules-unread" className="text-muted-foreground">Not opened: {unread.join(', ')}</p>}

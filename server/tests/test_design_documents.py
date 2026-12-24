@@ -250,6 +250,21 @@ def test_the_review_says_whether_the_rules_were_checked():
     assert "not checked" in rules.NOT_CHECKED_LINE
 
 
+def test_the_review_prompt_with_only_left_out_names_lists_them_and_does_not_crash():
+    docs = ddoc.Documents(left_out=[ddoc.LeftOut("docs/x.md", "not in the repo")])
+    text = "\n".join(rules.prompt_lines(docs, "/x"))
+    assert "`docs/x.md`: not in the repo" in text and "do not judge the product's rules" in text
+    assert text.count("## Documents of the product") == 1
+
+
+def test_names_beyond_the_caps_are_counted_and_the_prompt_says_so(repo):
+    names = [f"docs/n{i}.md" for i in range(ddoc.MAX_CANDIDATES + 5)]
+    docs = ddoc.collect(repo, " ".join(names))
+    assert docs.not_listed == 5 + (ddoc.MAX_CANDIDATES - ddoc.MAX_LEFT_OUT) and len(docs.left_out) == ddoc.MAX_LEFT_OUT
+    text = "\n".join(ddoc.prompt_lines(docs, "/x"))
+    assert f"{docs.not_listed} more named files were not looked at or listed" in text
+
+
 def test_the_review_prompt_without_documents_says_not_to_judge_the_rules():
     text = "\n".join(rules.prompt_lines(ddoc.Documents(), "/x"))
     assert "do not judge the product's rules" in text
