@@ -57,6 +57,7 @@ export function MoreMenu({ items, pathname, className }: { items: NavDestination
                   render={<Link to={item.to} />}
                   aria-current={current ? 'page' : undefined}
                   data-testid={`nav-${item.id}`}
+                  data-action={item.action}
                   className={cn('gap-2 py-1.5', current && 'font-medium text-foreground')}
                 >
                   <Icon className={cn('text-muted-foreground', current && 'text-brand')} aria-hidden />

@@ -26,6 +26,28 @@ from .schemas import DesignBrief, ScreenStateShots, ScreenStatus
 
 #: (ticket, seq, option, version) whose screenshots are being taken by this process
 SHOTS_ACTIVE: set[tuple[str, int, str, str]] = set()
+#: the same keys, each with an event that is set when the pass ends: a review that starts meanwhile waits on it
+_SHOTS_DONE: dict[tuple[str, int, str, str], asyncio.Event] = {}
+
+
+def shots_begin(key: tuple[str, int, str, str]) -> None:
+    """The shots of `key` are being taken. Idempotent: an Apply's retake nests inside the build's own mark."""
+    SHOTS_ACTIVE.add(key)
+    _SHOTS_DONE.setdefault(key, asyncio.Event())
+
+
+def shots_end(key: tuple[str, int, str, str]) -> None:
+    """The pass is over (or failed): wake whoever waits. Always call it in a `finally`; idempotent."""
+    SHOTS_ACTIVE.discard(key)
+    done = _SHOTS_DONE.pop(key, None)
+    if done is not None:
+        done.set()
+
+
+async def shots_wait(key: tuple[str, int, str, str]) -> None:
+    """Return when no pass is taking the shots of `key` (at once when none is: a test may add to the set by hand)."""
+    while (done := _SHOTS_DONE.get(key)) is not None:
+        await done.wait()
 
 #: two shots of a screen are the same when at most this share of the pixels differ by more than TOLERANCE per channel
 TOLERANCE = 8
@@ -149,7 +171,8 @@ def approve(
         raise ApprovalError(f"{screen} is not a screen of the brief")
     index = read_index(design, option, version)
     if index.get("status") != "ok":
-        raise ApprovalError("take the screenshots first: the screen is approved from what it looks like")
+        why = f" ({index['error']})" if index.get("error") else ""
+        raise ApprovalError(f"{screen} has no screenshots yet: run the review first, or take the screenshots{why}")
     shots = _screen_shots(index, screen)
     absent = [
         i.state or "default" for i in items
@@ -170,6 +193,25 @@ def reopen(design: Path, option: str, screen: str, reason: str = "reopened by yo
     if not isinstance(entry, dict) or not entry.get("version"):
         raise ApprovalError(f"{screen} is not approved")
     data[option][screen] = {"reopened": {"version": version or str(entry.get("version")), "reason": reason}, "at": now_iso()}
+    write(design, data)
+
+
+def raw_entry(design: Path, option: str, screen: str) -> dict[str, Any] | None:
+    """The stored approvals entry of a screen as it is (approved, reopened, or None), to put it back on Undo."""
+    got = of_option(design, option).get(screen)
+    return dict(got) if isinstance(got, dict) else None
+
+
+def restore_entry(design: Path, option: str, screen: str, prior: dict[str, Any] | None) -> None:
+    """Undo of an approval: the screen is open again, as it was before (a reopened entry back, else none)."""
+    if isinstance(prior, dict) and prior.get("version"):
+        reopen(design, option, screen)
+        return
+    data = read(design)
+    if isinstance(prior, dict) and prior.get("reopened"):
+        data.setdefault(option, {})[screen] = prior
+    else:
+        data.get(option, {}).pop(screen, None)
     write(design, data)
 
 
@@ -229,7 +271,7 @@ async def retake_and_compare(
     """After an Apply: retake the new version's shots (only when a screen is approved) and compare."""
     if not approved(design, option):
         return []
-    SHOTS_ACTIVE.add(key)
+    shots_begin(key)
     try:
         await take_shots(design, option, new_version, brief)
         with tempfile.TemporaryDirectory(prefix="mifal-design-base-") as tmp:
@@ -242,7 +284,7 @@ async def retake_and_compare(
                     bases[old] = base
             return await asyncio.to_thread(compare_after_apply, design, option, new_version, applied, bases)
     finally:
-        SHOTS_ACTIVE.discard(key)
+        shots_end(key)
 
 
 # -- the screens list ----------------------------------------------------------------------------------------
@@ -291,5 +333,6 @@ def screen_list(
             reason = "reviewed, nothing open: approve it" if reviewed else ""
         out.append(ScreenStatus(
             screen=screen, status=status, reason=reason, version=version, states=states, open_items=todo,  # type: ignore[arg-type]
+            approved_items=sum(1 for c in open_items(design, option, screen) if c.get("status") == "approved"),
         ))
     return out

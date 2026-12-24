@@ -243,7 +243,7 @@ export interface RouteVisit { label: string; url: string; expect?: string }
  * The audit only opens; it never submits or changes anything.
  */
 export interface RouteOpen { label: string; click: string[]; expect?: string; below?: number; from?: number }
-export interface RouteDef { pattern: string; url: string; area: string; tabBar: boolean; redirect?: boolean; featureDirs: string[]; also?: RouteVisit[]; opens?: RouteOpen[]; noOpens?: string }
+export interface RouteDef { pattern: string; url: string; area: string; tabBar: boolean; redirect?: boolean; featureDirs: string[]; also?: RouteVisit[]; opens?: RouteOpen[]; /** why no menu, select or popover opens on this page (the audit has nothing to open) */ noOpens?: string }
 
 /** Whether an `opens` entry applies at a width (`below`: narrower than, `from`: at least). */
 export function opensAt(open: RouteOpen, widthPx: number): boolean {

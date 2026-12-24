@@ -29,6 +29,7 @@ import { OptionCards } from './OptionCards'
 import { FinishDialog } from './FinishDialog'
 import { FinishPopup, type FinishState } from './FinishPopup'
 import { ApproveGrid } from './ApproveGrid'
+import { statesWithoutShot } from './approveModel'
 import { Tour, TourButton } from './Tour'
 import { TOUR_SKIPPED_TOAST, markTourSeen, tourSeen } from './tourSteps'
 import { useAddSuggestion, useBrief, useCloseDesign, useDesign, useDesignChat, useFinishGate, useOptionsPlan, usePickOption, usePins, useScreens, useSendChat } from './hooks'
@@ -228,7 +229,7 @@ export default function DesignStudioPage() {
     building: s?.jobs.some((j) => j.status === 'running' && j.kind === 'build') ?? false,
     screensDone: screens.filter((x) => x.status === 'approved' || x.status === 'not needed').length,
     screensTotal: screens.length,
-    noShot: gateQ.data?.missing_shots?.length ?? 0,
+    noShot: statesWithoutShot(screensQ.data, gateQ.data),
     openChanges: (pinsQ.data ?? []).filter((x) => x.status === 'proposed' || x.status === 'approved').length,
   }
   const steps = deriveSteps(input)
@@ -371,6 +372,7 @@ export default function DesignStudioPage() {
             {shellOn && shown === 'approve' && gateOption !== null && (
               <ApproveGrid
                 number={number} option={gateOption} version={latest} editable={!input.busy} lockedReason={input.busy ? 'A job is running. Wait for it to finish.' : null}
+                paused={s?.paused ?? false} label={`Option ${gateOption.toUpperCase()}`}
                 onRefine={() => goStep('refine')} pins={pinsQ.data ?? []} filterRequest={cardFilter}
                 onShow={(p) => goTarget({ step: 'refine', anchor: `change-${p.id}`, filter: 'open' })}
               />

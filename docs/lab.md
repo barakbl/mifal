@@ -63,6 +63,7 @@ only the question, background and budget. The error names every missing field at
 |---|---|
 | draft → waiting (`mifal lab edit ID --submit`) | a person or an agent, when the draft is complete |
 | waiting → running (`approve`) | a person only; locks the plan |
+| "does not wait for tickets" on or off (`approve --no-wait`, `no-wait ID [--off]`) | a person only; only while running or paused |
 | running ⇄ paused, running → counted | code only: the loop `mifal-lab` (see "The gate") |
 | waiting / running / paused → stopped (`stop --reason`) | a person only |
 | counted → decided (`decide adopted\|rejected\|new_experiment --note`) | a person only |
@@ -190,6 +191,19 @@ A ticket that only waits (for its blocker, for the owner, for a merge, or for CI
 repo: otherwise one waiting ticket would stop the Lab for days. "Could start now" is the scheduler's own rule, in one method that both
 use, so the two cannot disagree. A ticket's explore run is named as such.
 
+### Run anyway: `--no-wait` (#1409)
+
+On a day with many tickets an experiment can wait for hours. A person can set **one experiment** to not wait for tickets: at
+approval (`mifal lab approve ID --no-wait`) or later while it is `running` or `paused` (`mifal lab no-wait ID`, and
+`mifal lab no-wait ID --off` to wait again). It is off by default, and a new version or a replication starts with it off.
+A change counts from the next job on: a job that runs finishes, and a paused experiment goes on at the next look of the loop.
+
+It skips **only** the `ticket` reason. `usage_limit` still waits, also for the tickets the limit paused (they start again first,
+also when a resumed run is still queued for a free slot); `hours`, `experiment` (one job at a time) and `budget` stay as they are.
+Both commands say: "This experiment now shares your Claude usage limit with running tickets. If the limit is reached, tickets
+pause too." The option is not part of the plan (`plan_hash` does not move); a `no_wait` event in the list says who switched it,
+and when. `mifal lab show` and `mifal lab list` say "does not wait for tickets", also with `--json` (`no_wait`). An agent is refused.
+
 ## Hours
 
 The global setting `lab.hours` says when the Lab may start a job: local time of this machine, `HH:MM-HH:MM`, the start included and
@@ -255,6 +269,11 @@ decimal (0 gives 0.0, 1 gives 0.1, 20 gives 1.0; half up). Example:
 > 20 Trials counted, 4 with a difference. Expected false results: 1.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance.
 
 The 5% counts Trials where nothing really differed, not positive results: it does not say that 1 in 20 of the positive results is false.
+
+For the page (#1418) the count also has `chance_text`, the same in plain words, written by the server so that the page never computes it: empty
+for 0 counted, `1 Trial counted. By chance alone, about 1 in 20 Trials shows a difference that is not real.` for 1, `7 Trials counted. By
+chance alone, expect 0 or 1 of them to show a difference that is not real.` for 2 to 19, and from 20 on `63 Trials counted. By chance alone,
+expect about 3 of them ...` (5% of the counted, half up, whole numbers). `text` stays as it is: the CLI prints it.
 
 ## Glossary
 
@@ -381,8 +400,8 @@ where equal sides are allowed, it is marked (`self_check: same_against_same`), i
 among the Trials and it is not repeated. It should end with `no_difference_seen`; honest noise of the model can also give `not_proven`.
 
 **What it does not do.** A Trial writes no run record, ticket, event, brain note or board card, and nothing of it shows in the dashboard
-totals or the Inbox. Images attached to design tickets are not replayed (the same for both sides). The Coder, the reviewers, the blind judge and
-a page in the web app are not here.
+totals or the Inbox. Images attached to design tickets are not replayed (the same for both sides). The Coder, the reviewers and the blind judge
+are not here.
 
 ### Your first real Trial
 
@@ -401,6 +420,24 @@ You start it; nothing here runs without your approval, and every dollar is cappe
    verdict, the range, the cost per side and the limit sentence, then decide (`mifal lab decide`). One Trial is not the last word: repeat a result
    you will act on (`mifal lab new --replicates <id>`).
 
+## The page (#1418)
+
+With the toggle on, the repo's menu has **Lab** (right after Challenger; in More when the header is full, in the phone's More sheet and in the
+command palette). Its address is `/r/<repo>/lab`. One route, `lab/:id?`: `id` is empty (the list), `new` (the address of the new-experiment form)
+or an experiment's number, so the list stays on screen (scroll, "Show more", focus) while the reading pane beside it changes. On a phone the
+list and the reading page take turns; the page starts with "All experiments".
+
+The list has four groups, each with its count: **Waits for you** (waiting ones, then counted Trials that need a decision), **Running now**
+(running and paused), **Drafts**, and **Ended** (decided, stopped and counted self-checks; 20 rows, then "Show N more of M" for up to 20 more). A row
+shows the number, a state chip, the date of the last change, the question (cut after three lines), one plain status line and the cost against the
+budget. The line above the list is the server's `chance_text`. The page reads the list every 30 seconds and makes no other Lab request.
+With nothing selected, the reading pane says how to read the five verdicts. Until the timeline and the form arrive, an experiment shows its
+number, state, question, status and cost with the command that reads the rest (`mifal lab show ID`), and `/lab/new` shows the two commands that make a draft.
+
+**Toggle off.** There is no menu entry and the page makes no Lab request. The Lab's address shows one page that says the Lab is turned off and how to
+turn it on: open Toggles, turn on `mifal-1384-lab`, come back. While the toggles cannot be read, the page says so and offers "Try again": it never says
+"turned off" when it does not know.
+
 ## What may go wrong
 
 - Many honest results are `not_proven`. That is the Lab working, not failing.
@@ -413,7 +450,9 @@ API under `/api/repos/{repo}/lab/experiments` (contract: `docs/api/1385-lab-expe
 with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft), `POST /{id}/submit`,
 `/approve`, `/stop`, `/decide`, `/new-version`, and `GET /{id}/tickets/{n}` (#1388: both plans of a ticket, once the Trial has ended). Approve
 answers 409 `error: ... next: ...` while no runner exists for the mode and step.
-Every answer for one experiment also carries `pause_code`, `pause_reason`, `budget` and `jobs` (#1386); the list carries the pause per item. A Trial
+Each item of the list also carries `spent_usd` (the money booked so far; money held by a running job is not in it) and `progress` (counts only,
+for a running or paused Trial of the Planner, else null), so a row of the page needs no second request (contract:
+`docs/api/1418-lab-list-facts/openapi.yaml`). Every answer for one experiment also carries `pause_code`, `pause_reason`, `budget` and `jobs` (#1386); the list carries the pause per item. A Trial
 of the Planner adds `estimate`, `progress` and `limit_note`, and every experiment `self_check` (#1388).
 
 CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
@@ -512,4 +551,4 @@ Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at
 
 Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
 here: the blind judge, runners for other steps than the Planner, reading how full the usage window is, running the bench for a
-reviewer or for a full ticket, a page in the web app (and a field for the hours on the Settings page), and proposals by the Challenger.
+reviewer or for a full ticket, the rest of the web page (the timeline of an experiment, the form for a new one, the Attention entries) and a field for the hours on the Settings page, and proposals by the Challenger.

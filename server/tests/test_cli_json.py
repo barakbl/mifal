@@ -310,6 +310,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["lab", "edit", "3", "--submit"], {"ok": True, "id": 3, "state": "waiting"}),
         (["lab", "edit", "3", "--new-version"], {"ok": True, "id": 3}),
         (["lab", "approve", "3"], {"ok": True, "id": 3}),
+        (["lab", "no-wait", "3"], {"ok": True, "id": 3, "no_wait": False, "warnings": ["This experiment now shares your Claude usage limit with running tickets. If the limit is reached, tickets pause too."]}),
         (["lab", "stop", "3", "--reason", "too costly"], {"ok": True, "id": 3}),
         (["lab", "decide", "3", "adopted", "--note", "good"], {"ok": True, "id": 3, "state": "decided", "warnings": ["not confirmed"]}),
         (["lab", "try-box", "--dry-run"], {"dry_run": True}),

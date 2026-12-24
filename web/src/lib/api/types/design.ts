@@ -1,6 +1,6 @@
 // Design studio (docs/design-studio.md): mirrors server/src/mifal/schemas/studio.py.
 import type { FindingSeverity } from './runs'
-import type { FinishGateDocs } from './design-docs'
+import type { FinishGateDocs, OptionAssumptions, ReviewRules } from './design-docs'
 
 export type StudioJobStatus = 'running' | 'succeeded' | 'failed'
 /** #663: where a build / apply job is */
@@ -132,7 +132,7 @@ export interface OptionsPlan {
 }
 
 /** `GET /issues/{n}/design/options/{k}` */
-export interface DesignOptionState {
+export interface DesignOptionState extends OptionAssumptions {
   id: string
   name?: string
   direction?: string
@@ -235,7 +235,7 @@ export interface ShotsState {
 
 export type ReviewStatus = 'running' | 'done' | 'failed'
 export interface ReviewerRef { agent: string; job: string | null; status: 'running' | 'succeeded' | 'failed'; error: string }
-export interface ReviewInfo {
+export interface ReviewInfo extends ReviewRules {
   id: string
   version: string
   status: ReviewStatus
@@ -273,21 +273,6 @@ export interface FinishGate extends FinishGateDocs {
   unapproved?: string[] // screens that are neither approved nor not needed
 }
 
-export type ScreenStatusName = 'not reviewed' | 'has open items' | 'approved' | 'not needed'
-export interface ScreenStateShots { state: string; file: string; reached: boolean; override: string }
-/** One screen of the brief on the screens list (#612) */
-export interface ScreenStatus {
-  screen: string
-  status: ScreenStatusName
-  /** "changed by v3: …" after a reopen; the reasons of a not-needed screen */
-  reason: string
-  /** the version an approved screen was approved on (its thumbnails come from there) */
-  version: string
-  states: ScreenStateShots[]
-  open_items: number
-  review?: import('./design-review').ReviewBadgeName | null; reviewed_in?: string
-}
-export interface ScreensState { screens: ScreenStatus[]; version: string }
 /** The answer to one open question of the brief: text, or "Coder decides" with an optional constraint. */
 export interface AnswerItem { question: string; answer: string; coder_decides: boolean; constraint: string }
 export interface SaveAnswersRequest { answers: AnswerItem[] }

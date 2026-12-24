@@ -840,7 +840,9 @@ from .skills import SkillUsageReport as SkillUsageReport
 from .skills import SkillVersionView as SkillVersionView
 from .skills import SkillView as SkillView
 from .skills import UpdateSkillRequest as UpdateSkillRequest
+from .screens import DroppedChanges as DroppedChanges
 from .screens import ScreenRequest as ScreenRequest
+from .screens import UndoDropRequest as UndoDropRequest
 from .screens import ScreenStateShots as ScreenStateShots
 from .screens import ScreenStatus as ScreenStatus
 from .screens import ScreenStatusName as ScreenStatusName
@@ -925,6 +927,11 @@ from .studio_trace import JobStep as JobStep
 from .studio_trace import JobStepKind as JobStepKind
 from .studio_trace import JobTraceCounts as JobTraceCounts
 from .studio_trace import JobTracePage as JobTracePage
+from .studio_assumptions import Assumption as Assumption
+from .studio_assumptions import AssumptionAnswerRequest as AssumptionAnswerRequest
+from .studio_assumptions import AssumptionStatus as AssumptionStatus
+from .studio_assumptions import LeftOutDocument as LeftOutDocument
+from .studio_assumptions import RulesStatus as RulesStatus
 from .studio_finish import Restated as Restated
 from .studio_finish import RestatedCheck as RestatedCheck
 from .studio_pins import AddPinRequest as AddPinRequest
@@ -1070,6 +1077,7 @@ from .lab import LabExperimentDetail as LabExperimentDetail
 from .lab import LabJob as LabJob
 from .lab import LabJobs as LabJobs
 from .lab import LabList as LabList
+from .lab import LabListItem as LabListItem
 from .lab_trial import LabEstimate as LabEstimate
 from .lab_trial import LabEstimateSide as LabEstimateSide
 from .lab_trial import LabEstimateSides as LabEstimateSides

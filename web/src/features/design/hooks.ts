@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { api, designUrl, HttpError, qk } from '@/lib/api/client'
 import type {
-  AddPinRequest, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult, RestatedCheck,
+  AddPinRequest, ApproveScreenExtra, JobTracePage, BriefState, BulkDecisionRequest, ChatState, DecisionRequest, DesignOptionState, DesignProfileState, FinishGate, ScreensState, ShotOverrideRequest, FinishRequest, FinishResult, RestatedCheck,
   PatchPinRequest, Pin, PublishedDemo, PublishedList, PublishSettingsView, ReviewState, SaveAnswersRequest, SaveBriefRequest, ShotsState, SplitProposal, StudioState, BringFrom, ChatElement, DirectionDraft, OptionsPlan, ReviewImport,
 } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
@@ -327,7 +327,10 @@ export function useTakeShots(number: number, option: string, version: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => api.takeDesignShots(repo, number, option, version),
-    onSuccess: (state) => qc.setQueryData(qk.shots(repo, number, option, version), state),
+    onSuccess: (state) => {
+      qc.setQueryData(qk.shots(repo, number, option, version), state)
+      void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) }) // the Approve step shows "taking the screenshots"
+    },
     onError: (e) => toast.error('Could not take the screenshots', { description: errText(e) }),
   })
 }
@@ -365,6 +368,7 @@ export function useStartReview(number: number, option: string, version: string) 
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+      void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) }) // the Approve step shows "the review is running"
     },
     onError: (e) => toast.error('Could not start the review', { description: errText(e) }),
   })
@@ -433,30 +437,76 @@ export function useShotOverride(number: number, option: string, version: string)
 /** Each screen of the brief: not reviewed, has open items, approved or not needed (#612). */
 export function useScreens(number: number, option: string, enabled = true) {
   const repo = useRepoId()
-  return useQuery<ScreensState>({
+  const qc = useQueryClient()
+  const q = useQuery<ScreensState>({
     queryKey: qk.screens(repo, number, option),
     queryFn: () => api.getScreens(repo, number, option),
     enabled: enabled && Number.isInteger(number) && number > 0,
-    refetchInterval: 5_000,
+    // faster while the screenshots are being taken or a review runs: Approve all turns on by itself when they end
+    refetchInterval: (query) => (query.state.data?.shots_status === 'running' || query.state.data?.review_running ? 3_000 : 5_000),
     retry: false,
   })
+  const working = q.data?.shots_status === 'running' || q.data?.review_running === true
+  const was = useRef(working)
+  const version = q.data?.version ?? ''
+  useEffect(() => {
+    if (was.current && !working) {
+      // what was being taken or reviewed is there now: the gate, the review and the shots are stale
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+      if (version !== '') {
+        void qc.invalidateQueries({ queryKey: qk.review(repo, number, option, version) })
+        void qc.invalidateQueries({ queryKey: qk.shots(repo, number, option, version) })
+      }
+    }
+    was.current = working
+  }, [working, qc, repo, number, option, version])
+  return q
 }
 
 /** Approve (freeze) or reopen one screen; the list, the review and the gate are stale afterwards. */
-export function useScreenApproval(number: number, option: string) {
+/** The server's answer when the open changes of a screen are not the list the owner saw (#1413). */
+export const isChangesMoved = (e: unknown) =>
+  e instanceof HttpError && typeof e.body === 'object' && e.body !== null && (e.body as { reason?: unknown }).reason === 'open_changes_changed'
+
+export function useScreenApproval(number: number, option: string, opts: { quiet?: boolean } = {}) {
   const repo = useRepoId()
   const qc = useQueryClient()
+  const refreshAll = () => {
+    void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number] })
+    void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+  }
   return useMutation({
-    mutationFn: ({ screen, reopen, leaveOut }: { screen: string; reopen?: boolean; leaveOut?: boolean }) =>
-      reopen ? api.reopenScreen(repo, number, option, screen) : api.approveScreen(repo, number, option, screen, leaveOut),
+    mutationFn: ({ screen, reopen, extra }: { screen: string; reopen?: boolean; extra?: ApproveScreenExtra }) =>
+      reopen ? api.reopenScreen(repo, number, option, screen) : api.approveScreen(repo, number, option, screen, extra),
     onSuccess: (data, vars) => {
       qc.setQueryData(qk.screens(repo, number, option), data)
-      // approving anyway rejected the screen's open changes: the changes list and the brief decisions moved
-      if (vars.leaveOut) void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number] })
+      // dropping or carrying decided the screen's open changes: the changes list and the brief decisions moved
+      if (vars.extra?.drop || vars.extra?.carry) void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number] })
       void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
       void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'option', option] })
     },
-    onError: (e) => toast.error('Could not change the screen', { description: errText(e) }),
+    onError: (e) => {
+      // the screenshots may have changed under the page: the cards and the buttons follow the new list
+      void qc.invalidateQueries({ queryKey: qk.screens(repo, number, option) })
+      if (isChangesMoved(e)) return refreshAll() // the dialog shows the list again; no generic toast
+      if (!opts.quiet) toast.error('Could not change the screen', { description: errText(e) })
+    },
+  })
+}
+
+/** Give back what an approval dropped (the line "N changes were dropped" with Undo). */
+export function useUndoDrop(number: number, option: string) {
+  const repo = useRepoId()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (batch: string) => api.undoDrop(repo, number, option, batch),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.screens(repo, number, option), data)
+      toast.success('The dropped changes are back and their screens are open again')
+      void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number] })
+      void qc.invalidateQueries({ queryKey: qk.finishGate(repo, number, option) })
+    },
+    onError: (e) => toast.error('Could not undo', { description: errText(e) }),
   })
 }
 

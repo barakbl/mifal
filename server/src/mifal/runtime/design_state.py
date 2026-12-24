@@ -10,6 +10,9 @@
     <run>/design/chat/<k>-<v>.json       the side chat about one version
     <run>/design/options.json            the options plan: {rounds: [{n, brief_sha, options: [{id, name, direction}]}], picked}
     <run>/design/options/<k>/_ref/…      never on disk for long: a change request's read-only copy of another option
+    <run>/design/options/<k>/_docs/…     never on disk for long: the repo documents a build or an Apply may read (#1414)
+    <run>/design/assumptions.json        {option: [assumption, …]}: what the designer assumed, and the owner's answers (#1414)
+    <run>/design/review-docs/<k>-<v>-<r>/…  the same documents for a review; removed when the review ends
     <run>/design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   screenshots of one version
     <run>/design/approvals.json          {option: {screen: {version, shots: {<shot key>: <sha256>}, at}}} (#612: approved screens;
                                          a reopened one has `reopened: {version, reason}` instead)
@@ -35,10 +38,17 @@ CHANGES_JSON = "changes.json"
 #: {option: {"<screen>::<state>": reason}}: states the owner said need no screenshot
 SHOT_OVERRIDES_JSON = "shot-overrides.json"
 APPROVALS_JSON = "approvals.json"
+#: [{batch, option, screen, at, prior, changes: [{id, status, reason}]}]: the changes an approval dropped, for Undo (#1413)
+DROPS_JSON = "drops.json"
 PROFILE_JSON = "profile.json"
 VERSIONS_JSON = "versions.json"
 #: {auto_review: bool}: the design's settings (schemas/design_settings.py)
 SETTINGS_JSON = "settings.json"
+ASSUMPTIONS_JSON = "assumptions.json"
+#: folders of a job's staging folder that are references, never part of a version (`strip_reference_dirs` removes them)
+REFERENCE_DIRS = ("_ref", "_docs")
+#: the folder of the repo documents in a job's working folder, as the prompt names it
+DOCS_FOLDER = "_docs"
 
 #: what a demo may hold (the same types the server serves) and how big it may get
 DEMO_EXTENSIONS = (".html", ".css", ".js", ".svg", ".png", ".json", ".woff2")
@@ -138,6 +148,23 @@ def ref_dir(stage: Path, option: str) -> Path:
     return stage / "_ref" / option
 
 
+def docs_dir(stage: Path) -> Path:
+    """Where a build's or an Apply's staging folder holds the repo's documents (read only, removed before validation)."""
+    return stage / DOCS_FOLDER
+
+
+def strip_reference_dirs(stage: Path) -> None:
+    """Remove the read-only references (another option, the repo's documents): they are never part of a version."""
+    for name in REFERENCE_DIRS:
+        path = stage / name
+        if path.is_dir() and not path.is_symlink():
+            for sub in path.rglob("*"):  # the copies are read only: a folder must be writable to be emptied
+                if sub.is_dir() and not sub.is_symlink():
+                    sub.chmod(0o755)
+            path.chmod(0o755)
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def next_option_ids(design: Path, n: int, planned: list[str] | None = None) -> list[str]:
     """The next `n` unused option letters (not on disk and not in the plan): `a b c`, then `d e f` after a rebuild."""
     used = {str(o["id"]) for o in list_options(design)} | set(planned or [])
@@ -175,6 +202,8 @@ def validate_demo(root: Path) -> str | None:
         rel = path.relative_to(root).as_posix()
         if path.is_symlink():
             return f"{rel} is a symlink"
+        if rel.split("/", 1)[0] in REFERENCE_DIRS:
+            return f"{rel}: a reference folder is not part of a demo"
         if path.is_dir():
             continue
         if path.suffix.lower() not in DEMO_EXTENSIONS:

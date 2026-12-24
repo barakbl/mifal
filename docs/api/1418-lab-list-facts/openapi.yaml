@@ -1,0 +1,132 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab list, the facts a row shows
+  version: '1418'
+  description: >-
+    Only additions to the list of docs/api/1385-lab-experiments, 1386-lab-budget, 1388-lab-trial and 1409-lab-no-wait. Every
+    field those give stays. New per item: spent_usd and progress. New in count: chance_text.
+paths:
+  /api/repos/{repo}/lab/experiments:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+    get:
+      summary: Experiments, newest first, with the money spent, the tickets done and the count over all of them
+      parameters:
+        - {name: state, in: query, required: false, schema: {$ref: '#/components/schemas/State'}}
+      responses:
+        '200':
+          description: The list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/List'}
+              example:
+                items:
+                  - id: 66
+                    repo: mifal
+                    mode: trial
+                    state: running
+                    version: 1
+                    question: Does Fable 5.2 name the right files more often than Opus 5.6?
+                    verdict: null
+                    result: null
+                    budget_usd: 36
+                    pause_code: ''
+                    pause_reason: ''
+                    self_check: ''
+                    no_wait: false
+                    created: '2026-12-20T09:30:00+00:00'
+                    updated: '2026-12-21T09:30:00+00:00'
+                    spent_usd: 10.72
+                    progress: {tickets: 20, counted: 7, left_out: 0}
+                  - id: 64
+                    repo: mifal
+                    mode: trial
+                    state: decided
+                    version: 1
+                    question: Does high effort help the Planner name the right files?
+                    verdict: leaning
+                    result: {verdict: leaning, mean_difference: 0.045}
+                    budget_usd: 20
+                    pause_code: ''
+                    pause_reason: ''
+                    self_check: ''
+                    no_wait: false
+                    created: '2026-12-19T09:30:00+00:00'
+                    updated: '2026-12-22T09:30:00+00:00'
+                    spent_usd: 13.62
+                    progress: null
+                count:
+                  counted: 63
+                  with_difference: 9
+                  expected_false: 3.2
+                  text: '63 Trials counted, 9 with a difference. Expected false results: 3.2. If nothing really differed, about 1 in 20 Trials would still show a difference by chance.'
+                  chance_text: 63 Trials counted. By chance alone, expect about 3 of them to show a difference that is not real.
+        '404':
+          description: The toggle is off, or no such repo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the Lab is off. next: turn on mifal-1384-lab on the Toggles page', reason: feature_off}
+        '422':
+          description: Unknown state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: unknown state ''nope''. next: use one of draft, waiting, running, paused, counted, decided, stopped', reason: lab_refused}
+components:
+  schemas:
+    State: {enum: [draft, waiting, running, paused, counted, decided, stopped]}
+    Item:
+      type: object
+      description: The experiment as before (the other fields are in the 1385, 1386, 1388 and 1409 contracts), with two new fields.
+      required: [id, repo, mode, state, version, question, created, updated, spent_usd, progress]
+      properties:
+        id: {type: integer}
+        repo: {type: string}
+        mode: {enum: [trial, explore]}
+        state: {$ref: '#/components/schemas/State'}
+        version: {type: integer}
+        question: {type: string}
+        verdict: {enum: [clear, leaning, no_difference_seen, worse, not_proven, null]}
+        result: {type: [object, 'null']}
+        budget_usd: {type: [number, 'null']}
+        pause_code: {enum: ['', usage_limit, ticket, hours, experiment, budget, no_runner]}
+        pause_reason: {type: string}
+        self_check: {type: string}
+        no_wait: {type: boolean}
+        created: {type: string, format: date-time}
+        updated: {type: string, format: date-time}
+        spent_usd: {type: number, minimum: 0, description: 'Money booked so far; money held by a running job is not in it. 0 before it runs.'}
+        progress:
+          description: Counts only, for a running or paused Trial of the Planner; null for every other experiment.
+          oneOf:
+            - {$ref: '#/components/schemas/Progress'}
+            - {type: 'null'}
+    Progress:
+      type: object
+      required: [tickets, counted, left_out]
+      properties:
+        tickets: {type: integer, description: Tickets the plan wants}
+        counted: {type: integer, description: Tickets with both sides finished}
+        left_out: {type: integer}
+    Count:
+      type: object
+      required: [counted, with_difference, expected_false, text, chance_text]
+      properties:
+        counted: {type: integer}
+        with_difference: {type: integer}
+        expected_false: {type: number}
+        text: {type: string}
+        chance_text: {type: string, description: 'The Trials counted and the false results to expect by chance, in plain words; empty when no Trial was counted.'}
+    List:
+      type: object
+      required: [items, count]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Item'}}
+        count: {$ref: '#/components/schemas/Count'}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}

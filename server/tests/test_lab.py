@@ -435,7 +435,8 @@ def test_a_decision_is_one_of_three_and_has_a_note(engine, runner):
 def test_the_count_with_0_1_and_20_counted_trials(engine, runner):
     assert lab.list_experiments(engine, REPO)["count"] == {
         "counted": 0, "with_difference": 0, "expected_false": 0.0,
-        "text": "0 Trials counted, 0 with a difference. Expected false results: 0.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance."}
+        "text": "0 Trials counted, 0 with a difference. Expected false results: 0.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance.",
+        "chance_text": ""}
     counted(engine, "clear")
     one = lab.list_experiments(engine, REPO)["count"]
     assert (one["counted"], one["with_difference"], one["expected_false"]) == (1, 1, 0.1)
@@ -473,6 +474,19 @@ def test_the_expected_false_results_round_half_up_without_floats(engine):
     assert [lab.count(rows(n))["expected_false"] for n in (0, 1, 2, 3, 10, 20, 30)] == [0.0, 0.1, 0.1, 0.2, 0.5, 1.0, 1.5]
 
 
+def test_the_chance_sentence_for_the_page(engine):
+    rows = lambda n: [LabExperimentRow(mode="trial", state="counted", verdict="clear") for _ in range(n)]  # noqa: E731
+    text_of = lambda n: lab.count(rows(n))["chance_text"]  # noqa: E731
+    tail = "to show a difference that is not real."
+    assert text_of(0) == ""
+    assert text_of(1) == "1 Trial counted. By chance alone, about 1 in 20 Trials shows a difference that is not real."
+    assert text_of(7) == f"7 Trials counted. By chance alone, expect 0 or 1 of them {tail}"
+    assert text_of(19) == f"19 Trials counted. By chance alone, expect 0 or 1 of them {tail}"
+    assert text_of(20) == f"20 Trials counted. By chance alone, expect about 1 of them {tail}"
+    assert text_of(30) == f"30 Trials counted. By chance alone, expect about 2 of them {tail}"  # 1.5 rounds half up
+    assert text_of(63) == f"63 Trials counted. By chance alone, expect about 3 of them {tail}"
+
+
 def test_the_list_filters_by_state_newest_first(engine, runner):
     a, b = draft(engine), at(engine, "waiting")
     assert [i["id"] for i in lab.list_experiments(engine, REPO)["items"]] == [b, a]
@@ -507,3 +521,75 @@ def test_the_lab_tables_are_the_only_new_ones(tmp_path):
     with e.connect() as c:
         names = {r[0] for r in c.execute(text("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'lab_%'"))}
     assert names == {"lab_experiments", "lab_events", "lab_spend", "lab_jobs"}
+
+
+# -- does not wait for tickets (#1409) --------------------------------------------------------------------------------
+
+
+def no_wait_events(engine, i) -> list[tuple[str, str]]:
+    return [(e["who"], e["note"]) for e in lab.events_of(engine, i) if e["kind"] == "no_wait"]
+
+
+def test_approve_can_set_no_wait_and_the_default_is_off(engine, runner):
+    plain = at(engine, "running")
+    assert row_of(engine, plain).no_wait is False and no_wait_events(engine, plain) == []
+    i = draft(engine)
+    lab.submit(engine, REPO, i, "owner")
+    assert lab.approve(engine, REPO, i, "owner", no_wait=True).no_wait is True
+    assert lab.view(row_of(engine, i))["no_wait"] is True and no_wait_events(engine, i) == [("owner", "on")]
+
+
+def test_a_switch_leaves_the_plan_hash_alone_and_the_event_says_who(engine, runner):
+    i = at(engine, "running")
+    before = row_of(engine, i).plan_hash
+    assert lab.set_no_wait(engine, REPO, i, True, "owner").no_wait is True
+    assert lab.set_no_wait(engine, REPO, i, False, "other-person").no_wait is False
+    row = row_of(engine, i)
+    assert row.plan_hash == before == lab.plan_hash(row) and row.state == "running"
+    assert no_wait_events(engine, i) == [("owner", "on"), ("other-person", "off")]
+    assert "no_wait" not in lab.PLAN_FIELDS
+
+
+def test_the_same_value_again_writes_no_event(engine, runner):
+    i = at(engine, "running")
+    lab.set_no_wait(engine, REPO, i, False, "owner")
+    lab.set_no_wait(engine, REPO, i, True, "owner")
+    lab.set_no_wait(engine, REPO, i, True, "owner")
+    assert no_wait_events(engine, i) == [("owner", "on")]
+
+
+def test_a_paused_experiment_can_be_switched_and_stays_paused(engine, runner):
+    i = at(engine, "paused")
+    assert lab.set_no_wait(engine, REPO, i, True, "owner").state == "paused"
+    assert row_of(engine, i).pause_code == "ticket"
+
+
+@pytest.mark.parametrize("state,next_", [
+    ("draft", "mifal lab edit {i} --submit"), ("waiting", "mifal lab approve {i} --no-wait"),
+    ("counted", "mifal lab show {i}"), ("decided", "mifal lab show {i}"), ("stopped", "mifal lab show {i}"),
+])
+def test_only_a_running_or_paused_experiment_can_be_switched(engine, runner, state, next_):
+    i = draft(engine) if state == "draft" else at(engine, state)
+    message = refused(409, lab.set_no_wait, engine, REPO, i, True, "owner")
+    assert message.endswith(f"next: {next_.format(i=i)}")
+    assert row_of(engine, i).no_wait is False and no_wait_events(engine, i) == []
+
+
+def test_no_such_experiment_or_another_repo_is_a_404(engine, runner):
+    i = at(engine, "running")
+    refused(404, lab.set_no_wait, engine, REPO, 99, True, "owner")
+    refused(404, lab.set_no_wait, engine, "other", i, True, "owner")
+
+
+def test_a_new_version_and_a_replication_start_with_it_off(engine, runner):
+    i = at(engine, "running")
+    lab.set_no_wait(engine, REPO, i, True, "owner")
+    assert lab.new_version(engine, REPO, i, "owner").no_wait is False
+    done = counted(engine)
+    # a counted one cannot be switched: set the column the way an earlier run left it
+    with Session(engine) as s:
+        row = s.get(LabExperimentRow, done)
+        row.no_wait = True
+        s.add(row)
+        s.commit()
+    assert lab.create(engine, REPO, {"replicates": done}, "owner").no_wait is False

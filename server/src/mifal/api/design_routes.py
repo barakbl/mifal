@@ -33,9 +33,9 @@ from ..design_review import DesignReview
 from ..design_theme import THEMES, themed_css
 from ..runtime import design_state
 from ..schemas import (
-    AddPinRequest, ApplyRequest, ApproveBriefRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
+    AddPinRequest, ApplyRequest, ApproveBriefRequest, Assumption, AssumptionAnswerRequest, BriefState, BulkDecisionRequest, BulkDecisionResult, ChatState, CreateBatchOptions, DecisionRequest,
     DesignOptionState, DesignProfileState, DesignVersion, FinishGate, FinishRequest, FinishResult, NewTask, RestatedCheck,
-    PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, ShotOverrideRequest, ReviewState,
+    PatchPinRequest, Pin, ProfileScreenshot, RaiseBudgetRequest, RestoreRequest, ReviewInfo, ScreenRequest, ScreensState, UndoDropRequest, ShotOverrideRequest, ReviewState,
     SaveAnswersRequest, SaveBriefRequest, SendChatRequest, ShotsState, SplitProposal, StartStudioJobRequest, StudioJob, StudioState,
     DesignPublishRequest, PublishedList, UnpublishResult,
     FeedbackRefineRequest, ReviewImport,
@@ -394,6 +394,18 @@ async def patch_pin(
         raise _api_error(exc) from exc
 
 
+@router.post(_OPT + "/assumptions/{assumption_id}/answer")
+async def answer_assumption(
+    number: IssueParam, option: OptionParam, assumption_id: Annotated[str, PathParam(max_length=16)],
+    body: AssumptionAnswerRequest, request: Request,
+) -> Assumption:
+    """Confirm an assumption of the designer, correct it (the correction is an approved change) or take a confirmation back."""
+    try:
+        return _builder(request).answer_assumption(number, option, assumption_id, body)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
 @router.post(_OPT + "/versions/{version}/screenshots", status_code=202)
 async def take_screenshots(number: IssueParam, option: OptionParam, version: VersionParam, request: Request) -> ShotsState:
     """Take (or retake) the screenshots of a version in the background; poll the GET."""
@@ -523,6 +535,14 @@ async def approve_screen(number: IssueParam, option: OptionParam, req: ScreenReq
 async def reopen_screen(number: IssueParam, option: OptionParam, req: ScreenRequest, request: Request) -> ScreensState:
     try:
         return _reviewer(request).reopen_screen(number, option, req)
+    except StudioError as exc:
+        raise _api_error(exc) from exc
+
+
+@router.post(_OPT + "/screens/undo-drop")
+async def undo_drop(number: IssueParam, option: OptionParam, req: UndoDropRequest, request: Request) -> ScreensState:
+    try:
+        return _reviewer(request).undo_drop(number, option, req.batch)
     except StudioError as exc:
         raise _api_error(exc) from exc
 

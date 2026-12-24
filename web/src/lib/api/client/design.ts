@@ -1,6 +1,8 @@
 import type {
   AddPinRequest,
   ApplyRequest,
+  Assumption,
+  AssumptionAnswer,
   BriefState,
   BringFrom,
   BulkDecisionRequest,
@@ -32,6 +34,7 @@ import type {
   SaveAnswersRequest,
   SaveBriefRequest,
   ScreensState,
+  ApproveScreenExtra,
   ShotOverrideRequest,
   ShotsState,
   SplitProposal,
@@ -115,6 +118,9 @@ export const designApi = {
     req<Pin[]>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins`)),
   addPin: (repo: string, n: number, option: string, version: string, body: AddPinRequest) =>
     req<Pin>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins`), body),
+  /** #1414: confirm an assumption of the designer, correct it (an approved change) or take a confirmation back */
+  answerAssumption: (repo: string, n: number, option: string, id: string, body: AssumptionAnswer) =>
+    req<Assumption>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/assumptions/${enc(id)}/answer`), body),
   patchPin: (repo: string, n: number, option: string, version: string, id: string, body: PatchPinRequest) =>
     req<Pin>('PATCH', r(repo, `/issues/${n}/design/options/${enc(option)}/versions/${enc(version)}/pins/${enc(id)}`), body),
   getDesignChat: (repo: string, n: number, option: string, version: string) =>
@@ -150,9 +156,11 @@ export const designApi = {
     req<FinishGate>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/shot-overrides/clear`), body),
   getScreens: (repo: string, n: number, option: string) =>
     req<ScreensState>('GET', r(repo, `/issues/${n}/design/options/${enc(option)}/screens`)),
-  /** `leaveOut`: approve anyway: the screen's open changes are rejected ("approved as is") */
-  approveScreen: (repo: string, n: number, option: string, screen: string, leaveOut = false) =>
-    req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/approve`), leaveOut ? { screen, leave_out_open: true } : { screen }),
+  /** `extra.drop` / `extra.carry`: the ids of every open change of the screen the owner saw in the list (else the server refuses) */
+  approveScreen: (repo: string, n: number, option: string, screen: string, extra: ApproveScreenExtra = {}) =>
+    req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/approve`), { screen, ...extra }),
+  undoDrop: (repo: string, n: number, option: string, batch: string) =>
+    req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/undo-drop`), { batch }),
   reopenScreen: (repo: string, n: number, option: string, screen: string) =>
     req<ScreensState>('POST', r(repo, `/issues/${n}/design/options/${enc(option)}/screens/reopen`), { screen }),
   getFinishGate: (repo: string, n: number, option: string) =>

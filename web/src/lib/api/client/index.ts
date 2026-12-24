@@ -9,6 +9,7 @@ import { dashboardApi, dashboardKeys } from './dashboard'
 import { designApi, designKeys } from './design'
 import { followUpsApi, followUpsKeys } from './followUps'
 import { ideasApi, ideasKeys } from './ideas'
+import { labApi, labKeys } from './lab'
 import { managerApi, managerKeys } from './manager'
 import { mergeApi, mergeKeys } from './merge'
 import { netsApi, netsKeys } from './nets'
@@ -37,6 +38,7 @@ export const api = {
   ...designApi,
   ...followUpsApi,
   ...ideasApi,
+  ...labApi,
   ...managerApi,
   ...mergeApi,
   ...netsApi,
@@ -66,6 +68,7 @@ export const qk = {
   ...designKeys,
   ...followUpsKeys,
   ...ideasKeys,
+  ...labKeys,
   ...managerKeys,
   ...mergeKeys,
   ...netsKeys,

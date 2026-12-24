@@ -1,0 +1,93 @@
+openapi: 3.1.0
+info:
+  title: Lab experiments that do not wait for tickets
+  version: '1409'
+paths:
+  /api/repos/{repo}/lab/experiments/{id}/no-wait:
+    post:
+      summary: Switch whether a running or paused experiment waits for tickets (a person only)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: ['on']
+              properties:
+                'on': {type: boolean}
+            example: {'on': true}
+      responses:
+        '200':
+          description: The experiment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Experiment'}
+              example: {id: 3, state: paused, no_wait: true, plan_hash: 9f2c}
+        '403':
+          description: A mifal agent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}
+        '404':
+          description: No such experiment, or the toggle is off
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: no experiment 9. next: mifal lab list', reason: lab_refused}
+        '409':
+          description: The experiment is not running or paused
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: experiment 3 is counted. next: mifal lab show 3', reason: lab_refused}
+        '422':
+          description: Bad body
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: on must be true or false. next: send {"on": true}', reason: lab_refused}
+  /api/repos/{repo}/lab/experiments/{id}/approve:
+    post:
+      summary: Approve a waiting experiment; the body is optional
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                no_wait: {type: boolean, default: false}
+            example: {no_wait: true}
+      responses:
+        '200':
+          description: The experiment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Experiment'}
+              example: {id: 3, state: running, no_wait: true, plan_hash: 9f2c}
+components:
+  schemas:
+    Experiment:
+      type: object
+      description: The existing experiment detail, with one new field.
+      required: [id, state, no_wait]
+      properties:
+        id: {type: integer}
+        state: {type: string}
+        no_wait: {type: boolean}
+        plan_hash: {type: string}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}

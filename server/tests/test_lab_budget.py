@@ -268,3 +268,17 @@ def test_an_old_database_gets_the_tables_and_columns_and_the_downgrade_loses_onl
     downgrade()
     assert ensure_columns(e, [LabExperimentRow.__table__]) == [f"lab_experiments.{c}" for c in NEW_COLUMNS]
     e.dispose()
+
+
+def test_an_old_database_gets_the_no_wait_column_switched_off(tmp_path, monkeypatch):
+    """#1409: the column is added with a default of 0, and an experiment that was running does not start to skip tickets."""
+    install(monkeypatch)
+    e = make_engine(tmp_path / "old.db")
+    create_tables(e)
+    i = approved(e, budget_usd=5)
+    with e.begin() as c:
+        c.exec_driver_sql('ALTER TABLE "lab_experiments" DROP COLUMN "no_wait"')
+    assert ensure_columns(e, [LabExperimentRow.__table__]) == ["lab_experiments.no_wait"]
+    row = lab.get_row(e, i)
+    assert row.no_wait is False and row.state == "running"
+    e.dispose()

@@ -107,6 +107,9 @@ RUNNERS: dict[tuple[str, str], LabRunner] = {}
 _LOCK = threading.RLock()  # the ticket lists of replications are checked against each other under it
 
 
+NO_WAIT_WARNING = "This experiment now shares your Claude usage limit with running tickets. If the limit is reached, tickets pause too."
+
+
 class LabError(Exception):
     """A refusal: `status` is the HTTP status, `message` the `error: ... next: ...` line."""
 
@@ -283,7 +286,7 @@ def view(row: LabExperimentRow, replication: str | None = None) -> dict[str, Any
         "stop_reason": row.stop_reason, "verdict": row.verdict, "result": json.loads(row.result_json or "null"),
         "decision": row.decision, "decision_note": row.decision_note, "locked_at": row.locked_at, "plan_hash": row.plan_hash,
         "replication": replication, "created": row.created, "updated": row.updated, "pause_code": row.pause_code,
-        "pause_reason": row.pause_reason, "self_check": row.self_check, **plan_of(row),
+        "pause_reason": row.pause_reason, "self_check": row.self_check, "no_wait": bool(row.no_wait), **plan_of(row),
     }
 
 
@@ -310,11 +313,12 @@ def _rows(engine: Engine, repo: str) -> list[LabExperimentRow]:
         return list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == repo).order_by(col(LabExperimentRow.id))).all())
 
 
-def replication_of(engine: Engine, row: LabExperimentRow) -> str | None:
-    """`not_repeated`, `confirmed` or `not_confirmed` for a counted or decided Trial; computed on read, never stored."""
+def replication_of(engine: Engine, row: LabExperimentRow, rows: list[LabExperimentRow] | None = None) -> str | None:
+    """`not_repeated`, `confirmed` or `not_confirmed` for a counted or decided Trial; computed on read, never stored. `rows` are
+    the repo's rows when the caller has read them already."""
     if row.mode != "trial" or row.replicates is not None or row.state not in ("counted", "decided"):
         return None
-    done = [r for r in _rows(engine, row.repo) if r.replicates == row.id and r.verdict is not None and r.state in ("counted", "decided")]
+    done = [r for r in (_rows(engine, row.repo) if rows is None else rows) if r.replicates == row.id and r.verdict is not None and r.state in ("counted", "decided")]
     if not done:
         return "not_repeated"
     newest = max(done, key=lambda r: r.id or 0)
@@ -347,7 +351,9 @@ def list_experiments(engine: Engine, repo: str, state: str | None = None) -> dic
     if state is not None and state not in STATES:
         raise refusal(422, f"unknown state {state!r}", f"use one of {', '.join(STATES)}")
     rows = _rows(engine, repo)
-    items = [view(r, replication_of(engine, r)) for r in reversed(rows) if state is None or r.state == state]
+    kept = [r for r in reversed(rows) if state is None or r.state == state]
+    spent = lab_budget.spent_by(engine, [r.id or 0 for r in kept])
+    items = [{**view(r, replication_of(engine, r, rows)), "spent_usd": spent.get(r.id or 0, 0.0)} for r in kept]
     return {"items": items, "count": count(rows)}
 
 
@@ -360,7 +366,20 @@ def count(rows: list[LabExperimentRow]) -> dict[str, Any]:
     expected = ((n + 1) // 2) / 10
     text = (f"{n} {'Trial' if n == 1 else 'Trials'} counted, {different} with a difference. Expected false results: {expected:.1f}. "
             "If nothing really differed, about 1 in 20 Trials would still show a difference by chance.")
-    return {"counted": n, "with_difference": different, "expected_false": expected, "text": text}
+    return {"counted": n, "with_difference": different, "expected_false": expected, "text": text, "chance_text": _chance_text(n)}
+
+
+def _chance_text(n: int) -> str:
+    """The Trials counted and the false results to expect by chance, for the page (R41: the page never computes it). 5% of n,
+    half up, in whole numbers."""
+    if n == 0:
+        return ""
+    head = f"{n} {'Trial' if n == 1 else 'Trials'} counted."
+    if n == 1:
+        return f"{head} By chance alone, about 1 in 20 Trials shows a difference that is not real."
+    if n < 20:
+        return f"{head} By chance alone, expect 0 or 1 of them to show a difference that is not real."
+    return f"{head} By chance alone, expect about {(n + 10) // 20} of them to show a difference that is not real."
 
 
 # -- completeness ------------------------------------------------------------------------------------------------
@@ -542,8 +561,9 @@ def submit(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExperi
     return _move(engine, experiment_id, "waiting", who, **fields)
 
 
-def approve(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExperimentRow:
-    """waiting -> running, and the plan is locked in the same update. Needs a runner for the mode and step."""
+def approve(engine: Engine, repo: str, experiment_id: int, who: str, no_wait: bool = False) -> LabExperimentRow:
+    """waiting -> running, and the plan is locked in the same update. Needs a runner for the mode and step. With `no_wait`
+    the experiment does not wait for tickets (#1409); that is not part of the plan, and an event says who chose it."""
     row = get_row(engine, experiment_id, repo)
     if row.state == "draft":
         raise refusal(409, f"experiment {row.id} is still a draft", f"mifal lab edit {row.id} --submit")
@@ -554,13 +574,43 @@ def approve(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExper
     if runner is None:
         raise refusal(409, f"no runner exists yet for a {row.mode} on the {row.step} step", "only the Planner step can be replayed so far, as a Trial")
     now = _now()
-    moved = _move(engine, experiment_id, "running", who, note="approved", locked_at=now, plan_hash=plan_hash(row))
+    extra: dict[str, Any] = {"no_wait": True} if no_wait else {}
+    moved = _move(engine, experiment_id, "running", who, note="approved", locked_at=now, plan_hash=plan_hash(row), **extra)
+    if no_wait:
+        with Session(engine) as s:
+            _event(s, experiment_id, "no_wait", who, note="on")
+            s.commit()
     try:
         runner.start(engine, moved)
     except Exception as exc:  # noqa: BLE001 - a runner that cannot start stops the experiment with its reason
         _move(engine, experiment_id, "stopped", "lab", note="the runner did not start", stop_reason=f"the runner did not start: {exc}")
         raise refusal(409, f"the runner of experiment {experiment_id} did not start: {exc}", f"mifal lab show {experiment_id}") from exc
     return get_row(engine, experiment_id)
+
+
+def set_no_wait(engine: Engine, repo: str, experiment_id: int, on: bool, who: str) -> LabExperimentRow:
+    """Switch "does not wait for tickets" for a running or paused experiment (#1409). It counts from the next job on; the
+    state and the plan (`plan_hash`) stay as they are. The same value again writes nothing."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None or row.repo != repo:
+            raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
+        if row.state not in ("running", "paused"):
+            if row.state == "draft":
+                next_ = f"mifal lab edit {row.id} --submit"
+            elif row.state == "waiting":
+                next_ = f"mifal lab approve {row.id} --no-wait"
+            else:
+                next_ = f"mifal lab show {row.id}"
+            raise refusal(409, f"experiment {row.id} is {row.state}: only a running or paused experiment can be switched", next_)
+        if bool(row.no_wait) != on:
+            row.no_wait, row.updated = on, _now()
+            s.add(row)
+            _event(s, experiment_id, "no_wait", who, note="on" if on else "off")
+            s.commit()
+        s.refresh(row)
+        s.expunge(row)
+        return row
 
 
 def stop(engine: Engine, repo: str, experiment_id: int, reason: Any, who: str) -> LabExperimentRow:

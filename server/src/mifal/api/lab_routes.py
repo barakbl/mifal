@@ -60,7 +60,10 @@ def _detail(request: Request, row: Any) -> dict[str, Any]:
 def list_(request: Request, repo: str, state: str | None = None) -> dict[str, Any]:
     _gate(request)
     try:
-        return lab.list_experiments(ctx_of(request).engine, repo, state)
+        engine = ctx_of(request).engine
+        out = lab.list_experiments(engine, repo, state)
+        lab_trial.list_progress(engine, out["items"])
+        return out
     except lab.LabError as exc:
         raise _refused(exc) from exc
 
@@ -119,11 +122,30 @@ def submit(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
 
 
 @router.post("/{experiment_id}/approve", response_model=LabExperimentDetail)
-def approve(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
+def approve(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
     _gate(request)
     who = _owner_only(request)
+    _only_keys(body, ("no_wait",))
+    no_wait = body.get("no_wait", False) if isinstance(body, dict) else False
+    if not isinstance(no_wait, bool):
+        raise ApiError(422, "error: no_wait must be true or false. next: send {\"no_wait\": true}", "lab_refused")
     try:
-        return _detail(request, lab.approve(ctx_of(request).engine, repo, experiment_id, who))
+        return _detail(request, lab.approve(ctx_of(request).engine, repo, experiment_id, who, no_wait))
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@router.post("/{experiment_id}/no-wait", response_model=LabExperimentDetail)
+def no_wait(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
+    """#1409: a person switches "does not wait for tickets" for a running or paused experiment."""
+    _gate(request)
+    who = _owner_only(request)
+    _only_keys(body, ("on",))
+    on = body.get("on") if isinstance(body, dict) else None
+    if not isinstance(on, bool):
+        raise ApiError(422, "error: on must be true or false. next: send {\"on\": true}", "lab_refused")
+    try:
+        return _detail(request, lab.set_no_wait(ctx_of(request).engine, repo, experiment_id, on, who))
     except lab.LabError as exc:
         raise _refused(exc) from exc
 

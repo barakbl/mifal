@@ -10,6 +10,7 @@ import { formatCost } from '@/lib/format-run'
 import { ReviewBadge } from './ReviewBadge'
 import { roundLine } from './pins'
 import { MissingShots, ReviewWarnings } from './ReviewStatus'
+import { RulesLine } from './RulesLine'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -131,6 +132,7 @@ export function ReviewCard({
       )}
       {review?.status === 'done' && !running && (
         <div className="space-y-2">
+          <RulesLine review={review} />
           {roundLine(review) && <p data-testid="review-round" className="text-xs font-medium text-muted-foreground">{roundLine(review)}</p>}
           <ReviewWarnings
             warnings={review.warnings ?? []} unreachedNames={(state?.shots.unreached ?? []).map((u) => (u.state ? `${u.screen} · ${u.state}` : u.screen))}

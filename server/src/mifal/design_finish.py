@@ -29,6 +29,7 @@ from typing import Any
 from PIL import Image
 
 from .models import SONNET as _M_SONNET
+from . import design_assumptions as das
 from . import design_changes as dc
 from . import design_docs as dd
 from .design_brief import (
@@ -246,6 +247,8 @@ class _Ctx:
     #: #1135: the dark screenshots are not in the docs PR (the design was too big), and how big it was (MB)
     dark_left_out: bool = False
     dark_mb: int = 0
+    #: #1414: the designer's assumptions nobody answered: they go into the tickets as "Not checked", never as a rule
+    assumptions: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def docs_shots(self) -> list[dict[str, Any]]:
@@ -1125,6 +1128,7 @@ class DesignFinisher:
             if index.get("status") == "ok":
                 c.shots = [s for s in index.get("shots", []) if isinstance(s, dict) and s.get("reached", True)]
             c.overrides = self.rv.shot_overrides(design, option)
+            c.assumptions = das.open_items(design, option)
             self._use_approved_shots(c)
             if not gate:  # a proposal reads what Finish would carry: the brief's items and the undecided ones
                 extra = self.rv.carry_lines(number, option)
@@ -1420,6 +1424,10 @@ class DesignFinisher:
             "## Brief (approved)", "", c.brief_md.strip(), "",
             "## Settled in the design review: write no criterion that fixes or reverses these", "",
             *(settled or ["(none)"]), "",
+            *([
+                "## Not checked: guesses of the designer that nobody confirmed", "",
+                *[f"- {a['text']}" + (f" ({a['screen']})" if a.get("screen") else "") for a in c.assumptions], "",
+            ] if c.assumptions else []),
             "## Requirements (every item of the brief has an id; mifal assigns them to tickets itself)", "",
             *[f"- [{r.id}] {r.text}" for r in c.requirements], "", "## Rules", "",
             "- Each ticket: a short `title`, a `goal`, acceptance criteria taken from the brief, the `screens` (name and state "
@@ -1445,6 +1453,10 @@ class DesignFinisher:
             "`Data shown`, `Constraints` and `Carry into implementation` can be one; the owner sees each and can undo it.",
             "- The findings under `Settled in the design review` are decisions: write no acceptance criterion that fixes or "
             "reverses one. Lines of the brief that start with `Decided:` are the same decisions.",
+            *([
+                "- The guesses under `Not checked` are not rules: write no acceptance criterion, Look or Interactions line "
+                "that states one. mifal lists them in the tickets as \"Not checked\" itself.",
+            ] if c.assumptions else []),
             "- Refer to the requirement ids (`[R3]`) in the acceptance criteria instead of repeating the requirement.",
             "- mifal gives a requirement to the ticket that owns the one screen it is about. In `requirements`, list the ids of "
             "the rest that you own (one that names no screen, several, or a screen only in passing): read each one and check it "
@@ -1545,6 +1557,26 @@ class DesignFinisher:
         for t in tickets:  # `old`: the layout ids of the proposal the person saw; an id nobody knows stays (Finish refuses it)
             t.requirements = [i for i in t.requirements if i not in old] + owners.get(t.key, [])
 
+    def _not_checked(self, c: _Ctx, tickets: list[Any]) -> None:
+        """Write the open assumptions into the ticket bodies as a `## Not checked` block (one that is there is replaced).
+        A ticket that owns the assumption's screen gets it, else the first ticket."""
+        if not c.has_ui or not tickets:
+            return
+        names = [s.name for s in c.brief.screens]
+        mine = das.owners(c.assumptions, [(t.key, owned_screens(t.body, names)) for t in tickets])
+        for t in tickets:
+            t.body = das.apply_not_checked(t.body, mine.get(t.key, []))
+
+    @staticmethod
+    def _assumption_warnings(c: _Ctx, tickets: list[Any]) -> list[str]:
+        """A criterion that restates an assumption nobody confirmed would turn a guess into a rule."""
+        return [
+            f"{t.key}: the criterion {clip(crit, 100)!r} states an assumption nobody confirmed ({clip(str(a.get('text', '')), 80)}): "
+            "answer it in the design, or drop the criterion"
+            for t in tickets for crit in _criteria(t.body) for a in c.assumptions
+            if restating(crit, str(a.get("text", ""))) >= RESTATE_THRESHOLD
+        ]
+
     def _own(self, c: _Ctx, drafts: list[SplitDraft], warnings: list[str] | None = None) -> None:
         """Default owners of the flows and the requirements, and their sections in the bodies. `warnings` gets the
         requirements nobody could place and what the scope and criteria checks find."""
@@ -1571,6 +1603,7 @@ class DesignFinisher:
             requirements=c.requirements,
         )
         self._own(c, proposal.tickets)
+        self._not_checked(c, proposal.tickets)
         proposal.requirements = c.requirements
         proposal.files = [rel for rel, _ in await asyncio.to_thread(self.collect, c, False)] if c.has_ui else ["README.md", "brief.md", *([SPEC_JSON] if c.requirements else [])]
         unseen_note = ""
@@ -1630,6 +1663,7 @@ class DesignFinisher:
             proposal.fallback = True
             return proposal
         self._own(c, drafts, warnings)
+        self._not_checked(c, drafts)
         proposal.tickets = drafts
         proposal.requirements = c.requirements
         owner = {rid: d.key for d in drafts for rid in d.requirements}
@@ -1640,6 +1674,7 @@ class DesignFinisher:
             ) for rid, reason in c.dropped.items() if rid not in owner
         ]
         warnings.extend(f"{n.id} is marked not a requirement: {n.reason}" for n in proposal.not_requirements)
+        warnings.extend(self._assumption_warnings(c, drafts))
         proposal.restated = self._restated(c, drafts)
         warnings.extend(
             f"{r.ticket}: the criterion {clip(r.criterion, 100)!r} restates a decided finding ({clip(r.finding, 80)})"
@@ -1694,6 +1729,7 @@ class DesignFinisher:
         if saved.option != c.option or saved.version != c.version:
             return None
         saved.workflows, saved.default_workflow, saved.no_spec_review = self.workflows, self.default_workflow, self.no_spec_review
+        self._not_checked(c, saved.tickets)  # an answer given since the proposal counts
         return saved
 
     # -- finishing -----------------------------------------------------------------------------------
@@ -1790,6 +1826,7 @@ class DesignFinisher:
                     + shotless_message(lacking) + ". Retake the screenshots, or override the state with a reason."
                 )
         c.req_owner = {rid: t.key for t in req.tickets for rid in t.requirements}
+        self._not_checked(c, req.tickets)  # read again by `_ctx` just now: an answer given since the proposal counts
         saved = self._saved(c)
         saved["tickets"] = [
             {"key": t.key, "title": t.title, "body": t.body, "blocked_by": list(t.blocked_by)} for t in req.tickets

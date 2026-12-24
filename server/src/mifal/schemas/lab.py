@@ -49,6 +49,8 @@ class LabExperiment(BaseModel):
     #: why a paused experiment waits (#1386): the gate's code and its words; empty when it is not paused
     pause_code: Literal["", "usage_limit", "ticket", "hours", "experiment", "budget", "no_runner"] = ""
     pause_reason: str = ""
+    #: #1409: the experiment does not wait for tickets (not a plan field)
+    no_wait: bool = False
     #: #1388: `same_against_same` for the owner's self-check, empty for a real Trial
     self_check: str = ""
 
@@ -118,10 +120,20 @@ class LabCount(BaseModel):
     with_difference: int
     expected_false: float
     text: str
+    #: #1418: the same in plain words for the page; empty when no Trial was counted
+    chance_text: str = ""
+
+
+class LabListItem(LabExperiment):
+    """A row of the list (#1418): the experiment, the money booked so far and, for a running or paused Trial of the Planner, the
+    tickets done. Kept off `LabExperiment`, which `earlier` and `replications` share."""
+
+    spent_usd: float = 0.0
+    progress: LabProgress | None = None
 
 
 class LabList(BaseModel):
-    items: list[LabExperiment]
+    items: list[LabListItem]
     count: LabCount
 
 

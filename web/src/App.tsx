@@ -48,6 +48,7 @@ const LogsPage = lazy(() => import('@/features/logs/LogsPage'))
 const DailyStartPage = lazy(() => import('@/features/daily/DailyStartPage'))
 const DailyLivePage = lazy(() => import('@/features/daily/DailyLivePage'))
 const ChallengerPage = lazy(() => import('@/features/challenger/ChallengerPage'))
+const LabPage = lazy(() => import('@/features/lab/LabPage'))
 const RulingsPage = lazy(() => import('@/features/challenger/RulingsPage'))
 const ChallengerBudgetPage = lazy(() => import('@/features/challenger/BudgetPage'))
 const ManagerPage = lazy(() => import('@/features/manager/ManagerPage'))
@@ -186,6 +187,10 @@ const router = createBrowserRouter([
           {
             path: 'challenger/rulings',
             element: <Suspense fallback={<PageFallback label="Loading rulings" />}><RulingsPage /></Suspense>,
+          },
+          {
+            path: 'lab/:id?', // one route, so the list stays mounted (scroll, "Show more", focus) while the reading pane changes (#1418)
+            element: <Suspense fallback={<PageFallback label="Loading the Lab" />}><LabPage /></Suspense>,
           },
           {
             path: 'manager',
