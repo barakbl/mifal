@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Engine, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
 from .db import LabExperimentRow, LabJobRow, LabSpendRow
 
@@ -192,6 +192,18 @@ def money(engine: Engine, experiment_id: int) -> tuple[float, float, dict[str, f
         else:
             held += r.amount
     return sum(by.values()), held, by
+
+
+def spent_by(engine: Engine, ids: Iterable[int]) -> dict[int, float]:
+    """The money booked per experiment, in one query (the list page shows it on every row). Money held by a running job is
+    not in it; an experiment with nothing booked is missing from the answer."""
+    wanted = list(ids)
+    if not wanted:
+        return {}
+    with Session(engine) as s:
+        rows = s.exec(select(LabSpendRow.experiment_id, func.sum(LabSpendRow.amount)).where(
+            col(LabSpendRow.experiment_id).in_(wanted), LabSpendRow.status == "booked").group_by(LabSpendRow.experiment_id)).all()
+    return {int(i): _r(float(total or 0.0)) for i, total in rows}
 
 
 def left(engine: Engine, row: LabExperimentRow) -> float:

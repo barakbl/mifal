@@ -288,6 +288,28 @@
       ]
     },
     {
+      "pattern": "/r/:repo/lab/:id?",
+      "url": "/r/alpha/lab",
+      "also": [
+        {
+          "label": "an experiment",
+          "url": "/r/alpha/lab/67",
+          "expect": "[data-testid=\"lab-pane\"]"
+        },
+        {
+          "label": "the new experiment address",
+          "url": "/r/alpha/lab/new",
+          "expect": "[data-testid=\"lab-new\"]"
+        }
+      ],
+      "area": "rest",
+      "tabBar": true,
+      "noOpens": "a list, a reading pane and links: nothing opens",
+      "featureDirs": [
+        "web/src/features/lab/"
+      ]
+    },
+    {
       "pattern": "/r/:repo/manager",
       "url": "/r/alpha/manager",
       "area": "rest",

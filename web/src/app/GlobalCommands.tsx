@@ -9,6 +9,7 @@ import { useTheme } from '@/app/theme'
 import { useCommandStore, useRegisterCommands, type Command } from '@/app/commands'
 import { MOD_LABEL } from '@/hooks/use-hotkey'
 import { paletteNav } from '@/components/app-nav'
+import { useLabOn } from '@/features/lab/toggle'
 import { openRepoSwitcher } from '@/components/repo-switcher'
 import { useAddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { requestDeactivate, useWorkflowActivation } from '@/features/workflows/activation'
@@ -95,6 +96,7 @@ function RepoCommands({ repo }: { repo: string }) {
   const activateRef = useRef(activate)
   activateRef.current = activate
   const { data: runtime } = useRuntime()
+  const lab = useLabOn() === true
   // the workflow whose board is on screen (issue commands read that board)
   const boardWorkflow = matchPath('/r/:repo/w/:workflow', pathname)?.params.workflow ?? null
   // Issue commands read the open board, fetched only while the palette is open (other pages must not poll the board
@@ -118,7 +120,7 @@ function RepoCommands({ repo }: { repo: string }) {
   const cmds = useMemo<Command[]>(() => {
     const inEditor = pathname.startsWith(repoPath(repo, '/workflows/'))
     const list: Command[] = [
-      ...paletteNav(repo).filter((n) => n.scope === 'repo').map((n): Command => ({ id: n.id, title: n.title, group: 'Navigate', icon: n.icon, keywords: n.keywords, run: () => navigate(n.to) })),
+      ...paletteNav(repo, lab).filter((n) => n.scope === 'repo').map((n): Command => ({ id: n.id, title: n.title, group: 'Navigate', icon: n.icon, keywords: n.keywords, run: () => navigate(n.to) })),
       { id: 'runtime.sync', title: 'Sync now', group: 'Runtime', icon: RefreshCwIcon, keywords: ['github', 'refresh', 'issues'], run: () => syncNow() },
       {
         id: 'runtime.pause',
@@ -162,7 +164,7 @@ function RepoCommands({ repo }: { repo: string }) {
       })
     }
     return list
-  }, [data, issues, boardWorkflow, navigate, pathname, repo, paused, owned, syncNow, togglePause])
+  }, [data, issues, boardWorkflow, lab, navigate, pathname, repo, paused, owned, syncNow, togglePause])
 
   useRegisterCommands(cmds)
   return null

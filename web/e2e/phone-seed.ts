@@ -2,6 +2,7 @@
 // Alpha issues 70-89 belong to the audit (see the ownership list in global-setup.ts). Every step is best effort and
 // reports what it could not seed: a missing seed makes a page emptier, it does not fail the audit.
 import { type APIRequestContext, type Page } from '@playwright/test'
+import { MANY } from '../src/features/lab/fixtures'
 import { addFakeIssues, api, readFakeGithub, type NewFakeIssue } from './helpers'
 
 export interface Seeded { dailyId: string | null; notes: string[] }
@@ -85,6 +86,18 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
         diff: `+# ${LONG}\n+\n+${LONG_WORD}${LONG_WORD}\n`, body_md: `# ${LONG}\n\n${LONG_WORD}${LONG_WORD}\n`, why: LONG, solves: LONG, trigger: 'failure', evidence: [LONG_WORD, LONG_WORD], runs: 2,
       })
       await route.fulfill({ json: { ...real, pending: { branch: 'brain/pending', base: 'main', created_at: '2026-12-01T10:00:00Z', updating: false, error: null, ...(real.pending ?? {}), notes: [note(1), note(2), note(3)] } } })
+    })
+  }
+  if (pattern === '/r/:repo/lab/:id?') {
+    // the Lab is off in the fake server: switch its toggle on in the answer of /api/features and show the many-items list
+    await page.route((u) => u.pathname === '/api/features', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const real = (await (await route.fetch()).json()) as { toggles: { name: string; state: string }[] }
+      await route.fulfill({ json: { ...real, toggles: real.toggles.map((t) => (t.name === 'mifal-1384-lab' ? { ...t, state: 'on' } : t)) } })
+    })
+    await page.route((u) => u.pathname === '/api/repos/alpha/lab/experiments', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      await route.fulfill({ json: MANY })
     })
   }
   if (pattern === '/r/:repo/daily') {

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Hint } from '@/components/hint'
 import { Link, useLocation } from 'react-router'
 import { isNavActive, NavBadge, tabBarNav, TogglesDot, useLastRepoInfo, useInboxCount, useNavRepo, useTriageCount, usePendingKnowledge } from '@/components/app-nav'
+import { useLabOn } from '@/features/lab/toggle'
 import { MoreSheet } from '@/components/more-sheet'
 import { cn } from '@/lib/utils'
 
@@ -29,6 +30,7 @@ export function MobileTabBar() {
   const pending = usePendingKnowledge(repo)
   const inbox = useInboxCount()
   const triage = useTriageCount()
+  const lab = useLabOn() === true
   const navRef = useRef<HTMLElement>(null)
   const hidden = hasOwnMobileChrome(pathname)
   // publish the bar's real height (safe area included) so a full-height page sizes from it, not from a constant
@@ -43,7 +45,7 @@ export function MobileTabBar() {
     return () => { ro.disconnect(); root.style.removeProperty('--tabbar-h') }
   }, [hidden])
   if (hidden) return null
-  const { tabs, sheet } = tabBarNav(repo, last, pending, inbox, triage)
+  const { tabs, sheet } = tabBarNav(repo, last, pending, inbox, triage, lab)
   return (
     <nav
       ref={navRef}

@@ -533,6 +533,16 @@ def progress(row: LabExperimentRow, jobs: list[LabJobRow]) -> dict[str, int]:
     return {"tickets": row.tickets or 0, "counted": counted, "left_out": len(_tickets_left_out(row))}
 
 
+def list_progress(engine: Engine, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sets `progress` on the items of the list: the counts of a running or paused Trial of the Planner, None for the rest."""
+    for item in items:
+        item["progress"] = None
+        if item["mode"] == "trial" and item["step"] == "planner" and item["state"] in ("running", "paused"):
+            row = lab.get_row(engine, item["id"])
+            item["progress"] = progress(row, lab_budget.jobs_of(engine, item["id"]))
+    return items
+
+
 def ticket_plans(row: LabExperimentRow, jobs: list[LabJobRow], ticket: int) -> dict[str, Any]:
     """Both plans of one ticket with their measures (`GET .../tickets/<n>`). The caller has checked that the Trial ended."""
     entries = {int(e["ticket"]): e for e in _entries(row)}

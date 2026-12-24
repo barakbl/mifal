@@ -66,6 +66,7 @@ export function MoreSheet({ items, pathname, tabClass, activeClass }: { items: N
                     onClick={() => setOpen(false)}
                     aria-current={current ? 'page' : undefined}
                     data-testid={`sheet-${item.id}`}
+                    data-action={item.action}
                     className={cn(
                       'flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium outline-none transition-colors active:bg-muted focus-visible:bg-muted',
                       current ? 'bg-muted/60 text-foreground' : 'text-foreground/80',
