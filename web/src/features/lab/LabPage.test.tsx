@@ -10,7 +10,7 @@ import LabPage from './LabPage'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), submitLabExperiment: vi.fn(), approveLabExperiment: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), submitLabExperiment: vi.fn(), approveLabExperiment: vi.fn(), stopLabExperiment: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -319,11 +319,49 @@ describe('LabPage', () => {
     })
 
     it('a running experiment has Approval done with its date and plan hash, and Run current', async () => {
-      await open(66, { state: 'running', locked_at: '2026-12-21T09:30:00+00:00', plan_hash: 'deadbeef', progress: { tickets: 20, counted: 7, left_out: 0 }, estimate: null, replicates: null })
+      await open(66, { state: 'running', locked_at: '2026-12-21T09:30:00+00:00', plan_hash: 'deadbeef', progress: { tickets: 20, counted: 7, left_out: 0, to_come: 13 }, estimate: null, replicates: null })
       expect(Array.from(document.querySelectorAll('[data-step]')).map((li) => li.getAttribute('data-kind'))).toEqual(['done', 'done', 'done', 'current', 'next'])
       expect(screen.getByTestId('lab-summary-approval')).toHaveTextContent('Signed by you, up to $26.00')
       expect(screen.getByTestId('lab-pane')).toHaveTextContent('7 of 20 tickets done')
-      expect(screen.getByTestId('lab-pane')).toHaveTextContent('mifal lab show 66')
+      expect(screen.getByTestId('lab-pane')).toHaveTextContent('Stop experiment')
+    })
+
+    it('stops a running experiment with a reason, stores the answer and says there is no verdict (R50)', async () => {
+      const live = { state: 'running' as const, locked_at: '2026-12-21T09:30:00+00:00', replicates: null, estimate: null, progress: { tickets: 20, counted: 7, left_out: 0, to_come: 13 } }
+      await open(66, live)
+      m.stopLabExperiment.mockResolvedValue(labDetail({ id: 66, ...live, state: 'stopped', stop_reason: 'the sides were wrong' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Stop experiment' }))
+      await userEvent.type(screen.getByLabelText('Why do you stop it?'), 'the sides were wrong')
+      await userEvent.click(screen.getByRole('button', { name: 'Stop the experiment' }))
+      expect(m.stopLabExperiment).toHaveBeenCalledExactlyOnceWith('widgets', 66, 'the sides were wrong')
+      expect(await screen.findByTestId('lab-notice')).toHaveTextContent('Experiment stopped. There is no verdict.')
+      expect(screen.queryByTestId('lab-stop-box')).toBeNull()
+    })
+
+    it('keeps the stop box and shows the refusal when the stop fails while the experiment still runs', async () => {
+      await open(66, { state: 'running', locked_at: '2026-12-21T09:30:00+00:00', replicates: null, estimate: null, progress: { tickets: 20, counted: 7, left_out: 0, to_come: 13 } })
+      m.stopLabExperiment.mockRejectedValue(new HttpError(500, 'error: the Lab did not answer. next: try again'))
+      await userEvent.click(screen.getByRole('button', { name: 'Stop experiment' }))
+      await userEvent.type(screen.getByLabelText('Why do you stop it?'), 'enough')
+      await userEvent.click(screen.getByRole('button', { name: 'Stop the experiment' }))
+      expect(await screen.findByTestId('lab-stop-error')).toHaveTextContent('the Lab did not answer')
+      expect(screen.getByLabelText('Why do you stop it?')).toHaveValue('enough')
+    })
+
+    it('shows the error view of a running experiment whose read failed: folded steps, the error in Run, no progress and no Stop (R15)', async () => {
+      m.getLabExperiment.mockRejectedValue(new HttpError(500, 'error: the Lab did not answer within 10 seconds'))
+      page('/66')
+      const box = await screen.findByTestId('lab-error')
+      expect(box).toHaveTextContent('The progress could not be loaded.')
+      expect(box).toHaveTextContent('The experiment itself goes on. Try again to see how far it is.')
+      expect(box).toHaveTextContent('error: the Lab did not answer within 10 seconds')
+      expect(Array.from(document.querySelectorAll('[data-step]')).map((li) => li.getAttribute('data-kind'))).toEqual(['done', 'done', 'done', 'current', 'next'])
+      expect(screen.queryByRole('button', { name: 'Stop experiment' })).toBeNull()
+      expect(screen.queryByTestId('lab-run-count')).toBeNull()
+      expect(screen.getByTestId('lab-summary-verdict')).toHaveTextContent('Opens when the experiment ends')
+      m.getLabExperiment.mockResolvedValue(labDetail({ id: 66, state: 'running', locked_at: '2026-12-21T09:30:00+00:00', replicates: null, estimate: null, progress: { tickets: 20, counted: 7, left_out: 0, to_come: 13 } }))
+      await userEvent.click(within(box).getByRole('button', { name: 'Try again' }))
+      expect(await screen.findByTestId('lab-run-count')).toHaveTextContent('7 of 20 tickets done')
     })
   })
 })

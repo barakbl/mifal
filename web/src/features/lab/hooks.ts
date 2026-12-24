@@ -88,3 +88,36 @@ export function useSaveDraft(repo: string, key: string, editId: number | null) {
     },
   })
 }
+
+/** Stop the experiment with the owner's reason. Like a move: the answer is stored and the list read again; an error reads both again,
+ *  because the experiment may have ended or been stopped meanwhile. */
+export function useStopExperiment(repo: string, id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (reason: string) => api.stopLabExperiment(repo, id, reason),
+    onSuccess: (detail) => {
+      qc.setQueryData(qk.labExperiment(repo, id), detail)
+      void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
+    },
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: qk.labExperiment(repo, id) })
+      void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
+    },
+  })
+}
+
+/**
+ * "New version with a larger budget" (R65): a new draft with the plan of this experiment, which stays paused. A replication has no
+ * versions: it gets a new replication of the same original with the same budget. Nothing is spent; the owner raises the budget in the
+ * form and signs again.
+ */
+export function useLargerBudget(repo: string, e: Pick<LabExperimentDetail, 'id' | 'replicates' | 'budget_usd'>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => (e.replicates != null ? api.createLabExperiment(repo, { replicates: e.replicates, budget_usd: e.budget_usd }) : api.newVersionLabExperiment(repo, e.id)),
+    onSuccess: (draft) => {
+      qc.setQueryData(qk.labExperiment(repo, draft.id), draft)
+      void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
+    },
+  })
+}

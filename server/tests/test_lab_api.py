@@ -215,7 +215,7 @@ def test_the_list_carries_the_money_booked_and_the_tickets_done_of_a_running_tri
     items = {i["id"]: i for i in body["items"]}
     assert items[draft]["spent_usd"] == 0.0 and items[draft]["progress"] is None
     assert items[running_id]["spent_usd"] == 1.5
-    assert items[running_id]["progress"] == {"tickets": 20, "counted": 0, "left_out": 0}
+    assert items[running_id]["progress"] == {"tickets": 20, "counted": 0, "left_out": 0, "to_come": 20}
     assert items[ended]["state"] == "counted" and items[ended]["progress"] is None
     assert body["count"]["chance_text"] == "1 Trial counted. By chance alone, about 1 in 20 Trials shows a difference that is not real."
     assert [i["id"] for i in client.get(L, params={"state": "draft"}).json()["items"]] == [draft]
@@ -251,7 +251,7 @@ def test_the_template_makes_the_self_check_draft_with_the_estimate_progress_and_
     assert d["self_check"] == "same_against_same" and d["state"] == "draft" and d["tickets"] == 20 and d["looks"] == [20]
     assert (d["min_difference"], d["budget_usd"], d["main_measure"]) == (0.1, 70, "file_match")
     assert d["change"]["a"] == d["change"]["b"] == {"model": "sonnet", "effort": "high"}
-    assert d["progress"] == {"tickets": 20, "counted": 0, "left_out": 0} and d["limit_note"].startswith("File match only says whether the plan named the right files.") and "older plan" in d["limit_note"]
+    assert d["progress"] == {"tickets": 20, "counted": 0, "left_out": 0, "to_come": 20} and d["limit_note"].startswith("File match only says whether the plan named the right files.") and "older plan" in d["limit_note"]
     assert d["estimate"]["usd"] is None and d["estimate"]["text"].startswith("no estimate")  # this repo has no past Planner steps
     assert client.get(f"{L}/{d['id']}").json()["limit_note"] == d["limit_note"]
     assert client.post(L, json={"template": "nope"}).status_code == 422
@@ -405,3 +405,69 @@ def test_the_exact_planner_body_of_the_wizard_makes_a_complete_draft_that_can_be
     assert r.status_code == 201, r.text
     assert r.json()["missing"] == []
     assert client.post(f"{L}/{r.json()['id']}/submit").json()["state"] == "waiting"
+
+
+def _set_tickets(client, i: int, entries: list[dict]) -> None:
+    from sqlmodel import Session
+
+    from mifal.db import LabExperimentRow
+
+    engine = ctx_of(client).engine
+    with Session(engine) as s:
+        row = s.get(LabExperimentRow, i)
+        lab._store(row, 7, entries)
+        s.add(row)
+        s.commit()
+
+
+def _finish_both(client, i: int, tickets: list[int]) -> None:
+    engine = ctx_of(client).engine
+    now = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+    lab_budget.add_jobs(engine, i, [JobSpec(f"t{t}:{s}:1", f"ticket {t}, {s.upper()}", 1.0) for t in tickets for s in "ab"], now)
+    for job in lab_budget.jobs_of(engine, i):
+        lab_budget.begin_job(engine, job.id, "api", now)
+        lab_budget.finish_job(engine, job.id, {}, 0.5, "api", now)
+
+
+def test_progress_says_how_many_tickets_are_still_to_come_before_the_pick_midway_and_after_a_reserve_took_a_place(client, on, runner):
+    """#1420: `to_come` is the tickets that still count and are not done, so a reserve that replaced a left-out one is in it."""
+    i = running(client)
+    assert client.get(f"{L}/{i}").json()["progress"] == {"tickets": 20, "counted": 0, "left_out": 0, "to_come": 20}  # no pick yet
+    entries = [{"ticket": n} for n in range(1, 21)]
+    _set_tickets(client, i, entries)
+    _finish_both(client, i, [1, 2, 3])
+    assert client.get(f"{L}/{i}").json()["progress"] == {"tickets": 20, "counted": 3, "left_out": 0, "to_come": 17}
+    entries[3] = {"ticket": 4, "left_out": "side A failed twice"}
+    entries.append({"ticket": 21})  # the reserve takes its place
+    _set_tickets(client, i, entries)
+    assert client.get(f"{L}/{i}").json()["progress"] == {"tickets": 20, "counted": 3, "left_out": 1, "to_come": 17}
+    entries[4] = {"ticket": 5, "left_out": "side B failed twice"}  # no reserve is left for this one
+    _set_tickets(client, i, entries)
+    listed = {x["id"]: x for x in client.get(L).json()["items"]}[i]
+    assert listed["progress"] == {"tickets": 20, "counted": 3, "left_out": 2, "to_come": 16}
+
+
+def _keys(value, found=None):
+    """Every key at any depth of a JSON body."""
+    found = set() if found is None else found
+    if isinstance(value, dict):
+        for k, v in value.items():
+            found.add(k)
+            _keys(v, found)
+    elif isinstance(value, list):
+        for v in value:
+            _keys(v, found)
+    return found
+
+
+def test_a_running_trial_shows_no_result_and_no_ticket_plan_in_the_list_or_the_detail(client, on, runner):
+    """R43 (#1420): the list and the detail of a running Trial with finished jobs carry no result, no verdict and no plan of a ticket."""
+    i = running(client)
+    _set_tickets(client, i, [{"ticket": n} for n in range(1, 21)])
+    _finish_both(client, i, [1, 2])
+    listed = {x["id"]: x for x in client.get(L).json()["items"]}[i]
+    detail = client.get(f"{L}/{i}").json()
+    for body in (listed, detail):
+        assert body["result"] is None and body["verdict"] is None
+        assert not _keys(body) & {"plan_md", "file_match", "files", "mean_difference", "merged_files", "recall", "precision"}
+    assert client.get(f"{L}/{i}/tickets/1").status_code == 409

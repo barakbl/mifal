@@ -504,6 +504,7 @@ def test_a_second_crash_leaves_the_ticket_out_and_a_reserve_takes_its_place(tmp_
         assert res["sides"][side]["failed_tries"] == 2 and res["sides"][side]["cost_usd"] == pytest.approx(5.0 + 0.4)
         row = lab.get_row(h.engine, i)
         assert lab_trial.ticket_plans(row, lab_budget.jobs_of(h.engine, i), t)["left_out"].startswith(f"side {side.upper()} failed twice")
+        assert lab_trial.progress(row, lab_budget.jobs_of(h.engine, i)) == {"tickets": 10, "counted": 10, "left_out": 1, "to_come": 0}
         await h.rt.stop()
 
     run(main())
@@ -660,7 +661,7 @@ def test_no_result_is_shown_before_the_trial_ends(tmp_path, monkeypatch):
         assert all(set(j) == {"key", "title", "status", "max_usd", "cost_usd", "billing", "error", "attempts"} for j in detail["jobs"]["items"])
         assert all("file_match" not in str(j) and "plan" not in str(j["title"]) for j in detail["jobs"]["items"])
         extra = lab_trial.extras(h.project, h.engine, row)
-        assert extra["progress"] == {"tickets": 10, "counted": 0, "left_out": 0} and extra["limit_note"] == lab_trial.LIMIT_NOTE
+        assert extra["progress"] == {"tickets": 10, "counted": 0, "left_out": 0, "to_come": 10} and extra["limit_note"] == lab_trial.LIMIT_NOTE
         assert extra["estimate"] is None  # a running Trial has no estimate any more
         pinned = lab.ticket_list(row)["planner"]["sides"]
         assert extra["sides"] == pinned and set(pinned) == {"a", "b"}  # the tickets are picked: the page shows what was pinned (#1419)

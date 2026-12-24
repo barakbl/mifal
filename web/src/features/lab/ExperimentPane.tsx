@@ -10,8 +10,9 @@ import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ErrorBox } from './ErrorBox'
 import { ExperimentTimeline } from './ExperimentTimeline'
-import { useApproveExperiment, useExperiment, useSubmitExperiment } from './hooks'
+import { useApproveExperiment, useExperiment, useStopExperiment, useSubmitExperiment } from './hooks'
 import { chipOf } from './lib'
+import { RunningError } from './RunningError'
 import { StateChip } from './StateChip'
 
 /** "← All experiments" below md, where the pane replaces the list; the desktop keeps the list beside it. */
@@ -43,8 +44,8 @@ const HINT_NOTHING_SPENT = 'Nothing was approved and nothing was spent. Try agai
 
 /**
  * The reading pane of one experiment: its header from the list row at once, then the timeline of Question, Plan, Approval, Run and
- * Verdict from the experiment's own read. A draft moves to approval, a waiting experiment is approved in a second step (R49); the run
- * and the verdict are filled by #1420 to #1422.
+ * Verdict from the experiment's own read. A draft moves to approval, a waiting experiment is approved in a second step (R49); a running
+ * or paused one shows its progress and can be stopped with a reason (#1420). The result of an ended experiment is #1421; a stopped one is #1422.
  */
 export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id: string; item: LabListItem | undefined; items: LabListItem[] | undefined }>(
   function ExperimentPane({ repo, id, item, items }, forwardedRef) {
@@ -52,6 +53,7 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
     const q = useExperiment(repo, id, item?.updated)
     const submit = useSubmitExperiment(repo, num ?? 0)
     const approve = useApproveExperiment(repo, num ?? 0)
+    const stop = useStopExperiment(repo, num ?? 0)
     const navigate = useNavigate()
     const [notice, setNotice] = useState('')
     const title = useRef<HTMLHeadingElement | null>(null)
@@ -100,7 +102,9 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
 
     const chip = chipOf(head)
     const amount = head.budget_usd == null ? '' : formatCost(head.budget_usd)
-    const moved = approve.error && e && e.state !== 'waiting' ? approve.error.message : submit.error && e && e.state !== 'draft' ? submit.error.message : ''
+    const live = e?.state === 'running' || e?.state === 'paused'
+    const stopMoved = stop.error && e && !live ? stop.error.message : ''
+    const moved = stopMoved || (approve.error && e && e.state !== 'waiting' ? approve.error.message : submit.error && e && e.state !== 'draft' ? submit.error.message : '')
 
     const onMove = () => {
       submit.mutate(undefined, { onSuccess: () => setNotice('Moved to approval. Nothing is spent until you sign.') })
@@ -108,6 +112,9 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
     const onApprove = () => {
       submit.reset()
       approve.mutate(undefined, { onSuccess: (d) => setNotice(`Approved up to ${d.budget_usd == null ? amount : formatCost(d.budget_usd)}. The plan is locked.`) })
+    }
+    const onStop = (reason: string) => {
+      stop.mutate(reason, { onSuccess: () => setNotice('Experiment stopped. There is no verdict.') })
     }
     const onNotNow = () => {
       toast('Still waiting for you. Nothing was spent.')
@@ -145,8 +152,11 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
               repo, items, onMove, onNotNow, onApprove,
               moving: submit.isPending, moveError: submit.error?.message ?? '',
               approving: approve.isPending, approveError: approve.error && e.state === 'waiting' ? approve.error.message : '',
+              onStop, stopping: stop.isPending, stopError: stop.error && live ? stop.error.message : '',
             }}
           />
+        ) : q.isError && !notFound && (head.state === 'running' || head.state === 'paused') && head.id === num ? (
+          <RunningError item={head as LabListItem} message={q.error?.message ?? ''} onRetry={retry} retrying={q.isFetching} />
         ) : q.isError && !notFound ? (
           <ErrorBox
             className="mt-6"
