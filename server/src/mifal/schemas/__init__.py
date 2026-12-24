@@ -1054,6 +1054,10 @@ from .challenge import ChallengeBudgetKind as ChallengeBudgetKind
 from .challenge import ChallengeCardFactCheck as ChallengeCardFactCheck
 from .challenge import ChallengeDroppedItem as ChallengeDroppedItem
 from .challenge import ChallengeStanding as ChallengeStanding
+from .lab import LabBench as LabBench
+from .lab import LabBenchGroup as LabBenchGroup
+from .lab import LabBenchLeftOut as LabBenchLeftOut
+from .lab import LabBenchUses as LabBenchUses
 from .lab import LabCount as LabCount
 from .lab import LabDecided as LabDecided
 from .lab import LabEvent as LabEvent

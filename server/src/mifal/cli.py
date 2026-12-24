@@ -2386,6 +2386,20 @@ def lab_list(
     _print_lines(format_lab_list(data, color=_color()))
 
 
+@lab_app.command("bench")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: how many runs can be replayed, the pool by size and area, how often tickets were used, and why other runs cannot be used (one sentence per reason); --json: {schema, runs, usable, groups[{size,area,tickets,unused,explore,trial}], uses[{times,tickets}], left_out[{reason,text,runs}]}", example="mifal lab bench --json", exit="0 ok, 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off")
+def lab_bench(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Show which old tickets a Planner Trial can replay (the pool), how often they were used, and why other runs cannot be used."""
+    from .cli_style import format_lab_bench
+
+    client = _issue_client(repo, url, home)
+    data = _lab(lambda: client.get("/lab/bench"))
+    if as_json:
+        _print_json(data)
+        return
+    _print_lines(format_lab_bench(data, color=_color()))
+
+
 @lab_app.command("show")
 @doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, events[], earlier[], replications[], ...}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off")
 def lab_show(number: LabArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:

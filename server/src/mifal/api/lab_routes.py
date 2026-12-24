@@ -7,13 +7,15 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Request
 
-from .. import lab
-from ..schemas import LabDecided, LabExperimentDetail, LabList
+from .. import lab, lab_bench
+from ..schemas import LabBench, LabDecided, LabExperimentDetail, LabList
 from .deps import ApiError, ctx_of, resolve_ctx
 from .fact_check_routes import from_agent
 from .manager_routes import person_of
 
 router = APIRouter(prefix="/api/repos/{repo}/lab/experiments", dependencies=[Depends(resolve_ctx)])
+
+bench_router = APIRouter(prefix="/api/repos/{repo}/lab", dependencies=[Depends(resolve_ctx)])
 
 Body_ = Annotated[Any, Body()]
 
@@ -136,3 +138,11 @@ def new_version(request: Request, repo: str, experiment_id: int) -> dict[str, An
         return _detail(request, lab.new_version(ctx_of(request).engine, repo, experiment_id, _who(request)))
     except lab.LabError as exc:
         raise _refused(exc) from exc
+
+
+@bench_router.get("/bench", response_model=LabBench)
+def bench(request: Request, repo: str) -> dict[str, Any]:
+    """#1387: the pool of old tickets a Planner Trial can replay, how often they were used, and why other runs cannot be used."""
+    _gate(request)
+    ctx = ctx_of(request)
+    return lab_bench.bench(ctx.project, ctx.engine, repo)

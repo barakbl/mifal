@@ -701,6 +701,10 @@ class AgentRequest:
     #: #739 (reviewers): the first `prompt_shared` characters of `prompt` are what every reviewer of a round shares; the SDK
     #: sends them as their own cacheable block, then the rest (0 = one block)
     prompt_shared: int = 0
+    #: #1387: the Lab's closed doors (`runtime.closed_doors.ClosedDoors`) for an agent that works in a clean copy of the repo;
+    #: `cwd` must be the copy. Set, the guard replaces every other hook, and there is no web and no plugin. None for every
+    #: other agent.
+    closed_doors: Any = None
     #: matching context for the fake runner
     ticket: str = ""
     attempt: int = 1
@@ -737,6 +741,8 @@ class AgentResult:
     unfinished_tests: list[str] = field(default_factory=list)
     #: #1349: the answer ended with the stop reason `schema_enforcement_failed` (Claude 5.6): no valid structured part
     schema_failed: bool = False
+    #: #1387: how many tool calls the Lab's closed doors refused (None: the request had no closed doors)
+    refused_calls: int | None = None
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,
