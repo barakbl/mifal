@@ -294,3 +294,45 @@ describe('InboxPage filters, empty and error states', () => {
     expect(await screen.findByTestId('inbox-row')).toBeInTheDocument()
   })
 })
+
+describe('InboxPage Lab entries (#1424)', () => {
+  const lab = (over: Parameters<typeof makeItem>[0] = {}) => makeItem({
+    id: 'lab1', kind: 'lab', action: 'review_experiment', issue_number: null, since: '2026-12-23T09:00:00+00:00', title: 'Does high effort help?',
+    link: '/r/widgets/lab/15', summary: 'Experiment 15 waits for your approval, up to $26.00.',
+    lab: { experiment_id: 15, question: 'Does high effort help?', budget_usd: 26, spent_usd: 0, verdict: null, result: null, change: null, min_difference: 0.05 }, ...over,
+  })
+
+  it('draws a waiting experiment with its number, date, spend limit, question and the promise, and opens its approval', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([lab()]))
+    open()
+    const row = within((await screen.findAllByTestId('inbox-row'))[0])
+    expect(row.getByTestId('inbox-kind')).toHaveTextContent('Lab, experiment 15 · 23 Dec 2026')
+    expect(row.getByTestId('inbox-title')).toHaveTextContent('Waits for your approval, up to $26.00')
+    expect(row.getByTestId('inbox-question')).toHaveTextContent('Does high effort help?')
+    expect(row.getByTestId('inbox-summary')).toHaveTextContent('Nothing is spent until you sign.')
+    const action = row.getByTestId('inbox-action')
+    expect(action).toHaveTextContent('Review and sign')
+    expect(action).toHaveAttribute('href', '/r/widgets/lab/15')
+    expect(action.className).toContain('bg-primary')
+  })
+
+  it('draws an ended experiment with its verdict and cost, and opens its result', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([lab({
+      id: 'lab2', action: 'read_verdict', link: '/r/widgets/lab/13',
+      lab: { experiment_id: 13, question: 'Does Sonnet beat Haiku?', budget_usd: 12, spent_usd: 9.84, verdict: 'leaning', result: { verdict: 'leaning', mean_difference: 0.04, low: -0.01, high: 0.09 } as never, change: null, min_difference: 0.05 },
+    })]))
+    open()
+    const row = within((await screen.findAllByTestId('inbox-row'))[0])
+    expect(row.getByTestId('inbox-title')).toHaveTextContent('Verdict: leaning to B')
+    expect(row.getByTestId('inbox-summary')).toHaveTextContent('It cost $9.84.')
+    expect(row.getByTestId('inbox-action')).toHaveTextContent('Read the verdict')
+    expect(row.getByTestId('inbox-action')).toHaveAttribute('href', '/r/widgets/lab/13')
+  })
+
+  it('makes no Lab request: the entry carries everything', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([lab()]))
+    open()
+    await screen.findAllByTestId('inbox-row')
+    expect(Object.keys(m).filter((k) => /lab/i.test(k))).toEqual([])
+  })
+})

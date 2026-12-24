@@ -541,3 +541,96 @@ def test_challenge_items_are_hidden_while_the_toggle_is_off(client, ctx):
     assert len(items(client, "challenge")) == 1
     features.set_feature(h, ch.TOGGLE, "off", by="test")
     assert items(client, "challenge") == []
+
+
+# ---- #1424: Lab entries ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def lab_on():
+    from mifal import features, lab
+    from mifal.home import Home, home_dir
+
+    features.set_feature(Home(home_dir()), lab.TOGGLE, "on", by="test")
+
+
+def _experiment(ctx, *, state: str = "waiting", self_check: str = "", repo: str | None = None, **kw) -> int:
+    """A Trial in `state`, written the way the Lab's own moves leave it."""
+    import yaml
+
+    from mifal import lab
+    from mifal.db import LabExperimentRow
+
+    row = lab.create(ctx.engine, ctx.id, {**yaml.safe_load(lab.TEMPLATE), **kw}, "owner")
+    with Session(ctx.engine) as s:
+        fresh = s.get(LabExperimentRow, row.id)
+        fresh.state, fresh.self_check = state, self_check
+        if repo is not None:
+            fresh.repo = repo
+        s.add(fresh)
+        s.commit()
+        return fresh.id
+
+
+def test_a_waiting_experiment_is_a_lab_item_with_its_budget_and_link(client, ctx, lab_on):
+    n = _experiment(ctx, budget_usd=26)
+    [got] = items(client, "lab")
+    assert got["action"] == "review_experiment" and got["link"] == f"/r/{ctx.id}/lab/{n}"
+    assert got["lab"]["experiment_id"] == n and got["lab"]["budget_usd"] == 26 and got["lab"]["spent_usd"] == 0
+    assert got["lab"]["verdict"] is None and got["title"] == got["lab"]["question"] and got["since"]
+    assert got["summary"] == f"Experiment {n} waits for your approval, up to $26.00. Nothing is spent until you sign."
+
+
+def test_a_draft_is_no_lab_item(client, ctx, lab_on):
+    _experiment(ctx, state="draft")
+    assert items(client, "lab") == []
+
+
+def test_an_approved_or_stopped_experiment_leaves_the_list(client, ctx, lab_on):
+    from mifal import lab
+
+    a, b = _experiment(ctx), _experiment(ctx)
+    assert {i["lab"]["experiment_id"] for i in items(client, "lab")} == {a, b}
+    lab.stop(ctx.engine, ctx.id, a, "enough", "owner")
+    with Session(ctx.engine) as s:
+        from mifal.db import LabExperimentRow
+
+        row = s.get(LabExperimentRow, b)
+        row.state = "running"
+        s.add(row)
+        s.commit()
+    assert items(client, "lab") == []
+
+
+def test_a_counted_experiment_asks_to_read_the_verdict_until_it_is_decided(client, ctx, lab_on):
+    from mifal import lab
+
+    n = _experiment(ctx, state="running")
+    lab.finish(ctx.engine, n, "clear", {"main": {"difference": 0.095}})
+    [got] = items(client, "lab")
+    assert got["action"] == "read_verdict" and got["lab"]["verdict"] == "clear" and got["lab"]["result"] == {"main": {"difference": 0.095}}
+    assert got["summary"] == f"Experiment {n} has a verdict and waits for your decision."
+    lab.decide(ctx.engine, ctx.id, n, "adopted", "good", "owner")
+    assert items(client, "lab") == []
+
+
+def test_a_counted_self_check_is_no_item_but_a_waiting_one_is(client, ctx, lab_on):
+    _experiment(ctx, state="counted", self_check="same_against_same")
+    assert items(client, "lab") == []
+    n = _experiment(ctx, state="waiting", self_check="same_against_same")
+    assert [i["lab"]["experiment_id"] for i in items(client, "lab")] == [n]
+
+
+def test_lab_items_are_hidden_while_the_toggle_is_off(client, ctx, lab_on):
+    from mifal import features, lab
+    from mifal.home import Home, home_dir
+
+    _experiment(ctx)
+    assert len(items(client, "lab")) == 1
+    features.set_feature(Home(home_dir()), lab.TOGGLE, "off", by="test")
+    assert items(client, "lab") == []
+
+
+def test_another_repos_experiments_are_not_listed(client, ctx, lab_on):
+    _experiment(ctx, repo="somewhere-else")
+    assert items(client, "lab") == []

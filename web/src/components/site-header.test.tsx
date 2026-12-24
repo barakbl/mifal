@@ -5,14 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '@/app/theme'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api/client'
+import { featuresOn } from '@/test/features'
 import { REPOS } from '@/test/repos'
 import { SiteHeader } from './site-header'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn() } }
 })
 const listRepos = api.listRepos as unknown as ReturnType<typeof vi.fn>
+const getFeatures = api.getFeatures as unknown as ReturnType<typeof vi.fn>
 
 function setup(path: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -36,6 +38,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
   listRepos.mockResolvedValue(REPOS)
+  getFeatures.mockResolvedValue(featuresOn())
 })
 
 describe('SiteHeader crumb', () => {
@@ -75,5 +78,15 @@ describe('SiteHeader logo and quick add', () => {
     await screen.findByTestId('repo-switcher')
     await vi.waitFor(() => expect(container.querySelector('a[data-action="nav"]')).toHaveAttribute('href', '/r/test/ideas'))
     expect(screen.queryByTestId('quick-add-idea')).toBeNull()
+  })
+})
+
+describe('SiteHeader logo with the Lab on (#1424)', () => {
+  it('opens the Inbox with data-action="home" while mifal-1384-lab is on', async () => {
+    getFeatures.mockResolvedValue(featuresOn('mifal-1384-lab'))
+    const { container } = setup('/r/test/workflows')
+    await vi.waitFor(() => expect(container.querySelector('a[data-action="home"]')).toHaveAttribute('href', '/inbox'))
+    expect(container.querySelector('a[data-action="home"]')).toHaveAttribute('aria-label', 'mifal: Inbox')
+    expect(container.querySelector('a[data-action="nav"]')).toBeNull()
   })
 })

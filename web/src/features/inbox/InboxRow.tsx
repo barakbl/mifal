@@ -1,4 +1,4 @@
-import { BookOpenIcon, ChartNoAxesGanttIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, GitPullRequestArrowIcon, GlobeIcon, HourglassIcon, LoaderCircleIcon, MessageSquareIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
+import { BookOpenIcon, ChartNoAxesGanttIcon, CheckIcon, CircleAlertIcon, CircleHelpIcon, CompassIcon, FlaskConicalIcon, GitPullRequestArrowIcon, GlobeIcon, HourglassIcon, LoaderCircleIcon, MessageSquareIcon, PackageIcon, PauseIcon, SettingsIcon, WrenchIcon, type LucideIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import { StepTimeButtons } from '@/features/review/StepTimePanel'
 import { ReviewCard, type SendBackBody } from '@/features/review/card/ReviewCard'
 import { ChallengerRow } from './ChallengerRow'
+import { LabRow } from './LabRow'
 import { ManagerChat } from './ManagerChat'
 import { KIND_LABEL, waitingLabel } from './lib'
 import { isOneClick, type ManagerOp, type RowState } from './useAttentionAction'
@@ -40,6 +41,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   challenge: { icon: CircleHelpIcon, cls: 'text-brand' },
   challenger_action: { icon: CircleHelpIcon, cls: 'text-brand' },
   tip_compare: { icon: ChartNoAxesGanttIcon, cls: 'text-brand' },
+  lab: { icon: FlaskConicalIcon, cls: 'text-brand' },
 }
 
 const ACTION_LABEL: Record<AttentionAction, string> = {
@@ -61,6 +63,8 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   review_challenge: 'Review',
   undo_challenger_action: 'Open',
   more_time: 'Give more time',
+  review_experiment: 'Review and sign',
+  read_verdict: 'Read the verdict',
 }
 
 export function actionLabel(item: AttentionItem): string {
@@ -382,7 +386,8 @@ function PlainRow({ item, now, state, onRun, onApplied, discussing: openProp, on
   )
 }
 
-/** A Challenger item (#1203) has its own look; every other kind keeps the plain row. */
+/** A Challenger item (#1203) and a Lab item (#1424) have their own look; every other kind keeps the plain row. */
 export function InboxRow(props: Props) {
+  if (props.item.lab) return <LabRow item={props.item} now={props.now} />
   return props.item.challenger ? <ChallengerRow item={props.item} now={props.now} /> : <PlainRow {...props} />
 }

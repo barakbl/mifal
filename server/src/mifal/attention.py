@@ -27,7 +27,7 @@ from .runtime import integration
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import (
     AttentionChallenger,
-    AttentionCounts, AttentionItem, AttentionList, AttentionOption, AttentionPromotion, MergeRules, ModelEffort,
+    AttentionCounts, AttentionItem, AttentionLab, AttentionList, AttentionOption, AttentionPromotion, MergeRules, ModelEffort,
 )
 
 if TYPE_CHECKING:
@@ -728,6 +728,39 @@ def _challenger_action_items(ctx: RepoContext, name: str) -> list[AttentionItem]
     ]
 
 
+def _lab_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """#1424: an experiment that waits for approval, or ended with a verdict and no decision. Nothing while `mifal-1384-lab`
+    is off."""
+    from . import lab, lab_budget
+
+    if not lab.enabled(ctx.project.home):
+        return []
+    rows = lab.owner_rows(ctx.engine, ctx.id)
+    if not rows:
+        return []
+    spent = lab_budget.spent_by(ctx.engine, [r.id or 0 for r in rows])
+    out = []
+    for row in rows:
+        v = lab.view(row)
+        waiting = row.state == "waiting"
+        number = row.id or 0
+        if waiting:
+            budget = f", up to ${row.budget_usd:.2f}" if row.budget_usd is not None else ""
+            summary = f"Experiment {number} waits for your approval{budget}. Nothing is spent until you sign."
+        else:
+            summary = f"Experiment {number} has a verdict and waits for your decision."
+        out.append(AttentionItem(
+            id=_id("lab", ctx.id, number, row.state), kind="lab", repo=ctx.id, repo_name=name, title=row.question or "",
+            since=row.updated or None, summary=summary, action="review_experiment" if waiting else "read_verdict",
+            link=repo_link(ctx.id, f"/lab/{number}"),
+            lab=AttentionLab(
+                experiment_id=number, question=row.question or "", budget_usd=row.budget_usd, spent_usd=spent.get(number, 0.0),
+                verdict=row.verdict, result=v["result"], change=v["change"], min_difference=v.get("min_difference"),
+            ),
+        ))
+    return out
+
+
 def _manager_kind(row: Any) -> str:
     """`brain_recurring` for the "fix the source" offer (a fact the brain keeps re-learning), else `manager`."""
     if row.kind == "track_record" and store_detail(row).get("track_record") == "brain_recurring":
@@ -837,7 +870,8 @@ def build_repo(
                       ("stubs", lambda: _stub_items(ctx, name)),
                       ("flaky_env", lambda: _flaky_env_items(ctx, name)),
                       ("challenges", lambda: _challenge_items(ctx, name)),
-                      ("challenger actions", lambda: _challenger_action_items(ctx, name))):
+                      ("challenger actions", lambda: _challenger_action_items(ctx, name)),
+                      ("lab", lambda: _lab_items(ctx, name))):
         try:
             out.extend(fn())
         except Exception:
