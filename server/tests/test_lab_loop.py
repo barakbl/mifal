@@ -275,7 +275,8 @@ def test_with_no_wait_a_resumed_ticket_that_is_still_queued_holds_the_lab_until_
         h = make(tmp_path, loops=("scheduler", "lab"), runtime_settings={"max_concurrent": 2})
         clock = Clock(datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc))
         h.rt.usage_limit = UsageLimit(clock)
-        agent = LimitedAgent(h.agents, "Coder", clock=clock)
+        # both runs are at their Coder before the limit begins: neither slips past it, neither waits queued
+        agent = LimitedAgent(h.agents, "Coder", times=2, clock=clock, together=2)
         held = asyncio.Event()
         release = asyncio.Event()
         real = h.agents
