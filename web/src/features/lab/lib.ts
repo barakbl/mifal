@@ -148,7 +148,7 @@ function rawSide(change: LabChange, which: 'a' | 'b'): LabSide {
   return change.field === 'planner_effort' ? { model: null, effort: v } : { model: v, effort: null }
 }
 
-/** What differs on one side, by the field that names it: "High effort", "Opus 5.6" or "Opus 5.6, high effort". '' without a change. */
+/** What differs on one side, by the field that names it: "High effort", a model name, or a model name with its effort. '' without a change. */
 export function sideName(change: LabChange | null, sides: LabSides | null, which: 'a' | 'b'): string {
   if (!change || !change.field) return ''
   const side = sides?.[which] ?? rawSide(change, which)
