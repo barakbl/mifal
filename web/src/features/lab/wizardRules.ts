@@ -125,9 +125,10 @@ export type DraftBody = Record<string, unknown>
  * The body of the request. A new Planner draft carries the whole plan; an edit sends the fields the form shows, and `looks` only
  * when the tickets changed and `main_measure` only when the draft has none, so what was written elsewhere stays.
  */
-export function toBody(f: WizardForm, draft?: LabExperimentDetail | null): DraftBody {
+export function toBody(f: WizardForm, draft?: LabExperimentDetail | null, replicates: number | null = null): DraftBody {
   const tickets = Number(f.tickets.trim())
   const budget_usd = Number(f.budget_usd.trim())
+  if (replicates !== null) return { replicates, budget_usd } // a repeat that is saved as a replication (#1422): the plan is its original's
   if (draft && draft.replicates !== null) return { budget_usd } // a replication keeps the plan of its original
   if (f.kind === 'self_check') {
     const own = { model: f.model, effort: f.effort, tickets, budget_usd }
@@ -159,13 +160,15 @@ const STEP_OF_FIELD: Record<string, StepId> = { question: 'kind', background: 'k
 /**
  * A draft as the form shows it, opened at the first step with a gap (else the last); null when the form cannot show it without losing
  * something: an Explore, a change of model and effort together, a change whose sides are unknown, or settings that differ where the
- * form has one for both sides. A replication is read as far as it goes: only its budget can change.
+ * form has one for both sides. A replication is read as far as it goes: only its budget can change. `bare` skips the sides, for a
+ * repeat that asks only the budget and never shows them.
  */
-export function fromDraft(d: LabExperimentDetail): WizardForm | null {
+export function fromDraft(d: LabExperimentDetail, ended = false, bare = false): WizardForm | null {
   if (d.mode !== 'trial') return null
   const f = blank()
   const self = !!d.self_check
-  const replication = d.replicates !== null
+  // a replication draft is read as far as it goes; an ended one (a source to repeat, #1422) has its sides resolved and is read in full
+  const replication = d.replicates !== null && !ended
   f.kind = self ? 'self_check' : 'planner'
   f.tickets = text(d.tickets)
   f.budget_usd = text(d.budget_usd)
@@ -181,7 +184,8 @@ export function fromDraft(d: LabExperimentDetail): WizardForm | null {
     if (d.change) {
       const field = d.change.field
       const s = d.sides
-      if (!replication) {
+      // bare: the sides are not mapped (a repeat that asks only the budget never shows them, #1422)
+      if (!replication && !bare) {
         if ((field !== 'planner_effort' && field !== 'planner_model') || !s || !s.a.model || !s.b.model || !s.a.effort || !s.b.effort) return null
         if (field === 'planner_effort') {
           if (s.a.model !== s.b.model) return null
@@ -201,10 +205,53 @@ export function fromDraft(d: LabExperimentDetail): WizardForm | null {
   return f
 }
 
+// -- Repeat on other tickets (#1422) ----------------------------------------------------------------------------------------------
+
+/** What "Repeat on other tickets" opens: the form prefilled from an ended experiment. */
+export interface Repeat {
+  /** the experiment that is repeated */
+  id: number
+  /** set: the draft is saved as a replication of this experiment and only the budget is asked; null: it is saved as a new draft */
+  replicates: number | null
+  form: WizardForm
+  /** the plan cannot be shown in the form (a change of model and effort together): only the budget step is shown, no summaries of the plan */
+  bare: boolean
+  /** the line under the title, `id="repeat-note"` */
+  note: string
+}
+
+/**
+ * The form for repeating an ended experiment, or null when it needs the whole plan in the form and the form cannot show it (an
+ * Explore; a stopped Trial or a self-check whose change is model and effort together). A counted or decided Trial, and any replication
+ * (it repeats its original), become a replication: the server fixes its plan, so only the budget is asked and a plan the form cannot
+ * show (model and effort together) is simply not shown (`bare`). The server refuses to replicate a stopped Trial and a self-check, so
+ * those fill the normal wizard and become a new draft; a stopped Trial names the old one in its background.
+ */
+export function repeatOf(d: LabExperimentDetail): Repeat | null {
+  const self = !!d.self_check
+  const replicates = self ? null : d.replicates ?? (d.state === 'stopped' ? null : d.id)
+  let form = fromDraft(d, true)
+  let bare = false
+  if (!form && replicates !== null && d.mode === 'trial') {
+    form = fromDraft(d, true, true)
+    bare = form !== null
+  }
+  if (!form) return null
+  form.at = form.max = stepsOf(form).length - 1 // the last step: only the size and the limit are left to answer
+  if (!self && d.replicates === null && d.state === 'stopped') {
+    const base = form.background.trim() === NOTHING_KNOWN ? '' : form.background.trim()
+    const reason = d.stop_reason.trim()
+    form.background = [base, `Repeats experiment ${d.id}, which was stopped${reason ? `: ${reason}` : ''}`].filter(Boolean).join('\n\n')
+  }
+  const pick = replicates !== null ? 'The Lab picks tickets that were not used there.' : 'The Lab picks the least-used tickets first.'
+  return { id: d.id, replicates, form, bare, note: `The plan is filled in from experiment ${d.id}. ${pick}` }
+}
+
 // -- the text kept while the owner is away --------------------------------------------------------------------------------------
 
 const memory = new Map<string, string>()
-export const keptKey = (repo: string, edit: number | null) => `mifal.lab.form.${repo}.${edit === null ? 'new' : `edit.${edit}`}`
+export const keptKey = (repo: string, edit: number | null, repeat: number | null = null) =>
+  `mifal.lab.form.${repo}.${repeat !== null ? `repeat.${repeat}` : edit === null ? 'new' : `edit.${edit}`}`
 
 const STRINGS = ['question', 'background', 'model', 'effort', 'a', 'b', 'h1', 'h0', 'min_difference', 'tickets', 'budget_usd'] as const
 function isForm(v: unknown): v is WizardForm {

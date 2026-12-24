@@ -1,7 +1,7 @@
 // The words of a result (#1421). Pure: the verdict, the counts, the range and the money come from the server; this file only chooses
 // the sentences. docs/lab.md has the verdicts. It computes no statistic: a point is the server's fraction x 100.
 import { formatCost } from '@/lib/format-run'
-import type { LabExperimentDetail, LabResult } from '@/lib/api/types'
+import type { LabExperimentDetail, LabResult, LabTicketRow } from '@/lib/api/types'
 import { selfCheckName, sideName, verdictName } from './lib'
 
 const MINUS = '\u2212'
@@ -131,3 +131,21 @@ export function ticketsLine(r: LabResult): string {
 export function runSummary(r: LabResult, spent: number | null | undefined): string {
   return `${plural(r.n, 'ticket', 'tickets')} counted${spent == null ? '' : `, ${formatCost(spent)} spent`}`
 }
+
+/** The tickets of an ended Trial as the server listed them: counted first, then left out. */
+export const countedRows = (rows: LabTicketRow[]) => rows.filter((r) => !r.left_out)
+export const leftOutRows = (rows: LabTicketRow[]) => rows.filter((r) => !!r.left_out)
+
+/** "16 counted, 1 ticket left out." */
+export function rowsLine(rows: LabTicketRow[]): string {
+  const out = leftOutRows(rows).length
+  return `${countedRows(rows).length} counted, ${out === 0 ? 'none left out' : `${plural(out, 'ticket', 'tickets')} left out`}.`
+}
+
+/** "5 tickets counted, $7.17 spent" for the folded Run step of a stopped Trial, which has no result to count from. */
+export function stoppedRunSummary(rows: LabTicketRow[], spent: number | null | undefined): string {
+  return `${plural(countedRows(rows).length, 'ticket', 'tickets')} counted${spent == null ? '' : `, ${formatCost(spent)} spent`}`
+}
+
+/** "B better", "Equal", "B worse": B against A, by the server's outcome. */
+export const OUTCOME_WORDS = { better: 'B better', equal: 'Equal', worse: 'B worse' } as const

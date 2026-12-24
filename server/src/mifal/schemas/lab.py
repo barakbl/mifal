@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from .lab_trial import LabEstimate, LabProgress, LabSides
+from .lab_trial import LabEstimate, LabProgress, LabSides, LabStoppedSides, LabTicketRow
 
 
 class LabExperiment(BaseModel):
@@ -114,6 +114,10 @@ class LabExperimentDetail(LabExperiment):
     sides: LabSides | None = None
     #: #1419: the plan fields a draft still lacks, by the rule of submit; empty in every other state
     missing: list[str] = []
+    #: #1422: a Trial of the Planner that is counted, decided or stopped: the counted tickets, then the ones left out; null otherwise
+    ticket_rows: list[LabTicketRow] | None = None
+    #: #1422: the averages of a stopped Trial that counted a ticket; null otherwise
+    stopped_sides: LabStoppedSides | None = None
 
 
 class LabDecided(LabExperimentDetail):

@@ -26,7 +26,7 @@ from mifal.models import OPUS, SONNET
 from mifal.runtime import lab_loop
 from mifal.runtime.ports import AgentRequest, AgentResult
 from mifal.runtime.usage_limit import UsageLimit
-from mifal.schemas import LabTicketPlans
+from mifal.schemas import LabStoppedSides, LabTicketPlans, LabTicketRow
 
 NOON = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
 PLAN = "# Plan\n\n" + "Change the files named below, then test them. " * 12
@@ -663,6 +663,7 @@ def test_no_result_is_shown_before_the_trial_ends(tmp_path, monkeypatch):
         extra = lab_trial.extras(h.project, h.engine, row)
         assert extra["progress"] == {"tickets": 10, "counted": 0, "left_out": 0, "to_come": 10} and extra["limit_note"] == lab_trial.LIMIT_NOTE
         assert extra["estimate"] is None  # a running Trial has no estimate any more
+        assert extra["ticket_rows"] is None and extra["stopped_sides"] is None  # #1422: nothing per ticket until it has ended
         pinned = lab.ticket_list(row)["planner"]["sides"]
         assert extra["sides"] == pinned and set(pinned) == {"a", "b"}  # the tickets are picked: the page shows what was pinned (#1419)
         agent.release.set()
@@ -670,6 +671,84 @@ def test_no_result_is_shown_before_the_trial_ends(tmp_path, monkeypatch):
         await h.rt.stop()
 
     run(main())
+
+
+def _titled(h: Harness, numbers: list[int]) -> None:
+    with Session(h.engine) as s:
+        for n in numbers:
+            s.add(IssueRow(number=n, title=f"Ticket {n} title"))
+        s.commit()
+
+
+@pytest.mark.timeout(240)
+def test_a_counted_trial_lists_its_tickets_with_titles_outcomes_and_the_hits_of_each_plan(tmp_path, monkeypatch):
+    async def main():
+        h, world, agent = make(tmp_path, monkeypatch, tickets=14)
+        agent.files[SONNET] = lambda t: ["server/other.py"] if t % 3 == 0 else world.merged[t]  # A misses: B is better
+        agent.files[OPUS] = lambda t: ["server/other.py"] if t % 3 == 1 else world.merged[t]  # B misses: B is worse
+        _titled(h, list(range(1, 8)))
+        i = trial(h)
+        await h.rt.start()
+        await until(lambda: state(h, i) == "counted", "the Trial counts")
+        row = lab.get_row(h.engine, i)
+        extra = lab_trial.extras(h.project, h.engine, row)
+        rows = extra["ticket_rows"]
+        res = result(h, i)
+        assert [r["ticket"] for r in rows] == [r["ticket"] for r in res["rows"]]  # the order of the list
+        for r in rows:
+            LabTicketRow.model_validate(r)
+            assert r["title"] == (f"Ticket {r['ticket']} title" if r["ticket"] <= 7 else "")  # an unknown ticket has no title
+            assert r["outcome"] == ("better" if r["ticket"] % 3 == 0 else "worse" if r["ticket"] % 3 == 1 else "equal")
+            assert r["left_out"] is None
+        counts = res["counts"]
+        assert [sum(r["outcome"] == k for r in rows) for k in ("better", "worse", "equal")] == [counts["b_better"], counts["a_better"], counts["equal"]]
+        assert extra["stopped_sides"] is None  # a counted Trial has its result
+        t = rows[0]["ticket"]
+        plans = lab_trial.ticket_plans(row, lab_budget.jobs_of(h.engine, i), t)
+        LabTicketPlans.model_validate(plans)
+        assert plans["a"]["hit"] == (sorted(world.merged[t]) if t % 3 != 0 else []) and plans["b"]["hit"] == (sorted(world.merged[t]) if t % 3 != 1 else [])
+        await h.rt.stop()
+
+    run(main())
+
+
+@pytest.mark.timeout(240)
+def test_a_stopped_trial_lists_what_it_counted_then_the_left_out_tickets_and_has_its_own_averages(tmp_path, monkeypatch):
+    async def main():
+        h, world, agent = make(tmp_path, monkeypatch, tickets=20)
+        for k in (1, 3, 4):  # three tickets crash twice: more than 1 in 5 of 10 are left out
+            agent.script[(k, 1)] = agent.script[(k, 2)] = "crash"
+        _titled(h, list(range(1, 21)))
+        i = trial(h, tickets=10)
+        await h.rt.start()
+        await until(lambda: state(h, i) == "stopped", "the Trial stops")
+        row = lab.get_row(h.engine, i)
+        assert row.result_json in ("", None, "null")  # a stopped Trial has no result: the averages come from the jobs
+        extra = lab_trial.extras(h.project, h.engine, row)
+        rows = extra["ticket_rows"]
+        out = [r for r in rows if r["left_out"]]
+        assert len(out) == 3 and rows[-3:] == out  # the left-out tickets come last
+        assert all(r["a"] is None and r["b"] is None and r["outcome"] is None and r["title"].startswith("Ticket ") for r in out)
+        assert all(r["left_out"].startswith("side ") and "failed twice" in r["left_out"] for r in out)
+        counted = [r for r in rows if not r["left_out"]]
+        assert counted and all(r["outcome"] == "equal" for r in counted)
+        LabStoppedSides.model_validate(extra["stopped_sides"])
+        a, b = extra["stopped_sides"]["a"], extra["stopped_sides"]["b"]
+        assert a["tickets"] == b["tickets"] == len(counted) and a["mean_file_match"] == 1.0
+        assert a["cost_usd"] >= a["tickets"] * 0.5 and a["mean_cost_usd"] == 0.5 and a["mean_minutes"] == 2.0
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_trial_stopped_before_it_started_has_no_rows_and_no_sides(tmp_path, monkeypatch):
+    h, _world, _agent = make(tmp_path, monkeypatch, tickets=14)
+    i = trial(h)
+    lab.stop(h.engine, REPO, i, "not now", "owner")
+    row = lab.get_row(h.engine, i)
+    assert row.state == "stopped"
+    extra = lab_trial.extras(h.project, h.engine, row)
+    assert not extra["ticket_rows"] and extra["stopped_sides"] is None
 
 
 # -- restart ---------------------------------------------------------------------------------------------------------------

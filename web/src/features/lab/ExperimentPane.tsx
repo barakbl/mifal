@@ -5,12 +5,12 @@ import { toast } from 'sonner'
 import { Skeleton } from '@/components/ui/skeleton'
 import { HttpError } from '@/lib/api/client'
 import { formatCost } from '@/lib/format-run'
-import type { LabExperimentDetail, LabListItem } from '@/lib/api/types'
+import type { LabDecided, LabDecision, LabExperimentDetail, LabListItem } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ErrorBox } from './ErrorBox'
 import { ExperimentTimeline } from './ExperimentTimeline'
-import { useApproveExperiment, useExperiment, useStopExperiment, useSubmitExperiment } from './hooks'
+import { useApproveExperiment, useDecideExperiment, useExperiment, useStopExperiment, useSubmitExperiment } from './hooks'
 import { chipOf } from './lib'
 import { RunningError } from './RunningError'
 import { StateChip } from './StateChip'
@@ -53,6 +53,7 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
     const q = useExperiment(repo, id, item?.updated)
     const submit = useSubmitExperiment(repo, num ?? 0)
     const approve = useApproveExperiment(repo, num ?? 0)
+    const decide = useDecideExperiment(repo, num ?? 0)
     const stop = useStopExperiment(repo, num ?? 0)
     const navigate = useNavigate()
     const [notice, setNotice] = useState('')
@@ -102,9 +103,13 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
 
     const chip = chipOf(head)
     const amount = head.budget_usd == null ? '' : formatCost(head.budget_usd)
+    // a refused move after the experiment went on (approved, decided or stopped meanwhile) shows under the title; the move's own box is gone by then
     const live = e?.state === 'running' || e?.state === 'paused'
     const stopMoved = stop.error && e && !live ? stop.error.message : ''
-    const moved = stopMoved || (approve.error && e && e.state !== 'waiting' ? approve.error.message : submit.error && e && e.state !== 'draft' ? submit.error.message : '')
+    const moved = stopMoved
+      || (approve.error && e && e.state !== 'waiting' ? approve.error.message
+        : submit.error && e && e.state !== 'draft' ? submit.error.message
+          : decide.error && e && e.state !== 'counted' ? decide.error.message : '')
 
     const onMove = () => {
       submit.mutate(undefined, { onSuccess: () => setNotice('Moved to approval. Nothing is spent until you sign.') })
@@ -112,6 +117,11 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
     const onApprove = () => {
       submit.reset()
       approve.mutate(undefined, { onSuccess: (d) => setNotice(`Approved up to ${d.budget_usd == null ? amount : formatCost(d.budget_usd)}. The plan is locked.`) })
+    }
+    const onDecide = (decision: LabDecision, note: string) => {
+      decide.mutate({ decision, note }, {
+        onSuccess: (d) => setNotice(['Decision saved.', ...((d as LabDecided).warnings ?? [])].join(' ')),
+      })
     }
     const onStop = (reason: string) => {
       stop.mutate(reason, { onSuccess: () => setNotice('Experiment stopped. There is no verdict.') })
@@ -152,6 +162,7 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
               repo, items, onMove, onNotNow, onApprove,
               moving: submit.isPending, moveError: submit.error?.message ?? '',
               approving: approve.isPending, approveError: approve.error && e.state === 'waiting' ? approve.error.message : '',
+              decide: { onSave: onDecide, pending: decide.isPending, error: decide.error && e.state === 'counted' ? decide.error.message : '' },
               onStop, stopping: stop.isPending, stopError: stop.error && live ? stop.error.message : '',
             }}
           />

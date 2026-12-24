@@ -86,6 +86,40 @@ export interface LabEstimateSide { basis: 'history' | 'price_ratio' | 'none'; us
 /** What a Trial will cost and take, and where the figure comes from; the page shows it and never works it out. */
 export interface LabEstimate { usd: number | null; hours: number | null; sides: { a: LabEstimateSide; b: LabEstimateSide }; text: string }
 
+export type LabDecision = 'adopted' | 'rejected' | 'new_experiment'
+export type LabOutcome = 'better' | 'worse' | 'equal'
+
+/** One ticket of an ended Trial (#1422): the file match of each side and how B stands against A, or why it was left out. */
+export interface LabTicketRow { ticket: number; title: string; a: number | null; b: number | null; outcome: LabOutcome | null; left_out: string | null }
+
+/** The averages of a stopped Trial over its counted tickets; it has no result to read them from. */
+export interface LabStoppedSide { tickets: number; mean_file_match: number; mean_cost_usd: number; mean_minutes: number; cost_usd: number }
+export interface LabStoppedSides { a: LabStoppedSide; b: LabStoppedSide }
+
+/** One side of a ticket's plans; `hit` are the planned files that the merged change touched. */
+export interface LabTicketSide {
+  model: string | null
+  effort: string | null
+  plan_md: string
+  files: string[]
+  hit: string[]
+  file_match: number
+  cost_usd: number
+  minutes: number
+  error: string
+  [k: string]: unknown
+}
+
+/** Both plans of one ticket (GET .../tickets/<n>), only after the experiment has ended. */
+export interface LabTicketPlans {
+  ticket: number
+  first: 'a' | 'b'
+  left_out: string | null
+  merged_files: string[]
+  a: LabTicketSide | null
+  b: LabTicketSide | null
+}
+
 export interface LabChange { field?: string; a?: unknown; b?: unknown; [k: string]: unknown }
 
 /** One experiment with its whole plan (docs/api/1385-lab-experiments, 1419-lab-detail-sides). */
@@ -116,4 +150,13 @@ export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 're
   events?: LabEvent[]
   /** the plan fields a draft still lacks, by the rule of submit */
   missing: string[]
+  decision: LabDecision | null
+  decision_note: string
+  /** #1422: the tickets of a counted, decided or stopped Trial of the Planner (counted first, then left out); null otherwise */
+  ticket_rows: LabTicketRow[] | null
+  /** #1422: the averages of a stopped Trial that counted a ticket; null otherwise */
+  stopped_sides: LabStoppedSides | null
 }
+
+/** The answer of a decision: the experiment as it is now, and any warnings. */
+export interface LabDecided extends LabExperimentDetail { warnings: string[] }

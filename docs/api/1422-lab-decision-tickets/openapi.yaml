@@ -1,0 +1,200 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab decision without a note, ticket rows and the averages of a stopped Trial
+  version: '1422'
+  description: >-
+    Only additions to docs/api/1385-lab-experiments, 1388-lab-trial and 1419-lab-detail-sides. Every field those give stays.
+    New on every answer for one experiment: ticket_rows and stopped_sides. New per side of a ticket's plans: hit. The note of a
+    decision is now optional.
+paths:
+  /api/repos/{repo}/lab/experiments/{experiment_id}:
+    parameters:
+      - {$ref: '#/components/parameters/repo'}
+      - {$ref: '#/components/parameters/experiment_id'}
+    get:
+      summary: One experiment; once it has ended, with one row per ticket
+      responses:
+        '200':
+          description: The experiment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+              examples:
+                stopped:
+                  value:
+                    id: 11
+                    state: stopped
+                    stop_reason: It costs more per ticket than I want to pay for plans.
+                    decision: null
+                    decision_note: ''
+                    ticket_rows:
+                      - {ticket: 212, title: Show the delivery date in the order list, a: 0.58, b: 0.62, outcome: better, left_out: null}
+                      - {ticket: 229, title: Move the old mails to the new sender, a: null, b: null, outcome: null, left_out: 'side B failed twice: timeout'}
+                    stopped_sides:
+                      a: {tickets: 1, mean_file_match: 0.58, mean_cost_usd: 0.32, mean_minutes: 3.9, cost_usd: 0.32}
+                      b: {tickets: 1, mean_file_match: 0.62, mean_cost_usd: 1.05, mean_minutes: 7, cost_usd: 1.05}
+                running:
+                  value: {id: 14, state: running, stop_reason: '', decision: null, decision_note: '', ticket_rows: null, stopped_sides: null}
+        '404': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{experiment_id}/tickets/{ticket}:
+    parameters:
+      - {$ref: '#/components/parameters/repo'}
+      - {$ref: '#/components/parameters/experiment_id'}
+      - {name: ticket, in: path, required: true, schema: {type: integer}, example: 212}
+    get:
+      summary: Both plans of one ticket, only after the experiment has ended
+      responses:
+        '200':
+          description: The two plans
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TicketPlans'}
+              example:
+                ticket: 212
+                first: a
+                left_out: null
+                merged_files: [server/orders.py, web/OrderList.tsx]
+                a: {model: claude-opus-5-6, effort: medium, plan_md: '# Plan', files: [server/orders.py], hit: [server/orders.py], file_match: 0.67, recall: 0.5, precision: 1, cost_usd: 0.32, minutes: 3.9, turns: 12, questions: 0, refused_calls: 0, error: ''}
+                b: null
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{experiment_id}/decide:
+    parameters:
+      - {$ref: '#/components/parameters/repo'}
+      - {$ref: '#/components/parameters/experiment_id'}
+    post:
+      summary: Write down the owner's decision on a counted experiment, once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              additionalProperties: false
+              properties:
+                decision: {enum: [adopted, rejected, new_experiment]}
+                note: {type: [string, 'null'], description: Optional; missing or blank is stored as an empty note}
+            examples:
+              without_note: {value: {decision: adopted}}
+              with_note: {value: {decision: new_experiment, note: 'Promising, but not enough.'}}
+      responses:
+        '200':
+          description: Decided, with any warnings
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Detail'}
+                  - {type: object, required: [warnings], properties: {warnings: {type: array, items: {type: string}}}}
+              example:
+                id: 13
+                state: decided
+                stop_reason: ''
+                decision: adopted
+                decision_note: ''
+                ticket_rows:
+                  - {ticket: 212, title: Show the delivery date in the order list, a: 0.58, b: 0.7, outcome: better, left_out: null}
+                stopped_sides: null
+                warnings: ['This result is not confirmed by a replication. It is adopted anyway: the decision is yours.']
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+components:
+  parameters:
+    repo: {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+    experiment_id: {name: experiment_id, in: path, required: true, schema: {type: integer}, example: 11}
+  responses:
+    Error:
+      description: Refused, in the one-line form of the Lab
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {detail: 'error: experiment 14 has not ended. next: mifal lab show 14', reason: lab_refused}
+  schemas:
+    Detail:
+      type: object
+      description: The fields this ticket reads or adds; all other fields stay as documented before
+      required: [id, state, stop_reason, decision, decision_note, ticket_rows, stopped_sides]
+      properties:
+        id: {type: integer}
+        state: {enum: [draft, waiting, running, paused, counted, decided, stopped]}
+        stop_reason: {type: string}
+        decision: {enum: [adopted, rejected, new_experiment, null]}
+        decision_note: {type: string}
+        ticket_rows:
+          description: >-
+            A Trial of the Planner that is counted, decided or stopped: the counted tickets in the order of the list, then the ones
+            left out. Null in every other state and for an Explore.
+          oneOf:
+            - {type: array, items: {$ref: '#/components/schemas/TicketRow'}}
+            - {type: 'null'}
+        stopped_sides:
+          description: The averages over the counted tickets of a stopped Trial; null when no ticket was counted and in every other state
+          oneOf:
+            - type: object
+              required: [a, b]
+              properties:
+                a: {$ref: '#/components/schemas/SideAverages'}
+                b: {$ref: '#/components/schemas/SideAverages'}
+            - {type: 'null'}
+    TicketRow:
+      type: object
+      required: [ticket, title, a, b, outcome, left_out]
+      properties:
+        ticket: {type: integer}
+        title: {type: string, description: Empty when mifal does not know the ticket}
+        a: {type: [number, 'null'], description: File match of side A, 0 to 1}
+        b: {type: [number, 'null'], description: File match of side B, 0 to 1}
+        outcome: {enum: [better, worse, equal, null], description: Side B against side A, by the exact values}
+        left_out: {type: [string, 'null'], description: Why the ticket was left out}
+    SideAverages:
+      type: object
+      required: [tickets, mean_file_match, mean_cost_usd, mean_minutes, cost_usd]
+      properties:
+        tickets: {type: integer}
+        mean_file_match: {type: number}
+        mean_cost_usd: {type: number}
+        mean_minutes: {type: number}
+        cost_usd: {type: number, description: Everything the side cost, failed tries included}
+    TicketPlans:
+      type: object
+      required: [ticket, first, left_out, merged_files, a, b]
+      properties:
+        ticket: {type: integer}
+        first: {enum: [a, b]}
+        left_out: {type: [string, 'null']}
+        merged_files: {type: array, items: {type: string}}
+        a:
+          oneOf:
+            - {$ref: '#/components/schemas/PlanSide'}
+            - {type: 'null'}
+        b:
+          oneOf:
+            - {$ref: '#/components/schemas/PlanSide'}
+            - {type: 'null'}
+    PlanSide:
+      type: object
+      required: [plan_md, files, hit, file_match, cost_usd, minutes, error]
+      properties:
+        model: {type: [string, 'null']}
+        effort: {type: [string, 'null']}
+        plan_md: {type: string}
+        files: {type: array, items: {type: string}}
+        hit: {type: array, items: {type: string}, description: The planned files that the merged change touched}
+        file_match: {type: number}
+        recall: {type: number}
+        precision: {type: number}
+        cost_usd: {type: number}
+        minutes: {type: number}
+        turns: {type: [integer, 'null']}
+        questions: {type: integer}
+        refused_calls: {type: [integer, 'null']}
+        error: {type: string}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}

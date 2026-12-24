@@ -5,7 +5,7 @@ import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { featuresOn } from '@/test/features'
 import { api, HttpError } from '@/lib/api/client'
 import { OPUS, SONNET } from '@/lib/models'
-import { labDetail, MANY } from './fixtures'
+import { labDetail, labEnded, labStopped, MANY } from './fixtures'
 import LabPage from './LabPage'
 import { blank, dropKept, keptKey } from './wizardRules'
 
@@ -427,5 +427,155 @@ describe('the wizard', () => {
 
   it('the blank form is the Planner with the effort changing', () => {
     expect(blank()).toMatchObject({ kind: 'planner', field: 'effort', a: 'medium', b: 'high', model: OPUS })
+  })
+})
+
+describe('Repeat on other tickets (#1422, R62)', () => {
+  const repeat = (source: ReturnType<typeof labEnded>) => {
+    m.getLabExperiment.mockResolvedValue(source)
+    return page(`/new?repeat=${source.id}`)
+  }
+  beforeEach(() => {
+    for (const id of [63, 65, 70, 58, 99]) dropKept(keptKey('widgets', null, id))
+  })
+
+  it('opens the form for a counted Trial filled in from it, with a note, the earlier steps as summaries, and makes nothing (R62)', async () => {
+    repeat(labEnded('clear', { id: 65, state: 'counted' }))
+    expect(await screen.findByTestId('repeat-note')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Repeat experiment 65' })).toBeInTheDocument()
+    expect(m.getLabExperiment).toHaveBeenCalledWith('widgets', 65)
+    expect(screen.getByTestId('repeat-note')).toHaveTextContent('The plan is filled in from experiment 65. The Lab picks tickets that were not used there.')
+    expect(screen.getByTestId('repeat-note')).toHaveAttribute('id', 'repeat-note')
+    expect(screen.getByTestId('wizard-summary-sides')).toHaveTextContent('A medium effort, B high effort')
+    expect(screen.queryByRole('button', { name: /Change:/ })).toBeNull() // the plan is the original's
+    expect(screen.queryByLabelText('Number of tickets')).toBeNull()
+    expect(screen.getByLabelText('Most it may spend')).toHaveValue('14')
+    expect(screen.queryByTestId('wizard-step-count')).toBeNull()
+    expect(m.createLabExperiment).not.toHaveBeenCalled()
+    expect(m.editLabExperiment).not.toHaveBeenCalled()
+  })
+
+  it('a Trial that changes model and effort together opens the budget alone, without summaries of a plan the form cannot show (R62)', async () => {
+    const u = user()
+    const { router } = repeat(labEnded('clear', { id: 66, state: 'counted', change: { field: 'planner_model_effort', a: {}, b: {} } }))
+    m.createLabExperiment.mockResolvedValue(labDetail({ id: 81, state: 'draft', replicates: 66 }))
+    const budget = await screen.findByLabelText('Most it may spend')
+    expect(screen.getByRole('heading', { name: 'Repeat experiment 66' })).toBeInTheDocument()
+    expect(screen.getByTestId('repeat-note')).toHaveTextContent('The plan is filled in from experiment 66.')
+    expect(screen.queryByTestId('wizard-summary-sides')).toBeNull()
+    expect(screen.queryByTestId('wizard-summary-kind')).toBeNull()
+    expect(screen.queryByText(/cannot show the plan/)).toBeNull()
+    expect(screen.queryByLabelText('Number of tickets')).toBeNull()
+    await u.clear(budget)
+    await u.type(budget, '9')
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/lab/81'))
+    expect(m.createLabExperiment).toHaveBeenCalledWith('widgets', { replicates: 66, budget_usd: 9 })
+  })
+
+  it('saves a replication of the experiment, with the budget only, and only on "Save draft"', async () => {
+    const u = user()
+    const { router } = repeat(labEnded('clear', { id: 65, state: 'decided' }))
+    m.createLabExperiment.mockResolvedValue(labDetail({ id: 80, state: 'draft', replicates: 65 }))
+    const budget = await screen.findByLabelText('Most it may spend')
+    await u.clear(budget)
+    await u.type(budget, '12.5')
+    expect(m.createLabExperiment).not.toHaveBeenCalled()
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/r/widgets/lab/80'))
+    expect(m.createLabExperiment).toHaveBeenCalledTimes(1)
+    expect(m.createLabExperiment).toHaveBeenCalledWith('widgets', { replicates: 65, budget_usd: 12.5 })
+  })
+
+  it('a replication, even a stopped one, repeats its original', async () => {
+    const u = user()
+    repeat(labEnded('clear', { id: 70, state: 'stopped', replicates: 65, verdict: null, result: null }))
+    m.createLabExperiment.mockResolvedValue(labDetail({ id: 81, state: 'draft', replicates: 65 }))
+    expect(await screen.findByTestId('wizard-summary-sides')).toHaveTextContent('A medium effort, B high effort')
+    expect(screen.getByTestId('wizard-summary-sides')).toHaveTextContent('A medium effort, B high effort')
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(m.createLabExperiment).toHaveBeenCalledWith('widgets', { replicates: 65, budget_usd: 14 }))
+  })
+
+  it('a stopped Trial fills the whole wizard on its last step and saves a new draft that names the old one', async () => {
+    const u = user()
+    repeat(labStopped({ id: 63, replicates: null, h1: 'Max effort names more.', min_difference: 0.05 }))
+    m.createLabExperiment.mockResolvedValue(labDetail({ id: 82, state: 'draft', replicates: null }))
+    await screen.findByRole('heading', { name: 'Repeat experiment 63' })
+    await waitFor(() => expect(stepOf()).toBe('Step 4 of 4'))
+    expect(screen.getByTestId('repeat-note')).toHaveTextContent('The plan is filled in from experiment 63. The Lab picks the least-used tickets first.')
+    expect(screen.getByTestId('wizard-summary-kind')).toHaveTextContent('Is max effort worth its price for the Planner?')
+    expect(screen.getByLabelText('Number of tickets')).toHaveValue('20')
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(m.createLabExperiment).toHaveBeenCalledTimes(1))
+    expect(m.createLabExperiment.mock.calls[0][1]).toMatchObject({
+      mode: 'trial', question: 'Is max effort worth its price for the Planner?', tickets: 20, budget_usd: 32,
+      background: 'Repeats experiment 63, which was stopped: It costs more per ticket than I want to pay for plans. I will compare medium and high effort first.',
+    })
+    expect(m.createLabExperiment.mock.calls[0][1]).not.toHaveProperty('replicates')
+  })
+
+  it('a self-check fills the self-check wizard and the kind cannot be switched', async () => {
+    const u = user()
+    repeat(labEnded('self_check', { id: 58 }))
+    m.createLabExperiment.mockResolvedValue(labDetail({ id: 83, state: 'draft', replicates: null }))
+    await screen.findByRole('heading', { name: 'Repeat experiment 58' })
+    await waitFor(() => expect(stepOf()).toBe('Step 3 of 3'))
+    await u.click(screen.getByRole('button', { name: 'Change: Question' }))
+    expect(await screen.findByRole('radio', { name: /Two settings of the Planner/ })).toBeDisabled()
+    await clickNext(u)
+    await waitFor(() => expect(stepOf()).toBe('Step 2 of 3'))
+    await clickNext(u)
+    await waitFor(() => expect(stepOf()).toBe('Step 3 of 3'))
+    await u.click(await screen.findByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(m.createLabExperiment).toHaveBeenCalledTimes(1))
+    expect(m.createLabExperiment.mock.calls[0][1]).toMatchObject({ template: 'same-against-same', model: OPUS, effort: 'medium' })
+  })
+
+  it('an unknown experiment says so', async () => {
+    m.getLabExperiment.mockRejectedValue(new HttpError(404, 'error: experiment 99 not found'))
+    page('/new?repeat=99')
+    expect(await screen.findByRole('heading', { name: 'There is no experiment 99' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull()
+  })
+
+  it('an experiment that has not ended has nothing to repeat, and links to it', async () => {
+    m.getLabExperiment.mockResolvedValue(labDetail({ id: 66, state: 'running', replicates: null }))
+    page('/new?repeat=66')
+    expect(await screen.findByText(/Experiment 66 has not ended yet/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open experiment 66' })).toHaveAttribute('href', '/r/widgets/lab/66')
+    expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull()
+  })
+
+  it('an Explore and a plan the form cannot show name the command-line way', async () => {
+    m.getLabExperiment.mockResolvedValue(labEnded('clear', { id: 61, mode: 'explore' }))
+    page('/new?repeat=61')
+    expect(await screen.findByText('mifal lab edit 61 --new-version')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save draft' })).toBeNull()
+  })
+
+  it('a refused save of a repeat does not say that the experiment is not a draft any more', async () => {
+    const u = user()
+    repeat(labEnded('clear', { id: 65, state: 'counted' }))
+    m.createLabExperiment.mockRejectedValue(new HttpError(409, 'error: experiment 65 is not a counted Trial (trial, running). next: replicate a Trial that has a result'))
+    await u.click(await screen.findByRole('button', { name: 'Save draft' }))
+    const box = await screen.findByTestId('lab-error')
+    expect(box).toHaveTextContent('error: experiment 65 is not a counted Trial')
+    expect(box).not.toHaveTextContent('not a draft any more')
+  })
+
+  it('keeps its typed text under its own key: the blank form does not see it, and a repeat does not see the blank form', async () => {
+    const u = user()
+    const first = repeat(labEnded('clear', { id: 65, state: 'counted' }))
+    const budget = await screen.findByLabelText('Most it may spend')
+    await u.clear(budget)
+    await u.type(budget, '9')
+    await waitFor(() => expect(window.sessionStorage.getItem(keptKey('widgets', null, 65))).toContain('"budget_usd":"9"'))
+    expect(window.sessionStorage.getItem(keptKey('widgets', null))).toBeNull()
+    first.unmount()
+    page('/new')
+    await screen.findByRole('heading', { name: 'New experiment' })
+    expect(screen.queryByText('What you typed before is still here.')).toBeNull()
+    expect(screen.getByLabelText('Your question')).toHaveValue('')
   })
 })

@@ -116,13 +116,32 @@ def test_decide_warns_on_an_unconfirmed_clear_trial(client, on, runner):
     client.post(f"{L}/{i}/approve")
     lab.finish(ctx_of(client).engine, i, "clear", {})
     assert client.get(f"{L}/{i}").json()["replication"] == "not_repeated"
-    assert client.post(f"{L}/{i}/decide", json={"decision": "adopted"}).status_code == 422  # a note is needed
+    refused = client.post(f"{L}/{i}/decide", json={"decision": "adopted", "note": 5})  # a note is optional (#1422), but it is text
+    assert refused.status_code == 422 and refused.json()["detail"].startswith("error: ") and " next: " in refused.json()["detail"]
+    assert client.get(f"{L}/{i}").json()["state"] == "counted"
     r = client.post(f"{L}/{i}/decide", json={"decision": "adopted", "note": "good"})
     assert r.status_code == 200 and r.json()["state"] == "decided" and len(r.json()["warnings"]) == 1
+    assert r.json()["decision_note"] == "good"
     count = client.get(L).json()["count"]
     assert (count["counted"], count["with_difference"], count["expected_false"]) == (1, 1, 0.1)
     rep = client.post(L, json={"replicates": i, "budget_usd": 20})
     assert rep.status_code == 201 and rep.json()["replicates"] == i and client.get(f"{L}/{i}").json()["replications"][0]["id"] == rep.json()["id"]
+
+
+@pytest.mark.parametrize("body", [{"decision": "rejected"}, {"decision": "rejected", "note": None}, {"decision": "rejected", "note": "  "}])
+def test_decide_takes_no_note_and_stores_an_empty_one(client, on, runner, body):
+    from api_helpers import ctx_of
+
+    i = make(client)["id"]
+    client.post(f"{L}/{i}/submit")
+    client.post(f"{L}/{i}/approve")
+    lab.finish(ctx_of(client).engine, i, "clear", {})
+    r = client.post(f"{L}/{i}/decide", json=body)
+    assert r.status_code == 200 and r.json()["decision"] == "rejected" and r.json()["decision_note"] == ""
+    decided = [e for e in r.json()["events"] if e["to_state"] == "decided"]
+    assert [e["note"] for e in decided] == ["rejected"]  # no trailing colon
+    assert r.json()["ticket_rows"] == [] and r.json()["stopped_sides"] is None  # #1422: the fields are on every answer
+    assert client.post(f"{L}/{i}/decide", json={"decision": "adopted"}).status_code == 409  # a saved decision is final
 
 
 def test_stop_needs_a_reason(client, on, runner):

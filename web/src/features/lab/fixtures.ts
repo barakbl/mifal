@@ -1,6 +1,6 @@
 // Lab list data for tests, the phone audit and the spec screenshots (#1418). It mirrors the design's many-items state: two that wait
 // for you, one running, two drafts and 64 ended, with the chance sentence the server writes for 63 counted Trials.
-import type { LabCount, LabExperimentDetail, LabList, LabListItem, LabResult, LabVerdict } from '@/lib/api/types'
+import type { LabCount, LabExperimentDetail, LabList, LabListItem, LabResult, LabTicketPlans, LabTicketRow, LabTicketSide, LabVerdict } from '@/lib/api/types'
 
 const day = (d: number) => `2026-12-${String(d).padStart(2, '0')}T09:30:00+00:00`
 
@@ -64,6 +64,7 @@ const PLAN = {
     sides: { a: { basis: 'history', usd: 0.32, minutes: 3.9, samples: 34 }, b: { basis: 'history', usd: 0.51, minutes: 4.9, samples: 34 } },
   },
   sides: { a: { model: 'claude-opus-5-6', effort: 'medium' }, b: { model: 'claude-opus-5-6', effort: 'high' } }, missing: [],
+  decision: null, decision_note: '', ticket_rows: null, stopped_sides: null,
 } satisfies Partial<LabExperimentDetail>
 
 /** One experiment as the server reads it (#1419): a waiting Trial of the Planner that repeats experiment 12, unless `over` says otherwise. */
@@ -101,6 +102,38 @@ export function labResult(kind: LabVerdict | 'self_check', over: Partial<LabResu
   }
 }
 
+const TICKET_TITLES: [number, string][] = [
+  [212, 'Show the delivery date in the order list'], [215, 'Let a buyer cancel an order within an hour'], [219, 'The search forgets its filters after going back'],
+  [223, 'Export the monthly invoice as a PDF'], [226, 'Warn when stock is lower than the order'], [231, 'Two people edit one order and the last one wins'],
+  [234, 'Add a dark theme to the supplier pages'], [238, 'Upload of a large price list times out'], [241, 'Round prices the same way everywhere'],
+  [245, 'Remind a buyer of an unpaid invoice'], [248, 'The cart shows a removed item after a reload'], [252, 'Give each supplier its own delivery days'],
+  [256, 'Sort the order list by any column'], [259, 'Sign in again without losing the form'], [263, 'Show why a payment was refused'],
+  [267, 'Copy an old order into a new one'], [271, 'Print a delivery note for one order'], [274, 'Mark an order as paid by hand'],
+  [277, 'Let a supplier pause an offer'], [280, 'Show the last login on the account page'],
+]
+const LEFT_OUT_TITLES: Record<number, string> = { 229: 'Move the old mails to the new sender', 250: 'Resend a failed price alert' }
+export const TICKET_TITLE_OF = (n: number) => TICKET_TITLES.find(([t]) => t === n)?.[1] ?? LEFT_OUT_TITLES[n] ?? ''
+
+/** The server's ticket rows (#1422) for a result: its counts as better, equal and worse rows spread over the list, then the tickets left out. */
+export function labTicketRows(r: LabResult): LabTicketRow[] {
+  const c = r.counts
+  const left = { better: c?.b_better ?? 0, equal: c?.equal ?? 0, worse: c?.a_better ?? 0 }
+  const rows: LabTicketRow[] = []
+  let i = 0
+  while (left.better + left.equal + left.worse > 0 && i < TICKET_TITLES.length) {
+    for (const outcome of ['better', 'equal', 'worse'] as const) {
+      if (left[outcome] === 0 || i >= TICKET_TITLES.length) continue
+      left[outcome]--
+      const [ticket, title] = TICKET_TITLES[i]
+      const a = Math.round((0.46 + ((i * 7) % 28) / 100) * 100) / 100
+      const b = outcome === 'better' ? Math.round((a + 0.1) * 100) / 100 : outcome === 'worse' ? Math.round((a - 0.07) * 100) / 100 : a
+      rows.push({ ticket, title, a, b, outcome, left_out: null })
+      i++
+    }
+  }
+  return [...rows, ...(r.left_out ?? []).map((l) => ({ ticket: l.ticket, title: LEFT_OUT_TITLES[l.ticket] ?? '', a: null, b: null, outcome: null, left_out: l.reason }))]
+}
+
 /** An ended experiment as the server reads it, with its result; `self_check` makes it the self-check of two equal sides. */
 export function labEnded(kind: LabVerdict | 'self_check', over: Partial<LabExperimentDetail> & { id: number }): LabExperimentDetail {
   const self = kind === 'self_check'
@@ -110,6 +143,55 @@ export function labEnded(kind: LabVerdict | 'self_check', over: Partial<LabExper
     state: 'counted', replicates: null, verdict: result.verdict, result, self_check: self ? 'same_against_same' : '', sides, tickets: result.n + 2, min_difference: 0.05,
     change: { field: 'planner_effort', a: 'medium', b: self ? 'medium' : 'high' }, locked_at: '2026-11-18T10:00:00+00:00', budget_usd: 14,
     budget: { limit_usd: 14, spent_usd: 9.84, held_usd: 0, left_usd: 4.16 },
-    events: [{ at: '2026-11-22T10:00:00+00:00', kind: 'state', from_state: 'running', to_state: 'counted', who: 'lab', note: '' }], ...over,
+    events: [{ at: '2026-11-22T10:00:00+00:00', kind: 'state', from_state: 'running', to_state: 'counted', who: 'lab', note: '' }],
+    ticket_rows: labTicketRows(result), ...over,
   })
+}
+
+/** A decided Trial: `labEnded` with the owner's decision written down on 22 Dec 2026. */
+export function labDecided(kind: LabVerdict | 'self_check', decision: NonNullable<LabExperimentDetail['decision']>, note: string, over: Partial<LabExperimentDetail> & { id: number }): LabExperimentDetail {
+  const e = labEnded(kind, { id: over.id })
+  return {
+    ...e, state: 'decided', decision, decision_note: note, updated: '2026-12-22T11:00:00+00:00',
+    events: [...(e.events ?? []), { at: '2026-12-22T11:00:00+00:00', kind: 'state', from_state: 'counted', to_state: 'decided', who: 'you', note: note ? `${decision}: ${note}` : decision }], ...over,
+  }
+}
+
+/** A Trial that was stopped after five counted tickets and one left out: no result, no verdict, its own averages (the design's experiment 11). */
+export function labStopped(over: Partial<LabExperimentDetail> & { id: number }): LabExperimentDetail {
+  const rows: LabTicketRow[] = [
+    { ticket: 212, title: TICKET_TITLE_OF(212), a: 0.58, b: 0.62, outcome: 'better', left_out: null },
+    { ticket: 215, title: TICKET_TITLE_OF(215), a: 0.64, b: 0.64, outcome: 'equal', left_out: null },
+    { ticket: 219, title: TICKET_TITLE_OF(219), a: 0.71, b: 0.8, outcome: 'better', left_out: null },
+    { ticket: 223, title: TICKET_TITLE_OF(223), a: 0.49, b: 0.46, outcome: 'worse', left_out: null },
+    { ticket: 226, title: TICKET_TITLE_OF(226), a: 0.55, b: 0.61, outcome: 'better', left_out: null },
+    { ticket: 229, title: TICKET_TITLE_OF(229), a: null, b: null, outcome: null, left_out: 'side B failed twice: timeout' },
+  ]
+  return labDetail({
+    state: 'stopped', replicates: null, question: 'Is max effort worth its price for the Planner?', background: '', background_refs: [], budget_usd: 32, tickets: 20, locked_at: '2026-12-10T10:00:00+00:00',
+    stop_reason: 'It costs more per ticket than I want to pay for plans. I will compare medium and high effort first.', change: { field: 'planner_effort', a: 'medium', b: 'max' },
+    sides: { a: { model: 'claude-opus-5-6', effort: 'medium' }, b: { model: 'claude-opus-5-6', effort: 'max' } }, budget: { limit_usd: 32, spent_usd: 7.17, held_usd: 0, left_usd: 24.83 },
+    events: [{ at: '2026-12-11T10:00:00+00:00', kind: 'state', from_state: 'running', to_state: 'stopped', who: 'you', note: 'It costs more per ticket than I want to pay for plans.' }],
+    ticket_rows: rows,
+    stopped_sides: {
+      a: { tickets: 5, mean_file_match: 0.59, mean_cost_usd: 0.32, mean_minutes: 3.9, cost_usd: 1.6 },
+      b: { tickets: 5, mean_file_match: 0.63, mean_cost_usd: 1.05, mean_minutes: 7, cost_usd: 5.25 },
+    },
+    ...over,
+  })
+}
+
+const PLAN_MD = '# Plan\n\nChange the order list so that it shows the delivery date.\n\n- Read the date from the order.\n- Show it in a new column.\n\n## Test\n\nAdd a test for the column.'
+
+/** Both plans of one ticket (GET .../tickets/<n>): A planned first and named two files, B named three; one file of each was merged. */
+export function labTicketPlans(ticket: number, over: Partial<LabTicketPlans> = {}): LabTicketPlans {
+  const side = (files: string[], hit: string[], cost: number, mins: number, match: number): LabTicketSide => ({
+    model: 'claude-opus-5-6', effort: 'medium', plan_md: PLAN_MD, files, hit, file_match: match, cost_usd: cost, minutes: mins, error: '',
+  })
+  return {
+    ticket, first: 'a', left_out: null, merged_files: ['server/orders.py', 'web/OrderList.tsx'],
+    a: side(['server/orders.py', 'server/dates.py'], ['server/orders.py'], 0.32, 3.9, 0.5),
+    b: { ...side(['server/orders.py', 'web/OrderList.tsx', 'web/dates.ts'], ['server/orders.py', 'web/OrderList.tsx'], 0.51, 4.9, 0.8), effort: 'high' },
+    ...over,
+  }
 }

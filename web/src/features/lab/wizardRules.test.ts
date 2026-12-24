@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { friendlyModel, OPUS, SONNET } from '@/lib/models'
-import { labDetail } from './fixtures'
+import { labDetail, labEnded } from './fixtures'
 import {
-  blank, BUDGET_ERROR, BUDGET_HINT, check, dropKept, firstBad, fromDraft, keptKey, readKept, sidesFor, stepsOf, summary, TICKETS_ERROR, TICKETS_HINT, toBody, writeKept,
+  blank, BUDGET_ERROR, BUDGET_HINT, check, dropKept, firstBad, fromDraft, keptKey, readKept, repeatOf, sidesFor, stepsOf, summary, TICKETS_ERROR, TICKETS_HINT, toBody, writeKept,
   type WizardForm,
 } from './wizardRules'
 
@@ -148,5 +148,74 @@ describe('the kept text', () => {
     expect(readKept(key)).toBeNull()
     window.sessionStorage.setItem(key, JSON.stringify({ ...filled(), kind: 'explore' }))
     expect(readKept(key)).toBeNull()
+  })
+})
+
+describe('Repeat on other tickets (#1422)', () => {
+  const ended = (over: Parameters<typeof labEnded>[1]) => labEnded('clear', { background: 'Nothing known yet.', ...over })
+
+  it('a counted or decided Trial is saved as a replication of itself: the whole plan is read, the form opens on its last step', () => {
+    for (const state of ['counted', 'decided'] as const) {
+      const r = repeatOf(ended({ id: 65, state, replicates: null }))!
+      expect(r).toMatchObject({ id: 65, replicates: 65 })
+      expect(r.form).toMatchObject({ kind: 'planner', field: 'effort', a: 'medium', b: 'high', budget_usd: '14', at: 3, max: 3 })
+      expect(r.note).toBe('The plan is filled in from experiment 65. The Lab picks tickets that were not used there.')
+    }
+  })
+
+  it('a replication, in any ended state, repeats its original, whose plan it shares', () => {
+    for (const state of ['counted', 'decided', 'stopped'] as const) {
+      const r = repeatOf(ended({ id: 70, state, replicates: 65 }))!
+      expect(r.replicates).toBe(65)
+      expect(r.form).toMatchObject({ field: 'effort', a: 'medium', b: 'high' }) // read in full, not the blank form's defaults
+      expect(r.note).toContain('The plan is filled in from experiment 70.')
+    }
+  })
+
+  it('a stopped Trial becomes a new draft whose background names the old one and why it was stopped', () => {
+    const r = repeatOf(ended({ id: 63, state: 'stopped', replicates: null, stop_reason: 'It costs too much.', background: 'Experiment 12 leaned to B.' }))!
+    expect(r.replicates).toBeNull()
+    expect(r.form.background).toBe('Experiment 12 leaned to B.\n\nRepeats experiment 63, which was stopped: It costs too much.')
+    expect(r.note).toBe('The plan is filled in from experiment 63. The Lab picks the least-used tickets first.')
+    expect(repeatOf(ended({ id: 63, state: 'stopped', stop_reason: '' }))!.form.background).toBe('Repeats experiment 63, which was stopped') // no reason, and "Nothing known yet." is dropped
+  })
+
+  it('a self-check becomes a new self-check', () => {
+    const r = repeatOf(labEnded('self_check', { id: 58 }))!
+    expect(r.replicates).toBeNull()
+    expect(r.form).toMatchObject({ kind: 'self_check', model: OPUS, effort: 'medium', at: 2 })
+    expect(toBody(r.form, null, r.replicates)).toMatchObject({ template: 'same-against-same', model: OPUS, effort: 'medium' })
+  })
+
+  it('an Explore, and a stopped Trial whose plan the form cannot show, are not repeated here', () => {
+    const both = { field: 'planner_model_effort', a: {}, b: {} } as const
+    expect(repeatOf(ended({ id: 9, mode: 'explore' }))).toBeNull()
+    expect(repeatOf(ended({ id: 9, state: 'stopped', replicates: null, change: both }))).toBeNull() // a new draft needs the sides
+  })
+
+  it('a counted or decided Trial that changes model and effort together is still repeated: a replication asks only the budget (R62)', () => {
+    const both = { field: 'planner_model_effort', a: {}, b: {} } as const
+    for (const state of ['counted', 'decided'] as const) {
+      const r = repeatOf(ended({ id: 9, state, replicates: null, change: both }))!
+      expect(r).toMatchObject({ id: 9, replicates: 9, bare: true })
+      expect(r.form).toMatchObject({ budget_usd: '14', at: 3, max: 3 })
+      r.form.budget_usd = '12.5'
+      expect(toBody(r.form, null, r.replicates)).toEqual({ replicates: 9, budget_usd: 12.5 })
+    }
+    expect(repeatOf(ended({ id: 70, state: 'stopped', replicates: 9, change: both }))).toMatchObject({ replicates: 9, bare: true }) // a replication repeats its original
+    expect(repeatOf(ended({ id: 65, state: 'counted', replicates: null }))!.bare).toBe(false)
+  })
+
+  it('a replication is saved with its original and the budget only; anything else is a normal draft body', () => {
+    const r = repeatOf(ended({ id: 65, state: 'counted' }))!
+    r.form.budget_usd = '12.5'
+    expect(toBody(r.form, null, r.replicates)).toEqual({ replicates: 65, budget_usd: 12.5 })
+    expect(toBody(r.form, null, null)).toMatchObject({ mode: 'trial', tickets: 22, budget_usd: 12.5, main_measure: 'file_match' })
+  })
+
+  it('the kept text of a repeat has its own key', () => {
+    expect(keptKey('widgets', null, 65)).toBe('mifal.lab.form.widgets.repeat.65')
+    expect(keptKey('widgets', null, 65)).not.toBe(keptKey('widgets', null))
+    expect(keptKey('widgets', 68)).toBe('mifal.lab.form.widgets.edit.68')
   })
 })

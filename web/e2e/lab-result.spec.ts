@@ -2,7 +2,7 @@
 // answered from the page, so each state is exact and nothing is paid. Screenshots (the whole page; 360 and desktop, light and dark)
 // go to $MIFAL_SPEC_SHOTS_DIR through spec-shots.ts.
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { labEnded, MANY } from '../src/features/lab/fixtures'
+import { labDecided, labEnded, MANY } from '../src/features/lab/fixtures'
 import type { LabVerdict } from '../src/lib/api/types'
 import { rp } from './helpers'
 import { shoot } from './spec-shots'
@@ -18,9 +18,12 @@ const row = (id: number) => MANY.items.find((e) => e.id === id)!
 /** Which ended row shows which result: 65 waits for a decision (counted), the others are decided; 58 is the self-check. */
 const KIND: Record<number, LabVerdict | 'self_check'> = { 65: 'clear', 64: 'leaning', 61: 'no_difference_seen', 60: 'worse', 59: 'not_proven', 58: 'self_check' }
 
+const NOTE = 'Promising, but not enough. Try it on tickets we have not used yet.'
+
 function detailOf(id: number) {
   const r = row(id)
-  return labEnded(KIND[id], { id, question: r.question, updated: r.updated, state: r.state === 'counted' ? 'counted' : 'decided' })
+  const base = { id, question: r.question, updated: r.updated }
+  return r.state === 'counted' ? labEnded(KIND[id], { ...base, state: 'counted' }) : labDecided(KIND[id], 'new_experiment', NOTE, base)
 }
 
 async function withLab(page: Page, detail: (route: Route, id: number) => Promise<void> | void = (route, id) => json(route, detailOf(id))) {
@@ -50,7 +53,7 @@ const VERDICTS: [number, string, string, string, string, string][] = [
   [59, 'verdict-not-proven', 'Not proven', 'The tickets disagree too much to say which side is better.', 'The range is so wide that B could be better or worse. It needs more tickets.', 'R23'],
 ]
 
-test('Experiment result · counted (R16, R37)', async ({ page }) => {
+test('Experiment result · counted (R16, R37, R101)', async ({ page }) => {
   await open(page, 65)
   await expect(page.getByTestId('verdict-name')).toHaveText('Clear difference')
   // R37: every figure is the server's
@@ -63,8 +66,17 @@ test('Experiment result · counted (R16, R37)', async ({ page }) => {
   expect(await cells('Cost of all plans')).toEqual(['$2.40', '$7.20'])
   await expect(page.getByTestId('verdict-limit')).toContainText('File match only says whether the plan named the right files. It does not say whether the code that followed was good.')
   await expect(page.getByTestId('verdict-tickets')).toContainText('20 counted, 2 tickets left out.')
-  await expect(page.getByTestId('verdict-tickets')).toContainText('#229 planning failed twice')
-  await shoot(page, ['R16', 'R37'], 'experiment-result', 'counted', async () => { await expect(result(page)).toBeVisible(); await noSideways(page) })
+  await expect(page.getByTestId('verdict-tickets').getByRole('button', { name: /#229/ })).toContainText('Left out') // its reason is in the Run step and in the open row
+  // R101: each decision choice is a full-width bordered radio card
+  const cards = page.getByTestId('decision-form').locator('label:has(input[type="radio"])')
+  await expect(cards).toHaveCount(3)
+  const fieldset = await page.getByTestId('decision-form').locator('fieldset').evaluate((el) => (el.querySelector(':scope > div') as HTMLElement).getBoundingClientRect().width)
+  for (const card of await cards.all()) {
+    const box = await card.evaluate((el) => ({ width: el.getBoundingClientRect().width, border: parseFloat(getComputedStyle(el).borderTopWidth) }))
+    expect(box.border).toBeGreaterThan(0)
+    expect(Math.abs(box.width - fieldset)).toBeLessThanOrEqual(1)
+  }
+  await shoot(page, ['R16', 'R37', 'R101'], 'experiment-result', 'counted', async () => { await expect(result(page)).toBeVisible(); await noSideways(page) })
 })
 
 test('Experiment result · verdict: clear (R19, R96, R97, R98)', async ({ page }) => {

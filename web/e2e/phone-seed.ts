@@ -2,7 +2,7 @@
 // Alpha issues 70-89 belong to the audit (see the ownership list in global-setup.ts). Every step is best effort and
 // reports what it could not seed: a missing seed makes a page emptier, it does not fail the audit.
 import { type APIRequestContext, type Page } from '@playwright/test'
-import { MANY } from '../src/features/lab/fixtures'
+import { labDecided, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
 import { addFakeIssues, api, readFakeGithub, type NewFakeIssue } from './helpers'
 
 export interface Seeded { dailyId: string | null; notes: string[] }
@@ -106,6 +106,17 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
     await page.route((u) => u.pathname === '/api/repos/alpha/lab/experiments', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       await route.fulfill({ json: MANY })
+    })
+    // #1422: the ended experiments of the list, read in full (65 waits for a decision, 64 is decided, 63 was stopped); the others stay as they were
+    const row = (id: number) => MANY.items.find((e) => e.id === id)!
+    await page.route((u) => /^\/api\/repos\/alpha\/lab\/experiments\/(63|64|65)$/.test(u.pathname), async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const id = Number(new URL(route.request().url()).pathname.split('/').pop())
+      const base = { id, question: row(id).question, updated: row(id).updated }
+      await route.fulfill({ json: id === 63 ? labStopped(base) : id === 64 ? labDecided('leaning', 'new_experiment', 'Promising, but not enough. Try it on tickets we have not used yet.', base) : labEnded('clear', { ...base, state: 'counted' }) })
+    })
+    await page.route((u) => /^\/api\/repos\/alpha\/lab\/experiments\/\d+\/tickets\/\d+$/.test(u.pathname), async (route) => {
+      await route.fulfill({ json: labTicketPlans(Number(new URL(route.request().url()).pathname.split('/').pop())) })
     })
   }
   if (pattern === '/r/:repo/daily') {

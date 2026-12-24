@@ -57,6 +57,8 @@ class LabTicketSide(BaseModel):
     effort: str | None = None
     plan_md: str = ""
     files: list[str] = []
+    #: #1422: the planned files that the merged change touched
+    hit: list[str] = []
     file_match: float = 0.0
     recall: float = 0.0
     precision: float = 0.0
@@ -77,3 +79,31 @@ class LabTicketPlans(BaseModel):
     merged_files: list[str] = []
     a: LabTicketSide | None = None
     b: LabTicketSide | None = None
+
+
+class LabTicketRow(BaseModel):
+    """One ticket of an ended Trial (#1422): the file match of both sides and how B stands against A, or why it was left out."""
+
+    ticket: int
+    title: str = ""
+    a: float | None = None
+    b: float | None = None
+    outcome: Literal["better", "worse", "equal"] | None = None
+    left_out: str | None = None
+
+
+class LabSideAverages(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    tickets: int
+    mean_file_match: float
+    mean_cost_usd: float
+    mean_minutes: float
+    cost_usd: float
+
+
+class LabStoppedSides(BaseModel):
+    """The averages of a stopped Trial over its counted tickets (#1422): it has no result to read them from."""
+
+    a: LabSideAverages
+    b: LabSideAverages

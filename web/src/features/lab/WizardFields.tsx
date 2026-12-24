@@ -70,7 +70,7 @@ export function NumberField({ name, label, value, onChange, hint, error, before,
 }
 
 /** Radio cards: the chosen one has the brand border and tint (the app's own accent, as in the kickoff choices). */
-export function RadioCards({ name, legend, value, onChange, options, row, disabledValue }: {
+export function RadioCards({ name, legend, value, onChange, options, row, disabledValue, error }: {
   name: string
   legend: string
   value: string
@@ -80,9 +80,11 @@ export function RadioCards({ name, legend, value, onChange, options, row, disabl
   row?: boolean
   /** the one value the owner cannot pick (the server cannot change the kind of a draft) */
   disabledValue?: string
+  /** what is wrong with the choice (#1422: none made); tied to every radio with aria-describedby */
+  error?: string
 }) {
   return (
-    <fieldset className="grid min-w-0 gap-2">
+    <fieldset className="grid min-w-0 gap-2" aria-describedby={error ? `e-${name}` : undefined}>
       <legend className="mb-1 text-sm font-semibold">{legend}</legend>
       <div className={cn('grid gap-2', row && 'grid-cols-2')}>
         {options.map((o) => (
@@ -101,6 +103,8 @@ export function RadioCards({ name, legend, value, onChange, options, row, disabl
               checked={value === o.value}
               disabled={disabledValue === o.value}
               onChange={() => onChange(o.value)}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? `e-${name}` : undefined}
               className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
             />
             <span className="min-w-0 text-sm">
@@ -110,6 +114,7 @@ export function RadioCards({ name, legend, value, onChange, options, row, disabl
           </label>
         ))}
       </div>
+      {error ? <p id={`e-${name}`} className="text-sm text-destructive">{error}</p> : null}
     </fieldset>
   )
 }
