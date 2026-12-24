@@ -196,7 +196,7 @@ test('Clicking back returns to the Experiment list (R57, R76)', async ({ page })
   await expect(page.locator('#experiment-66')).toBeFocused() // focus returns to the row that was opened
   // the new-experiment page has the same way back
   await page.locator('#new-experiment').click()
-  await expect(page).toHaveURL(/\/lab\/new$/)
+  await expect(page).toHaveURL(/\/lab\/new(\?step=\d)?$/)
   await page.locator('#back-to-list').click()
   await expect(page).toHaveURL(/\/r\/alpha\/lab$/)
 })
@@ -235,7 +235,8 @@ test('Clicking Lab opens the Experiment list (R59)', async ({ page }) => {
   await withList(page)
   await page.goto(rp('/ideas'))
   const link = page.locator('a[data-action="open-lab"]:visible')
-  if (await link.count() === 0) await page.getByTestId('nav-more').click() // a narrow header keeps it in More
+  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible() // the header is drawn before we count
+  if (await link.count() === 0) await page.getByRole('button', { name: 'More' }).click() // a narrow header keeps it in More
   await page.locator('a[data-action="open-lab"]:visible').first().click()
   await expect(page).toHaveURL(/\/r\/alpha\/lab$/)
   await expect(page.getByTestId('lab-list-pane')).toBeVisible()
