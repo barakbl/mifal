@@ -1321,12 +1321,20 @@ def click_context():
     return get_current_context(silent=True)
 
 
-def _would_post(client, path: str, what: str, body: Any = None) -> None:
-    """`--dry-run` of a command that POSTs: say what it would send. The server is not called."""
+def _would_post(client, path: str, what: str, body: Any = None, warning: str | None = None) -> None:
+    """`--dry-run` of a command that POSTs: say what it would send. The server is not called. A `warning` is printed too
+    (stderr; in `--json` as `warnings`)."""
     import json as _json
 
     sent = f" {_json.dumps(body, ensure_ascii=False)}" if body is not None else ""
-    dry_run_report([f"{what} (POST {client._url(path)[len(client.base):]}{sent})"])
+    line = f"{what} (POST {client._url(path)[len(client.base):]}{sent})"
+    if warning is None:
+        return dry_run_report([line])
+    if cli_json.active():
+        cli_json.emit({"dry_run": True, "would": [line], "warnings": [warning]})
+        return
+    dry_run_report([line])
+    typer.echo(f"warning: {warning}", err=True)
 
 
 def _issue_call(fn):
@@ -2363,6 +2371,12 @@ def _lab_call(fn):
         raise
 
 
+def _no_wait_warning() -> str:
+    from . import lab as lab_mod
+
+    return lab_mod.NO_WAIT_WARNING
+
+
 def _lab(fn):
     return _issue_call(lambda: _lab_call(fn))
 
@@ -2391,7 +2405,7 @@ def _lab_body(file: Path | None) -> dict[str, Any]:
 
 def _lab_done(row: dict[str, Any], verb: str) -> None:
     if cli_json.active():
-        cli_json.emit({"ok": True, "id": row["id"], "state": row["state"], "version": row["version"], **({"warnings": row["warnings"]} if "warnings" in row else {})})
+        cli_json.emit({"ok": True, "id": row["id"], "state": row["state"], "version": row["version"], "no_wait": bool(row.get("no_wait")), **({"warnings": row["warnings"]} if "warnings" in row else {})})
         return
     typer.echo(f"{verb} experiment #{row['id']}: {row['state']}.")
     for w in row.get("warnings") or []:
@@ -2399,7 +2413,7 @@ def _lab_done(row: dict[str, Any], verb: str) -> None:
 
 
 @lab_app.command("list")
-@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines, newest first (a paused experiment says why), then the count of experiments; --json: {schema, items[{id,mode,state,pause_code,pause_reason,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}", example="mifal lab list --state counted", exit="0 ok, 2 bad usage (unknown state), 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines, newest first (a paused experiment says why; one that does not wait for tickets says so), then the count of experiments; --json: {schema, items[{id,mode,state,pause_code,pause_reason,no_wait,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}", example="mifal lab list --state counted", exit="0 ok, 2 bad usage (unknown state), 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off")
 def lab_list(
     state: Annotated[Optional[str], typer.Option("--state", help="draft, waiting, running, paused, counted, decided or stopped.")] = None,
     as_json: JsonOpt = False,
@@ -2433,7 +2447,7 @@ def lab_bench(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt =
 
 
 @lab_app.command("show")
-@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out}, limit_note, result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b},left_out[],rows[],limit_note}, ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error}, b{...}}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), \"does not wait for tickets\" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out}, limit_note, result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b},left_out[],rows[],limit_note}, ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error}, b{...}}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
 def lab_show(
     number: LabArg,
     ticket: Annotated[Optional[int], typer.Option("--ticket", help="Show both plans of this old ticket (a Trial of the Planner that has ended).")] = None,
@@ -2550,16 +2564,52 @@ def lab_edit(
 
 
 @lab_app.command("approve")
-@doc(changes="the running server: a waiting experiment starts and its plan is locked for good (plan_hash); it needs a runner for its mode and step", needs=LAB_NEEDS_PERSON, output="one text line; --json: {schema, ok, id, state, version}", example="mifal lab approve 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not waiting, not complete, no runner yet, an agent, or the Lab is off)")
-def lab_approve(number: LabArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+@doc(changes="the running server: a waiting experiment starts and its plan is locked for good (plan_hash); it needs a runner for its mode and step; with --no-wait it also does not wait for tickets (not part of the plan)", needs=LAB_NEEDS_PERSON, output="one text line, with --no-wait the warning on stderr; --json: {schema, ok, id, state, version, no_wait, warnings[]}", example="mifal lab approve 3 --no-wait", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not waiting, not complete, no runner yet, an agent, or the Lab is off)")
+def lab_approve(
+    number: LabArg,
+    no_wait: Annotated[bool, typer.Option("--no-wait", help="Run this experiment without waiting for tickets (still waits for the usage limit, the hours, other experiments and the budget).")] = False,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
     """Approve a waiting experiment: it starts and its plan is locked (pre-registration). A draft must be submitted first."""
     _refuse_for_agents("approve", "lab")
     if dry_run:
         _lab_local_gate(home)
     client = _issue_client(repo, url, home)
+    body = {"no_wait": True} if no_wait else None
     if dry_run:
-        return _would_post(client, f"/lab/experiments/{number}/approve", f"approve experiment #{number} and lock its plan")
-    _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/approve")), "Approved")
+        return _would_post(client, f"/lab/experiments/{number}/approve", f"approve experiment #{number} and lock its plan", body, _no_wait_warning() if no_wait else None)
+    row = _lab(lambda: client.post(f"/lab/experiments/{number}/approve", body))
+    if no_wait:
+        row["warnings"] = [_no_wait_warning()]
+    _lab_done(row, "Approved")
+
+
+@lab_app.command("no-wait")
+@doc(changes="the running server: a running or paused experiment stops waiting for tickets (or, with --off, waits again), from its next job on; a paused one goes on at the next look of the loop; the plan and plan_hash do not change", needs=LAB_NEEDS_PERSON, output="one text line, with the switch on the warning on stderr; --json: {schema, ok, id, state, version, no_wait, warnings[]}", example="mifal lab no-wait 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (a draft, waiting or ended experiment, an agent, or the Lab is off)")
+def lab_no_wait(
+    number: LabArg,
+    off: Annotated[bool, typer.Option("--off", help="Go back to waiting for tickets.")] = False,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Let a running or paused experiment go on without waiting for tickets, or (--off) wait for them again."""
+    _refuse_for_agents("no-wait", "lab")
+    if dry_run:
+        _lab_local_gate(home)
+    client = _issue_client(repo, url, home)
+    path, body = f"/lab/experiments/{number}/no-wait", {"on": not off}
+    if dry_run:
+        what = f"make experiment #{number} wait for tickets again" if off else f"let experiment #{number} run without waiting for tickets"
+        return _would_post(client, path, what, body, None if off else _no_wait_warning())
+    row = _lab(lambda: client.post(path, body))
+    if not off:
+        row["warnings"] = [_no_wait_warning()]
+    _lab_done(row, "Changed")
 
 
 @lab_app.command("stop")

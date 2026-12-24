@@ -107,6 +107,9 @@ RUNNERS: dict[tuple[str, str], LabRunner] = {}
 _LOCK = threading.RLock()  # the ticket lists of replications are checked against each other under it
 
 
+NO_WAIT_WARNING = "This experiment now shares your Claude usage limit with running tickets. If the limit is reached, tickets pause too."
+
+
 class LabError(Exception):
     """A refusal: `status` is the HTTP status, `message` the `error: ... next: ...` line."""
 
@@ -283,7 +286,7 @@ def view(row: LabExperimentRow, replication: str | None = None) -> dict[str, Any
         "stop_reason": row.stop_reason, "verdict": row.verdict, "result": json.loads(row.result_json or "null"),
         "decision": row.decision, "decision_note": row.decision_note, "locked_at": row.locked_at, "plan_hash": row.plan_hash,
         "replication": replication, "created": row.created, "updated": row.updated, "pause_code": row.pause_code,
-        "pause_reason": row.pause_reason, "self_check": row.self_check, **plan_of(row),
+        "pause_reason": row.pause_reason, "self_check": row.self_check, "no_wait": bool(row.no_wait), **plan_of(row),
     }
 
 
@@ -542,8 +545,9 @@ def submit(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExperi
     return _move(engine, experiment_id, "waiting", who, **fields)
 
 
-def approve(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExperimentRow:
-    """waiting -> running, and the plan is locked in the same update. Needs a runner for the mode and step."""
+def approve(engine: Engine, repo: str, experiment_id: int, who: str, no_wait: bool = False) -> LabExperimentRow:
+    """waiting -> running, and the plan is locked in the same update. Needs a runner for the mode and step. With `no_wait`
+    the experiment does not wait for tickets (#1409); that is not part of the plan, and an event says who chose it."""
     row = get_row(engine, experiment_id, repo)
     if row.state == "draft":
         raise refusal(409, f"experiment {row.id} is still a draft", f"mifal lab edit {row.id} --submit")
@@ -554,13 +558,43 @@ def approve(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExper
     if runner is None:
         raise refusal(409, f"no runner exists yet for a {row.mode} on the {row.step} step", "only the Planner step can be replayed so far, as a Trial")
     now = _now()
-    moved = _move(engine, experiment_id, "running", who, note="approved", locked_at=now, plan_hash=plan_hash(row))
+    extra: dict[str, Any] = {"no_wait": True} if no_wait else {}
+    moved = _move(engine, experiment_id, "running", who, note="approved", locked_at=now, plan_hash=plan_hash(row), **extra)
+    if no_wait:
+        with Session(engine) as s:
+            _event(s, experiment_id, "no_wait", who, note="on")
+            s.commit()
     try:
         runner.start(engine, moved)
     except Exception as exc:  # noqa: BLE001 - a runner that cannot start stops the experiment with its reason
         _move(engine, experiment_id, "stopped", "lab", note="the runner did not start", stop_reason=f"the runner did not start: {exc}")
         raise refusal(409, f"the runner of experiment {experiment_id} did not start: {exc}", f"mifal lab show {experiment_id}") from exc
     return get_row(engine, experiment_id)
+
+
+def set_no_wait(engine: Engine, repo: str, experiment_id: int, on: bool, who: str) -> LabExperimentRow:
+    """Switch "does not wait for tickets" for a running or paused experiment (#1409). It counts from the next job on; the
+    state and the plan (`plan_hash`) stay as they are. The same value again writes nothing."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None or row.repo != repo:
+            raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
+        if row.state not in ("running", "paused"):
+            if row.state == "draft":
+                next_ = f"mifal lab edit {row.id} --submit"
+            elif row.state == "waiting":
+                next_ = f"mifal lab approve {row.id} --no-wait"
+            else:
+                next_ = f"mifal lab show {row.id}"
+            raise refusal(409, f"experiment {row.id} is {row.state}: only a running or paused experiment can be switched", next_)
+        if bool(row.no_wait) != on:
+            row.no_wait, row.updated = on, _now()
+            s.add(row)
+            _event(s, experiment_id, "no_wait", who, note="on" if on else "off")
+            s.commit()
+        s.refresh(row)
+        s.expunge(row)
+        return row
 
 
 def stop(engine: Engine, repo: str, experiment_id: int, reason: Any, who: str) -> LabExperimentRow:

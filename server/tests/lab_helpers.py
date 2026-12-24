@@ -93,11 +93,12 @@ def body(**kw) -> dict[str, Any]:
     return d
 
 
-def approved(engine, repo: str = REPO, **kw) -> int:
-    """An experiment moved to `running` by the real writers (a runner must be installed)."""
+def approved(engine, repo: str = REPO, no_wait: bool = False, **kw) -> int:
+    """An experiment moved to `running` by the real writers (a runner must be installed). `no_wait`: approved with the
+    option "does not wait for tickets" (#1409)."""
     i = lab.create(engine, repo, body(**kw), "owner").id
     lab.submit(engine, repo, i, "owner")
-    lab.approve(engine, repo, i, "owner")
+    lab.approve(engine, repo, i, "owner", no_wait=no_wait)
     return i
 
 _ENV = {

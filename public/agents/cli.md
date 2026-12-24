@@ -68,6 +68,7 @@ commands:
   lab new              Start a draft from a YAML file or a replication of a counted Trial.
   lab edit             Change a draft, submit it, or make a new version.
   lab approve          Approve a waiting experiment: it starts and its plan is locked (pre-registration).
+  lab no-wait          Let a running or paused experiment go on without waiting for tickets, or (--off) wait for them again.
   lab stop             Stop an experiment with a reason.
   lab decide           Decide what to do with a counted experiment.
   lab try-box          Try the Lab's box: start one locked Docker container, prove it is locked, let one agent do a small task whose tools work only inside it, and remove it.
@@ -1219,7 +1220,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines, newest first (a paused experiment says why), then the count of experiments; --json: {schema, items[{id,mode,state,pause_code,pause_reason,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}
+output: text lines, newest first (a paused experiment says why; one that does not wait for tickets says so), then the count of experiments; --json: {schema, items[{id,mode,state,pause_code,pause_reason,no_wait,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}
 exit: 0 ok, 2 bad usage (unknown state), 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
@@ -1256,7 +1257,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, "better on 17, worse on 8, equal on 5 of 30" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out}, limit_note, result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b},left_out[],rows[],limit_note}, ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error}, b{...}}
+output: text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), "does not wait for tickets" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, "better on 17, worse on 8, equal on 5 of 30" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out}, limit_note, result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b},left_out[],rows[],limit_note}, ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error}, b{...}}
 exit: 0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
@@ -1311,21 +1312,43 @@ example: mifal lab edit 3 --submit
 ## mifal lab approve
 
 ```text
-mifal lab approve ID [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+mifal lab approve ID [--no-wait] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
 Approve a waiting experiment: it starts and its plan is locked (pre-registration).
 args:
   ID  int, required  Experiment id (see `mifal lab list`).
 options:
+  --no-wait         Run this experiment without waiting for tickets (still waits for the usage limit, the hours, other experiments and the budget).
   --dry-run         Print what it would do and change nothing.
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: one text line; --json: {schema, ok, id, state, version}
+output: one text line, with --no-wait the warning on stderr; --json: {schema, ok, id, state, version, no_wait, warnings[]}
 exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not waiting, not complete, no runner yet, an agent, or the Lab is off)
-changes: the running server: a waiting experiment starts and its plan is locked for good (plan_hash); it needs a runner for its mode and step
+changes: the running server: a waiting experiment starts and its plan is locked for good (plan_hash); it needs a runner for its mode and step; with --no-wait it also does not wait for tickets (not part of the plan)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On; a person (refused inside a mifal agent)
-example: mifal lab approve 3
+example: mifal lab approve 3 --no-wait
+```
+
+## mifal lab no-wait
+
+```text
+mifal lab no-wait ID [--off] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Let a running or paused experiment go on without waiting for tickets, or (--off) wait for them again.
+args:
+  ID  int, required  Experiment id (see `mifal lab list`).
+options:
+  --off             Go back to waiting for tickets.
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line, with the switch on the warning on stderr; --json: {schema, ok, id, state, version, no_wait, warnings[]}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (a draft, waiting or ended experiment, an agent, or the Lab is off)
+changes: the running server: a running or paused experiment stops waiting for tickets (or, with --off, waits again), from its next job on; a paused one goes on at the next look of the loop; the plan and plan_hash do not change
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On; a person (refused inside a mifal agent)
+example: mifal lab no-wait 3
 ```
 
 ## mifal lab stop

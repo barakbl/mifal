@@ -208,12 +208,16 @@ def _paused(e: dict[str, Any]) -> str:
     return f" {one_line(clean(e['pause_reason']), 50)}" if e.get("pause_reason") else ""
 
 
+def _no_wait(e: dict[str, Any]) -> str:
+    return " · does not wait for tickets" if e.get("no_wait") else ""
+
+
 def format_lab_list(data: dict[str, Any], *, color: bool) -> list[str]:
     """`mifal lab list`: one line per experiment, newest first, then the count of experiments."""
     lines = []
     for e in data["items"]:
         verdict = f" {e['verdict']}" if e.get("verdict") else ""
-        lines.append(f"{style('#' + str(e['id']), 'blue', color=color)} {e['mode']:<7} {e['state']:<8}{_paused(e)}{verdict} {one_line(e.get('question') or '(no question yet)', 60)}  {ago(e.get('created'))}")
+        lines.append(f"{style('#' + str(e['id']), 'blue', color=color)} {e['mode']:<7} {e['state']:<8}{_paused(e)}{verdict}{_no_wait(e)} {one_line(e.get('question') or '(no question yet)', 60)}  {ago(e.get('created'))}")
     return [*(lines or ["No experiments."]), "", clean(data["count"]["text"])]
 
 
@@ -311,7 +315,7 @@ def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
     lines = [
         f"{style('#' + str(e['id']), 'blue', color=color)}{ver} {style(clean(e.get('question') or '(no question yet)'), bold=True, color=color)}",
         f"  {_lab_label('mode')}: {e['mode']} · {e['state']}" + (f": {clean(e['pause_reason'])}" if e.get("pause_reason") else "")
-        + (f" · stopped: {clean(e['stop_reason'])}" if e.get("stop_reason") else ""),
+        + (f" · stopped: {clean(e['stop_reason'])}" if e.get("stop_reason") else "") + _no_wait(e),
         f"  {_lab_label('background')}: {clean(e.get('background')) or '-'}",
     ]
     lines += [f"    from: {clean(r)}" for r in e.get("background_refs") or []]

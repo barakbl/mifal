@@ -44,7 +44,7 @@ def test_the_toggle_is_declared_and_off_by_default():
 
 
 @pytest.mark.parametrize("method,path,body", [
-    ("get", "", None), ("post", "", {}), ("get", "/1", None), ("patch", "/1", {}), ("post", "/1/submit", None), ("post", "/1/approve", None),
+    ("get", "", None), ("post", "", {}), ("get", "/1", None), ("patch", "/1", {}), ("post", "/1/submit", None), ("post", "/1/approve", None), ("post", "/1/no-wait", {"on": True}),
     ("get", "/1/tickets/5", None), ("post", "/1/stop", {"reason": "x"}), ("post", "/1/decide", {"decision": "adopted", "note": "x"}), ("post", "/1/new-version", None),
 ])
 def test_with_the_toggle_off_every_route_is_a_404_feature_off(client, method, path, body):
@@ -133,7 +133,7 @@ def test_stop_needs_a_reason(client, on, runner):
     assert r.json()["state"] == "stopped" and r.json()["stop_reason"] == "too costly"
 
 
-@pytest.mark.parametrize("path,body", [("approve", None), ("stop", {"reason": "x"}), ("decide", {"decision": "adopted", "note": "x"})])
+@pytest.mark.parametrize("path,body", [("approve", None), ("approve", {"no_wait": True}), ("stop", {"reason": "x"}), ("decide", {"decision": "adopted", "note": "x"})])
 def test_an_agent_may_not_approve_stop_or_decide(client, on, runner, path, body):
     i = make(client)["id"]
     client.post(f"{L}/{i}/submit")
@@ -264,3 +264,61 @@ def test_the_plans_of_a_ticket_are_refused_until_the_trial_has_ended(client, on)
 def test_an_explore_has_no_trial_fields_and_no_plans(client, on, runner):
     d = client.post(L, json={"mode": "explore", "question": "What?", "background": "Nothing known.", "budget_usd": 5}).json()
     assert d["estimate"] is None and d["progress"] is None and d["limit_note"] is None
+
+
+# -- does not wait for tickets (#1409) --------------------------------------------------------------------------------
+
+
+def running(client) -> int:
+    i = make(client)["id"]
+    client.post(f"{L}/{i}/submit")
+    assert client.post(f"{L}/{i}/approve").status_code == 200
+    return i
+
+
+def test_approve_takes_an_optional_body_and_the_default_is_off(client, on, runner):
+    i = make(client)["id"]
+    client.post(f"{L}/{i}/submit")
+    r = client.post(f"{L}/{i}/approve", json={"no_wait": True})
+    assert r.status_code == 200 and r.json()["no_wait"] is True and r.json()["state"] == "running"
+    assert running(client) and client.get(f"{L}/{i + 1}").json()["no_wait"] is False
+
+
+@pytest.mark.parametrize("bad", [{"no_wait": "yes"}, {"no_wait": 1}, {"nowait": True}])
+def test_approve_refuses_a_bad_body(client, on, runner, bad):
+    i = make(client)["id"]
+    client.post(f"{L}/{i}/submit")
+    r = client.post(f"{L}/{i}/approve", json=bad)
+    assert r.status_code == 422 and r.json()["reason"] == "lab_refused" and " next: " in r.json()["detail"]
+    assert client.get(f"{L}/{i}").json()["state"] == "waiting"
+
+
+def test_a_person_switches_it_and_the_event_and_the_hash_say_so(client, on, runner):
+    i = running(client)
+    before = client.get(f"{L}/{i}").json()
+    r = client.post(f"{L}/{i}/no-wait", json={"on": True})
+    assert r.status_code == 200 and r.json()["no_wait"] is True and r.json()["plan_hash"] == before["plan_hash"]
+    assert [e["note"] for e in r.json()["events"] if e["kind"] == "no_wait"] == ["on"]
+    off = client.post(f"{L}/{i}/no-wait", json={"on": False}).json()
+    assert off["no_wait"] is False and [e["note"] for e in off["events"] if e["kind"] == "no_wait"] == ["on", "off"]
+
+
+@pytest.mark.parametrize("body", [None, {}, {"on": "yes"}, {"on": 1}])
+def test_no_wait_needs_true_or_false(client, on, runner, body):
+    i = running(client)
+    r = client.post(f"{L}/{i}/no-wait", **({"json": body} if body is not None else {}))
+    assert r.status_code == 422 and r.json()["reason"] == "lab_refused" and " next: " in r.json()["detail"]
+
+
+def test_no_wait_refuses_a_stray_key_an_agent_a_draft_and_an_ended_experiment(client, on, runner):
+    i = running(client)
+    assert client.post(f"{L}/{i}/no-wait", json={"on": True, "x": 1}).status_code == 422
+    r = client.post(f"{L}/{i}/no-wait", json={"on": True}, headers=AGENT)
+    assert r.status_code == 403 and r.json()["reason"] == "agent_refused"
+    assert client.get(f"{L}/{i}").json()["no_wait"] is False
+    draft = make(client)["id"]
+    assert client.post(f"{L}/{draft}/no-wait", json={"on": True}).status_code == 409
+    client.post(f"{L}/{i}/stop", json={"reason": "done"})
+    r = client.post(f"{L}/{i}/no-wait", json={"on": True})
+    assert r.status_code == 409 and r.json()["reason"] == "lab_refused"
+    assert client.post(f"{L}/99/no-wait", json={"on": True}).status_code == 404

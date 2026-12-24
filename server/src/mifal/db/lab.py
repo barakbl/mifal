@@ -47,6 +47,9 @@ class LabExperimentRow(SQLModel, table=True):
     #: `ensure_columns`
     pause_code: str = ""
     pause_reason: str = ""
+    #: run the next jobs without waiting for tickets (#1409, docs/lab.md "The gate"); not a plan field, so `plan_hash` ignores
+    #: it. Added with `ensure_columns`
+    no_wait: bool = False
     created: str = ""
     updated: str = ""
 

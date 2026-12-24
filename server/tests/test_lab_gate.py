@@ -359,3 +359,109 @@ def test_the_reasons_come_in_the_order_the_ticket_names(tmp_path, runner):
     assert gate(h, i, 9.0).code == "hours"
     hours("")
     assert gate(h, i, 9.0).code == "budget"
+
+
+# -- an experiment that does not wait for tickets (#1409) -----------------------------------------------------------
+
+
+def test_with_a_running_ticket_an_experiment_that_does_not_wait_may_start_and_one_that_waits_may_not(tmp_path, runner):
+    async def main():
+        h = make(tmp_path)
+        waits = approved(h.engine, budget_usd=10)
+        i = approved(h.engine, budget_usd=10, no_wait=True)
+        n = h.issue()
+        await h.rt.start()
+        await h.rt.sync_now()
+        set_status(h, n, "running", started_at="2026-12-24T11:00:00+00:00")
+        assert gate(h, waits).code == "ticket"
+        assert gate(h, i).code == "experiment"  # the ticket is skipped; the first approved one has the Lab
+        lab.stop(h.engine, REPO, waits, "done", "owner")
+        assert gate(h, i) == lab_loop.YES
+        lab.set_no_wait(h.engine, REPO, i, False, "owner")
+        assert gate(h, i).code == "ticket"
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_experiment_that_does_not_wait_also_skips_the_first_sync_reason(tmp_path, runner):
+    h = make(tmp_path)
+    i = approved(h.engine, budget_usd=10, no_wait=True)
+    first = FirstSyncGate()
+    first.begin()
+    h.rt.first_sync_gate = first
+    assert gate(h, i).ok
+    lab.set_no_wait(h.engine, REPO, i, False, "owner")
+    assert gate(h, i).code == "ticket"
+
+
+def test_no_wait_still_waits_for_the_usage_limit_in_effect_and_for_the_runs_it_paused(tmp_path, runner):
+    async def main():
+        h = make(tmp_path)
+        i = approved(h.engine, budget_usd=10, no_wait=True)
+        n = h.issue()
+        await h.rt.start()
+        await h.rt.sync_now()
+        now = [NOON]
+        h.rt.usage_limit = UsageLimit(lambda: now[0])
+        h.rt.usage_limit.hit(NOON + timedelta(hours=2))
+        assert gate(h, i).code == "usage_limit"
+        now[0] = NOON + timedelta(hours=3)
+        assert gate(h, i).code == "usage_limit"  # over, but the window is not ended yet
+        assert h.rt.usage_limit.end()
+        assert gate(h, i).ok
+        set_status(h, n, "waiting", wait_reason="usage_limit", wait_until=NOON.isoformat())
+        g = gate(h, i)
+        assert g.code == "usage_limit" and f"ticket #{n}" in g.reason
+        set_status(h, n, "waiting", wait_reason=None, wait_until=None)
+        h.rt._limit_resuming.add("7")
+        assert gate(h, i).code == "usage_limit"
+        h.rt._limit_resuming.clear()
+        assert gate(h, i).ok
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_no_wait_still_waits_for_a_resumed_run_that_is_queued_and_could_start(tmp_path, runner):
+    async def main():
+        h = make(tmp_path)
+        i = approved(h.engine, budget_usd=10, no_wait=True)
+        n = h.issue()
+        await h.rt.start()
+        await h.rt.sync_now()
+        assert h.record(n).status == "queued"
+        assert gate(h, i).ok  # an ordinary queued ticket does not hold it
+        h.rt._limit_queued.add((str(n), h.record(n).seq))
+        g = gate(h, i)
+        assert (g.code, g.reason) == ("usage_limit", f"ticket #{n} is being resumed after the usage limit")
+        set_setting(h.engine, RUNTIME_PAUSED, True)  # a paused repo starts nothing: it does not hold the Lab
+        assert gate(h, i).ok
+        set_setting(h.engine, RUNTIME_PAUSED, False)
+        assert gate(h, i).code == "usage_limit"
+        set_status(h, n, "running")  # it has started: the set forgets it
+        assert gate(h, i).ok and h.rt._limit_queued == set()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_no_wait_still_waits_for_the_hours(tmp_path, runner):
+    h = make(tmp_path)
+    i = approved(h.engine, budget_usd=10, no_wait=True)
+    hours("23:00-07:00")
+    assert gate(h, i).code == "hours"
+
+
+def test_no_wait_still_leaves_the_lab_to_the_experiment_approved_first(tmp_path, runner):
+    h = make(tmp_path)
+    first = approved(h.engine, budget_usd=10)
+    second = approved(h.engine, budget_usd=10, no_wait=True)
+    g = gate(h, second)
+    assert g.code == "experiment" and f"experiment {first}" in g.reason
+
+
+def test_no_wait_still_stops_at_the_budget(tmp_path, runner):
+    h = make(tmp_path)
+    i = approved(h.engine, budget_usd=5, no_wait=True)
+    assert gate(h, i, 5.0).ok and gate(h, i, 5.01).code == "budget"
