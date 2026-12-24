@@ -1,7 +1,7 @@
 // Phase 5 on a 375 px phone: the board's Review column and the full-height review panel. Issue 22 ([fake:ask]) belongs
 // to this spec (see global-setup.ts).
 import { expect, test } from '@playwright/test'
-import { api, card, noHorizontalScroll, wp } from './helpers'
+import { api, card, noHorizontalScroll, setAutonomy, wp } from './helpers'
 
 test.use({ viewport: { width: 375, height: 740 } })
 
@@ -9,6 +9,8 @@ test.describe('review (mobile)', () => {
   test.skip(({ isMobile }) => !isMobile, 'mobile only')
 
   test('Review column chip, the waiting card, and answering in a full-height sheet', async ({ page, request }) => {
+    // at the default autonomy 3 the Planner's `ask` becomes `code`: only at 1 or 2 does the run wait for the answers
+    await setAutonomy(request, 22, 2)
     const res = await request.post(`${api()}/issues/22/move`, { data: { to: 'ready', workflow: 'default' } })
     expect(res.status(), await res.text()).toBeLessThan(300)
     await page.goto(wp())

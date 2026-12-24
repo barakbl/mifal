@@ -53,6 +53,9 @@ test.describe('stacked umbrella', () => {
     const res = await request.post('/api/repos', { data: { path: IOTA.dir, id: 'iota', name: 'iota', explore: false }, timeout: 120_000 })
     expect(res.status(), await res.text()).toBe(201)
     fs.appendFileSync(path.join(IOTA.dir, '.mifal', 'config.yaml'), `runtime:\n  repo: ${IOTA.slug}\n`)
+    // a board's Backlog lists only claimed tickets (#522); these tickets are unclaimed fake issues, so iota's board lists every open one
+    const board = await request.patch(`${api('iota')}/workflows/default`, { data: { backlog: 'all' } })
+    expect(board.status(), await board.text()).toBe(200)
     await setUmbrellas(request, true)
   })
 

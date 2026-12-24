@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { ALPHA, BETA } from './global-setup'
-import { api } from './helpers'
+import { api, claimToBacklog } from './helpers'
 import { addRepoSurface } from './add-repo-helpers'
 
 // Beta issue #8 is owned by this spec.
@@ -9,6 +9,9 @@ const cardOf = (page: import('@playwright/test').Page, id: string) => page.locat
 const stat = (c: import('@playwright/test').Locator, name: string) => c.getByTestId(`stat-${name}`)
 
 test.describe('overview', () => {
+  // the six counters of a repo card: issues (ready, running, failed) and pull requests (needs review, merging, merge failed)
+  const STATS = ['ready', 'running', 'failed', 'needs-review', 'merging', 'merge-failed']
+
   test.skip(({ isMobile }) => isMobile, 'desktop layout')
 
   test('shows one card per registered repo with name, GitHub slug, path and counts', async ({ page }) => {
@@ -22,7 +25,7 @@ test.describe('overview', () => {
       await expect(c.getByTestId('repo-github')).toHaveText(r.slug)
       await expect(c.getByTestId('repo-path')).toContainText(`repos/${r.id}`)
       await expect(c.getByTestId('engine-pill')).toBeVisible()
-      for (const s of ['ready', 'running', 'failed', 'in-review']) await expect(stat(c, s)).toBeVisible()
+      for (const s of STATS) await expect(stat(c, s)).toBeVisible()
     }
     await expect(page.getByTestId('overview-summary')).toBeVisible()
     await expect(page.getByTestId('add-repo-card')).toBeVisible()
@@ -33,7 +36,9 @@ test.describe('overview', () => {
     expect(gh.beta).toBe('globex/gadgets')
   })
 
-  test('clicking a card opens that repo’s board', async ({ page }) => {
+  test('clicking a card opens that repo’s board', async ({ page, request }) => {
+    // an unclaimed ticket shows only on Triage (#522): claim beta's #1 for its board first
+    await claimToBacklog(request, 1, 'default', 'beta')
     await page.goto('/')
     await cardOf(page, 'beta').getByRole('link', { name: BETA.name }).click()
     await expect(page).toHaveURL(/\/r\/beta\/w\/[a-z0-9-]+$/)
@@ -49,7 +54,7 @@ test.describe('overview', () => {
     const beta = cardOf(page, 'beta')
     const total = async () => {
       let n = 0
-      for (const s of ['ready', 'running', 'failed', 'in-review']) n += Number((await stat(beta, s).locator('span').first().innerText()).trim())
+      for (const s of STATS) n += Number((await stat(beta, s).locator('span').first().innerText()).trim())
       return n
     }
     await expect(stat(beta, 'ready')).toBeVisible()

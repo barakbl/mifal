@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { addFakeIssue, api, card, createWorkflow, deleteWorkflow, setActive, wp } from './helpers'
 
 // Two active workflows in alpha (`default` and `security`), each with its own board. This spec owns the extra fake
-// issues 101-104 and runs serially: every test builds on the shared alpha repo.
+// issues 101-105 and runs serially: every test builds on the shared alpha repo.
 test.describe.configure({ mode: 'serial' })
 test.describe('workflows (boards, claims, drain)', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop')
@@ -21,6 +21,7 @@ test.describe('workflows (boards, claims, drain)', () => {
   })
 
   test('the tab strip switches between the boards of the active workflows', async ({ page }) => {
+    addFakeIssue(105, 'Security board backlog issue') // ours, so no other spec moves it
     await page.goto(wp('default'))
     const tabs = page.getByTestId('workflow-tabs')
     await expect(tabs).toBeVisible()
@@ -34,7 +35,7 @@ test.describe('workflows (boards, claims, drain)', () => {
     await expect(page.getByTestId('workflow-tab-security')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByTestId('active-workflow-chip')).toContainText('Security')
     await expect(page.getByTestId('column-backlog')).toBeVisible()
-    await expect(card(page, 2)).toBeVisible() // `backlog: all` lists unclaimed issues in the board's backlog
+    await expect(card(page, 105)).toBeVisible({ timeout: 20_000 }) // `backlog: all` lists unclaimed issues (#105 is ours and nobody claims it)
 
     await page.getByTestId('workflow-tab-default').click()
     await expect(page).toHaveURL(/\/r\/alpha\/w\/default$/)

@@ -17,8 +17,12 @@ test.describe('phase 6 (mobile)', () => {
     await expect(page.getByTestId('profile-card').getByTestId('profile-empty')).toBeVisible()
     await expect(page.getByTestId('approve-summary')).toHaveText('3 of 3 notes will be merged')
     expect(await noHorizontalScroll(page)).toBe(true)
-    // the mobile tab bar's More entry carries the badge
-    await expect(page.getByTestId('mobile-tab-bar')).toContainText('3')
+    // the tab bar's More entry only shows a dot; the count sits on Knowledge inside the More sheet
+    await expect(page.getByTestId('tab-more')).toHaveAccessibleName(/has new items/)
+    await page.getByTestId('tab-more').tap()
+    await expect(page.getByTestId('sheet-knowledge').getByTestId('nav-badge')).toHaveText('3')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('sheet-knowledge')).toHaveCount(0)
     const uv = page.locator('[data-testid^="pending-repos/"]').filter({ hasText: 'Run the tests with uv' })
     await expect(uv.getByText('team', { exact: true })).toBeVisible()
     const check = (await uv.getByTestId('note-check').boundingBox())!
@@ -27,7 +31,8 @@ test.describe('phase 6 (mobile)', () => {
     // untick one: the reason field appears inside the viewport
     const prod = page.locator('[data-testid^="pending-repos/"]').filter({ hasText: 'Ask before touching production data' })
     await prod.getByTestId('note-check').uncheck()
-    const reason = prod.getByTestId('note-reason')
+    await prod.getByTestId('reason-other').tap()
+    const reason = prod.getByTestId('reason-text')
     await reason.fill('Not for this repo')
     const rb = (await reason.boundingBox())!
     expect(rb.x).toBeGreaterThanOrEqual(0)
