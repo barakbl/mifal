@@ -428,24 +428,22 @@ def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
 def _from_template(engine: Engine, repo: str, body: dict[str, Any], who: str) -> LabExperimentRow:
     """The self-check (#1388, d3): a Trial of the Planner with two equal sides, made by the server because it is the only case
     where equal sides are allowed. It is marked, and it is not counted among the Trials."""
-    extra = sorted(set(body) - {"template", "budget_usd"})
+    extra = sorted(set(body) - {"template", *_SELF_CHECK_KEYS})
     if extra:
-        raise _bad(f"a template takes only budget_usd, not {', '.join(extra)}", "give template and budget_usd")
+        raise _bad(f"a template takes only {', '.join(_SELF_CHECK_KEYS)}, not {', '.join(extra)}", "give template and, if you like, model, effort, tickets and budget_usd")
     if body["template"] != SELF_CHECK_TEMPLATE:
         raise _bad(f"unknown template {body['template']!r}", f"use {SELF_CHECK_TEMPLATE}")
-    budget = _clean_one("budget_usd", body["budget_usd"]) if body.get("budget_usd") is not None else SELF_CHECK_BUDGET_USD
-    same = {"model": "sonnet", "effort": "high"}
+    given = {k: v for k, v in body.items() if k != "template" and v is not None}
+    own = _self_check_values(given, {"model": "sonnet", "effort": "high", "tickets": 20, "budget_usd": SELF_CHECK_BUDGET_USD})
     values: dict[str, Any] = {
         "mode": "trial", "question": "Do two equal Planners come out equal?", "source": "owner",
         "background": "Self-check: both sides are the same Planner, so the Lab should find no difference. A difference here would be chance, or a fault in the Lab.",
         "background_refs": [], "h1": "One side names more of the right files", "h0": "Both sides name the same share of the right files",
         "other_explanations": "None: the sides are equal. Any difference is noise in the Planner.",
-        "step": "planner", "main_measure": "file_match", "side_measures": ["cost_usd"], "min_difference": 0.1, "tickets": 20,
-        "looks": [20], "budget_usd": budget,
+        "step": "planner", "main_measure": "file_match", "side_measures": ["cost_usd"], "min_difference": 0.1, **own,
     }
     row = LabExperimentRow(repo=repo, created=_now(), updated=_now(), self_check=SELF_CHECK_KIND)
     _apply(row, values)
-    row.change_json = json.dumps({"field": "planner_model", "a": dict(same), "b": dict(same)})
     with Session(engine) as s:
         s.add(row)
         s.flush()
@@ -453,6 +451,25 @@ def _from_template(engine: Engine, repo: str, body: dict[str, Any], who: str) ->
         s.commit()
         s.refresh(row)
     return row
+
+
+_SELF_CHECK_KEYS = ("model", "effort", "tickets", "budget_usd")
+
+
+def _self_check_values(body: dict[str, Any], now: dict[str, Any]) -> dict[str, Any]:
+    """The plan values of a self-check from what the owner gave (`model`, `effort`, `tickets`, `budget_usd`) over `now`. The sides
+    stay equal; the one look is the largest of `LOOKS` that fits the tickets. `lab_trial` imports this module, so it is imported here."""
+    from . import lab_trial
+
+    given = {**now, **body}
+    for name in ("model", "effort"):
+        if not isinstance(given[name], str) or not given[name].strip():
+            raise _bad(f"{name} must be text", f"give the {name} as a word, for example {'sonnet' if name == 'model' else 'high'}")
+    tickets, budget = _clean_one("tickets", given["tickets"]), _clean_one("budget_usd", given["budget_usd"])
+    side = {"model": given["model"].strip(), "effort": given["effort"].strip()}
+    change = {"field": "planner_model", "a": dict(side), "b": dict(side)}
+    lab_trial.sides_of(change, equal_allowed=True)  # a model or an effort the Planner cannot take is a 422
+    return {"change": change, "tickets": tickets, "looks": [max(x for x in LOOKS if x <= tickets)], "budget_usd": budget}
 
 
 def _check_source(engine: Engine, repo: str, source: Any) -> None:
@@ -505,10 +522,17 @@ def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str) -> 
         if extra:
             raise _bad(f"a replication keeps the plan of its original; only budget_usd can change, not {', '.join(extra)}", "give only budget_usd")
     if row.self_check:
-        extra = sorted(k for k in (body if isinstance(body, dict) else {}) if k != "budget_usd")
+        if not isinstance(body, dict):
+            raise _bad("the body must be an object of fields", "see `mifal lab new --template`")
+        extra = sorted(k for k in body if k not in _SELF_CHECK_KEYS)
         if extra:
-            raise _bad(f"a self-check has a fixed plan; only budget_usd can change, not {', '.join(extra)}", "give only budget_usd")
-    values = clean(body)
+            raise _bad(f"a self-check has a fixed plan; only {', '.join(_SELF_CHECK_KEYS)} can change, not {', '.join(extra)}", f"give only {', '.join(_SELF_CHECK_KEYS)}")
+        change = _get_field(row, "change") or {}
+        side = change.get("a") if isinstance(change.get("a"), dict) else {}
+        values = _self_check_values(dict(body), {
+            "model": side.get("model", "sonnet"), "effort": side.get("effort", "high"), "tickets": row.tickets, "budget_usd": row.budget_usd})
+    else:
+        values = clean(body)
     merged = {**plan_of(row), **values}
     _cross_check(merged)
     _check_source(engine, repo, values.get("source"))
