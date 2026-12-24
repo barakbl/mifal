@@ -52,7 +52,7 @@ Changed from the earlier exits:
 |---|---|---|
 | `issue`, `board`, `triage`, `merged`, `tui`: `mifal serve` not reachable | 1 | 3 |
 | server answered 404 (no such issue, workflow or repo) | 1 | 4 |
-| server answered 409 (`issue answer/close/...` when the run is not waiting) | 2 or 1 | 5 |
+| server answered 409 (`issue answer/close/extend/...` when the run is not waiting) | 2 or 1 | 5 |
 | a write refused inside a mifal agent (`MIFAL_AGENT=1`) | 3 | 5 |
 | `issue status`: the issue has no run yet | 1 | 4 |
 | no registered repo contains the current folder | 1 | 4 |
@@ -108,7 +108,7 @@ A command whose result is a failure keeps its document and its exit code instead
 | `smoke` | the smoke report plus `schema` |
 | `issue status` | the server's run detail, `{schema, record{...}}`; with `--step`: the step detail |
 | `issue watch` | JSON Lines: `{schema, event: "update", ticket, seq, status, at, message}` per change, then `{schema, event: "end", ticket, seq, status, at}`; exit 0 succeeded, 1 failed or cancelled, 4 not found |
-| `issue answer/close/cancel/retry` | `{schema, ok, ticket, seq, status}` |
+| `issue answer/close/cancel/retry/extend` | `{schema, ok, ticket, seq, status}` |
 | `issue accept-design` | `{schema, ok, ticket}` |
 | `issue check-design` | `{schema, ok, ticket}` |
 | `board list` | `{schema, workflows[...]}` |
@@ -238,3 +238,13 @@ Checklist for a new or changed command (the Coder and reviewer briefs carry the 
 - [ ] Errors in the one-line `error: ... next: ...` form.
 - [ ] Regenerate `public/agents/cli.md` with `scripts/agent-docs.sh` (`test_site_agents.py` fails on drift).
 - [ ] New concept: `public/agents/concepts.md`. New doctor check: `public/agents/troubleshooting.md` with an anchor equal to its `id`. New command Claude would use: `plugins/mifal/skills/run/SKILL.md`.
+
+## `mifal issue extend` (issue #1405)
+
+`mifal issue extend N --minutes 60` gives the long agent step of ticket N more time; `mifal issue extend N --stop` ends it ("Stop here": the run fails as a
+time limit does, the work stays in the worktree). It works while the run waits at a "More time" question and while a step
+that is near its limit still runs and asks. `--minutes` is 1 to 240; the screens offer 60 and 120. `--dry-run` shows the
+request and sends nothing; `--json` prints `{schema, ok, ticket, seq, status}`. Exit 5 when no step asks (the server answered
+409), or the run's cost limit is reached. Only a person gives time: the command is refused inside a mifal agent
+(`MIFAL_AGENT=1`, exit 5, code `agent_refused`), and so is `POST /api/repos/{repo}/issues/{number}/step-time` with the
+`X-Mifal-Agent` header. The manager and a reply on GitHub cannot give time either (`docs/api/1405-step-time/openapi.yaml`).

@@ -129,6 +129,7 @@ export function toSettings(form: SettingsForm, base: RuntimeSettings): RuntimeSe
     planner_boost: base.planner_boost,
     limits: {
       agent_timeout_s: same('agent_timeout_min') ? base.limits.agent_timeout_s : Math.round(Number(form.agent_timeout_min) * 60),
+      agent_extensions: base.limits.agent_extensions,
       agent_max_turns: Number(form.agent_max_turns),
       check_timeout_s: same('check_timeout_min') ? base.limits.check_timeout_s : Math.round(Number(form.check_timeout_min) * 60),
       run_max_cost_usd: Number(form.run_max_cost_usd),

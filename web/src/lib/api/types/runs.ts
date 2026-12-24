@@ -158,12 +158,30 @@ export interface TipModelRecord { mode: 'off' | 'on' | 'compare'; hard: boolean;
 export interface PlannerBoostRecord { mode: 'on' | 'compare'; group: 'boosted' | 'stays' | 'own_setting'; from: { model: string | null; effort: string | null }; to: { model: string | null; effort: string | null }; reason: string }
 export interface TipEffortRecord { mode: 'on' | 'compare'; hard: boolean; group: 'high' | 'medium' | 'easy' | 'low'; own_setting?: boolean | null; from: string | null; to: string | null; reason: string }
 
+/** #1405: the limit of a long agent step and its extensions (the card, the run page, the API) */
+export interface StepTimeView {
+  step_id: string
+  node_name: string
+  base_s: number
+  extra_s: number
+  extensions: number
+  max_extensions: number
+  /** a question is open while the agent keeps working */
+  asking: boolean
+  /** the run waits at its "More time" question */
+  waiting: boolean
+}
+
+export interface StepTimeAnswer { choice: 'extend' | 'stop'; minutes?: number | null; step_id?: string | null }
+
 export interface RunRecord {
   schema_version: 1
   ticket: string
   seq: number
   kind: RunKind
   status: RunStatus
+  /** #1405: per agent node, the time of its step (the count of extensions, the open question) */
+  step_time?: Record<string, { step_id: string; base_s: number; limit_s: number; extra_s: number; extensions: number; ask: { asked_at: string; until: string; reason: string } | null }>
   /** phase 4: null for explore runs */
   workflow_id: string | null
   workflow_version: number | null

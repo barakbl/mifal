@@ -196,6 +196,10 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             web_item = _web_item(index, run, base, run_link)
             if web_item is not None:
                 out.append(web_item)
+        if run.status == "running" or run.status == "waiting":  # #1405: a long step asks for more time
+            time_item = _time_item(index, run, base, run_link)
+            if time_item is not None:
+                out.append(time_item)
         if status == "waiting":
             if run.status != "waiting" or run.wait_reason == "usage_limit" or run.kind == "umbrella":
                 continue  # (the parked umbrella inspector asks nothing: its suggestions are manager items) a continuing run after an answer, or paused by the Claude limit: nothing waits for the owner now
@@ -305,6 +309,32 @@ def _tip_compare_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     )]
 
 
+def _time_item(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> AttentionItem | None:
+    """#1405: a step that asks for more time: a live question (the agent keeps working), or the run parked at "More time"."""
+    try:
+        record = index.load(run.ticket, run.seq)
+    except (FileNotFoundError, ValueError):
+        return None
+    asked = next((st for st in record.step_time.values() if st.ask is not None), None)
+    waiting = next((
+        s for s in record.steps if s.status == "waiting" and s.review is not None and s.review.kind == "more_time"
+    ), None)
+    if run.status == "waiting" and waiting is None:
+        return None
+    if run.status == "running" and asked is None:
+        return None
+    if waiting is not None:
+        since, key, summary = record.waiting_since or run.started_at, waiting.id, f"Run {run.seq}: a step used its time and waits for you"
+    else:
+        assert asked is not None and asked.ask is not None
+        since, key = asked.ask.asked_at or run.started_at, asked.step_id
+        summary = f"Run {run.seq}: a step is near its time limit and may need more time"
+    return AttentionItem(
+        id=_id("more_time", base["repo"], base["issue_number"], run.seq, key), kind="more_time", since=since,
+        summary=summary, action="more_time", link=link, **base,
+    )
+
+
 def _web_item(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> AttentionItem | None:
     """#713: one item for the run's open web access requests. The id carries the open hosts, so a new host is a new item."""
     try:
@@ -359,7 +389,7 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
         step = next((s for s in record.steps if s.id == step_id), None)
         if step is not None:
             review_kind = step.review.kind if step.review is not None else None
-            if review_kind == "web_access":
+            if review_kind in ("web_access", "more_time"):
                 return None
             if step.node_name == "Environment problem" or review_kind == "environment":
                 kind = "environment"

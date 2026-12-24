@@ -50,7 +50,8 @@ export function ScreensList({
           const Icon = l.icon
           return (
             <li key={s.screen} data-testid="screen-row" data-status={s.status} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-              <span className="min-w-0 flex-1 break-words font-medium [overflow-wrap:anywhere]">{s.screen}</span>
+              <span data-testid="screen-name" className="min-w-0 flex-1 basis-40 font-medium [overflow-wrap:anywhere]">{s.screen}</span>
+              <span data-testid="screen-actions" className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
               <Badge variant="outline" data-testid="screen-status" className={cn('gap-1', l.tone)}><Icon className="size-3" aria-hidden /> {l.text}</Badge>
               <ReviewBadge review={s.review} />
               {s.status === 'approved' ? (
@@ -66,6 +67,7 @@ export function ScreensList({
                   </Button>
                 </DisabledReason>
               ) : null}
+              </span>
               {(s.reason || s.open_items > 0) && s.status !== 'approved' && (
                 <p data-testid="screen-reason" className="basis-full break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
                   {s.reason || `${s.open_items} open item${s.open_items === 1 ? '' : 's'} on the list`}

@@ -25,7 +25,7 @@ from .runtime.engine import (  # noqa: F401 - re-exported for the HTTP layer
     WorkflowInactive,
 )
 from .risk_diff import effective_risk, row_diff_risk
-from .runtime import progress as progress_mod
+from .runtime import progress as progress_mod, step_time
 from .runtime.labels import trigger_label
 from .runtime.runindex import is_cancelled_unstarted, is_review_run, is_withdrawn_feedback, run_duration_ms
 from .runtime.status_comment import review_comment_url
@@ -391,6 +391,7 @@ def _card_run(
         research=_research_progress(record),
         stack_on=record.stack_on,
         stack_hold=record.stack_hold,
+        step_time=step_time.view_for(record),
     )
 
 

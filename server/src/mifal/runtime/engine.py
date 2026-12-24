@@ -239,6 +239,21 @@ class ActivationFailed(ValueError):
         self.issues = issues
 
 
+def more_time_answer_ok(answers: list[str]) -> bool:
+    """The one answer of a "More time" review: `stop`, or `extend:<minutes>` with 1 to 240 minutes."""
+    if len(answers) != 1:
+        return False
+    first = answers[0]
+    if first == "stop":
+        return True
+    head, _, tail = first.partition(":")
+    return head == "extend" and tail.isdigit() and 1 <= int(tail) <= 240
+
+
+class TimeNotAllowed(RuntimeError):
+    """#1405: more time cannot be given (HTTP 409): the run's cost limit is reached."""
+
+
 class NotWaiting(LookupError):
     """Phase 5: the issue's latest run is not waiting at a User review (HTTP 409 `not_waiting`)."""
 
@@ -315,6 +330,10 @@ class Runtime:
         self.issue_check_s = 60.0  # issue #205: how often a run reads its issue; tests set 0
         self.stagger_timeout_s = 20.0  # issue #214: how long reviewers wait for the first one's first response
         self.issue_clock: Callable[[], float] = time.monotonic
+        #: #1405: the clock of a step's time (None = the real one; a test sets a `StillClock`), and "a mifal update waits
+        #: for the steps": they pause at their next time check (`SelfUpdater._pause_all` sets it, never a manual Pause)
+        self.step_clock: Any = None
+        self.update_waiting = False
         self.watch_interval_s = 1.0
         self.tick_s = SCHEDULER_TICK_S
         self.stack_wait_s = stack_wait_s()
@@ -3025,6 +3044,7 @@ class Runtime:
             background=self._background, notify=self._notify_verify,
             recover=self.recovery.on_failure, usage_limit=self.usage_limit,
             flake_tickets=self.open_flake_tickets, base_red=self.report_base_red, checking_runs=self.checking_runs,
+            step_clock=self.step_clock, update_waiting=lambda: self.update_waiting,
         )
 
     def _claim_reverify(self, target: str) -> bool:
@@ -3296,11 +3316,17 @@ class Runtime:
 
     # ---- phase 5: User review (docs/research-review.md §5) ----------------------------------------------
 
-    def _waiting_run(self, number: int) -> tuple[RunRecord, Any]:
-        """The issue's latest run and its waiting step, or `NotWaiting`."""
+    def _waiting_run(self, number: int, only: str | None = None) -> tuple[RunRecord, Any]:
+        """The issue's latest run and its waiting step, or `NotWaiting`. `only`: the waiting step to answer (#1405: with
+        parallel branches several reviews wait)."""
         latest = self.index.latest_for_issue(number)
         if latest is None or latest.status != "waiting":
             raise NotWaiting(number)
+        if only is not None:
+            step = next((s for s in latest.steps if s.id == only and s.status == "waiting" and s.review is not None), None)
+            if step is None:
+                raise NotWaiting(number)
+            return latest, step
         step = next(
             (s for s in latest.steps if s.id == latest.waiting_step and s.status == "waiting" and s.review is not None),
             None,
@@ -3318,12 +3344,17 @@ class Runtime:
 
     async def answer_review(
         self, number: int, req: AnswerReviewRequest, *, source: Literal["ui", "github", "manager"] = "ui",
-        author: str | None = None,
+        author: str | None = None, only_step: str | None = None,
     ) -> RunSummary:
         """Record the answer on the waiting step and queue the run to continue. `NotWaiting`; ValueError (empty)."""
-        record, step = self._waiting_run(number)
+        record, step = self._waiting_run(number, only_step)
         answers = [a.strip() for a in req.answers]
         note = req.note.strip()
+        if step.review.kind == "more_time":  # #1405: only a person in mifal gives a step more time
+            if source != "ui":
+                raise PermissionError("only a person gives a step more time")
+            if not more_time_answer_ok(answers):
+                raise ValueError("Choose 1 to 240 more minutes, or stop")
         only_ticket = step.review.kind == "questions" and bool(step.review.question_items) and all(
             ticket_questions.is_ticket_id(q.id) for q in step.review.question_items
         )  # #1128: leaving a question of the ticket empty skips it
@@ -3345,7 +3376,7 @@ class Runtime:
             if choice in ("wontfix", "backlog"):  # these end the run: no executor goes on
                 return await self._end_not_done(number, choice, note)
         async with self.issue_guard(number):
-            record, step = self._waiting_run(number)  # re-read: another answer may have won while we waited
+            record, step = self._waiting_run(number, only_step)  # re-read: another answer may have won while we waited
             review = step.review
             if review.kind == "screenshots":
                 choice = spec_shots.screenshots_choice(answers[0] if answers else "")
@@ -3386,6 +3417,44 @@ class Runtime:
         await asyncio.to_thread(file_decisions, self._exec_env(), record, step)  # the person's choice goes to the brain
         self._wake.set()
         return summarize(record)
+
+    def waiting_review_kind(self, number: int) -> str | None:
+        """The kind of the User review the issue's run waits at (None: it waits at none)."""
+        try:
+            return self._waiting_run(number)[1].review.kind
+        except NotWaiting:
+            return None
+
+    async def extend_step(
+        self, number: int, choice: Literal["extend", "stop"], minutes: int | None = None, step_id: str | None = None,
+        *, source: Literal["ui", "github", "manager"] = "ui",
+    ) -> RunSummary:
+        """#1405: a person gives a long step more time (`extend`, with `minutes`) or ends it (`stop`). A step that still runs
+        and asked is answered at once; a run parked at a "More time" review is answered like any review. Never the manager
+        or a GitHub reply (PermissionError). `NotWaiting` when no step asks; `TimeNotAllowed` when the cost limit is reached."""
+        if source != "ui":
+            raise PermissionError("only a person gives a step more time")
+        if choice == "extend" and not minutes:
+            raise ValueError("minutes is required to extend")
+        latest = self.index.latest_for_issue(number)
+        if latest is None:
+            raise LookupError("Issue not found")
+        if choice == "extend" and latest.cost_usd >= latest.limits.run_max_cost_usd:
+            raise TimeNotAllowed(f"The run's cost limit of ${latest.limits.run_max_cost_usd:.2f} is reached")
+        executor = self._executors.get((latest.ticket, latest.seq))
+        if self._external is None and executor is not None and latest.status != "waiting":
+            async with self.issue_guard(number):
+                if not executor.answer_time(choice, minutes or 0, step_id):
+                    raise NotWaiting(number)
+            return summarize(executor.record)
+        waiting = [s for s in latest.steps if s.status == "waiting" and s.review is not None and s.review.kind == "more_time"]
+        if latest.status != "waiting" or not waiting:
+            raise NotWaiting(number)
+        picked = [s for s in waiting if step_id is None or s.review.source_step == step_id]  # type: ignore[union-attr]
+        if not picked:
+            raise NotWaiting(number)
+        answer = f"extend:{minutes}" if choice == "extend" else "stop"
+        return await self.answer_review(number, AnswerReviewRequest(answers=[answer]), only_step=picked[0].id)
 
     async def answer_web_access(self, number: int, answers: list[WebChoice]) -> RunSummary:
         """#713: answer the open web access requests of the issue's run. A run whose agent step holds a call goes on at

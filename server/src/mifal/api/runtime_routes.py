@@ -41,6 +41,7 @@ from ..runtime.engine import (
     IssueClaimedElsewhere,
     NotWaiting,
     RecoveryRefused,
+    TimeNotAllowed,
     WorkflowInactive,
 )
 from ..workflows import WorkflowNotFound
@@ -80,6 +81,7 @@ from ..schemas import (
     STEP_ID_PATTERN,
     TICKET_PATTERN,
     AnswerReviewRequest,
+    StepTimeRequest,
     CheckRunResult,
     AcceptDesignRequest,
     CloseFailedRequest,
@@ -181,6 +183,10 @@ class RuntimeLike(Protocol):
     ) -> RunSummary: ...
 
     async def answer_web_access(self, number: int, answers: list[WebChoice]) -> RunSummary: ...
+    async def extend_step(
+        self, number: int, choice: str, minutes: int | None = None, step_id: str | None = None, *, source: str = "ui",
+    ) -> RunSummary: ...
+    def waiting_review_kind(self, number: int) -> str | None: ...
     async def close_review(self, number: int, req: CloseReviewRequest) -> RunSummary: ...
     async def finish_design(self, number: int, req: FinishDesignRequest) -> RunSummary: ...
 
@@ -505,6 +511,8 @@ async def _review_call(number: int, call: Awaitable[RunSummary]) -> RunSummary:
         return await call
     except NotWaiting as exc:
         raise ApiError(409, str(exc), "not_waiting") from exc
+    except PermissionError as exc:  # #1405: only a person gives a step more time
+        raise ApiError(403, f"error: {exc}. next: ask the person", "agent_refused") from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except GitHubNotConfigured as exc:
@@ -517,7 +525,39 @@ async def _review_call(number: int, call: Awaitable[RunSummary]) -> RunSummary:
 
 @router.post("/issues/{number}/review/answer")
 async def answer_review(number: IssueParam, body: AnswerReviewRequest, request: Request) -> RunSummary:
+    if _from_agent(request) and _runtime(request).waiting_review_kind(number) == "more_time":
+        raise ApiError(403, _AGENT_TIME_REFUSED, "agent_refused")
     return await _review_call(number, _runtime(request).answer_review(number, body))
+
+
+_AGENT_TIME_REFUSED = "error: a mifal agent cannot approve time. next: ask the person"
+
+
+def _from_agent(request: Request) -> bool:
+    """The CLI marks a call made inside a mifal agent (`MIFAL_AGENT=1`) with `X-Mifal-Agent: 1`; a caller that leaves it out
+    cannot be told apart from a person (the same as the Challenger's routes)."""
+    return request.headers.get("x-mifal-agent") == "1"
+
+
+@router.post("/issues/{number}/step-time")
+async def step_time_answer(number: IssueParam, body: StepTimeRequest, request: Request) -> RunSummary:
+    """#1405: a person gives a long agent step more time, or stops it (while it runs and asks, or while the run waits)."""
+    if _from_agent(request):
+        raise ApiError(403, _AGENT_TIME_REFUSED, "agent_refused")
+    if body.choice == "extend" and body.minutes is None:
+        raise HTTPException(422, "minutes is required to extend")
+    try:
+        return await _runtime(request).extend_step(number, body.choice, body.minutes, body.step_id)
+    except NotWaiting as exc:
+        raise ApiError(409, "No step is asking for time", "not_waiting") from exc
+    except TimeNotAllowed as exc:
+        raise ApiError(409, str(exc), "cost_limit") from exc
+    except PermissionError as exc:
+        raise ApiError(403, f"error: {exc}. next: ask the person", "agent_refused") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc) or f"issue #{number} not found") from exc
 
 
 @router.get("/issues/{number}/review/coder-model")

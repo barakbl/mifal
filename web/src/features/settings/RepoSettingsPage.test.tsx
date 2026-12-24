@@ -27,9 +27,9 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const global: GlobalSettings = {
   challenger: CHALLENGER_DEFAULTS,
   poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false, notify_question: true, notify_environment: true, notify_run_failed: true, notify_merge_failed: true, notify_needs_review: true, notify_base_red: true, notify_usage_limit: true }, merge_manager: false, manager: MANAGER_DEFAULTS, node_name: '', auto_take_authors: ['owner@example.com'],
-  limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
+  limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200, agent_extensions: 2 },
 }
-const none = { agent_timeout_s: null, agent_max_turns: null, check_timeout_s: null, run_max_cost_usd: null, run_max_duration_s: null }
+const none = { agent_timeout_s: null, agent_max_turns: null, check_timeout_s: null, run_max_cost_usd: null, run_max_duration_s: null, agent_extensions: null }
 const overrides: RepoSettings = { manager: NO_MANAGER_OVERRIDES, repo: null, base_branch: null, max_concurrent: null, default_model: null, default_effort: null, limits: { ...none, agent_max_turns: 100 }, default_workflow: null, env_allow: [], learn_from_runs: null }
 const view = (o: RepoSettings): RepoSettingsView => ({
   overrides: o,

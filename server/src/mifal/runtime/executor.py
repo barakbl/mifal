@@ -257,6 +257,8 @@ from .runindex import (
 )
 from .status_comment import StatusComment, render_review_comment
 from .stagger import StaggerGate
+from .step_time import TimeWatch
+from .step_time_exec import StepTimeMixin
 from .trace import TraceWriter, last_trace_ref
 
 #: #472: the clock and the poll of the wait for the baseline (tests replace them with a fake clock)
@@ -467,6 +469,9 @@ class ExecEnv:
     base_red: Callable[[str, list[str]], Awaitable[Any]] | None = None
     #: #726: `Runtime.checking_runs()`: the `<ticket>/<seq>` of the runs executing a check now (None: unknown, no load tag)
     checking_runs: Callable[[], set[str]] | None = None
+    #: #1405: the clock of a step's time (`monotonic()`, `sleep()`; None = the real one) and "a mifal update waits for the steps"
+    step_clock: Any = None
+    update_waiting: Callable[[], bool] | None = None
 
     @property
     def paths(self) -> RuntimePaths:
@@ -595,7 +600,7 @@ def _kept_text(kept: list[str]) -> str:
 FOLLOW_UP_PROMPT_MD = "prompt-missing-rows.md"  # #1161: the second Spec ask; `prompt.md` keeps the first
 
 
-class RunExecutor:
+class RunExecutor(StepTimeMixin):
     def __init__(self, env: ExecEnv, record: RunRecord, workflow: WorkflowGraph | None) -> None:
         if record.default_model and record.default_model != env.settings.default_model:  # #1349: a started run keeps its model
             env = replace(env, settings=env.settings.model_copy(update={"default_model": record.default_model}))
@@ -647,6 +652,7 @@ class RunExecutor:
         self._diff_lock = asyncio.Lock()
         #: #1392: step id -> the stopped step before it on the same node (the time limit text says the limit is the same)
         self._stopped_before: dict[str, stopped_step.Stopped] = {}
+        self._time_setup()  # #1405
         count = getattr(self.env.ports.git, "count", None)
         self._git_count0 = count if isinstance(count, int) else None  # the run's share is what starts after this
         self._steps_running = 0
@@ -1052,6 +1058,9 @@ class RunExecutor:
             if r.waiting_step == step.id:
                 r.waiting_step = None
             self._finish_step(step, "succeeded")
+            if review.kind == "more_time":  # #1405: the stopped step goes on with the new limit, or the run ends as a timeout
+                self._answer_more_time(review)
+                continue
             if review.kind == "web_access":  # the parked agent step goes on, resuming its session; never traverse an edge
                 self._apply_web_choices(review)
                 r.frontier.append(Activation(node_id=review.target or "", parents=[step.id]))
@@ -1971,6 +1980,14 @@ class RunExecutor:
             if f.reason == "web_parked" and step.status == "running":  # #713: not failed: the run waits for the owner
                 self._finish_step(step, "interrupted")
                 await self._web_park(step)
+                return
+            if f.reason == "time_parked" and step.status == "running":  # #1405: not failed: the run waits for a person
+                self._finish_step(step, "interrupted", RunError(reason="limit:agent_timeout", message=f.message, step=step.id))
+                await self._time_park(step)
+                return
+            if f.reason == "time_update" and step.status == "running":  # #1405: a mifal update goes first
+                self._finish_step(step, "interrupted")
+                self._time_update_pause(step)
                 return
             if step.status == "running":
                 if f.reason == "usage_limit":  # paused, not failed: the step starts again when the limit is over
@@ -3082,6 +3099,9 @@ class RunExecutor:
         cap_budget = float("inf")
         if caps is not None:
             max_turns, timeout_s, cap_budget = min(max_turns, caps[0]), min(timeout_s, caps[1]), caps[2]
+        timed = self._time_begin(step, timeout_s) if agent is None and caps is None and not follow_up else None  # #1405
+        if timed is not None:
+            timeout_s = timed.limit_s
         brief = with_time_limit(brief, time_limit_text(role, timeout_s, self._stopped_before.get(step.id)))  # #1392
         if agent is None:  # #1206: the turn limit this step really got (a research sub-agent has its own)
             step.max_turns = max_turns
@@ -3111,6 +3131,9 @@ class RunExecutor:
             )
             self._web_brokers.append(broker)
         resume_id = r.web_sessions.pop(step.node_id, None) if broker is not None else None  # the step parked on a host
+        if resume_id is None and timed is not None and timed.resume_id:  # #1405: after more time or an update
+            resume_id = timed.resume_id
+        watches: list[TimeWatch] = []
 
         sent: list[int] = []  # the characters of the first prompt sent (a retry note is not part of what the step started with)
 
@@ -3118,7 +3141,9 @@ class RunExecutor:
             if self.env.usage_limit is not None and self.env.usage_limit.active():  # #398: no new agent work meanwhile
                 raise self._usage_paused(step, self.env.usage_limit.until)
             prompt = brief.prompt + note
-            if resume:  # the session already holds the brief: tell it what the owner answered
+            if resume and timed is not None and resume == timed.resume_id:  # #1405: the session holds the brief
+                prompt = self._time_resume_prompt(timed)
+            elif resume:  # the session already holds the brief: tell it what the owner answered
                 prompt = self._web_resume_prompt()
             else:
                 if not sent:
@@ -3132,6 +3157,11 @@ class RunExecutor:
                 step.files.prompt = PROMPT_MD
                 step.files.trace = TRACE_JSONL
             self._save(step)
+            watch = None
+            if timed is not None:  # #1405: every call of a timed step is watched, with what is left of its limit
+                watch = self._time_watch(step, timed if not watches else self._time_later_call(timed))
+            if watch is not None:
+                watches.append(watch)
             req = AgentRequest(
                 step_dir=step_dir, cwd=cwd, role=role, agent_file=step.agent, node_name=node_name,
                 system_prompt=brief.system_prompt, prompt=prompt, model=model or "",
@@ -3140,13 +3170,13 @@ class RunExecutor:
                 output_schema=schema, ticket=r.ticket, attempt=step.attempt, effort=effort,
                 disallowed_tools=disallowed if disallowed is not None else denied_tools_for(role),
                 env=self._agent_env(role, step), read_dirs=self._step_read_dirs(step, agent),
-                web=web, web_asker=broker, resume_session=resume,
+                web=web, web_asker=broker, resume_session=resume, time=watch,
                 prompt_shared=brief.shared_len if not resume and agent is None else 0,
                 images=list(brief.images) if getattr(self.env.ports.agents, "supports_images", False) else [],  # #1303
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
-                return await self.env.ports.agents.run(req, writer.sink)
+                return self._time_after(step, watch, await self.env.ports.agents.run(req, writer.sink))
             await gate.enter(step.id)
 
             def sink(entry: Any) -> None:  # the leader's first model response starts the other reviewers
@@ -3154,14 +3184,14 @@ class RunExecutor:
                     gate.first_response()
                 writer.sink(entry)
 
-            return await self.env.ports.agents.run(req, sink)
+            return self._time_after(step, watch, await self.env.ports.agents.run(req, sink))
 
         try:
             start = writer.lines
             result = await once("", resume_id)
             if resume_id and result.status == "error" and not result.num_turns:  # the session is gone: run the step again
                 self._event("info", f"{node_name} could not resume its session; the step runs again", step=step.id)
-                result = await once(self._web_resume_note())
+                result = await once("" if timed is not None and resume_id == timed.resume_id else self._web_resume_note())
             parked = broker is not None and bool(broker.pending())  # the hold ran out: the step ends, the run waits
             parsed = parse(result.structured) if schema and result.status == "ok" and not parked else None
             if schema and result.status == "ok" and parsed is None and not parked:
@@ -3230,6 +3260,8 @@ class RunExecutor:
             raise self._usage_paused(step, until)
         if result.status == "ok" and self.env.usage_limit is not None:
             self.env.usage_limit.ok()
+        if result.status == "limit" and watches and (failure := self._time_failure(step, watches[-1])) is not None:
+            raise failure  # #1405: the step ran long: the run waits for a person (or for a mifal update), nothing failed
         if result.status == "limit":
             reason = result.limit or "agent_timeout"
             self._event("limit.hit", result.error or f"Hit limit {reason}", limit=reason)
@@ -4363,10 +4395,12 @@ class RunExecutor:
         if gh is not None and r.issue is not None and r.kind != "explore" and review.kind not in ("studio", "net", "web_access"):  # no reply thread
             posted_at = now_iso()
             try:
-                review.comment_id = await asyncio.to_thread(
+                posted = await asyncio.to_thread(
                     gh.create_comment, r.issue.number, render_review_comment(r, step, content)
                 )
-                review.comment_at = posted_at
+                if review.kind != "more_time":  # #1405: a reply on GitHub never gives a step more time
+                    review.comment_id = posted
+                    review.comment_at = posted_at
             except GitHubError as exc:
                 self._event("error", f"Could not post the review comment: {exc}")
         self.redactor.write_text(step_dir / REVIEW_JSON, review.model_dump_json(indent=1))
@@ -6065,14 +6099,14 @@ class RunExecutor:
     async def _watch(self) -> None:
         """Cancel flag file and the wall-clock limit."""
         r = self.record
-        t0 = time.monotonic()
+        t0 = self._run_t0 = time.monotonic()
         flag = self.paths.cancel_flag(r.ticket, r.seq)
         while True:
             await asyncio.sleep(self.env.watch_interval_s)
             if flag.exists():
                 self.cancel()
                 return
-            if time.monotonic() - t0 > r.limits.run_max_duration_s:
+            if time.monotonic() - t0 > r.limits.run_max_duration_s + self._granted_s:  # #1405: what a person gave counts
                 msg = f"Run took longer than the limit of {r.limits.run_max_duration_s}s"
                 self._event("limit.hit", msg, limit="run_duration")
                 self._abort_run(RunFailure("limit:run_duration", msg))
