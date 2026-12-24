@@ -150,7 +150,7 @@ export function RunDrawer({ lane, run, now, mobile, onClose, onSelectRun }: RunD
   const body = lane && run && (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4"><RunDetails lane={lane} run={run} now={now} onSelectRun={onSelectRun} /></div>
-      <div className="flex shrink-0 gap-2 border-t p-3 pb-[max(0.75rem,var(--safe-bottom))]">
+      <div className="flex shrink-0 gap-2 border-t p-3 pb-3">
         <Button className="flex-1 max-md:h-11" render={<Link to={runHref(lane, run.seq)} data-testid="drawer-open-run" />}>
           Open run <ExternalLinkIcon />
         </Button>

@@ -121,7 +121,7 @@ function RepoCard({ repo, now, onRemove }: { repo: RepoSummary; now: number; onR
         )}
       </div>
 
-      <p className={cn('truncate font-mono text-xs text-muted-foreground', missing && 'opacity-60')} data-testid="repo-path"><Hint text={repo.path}>{tildify(repo.path)}</Hint></p>
+      <p className={cn("block min-w-0 font-mono text-xs text-muted-foreground", missing && "opacity-60")} data-testid="repo-path"><Hint text={repo.path} className="block truncate">{tildify(repo.path)}</Hint></p>
 
       {missing ? (
         <div className="mt-auto flex flex-col gap-2 pt-1">

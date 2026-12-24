@@ -51,7 +51,7 @@ export function measureLayout([allow, controlSel, scope]) {
   const visibleRect = (el, base) => {
     const r0 = base ?? el.getBoundingClientRect()
     let r = { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom }
-    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
       const cs = getComputedStyle(p)
       const clipX = cs.overflowX !== 'visible'
       const clipY = cs.overflowY !== 'visible'
@@ -210,7 +210,7 @@ export function measurePopups([popupSel, trigger, centredSel, safe]) {
     if (cs.display === 'none' || cs.visibility === 'hidden' || r0.width === 0 || r0.height === 0) continue
     // a list inside a popup that scrolls (a select with many items) shows only what its popup shows: use the visible part
     let r = { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom, width: r0.width, height: r0.height }
-    for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
       const pcs = getComputedStyle(p)
       if (pcs.overflowX === 'visible' && pcs.overflowY === 'visible') continue
       const pr = p.getBoundingClientRect()

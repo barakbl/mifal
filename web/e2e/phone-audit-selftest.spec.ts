@@ -69,6 +69,11 @@ test.describe('popup-outside', () => {
   test('a menu inside the screen passes', async ({ page }) => {
     expect(await run(page, menu(10))).toEqual([])
   })
+  test('a menu cut by the edge is found when the body hides sideways overflow (the app does)', async ({ page }) => {
+    await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${STYLE}<style>body{overflow-x:hidden}</style></head><body>${menu(-50)}</body></html>`)
+    const found = await page.evaluate(measurePopups, [POPUP_SELECTOR, 'More'] as const)
+    expect(found.map((m) => m.rule)).toEqual(['popup-outside'])
+  })
 })
 
 test.describe('safe-area', () => {

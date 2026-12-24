@@ -660,10 +660,10 @@ function ReviewFormBody({
     >
       <div className={cn(sheet && 'min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5')}>{body}</div>
       {footer && (
-        <div className={cn(sheet ? 'border-t bg-popover p-4 pb-[max(1rem,var(--safe-bottom))] sm:px-5' : 'border-t pt-4')}>{footer}</div>
+        <div className={cn(sheet ? 'border-t bg-popover p-4 pb-4 sm:px-5' : 'border-t pt-4')}>{footer}</div>
       )}
       {finished && sheet && (
-        <div className="flex justify-end border-t p-4 pb-[max(1rem,var(--safe-bottom))]">
+        <div className="flex justify-end border-t p-4 pb-4">
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><ArrowRightIcon className="size-3.5" aria-hidden /> {REVIEW_KIND_LABEL[review.kind]} finished</p>
         </div>
       )}

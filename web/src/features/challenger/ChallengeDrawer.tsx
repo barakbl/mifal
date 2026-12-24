@@ -238,7 +238,7 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
       </div>
 
       {!undone && (
-        <footer className="grid max-h-[60dvh] shrink-0 gap-3 overflow-y-auto border-t bg-popover px-4 py-3 pb-[calc(0.75rem+var(--safe-bottom))]" data-testid="drawer-footer">
+        <footer className="grid max-h-[60dvh] shrink-0 gap-3 overflow-y-auto border-t bg-popover px-4 py-3 pb-3" data-testid="drawer-footer">
           <ActionsBar
             c={c} busy={accept.isPending || dismiss.isPending || ticket.isPending || look.isPending}
             dismissError={dismiss.isError ? msg(dismiss.error) : null} undoing={undo.isPending}
