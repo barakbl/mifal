@@ -72,6 +72,9 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
     const head = e ?? item
     const notFound = q.error instanceof HttpError && q.error.status === 404
     const retry = () => void q.refetch()
+    // "Ended" is read from the experiment, or from the list row until it is read
+    const ended = (e ?? item)?.state === 'counted' || (e ?? item)?.state === 'decided'
+    const resultFailed = ended && !notFound && (e ? !e.verdict || !e.result : q.isError)
 
     if (!head) {
       const loading = num !== null && !q.isError
@@ -126,7 +129,16 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
         <h2 ref={setTitle} tabIndex={-1} className={cn(PANE_TITLE, 'mt-3 text-2xl md:mt-3')}>{head.question || `Experiment ${head.id}`}</h2>
         {notice ? <p role="status" data-testid="lab-notice" className="mt-3 rounded-md bg-muted px-3 py-2 text-sm">{notice}</p> : null}
         {moved ? <p role="alert" data-testid="lab-moved-error" className="mt-3 font-mono text-xs break-words text-destructive [overflow-wrap:anywhere]">{moved}</p> : null}
-        {e ? (
+        {resultFailed ? (
+          <ErrorBox
+            className="mt-6"
+            title="The result could not be loaded."
+            hint="The result is kept on disk. Try again in a moment."
+            message={q.error?.message ?? 'error: the server sent no result'}
+            onRetry={retry}
+            retrying={q.isFetching}
+          />
+        ) : e ? (
           <ExperimentTimeline
             e={e}
             moves={{
