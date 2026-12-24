@@ -1,0 +1,186 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab experiment detail, the sides and what a draft lacks
+  version: '1419'
+  description: >-
+    Only additions to docs/api/1385-lab-experiments, 1386-lab-budget, 1388-lab-trial and 1409-lab-no-wait. Every field those give
+    stays. New on every answer for one experiment (read, create, edit, submit, approve, no-wait, stop, decide, new-version):
+    sides and missing.
+paths:
+  /api/repos/{repo}/lab/experiments/{experiment_id}:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+      - {name: experiment_id, in: path, required: true, schema: {type: integer}, example: 15}
+    get:
+      summary: One experiment with its plan, estimate, resolved sides and, for a draft, the fields it still lacks
+      responses:
+        '200':
+          description: The experiment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+              example:
+                id: 15
+                repo: mifal
+                mode: trial
+                state: waiting
+                version: 1
+                previous_id: null
+                replicates: 12
+                stop_reason: ''
+                verdict: null
+                result: null
+                decision: null
+                decision_note: ''
+                locked_at: null
+                plan_hash: ''
+                replication: null
+                created: '2026-12-22T09:30:00+00:00'
+                updated: '2026-12-23T09:30:00+00:00'
+                question: Does high effort still help the Planner name the right files, on other tickets?
+                source: owner
+                background: Experiment 12 leaned towards high effort by 5.1 points, but its range still touched zero.
+                background_refs: [Experiment 12]
+                h1: With high effort the Planner names the right files more often than with medium effort.
+                h0: Both sides name the right files equally often. Any difference is chance.
+                other_explanations: ''
+                change: {field: planner_effort, a: medium, b: high}
+                step: planner
+                main_measure: file_match
+                side_measures: [cost_usd]
+                min_difference: 0.05
+                tickets: 24
+                looks: [10, 20]
+                budget_usd: 26
+                pause_code: ''
+                pause_reason: ''
+                no_wait: false
+                self_check: ''
+                budget: {limit_usd: 26, spent_usd: 0, held_usd: 0, left_usd: 26, by_billing: {api: 0, subscription: 0}}
+                jobs: {open: 0, running: 0, done: 0, failed: 0, items: []}
+                events: []
+                earlier: []
+                replications: []
+                estimate:
+                  usd: 19.92
+                  hours: 3.5
+                  sides:
+                    a: {basis: history, usd: 0.32, minutes: 3.9, samples: 30}
+                    b: {basis: history, usd: 0.51, minutes: 4.9, samples: 30}
+                  text: about $19.92 and 3.5 hours, from 60 past Planner steps with these models and efforts
+                progress: {tickets: 24, counted: 0, left_out: 0}
+                limit_note: The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it.
+                sides:
+                  a: {model: claude-opus-5-6, effort: medium}
+                  b: {model: claude-opus-5-6, effort: high}
+                missing: []
+        '404':
+          description: The toggle is off, or no such repo or experiment
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: no experiment 999. next: mifal lab list', reason: lab_refused}
+components:
+  schemas:
+    Detail:
+      type: object
+      required: [id, repo, mode, state, version, created, updated, jobs, events, earlier, replications, sides, missing]
+      properties:
+        id: {type: integer}
+        repo: {type: string}
+        mode: {enum: [trial, explore]}
+        state: {enum: [draft, waiting, running, paused, counted, decided, stopped]}
+        version: {type: integer}
+        previous_id: {type: [integer, 'null']}
+        replicates: {type: [integer, 'null'], description: The experiment this one repeats}
+        stop_reason: {type: string}
+        verdict: {type: [string, 'null']}
+        result: {type: [object, 'null']}
+        decision: {type: [string, 'null']}
+        decision_note: {type: string}
+        locked_at: {type: [string, 'null']}
+        plan_hash: {type: string}
+        replication: {type: [string, 'null']}
+        created: {type: string}
+        updated: {type: string}
+        question: {type: string}
+        source: {type: string}
+        background: {type: string}
+        background_refs: {type: array, items: {type: string}}
+        h1: {type: string}
+        h0: {type: string}
+        other_explanations: {type: string}
+        change: {type: [object, 'null']}
+        step: {type: string}
+        main_measure: {type: string}
+        side_measures: {type: array, items: {type: string}}
+        min_difference: {type: [number, 'null']}
+        tickets: {type: [integer, 'null']}
+        looks: {type: array, items: {type: integer}}
+        budget_usd: {type: [number, 'null']}
+        pause_code: {type: string}
+        pause_reason: {type: string}
+        no_wait: {type: boolean}
+        self_check: {type: string}
+        budget: {type: [object, 'null']}
+        jobs: {type: object}
+        events: {type: array, items: {type: object}}
+        earlier: {type: array, items: {type: object}}
+        replications: {type: array, items: {type: object}}
+        estimate:
+          description: Before approval only (draft or waiting), for a Trial of the Planner
+          oneOf:
+            - {$ref: '#/components/schemas/Estimate'}
+            - {type: 'null'}
+        progress: {type: [object, 'null']}
+        limit_note: {type: [string, 'null']}
+        sides:
+          description: >-
+            The two sides of a Trial of the Planner with the defaults filled in; the pinned ones once the tickets are picked.
+            Null for an Explore and for a change that is missing or cannot be run.
+          oneOf:
+            - {$ref: '#/components/schemas/Sides'}
+            - {type: 'null'}
+        missing:
+          type: array
+          description: The plan fields a draft still needs before it can be submitted, by the rule of submit; empty in every other state
+          items: {enum: [question, background, h1, h0, change, main_measure, tickets, budget_usd]}
+    Sides:
+      type: object
+      required: [a, b]
+      properties:
+        a: {$ref: '#/components/schemas/Side'}
+        b: {$ref: '#/components/schemas/Side'}
+    Side:
+      type: object
+      required: [model, effort]
+      properties:
+        model: {type: [string, 'null'], description: A full model id}
+        effort: {enum: [low, medium, high, xhigh, max, null]}
+    Estimate:
+      type: object
+      required: [usd, hours, sides, text]
+      properties:
+        usd: {type: [number, 'null']}
+        hours: {type: [number, 'null']}
+        sides:
+          type: object
+          required: [a, b]
+          properties:
+            a: {$ref: '#/components/schemas/EstimateSide'}
+            b: {$ref: '#/components/schemas/EstimateSide'}
+        text: {type: string}
+    EstimateSide:
+      type: object
+      required: [basis, usd, minutes, samples]
+      properties:
+        basis: {enum: [history, price_ratio, none]}
+        usd: {type: [number, 'null']}
+        minutes: {type: [number, 'null']}
+        samples: {type: integer}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}

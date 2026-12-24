@@ -662,6 +662,8 @@ def test_no_result_is_shown_before_the_trial_ends(tmp_path, monkeypatch):
         extra = lab_trial.extras(h.project, h.engine, row)
         assert extra["progress"] == {"tickets": 10, "counted": 0, "left_out": 0} and extra["limit_note"] == lab_trial.LIMIT_NOTE
         assert extra["estimate"] is None  # a running Trial has no estimate any more
+        pinned = lab.ticket_list(row)["planner"]["sides"]
+        assert extra["sides"] == pinned and set(pinned) == {"a", "b"}  # the tickets are picked: the page shows what was pinned (#1419)
         agent.release.set()
         await until(lambda: state(h, i) == "counted", "the Trial counts")
         await h.rt.stop()

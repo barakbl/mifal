@@ -1082,6 +1082,8 @@ from .lab_trial import LabEstimate as LabEstimate
 from .lab_trial import LabEstimateSide as LabEstimateSide
 from .lab_trial import LabEstimateSides as LabEstimateSides
 from .lab_trial import LabProgress as LabProgress
+from .lab_trial import LabSide as LabSide
+from .lab_trial import LabSides as LabSides
 from .lab_trial import LabTicketPlans as LabTicketPlans
 from .lab_trial import LabTicketSide as LabTicketSide
 from .step_time import ParkReason as ParkReason

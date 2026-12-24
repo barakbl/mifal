@@ -84,7 +84,8 @@ function Panes({ repo }: { repo: string }) {
       ;(row ?? titleRef.current)?.focus({ preventScroll: true })
       opened.current = null
     } else if (prev !== '') {
-      // from one experiment to another (a link inside the pane): the list keeps the row that was opened first
+      // from one experiment to another (a link inside the pane): the list keeps the row that was opened first; the pages are long
+      window.scrollTo(0, 0)
       paneTitleRef.current?.focus({ preventScroll: true })
     }
   }, [id])
@@ -117,7 +118,7 @@ function Panes({ repo }: { repo: string }) {
         </section>
         <section aria-label="Reading pane" data-testid="lab-reading-pane" className={cn('min-w-0', id === '' && 'max-md:hidden')}>
           {id === '' ? <VerdictGuide /> : id === 'new' ? <NewExperimentPane ref={paneTitleRef} repo={repo} /> : (
-            <ExperimentPane ref={paneTitleRef} repo={repo} id={id} item={item} pending={q.isPending} failed={q.isError && !q.data} />
+            <ExperimentPane key={id} ref={paneTitleRef} repo={repo} id={id} item={item} items={q.data?.items} />
           )}
         </section>
       </main>

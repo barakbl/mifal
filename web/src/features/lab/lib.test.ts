@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MANY } from './fixtures'
 import { labItem } from './fixtures'
-import { chipOf, costLine, formatLabDate, groupExperiments, selfCheckName, statusLine, verdictName } from './lib'
+import { chipOf, comparisonLine, costLine, estimateLine, estimateSideLine, formatLabDate, groupExperiments, looksLine, minDifferenceLine, missingWords, sameOnBothLine, selfCheckName, sideName, startLine, statusLine, verdictName } from './lib'
 
 describe('groupExperiments', () => {
   it('makes the four groups of the design with their counts, waiting ones before counted ones', () => {
@@ -100,5 +100,69 @@ describe('formatLabDate', () => {
     expect(formatLabDate('2026-12-23T23:30:00+00:00')).toBe('23 Dec 2026')
     expect(formatLabDate('2026-09-01T00:00:00+00:00')).toBe('1 Sep 2026')
     expect(formatLabDate('nope')).toBe('')
+  })
+})
+
+describe('the plan in plain words (#1419)', () => {
+  const sides = (a: [string, string], b: [string, string]) => ({ a: { model: a[0], effort: a[1] }, b: { model: b[0], effort: b[1] } })
+  const OPUS = 'claude-opus-5-6'
+
+  it('names a side by the field of the change', () => {
+    const effort = { field: 'planner_effort', a: 'medium', b: 'xhigh' }
+    expect(sideName(effort, sides([OPUS, 'medium'], [OPUS, 'xhigh']), 'b')).toBe('Extra high effort')
+    expect(sideName({ field: 'planner_model', a: 'sonnet', b: 'opus' }, sides(['claude-sonnet-5-6', 'high'], [OPUS, 'high']), 'b')).toBe('Opus 5.6')
+    expect(sideName({ field: 'planner_model_effort', a: {}, b: {} }, sides(['claude-sonnet-5-6', 'low'], [OPUS, 'high']), 'b')).toBe('Opus 5.6, high effort')
+    expect(sideName(effort, null, 'a')).toBe('Medium effort') // without the server's sides, from the plan
+    expect(sideName(null, null, 'a')).toBe('')
+  })
+
+  it('says B against A, and two equal sides for a self-check', () => {
+    const change = { field: 'planner_effort', a: 'medium', b: 'high' }
+    expect(comparisonLine({ change, sides: sides([OPUS, 'medium'], [OPUS, 'high']), self_check: '' })).toBe('High effort against medium effort')
+    expect(comparisonLine({ change: null, sides: null, self_check: '' })).toBe('')
+    expect(comparisonLine({ change, sides: sides([OPUS, 'medium'], [OPUS, 'medium']), self_check: 'same_against_same' })).toBe('Two equal sides, medium effort')
+  })
+
+  it('names the held setting only when the sides have it equal', () => {
+    const effort = { field: 'planner_effort', a: 'medium', b: 'high' }
+    expect(sameOnBothLine(effort, sides([OPUS, 'medium'], [OPUS, 'high']))).toBe('The same on both sides: the Planner, Opus 5.6, the tickets and the code they start from.')
+    expect(sameOnBothLine(effort, sides([OPUS, 'medium'], ['claude-sonnet-5-6', 'high']))).toBe('The same on both sides: the Planner, the tickets and the code they start from.')
+    expect(sameOnBothLine(effort, null)).toBe('The same on both sides: the Planner, the tickets and the code they start from.')
+    expect(sameOnBothLine({ field: 'planner_model', a: 'x', b: 'y' }, sides(['a', 'high'], ['b', 'high']))).toContain('the Planner, high effort, the tickets')
+  })
+
+  it('lists the looks and the end of the plan once each', () => {
+    expect(looksLine([10, 20], 24)).toBe('After 10, 20 and 24 tickets')
+    expect(looksLine([12, 24], 24)).toBe('After 12 and 24 tickets')
+    expect(looksLine([], 20)).toBe('After 20 tickets')
+    expect(looksLine([], null)).toBe('')
+  })
+
+  it('writes the smallest difference in points, one decimal at most', () => {
+    expect(minDifferenceLine(0.05, 'file_match')).toBe('5 points of file match')
+    expect(minDifferenceLine(0.123, 'file_match')).toBe('12.3 points of file match')
+    expect(minDifferenceLine(0.01, 'file_match')).toBe('1 point of file match')
+    expect(minDifferenceLine(null, 'file_match')).toBe('')
+  })
+
+  it('says where each side of the estimate comes from', () => {
+    expect(estimateSideLine('A', { basis: 'history', usd: 0.51, minutes: 4, samples: 34 })).toBe('A: $0.51 a plan, from 34 earlier plans with this model')
+    expect(estimateSideLine('B', { basis: 'price_ratio', usd: 0.2, minutes: 4, samples: 2 })).toBe('B: $0.20 a plan, too few earlier plans, so worked out from the price of the model')
+    expect(estimateSideLine('A', { basis: 'none', usd: null, minutes: null, samples: 0 })).toBe('A: no earlier plans to go on')
+    const sides2 = { a: { basis: 'none', usd: null, minutes: null, samples: 0 }, b: { basis: 'none', usd: null, minutes: null, samples: 0 } } as const
+    expect(estimateLine({ usd: 19.92, hours: 3.5, sides: sides2, text: 'x' })).toBe('About $19.92 and 3.5 hours')
+    expect(estimateLine({ usd: null, hours: null, sides: sides2, text: 'no estimate: no earlier plans' })).toBe('no estimate: no earlier plans')
+  })
+
+  it('puts the missing keys in plain words', () => {
+    expect(missingWords(['question'])).toBe('the question')
+    expect(missingWords(['change', 'tickets', 'budget_usd'])).toBe('the one change, the number of tickets and the most it may spend')
+    expect(missingWords([])).toBe('')
+  })
+
+  it('says when it starts: after the experiment that runs now, else by itself', () => {
+    expect(startLine(MANY.items, 67)).toBe('It starts after experiment 66 ends.')
+    expect(startLine(MANY.items, 66)).toBe('It starts by itself when no ticket needs Claude.')
+    expect(startLine(undefined, 1)).toBe('It starts by itself when no ticket needs Claude.')
   })
 })

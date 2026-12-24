@@ -294,7 +294,9 @@ test('The list calls only the documented Lab API (R40)', async ({ page }) => {
   const seen = labRequests(page)
   await page.goto(rp('/lab'))
   await expect(page.getByTestId('lab-group-waits')).toBeVisible()
+  expect([...new Set(seen)]).toEqual(['GET /api/repos/alpha/lab/experiments'])
   await page.locator('#experiment-67').click()
   await expect(page.getByTestId('lab-pane')).toBeVisible()
-  expect([...new Set(seen)]).toEqual(['GET /api/repos/alpha/lab/experiments'])
+  // opening a row reads that one experiment (#1419) and nothing else
+  await expect.poll(() => [...new Set(seen)]).toEqual(['GET /api/repos/alpha/lab/experiments', 'GET /api/repos/alpha/lab/experiments/67'])
 })
