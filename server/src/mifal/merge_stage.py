@@ -807,7 +807,8 @@ class MergeStage:
         )
         self._step(resolve_step, "running", f"Round {round_no}: {', '.join(files[:5])}.")
         try:
-            result = await self.rt.ports.agents.run(req, writer.sink)
+            with self.rt.merge_agent(self.req.number):  # #1386: the Lab's gate sees that Claude is in use
+                result = await self.rt.ports.agents.run(req, writer.sink)
         finally:
             writer.close()
         self.cost_usd += result.cost_usd
@@ -1083,7 +1084,8 @@ class MergeStage:
             env=allowed,
         )
         try:
-            result = await self.rt.ports.agents.run(req, writer.sink)
+            with self.rt.merge_agent(self.req.number):  # #1386: the Lab's gate sees that Claude is in use
+                result = await self.rt.ports.agents.run(req, writer.sink)
         finally:
             writer.close()
         self.cost_usd += result.cost_usd

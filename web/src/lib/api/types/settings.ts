@@ -74,6 +74,7 @@ export interface GlobalSettings {
   manager: ManagerDefaults
   /** the Challenger's budget and limits (behind the mifal-1204-challenger toggle) */
   challenger: ChallengerSettings
+  lab?: { hours: string } // the Lab's hours (docs/lab.md): local time, HH:MM-HH:MM, '' = always
   poll_interval_s: number
   /** cap on concurrently running runs across every repo */
   max_concurrent_total: number
@@ -82,7 +83,6 @@ export interface GlobalSettings {
   /** minutes the Run tests step waits for the baseline run on the base commit */
   baseline_timeout_min?: number
   default_model: string
-  /** phase 5 */
   default_effort: Effort | null
   /** #1308 */
   tip_effort?: TipEffort

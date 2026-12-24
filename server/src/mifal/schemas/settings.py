@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -287,6 +288,38 @@ class ChallengerSettings(BaseModel):
         return self
 
 
+_LAB_HOURS_RE = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])$")
+
+
+def parse_lab_hours(spec: str) -> tuple[int, int] | None:
+    """`lab.hours` as (start, end) in minutes after midnight, or None for "always" (empty). The start is in, the end is out;
+    an end before the start goes over midnight. A value that is not `HH:MM-HH:MM`, or whose ends are equal, is a ValueError."""
+    if spec == "":
+        return None
+    m = _LAB_HOURS_RE.match(spec)
+    if m is None:
+        raise ValueError("error: lab.hours is not a time range. next: write it as 23:00-07:00, or leave it empty for always")
+    start, end = int(m.group(1)) * 60 + int(m.group(2)), int(m.group(3)) * 60 + int(m.group(4))
+    if start == end:
+        raise ValueError("error: lab.hours starts and ends at the same time. next: give two different times, or leave it empty for always")
+    return start, end
+
+
+class LabSettings(BaseModel):
+    """`lab` of the global settings (docs/lab.md "Hours"). The Lab itself is the toggle `mifal-1384-lab` (Off by default)."""
+
+    #: when the Lab may start a job, in the machine's local time: `HH:MM-HH:MM`, may go over midnight (`23:00-07:00`); empty = always
+    hours: str = ""
+
+    @field_validator("hours", mode="before")
+    @classmethod
+    def _range(cls, v):
+        if not isinstance(v, str):
+            raise ValueError("error: lab.hours is not a time range. next: write it as 23:00-07:00, or leave it empty for always")
+        parse_lab_hours(v)
+        return v
+
+
 class GlobalSettings(BaseModel):
     """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""
 
@@ -345,6 +378,8 @@ class GlobalSettings(BaseModel):
     manager: ManagerDefaults = Field(default_factory=ManagerDefaults)
     #: the Challenger's budget and limits (docs/challenger.md); global only
     challenger: ChallengerSettings = Field(default_factory=ChallengerSettings)
+    #: the Lab's hours (docs/lab.md); global only: every repo shares one Claude login
+    lab: LabSettings = Field(default_factory=LabSettings)
 
 
 class UpdateCommit(BaseModel):

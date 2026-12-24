@@ -4,8 +4,9 @@ The Lab tests changes to mifal itself on old tickets, so the owner decides with 
 the contract every Lab ticket builds on. Toggle: `mifal-1384-lab` (off by default). Off: every route answers 404
 `reason: feature_off`, every `mifal lab` command says how to turn it on, and nothing runs.
 
-This ticket (#1385) holds the contract, the record, the states, the lock, the API and the CLI. **Nothing runs an experiment
-yet**: approving a plan needs a runner for its mode and step, and the first one comes with #1388.
+#1385 holds the contract, the record, the states, the lock, the API and the CLI. #1386 adds the budget, the gate that lets the Lab
+run only when no real ticket needs Claude, and the loop that runs the jobs. **No real runner exists yet**: approving a plan needs a
+runner for its mode and step, and the first one comes with #1388.
 
 ## Two modes
 
@@ -62,7 +63,7 @@ only the question, background and budget. The error names every missing field at
 |---|---|
 | draft → waiting (`mifal lab edit ID --submit`) | a person or an agent, when the draft is complete |
 | waiting → running (`approve`) | a person only; locks the plan |
-| running ⇄ paused, running → counted | code only (a later ticket) |
+| running ⇄ paused, running → counted | code only: the loop `mifal-lab` (see "The gate") |
 | waiting / running / paused → stopped (`stop --reason`) | a person only |
 | counted → decided (`decide adopted\|rejected\|new_experiment --note`) | a person only |
 
@@ -88,7 +89,7 @@ attempts do not disappear.
 - **Both sides of a ticket run in random order**, and are compared per ticket (a paired design).
 - **Looks only after 10, 20 and 30 tickets**, with corrected limits, so peeking does not make a false result likely.
 - **Code picks the tickets.** A ticket used to find a hypothesis can not be used to prove it.
-- **Tickets first**: the Lab gives way to real tickets (#1386).
+- **Tickets first**: the Lab gives way to real tickets (see "The gate").
 - **Background first**: what is already known is written down before the hypothesis.
 
 ## The verdicts
@@ -146,6 +147,100 @@ ticket list that shares a ticket with the original or with another replication o
 This is computed when the record is read; nothing is written to the original. Both results stay visible and are never added
 together. A replication cannot be replicated and has no new version of its own. Deciding `adopted` on a `clear` Trial that is
 not `confirmed` prints a warning and works anyway: the owner decides.
+
+## Budget
+
+Each experiment has its own `budget_usd` (above 0, at most 100). The Challenger's weekly cap is separate and stays as it is.
+
+The ledger is the table `lab_spend`: time, experiment, job, status (`reserved`, `booked`, `released`), amount and billing (`api`,
+or `subscription`, where the amount is a measure and not a bill). It works like the Challenger's:
+
+- a job **reserves** its maximum (`max_usd`) before it starts, with one conditional `INSERT`, so two jobs that reserve at the same
+  moment cannot pass the budget together, also across threads and processes;
+- when it ends it **books** its real cost (a cost above the maximum is booked in full: the ledger shows what was spent, and the next
+  job is then refused);
+- the rest is **released**. A job that is cut off (stop, shutdown, usage limit) releases the whole reservation and is `open` again; a
+  cost its runner already reported stays as a `booked` line of its own, so repeated restarts cannot hide real spending.
+
+The jobs are the table `lab_jobs` (`open`, `running`, `done`, `failed`), unique on the experiment and a `key` that the runner names.
+A job and its ledger row change in **one transaction**, so a crash cannot separate them. A job that is `done` never runs twice.
+A job that fails with an error is kept as `failed` with its error and is not retried by the loop; when its cost is unknown the whole
+maximum is booked, so a broken job cannot spend the budget in a loop. The runner may plan a new job under another key.
+
+**When the budget cannot pay for the next job**, the experiment stays `paused` with the amounts in its reason (used, left and the
+next job's maximum), until the owner stops it or makes a new version with a larger budget. A new version starts from the beginning,
+so its jobs run and cost again. At the maximum of 100 the reason says that the experiment can only be stopped; a replication, which
+cannot have a new version, is told to start a new replication. Running out of money is no evidence about the hypothesis: the Lab never
+ends an experiment as `not_proven` for it.
+
+## The gate
+
+`may_start(experiment)` answers yes, or no with a code and a reason in plain words. The Lab uses the same Claude login as the real
+tickets, so it shares their usage limit, and it gives way. The answer is no when, in this order:
+
+| Code | The Lab waits because |
+|---|---|
+| `usage_limit` | the usage limit is in effect, or it is over but the real runs that waited for it have not started again (a ticket that is being resumed counts as waiting). mifal only knows when the limit is hit; it does not read how full the window is |
+| `ticket` | a ticket is running, or is queued and could start **now**, in **any** repo of this mifal; or the merge stage of a ticket has its Coder at work (resolving conflicts, or fixing tests after a rebase); or mifal just started and is still reading the tickets |
+| `hours` | now is outside `lab.hours` |
+| `experiment` | another experiment has a job in flight, or is `running` and was approved earlier, in any repo (a paused or stopped one does not block the others, so two approved experiments cannot wait for each other) |
+| `budget` | the money left cannot cover the next job's maximum (see "Budget") |
+
+A ticket that only waits (for its blocker, for the owner, for a merge, or for CI or its turn in the merge stage) does not count, and neither does the queue of a paused
+repo: otherwise one waiting ticket would stop the Lab for days. "Could start now" is the scheduler's own rule, in one method that both
+use, so the two cannot disagree. A ticket's explore run is named as such.
+
+## Hours
+
+The global setting `lab.hours` says when the Lab may start a job: local time of this machine, `HH:MM-HH:MM`, the start included and
+the end excluded, **may go over midnight** (`23:00-07:00` is the night), empty means always. It is set through `GET` and `PUT
+/api/settings`; the page of settings has no field for it yet, but saving that page keeps the value. `PUT` takes the **whole** object:
+read it with `GET`, change `lab.hours`, and send everything back (a body with only `lab` sets every other setting back to its
+default). Anything else than an empty value or two different, real times is refused: `error: lab.hours is not a time range. next: ...`.
+
+The hours only decide when a job **starts**. A job that is running when the hours end finishes.
+
+## The loop
+
+`mifal-lab` is an engine loop like the others (`LOOPS["lab"]`). Every few seconds it takes the experiments that are `running` or
+`paused` (one cheap read; with none, or with the toggle off, it does nothing else, so real tickets are never slowed by it). For the
+experiment approved first it asks the runner for the next job (`plan`), asks the gate, and hands **one** job at a time to the
+runner. `running` becomes `paused` with the gate's code and reason, and goes on by itself when the reason is gone; a reason that
+changes (ticket #12, then #13) is stored with no new event. When no job is open and the runner plans none, the runner's `finish`
+gives the verdict and the experiment is `counted`.
+
+A job that is already running finishes when a ticket arrives; no new one starts until the ticket is done.
+
+## The runner
+
+A runner is one object for one mode and step (`lab.RUNNERS[(mode, step)]`, interface `LabRunner` in `lab_runner.py`):
+
+- `start(engine, row)`: a quick check at approval; raising stops the experiment, with the reason;
+- `plan(engine, row, jobs)`: the jobs still to do, `JobSpec(key, title, max_usd, payload)`; empty means no more. Quick and free;
+- `run(job, ctx)`: does one job and returns `JobResult(result, cost_usd, billing)`. It stays under `max_usd`, ends within 5 seconds of
+  a cancel, leaves no process behind, and can run again from its start. `ctx.report_cost(usd)` tells the loop what it spent so far.
+  It raises `LabUsageLimited` when Claude refuses it with the usage limit;
+- `finish(engine, row, jobs)`: the verdict and the result once every job is done. Quick and free.
+
+## Stop and restart
+
+- **Stop** (`mifal lab stop`) ends the running job within a few seconds: the loop reads the state every second, cancels the job, and
+  gives it 5 seconds to end. Its reservation is released and the job is `open`. Whatever the job returns after a cancel is thrown
+  away, so a cancelled job is never booked as done. A job that does not end is logged, and no other job starts while it is alive.
+- **Turning the toggle off** while a job runs does the same, and the job runs again when the toggle is on.
+- **A shutdown of mifal** does not wait for a job: it is cancelled, its reservation is released, and after the start it runs again,
+  from its start, with the same key. A job that a killed process left `running` is given back at the next start.
+- **An error while the job is watched or booked** (a read that fails, a result that cannot be stored, an unknown billing) leaves no
+  reservation open: a job whose watch failed is cut off and open again; one whose result cannot be booked is `failed` with the
+  whole maximum booked, and is not run again.
+- **The usage limit** hitting a job releases it the same way and starts the limit window; the job runs again after the window.
+
+## What you see
+
+`mifal lab show ID` prints the state with its reason (`paused: ticket #12 is running`), the money (`budget: $40, used $12.30 (measured
+on the subscription, not a bill), held $2, left $25.70`) and the jobs (`jobs: 6 done, 1 running, 13 open`, and the failed ones with
+their error). `mifal lab list` shows the reason after `paused`. The API has the same: `pause_code`, `pause_reason`, `budget` and
+`jobs` on an experiment (contract: `docs/api/1386-lab-budget/openapi.yaml`).
 
 ## The count of experiments
 
@@ -235,6 +330,7 @@ how often tickets were used, and the counts of the runs left out per reason.
 API under `/api/repos/{repo}/lab/experiments` (contract: `docs/api/1385-lab-experiments/openapi.yaml`): `GET` list (`?state=`,
 with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft), `POST /{id}/submit`,
 `/approve`, `/stop`, `/decide`, `/new-version`. Approve answers 409 `error: ... next: ...` while no runner exists for the mode and step.
+Every answer for one experiment also carries `pause_code`, `pause_reason`, `budget` and `jobs` (#1386); the list carries the pause per item.
 
 CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts.
@@ -330,5 +426,5 @@ Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at
 ## Not in this part
 
 Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
-here: running an experiment (an agent in a clean copy, the benches for a reviewer or for a full ticket), the budget ledger, a page in the
-web app, and proposals by the Challenger.
+here: a real runner (#1388) that reads how full the usage window is, running an experiment (an agent in a clean copy, the benches for a
+reviewer or for a full ticket), a page in the web app (and a field for the hours on the Settings page), and proposals by the Challenger.

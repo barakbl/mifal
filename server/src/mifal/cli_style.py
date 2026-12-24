@@ -204,12 +204,16 @@ def format_merged(report: dict[str, Any], *, color: bool) -> list[str]:
     return lines or ["No merged tickets yet."]
 
 
+def _paused(e: dict[str, Any]) -> str:
+    return f" {one_line(clean(e['pause_reason']), 50)}" if e.get("pause_reason") else ""
+
+
 def format_lab_list(data: dict[str, Any], *, color: bool) -> list[str]:
     """`mifal lab list`: one line per experiment, newest first, then the count of experiments."""
     lines = []
     for e in data["items"]:
         verdict = f" {e['verdict']}" if e.get("verdict") else ""
-        lines.append(f"{style('#' + str(e['id']), 'blue', color=color)} {e['mode']:<7} {e['state']:<8}{verdict} {one_line(e.get('question') or '(no question yet)', 60)}  {ago(e.get('created'))}")
+        lines.append(f"{style('#' + str(e['id']), 'blue', color=color)} {e['mode']:<7} {e['state']:<8}{_paused(e)}{verdict} {one_line(e.get('question') or '(no question yet)', 60)}  {ago(e.get('created'))}")
     return [*(lines or ["No experiments."]), "", clean(data["count"]["text"])]
 
 
@@ -270,12 +274,44 @@ def _lab_power(e: dict[str, Any]) -> str:
             f"`clear` also needs the mean to reach {d:g}")
 
 
+def _usd(v: float) -> str:
+    return f"${v:g}" if abs(v - round(v)) < 1e-9 else f"${v:.2f}"
+
+
+def _lab_budget_line(e: dict[str, Any]) -> str | None:
+    """`budget: $40, used $12.30 (measured on the subscription, not a bill), held $2, left $25.70` (#1386). Without the money
+    of the API (an older answer) it is the plain budget; None when the experiment has none."""
+    b = e.get("budget")
+    if not isinstance(b, dict):
+        return f"  budget: {_usd(e['budget_usd'])}" if e.get("budget_usd") is not None else None
+    by = b.get("by_billing") or {}
+    api, sub = float(by.get("api", 0)), float(by.get("subscription", 0))
+    used = _usd(b["spent_usd"])
+    if sub > 0 and api > 0:
+        used += f" ({_usd(api)} billed, {_usd(sub)} measured on the subscription, not a bill)"
+    elif sub > 0:
+        used += " (measured on the subscription, not a bill)"
+    held = f", held {_usd(b['held_usd'])}" if b.get("held_usd") else ""
+    return f"  budget: {_usd(b['limit_usd'])}, used {used}{held}, left {_usd(b['left_usd'])}"
+
+
+def _lab_jobs_lines(e: dict[str, Any]) -> list[str]:
+    jobs = e.get("jobs")
+    if not isinstance(jobs, dict) or not jobs.get("items"):
+        return []
+    parts = [f"{jobs.get(k, 0)} {k}" for k in ("done", "running", "open", "failed") if jobs.get(k, 0)]
+    lines = [f"  jobs: {', '.join(parts)}"]
+    lines += [f"    failed {clean(j['key'])}: {clean(j.get('error') or 'no error text')}" for j in jobs["items"] if j.get("status") == "failed"]
+    return lines
+
+
 def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
     """`mifal lab show`: the record, each field with its plain word and the scientific one next to it (docs/lab.md)."""
     ver = f" v{e['version']}" if e.get("version", 1) > 1 else ""
     lines = [
         f"{style('#' + str(e['id']), 'blue', color=color)}{ver} {style(clean(e.get('question') or '(no question yet)'), bold=True, color=color)}",
-        f"  {_lab_label('mode')}: {e['mode']} · {e['state']}" + (f" · stopped: {clean(e['stop_reason'])}" if e.get("stop_reason") else ""),
+        f"  {_lab_label('mode')}: {e['mode']} · {e['state']}" + (f": {clean(e['pause_reason'])}" if e.get("pause_reason") else "")
+        + (f" · stopped: {clean(e['stop_reason'])}" if e.get("stop_reason") else ""),
         f"  {_lab_label('background')}: {clean(e.get('background')) or '-'}",
     ]
     lines += [f"    from: {clean(r)}" for r in e.get("background_refs") or []]
@@ -290,10 +326,9 @@ def format_lab(e: dict[str, Any], *, color: bool) -> list[str]:
     if e.get("tickets") is not None:
         lines.append(f"  {_lab_label('tickets')}: {e['tickets']}")
         lines.append(f"  {_lab_label('looks')}: after {e.get('looks') or '-'}")
-        if e.get("budget_usd") is not None:
-            lines.append(f"  budget: ${e['budget_usd']:g}")
-    elif e.get("budget_usd") is not None:
-        lines.append(f"  budget: ${e['budget_usd']:g}")
+    if (budget_line := _lab_budget_line(e)) is not None:
+        lines.append(budget_line)
+    lines += _lab_jobs_lines(e)
     if e.get("min_difference") is not None:
         lines.append(f"  {_lab_label('min_difference')}: {e['min_difference']:g}")
         if e.get("state") in ("draft", "waiting") and e.get("tickets") and e["min_difference"] > 0:

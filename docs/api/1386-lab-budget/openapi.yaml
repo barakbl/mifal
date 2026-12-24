@@ -1,0 +1,276 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab budget, jobs, pause reason and hours
+  version: '1'
+  description: >-
+    Only additions. Every route that answers one experiment (create, read, edit, submit, approve, stop, decide, new-version;
+    see docs/api/1385-lab-experiments) also carries pause_code, pause_reason, budget and jobs. The list carries pause_code and
+    pause_reason per item. The global settings get one new optional object, lab.
+paths:
+  /api/repos/{repo}/lab/experiments:
+    parameters: [{$ref: '#/components/parameters/repo'}]
+    get:
+      responses:
+        '200':
+          description: Experiments, newest first; a paused one says why
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/List'}
+              example:
+                items:
+                  - {id: 1, state: paused, pause_code: ticket, pause_reason: 'ticket #12 is running'}
+                count: {counted: 0, with_difference: 0, expected_false: 0.0, text: '0 Trials counted, 0 with a difference. Expected false results: 0.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance.'}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}:
+    parameters: [{$ref: '#/components/parameters/repo'}, {$ref: '#/components/parameters/id'}]
+    get:
+      responses:
+        '200':
+          description: One experiment with its state and reason, its money and its jobs
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+              example:
+                id: 1
+                repo: mifal
+                mode: trial
+                state: paused
+                pause_code: ticket
+                pause_reason: 'ticket #12 is running'
+                version: 1
+                previous_id: null
+                replicates: null
+                stop_reason: ''
+                verdict: null
+                result: null
+                decision: null
+                decision_note: ''
+                locked_at: '2026-12-24T20:00:00+00:00'
+                plan_hash: 3f1c
+                replication: null
+                created: '2026-12-24T19:00:00+00:00'
+                updated: '2026-12-24T21:00:00+00:00'
+                question: Does Opus plan better than Sonnet?
+                source: owner
+                background: Nothing known
+                background_refs: []
+                h1: Opus names more of the right files
+                h0: Both name the same share
+                other_explanations: ''
+                change: {field: planner_model, a: sonnet, b: opus}
+                step: planner
+                main_measure: right_files
+                side_measures: []
+                min_difference: 0.1
+                tickets: 10
+                looks: [10]
+                budget_usd: 40
+                budget: {limit_usd: 40, spent_usd: 12.3, held_usd: 0, left_usd: 27.7, by_billing: {api: 0, subscription: 12.3}}
+                jobs:
+                  open: 1
+                  running: 0
+                  done: 1
+                  failed: 0
+                  items:
+                    - {key: 't101-a', title: 'ticket 101, side a', status: done, max_usd: 2, cost_usd: 1.2, billing: subscription, error: '', attempts: 1}
+                    - {key: 't101-b', title: 'ticket 101, side b', status: open, max_usd: 2, cost_usd: null, billing: null, error: '', attempts: 0}
+                events: []
+                earlier: []
+                replications: []
+        '404': {$ref: '#/components/responses/Error'}
+  /api/settings:
+    get:
+      responses:
+        '200':
+          description: The global settings; lab is new, every other field is as before
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GlobalSettings'}
+              example: &settings
+                poll_interval_s: 30
+                max_concurrent_total: 2
+                max_concurrent_checks: 2
+                min_free_disk_gb: 10
+                baseline_timeout_min: 20
+                default_model: sonnet
+                default_effort: null
+                tip_effort: 'off'
+                tip_model: 'off'
+                planner_boost: 'off'
+                limits: {}
+                learn_from_runs: true
+                brain_dir: ''
+                host: 127.0.0.1
+                port: 8765
+                tailscale_serve: false
+                tailscale_allowed_logins: []
+                self_update: notify
+                self_update_interval_s: 120
+                chat: {}
+                merge_manager: false
+                merge_default_auto: null
+                merge_default_authors: []
+                add_repo_owner: ''
+                add_repo_visibility: private
+                add_repo_parent: ''
+                pause_deploys: false
+                tldr_style: technical
+                node_name: ''
+                auto_take_authors: []
+                manager: {}
+                challenger: {}
+                lab: {hours: '23:00-07:00'}
+    put:
+      description: The body is the whole object, as before; a field that is left out goes back to its default.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GlobalSettings'}
+            example: *settings
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GlobalSettings'}
+              example: *settings
+        '409':
+          description: Two comparisons at once (as before)
+          content:
+            application/json:
+              schema: {type: object, required: [detail], properties: {detail: {type: string}}}
+              example: {detail: one comparison at a time}
+        '422':
+          description: A bad value, for example hours that are not HH:MM-HH:MM
+          content:
+            application/json:
+              schema: {type: object, required: [detail], properties: {detail: {}}}
+              example: {detail: [{loc: [body, lab, hours], msg: 'Value error, error: lab.hours is not a time range. next: write it as 23:00-07:00, or leave it empty for always', type: value_error}]}
+components:
+  parameters:
+    repo: {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+    id: {name: id, in: path, required: true, schema: {type: integer}, example: 1}
+  responses:
+    Error:
+      description: One-line refusal
+      content:
+        application/json:
+          schema: {type: object, required: [detail], properties: {detail: {type: string}, reason: {type: string}}}
+          example: {detail: 'error: the Lab is off. next: turn on mifal-1384-lab on the Toggles page', reason: feature_off}
+  schemas:
+    PauseCode:
+      description: Why the gate says no; empty when the experiment is not paused
+      enum: ['', usage_limit, ticket, hours, experiment, budget, no_runner]
+    Billing:
+      description: subscription means the amount is a measure and not a bill
+      enum: [api, subscription]
+    Pause:
+      type: object
+      required: [pause_code, pause_reason]
+      properties:
+        pause_code: {$ref: '#/components/schemas/PauseCode'}
+        pause_reason: {type: string}
+    Budget:
+      description: null while the draft has no budget
+      type: [object, 'null']
+      required: [limit_usd, spent_usd, held_usd, left_usd, by_billing]
+      properties:
+        limit_usd: {type: number}
+        spent_usd: {type: number, description: booked}
+        held_usd: {type: number, description: reserved by the running job}
+        left_usd: {type: number, minimum: 0}
+        by_billing: {type: object, required: [api, subscription], properties: {api: {type: number}, subscription: {type: number}}}
+    Job:
+      type: object
+      required: [key, title, status, max_usd, cost_usd, billing, error, attempts]
+      properties:
+        key: {type: string}
+        title: {type: string}
+        status: {enum: [open, running, done, failed]}
+        max_usd: {type: number}
+        cost_usd: {type: [number, 'null']}
+        billing: {oneOf: [{$ref: '#/components/schemas/Billing'}, {type: 'null'}]}
+        error: {type: string}
+        attempts: {type: integer}
+    Jobs:
+      type: object
+      required: [open, running, done, failed, items]
+      properties:
+        open: {type: integer}
+        running: {type: integer}
+        done: {type: integer}
+        failed: {type: integer}
+        items: {type: array, items: {$ref: '#/components/schemas/Job'}}
+    Experiment:
+      description: The fields of docs/api/1385-lab-experiments, plus the pause
+      allOf:
+        - type: object
+          required: [id, state]
+          properties:
+            id: {type: integer}
+            state: {enum: [draft, waiting, running, paused, counted, decided, stopped]}
+        - {$ref: '#/components/schemas/Pause'}
+    Detail:
+      allOf:
+        - {$ref: '#/components/schemas/Experiment'}
+        - type: object
+          required: [budget, jobs, events, earlier, replications]
+          properties:
+            budget: {$ref: '#/components/schemas/Budget'}
+            jobs: {$ref: '#/components/schemas/Jobs'}
+            events: {type: array}
+            earlier: {type: array}
+            replications: {type: array}
+    List:
+      type: object
+      required: [items, count]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Experiment'}}
+        count: {type: object}
+    LabSettings:
+      type: object
+      properties:
+        hours:
+          description: Local time, HH:MM-HH:MM; may go over midnight; empty means always
+          type: string
+          pattern: '^(([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9])?$'
+          default: ''
+    GlobalSettings:
+      description: The fields other than lab are listed by name only; their types do not change
+      type: object
+      properties:
+        poll_interval_s: {}
+        max_concurrent_total: {}
+        max_concurrent_checks: {}
+        min_free_disk_gb: {}
+        baseline_timeout_min: {}
+        default_model: {}
+        default_effort: {}
+        tip_effort: {}
+        tip_model: {}
+        planner_boost: {}
+        limits: {}
+        learn_from_runs: {}
+        brain_dir: {}
+        host: {}
+        port: {}
+        tailscale_serve: {}
+        tailscale_allowed_logins: {}
+        self_update: {}
+        self_update_interval_s: {}
+        chat: {}
+        merge_manager: {}
+        merge_default_auto: {}
+        merge_default_authors: {}
+        add_repo_owner: {}
+        add_repo_visibility: {}
+        add_repo_parent: {}
+        pause_deploys: {}
+        tldr_style: {}
+        node_name: {}
+        auto_take_authors: {}
+        manager: {}
+        challenger: {}
+        lab: {$ref: '#/components/schemas/LabSettings'}
