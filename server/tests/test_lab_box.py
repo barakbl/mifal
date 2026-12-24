@@ -433,6 +433,17 @@ def test_helper_search(work: Path) -> None:
         lab_box_helper.op_search({"pattern": "("})
 
 
+def test_helper_search_in_one_file_and_in_a_path_that_is_not_there(work: Path) -> None:
+    (work / "sum.py").write_text("x = 1\nneedle = 2\n")
+    (work / "other.py").write_text("needle\n")
+    out = lab_box_helper.op_search({"pattern": "needle", "path": str(work / "sum.py")})["output"]
+    assert out == f"{work}/sum.py:2:needle = 2"  # a file named as the path is searched, and only it
+    assert lab_box_helper.op_search({"pattern": "needle", "path": "sum.py"})["output"] == out  # relative to /work
+    assert lab_box_helper.op_search({"pattern": "needle", "path": str(work / "sum.py"), "glob": "*.txt"})["output"] == "no match"
+    with pytest.raises(ValueError, match="does not exist"):  # not "no match": the text may well be there
+        lab_box_helper.op_search({"pattern": "needle", "path": str(work / "missing.py")})
+
+
 def test_helper_cuts_long_output() -> None:
     long = "x" * 100000
     out = lab_box_helper.cut(long)
@@ -501,7 +512,7 @@ def test_the_helper_checks_name_what_a_box_must_not_reach() -> None:
 
 
 def test_an_odd_mount_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
-    mounts = [("/", "overlay"), ("/proc", "proc"), ("/dev", "tmpfs"), ("/work", "tmpfs"), ("/tmp", "tmpfs"), ("/etc/hosts", "ext4"), ("/proc/kcore", "tmpfs")]
+    mounts = [("/", "overlay"), ("/proc", "proc"), ("/dev", "tmpfs"), ("/work", "tmpfs"), ("/tmp", "tmpfs"), ("/etc/hosts", "ext4"), ("/usr/sbin/docker-init", "ext4"), ("/proc/kcore", "tmpfs")]
     monkeypatch.setattr(lab_box_helper, "mounts", lambda: mounts)
     assert lab_box_helper.odd_mounts() == []
     monkeypatch.setattr(lab_box_helper, "mounts", lambda: [*mounts, ("/host", "virtiofs")])
@@ -539,6 +550,45 @@ def test_box_open_removes_a_box_that_breaks_a_rule_before_anything_runs(monkeypa
         asyncio.run(go())
     assert "start" not in ran and "exec" not in ran  # nothing ran in it
     assert "rm" in ran  # and the box was removed
+
+
+def test_box_open_removes_a_container_made_while_the_create_was_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stop during `docker create` ends only the client; the daemon may still make the container, so it is looked for."""
+    ran: list[tuple[str, ...]] = []
+    labels = {"mifal.lab": "1", "mifal.lab.host": lab_box.socket.gethostname(), "mifal.lab.pid": str(os.getpid())}
+
+    async def fake(*argv: str, stdin: bytes | None = None, limit_s: float = 30.0, max_bytes: int = 0) -> Done:
+        ran.append(argv)
+        if argv[0] == "create":
+            raise asyncio.CancelledError
+        if argv[0] == "ps":
+            return Done(0, f"{CID}\n{OTHER}\n".encode())
+        if argv[0] == "inspect":
+            mine = argv[1] == CID  # OTHER is a box of another process of the same experiment
+            return Done(0, json.dumps([{"Config": {"Labels": labels if mine else {**labels, "mifal.lab.pid": "1"}}}]).encode())
+        return Done(0, b"")
+
+    async def ok() -> str:
+        return "Docker 1"
+
+    async def image(_say: Any) -> None:
+        return None
+
+    async def nothing() -> list[str]:
+        return []
+
+    monkeypatch.setattr(lab_box, "run_docker", fake)
+    monkeypatch.setattr(lab_box, "require_docker", ok)
+    monkeypatch.setattr(lab_box, "ensure_image", image)
+    monkeypatch.setattr(lab_box, "sweep", nothing)
+
+    async def go() -> None:
+        async with Box.open("t"):
+            raise AssertionError("no box was made")
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(go())
+    assert ("rm", "-f", CID) in ran and ("rm", "-f", OTHER) not in ran
 
 
 # ---- the doctor row: information only ----

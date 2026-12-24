@@ -236,21 +236,31 @@ def op_search(req):
     if not req.get("pattern"):
         raise ValueError("pattern must be a non-empty text")
     root = resolve(req.get("path") or WORK)
+    if not os.path.lexists(root):
+        raise ValueError(f"{root} does not exist")
     pattern = req.get("glob") or ""
     deadline = time.monotonic() + SEARCH_S
     hits, clipped = [], False
-    for base, dirs, names in os.walk(root, followlinks=False):
-        dirs.sort()
-        for name in sorted(names):
-            full = os.path.join(base, name)
-            rel = os.path.relpath(full, root)
+
+    def files():
+        if os.path.isdir(root):
+            for base, dirs, names in os.walk(root, followlinks=False):
+                dirs.sort()
+                yield base, [os.path.join(base, n) for n in sorted(names)]
+        else:  # one file named as the path
+            yield os.path.dirname(root), [root]
+
+    for _base, fulls in files():
+        for full in fulls:
+            name = os.path.basename(full)
+            rel = os.path.relpath(full, root) if os.path.isdir(root) else name
             if pattern and not (fnmatch.fnmatch(name, pattern) or fnmatch.fnmatch(rel, pattern)):
                 continue
             if time.monotonic() > deadline or len(hits) >= SEARCH_LINES:
                 clipped = True
                 break
             try:
-                if not stat.S_ISREG(os.lstat(full).st_mode):
+                if full != root and not stat.S_ISREG(os.lstat(full).st_mode):  # a file named as the path is followed
                     continue
                 text, _ = read_text(full)
             except (OSError, ValueError):
@@ -279,7 +289,7 @@ HOME_ENTRIES = (".claude", ".claude.json", ".ssh", ".gitconfig", ".docker", ".co
 SOCKETS = ("/var/run/docker.sock", "/run/docker.sock", "/run/containerd/containerd.sock", "/var/run/docker-proxy.sock")
 LOGIN_ENV = re.compile(r"^(ANTHROPIC_|CLAUDE|CLAUDE_CODE_)|(_TOKEN|_API_KEY|_SECRET|_PASSWORD)$|^(GH_TOKEN|GITHUB_TOKEN|SSH_AUTH_SOCK)$")
 #: mounts every Docker container has, and the two the Lab makes
-MOUNTS_OK = {"/", "/work", "/tmp", "/etc/resolv.conf", "/etc/hostname", "/etc/hosts", "/sbin/docker-init", "/dev/init"}
+MOUNTS_OK = {"/", "/work", "/tmp", "/etc/resolv.conf", "/etc/hostname", "/etc/hosts", "/sbin/docker-init", "/usr/sbin/docker-init", "/usr/bin/docker-init", "/dev/init"}
 KERNEL_TYPES = {"proc", "sysfs", "tmpfs", "devpts", "mqueue", "cgroup", "cgroup2", "devtmpfs", "overlay", "shm"}
 KERNEL_ROOTS = ("/proc", "/sys", "/dev")
 

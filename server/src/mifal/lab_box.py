@@ -408,6 +408,19 @@ async def remove(cid: str) -> bool:
     return done.code == 0
 
 
+async def _remove_own(experiment: str) -> None:
+    """Best effort, after an interrupted `docker create`: remove the Lab's containers of this experiment that this process
+    labelled (`remove` keeps the label check). A failure here must not hide the error that is being raised."""
+    try:
+        for cid in await lab_ids(experiment):
+            record = await _inspect(cid)
+            labels = ((record or {}).get("Config") or {}).get("Labels") or {}
+            if labels.get(LABEL_PID) == str(os.getpid()) and labels.get(LABEL_HOST) == socket.gethostname():
+                await remove(cid)
+    except (BoxError, OSError):
+        return
+
+
 async def sweep(pid_alive: Callable[[int], bool] | None = None) -> list[str]:
     """Remove the Lab's containers that no live mifal owns: a crashed mifal, or a box created and never started. A box
     of a mifal process that is alive on this host, and younger than 2 h, is left alone. Returns the ids removed."""
@@ -490,7 +503,12 @@ class Box:
         await require_docker()
         await sweep()
         await ensure_image(say)
-        cid = await create(experiment)
+        try:
+            cid = await create(experiment)
+        except BaseException:
+            # A stop while `docker create` runs ends only the client: the daemon may still make the container.
+            await _finish(_remove_own(experiment))
+            raise
         box = cls(cid, experiment)
         try:
             image_env = await _image_env()

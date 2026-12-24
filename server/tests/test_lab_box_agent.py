@@ -191,3 +191,25 @@ def test_the_fixed_task_of_try_box_goes_to_the_box_in_order(tmp_path: Path) -> N
     assert result.status == "ok" and result.text == lab_try.FAKE_SUMMARY
     assert [op for op, _ in box.calls] == ["write", "run", "edit", "run", "read"]
     assert box.log.refused == []
+
+
+def test_the_report_of_a_paid_run_survives_a_box_that_was_removed_during_it(tmp_path: Path) -> None:
+    class Gone(FakeBox):
+        async def call(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+            if op == "read":  # the judge's read, after the agent: the box was removed meanwhile
+                raise lab_box.BoxError("the box is not checked or already removed")
+            return await super().call(op, args)
+
+    class Agents:
+        async def run(self, req: AgentRequest, sink: Any) -> Any:
+            from mifal.runtime.ports import AgentResult
+
+            req.box.log.refuse("Bash")
+            return AgentResult(status="ok", cost_usd=0.42, num_turns=3, model="m")
+
+    report = lab_try.TryReport()
+    box = Gone()
+    asyncio.run(lab_try._agent(tmp_path, Agents(), box, report, "20260101-000000", lambda _m: None))
+    assert report.cost_usd == 0.42 and report.turns == 3 and report.refused == ["Bash"] and report.trace
+    (failed,) = report.worked
+    assert not failed.ok and "already removed" in failed.detail

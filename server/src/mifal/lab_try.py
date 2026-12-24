@@ -191,6 +191,10 @@ async def _agent(home: Path, agents: Any, box: Box, report: TryReport, stamp: st
         report.worked = [Worked(f"the agent ended: {result.status}", False, report.error or f"after {time.monotonic() - started:.0f} s")]
         return
     calls = list(box.log.calls)  # before the judge's own read below
-    got = await box.call("read", {"path": "/work/result.txt"})
+    try:
+        got = await box.call("read", {"path": "/work/result.txt"})
+    except lab_box.BoxError as e:  # the box went while the agent ran: the report of a paid run must still come out
+        report.worked = [Worked("the box could be read after the run", False, e.what)]
+        return
     final = str(got.get("output", "")).strip() if got.get("ok") else ""
     report.worked = _judge(calls, final)

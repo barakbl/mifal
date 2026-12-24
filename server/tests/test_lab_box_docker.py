@@ -363,7 +363,7 @@ def test_the_sweep_removes_a_labelled_box_that_never_started_and_never_an_unlabe
             await lab_box.run_docker("rm", "-f", unlabelled)
 
     removed, mine, unlabelled_survived = run(go())
-    assert mine in removed and unlabelled_survived
+    assert unlabelled_survived  # another xdist worker's Box.open may have swept `mine` first: only that it is gone matters
     assert left("t-sweep") == []
 
 
