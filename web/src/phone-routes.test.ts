@@ -8,7 +8,7 @@ import { routerPatterns } from './test/router-patterns'
 // not in web/e2e/phone-routes.json fails here, naming the route; an entry whose route is gone fails too.
 const app = fs.readFileSync(path.join(__dirname, 'App.tsx'), 'utf8')
 const list = JSON.parse(fs.readFileSync(path.join(__dirname, '../e2e/phone-routes.json'), 'utf8')) as {
-  routes: { pattern: string; url: string; area: string; featureDirs: string[] }[]
+  routes: { pattern: string; url: string; area: string; featureDirs: string[]; redirect?: boolean; opens?: { label: string; click: string[]; expect?: string; below?: number; from?: number }[]; noOpens?: string }[]
 }
 
 describe('phone audit route list', () => {
@@ -38,6 +38,26 @@ describe('phone audit route list', () => {
     for (const r of list.routes) {
       expect(r.url.startsWith('/'), r.pattern).toBe(true)
       expect(['board', 'run', 'inbox-daily', 'design-studio', 'settings', 'rest'], r.pattern).toContain(r.area)
+    }
+  })
+
+  it('names, for every page that is not a redirect, the dialogs, sheets and menus its buttons open, or why there are none (#1376)', () => {
+    const bare = list.routes.filter((r) => !r.redirect && !(r.opens && r.opens.length > 0) && !r.noOpens).map((r) => r.pattern)
+    expect(bare, `routes with neither "opens" nor "noOpens" in web/e2e/phone-routes.json: ${bare.join(', ')}. List what the page's main buttons open (docs/phone-audit.md, "Open things too").`).toEqual([])
+    const both = list.routes.filter((r) => r.opens && r.opens.length > 0 && r.noOpens).map((r) => r.pattern)
+    expect(both, `routes with both "opens" and "noOpens": ${both.join(', ')}`).toEqual([])
+  })
+
+  it('has well-formed opens: a label, selectors to click, and a reason for each page without any', () => {
+    for (const r of list.routes) {
+      if (r.noOpens !== undefined) expect(r.noOpens.trim().length, `${r.pattern}: noOpens needs a reason`).toBeGreaterThan(10)
+      const labels = (r.opens ?? []).map((o) => o.label)
+      expect(new Set(labels).size, `${r.pattern}: two opens share a label`).toBe(labels.length)
+      for (const o of r.opens ?? []) {
+        expect(o.label.trim().length, r.pattern).toBeGreaterThan(0)
+        expect(o.click.length, `${r.pattern} / ${o.label}: nothing to click`).toBeGreaterThan(0)
+        expect(o.click.every((c) => c.trim().length > 0), `${r.pattern} / ${o.label}`).toBe(true)
+      }
     }
   })
 

@@ -1,7 +1,7 @@
 # Phone audit
 
 An automatic check of every page of the app on a phone (issue #735). Phone quality used to be checked by hand, after the
-fact; now every web PR visits every route and shows what it looks like.
+fact; now every web PR visits every route and shows what it looks like. Since #1376 the check is **required**: a failed audit fails `test`, and mifal's merge waits for it (see "CI").
 
 ## What it does
 
@@ -20,14 +20,13 @@ Each size runs in its own engine:
 All six have touch (`hasTouch`). The iPhone sizes were measured on real screenshots (3x). The spec skips a size in the other engine
 (`test.skip` on `browserName`), so a run of both projects visits each size once. WebKit needs `cd web && npx playwright install webkit`.
 It runs against the throwaway e2e server (fake GitHub and agents) with
-seeded data against the throwaway e2e server (fake GitHub and agents) with
 seeded data (`web/e2e/phone-seed.ts`: cards in several columns, finished runs, a long Daily transcript, long titles; issues 70-89 of
 `alpha` belong to the audit). Per page, size and theme it checks (`web/e2e/phone-audit-rules.ts`):
 
 | rule | meaning |
 |---|---|
 | `sideways-scroll` | `scrollWidth > clientWidth`, or content cut off by an `overflow: hidden` ancestor; names the widest elements |
-| `touch-target` | a visible control under 44 x 44 px (touch sizes: all three, 768 px too, set up with `hasTouch` so a touch tablet gets the rule; `TARGET_ALLOW` is the short allowlist, each with a reason; at 768 px some controls are still under 44 px and are listed in `phone-audit-known.json` with ticket 807: settings switch rows, canvas edge labels that scale with the editor zoom, and a few links) |
+| `touch-target` | a visible control under 44 x 44 px (touch sizes: all six, 768 px too, set up with `hasTouch` so a touch tablet gets the rule; `TARGET_ALLOW` is the short allowlist, each with a reason). WebKit ignores `min-height` on a native `<select>`, so `index.css` sets the select's `height` on a coarse pointer. Edge chips of the editor canvas keep their size on screen on a touch screen (they do not shrink with the zoom) |
 | `clipped-text` | text cut by `overflow: hidden` without an ellipsis, a `title`/`data-hint`, or an expand control |
 | `tab-bar` | the bottom tab bar is visible where the route has one (below 768 px) and absent where it should not be |
 | `console-error` | a console error or uncaught exception (`CONSOLE_IGNORE` lists the few ignored, with reasons) |
@@ -35,7 +34,11 @@ seeded data (`web/e2e/phone-seed.ts`: cards in several columns, finished runs, a
 | `off-center` | **iPhone sizes only.** The visible text or icon of a tab, button, pill or column title is 4 px or more off the middle of its box, or (a label beside an icon) off the middle of its row. Text only for screen readers (`sr-only`), hidden, `inert` and transparent elements do not count. Multi-line boxes (cards) have no single middle and are skipped. `data-center` marks a box no selector finds; a control marked `data-multi-row` (a text row above a bar) is skipped |
 | `overlap` | **iPhone sizes only.** Two controls, neither inside the other and in the same layer (both in flow, or both fixed or sticky), overlap by more than 3 px in both directions; a control marked `data-overlay-control` (the card menu button, laid over its card on purpose) is skipped |
 | `popup-outside` | **iPhone sizes only.** On every page the audit opens each menu, select and popover of the header, the board toolbar (and its "..." row) and the first card, waits until it has settled, and checks that it lies fully inside `visualViewport` (1 px slack), then presses Escape and waits for it to go |
+| `popup-off-center` | **Open things** (below). A dialog (`dialog-content`, `alert-dialog-content`) is not in the middle: its middle must be the middle of the screen, or of the screen without the safe-area strips, with 4 px of slack. Sheets, drawers, menus and popovers hang on an edge or on their button and are not asked to be centred |
+| `open-failed` | **Open things.** A button of an `opens` entry did not show, the click failed, or the popup it should open did not appear. Never a silent skip |
 | `safe-area` | **iPhone sizes only.** The audit sets `--safe-top: 20px; --safe-right: 75px; --safe-bottom: 34px; --safe-left: 0` on `<html>` (Playwright's WebKit reports 0; the real phone has a status pill about 75 px from the right edge). No control of a fixed or sticky part, and none in the first screen, may lie in a reserved strip (the bottom strip is checked for fixed parts only) |
+
+`popup-outside` also covers dialogs, sheets and drawers (they must lie inside `visualViewport`). `sideways-scroll` does not count what lies outside the screen inside the editor's pannable canvas (`.react-flow__viewport`). A sticky element with only a `top` offset (a side nav) is in the flow for `safe-area`: only fixed parts and sticky parts with a `bottom` offset (a save bar) are held to the bottom strip.
 
 The layout rules use the **visible rectangle** of an element (clipped by every ancestor that is not `overflow: visible`). `touch-target`
 counts an invisible 44 px hit area (an absolute `::after`, as `touch-target-inline` and a `Hint` on plain text make) as part of the target.
@@ -51,18 +54,31 @@ It writes, to `web/e2e/__phone__/` (git-ignored): one screenshot per page, size 
 `report.json`, `areas.md` (violations per area) and `contact-sheet.html` (every screenshot on one page, grouped by area and route).
 Paths are relative, so the folder opens from a downloaded artifact.
 
+## Open things too (#1376)
+
+A page is more than its first screen: the dialogs, sheets, drawers and menus that its main buttons open are audited like the page. Each
+non-redirect route in `phone-routes.json` has either `opens` (a list) or `noOpens` (a reason: "the seed has no design project", "a native select");
+`web/src/phone-routes.test.ts` fails on a route with neither. An entry:
+
+```json
+{ "label": "New ticket", "click": ["[data-testid=\"triage-new-ticket\"]"], "expect": "[role=\"dialog\"]", "below": 768 }
+```
+
+`click` is a list of Playwright locators clicked in order; `expect` is the popup's root (default: any dialog, sheet, drawer, menu or list);
+`below` / `from` limit the entry to the widths where the button exists. For each entry and at **all six sizes** the spec loads the page again, sets the
+safe area, clicks, waits for `expect` and for the popup to settle (no running animation, the same boxes for 3 frames), then checks inside the popup:
+inside the screen, centred (dialogs), 44 px targets, no overlap, safe area on the iPhone sizes, no cut text. It saves a shot
+`<route>-<size>-<theme>-<label>` (the contact sheet shows them under the page), presses Escape and waits for it to close. It only opens:
+never submit or change anything. Every size runs with `prefers-reduced-motion`, so nothing moves while it is measured. The reviewers' shot pass
+(`PHONE_AUDIT_OUT`) skips this pass to stay inside its time limit.
+
 ## Known failures (the ratchet)
 
-Today's main has many violations, so `web/e2e/phone-audit-known.json` lists them (`route`, `size`/`theme` or `*`, `rule`, reason, ticket).
-A violation **not** in the list fails the test and names `page | size | theme | rule`. A listed entry that no longer happens fails the
-run ("remove it"), so a fix ticket (#729 sideways scroll, #732 touch targets, the area design tickets) must delete its entries. The audit
-is the proof that the fix works.
-
-## Known failures on the iPhone sizes
-
-The first run of the iPhone sizes found problems on pages other than the five that part 1 (#1375) cleaned (the board, Repos, Triage, Inbox and
-Dashboard have none). They are in `phone-audit-known.json` with `"ticket": 1376`: the part 2 ticket cleans them and deletes the entries.
-Counts can differ a little between WebKit on macOS and on Ubuntu; compare the first CI run.
+`web/e2e/phone-audit-known.json` lists failures that are accepted for now (`route`, `size`/`theme` or `*`, `rule`, reason, ticket). **It is empty
+since #1376** and the audit passes on every page at every size, in both themes and both engines. A violation not in the list fails the test and names
+`page | size | theme | rule`; fix it in the component (a shared cause once, in `components/ui`), do not list it. A listed entry that no longer
+happens fails the run ("remove it"). `TARGET_ALLOW` and `CONSOLE_IGNORE` are not a way to make a page pass: a new entry needs a reason about the
+design (a canvas handle, a deliberate 404), not about the page. Counts can differ a little between WebKit on macOS and on Ubuntu; compare the first CI run.
 
 ## Adding a route
 
@@ -83,14 +99,17 @@ Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `ur
 The audit runs in two parallel jobs, `phone-audit-run (chromium)` and `phone-audit-run (webkit)` (a matrix, `fail-fast: false`), each under 15 minutes, so the wait stays what it was. Each uploads
 its folder as the artifact `phone-audit-<engine>`. The job **`phone-audit`** (the name the Spec review reads) downloads both, comments on the PR with
 the new failures of both engines and the artifact link (one comment marked `<!-- mifal:phone-audit -->`, edited on each push; a missing report is said in it) and fails when either run failed or left no report
-(`scripts/phone_audit_comment.py`). All three are `continue-on-error` and in
-`merge_manager.OPTIONAL_CHECKS`: it does not block a merge at first. To make it required once the known list is short, add it to the `needs`
-of the `test` job (like `stability`, `docs/ci.md`) and remove it from `OPTIONAL_CHECKS`.
+(`scripts/phone_audit_comment.py`), or when an engine job failed, was cancelled or timed out (40 minutes). **The check is required (#1376):** none of the jobs is
+`continue-on-error`, `phone-audit` is in the `needs` of the `test` job, and none of the three is in `merge_manager.OPTIONAL_CHECKS`, so mifal's
+merge waits for it on a web PR. A PR without web changes skips the audit (`needs.changes.outputs.web`) and `test` accepts a skipped job, so it
+still merges. Each engine job has its own port and folder (`PHONE_AUDIT_PORT`, `PHONE_AUDIT_ROOT`), so a self-hosted runner never collides with
+a local e2e run on 8790. `phone-audit` and its two jobs are in `NON_TEST_CHECKS`: a pending audit does not hold the Coder back, but the merge waits for it.
+`server/tests/test_merge_ci.py` covers the workflow file and `test_phone_audit_comment.py` the merge manager.
 
 ## Reviewers
 
 The UI and UX reviewers' brief (`agent-ui.md`, `agent-ux.md` and the combined `agent-ui-ux.md`; the list is `phone_audit.UI_REVIEWERS`) has a `## Phone audit` section when the diff touches a feature folder of a route (`featureDirs` in
-`web/e2e/phone-routes.json`): the images of those pages at 360 and 390 px, light and dark, `before` and `after`
+`web/e2e/phone-routes.json`): the images of those pages at 360 px, 390 px and the open iPhone Duo (`iphone-open`, 951 px), light and dark, `before` and `after`
 (`<run>/phone-audit/before|after/<area>/<route>-<w>-<theme>.png`), then the audit's violations on those pages (the first 10) and a line
 `Not shot: <route> (<reason>)` for each route that has no shots. A reviewer opens the images with the Read tool. When no shots exist the
 section says so in one line and names `mifal phone-audit --route <pattern>`; the reviewer then says that the layout was not checked in a
@@ -115,15 +134,15 @@ the Read calls on the two folders in the step's trace and writes `phone-opened.j
 - Nothing runs for a diff that touches no mapped folder (no shots, no time) nor when `phone_audit_max_routes` is 0, nor in fake mode (a
   fake factory starts no browser). A second round without a web change reuses the shots.
 - It runs `mifal phone-audit`'s audit (the e2e server with fake GitHub and agents, the seed) once per side, with all the routes in one
-  Playwright run, so the web app is built once per side: `--route <pattern>` per touched route, `--sizes 360,390`, `--themes light,dark`,
+  Playwright run, so the web app is built once per side: `--route <pattern>` per touched route, `--sizes 360,390,iphone-open`, `--themes light,dark`,
   `--out <folder>`. With `--out` the audit uses its own free port and a scratch e2e home (so runs and the e2e suite do not collide), skips
   the toggles server, and runs `uv` in the python environment that runs mifal (`UV_NO_SYNC`). Env of the audit: `PHONE_AUDIT_OUT`,
   `PHONE_AUDIT_SIZES`, `PHONE_AUDIT_THEMES`, `PHONE_AUDIT_PORT`, `PHONE_AUDIT_ROOT`.
 - **Limits** (repo settings `runtime.phone_audit_max_routes`, default 6, 0 = off; `runtime.phone_audit_timeout_s`, default 240; both in
   the repo's Settings page, "Engine"): at most that many routes per run, the rest named as `over the route limit`; the time limit is
   **per side** (the before and the after audit each get their own), and the process group is killed at it. A route that misses any of its
-  four shots is named with `before: time limit` (or `after: ...`) and is not tried again until the web files change.
-- It never fails a step: an error becomes a skipped route with its reason (`audit error: ...`, `web dependencies are not installed`) and a
+  shots (three sizes, light and dark) is named with `before: time limit` (or `after: ...`) and is not tried again until the web files change.
+- It never fails a step: an error becomes a skipped route with its reason (`audit error: ...`, `web dependencies are not installed`, or `WebKit is not installed ... next: cd web && npx playwright install webkit` when the open-Duo shots cannot be made) and a
   `warn` event; the run's event `Phone shots: before N route(s), after N, skipped N` records each pass.
 - `<run>/phone-audit/state.json` (`PhoneState`) records the shas, the routes shot per side, the routes tried before, the skipped routes
   with reasons and the after violations. The brief and the run page read it.

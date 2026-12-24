@@ -30,7 +30,7 @@ export function NewFeatureNotice({ toggle, children }: { toggle: string; childre
       <SparklesIcon className="size-4 shrink-0 text-brand" aria-hidden />
       <p className="min-w-0 flex-1">
         {children}.{' '}
-        <Link to={`/toggles#${toggle}`} data-testid="feature-notice-link" className="font-medium underline underline-offset-4 hover:text-brand max-md:inline-block max-md:py-2">
+        <Link to={`/toggles#${toggle}`} data-testid="feature-notice-link" className="font-medium underline underline-offset-4 hover:text-brand touch-target-inline">
           Turn it on
         </Link>
       </p>

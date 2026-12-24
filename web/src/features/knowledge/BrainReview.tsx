@@ -207,7 +207,7 @@ function Pending({ view }: { view: BrainView }) {
           <PendingCard key={n.id} note={n} showProvenance={view.learning_stats != null} accepted={!rejected.has(n.id)} reason={reasons[n.id]} onToggle={() => toggle(n.id)} onReason={(v) => setReasons((r) => ({ ...r, [n.id]: v }))} />
         ))}
       </ul>
-      <div data-testid="approve-bar" className={cn('sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur', ABOVE_TAB_BAR)}>
+      <div data-testid="approve-bar" className={cn('sticky bottom-3 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border bg-card/95 px-4 py-3 shadow-lg backdrop-blur md:mb-(--safe-bottom)', ABOVE_TAB_BAR)}>
         {confirmDiscard ? (
           <>
             <p className="min-w-0 flex-1 basis-48 text-sm font-medium" role="alert" data-testid="discard-confirm">
@@ -239,7 +239,7 @@ function Pending({ view }: { view: BrainView }) {
             <Button type="button" variant="ghost" className="text-muted-foreground max-md:h-11 max-md:order-last max-md:basis-full" disabled={busy} onClick={() => setConfirmDiscard(true)} data-testid="discard-all">
               Discard all…
             </Button>
-            <Button type="button" className="max-md:h-11 max-md:flex-1" disabled={busy || accepted.length === 0 || missing > 0} onClick={submit} data-testid="approve">
+            <Button type="button" className="max-md:h-11 max-md:min-w-fit max-md:flex-1" disabled={busy || accepted.length === 0 || missing > 0} onClick={submit} data-testid="approve">
               {approve.isPending ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />} Merge {accepted.length} {noun(accepted.length)}
             </Button>
           </>

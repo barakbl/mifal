@@ -25,7 +25,10 @@ ROUTES_FILE = Path("web") / "e2e" / "phone-routes.json"
 REPORT_DIR = Path("web") / "e2e" / "__phone__"
 #: the reviewers that get the phone audit (the web list `PHONE_REVIEWERS` in PhoneShots.tsx mirrors it)
 UI_REVIEWERS = ("agent-ui.md", "agent-ux.md", "agent-ui-ux.md")
-SHOT_SIZES = ("360", "390")
+#: the sizes of the reviewers' before/after shots: two phone widths and the Duo open (951 px, between phone and desktop, #1376)
+SHOT_SIZES = ("360", "390", "iphone-open")
+#: how a shot size reads in the reviewers' list
+SHOT_LABELS = {"360": "360 px", "390": "390 px", "iphone-open": "951 px (Duo open)"}
 #: the sizes of the audit, by engine (web/e2e/phone-audit-rules.ts SIZES): the iPhone Duo sizes run in WebKit, the rest in Chromium
 CHROMIUM_SIZES = ("360", "390", "768")
 IPHONE_SIZES = ("iphone-closed", "iphone-open", "iphone-open-portrait")
@@ -33,7 +36,9 @@ IPHONE_SIZES = ("iphone-closed", "iphone-open", "iphone-open-portrait")
 IPHONE_WIDTHS = {"iphone-closed": "466", "iphone-open": "951", "iphone-open-portrait": "669"}
 WEBKIT_INSTALL = "cd web && npx playwright install webkit"
 THEMES = ("light", "dark")
-MAX_SHOTS = 24
+MAX_SHOTS = 36
+#: the byte cap of the reviewers' section: six pages at three sizes and two themes (and the file names) fit
+SECTION_CAP = 12 * 1024
 MAX_VIOLATIONS = 10
 
 
@@ -135,7 +140,7 @@ def opened_counts(trace: Path, run_dir: Path) -> tuple[int, int, list[str]]:
 
 def reviewer_section(root: Path, run_dir: Path, diff: str, agent: str | None, role: str) -> str:
     """`## Phone audit` for the UI and UX reviewers: the contact-sheet images of the routes the diff touches, before
-    (`<run>/phone-audit/before/`) and after (`.../after/`), at 360 and 390 px, light and dark. "" for any other role
+    (`<run>/phone-audit/before/`) and after (`.../after/`), at 360 px, 390 px and the open iPhone Duo (951 px), light and dark. "" for any other role
     or for a diff that touches no page; a missing folder is one line, never a failure."""
     if role != "reviewer" or not is_ui_reviewer(agent):
         return ""
@@ -153,7 +158,7 @@ def reviewer_section(root: Path, run_dir: Path, diff: str, agent: str | None, ro
                 stem = shot_stem(r, size, theme)
                 before, after = shot_file(audit / "before", stem), shot_file(audit / "after", stem)
                 if before or after:
-                    lines.append(f"- {r['pattern']} · {size} px · {theme}: before {before or 'none'} | after {after or 'none'}")
+                    lines.append(f"- {r['pattern']} · {SHOT_LABELS[size]} · {theme}: before {before or 'none'} | after {after or 'none'}")
     skipped = f"\n\nNot shot: {', '.join(f'`{k.pattern}` ({k.reason})' for k in state.skipped)}." if state.skipped else ""
     if not lines:
         return head + (
@@ -168,11 +173,11 @@ def reviewer_section(root: Path, run_dir: Path, diff: str, agent: str | None, ro
     bad = "\n\nThe audit's violations on these pages (after the change):\n" + "\n".join(f"- {v}" for v in found) if found else ""
     text = head + (
         "Open the \"after\" images of the pages this diff changes with the Read tool before you judge the layout "
-        "(360 and 390 px, both themes), and name in your summary which ones you opened. "
+        "(360, 390 and 951 px open, both themes), and name in your summary which ones you opened. "
         "If an image cannot be opened, say so in the summary.\n\n"
     ) + "\n".join(shown) + more + bad + skipped
     data = text.encode("utf-8")
-    return text if len(data) <= 8 * 1024 else data[: 8 * 1024].decode("utf-8", errors="ignore") + "\n… (truncated)"
+    return text if len(data) <= SECTION_CAP else data[:SECTION_CAP].decode("utf-8", errors="ignore") + "\n… (truncated)"
 
 
 def shots_view(run_dir: Path) -> PhoneShots:

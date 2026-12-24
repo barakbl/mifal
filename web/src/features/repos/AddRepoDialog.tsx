@@ -288,7 +288,7 @@ export function AddRepoDialog() {
         <DialogContent
           showCloseButton={false}
           data-testid="add-repo-surface"
-          className="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 ring-0 sm:max-w-none"
+          className="top-0 left-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ring-0 sm:max-w-none"
         >
           {!workspace && (
             <div className="flex items-start justify-between gap-4 border-b px-4 py-3">

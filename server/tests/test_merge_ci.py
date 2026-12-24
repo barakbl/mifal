@@ -633,9 +633,29 @@ def test_the_aggregate_test_job_keeps_its_name_and_needs_every_job():
     wf = ci_workflow()
     test = wf["jobs"]["test"]
     assert test["name"] == "test" and wf["jobs"]["lint"]["name"] == "lint"
-    assert set(test["needs"]) == {"changes", "server", "web", "lab-box"} and test["if"] == "always()"
+    assert set(test["needs"]) == {"changes", "server", "web", "lab-box", "phone-audit"} and test["if"] == "always()"
     upload = next(s for s in test["steps"] if s.get("with", {}).get("name") == merge_ci.TEST_REPORT)
     assert "actions/upload-artifact" in upload["uses"]
+
+
+def test_the_phone_audit_is_required_a_failure_fails_test_and_a_skip_does_not():
+    """#1376: no `continue-on-error` on the audit jobs, `test` needs the aggregate, and the gate fails only on failure or cancelled."""
+    wf = ci_workflow()
+    run, audit, test = wf["jobs"]["phone-audit-run"], wf["jobs"]["phone-audit"], wf["jobs"]["test"]
+    assert "continue-on-error" not in run and "continue-on-error" not in audit
+    assert "phone-audit" in test["needs"] and audit["needs"] == ["changes", "phone-audit-run"]
+    # without web changes the audit does not run: `test` treats a skipped job as a pass
+    assert run["if"] == "needs.changes.outputs.web == 'true'" and "needs.changes.outputs.web == 'true'" in audit["if"]
+    gate = next(s for s in test["steps"] if s.get("name") == "Gate")["run"]
+    assert '*" failure "*|*" cancelled "*) echo "a job failed or was cancelled"; exit 1' in gate
+    assert gate.count("exit 1") == 1 and "skipped" in gate and "exit 1" not in gate.split("skipped")[1].split("esac")[0]
+    # an engine job that did not succeed (failed, cancelled, timed out) fails the audit, whatever its reports say
+    verdict = next(s for s in audit["steps"] if s.get("name") == "Fail when an engine job did not succeed")
+    assert verdict["if"] == "always()" and "needs.phone-audit-run.result" in verdict["env"]["RUN_RESULT"] and "exit 1" in verdict["run"]
+    assert run["timeout-minutes"] == 40
+    # its own ports and folder per engine, never the 8790 a local e2e run uses
+    env = next(s for s in run["steps"] if s.get("name") == "Run the phone audit")["env"]
+    assert "PHONE_AUDIT_PORT" in env and "PHONE_AUDIT_ROOT" in env and "8790" not in env["PHONE_AUDIT_PORT"]
 
 
 SHARD_1 = (DATA / "junit_shard_1.xml").read_text()  # test_race failed once, then passed (a flake)

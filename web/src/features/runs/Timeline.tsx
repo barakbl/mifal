@@ -208,7 +208,7 @@ const StepRow = memo(function StepRow({ row, now, axis, expanded, onToggle, tick
               <span className="ml-auto flex shrink-0 items-center gap-2">
                 {step.shallow && <ShallowBadge />}
                 {skipped && step.node_type === 'agent' && (
-                  <Badge data-testid="skipped-badge" variant="outline" className="h-[18px] px-1.5 text-[10.5px] font-normal text-muted-foreground">skipped</Badge>
+                  <Badge data-testid="skipped-badge" variant="outline" className="h-[18px] px-1.5 py-0 text-[10.5px] font-normal text-muted-foreground">skipped</Badge>
                 )}
                 {step.agent?.split('/').pop() === 'agent-spec.md' && <SpecMet ticket={ticket} seq={seq} step={step} />}
                 {step.verdict ? <VerdictChip verdict={step.verdict} /> : row.chip ? <Chip chip={row.chip} /> : null}

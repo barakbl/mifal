@@ -375,6 +375,15 @@
       min-width: 2.75rem;
     }
   }
+  /* WebKit (Safari) ignores min-height on a native <select>: its height itself is 44 px. */
+  select:not([multiple], [size]) {
+    height: 2.75rem;
+  }
+  /* A link or a summary that is taller than its text (44 px on a touch screen) keeps the text in the middle, not at the top
+     (Safari and Chromium: `align-content` works on block containers). A flex link centres its content itself. */
+  :where(a[href], summary):not([data-hint]) {
+    align-content: center;
+  }
   /* A Hint around plain text keeps the size of its text (#1375): its 44 px touch area is an invisible centred pseudo-element,
      so the text is never pushed to the top of a tall box. A Hint inside a control leaves the tap to that control. */
   :where([data-hint]:not(a *, button *, label *, [role="button"] *, [role="tab"] *, [role="menuitem"] *, :has(a, button, input, select, textarea, label, [role="button"], [role="tab"], [role="menuitem"]))) {

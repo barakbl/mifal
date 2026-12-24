@@ -300,13 +300,13 @@ jobs:
     # console errors and, on the iPhone sizes, off-center text, overlap, popups outside the screen and the safe area.
     # Two engines in parallel jobs, so the wait stays what it was: Chromium (360, 390, 768 px) and WebKit, Safari's engine
     # (the iPhone Duo sizes 466, 951 and 669 px). Each uploads `phone-audit-<engine>`; the job `phone-audit` below gathers them.
+    # Required (#1376): a failed run fails `phone-audit`, which `test` needs. No `continue-on-error` here.
     name: phone-audit-run (${{ matrix.engine }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
-    # WebKit took 17 minutes with 2 workers: the limit is 25 for both engines
-    timeout-minutes: 25
-    continue-on-error: true
+    # WebKit took 17 minutes with 2 workers and the dialogs behind each page's buttons add to it: the limit is 40 for both engines
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -340,6 +340,10 @@ jobs:
           if [ "${{ matrix.engine }}" = "webkit" ]; then projects="--project=phone-audit-webkit --project=phone-audit-webkit-rules"; fi
           npx playwright test $projects --reporter=line,./e2e/phone-audit-reporter.ts
         working-directory: web
+        env:
+          # its own ports and folder per engine, so a self-hosted runner never collides with a local e2e run on 8790 (e2e-config.ts)
+          PHONE_AUDIT_PORT: ${{ matrix.engine == 'webkit' && '8894' || '8892' }}
+          PHONE_AUDIT_ROOT: ${{ runner.temp }}/phone-e2e-${{ matrix.engine }}
       - name: Upload the contact sheet
         if: always()
         uses: actions/upload-artifact@v4
@@ -350,14 +354,14 @@ jobs:
           overwrite: true
 
   phone-audit:
-    # One check named `phone-audit` (the Spec review reads this name): fails when either engine's run failed or left no
-    # report, and writes the single PR comment from both reports. Not required at first (merge_manager.OPTIONAL_CHECKS).
+    # One check named `phone-audit` (the Spec review reads this name): fails when either engine's run failed, was cancelled
+    # or left no report, and writes the single PR comment from both reports. Required (#1376): `test` needs it, and the merge
+    # manager waits for it. Without a web change it is skipped, which `test` accepts.
     name: phone-audit
     needs: [changes, phone-audit-run]
     if: always() && needs.changes.outputs.web == 'true'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
-    continue-on-error: true
     permissions:
       contents: read
       pull-requests: write
@@ -390,6 +394,13 @@ jobs:
           fi
       - name: Fail when an engine failed or left no report
         run: python3 scripts/phone_audit_comment.py --check chromium=phone-audit-reports/phone-audit-chromium/report.json webkit=phone-audit-reports/phone-audit-webkit/report.json
+      - name: Fail when an engine job did not succeed
+        if: always()
+        env:
+          RUN_RESULT: ${{ needs.phone-audit-run.result }}
+        run: |
+          echo "phone-audit-run: $RUN_RESULT"
+          [ "$RUN_RESULT" = "success" ] || { echo "an engine job of the phone audit did not succeed ($RUN_RESULT)"; exit 1; }
 
   web:
     name: web (${{ matrix.shard }})
@@ -418,7 +429,7 @@ jobs:
   test:
     # The one required check for the tests: it passes when every job it needs passed or was skipped by a path filter.
     name: test
-    needs: [changes, server, web, lab-box]
+    needs: [changes, server, web, lab-box, phone-audit]
     if: always()
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10

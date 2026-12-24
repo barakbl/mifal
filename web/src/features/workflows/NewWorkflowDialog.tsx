@@ -357,7 +357,7 @@ function NewWorkflowForm({ repo, opts, onClose }: { repo: string; opts: NewWorkf
               <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
                 <s.icon className={cn('size-4 shrink-0', selected ? 'text-brand' : 'text-muted-foreground')} />
                 {s.title}
-                {s.value === 'template' && <Badge variant="secondary" className="h-4 shrink-0 px-1.5 text-[10px]">Recommended</Badge>}
+                {s.value === 'template' && <Badge variant="secondary" className="h-4 shrink-0 px-1.5 py-0 text-[10px]">Recommended</Badge>}
               </span>
               <span className="text-xs leading-snug text-muted-foreground">{s.text}</span>
             </button>

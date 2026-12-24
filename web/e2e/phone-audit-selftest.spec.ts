@@ -1,7 +1,7 @@
 // Self-test of the phone audit's layout rules (docs/phone-audit.md): for each rule one small page that breaks it and
 // one that does not, in the engine the rules run in (WebKit). No app, no server: the pages are set with setContent.
 import { expect, test, type Page } from '@playwright/test'
-import { CONTROL_SELECTOR, POPUP_SELECTOR, measureLayout, measurePopups, type Rule } from './phone-audit-rules'
+import { CENTRED_POPUP_SELECTOR, CONTROL_SELECTOR, POPUP_SELECTOR, measureClipped, measureLayout, measurePopups, measureSideways, measureTargets, type Rule } from './phone-audit-rules'
 
 test.use({ viewport: { width: 466, height: 678 }, hasTouch: true, isMobile: true })
 
@@ -87,5 +87,92 @@ test.describe('safe-area', () => {
   test('controls clear of the strips pass, and no variables means no check', async ({ page }) => {
     expect(await layout(page, '<button style="position:fixed;right:75px;top:20px;width:60px;height:44px">Theme</button>', 'safe-area', root)).toEqual([])
     expect(await layout(page, '<button style="position:fixed;right:0;top:0;width:60px;height:44px">Theme</button>', 'safe-area')).toEqual([])
+  })
+})
+
+test.describe('popup-off-center (#1376)', () => {
+  const dialog = (left: number, width = 200) => `<div role="dialog" data-slot="dialog-content" style="position:fixed;left:${left}px;top:100px;width:${width}px;height:120px">Dialog</div>`
+  const run = async (page: Page, html: string, safe?: { left: number; right: number }) => {
+    await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${STYLE}</head><body>${html}</body></html>`)
+    return page.evaluate(measurePopups, [POPUP_SELECTOR, 'New ticket', CENTRED_POPUP_SELECTOR, safe] as const)
+  }
+  test('a dialog pushed to the left is found', async ({ page }) => {
+    const found = await run(page, dialog(10))
+    expect(found.map((m) => m.rule)).toEqual(['popup-off-center'])
+    expect(found[0].detail).toContain('New ticket')
+  })
+  test('a dialog in the middle of the screen passes (4 px of slack)', async ({ page }) => {
+    expect(await run(page, dialog(133))).toEqual([]) // 466 wide: (466 - 200) / 2 = 133
+    expect(await run(page, dialog(137))).toEqual([])
+    expect(await run(page, dialog(139))).toHaveLength(1)
+  })
+  test('a dialog in the middle of the safe area passes too', async ({ page }) => {
+    expect(await run(page, dialog(95), { left: 0, right: 75 })).toEqual([]) // the safe area is 0-391 wide: middle 195.5
+  })
+  test('a sheet or a menu hangs on an edge and is not asked to be centred', async ({ page }) => {
+    expect(await run(page, '<div role="dialog" data-slot="sheet-content" style="position:fixed;left:0;bottom:0;width:300px;height:100px">Sheet</div>')).toEqual([])
+  })
+  test('a dialog wider than the screen is outside, and centred or not', async ({ page }) => {
+    const found = await run(page, dialog(-17, 500)) // centred (466 - 500) / 2, but wider than the screen
+    expect(found.map((m) => m.rule)).toEqual(['popup-outside'])
+  })
+})
+
+test.describe('rules scoped to an open popup (#1376)', () => {
+  const page2 = `<button style="width:20px;height:20px">Behind</button><div role="dialog" id="pop"><button style="width:20px;height:20px">Inside</button></div>`
+  test('a small button behind the popup is not counted, one inside is', async ({ page }) => {
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body>${page2}</body></html>`)
+    const all = await page.evaluate(measureTargets, [[], null] as const)
+    const scoped = await page.evaluate(measureTargets, [[], '[role="dialog"]'] as const)
+    expect(all).toHaveLength(2)
+    expect(scoped).toHaveLength(1)
+    expect(scoped[0].detail).toContain('Inside')
+  })
+  test('cut text and layout are scoped the same way', async ({ page }) => {
+    const cut = (t: string) => `<div style="width:40px;height:20px;overflow:hidden;white-space:nowrap">${t}</div>`
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body>${cut('Behind the popup text')}<div role="dialog">${cut('Inside the popup text')}</div></body></html>`)
+    expect(await page.evaluate(measureClipped, null)).toHaveLength(2)
+    const scoped = await page.evaluate(measureClipped, '[role="dialog"]')
+    expect(scoped).toHaveLength(1)
+    expect(scoped[0].detail).toContain('Inside')
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body><div role="button" style="height:44px;width:120px">Behind</div><div role="dialog"><div role="button" style="height:44px;width:120px">Inside</div></div></body></html>`)
+    const found = await page.evaluate(measureLayout, [[], CONTROL_SELECTOR, '[role="dialog"]'] as const)
+    expect(found.filter((m) => m.rule === 'off-center').map((m) => m.detail)).toHaveLength(1)
+  })
+})
+
+test.describe('the editor canvas and sticky navs (#1376)', () => {
+  test('a node far off the screen in the pannable canvas is not sideways scroll; the same node in a plain page is', async ({ page }) => {
+    const node = '<div style="position:absolute;left:3000px;top:10px;width:190px;height:60px">Far node</div>'
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body><div style="overflow:hidden;height:100px"><div class="react-flow__viewport" style="position:relative">${node}</div></div></body></html>`)
+    expect(await page.evaluate(measureSideways)).toEqual([])
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body><div style="overflow:hidden;height:100px"><div style="position:relative">${node}</div></div></body></html>`)
+    expect((await page.evaluate(measureSideways)).map((m) => m.rule)).toEqual(['sideways-scroll'])
+  })
+  const root = '--safe-top:20px;--safe-right:75px;--safe-bottom:34px;--safe-left:0px'
+  test('a side nav that sticks at the top and is taller than the screen is in the flow: no bottom strip', async ({ page }) => {
+    const nav = '<nav style="position:sticky;top:96px;height:900px"><button style="display:block;height:44px;margin-top:600px">Last section</button></nav>'
+    expect(await layout(page, nav, 'safe-area', root)).toEqual([])
+  })
+  test('a sticky save bar with a bottom offset is pinned: its buttons keep out of the bottom strip', async ({ page }) => {
+    expect(await layout(page, '<div style="height:1500px"></div><div style="position:sticky;bottom:0"><button style="width:80px;height:44px">Save</button></div>', 'safe-area', root)).toHaveLength(1)
+  })
+  test('a control half out of a scroller has no middle of its own', async ({ page }) => {
+    const list = '<div style="height:60px;overflow-y:auto"><div style="height:40px">One</div><div role="button" style="height:44px;width:100px">Cut by the list</div></div>'
+    expect(await layout(page, list, 'off-center')).toEqual([])
+  })
+})
+
+test.describe('a label wider than its button (#1376)', () => {
+  const row = (btn: string) => `<div style="display:flex;width:200px;gap:4px"><div style="flex:1 1 100px">Summary</div>${btn}</div>`
+  test('a squeezed flex button whose label spills out is found', async ({ page }) => {
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body>${row('<button style="flex:1 1 0;min-width:44px;white-space:nowrap;overflow:visible">Merge 3 notes now</button>')}</body></html>`)
+    const found = await page.evaluate(measureClipped, null)
+    expect(found).toHaveLength(1)
+    expect(found[0].detail).toContain('Merge 3 notes now')
+  })
+  test('a button that holds its label passes', async ({ page }) => {
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body>${row('<button style="flex:none;white-space:nowrap">Merge 3 notes now</button>')}</body></html>`)
+    expect(await page.evaluate(measureClipped, null)).toEqual([])
   })
 })

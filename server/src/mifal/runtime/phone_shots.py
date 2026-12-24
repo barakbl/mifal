@@ -42,7 +42,7 @@ class PhoneShooter(Protocol):
     """The slow, outside part (git worktree, Playwright), so tests inject a fake."""
 
     def audit(self, web_dir: Path, out_dir: Path, patterns: list[str], timeout_s: float) -> AuditOutcome:
-        """Shoot these routes (360 and 390 px, light and dark) into `out_dir`; never raises."""
+        """Shoot these routes (360 px, 390 px and the open Duo at 951 px, light and dark) into `out_dir`; never raises."""
         ...
 
     def base_tree(self, repo: Path, sha: str, dest: Path) -> Path:
@@ -65,7 +65,7 @@ class GitPhoneShooter:
         res = phone_audit.run_audit(
             web_dir, routes=patterns, out=out_dir, sizes=list(phone_audit.SHOT_SIZES), themes=list(phone_audit.THEMES), timeout=timeout_s,
         )
-        return AuditOutcome(code=res.code, timed_out=res.timed_out, violations=res.failures, error=res.error)
+        return AuditOutcome(code=res.code, timed_out=res.timed_out, violations=res.failures, error=res.error or res.warning)
 
     def base_tree(self, repo: Path, sha: str, dest: Path) -> Path:
         if dest.exists():
@@ -102,7 +102,7 @@ def _save(run_dir: Path, state: PhoneState) -> None:
 
 
 def complete(directory: Path, route: dict) -> bool:
-    """All four shots (360 and 390 px, light and dark) of a route exist."""
+    """Every shot (each of `SHOT_SIZES`, light and dark) of a route exists."""
     return all(
         phone_audit.shot_file(directory, phone_audit.shot_stem(route, size, theme))
         for size in phone_audit.SHOT_SIZES for theme in phone_audit.THEMES

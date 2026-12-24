@@ -104,6 +104,25 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       await route.fulfill({ json: { ...real, recap } })
     })
   }
+  if (pattern === '/r/:repo/deploy/:sha') {
+    // `abc1234` is not a pending commit of the fake repo, so the server answers 422 and the page shows its error state with a console
+    // error. A release with long content is what the page is for: the commits, tickets and warnings it lays out.
+    await page.route((u) => u.pathname === '/api/repos/alpha/deploy/release/abc1234', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const commit = (n: number) => ({ sha: `abc123${n}`, subject: n % 2 ? LONG : `Fix the badge that wraps at 360 px (#${70 + n})`, at: '2026-12-01T10:00:00Z', ticket: 70 + n, pr: 100 + n, in_prod: false, verified: n % 2 === 0 })
+      await route.fulfill({
+        json: {
+          commit: commit(1), commits: [commit(1), commit(2), commit(3)],
+          tickets: [70, 71, 72].map((number, i) => ({ number, title: i % 2 ? LONG.slice(0, 80) : `Phone audit: ticket ${number}`, sha: `abc123${i + 1}`, umbrella: false, parent: null, toggle_names: i === 0 ? ['mifal-70-phone-audit'] : [] })),
+          toggles: [{ name: 'mifal-70-phone-audit', state: 'off', ticket: 70, in_release: true }], toggles_available: true,
+          warnings: [{ kind: 'unverified', text: `Commit abc1231 was not verified in a sandbox. ${LONG.slice(0, 90)}` }],
+          verified: false, last_deployed: { sha: 'def5678', subject: 'The last release', at: '2026-11-30T10:00:00Z', source: 'deploy', release: 'r1', job: 'j1', commits: 3 },
+          summary: { features: ['Phone audit: a feature with a long description that wraps on a narrow screen'], fixes: [LONG.slice(0, 70)] },
+          risks: [{ sha: 'abc1231', why: LONG.slice(0, 100), mitigation: 'Turn the toggle off first', level: 'medium', source: 'rule' }], overall_risk: 'medium',
+        },
+      })
+    })
+  }
   if (pattern === '/r/:repo/follow-ups') {
     // the page also renders its "Ask" button (the floating chat button, WithFollowUpsChat) next to these items
     await page.route((u) => u.pathname === '/api/repos/alpha/follow-ups', async (route) => {

@@ -30,7 +30,7 @@ export interface SectionDef { id: string; label: string }
 
 export function SectionNav({ sections, active, onPick }: { sections: readonly SectionDef[]; active: string; onPick: (id: string) => void }) {
   return (
-    <nav aria-label="Settings sections" className="max-md:-mx-4 max-md:overflow-x-auto max-md:px-4 max-md:pb-1 md:sticky md:top-24 md:self-start">
+    <nav aria-label="Settings sections" className="max-md:-mx-4 max-md:overflow-x-auto max-md:px-4 max-md:pb-1 md:sticky md:top-24 md:max-h-[calc(100dvh-7rem-var(--safe-bottom))] md:self-start md:overflow-y-auto">
       <ul className="flex gap-1.5 md:flex-col md:gap-0.5">
         {sections.map((s) => (
           <li key={s.id} className="shrink-0">
@@ -161,7 +161,7 @@ export function SaveBar({ dirty, errorCount, saving, onDiscard }: { dirty: boole
           data-testid="settings-save-bar"
           role="region"
           aria-label="Unsaved changes"
-          className="sticky bottom-0 z-20 -mx-4 mt-8 border-t bg-background/90 px-4 py-3 backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 sm:-mx-6 sm:px-6 max-md:bottom-[calc(3.5rem+var(--safe-bottom))]"
+          className="sticky bottom-0 z-20 -mx-4 mt-8 border-t bg-background/90 px-4 py-3 backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 sm:-mx-6 sm:px-6 md:mb-(--safe-bottom) max-md:bottom-[calc(3.5rem+var(--safe-bottom))]"
         >
           <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground sm:mr-auto">

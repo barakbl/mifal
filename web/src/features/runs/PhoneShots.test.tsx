@@ -19,6 +19,7 @@ const data: PhoneShots = {
     shots: [
       { size: '360', theme: 'light', before: 'before/board/r-repo-360-light.png', after: 'after/board/r-repo-360-light.jpg' },
       { size: '390', theme: 'dark', before: null, after: 'after/board/r-repo-390-dark.png' },
+      { size: 'iphone-open', theme: 'light', before: 'before/board/r-repo-iphone-open-light.png', after: 'after/board/r-repo-iphone-open-light.png' },
     ],
   }],
   skipped: [{ pattern: '/r/:repo/settings', reason: 'over the route limit' }],
@@ -41,6 +42,15 @@ describe('PhoneShotsView', () => {
     await userEvent.click(within(screen.getByTestId('phone-theme')).getByRole('button', { name: 'dark' }))
     expect(screen.getByText('No before shot')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: '/r/:repo after, 390 px, dark' })).toBeInTheDocument()
+  })
+
+  it('shows the open Duo (iphone-open) as its own width, and says so when a theme has no shot there', async () => {
+    renderWithProviders(<PhoneShotsView data={data} ticket="42" seq={1} />)
+    await userEvent.click(within(screen.getByTestId('phone-size')).getByRole('button', { name: 'Open 951 px' }))
+    expect(screen.getByRole('img', { name: '/r/:repo before, Open 951 px, light' })).toHaveAttribute('src', '/shots/42/1/before/board/r-repo-iphone-open-light.png')
+    expect(screen.getByRole('img', { name: '/r/:repo after, Open 951 px, light' })).toBeInTheDocument()
+    await userEvent.click(within(screen.getByTestId('phone-theme')).getByRole('button', { name: 'dark' }))
+    expect(screen.getByText('No shots at Open 951 px, dark.')).toBeInTheDocument()
   })
 
   it('says a shot can be tapped to open, and shows the placeholder when an image fails to load', () => {
