@@ -60,12 +60,6 @@ def gone(experiment: str) -> bool:
     return bool(wait_for_sync(lambda: left(experiment) == [], timeout=60))
 
 
-def inspected(cid: str) -> dict[str, Any]:
-    record = run(lab_box._inspect(cid))
-    assert record is not None
-    return record
-
-
 async def tool(box: Box, op: str, **args: Any) -> dict[str, Any]:
     return await box.call(op, args)
 
@@ -77,7 +71,7 @@ def test_the_locked_box_check_passes_on_a_real_box() -> None:
     async def go() -> tuple[lab_box.LockedResult, list[str]]:
         async with Box.open("t-pass") as box:
             assert box.checked and box.locked is not None
-            return box.locked, lab_box.rule_breaks(inspected(box.id), await lab_box._image_env())
+            return box.locked, lab_box.rule_breaks(await lab_box._inspect(box.id), await lab_box._image_env())
 
     locked, breaks = run(go())
     assert locked.ok, locked.found
