@@ -123,6 +123,17 @@ def test_list_says_why_a_paused_experiment_waits(fake, monkeypatch):
     assert "paused   ticket #12 is running" in out.stdout
 
 
+def test_show_prints_the_power_of_a_draft_but_not_of_a_counted_trial(fake):
+    from mifal.cli_style import format_lab
+
+    draft = "\n".join(format_lab({**DETAIL, "state": "draft", "tickets": 30, "looks": [10, 20, 30], "min_difference": 0.15}, color=False))
+    assert "chance of finding it (statistical power): a real difference of 0.15 passes the limit in about 7" in draft
+    assert "`clear` also needs the mean to reach 0.15" in draft
+    other = "\n".join(format_lab({**DETAIL, "state": "draft", "main_measure": "cost_usd"}, color=False))
+    assert "statistical power): not known: no spread for cost_usd" in other
+    assert "statistical power" not in "\n".join(format_lab({**DETAIL, "state": "counted"}, color=False))
+
+
 def test_the_writers_call_the_server(fake):
     assert runner.invoke(app, ["lab", "edit", "3", "--submit"]).exit_code == 0
     assert fake.calls[-1][:2] == ("POST", "/lab/experiments/3/submit")
@@ -201,3 +212,15 @@ def test_a_mifal_agent_cannot_approve_stop_or_decide(fake, monkeypatch, argv):
     monkeypatch.setenv("MIFAL_AGENT", "1")
     out = runner.invoke(app, ["lab", *argv])
     assert out.exit_code == 5 and f"`mifal lab {argv[0]}`" in out.stderr and "mifal issue" not in out.stderr and fake.calls == []
+
+
+def test_lab_power_is_a_share_for_a_draft_and_none_otherwise():
+    from mifal.cli_style import lab_power
+
+    draft = {**DETAIL, "state": "draft", "tickets": 30, "looks": [10, 20, 30], "min_difference": 0.15}
+    share = lab_power(draft)
+    assert share is not None and 0.5 < share <= 1
+    assert lab_power({**draft, "state": "counted"}) is None
+    assert lab_power({**draft, "main_measure": "cost_usd"}) is None
+    assert lab_power({**draft, "tickets": None}) is None
+    assert lab_power({"id": 1, "state": "counted"}) is None

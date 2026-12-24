@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +29,8 @@ from .depth import is_test_path, matches_paths
 from .finding_outcomes import normalise
 from .in_flight import InFlight, overlap_line, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
-from .ports import GhIssueDetail, GhReviewComment
+from .ports import GhIssueDetail, GhReviewComment, WorktreeState
+from .stopped_step import USED_UP, Stopped, duration_text
 from . import context_report, finding_merge
 from .review_panel import panel_name
 from .roles import STRUCTURED_RULE, brain_search_prefix, render_review_md, render_verdict_md
@@ -105,6 +106,12 @@ class BriefContext:
     review_diff: str = ""
     #: planner and coder steps: [(path, added, deleted)] of the branch against the base as it is now (None = unknown)
     branch_stat: list[tuple[str, int, int]] | None = None
+    #: #1392 (planner and coder steps): the worktree as it is now, uncommitted and new files included (None = unknown;
+    #: `branch_stat` is used then), and the stopped step before this one (None = there is none)
+    worktree_state: WorktreeState | None = None
+    stopped: Stopped | None = None
+    #: #1392 (planner steps): the time limit in seconds of the shortest Coder step of the workflow (0 = no Coder)
+    coder_timeout_s: int = 0
     #: reviewers, second and later rounds: this reviewer's findings from its previous round
     previous_findings: list[Finding] = field(default_factory=list)
     #: issue #120 (planner steps): the ticket form's "Behind a toggle" value (auto, yes, no)
@@ -402,7 +409,18 @@ def _planner_contract(ctx: BriefContext) -> str:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
     lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _coder_tip_planning(ctx.tip_rules), "", _files_planning(), "", _decisions_planning(), "", _contract_planning()]
     lines += ["", _autonomy_planning(ctx)]
+    if ctx.coder_timeout_s > 0:
+        lines += ["", _coder_limit_planning(ctx.coder_timeout_s)]
     return "\n".join(lines)
+
+
+def _coder_limit_planning(timeout_s: int) -> str:
+    """Planner rule (#1392): the Coder's time limit, and what that means for the checks the plan lists for it."""
+    minutes = max(timeout_s // 60, 1)
+    return (
+        f"The Coder's step has {minutes} minutes, commands included. The checks you list for the Coder should fit into a "
+        f"third of that ({max(minutes // 3, 1)} minutes). What is longer belongs to CI, or name it as not run."
+    )
 
 
 def _decisions_planning() -> str:
@@ -1588,14 +1606,54 @@ def _worktree_section(ctx: BriefContext) -> str:
             f"The earlier work on this issue was discarded: the branch starts from `{base}` again. Do not assume "
             "anything from an earlier run (or its PR) is in the worktree.",
         ]
-    if ctx.branch_stat is not None:
-        lines += ["", f"The branch's real diff against `{base}` right now:"]
-        if not ctx.branch_stat:
+    state = ctx.worktree_state
+    files: list[tuple[str, int, int, str | None]] | None = (
+        state.files if state is not None
+        else [(n, a, d, None) for n, a, d in ctx.branch_stat] if ctx.branch_stat is not None else None
+    )
+    uncommitted = _uncommitted_text(state, ctx.stopped)
+    if files is not None:
+        where = " (uncommitted and new files included)" if state is not None else ""
+        lines += ["", f"The branch's real diff against `{base}` right now{where}:"]
+        if not files and not uncommitted:
             lines.append(f"(empty: the branch is at `{base}`)")
+        elif not files:
+            lines.append(f"(empty: the files are the same as in `{base}`; the uncommitted changes undo the commits)")
         else:
-            lines += [f"- `{name}` (+{added} -{deleted})" for name, added, deleted in ctx.branch_stat[:60]]
-            if len(ctx.branch_stat) > 60:
-                lines.append(f"- …and {len(ctx.branch_stat) - 60} more file(s)")
+            for name, added, deleted, old in files[:60]:
+                moved = f"`{old}` → " if old else ""
+                lines.append(f"- {moved}`{name}` (+{added} -{deleted})")
+            if len(files) > 60:
+                lines.append(f"- …and {len(files) - 60} more file(s)")
+    if uncommitted:
+        lines += ["", uncommitted]
+    if ctx.stopped is not None:
+        lines += ["", _stopped_activity(ctx.stopped)]
+    return "\n".join(lines)
+
+
+def _uncommitted_text(state: WorktreeState | None, stopped: Stopped | None) -> str:
+    """"76 changed and 6 new files are not committed yet. They are the work of the step before (...). Continue from
+    them." ("" when everything is committed)."""
+    if state is None or not (state.changed or state.new):
+        return ""
+    parts = [p for p in (f"{state.changed} changed" if state.changed else "", f"{state.new} new" if state.new else "") if p]
+    total = state.changed + state.new
+    text = f"{' and '.join(parts)} file{'s' if total != 1 else ''} {'are' if total != 1 else 'is'} not committed yet."
+    if stopped is not None:
+        text += (
+            f" {'They are' if total != 1 else 'It is'} the work of the step before ({stopped.who}). "
+            f"Continue from {'them' if total != 1 else 'it'}."
+        )
+    return text
+
+
+def _stopped_activity(stopped: Stopped) -> str:
+    """What the stopped step did last: its last progress line and its longest commands."""
+    lines = [f"### What the step before did last ({stopped.who})", ""]
+    lines.append(f"Its last progress line: {stopped.last_line}" if stopped.last_line else "It wrote no progress line.")
+    if stopped.commands:
+        lines += ["", "Its longest commands:", *[f"- {c}" for c in stopped.commands]]
     return "\n".join(lines)
 
 
@@ -1750,6 +1808,34 @@ def _step_section(ctx: BriefContext) -> str:
         if ctx.role == "coder":
             contract += "\n\n" + HANDOFF_REQUEST
     return "\n".join(lines) + f"\n\n{contract}"
+
+
+def time_limit_text(role: str, timeout_s: int, stopped: Stopped | None = None) -> str:
+    """The step's time limit as one short section (#1392); "" when the step has no limit. `stopped` is the step before
+    on the same node, when there is one: after a stop at the time limit the Coder is told it has the same limit."""
+    if timeout_s <= 0:
+        return ""
+    line = f"This step has {max(timeout_s // 60, 1)} minutes."
+    if role == "coder":
+        line += " Commands count. A test suite that takes long: run only the part near your change, and once."
+    lines = ["## Time limit", "", line]
+    if stopped is not None and stopped.timed_out:
+        if stopped.duration_s is not None and stopped.duration_s >= USED_UP * timeout_s:
+            lines.append("This step has the same limit, and the step before used all of it.")
+        else:
+            after = f" after {duration_text(stopped.duration_s)}" if stopped.duration_s is not None else ""
+            lines.append(f"The step before was stopped at its time limit{after}.")
+    return "\n".join(lines)
+
+
+def with_time_limit(brief: Brief, text: str) -> Brief:
+    """`brief` with the time limit section at the end of its prompt (a copy; the text stays outside the part reviewers
+    share). An empty `text` returns the brief as it is."""
+    if not text:
+        return brief
+    secs = list(brief.sections)
+    context_report.section(secs, "time_limit", "Time limit", "runtime", text)
+    return replace(brief, prompt=brief.prompt.rstrip("\n") + "\n\n" + text + "\n", sections=secs)
 
 
 #: reviewers get the change itself (a review used to stop at `git diff --stat`); the rest is listed by path. In a week of
