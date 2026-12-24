@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { E2E_BRAIN_DIR, ZETA } from './global-setup'
-import { api, card, createWorkflow, deleteWorkflow, openEditor, readFakeGithub, rp, wp } from './helpers'
+import { api, card, createWorkflow, deleteWorkflow, navEntry, openEditor, readFakeGithub, rp, wp } from './helpers'
 
 const R = ZETA.id
 
@@ -41,6 +41,20 @@ const named = (rec: Rec, name: string) => rec.steps.filter((s) => s.node_name ==
 const pending = (page: Page, title: string | RegExp) => page.locator('[data-testid^="pending-repos/"]').filter({ hasText: title })
 const vaultFile = (rel: string) => path.join(E2E_BRAIN_DIR, 'repos', ZETA.slug, rel)
 
+/**
+ * The count on the Knowledge entry of the header: `null` = no badge. The entry sits in the bar or, when the bar is full
+ * (Ideas and Challenger joined it), in the More menu; `navEntry` proves the entry itself is there, so "no badge" never
+ * passes for a missing entry. The menu is closed again afterwards.
+ */
+async function expectKnowledgeBadge(page: Page, count: string | RegExp | null) {
+  const entry = await navEntry(page, 'knowledge')
+  const badge = entry.getByTestId('nav-badge')
+  if (count === null) await expect(badge).toHaveCount(0)
+  else await expect(badge).toHaveText(count)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('more-menu')).toHaveCount(0)
+}
+
 test.describe.configure({ mode: 'serial' })
 
 test.describe('phase 6', () => {
@@ -52,8 +66,7 @@ test.describe('phase 6', () => {
     const profile = page.getByTestId('profile-card')
     await expect(profile.getByTestId('profile-empty')).toContainText('hasn’t verified how to run this repo')
     await expect(profile.getByTestId('profile-reverify')).toHaveText(/Verify/)
-    const badge = page.getByTestId('nav-knowledge').getByTestId('nav-badge')
-    await expect(badge).toHaveText('3')
+    await expectKnowledgeBadge(page, '3')
 
     // three notes wait, every one ticked; nothing is merged yet, so nothing is in the vault's main
     await expect(page.getByTestId('empty-notes')).toBeVisible()
@@ -74,7 +87,7 @@ test.describe('phase 6', () => {
     await expect(page.getByText('Brain updated')).toBeVisible()
     await expect(page.getByTestId('brain-pending')).toHaveCount(0)
     await expect(page.getByTestId('empty-pending')).toBeVisible()
-    await expect(badge).toHaveCount(0)
+    await expectKnowledgeBadge(page, null)
     expect(fs.existsSync(vaultFile('gotchas/deploys-go-through-staging.md'))).toBe(true)
     expect(fs.existsSync(vaultFile('decisions/ask-before-touching-production-data.md'))).toBe(false)
     const feedbackDir = path.join(E2E_BRAIN_DIR, 'raw', 'feedback')
@@ -95,7 +108,7 @@ test.describe('phase 6', () => {
     expect(prs.some((p) => p.head.startsWith('mifal/knowledge-') && p.title.includes('CLAUDE.md'))).toBe(true)
     await page.reload()
     await expect(page.getByTestId('knowledge-brain')).toBeVisible()
-    await expect(badge).toHaveCount(0)
+    await expectKnowledgeBadge(page, null)
   })
 
   test('Repo Settings: the env allow-list shows .env names and saves names only', async ({ page, request }) => {
@@ -203,7 +216,7 @@ test.describe('phase 6', () => {
     await page.goto(rp('/knowledge', R))
     const learned = pending(page, /Add the CSV export/)
     await expect(learned).toBeVisible()
-    await expect(page.getByTestId('nav-knowledge').getByTestId('nav-badge')).toBeVisible()
+    await expectKnowledgeBadge(page, /^[1-9]\d*$/)
     await page.getByTestId('approve').click()
     await expect(page.getByText('Brain updated')).toBeVisible()
     await expect(page.getByTestId('brain-pending')).toHaveCount(0)

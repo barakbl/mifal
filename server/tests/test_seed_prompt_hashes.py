@@ -18,7 +18,7 @@ CURRENT: dict[str, str] = {
     "agent-challenger.md": "2060a89476795d40a81f5b2cc86fe1b492b94c32da3fffde0c6235b512002493",
     "agent-coder.md": "858915ce30141a97ade878cc961491a8007c5d659db57b646b9718b9479e9e68",
     "agent-data.md": "4bcce46b2d9d2581bea0037e1003e33eae4beb5b56c9e42b885203dbf920b056",
-    "agent-designer.md": "4ca6c0a62c15d94c92fec803157fb7784ae75aca21aaf26dffc02be810e059ef",
+    "agent-designer.md": "e0c867e297cba85441fdac9e9f9b6cb6b7ee975bf163d0ec3ad1b92b1132d341",
     "agent-docs.md": "491c2f3b148512d58dd7521449c3c1110696564ec4f931df8403e9b8d8805959",
     "agent-einstein.md": "3e7d0553bb900e77cf8065858f0932c9b3b2965c0de629722709c9300ebd2e5b",
     "agent-explorer.md": "b1d22555bf6ed67b316991a1641512a106d83c69184885e3a421bdd186f7e7b8",

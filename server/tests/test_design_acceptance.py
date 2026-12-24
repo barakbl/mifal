@@ -209,6 +209,36 @@ def test_all_flows_reached_and_nothing_blocking_closes_the_umbrella_with_the_com
     asyncio.run(main())
 
 
+def test_layout_findings_of_the_built_app_are_should_fix_with_size_and_element_and_do_not_block(tmp_path):
+    """#1377: `off-center`, `overlap` and `popup-outside` of the walk join the findings after the model's, naming size and element."""
+    check = {
+        "rule": "off-center", "screen": "Triage list", "state": "default", "size": "iphone-open",
+        "element": 'button "Save"', "detail": 'button "Save": the visible text is 20.5 px off the middle of its box',
+    }
+
+    async def main():
+        h = make(tmp_path)
+        plain = walker(set())
+
+        async def with_checks(ctx):
+            walk = await plain(ctx)
+            walk.checks = [check]
+            return walk
+
+        da.WALKER, da.REVIEWER = with_checks, reviewer([da.Finding("nice_to_have", "x", "", "polish")])
+        _, u = await last_child_closes(h)
+        await wait_for(lambda: h.gh.get_issue(u).state == "closed")  # a layout finding never fails the check
+        saved = da.state(h.rt, u)
+        assert saved["status"] == da.PASSED
+        found = [f for f in saved["findings"] if f["text"].startswith("Layout check")]
+        assert len(found) == 1 and found[0]["severity"] == "should_fix" and found[0]["screen"] == "Triage list"
+        assert "iphone-open" in found[0]["text"] and 'button "Save"' in found[0]["text"] and "off-center" in found[0]["text"]
+        assert saved["findings"].index(found[0]) == 1  # after the model's finding
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_accept_as_is_needs_a_reason_and_closes_the_umbrella(tmp_path):
     async def main():
         h = make(tmp_path)

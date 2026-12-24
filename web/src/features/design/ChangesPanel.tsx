@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { BringSelect } from './BringSelect'
 import {
   filterChanges, NO_FILTERS, SEVERITY_LABEL, SEVERITY_ORDER, SOURCE_LABEL, STATUS_LABEL, validReason, type ChangeFilters, type PinClick,
+  viewportLabel,
 } from './pins'
 
 const CHIP: Record<Pin['status'], string> = {
@@ -118,7 +119,7 @@ function Item({ pin, index, focused, editable, busy, selected, canSelectUndo, br
   const decidable = editable && (pin.status === 'proposed' || pin.status === 'approved')
   const undoable = editable && (pin.status === 'carried' || pin.status === 'rejected')
   const long = pin.text.length > LONG
-  const where = [pin.screen, pin.state, pin.viewport].filter(Boolean).join(' · ')
+  const where = [pin.screen, pin.state, viewportLabel(pin.viewport, pin.viewport ?? '')].filter(Boolean).join(' · ')
   const bumps = pin.bumps ?? 0
   return (
     <li

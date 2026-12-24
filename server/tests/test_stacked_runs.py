@@ -279,6 +279,18 @@ def test_a_blocker_push_restacks_the_branch_without_a_new_review(tmp_path):
     asyncio.run(main())
 
 
+@pytest.mark.parametrize(("env", "want"), [(None, 900.0), ("0", 0.0), ("2.5", 2.5), ("-4", 0.0), ("soon", 900.0)])
+def test_the_stack_wait_can_be_set_for_the_e2e_server(monkeypatch, env, want):
+    """The browser test of a stack sets `MIFAL_STACK_WAIT_S=0`; a bad value keeps the 15 minutes."""
+    from mifal.runtime.stack import STACK_WAIT_ENV, stack_wait_s
+
+    if env is None:
+        monkeypatch.delenv(STACK_WAIT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(STACK_WAIT_ENV, env)
+    assert stack_wait_s() == want
+
+
 def test_a_sub_ticket_waits_for_its_blocker_to_merge_before_it_stacks(tmp_path):
     """Most blockers merge within minutes of passing review, and a ticket that waited has no move onto main and no conflict."""
     async def main():

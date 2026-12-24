@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { createWorkflow, deleteWorkflow, uniqueName, api, rp, workflowDetail, DEV_TEMPLATE_NODES } from './helpers'
+import { createWorkflow, deleteWorkflow, uniqueName, api, rp, workflowDetail, devTemplateNodes } from './helpers'
 
 test.describe('workflows page', () => {
   test('lists the seeded workflows with badges, and filters by type', async ({ page }) => {
@@ -34,7 +34,7 @@ test.describe('workflows page', () => {
     await page.getByTestId('new-workflow-submit').click()
     await expect(page).toHaveURL(new RegExp(`/workflows/${name.toLowerCase()}$`))
     await expect(page.getByTestId('editor-canvas')).toBeVisible()
-    await expect(page.locator('[data-testid^="node-"]')).toHaveCount(DEV_TEMPLATE_NODES)
+    await expect(page.locator('[data-testid^="node-"]')).toHaveCount(await devTemplateNodes(request))
     const d = await workflowDetail(request, name.toLowerCase())
     expect(d.meta.active_version).toBeNull()
     expect(d.latest_version).toBe(1)

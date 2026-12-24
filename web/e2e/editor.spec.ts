@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { createWorkflow, openEditor, nodes, nodeCount, expectNodeCount, deleteWorkflow, uniqueName, api, workflowDetail, DEV_TEMPLATE_NODES } from './helpers'
+import { createWorkflow, openEditor, nodes, nodeCount, expectNodeCount, deleteWorkflow, uniqueName, api, workflowDetail, devTemplateNodes } from './helpers'
 
 /** Status is exposed as data-status: "saved" = no changes since the latest version; "draft" = autosaved draft. */
 async function expectSaved(page: Page) {
@@ -167,7 +167,7 @@ test.describe('editor (desktop)', () => {
     await openEditor(page, name)
     await expect(nodes(page).first()).toBeVisible()
     await expect(page.getByTestId('editor-canvas').locator('[data-node-type="start"]')).toHaveCount(1)
-    await expectNodeCount(page, DEV_TEMPLATE_NODES)
+    await expectNodeCount(page, await devTemplateNodes(request))
     await deleteWorkflow(request, name)
   })
 

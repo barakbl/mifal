@@ -62,6 +62,17 @@ def open_blockers(blocked_by_json: str) -> list[BlockerRef]:
 #: move onto main and often a conflict (40% of the 67 stacked tickets of 10-21 Dec 2026, 8% of those that waited), and most
 #: blockers merge within minutes of passing review: 53 of the 67 had saved less than this.
 STACK_WAIT_S = 15 * 60.0
+#: the e2e server sets this to 0 so the browser test of a stack does not wait a quarter of an hour (like `MIFAL_POLL_INTERVAL_S`)
+STACK_WAIT_ENV = "MIFAL_STACK_WAIT_S"
+
+
+def stack_wait_s() -> float:
+    """`STACK_WAIT_S`, or `MIFAL_STACK_WAIT_S` seconds when that is set to a number (tests and e2e only)."""
+    raw = os.environ.get(STACK_WAIT_ENV, "")
+    try:
+        return max(0.0, float(raw)) if raw else STACK_WAIT_S
+    except ValueError:
+        return STACK_WAIT_S
 
 
 def _passed_for(run: RunRecord) -> float:

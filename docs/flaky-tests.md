@@ -12,7 +12,7 @@ The suite is stable when every command below passes with 0 failures N times in a
 |---|---|---|
 | Server | `cd server && env -u MIFAL_BIND_HOST uv run pytest -q -n 4` | 5 |
 | Web | `cd web && npm test` | 5 |
-| E2E | `cd web && npx playwright test` | 3 |
+| E2E | `cd web && npx playwright test` | 3 (the whole suite runs only at night, `docs/ci.md`; a ticket runs single files) |
 
 Hunt a flake in one file: `for i in $(seq 20); do env -u MIFAL_BIND_HOST uv run pytest -q -n 4 <file> || break; done`.
 Run it while another suite runs, because load is what exposes timing bugs.

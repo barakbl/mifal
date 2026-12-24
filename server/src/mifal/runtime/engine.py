@@ -147,7 +147,7 @@ from .runindex import (
 from .slots import RunSlots
 from .first_sync import FirstSyncGate
 from .usage_limit import UsageLimit
-from .stack import STACK_WAIT_S, Stacker, open_blockers, stackable_blocker
+from .stack import Stacker, stack_wait_s, open_blockers, stackable_blocker
 from .status_comment import StatusComment
 from . import integration, leftovers, spec_shots, net_intake, replace_facts, web_requests as web_req
 from ..net_service import NetError
@@ -336,7 +336,7 @@ class Runtime:
         self.update_waiting = False
         self.watch_interval_s = 1.0
         self.tick_s = SCHEDULER_TICK_S
-        self.stack_wait_s = STACK_WAIT_S
+        self.stack_wait_s = stack_wait_s()
         self.merge_tick_s = MERGE_TICK_S
         #: idle polling (#259): the clock tests replace, when anything last happened, and the loops' wake-up events
         self.idle_clock: Callable[[], float] = time.monotonic

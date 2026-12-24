@@ -1,5 +1,5 @@
-import { test, expect, type Page, type Route } from '@playwright/test'
-import { card, dragTo, noHorizontalScroll, api, rp, wp, setActive } from './helpers'
+import { test, expect, type APIRequestContext, type Page, type Route } from '@playwright/test'
+import { card, claimToBacklog, dragTo, noHorizontalScroll, api, rp, wp, setActive } from './helpers'
 
 // Issue ownership (see global-setup.ts): the desktop project uses #1-#3, the mobile project #4-#6.
 // Tests that need a precise board layout (reorder, cancel dialog, pause) rewrite the /api/board response
@@ -42,10 +42,28 @@ test.beforeAll(async ({ request }) => {
   await setActive(request, 'default', 1)
 })
 
+// A board's Backlog lists only claimed tickets (#522). Each test claims just the tickets it needs, never in a hook:
+// a claim cancels a run, and a hook runs again in every worker (and on a retry), which would cancel the runs of other tests.
+// A ticket already in Backlog is left alone: a needless move would refetch the boards other tests have open mid-drag.
+// The board is settled once the live feed is connected: its first refetch would re-render the cards under a drag.
+async function settled(page: Page) {
+  await expect(page.getByTestId('live-indicator')).toHaveAttribute('data-connected', 'true')
+}
+
+async function claim(request: APIRequestContext, ...numbers: number[]) {
+  const res = await request.get(`${api()}/workflows/default/board`)
+  expect(res.status()).toBe(200)
+  const board = (await res.json()) as BoardJson
+  for (const n of numbers) {
+    if (board.cards.find((c) => c.number === n)?.column !== 'backlog') await claimToBacklog(request, n)
+  }
+}
+
 test.describe('board (desktop)', () => {
   test.skip(({ isMobile }) => isMobile, 'desktop only')
 
-  test('columns render from the default workflow, with the shell nav and runtime pill', async ({ page }) => {
+  test('columns render from the default workflow, with the shell nav and runtime pill', async ({ page, request }) => {
+    await claim(request, 2)
     await page.goto(wp())
     await expect(page.getByTestId('column-backlog')).toBeVisible()
     await expect(page.getByTestId('column-ready')).toBeVisible()
@@ -64,9 +82,11 @@ test.describe('board (desktop)', () => {
     await expect(card(page, 2)).toBeVisible()
   })
 
-  test('drag #1 from Backlog to Ready; the runtime carries it through to Done with a PR link', async ({ page }) => {
+  test('drag #1 from Backlog to Ready; the runtime carries it through to Done with a PR link', async ({ page, request }) => {
+    await claim(request, 1)
     test.setTimeout(150_000)
     await page.goto(wp())
+    await settled(page)
     const c = card(page, 1)
     await expect(c).toHaveAttribute('data-column', 'backlog')
     await dragTo(page, c, page.getByTestId('column-ready'))
@@ -79,7 +99,8 @@ test.describe('board (desktop)', () => {
     await expect(pr).toHaveAttribute('target', '_blank')
   })
 
-  test('reorder inside Ready sends `before`', async ({ page }) => {
+  test('reorder inside Ready sends `before`', async ({ page, request }) => {
+    await claim(request, 2, 3)
     await mockBoard(page, (b) => {
       for (const n of [2, 3]) {
         const c = b.cards.find((x) => x.number === n)!
@@ -94,16 +115,19 @@ test.describe('board (desktop)', () => {
       await route.fulfill({ json: {} }) // not a Board: the UI keeps its optimistic state
     })
     await page.goto(wp())
+    await settled(page)
     const ready = page.getByTestId('column-ready')
     await expect(ready.getByTestId('card-2')).toBeVisible()
     await expect(ready.getByTestId('card-3')).toBeVisible()
     // drag #3 onto the top half of #2
     await dragTo(page, card(page, 3), card(page, 2), { toYOffset: 8 })
     await expect.poll(() => moves.length).toBe(1)
-    expect(moves[0]).toEqual({ to: 'ready', workflow: 'default', before: 2 })
+    // the request also names the state the card was seen in, so the server can refuse a move made on a stale board
+    expect(moves[0]).toEqual({ to: 'ready', workflow: 'default', before: 2, expect: { column: 'ready', run_seq: null } })
   })
 
-  test('Cancel run of an in-flow card asks first, and dragging it to Backlog does nothing', async ({ page }) => {
+  test('Cancel run of an in-flow card asks first, and dragging it to Backlog does nothing', async ({ page, request }) => {
+    await claim(request, 2)
     let nodeCol = ''
     await mockBoard(page, (b) => {
       nodeCol = b.columns.find((c) => c.kind === 'node')!.id
@@ -141,13 +165,15 @@ test.describe('board (desktop)', () => {
     await expect(c).toHaveAttribute('data-column', /node:/)
   })
 
-  test('a drag from a stale board is refused by the server and the card does not move', async ({ page }) => {
+  test('a drag from a stale board is refused by the server and the card does not move', async ({ page, request }) => {
+    await claim(request, 3)
     // the board shows #3 in Backlog, but the server knows better: the move carries the column the page believed
     await page.route('**/api/repos/alpha/issues/3/move', async (route) => {
       const body = route.request().postDataJSON()
       await route.continue({ postData: JSON.stringify({ ...body, expect: { column: 'node:gone', run_seq: 7 } }) })
     })
     await page.goto(wp())
+    await settled(page)
     const c = card(page, 3)
     await expect(c).toHaveAttribute('data-column', 'backlog')
     await dragTo(page, c, page.getByTestId('column-ready'))
@@ -185,7 +211,8 @@ test.describe('board (desktop)', () => {
     await expect(pill).toHaveAttribute('data-state-kind', /running|idle/)
   })
 
-  test('clicking a backlog card opens the issue preview; the URL is deep-linkable', async ({ page }) => {
+  test('clicking a backlog card opens the issue preview; the URL is deep-linkable', async ({ page, request }) => {
+    await claim(request, 3)
     await page.goto(wp())
     await page.getByRole('button', { name: /^Open #3:/ }).click()
     await expect(page).toHaveURL(/\?issue=3$/)
@@ -196,12 +223,13 @@ test.describe('board (desktop)', () => {
     await expect(page.getByTestId('issue-sheet-title')).toContainText('Paginate')
   })
 
-  test('Backlog search narrows the cards', async ({ page }) => {
+  test('Backlog search narrows the cards', async ({ page, request }) => {
+    await claim(request, 3)
     await page.goto(wp())
     await page.getByTestId('backlog-search-toggle').click()
-    await page.getByTestId('backlog-search').fill('unicode')
+    await page.getByTestId('backlog-search').fill('paginate')
     await expect(page.getByTestId('column-backlog').locator("[data-column]")).toHaveCount(1)
-    await expect(card(page, 9)).toBeVisible()
+    await expect(card(page, 3)).toBeVisible()
   })
 
   test('command palette: navigation and runtime commands', async ({ page }) => {
@@ -228,7 +256,8 @@ test.describe('board (desktop)', () => {
 test.describe('board (mobile)', () => {
   test.skip(({ isMobile }) => !isMobile, 'mobile only')
 
-  test('tab bar, column chips and switching', async ({ page }) => {
+  test('tab bar, column chips and switching', async ({ page, request }) => {
+    await claim(request, 4)
     await page.goto(wp())
     const bar = page.getByTestId('mobile-tab-bar')
     await expect(bar).toBeVisible()
@@ -252,7 +281,8 @@ test.describe('board (mobile)', () => {
     await expect(page.getByTestId('mobile-tab-bar')).toBeVisible()
   })
 
-  test('card menu "Send to Ready" works', async ({ page }) => {
+  test('card menu "Send to Ready" works', async ({ page, request }) => {
+    await claim(request, 5)
     await page.goto(wp())
     const c = card(page, 5)
     await expect(c).toHaveAttribute('data-column', 'backlog')
@@ -264,6 +294,8 @@ test.describe('board (mobile)', () => {
   })
 
   test('runtime pill is reachable and touch sized', async ({ page }) => {
+    // Known red: the header hides the pill on phones since the Ideas page (#1143). The night issue reports it until
+    // a product call decides where phones see the engine state (a spec follow-up, not an app bug fixed here).
     await page.goto(wp())
     const b = (await page.getByTestId('runtime-pill').boundingBox())!
     expect(b.height).toBeGreaterThanOrEqual(44)

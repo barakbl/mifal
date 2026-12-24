@@ -33,6 +33,7 @@ import re
 import shutil
 import signal
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Awaitable, Callable
@@ -46,6 +47,7 @@ from .models import SONNET as _M_SONNET
 from .db import IssueRow, SettingRow
 from .design_brief import parse_brief_markdown
 from .design_flows import FLOWS_JSON, flow_title
+from .design_layout_checks import SIZES as LAYOUT_CHECK_SIZES, Collector, check_page, describe as describe_check
 from .design_shots import PAGE_TIMEOUT_MS, ChromiumMissing, ShotItem, launched_browser, plan_shots
 from .runtime.design_wiring import load_map
 from .runtime import design_state as ds
@@ -58,6 +60,9 @@ if TYPE_CHECKING:
     from .runtime.engine import Runtime
     from .runtime.ports import GhSubIssue, GitHub
 
+#: all layout checks of one walk together (seconds); the walk's own deadline is `acceptance_timeout_s`
+LAYOUT_CHECKS_BUDGET_S = 120.0
+
 log = logging.getLogger("mifal.design_acceptance")
 
 ACCEPTANCE_MARKER = "<!-- mifal:design-acceptance -->"
@@ -68,6 +73,8 @@ MAX_ERRORS = 3
 REVIEW_MODEL = _M_SONNET
 REVIEW_TURNS = 40
 MAX_FINDINGS = 30
+#: layout findings of the built app (#1377) come after the model's findings, with a cap of their own
+MAX_LAYOUT_FINDINGS = 15
 APP_START_TIMEOUT_S = 90.0
 #: seconds the app gets to end after SIGTERM before its process group is killed
 TEARDOWN_GRACE_S = 10.0
@@ -112,6 +119,8 @@ class Walk:
     flows: list[FlowResult] = field(default_factory=list)
     #: `{screen, state, viewport, theme, file, reached}`; `file` is relative to the walk's folder
     shots: list[dict[str, Any]] = field(default_factory=list)
+    #: `off-center` / `overlap` / `popup-outside` findings of the built app (#1377): `{rule, screen, state, size, element, detail}`
+    checks: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -566,7 +575,11 @@ async def _check(rt: Runtime, gh: GitHub, umbrella: Any, source: DesignSource, r
         return
     findings = [f for f in findings if f.severity in SEVERITIES][:MAX_FINDINGS]
     failing = [Finding("blocking", f, "", "this screenshot test failed in the worktree at the base branch (see the spec run's output)") for f in failed_specs]
-    findings = [*failing, *findings, *missing]
+    layout = [
+        Finding("should_fix", c.get("screen", ""), c.get("state", ""), f"Layout check, {describe_check(c)}")
+        for c in walk.checks[:MAX_LAYOUT_FINDINGS]
+    ]
+    findings = [*failing, *findings, *layout, *missing]
     if _accepted(rt, number):  # accepted as is while the tests, the walk and the review ran
         return
     not_walked = [] if walking else [flow_title(f) for f in flows]
@@ -887,7 +900,7 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
 
 
 async def _walk_app(ctx: Ctx) -> Walk:
-    from .design_shots import VIEWPORT_SIZES
+    from .design_shots import VIEWPORT_SIZES, context_options
 
     walk = Walk()
     base = ctx.url.rstrip("/")
@@ -928,10 +941,11 @@ async def _walk_app(ctx: Ctx) -> Walk:
                     await page.close()
         finally:
             await context.close()
+        collector = Collector()
+        checks_spent = 0.0  # the layout checks have a budget of their own: once spent, the walk only takes shots
         for viewport in ds.SHOT_VIEWPORTS:
-            vw, vh = VIEWPORT_SIZES[viewport]
-            for theme in ds.SHOT_THEMES:
-                context = await browser.new_context(viewport={"width": vw, "height": vh}, color_scheme=theme)  # type: ignore[arg-type]
+            for theme in ds.shot_themes(viewport):
+                context = await browser.new_context(**context_options(viewport, theme))
                 try:
                     folder = ctx.out / f"{viewport}-{theme}"
                     folder.mkdir(parents=True, exist_ok=True)
@@ -944,6 +958,13 @@ async def _walk_app(ctx: Ctx) -> Walk:
                             screens = await page.evaluate(_WHERE_JS)
                             reached = not item.screen_slug or item.screen_slug in screens
                             await page.screenshot(path=str(folder / item.file), full_page=True)
+                            if reached and theme == "light" and viewport in LAYOUT_CHECK_SIZES and checks_spent < LAYOUT_CHECKS_BUDGET_S:
+                                started = time.monotonic()
+                                try:  # a failed check never fails the walk
+                                    collector.add(item.screen, item.state, viewport, await check_page(page))
+                                except Exception as exc:  # noqa: BLE001
+                                    log.info("acceptance: layout check of %s at %s failed: %s", item.file, viewport, exc)
+                                checks_spent += time.monotonic() - started
                         except Exception as exc:  # noqa: BLE001 - one state failing must not stop the others
                             log.info("acceptance: shot %s %s/%s failed: %s", item.file, viewport, theme, exc)
                         finally:
@@ -954,6 +975,7 @@ async def _walk_app(ctx: Ctx) -> Walk:
                         })
                 finally:
                     await context.close()
+        walk.checks = collector.findings()
     return walk
 
 
