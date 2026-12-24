@@ -24,7 +24,7 @@ export function contactSheet(results: Result[], judged: Judged | null, notes: st
   const body = areas.map((area) => {
     const routes = [...new Set(results.filter((r) => r.area === area).map((r) => r.route))]
     return `<h2 id="${esc(area)}">${esc(area)}</h2>` + routes.map((route) => {
-      const rows = SIZES.map((s) => {
+      const rows = SIZES.filter((s) => results.some((x) => x.route === route && x.size === s.name)).map((s) => {
         const cells = THEMES.map((t) => {
           const r = results.find((x) => x.route === route && x.size === s.name && x.theme === t)
           if (!r) return '<td class="missing">not visited</td>'

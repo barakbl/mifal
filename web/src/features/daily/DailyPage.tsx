@@ -128,7 +128,7 @@ function OneDaily({ repo, id }: { repo: string; id: number }) {
                 <Button size="sm" variant="outline" className="max-md:h-11" onClick={q.refresh}>Refresh</Button>
               </div>
             )}
-            <div role="tablist" aria-label="Daily sections" className="flex shrink-0 gap-1 overflow-x-auto border-b bg-background px-2 max-lg:sticky max-lg:top-14 max-lg:z-20 max-lg:order-1" onKeyDown={onTabKey}>
+            <div role="tablist" aria-label="Daily sections" className="flex shrink-0 gap-1 overflow-x-auto border-b bg-background px-2 max-lg:sticky max-lg:top-[calc(3.5rem+var(--safe-top))] max-lg:z-20 max-lg:order-1" onKeyDown={onTabKey}>
               {TABS.map((t) => {
                 const selected = tab === t.id || (tab === 'transcript' && t.id === 'summary')
                 const active = tab === t.id

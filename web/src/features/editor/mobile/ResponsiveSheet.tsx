@@ -21,7 +21,7 @@ export function ResponsiveSheet({ open, onOpenChange, title, description, testId
             <DrawerTitle>{title}</DrawerTitle>
             <DrawerDescription className={description ? undefined : 'sr-only'}>{description ?? title}</DrawerDescription>
           </DrawerHeader>
-          <div className="max-h-[65dvh] overflow-y-auto px-4 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))]">{children}</div>
+          <div className="max-h-[65dvh] overflow-y-auto px-4 pt-2 pb-[max(1.5rem,var(--safe-bottom))]">{children}</div>
         </DrawerContent>
       </Drawer>
     )

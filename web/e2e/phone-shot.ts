@@ -6,7 +6,9 @@ import path from 'node:path'
 export const MAX_BYTES = Number(process.env.PHONE_AUDIT_MAX_KB ?? 600) * 1024
 export const CLIP_HEIGHT = 4000
 
-export interface ShotOptions { type: 'png' | 'jpeg'; quality?: number; fullPage: true; clip?: { x: number; y: number; width: number; height: number } }
+export const MAX_PIXELS = 32767 // WebKit on Linux refuses a screenshot larger than this on any side
+
+export interface ShotOptions { type: 'png' | 'jpeg'; quality?: number; fullPage: true; scale?: 'css'; clip?: { x: number; y: number; width: number; height: number } }
 export interface ShotPage {
   screenshot(opts: ShotOptions): Promise<Buffer>
   evaluate<T>(fn: () => T): Promise<T>
@@ -14,13 +16,16 @@ export interface ShotPage {
 
 /** The bytes and extension to save: the first of PNG, JPEG q60, clipped JPEG q40 that fits `maxBytes` (the last is kept regardless). */
 export async function pickShot(page: ShotPage, maxBytes = MAX_BYTES): Promise<{ ext: 'png' | 'jpg'; data: Buffer }> {
-  const png = await page.screenshot({ type: 'png', fullPage: true })
+  // A page taller than MAX_PIXELS at the device scale (about 10,900 CSS px at 3x) is shot at CSS scale: decided by size, not platform.
+  const dims = await page.evaluate(() => ({ width: document.documentElement.clientWidth, height: document.documentElement.scrollHeight, dpr: window.devicePixelRatio || 1 }))
+  const scale: { scale?: 'css' } = dims.height * dims.dpr > MAX_PIXELS || dims.width * dims.dpr > MAX_PIXELS ? { scale: 'css' } : {}
+  const png = await page.screenshot({ type: 'png', fullPage: true, ...scale })
   if (png.length <= maxBytes) return { ext: 'png', data: png }
-  const jpg = await page.screenshot({ type: 'jpeg', quality: 60, fullPage: true })
+  const jpg = await page.screenshot({ type: 'jpeg', quality: 60, fullPage: true, ...scale })
   if (jpg.length <= maxBytes) return { ext: 'jpg', data: jpg }
-  const { width, height } = await page.evaluate(() => ({ width: document.documentElement.clientWidth, height: document.documentElement.scrollHeight }))
+  const { width, height } = dims
   if (height <= CLIP_HEIGHT) return { ext: 'jpg', data: jpg }
-  const clipped = await page.screenshot({ type: 'jpeg', quality: 40, fullPage: true, clip: { x: 0, y: 0, width, height: CLIP_HEIGHT } })
+  const clipped = await page.screenshot({ type: 'jpeg', quality: 40, fullPage: true, ...scale, clip: { x: 0, y: 0, width, height: CLIP_HEIGHT } })
   return { ext: 'jpg', data: clipped }
 }
 

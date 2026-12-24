@@ -208,7 +208,7 @@ export function FollowUpsChat({ state, className }: { state: ChatState; classNam
         </div>
       )}
       <form
-        className="flex items-end gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        className="flex items-end gap-2 border-t p-3 pb-[max(0.75rem,var(--safe-bottom))]"
         onSubmit={(e) => {
           e.preventDefault()
           submit()
@@ -282,7 +282,7 @@ export function WithFollowUpsChat({ children }: { children: React.ReactNode }) {
             type="button"
             data-testid="followups-chat-open"
             onClick={() => setOpen(true)}
-            className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 h-12 rounded-full px-4 shadow-lg [body:has([data-testid=bulk-bar])_&]:hidden"
+            className="fixed right-4 bottom-[calc(4.5rem+var(--safe-bottom))] z-30 h-12 rounded-full px-4 shadow-lg [body:has([data-testid=bulk-bar])_&]:hidden"
           >
             <MessageSquareIcon /> Ask
           </Button>

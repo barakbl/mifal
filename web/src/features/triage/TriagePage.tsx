@@ -22,7 +22,7 @@ import { TriageSkeleton } from './TriageSkeleton'
 import { UndoBatchBar } from './UndoBatchBar'
 import { AGE_OPTIONS, canApply, groupByRepo, isFiltered, numberList, parseFilters, plural, serializeFilters, ticketKey, toApiFilters, UNDO_MINUTES, undoErrorCopy, type AgeId, type TriageUiFilters } from './lib'
 
-const SELECT = 'h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11'
+const SELECT = 'h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 [@media(pointer:coarse)]:h-11'
 
 function Filters({ filters, onChange, disabled, hideClear }: { filters: TriageUiFilters; onChange: (f: TriageUiFilters) => void; disabled?: boolean; hideClear?: boolean }) {
   const repos = useRepos().data?.repos ?? []

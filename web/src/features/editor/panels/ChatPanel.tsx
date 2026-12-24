@@ -206,7 +206,7 @@ export function ChatPanel({ className }: { className?: string }) {
         </div>
       )}
       <form
-        className="flex items-end gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        className="flex items-end gap-2 border-t p-3 pb-[max(0.75rem,var(--safe-bottom))]"
         onSubmit={(e) => {
           e.preventDefault()
           submit()

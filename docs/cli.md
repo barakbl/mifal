@@ -67,7 +67,7 @@ A command's runtime imports must be listed in `[project]` dependencies in `serve
 
 ## JSON output
 
-Every command except `completion`, `serve` (and its alias `ui`), `tui` and `phone-audit` takes `--json`. Their agent help says `json: not available: <reason>` (a shell script, a server log, a full-screen app, screenshots).
+Every command except `completion`, `serve` (and its alias `ui`), `tui` and `phone-audit` takes `--json`. `phone-audit` audits six sizes in two engines (Chromium: 360, 390, 768; WebKit: `iphone-closed`, `iphone-open`, `iphone-open-portrait`); an iPhone size asked for in `--sizes` without WebKit installed is `error: ... next: cd web && npx playwright install webkit`, exit 2 (docs/phone-audit.md). Their agent help says `json: not available: <reason>` (a shell script, a server log, a full-screen app, screenshots).
 
 - stdout holds one JSON document, or, for a stream (`issue watch`, `service logs -f`), JSON Lines: one object per line. Nothing else is printed on stdout. Progress and warnings (for example the `mifal run` log) go to stderr.
 - Every object has `"schema": 1`. A breaking change of a shape bumps it. Field names are snake_case, dates ISO 8601 UTC.

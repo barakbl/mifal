@@ -38,7 +38,7 @@ export default function KnowledgePage() {
   if (view === 'map') {
     // the map fills the window under one toolbar; on a phone it ends above the tab bar
     return (
-      <div className="flex h-[calc(100dvh-var(--banner-h,0px))] flex-col overflow-hidden max-md:h-[calc(100dvh-var(--banner-h,0px)-3.5rem-env(safe-area-inset-bottom))]">
+      <div className="flex h-[calc(100dvh-var(--banner-h,0px))] flex-col overflow-hidden max-md:h-[calc(100dvh-var(--banner-h,0px)-3.5rem-var(--safe-bottom))]">
         <div className="max-md:hidden"><SiteHeader /></div>
         <main className="min-h-0 min-w-0 flex-1"><BrainMapView view={view} onView={setView} /></main>
       </div>

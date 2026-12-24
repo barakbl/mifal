@@ -161,7 +161,7 @@ export function SaveBar({ dirty, errorCount, saving, onDiscard }: { dirty: boole
           data-testid="settings-save-bar"
           role="region"
           aria-label="Unsaved changes"
-          className="sticky bottom-0 z-20 -mx-4 mt-8 border-t bg-background/90 px-4 py-3 backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 sm:-mx-6 sm:px-6 max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))]"
+          className="sticky bottom-0 z-20 -mx-4 mt-8 border-t bg-background/90 px-4 py-3 backdrop-blur-md animate-in fade-in-0 slide-in-from-bottom-2 sm:-mx-6 sm:px-6 max-md:bottom-[calc(3.5rem+var(--safe-bottom))]"
         >
           <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground sm:mr-auto">

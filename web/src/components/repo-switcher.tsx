@@ -19,6 +19,7 @@ import { useIsMobile, useAutoFocus } from '@/hooks/use-mobile'
 import type { RepoSummary } from '@/lib/api/types'
 import { repoPageOf, repoPagePath, useCurrentRepo, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { useDismiss } from '@/components/ui/use-dismiss'
 
 /** Open state lives in a store so the ⌘⇧K hotkey (and the command palette) can open whichever switcher is mounted. */
 export const useRepoSwitcher = create<{
@@ -188,6 +189,8 @@ export function RepoSwitcher({ className }: { className?: string }) {
   const open = useRepoSwitcher((s) => s.open)
   const setOpen = useRepoSwitcher((s) => s.setOpen)
   const isMobile = useIsMobile()
+  // a fold, an unfold or a turn closes the switcher (a popover whose trigger is hidden, or the phone's drawer)
+  const dismissed = useDismiss({ open, onOpenChange: (o: boolean) => setOpen(o) })
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const repoId = useOptionalRepoId()
@@ -248,8 +251,8 @@ export function RepoSwitcher({ className }: { className?: string }) {
         <button type="button" {...triggerProps} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} className={triggerCls}>
           {triggerContent}
         </button>
-        <Drawer open={open} onOpenChange={setOpen} showSwipeHandle>
-          <DrawerContent className="h-[calc(var(--vvh,100dvh)-1.5rem)]! data-[swipe-direction=down]:bottom-[var(--kb-inset,0px)]! pb-[env(safe-area-inset-bottom)]">
+        <Drawer open={dismissed.open} onOpenChange={dismissed.onOpenChange} showSwipeHandle>
+          <DrawerContent className="h-[calc(var(--vvh,100dvh)-1.5rem)]! data-[swipe-direction=down]:bottom-[var(--kb-inset,0px)]! pb-[var(--safe-bottom)]">
             <DrawerTitle className="px-4 pt-1 pb-2 text-base font-semibold">Switch repo</DrawerTitle>
             <DrawerDescription className="sr-only">Search your repos, switch to one, or add a new repo</DrawerDescription>
             <div className="flex min-h-0 flex-1 flex-col px-2">{body}</div>
@@ -260,7 +263,7 @@ export function RepoSwitcher({ className }: { className?: string }) {
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={dismissed.open} onOpenChange={dismissed.onOpenChange}>
       <PopoverTrigger {...triggerProps} render={<button type="button" className={triggerCls} />}>
         {triggerContent}
       </PopoverTrigger>

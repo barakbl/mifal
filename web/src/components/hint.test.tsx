@@ -12,6 +12,22 @@ const orig = window.matchMedia
 afterEach(() => { window.matchMedia = orig; vi.useRealTimers() })
 
 describe('Hint', () => {
+  it('renders a plain wrapper with a fine pointer, and the same wrapper without role=button, so the 44 px rule skips it', () => {
+    setPointer(false)
+    const { container } = render(<Hint text="Full board name"><span>Board…</span></Hint>)
+    const wrapper = container.querySelector('[data-hint]')!
+    expect(wrapper.getAttribute('role')).toBeNull()
+    expect(wrapper.className).toContain('inline-flex')
+  })
+
+  it('marks the wrapper on touch with data-hint, whose touch area is an invisible pseudo-element (index.css), never a taller box', () => {
+    setPointer(true)
+    const { container } = render(<Hint text="Full board name"><span>Board…</span></Hint>)
+    const wrapper = container.querySelector('[data-hint]')!
+    expect(wrapper).toBeTruthy()
+    expect(wrapper.getAttribute('style') ?? '').not.toMatch(/min-height|height/)
+  })
+
   it('opens a popover on tap on a touch screen', async () => {
     setPointer(true)
     render(<Hint text="Full board name"><span>Board…</span></Hint>)

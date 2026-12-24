@@ -93,7 +93,7 @@ export default function IdeasPage() {
   return (
     <div className="min-h-dvh">
       <SiteHeader />
-      <main className="mx-auto flex max-w-[100rem] flex-col gap-4 px-4 py-6 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-8">
+      <main className="mx-auto flex max-w-[100rem] flex-col gap-4 px-4 py-6 max-md:pb-[calc(9rem+var(--safe-bottom))] sm:px-6 sm:py-8">
         <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Ideas</h1>

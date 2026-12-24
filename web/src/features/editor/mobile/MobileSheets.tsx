@@ -26,7 +26,7 @@ export function AddNodeFab() {
       aria-label="Add node"
       size="icon-lg"
       onClick={() => set({ addSheetOpen: true })}
-      className="absolute right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-10 size-14 rounded-full shadow-lg lg:hidden [&_svg:not([class*='size-'])]:size-6"
+      className="absolute right-4 bottom-[max(1rem,var(--safe-bottom))] z-10 size-14 rounded-full shadow-lg lg:hidden [&_svg:not([class*='size-'])]:size-6"
     >
       <Plus />
     </Button>
@@ -230,7 +230,7 @@ export function InspectorDrawer() {
             <X />
           </DrawerClose>
         </DrawerHeader>
-        <div className="overflow-y-auto px-4 pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div className="overflow-y-auto px-4 pt-2 pb-[max(1.5rem,var(--safe-bottom))]">
           <InspectorBody />
         </div>
       </DrawerContent>

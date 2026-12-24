@@ -88,7 +88,7 @@ export function ManagerControl() {
         to={repoPath(repo, MANAGER_LOG_PATH)}
         data-testid="manager-status"
         title={managerStatusText(paused, waiting)}
-        className="inline-flex h-8 max-w-[6.5rem] shrink items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 sm:max-w-none"
+        className="inline-flex h-8 max-w-[6.5rem] shrink-0 items-center whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 sm:max-w-none"
       >
         <span className="truncate">{managerStatusText(paused, waiting)}</span>
       </Link>
@@ -103,12 +103,12 @@ export function ManagerControl() {
                 aria-label={`Undo: ${last.text}`}
                 disabled={undo.isPending}
                 onClick={() => undo.mutate(last.id)}
-                className="h-8 max-md:px-0"
+                className="h-8 compact-bar:px-0"
               />
             }
           >
             <Undo2Icon />
-            <span className="max-md:sr-only">Undo</span>
+            <span className="compact-bar:sr-only">Undo</span>
           </TooltipTrigger>
           <TooltipContent>{last.text}</TooltipContent>
         </Tooltip>
@@ -124,13 +124,13 @@ export function ManagerControl() {
               aria-label="Pause manager"
               disabled={pause.isPending}
               onClick={() => pause.mutate(!paused)}
-              className="h-8 max-md:px-0"
+              className="h-8 compact-bar:px-0"
             />
           }
         >
           {paused ? <PlayIcon /> : <PauseIcon />}
           {/* one fixed name with aria-pressed: pressed = the manager is paused (the status chip says so too) */}
-          <span className="max-md:sr-only">Pause manager</span>
+          <span className="compact-bar:sr-only">Pause manager</span>
         </TooltipTrigger>
         <TooltipContent>{paused ? 'The manager only suggests. Click to let it act again.' : 'Pause the manager: it only suggests until you resume it.'}</TooltipContent>
       </Tooltip>

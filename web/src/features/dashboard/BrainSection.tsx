@@ -34,7 +34,7 @@ function Figure({ k, ctx, label, of }: { k: BrainStatKey; ctx: Ctx; label?: stri
   const value = unknown ? 'not recorded' : total && total.count != null ? `${n.count} of ${total.count}` : String(n.count)
   const since = !unknown && n.recorded_since && Date.parse(n.recorded_since) > Date.parse(ctx.from) ? sinceLabel(n.recorded_since) : null
   const ofTo = of ? ctx.path(of) : null
-  const linkCls = 'rounded-md outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring'
+  const linkCls = 'rounded-md outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:items-center pointer-coarse:justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11'
   const split = !unknown && of && total && total.count != null && ofTo && to
   const body = (
     <>
@@ -65,7 +65,7 @@ function Figure({ k, ctx, label, of }: { k: BrainStatKey; ctx: Ctx; label?: stri
 function Total({ k, ctx, text, cls }: { k: BrainStatKey; ctx: Ctx; text: string; cls?: string }) {
   const to = ctx.nums.get(k)?.count == null ? null : ctx.path(k)
   const strong = <strong className={cn('tabular-nums', cls)}>{text}</strong>
-  return to ? <Link to={to} className="rounded-md hover:underline focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${text}: ${BRAIN_LABEL[k]}. Open the list`}>{strong}</Link> : strong
+  return to ? <Link to={to} className="rounded-md hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:inline-flex pointer-coarse:items-center pointer-coarse:justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11" aria-label={`${text}: ${BRAIN_LABEL[k]}. Open the list`}>{strong}</Link> : strong
 }
 
 function Row({ title, hint, children, testid }: { title: string; hint?: string; children: React.ReactNode; testid: string }) {

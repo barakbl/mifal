@@ -20,7 +20,7 @@ export function ResponsiveModal({ open, onOpenChange, title, description, wide, 
   if (isMobile) {
     return (
       <Drawer open={open} onOpenChange={onOpenChange} showSwipeHandle>
-        <DrawerContent className="data-[swipe-direction=down]:bottom-[var(--kb-inset,0px)]! max-h-[calc(var(--vvh,100dvh)-1.5rem)] pb-[env(safe-area-inset-bottom)]">
+        <DrawerContent className="data-[swipe-direction=down]:bottom-[var(--kb-inset,0px)]! max-h-[calc(var(--vvh,100dvh)-1.5rem)] pb-[var(--safe-bottom)]">
           <DrawerHeader className="pt-2 text-left">
             <DrawerTitle className="text-lg">{title}</DrawerTitle>
             {description && <DrawerDescription>{description}</DrawerDescription>}

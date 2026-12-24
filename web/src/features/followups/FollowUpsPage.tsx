@@ -18,7 +18,7 @@ export default function FollowUpsPage() {
     return (
       <div className="min-h-dvh">
         <SiteHeader />
-        <main className="mx-auto max-w-4xl px-4 py-8 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-10">
+        <main className="mx-auto max-w-4xl px-4 py-8 max-md:pb-[calc(9rem+var(--safe-bottom))] sm:px-6 sm:py-10">
           <div className="space-y-2" aria-busy="true" aria-label="Loading follow-ups">
             {[0, 1, 2].map((i) => <Skeleton key={i} className="h-24 w-full rounded-xl" />)}
           </div>

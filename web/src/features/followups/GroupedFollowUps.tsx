@@ -166,9 +166,9 @@ export default function GroupedFollowUps() {
   const filtered = activeFilterCount(filters) > 0
 
   return (
-    <div className="min-h-dvh max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
+    <div className="min-h-dvh max-md:pb-[calc(3.5rem+var(--safe-bottom))]">
       <SiteHeader />
-      <main ref={mainRef} tabIndex={-1} className={cn('mx-auto max-w-4xl px-4 py-8 outline-none sm:px-6 sm:py-10', chosen.length > 0 ? 'pb-48 md:pb-28' : 'pb-28 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))]')}>
+      <main ref={mainRef} tabIndex={-1} className={cn('mx-auto max-w-4xl px-4 py-8 outline-none sm:px-6 sm:py-10', chosen.length > 0 ? 'pb-48 md:pb-28' : 'pb-28 max-md:pb-[calc(9rem+var(--safe-bottom))]')}>
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one or several, or close them." />
         <TriageStrip triaged={triaged} onTriaged={setTriaged} onHigh={() => setFilters({ ...NO_FILTERS, impact: ['high'] })} />
         {triaged ? (

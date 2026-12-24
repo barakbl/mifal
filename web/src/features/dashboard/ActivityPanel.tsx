@@ -58,7 +58,7 @@ export function ActivityPanel({ series, onZoomDay, customWindow = false, onReset
               {ticks(top).map((_, i) => (
                 <div key={i} aria-hidden className={cn('absolute inset-x-0 border-t', i === 0 ? 'border-border' : 'border-dashed border-border/60')} style={{ bottom: `${(i / 4) * 100}%` }} />
               ))}
-              <div className="absolute inset-0 flex items-end gap-px sm:gap-0.5">
+              <div className="absolute inset-0 flex items-end gap-px sm:gap-0.5 [@media(pointer:coarse)]:overflow-x-auto">
                 {series.map((d) => {
                   const frac = barFraction(dayValue(d, metric), top)
                   const total = dayRuns(d)
@@ -74,7 +74,7 @@ export function ActivityPanel({ series, onZoomDay, customWindow = false, onReset
                       onMouseLeave={() => setActive((a) => (a === d.date ? null : a))}
                       onFocus={() => setActive(d.date)}
                       onBlur={() => setActive((a) => (a === d.date ? null : a))}
-                      className={cn('group relative flex h-full min-w-0 flex-1 cursor-pointer items-end rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', (active === d.date || picked === d.date) && 'bg-muted/60')}
+                      className={cn('group relative flex h-full min-w-0 flex-1 cursor-pointer [@media(pointer:coarse)]:min-w-11 items-end rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', (active === d.date || picked === d.date) && 'bg-muted/60')}
                     >
                       <span className="flex w-full flex-col-reverse overflow-hidden rounded-t-[3px]" style={{ height: `${frac * 100}%`, minHeight: frac > 0 ? 2 : 0 }}>
                         {metric === 'cost' ? (

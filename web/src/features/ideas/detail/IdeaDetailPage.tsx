@@ -114,7 +114,7 @@ export default function IdeaDetailPage() {
   const shell = (children: ReactNode) => (
     <div className="min-h-dvh">
       <SiteHeader />
-      <main className="idea-scope mx-auto flex max-w-[100rem] flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))]">{children}</main>
+      <main className="idea-scope mx-auto flex max-w-[100rem] flex-col gap-4 px-4 py-4 sm:px-6 sm:py-6 max-md:pb-[calc(9rem+var(--safe-bottom))]">{children}</main>
     </div>
   )
 

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { isNavActive, moreSections, NavBadge, TogglesDot, type NavDestination } from '@/components/app-nav'
 import { MoreDot, useMoreDot } from '@/components/more-menu'
+import { useDismiss } from '@/components/ui/use-dismiss'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { EllipsisIcon, SearchIcon } from 'lucide-react'
 import { useCommandStore } from '@/app/commands'
@@ -14,10 +15,12 @@ import { cn } from '@/lib/utils'
  */
 export function MoreSheet({ items, pathname, tabClass, activeClass }: { items: NavDestination[]; pathname: string; tabClass: string; activeClass: string }) {
   const [open, setOpen] = useState(false)
+  // a fold, an unfold or a turn closes the sheet (the tab bar is gone or moved); the trigger is the tab itself
+  const dismissed = useDismiss({ open, onOpenChange: (o: boolean) => setOpen(o) })
   const dot = useMoreDot(items)
   const active = items.some((i) => isNavActive(i, pathname))
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
+    <Sheet open={dismissed.open} onOpenChange={dismissed.onOpenChange}>
       <SheetTrigger
         data-testid="tab-more"
         aria-label={dot ? 'More, has new items' : undefined}
@@ -32,7 +35,7 @@ export function MoreSheet({ items, pathname, tabClass, activeClass }: { items: N
         </span>
         <span className="max-w-full truncate">More</span>
       </SheetTrigger>
-      <SheetContent side="bottom" data-testid="more-sheet" className="max-h-[85dvh] gap-0 rounded-t-2xl pb-[env(safe-area-inset-bottom)]">
+      <SheetContent side="bottom" data-testid="more-sheet" className="max-h-[85dvh] gap-0 rounded-t-2xl pb-[var(--safe-bottom)]">
         <SheetHeader>
           <SheetTitle>More</SheetTitle>
           <SheetDescription className="sr-only">Other places in mifal</SheetDescription>

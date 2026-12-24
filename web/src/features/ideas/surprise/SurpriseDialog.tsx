@@ -120,7 +120,7 @@ export function SurpriseDialog({ open, onOpenChange, step, focus, onFocus, estim
             ) : null}
         </div>
         {!pending && round && !round.empty && (
-          <footer className="flex items-center justify-between gap-3 border-t max-md:flex-col max-md:items-stretch bg-popover px-4 py-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-5">
+          <footer className="flex items-center justify-between gap-3 border-t max-md:flex-col max-md:items-stretch bg-popover px-4 py-3 max-md:pb-[calc(0.75rem+var(--safe-bottom))] sm:px-5">
             <p data-testid="surprise-round-cost" className="min-w-0 text-xs text-muted-foreground">This round cost {roundCost(round.cost_usd)}. Another round runs only when you click.</p>
             <span className="flex gap-2 max-md:flex-col">
               <Button variant="ghost" className="max-md:h-11" onClick={onNewRound}>New round</Button>

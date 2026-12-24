@@ -570,7 +570,7 @@ def run(
 
 
 @app.command("phone-audit")
-@doc(changes="local files: screenshots and a report under --out or a temp folder; opens the contact sheet unless --no-open", needs="mifal's web/ folder and Playwright", output="text lines; --json: one JSON object", example="mifal phone-audit --no-open --json", exit="0 ok, 1 the audit broke, 2 bad usage")
+@doc(changes="local files: screenshots and a report under --out or a temp folder; opens the contact sheet unless --no-open", needs="mifal's web/ folder and Playwright", output="text lines; --json: one JSON object", example="mifal phone-audit --no-open --json", exit="0 ok, 1 the audit broke, 2 bad usage or an iPhone size asked for without WebKit installed")
 def phone_audit_cmd(
     url: Annotated[Optional[str], typer.Option(help="Audit a running app (no seed, report only) instead of the fake server.")] = None,
     route: Annotated[Optional[list[str]], typer.Option("--route", help="Only this route pattern, e.g. '/r/:repo' (repeatable).")] = None,
@@ -578,10 +578,10 @@ def phone_audit_cmd(
     no_open: Annotated[bool, typer.Option("--no-open", help="Do not open the contact sheet.")] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print the failures as JSON.")] = False,
     out: Annotated[Optional[Path], typer.Option("--out", help="Write the screenshots and report to this folder (own port and home).")] = None,
-    sizes: Annotated[Optional[str], typer.Option("--sizes", help="Only these widths, e.g. 360,390.")] = None,
+    sizes: Annotated[Optional[str], typer.Option("--sizes", help="Only these sizes, by width or name: 360, 390, 768 (Chromium) and iphone-closed, iphone-open, iphone-open-portrait (WebKit; 466, 951, 669), e.g. 360,iphone-open.")] = None,
     themes: Annotated[Optional[str], typer.Option("--themes", help="Only these themes, e.g. light,dark.")] = None,
 ) -> None:
-    """Audit every page at 360, 390 and 768 px, light and dark (docs/phone-audit.md); open the contact sheet."""
+    """Audit every page at 360, 390, 768 px and the iPhone Duo sizes (closed 466, open 951, turned 669), light and dark (docs/phone-audit.md); open the contact sheet."""
     import json as _json
 
     from . import phone_audit
@@ -596,9 +596,14 @@ def phone_audit_cmd(
         extra["sizes"] = [x.strip() for x in sizes.split(",") if x.strip()]
     if themes:
         extra["themes"] = [x.strip() for x in themes.split(",") if x.strip()]
+    # an iPhone size that was asked for needs WebKit: say so before a long run (a plain run only warns, below)
+    if phone_audit.asks_for_iphone(extra.get("sizes")) and not phone_audit.webkit_installed(web):
+        fail("WebKit is not installed (the iPhone sizes run in Safari's engine)", phone_audit.WEBKIT_INSTALL, 2)
     result = phone_audit.run_audit(web, url=url, routes=route, **extra)
+    if result.warning:
+        typer.echo(f"warning: {result.warning}", err=True)
     if as_json:
-        typer.echo(_json.dumps({"report": str(result.report), "failures": result.failures}))
+        typer.echo(_json.dumps({"report": str(result.report), "failures": result.failures, **({"warning": result.warning} if result.warning else {})}))
     else:
         for line in result.failures:
             typer.echo(line)
