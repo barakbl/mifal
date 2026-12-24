@@ -1,6 +1,6 @@
 // Lab list data for tests, the phone audit and the spec screenshots (#1418). It mirrors the design's many-items state: two that wait
 // for you, one running, two drafts and 64 ended, with the chance sentence the server writes for 63 counted Trials.
-import type { LabCount, LabExperimentDetail, LabList, LabListItem } from '@/lib/api/types'
+import type { LabCount, LabExperimentDetail, LabList, LabListItem, LabResult, LabVerdict } from '@/lib/api/types'
 
 const day = (d: number) => `2026-12-${String(d).padStart(2, '0')}T09:30:00+00:00`
 
@@ -68,7 +68,48 @@ const PLAN = {
 
 /** One experiment as the server reads it (#1419): a waiting Trial of the Planner that repeats experiment 12, unless `over` says otherwise. */
 export function labDetail(over: Partial<LabExperimentDetail> & { id: number }): LabExperimentDetail {
-  const { spent_usd: _spent, ...row } = labItem({ state: 'waiting', replicates: 12, budget_usd: 26, question: 'Does high effort still help the Planner name the right files, on other tickets?', ...over })
+  const { spent_usd: _spent, result: _result, ...row } = labItem({ state: 'waiting', replicates: 12, budget_usd: 26, question: 'Does high effort still help the Planner name the right files, on other tickets?', ...(over as Partial<LabListItem> & { id: number }), result: null })
   void _spent
-  return { ...row, ...PLAN, ...over }
+  void _result
+  return { ...row, ...PLAN, limit_note: LIMIT_NOTE, events: [], result: null, ...over }
+}
+
+export const LIMIT_NOTE =
+  'File match only says whether the plan named the right files. It does not say whether the code that followed was good. The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it.'
+
+interface ResultFacts { mean: number; low: number; high: number; better: number; equal: number; worse: number; a: number[]; b: number[] }
+// per side: file match, cost of one plan, minutes of one plan, cost of all plans (the design's numbers, #1408)
+const FACTS: Record<string, ResultFacts> = {
+  clear: { mean: 0.095, low: 0.057, high: 0.133, better: 15, equal: 3, worse: 2, a: [0.61, 0.12, 1.9, 2.4], b: [0.7, 0.36, 3.6, 7.2] },
+  leaning: { mean: 0.055, low: -0.004, high: 0.114, better: 7, equal: 2, worse: 3, a: [0.61, 0.22, 2.8, 2.69], b: [0.66, 0.75, 5.2, 8.95] },
+  no_difference_seen: { mean: 0.002, low: -0.011, high: 0.014, better: 7, equal: 7, worse: 6, a: [0.61, 0.51, 4.9, 10.2], b: [0.61, 0.78, 6.1, 15.6] },
+  worse: { mean: -0.093, low: -0.138, high: -0.048, better: 2, equal: 2, worse: 12, a: [0.61, 0.51, 4.9, 8.1], b: [0.51, 0.12, 1.9, 1.93] },
+  not_proven: { mean: 0.016, low: -0.089, high: 0.121, better: 4, equal: 2, worse: 4, a: [0.61, 0.36, 3.6, 3.6], b: [0.63, 0.51, 4.9, 5.1] },
+  self_check: { mean: 0.001, low: -0.009, high: 0.011, better: 4, equal: 5, worse: 3, a: [0.61, 0.32, 3.9, 3.8], b: [0.61, 0.32, 3.9, 3.86] },
+}
+
+/** The server's result of an ended Trial, with the design's numbers: one of the five verdicts, or `self_check` (two equal sides that came out equal). */
+export function labResult(kind: LabVerdict | 'self_check', over: Partial<LabResult> = {}): LabResult {
+  const f = FACTS[kind]
+  const n = f.better + f.equal + f.worse
+  const side = (x: number[]) => ({ tickets: n, mean_file_match: x[0], mean_cost_usd: x[1], mean_minutes: x[2], cost_usd: x[3] })
+  return {
+    verdict: kind === 'self_check' ? 'no_difference_seen' : kind, reason: 'p 0.004 is under the limit 0.05', stopped_early: false, n,
+    counts: { n, b_better: f.better, a_better: f.worse, equal: f.equal, text: `better on ${f.better}, worse on ${f.worse}, equal on ${f.equal} of ${n}` },
+    mean_difference: f.mean, low: f.low, high: f.high, p: 0.004, limit: 0.05, sides: { a: side(f.a), b: side(f.b) },
+    left_out: [{ ticket: 229, reason: 'planning failed twice' }, { ticket: 250, reason: 'planning failed twice' }], rows: [], limit_note: LIMIT_NOTE, ...over,
+  }
+}
+
+/** An ended experiment as the server reads it, with its result; `self_check` makes it the self-check of two equal sides. */
+export function labEnded(kind: LabVerdict | 'self_check', over: Partial<LabExperimentDetail> & { id: number }): LabExperimentDetail {
+  const self = kind === 'self_check'
+  const result = labResult(kind)
+  const sides = self ? { a: { model: 'claude-opus-5-6', effort: 'medium' }, b: { model: 'claude-opus-5-6', effort: 'medium' } } : { a: { model: 'claude-opus-5-6', effort: 'medium' }, b: { model: 'claude-opus-5-6', effort: 'high' } }
+  return labDetail({
+    state: 'counted', replicates: null, verdict: result.verdict, result, self_check: self ? 'same_against_same' : '', sides, tickets: result.n + 2, min_difference: 0.05,
+    change: { field: 'planner_effort', a: 'medium', b: self ? 'medium' : 'high' }, locked_at: '2026-11-18T10:00:00+00:00', budget_usd: 14,
+    budget: { limit_usd: 14, spent_usd: 9.84, held_usd: 0, left_usd: 4.16 },
+    events: [{ at: '2026-11-22T10:00:00+00:00', kind: 'state', from_state: 'running', to_state: 'counted', who: 'lab', note: '' }], ...over,
+  })
 }

@@ -251,7 +251,7 @@ def test_the_template_makes_the_self_check_draft_with_the_estimate_progress_and_
     assert d["self_check"] == "same_against_same" and d["state"] == "draft" and d["tickets"] == 20 and d["looks"] == [20]
     assert (d["min_difference"], d["budget_usd"], d["main_measure"]) == (0.1, 70, "file_match")
     assert d["change"]["a"] == d["change"]["b"] == {"model": "sonnet", "effort": "high"}
-    assert d["progress"] == {"tickets": 20, "counted": 0, "left_out": 0} and d["limit_note"].startswith("The merged files were written by following")
+    assert d["progress"] == {"tickets": 20, "counted": 0, "left_out": 0} and d["limit_note"].startswith("File match only says whether the plan named the right files.") and "older plan" in d["limit_note"]
     assert d["estimate"]["usd"] is None and d["estimate"]["text"].startswith("no estimate")  # this repo has no past Planner steps
     assert client.get(f"{L}/{d['id']}").json()["limit_note"] == d["limit_note"]
     assert client.post(L, json={"template": "nope"}).status_code == 422

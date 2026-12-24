@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { featuresOn } from '@/test/features'
 import { api, HttpError, qk } from '@/lib/api/client'
-import { EMPTY, labDetail, MANY } from './fixtures'
+import { EMPTY, labDetail, labEnded, labResult, MANY } from './fixtures'
 import LabPage from './LabPage'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
@@ -333,5 +333,107 @@ describe('the experiment is read again when the list says it changed', () => {
     m.getLabExperiment.mockResolvedValue(labDetail({ id: 67, updated: '2026-12-01T00:00:00+00:00' }))
     page('/67')
     await waitFor(() => expect(m.getLabExperiment).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('the result of an ended experiment (#1421)', () => {
+  const read = (e: ReturnType<typeof labEnded>) => {
+    m.getLabExperiment.mockResolvedValue(e)
+    page(`/${e.id}`)
+    return screen.findByTestId('verdict-result')
+  }
+  const text = (id: string) => screen.getByTestId(id).textContent
+
+  // R47: each verdict has its own view
+  it.each([
+    ['clear', 'Clear difference', 'High effort named the right files more often: 9.5 points better on average, and chance alone is an unlikely reason.', "The whole range is on B's side of zero, and the gain is large enough to matter."],
+    ['leaning', 'Leaning to B', 'looks better by 5.5 points, but the range still touches zero, so chance could explain it.', 'B looks better, but the range still touches zero. Repeat it before you rely on it.'],
+    ['no_difference_seen', 'No difference seen', 'No difference worth having: on average the two sides are less than 5 points apart.', 'Any difference is smaller than the smallest one worth having.'],
+    ['worse', 'B is worse', 'named the right files less often: 9.3 points worse on average.', "The whole range is on A's side of zero. The change does harm."],
+    ['not_proven', 'Not proven', 'The tickets disagree too much to say which side is better.', 'The range is so wide that B could be better or worse. It needs more tickets.'],
+  ] as const)('shows the %s verdict with its name, reason and meaning', async (kind, name, reason, meaning) => {
+    await read(labEnded(kind, { id: 13 }))
+    expect(text('verdict-name')).toBe(name)
+    expect(text('verdict-reason')).toContain(reason)
+    expect(text('verdict-meaning')).toContain(meaning)
+    expect(screen.getByTestId('verdict-result')).toHaveAttribute('data-verdict', kind)
+  })
+
+  it('shows the numbers of the server: counts, range, table, limit and the tickets left out (R37)', async () => {
+    await read(labEnded('clear', { id: 13 }))
+    expect(text('verdict-counts')).toBe('B was better on 15, equal on 3 and worse on 2 of 20 tickets.')
+    expect(text('range-figure')).toContain('B is 9.5 points better on average. The real difference is most likely between +5.7 and +13.3.')
+    expect(text('range-figure')).toContain('Grey band: under 5 points, too small to matter.')
+    const table = within(screen.getByTestId('side-table'))
+    expect(table.getByTestId('side-name-a')).toHaveTextContent('Medium effort')
+    expect(table.getByTestId('side-name-b')).toHaveTextContent('High effort')
+    const row = (name: string) => within(table.getByRole('row', { name: new RegExp(name) })).getAllByRole('cell').map((c) => c.textContent)
+    expect(row('File match, average')).toEqual(['61 %', '70 %'])
+    expect(row('Cost of one plan')).toEqual(['$0.12', '$0.36'])
+    expect(row('Time for one plan')).toEqual(['1.9 min', '3.6 min'])
+    expect(row('Cost of all plans')).toEqual(['$2.40', '$7.20'])
+    expect(text('verdict-limit')).toContain('File match only says whether the plan named the right files.')
+    expect(text('verdict-tickets')).toContain('20 counted, 2 tickets left out.')
+    expect(text('verdict-tickets')).toContain('#229 planning failed twice')
+  })
+
+  it('shows the self-check with its own words and nothing to decide (R24, R99)', async () => {
+    await read(labEnded('self_check', { id: 6 }))
+    expect(text('verdict-name')).toBe('Self-check passed')
+    expect(text('verdict-reason')).toContain('The Lab works as it should: two equal sides came out equal.')
+    expect(text('verdict-counts')).toContain('Second side was better on 4, equal on 5 and worse on 3 of 12 tickets.')
+    expect(text('range-figure')).toContain('The two sides are 0.1 points apart on average.')
+    expect(text('self-check-note')).toContain('A self-check tests the Lab, not a setting. It is not counted as a Trial.')
+  })
+
+  it('shows only the reason and the limit when no ticket was measured on both sides', async () => {
+    const result = labResult('not_proven', { n: 0, counts: undefined, mean_difference: undefined, low: undefined, high: undefined, sides: undefined, reason: 'no ticket had both sides measured', left_out: [] })
+    await read(labEnded('not_proven', { id: 13, result }))
+    expect(screen.getByTestId('verdict-name')).toHaveTextContent('Not proven')
+    expect(screen.queryByTestId('range-figure')).toBeNull()
+    expect(screen.queryByTestId('side-table')).toBeNull()
+    expect(screen.getByTestId('verdict-limit')).toBeInTheDocument()
+    expect(text('verdict-tickets')).toContain('0 counted, none left out.')
+  })
+
+  it('folds the Run step to its counts and dates it, and the Verdict step is open (R100)', async () => {
+    const user = userEvent.setup()
+    await read(labEnded('clear', { id: 13 }))
+    expect(screen.getByTestId('lab-summary-run')).toHaveTextContent('20 tickets counted, $9.84 spent')
+    const steps = Array.from(document.querySelectorAll('[data-step]'))
+    expect(steps.map((li) => li.getAttribute('data-kind'))).toEqual(['done', 'done', 'done', 'done', 'current'])
+    expect(steps[3]).toHaveTextContent('22 Nov 2026')
+    expect(steps[2]).toHaveTextContent('18 Nov 2026')
+    const run = within(steps[3] as HTMLElement).getByRole('button', { name: /Run/ })
+    expect(run).toHaveAttribute('aria-expanded', 'false')
+    await user.click(run)
+    expect(run).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('run-facts')).toHaveTextContent('$9.84 of at most $14.00')
+    await user.click(run)
+    expect(run).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  // R25
+  it('shows its own error view with Try again when the result cannot be read, and recovers', async () => {
+    const user = userEvent.setup()
+    m.getLabExperiment.mockRejectedValue(new HttpError(500, 'error: the result file could not be read'))
+    page('/13')
+    const box = await screen.findByTestId('lab-error', undefined, { timeout: 8000 })
+    expect(box).toHaveTextContent('The result could not be loaded.')
+    expect(box).toHaveTextContent('The result is kept on disk. Try again in a moment.')
+    expect(box).toHaveTextContent('error: the result file could not be read')
+    expect(screen.queryByTestId('lab-timeline')).toBeNull()
+    expect(within(screen.getByTestId('lab-pane')).getByRole('heading', { name: /who names the right files/ })).toBeInTheDocument()
+    m.getLabExperiment.mockResolvedValue(labEnded('clear', { id: 13 }))
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('verdict-result')).toBeInTheDocument()
+  }, 12_000)
+
+  it('shows the same error view when an ended experiment has no result', async () => {
+    m.getLabExperiment.mockResolvedValue(labEnded('clear', { id: 13, verdict: null, result: null }))
+    page('/13')
+    const box = await screen.findByTestId('lab-error')
+    expect(box).toHaveTextContent('The result could not be loaded.')
+    expect(box).toHaveTextContent('error: the server sent no result')
   })
 })
