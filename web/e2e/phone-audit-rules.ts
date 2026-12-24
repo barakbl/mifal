@@ -31,7 +31,7 @@ export const SAFE_AREA = { top: 20, right: 75, bottom: 34, left: 0 } as const
 
 // The layout rules (off-center, overlap, popup-outside, safe-area), their selectors and the iPhone sizes live in the Python
 // package, because Design Studio runs the same rules in its own browser (#1377): server/src/mifal/layout_rules/.
-import { CONTROL_SELECTOR, POPUP_SELECTOR, measureLayout, measurePopups } from '../../server/src/mifal/layout_rules/rules.mjs'
+import { CONTROL_SELECTOR, LAYOUT_ALLOW, POPUP_SELECTOR, measureLayout, measurePopups } from '../../server/src/mifal/layout_rules/rules.mjs'
 export { CONTROL_SELECTOR, POPUP_SELECTOR, measureLayout, measurePopups }
 
 export interface Violation { rule: Rule; detail: string }
@@ -48,7 +48,7 @@ export const TARGET_ALLOW: { selector: string; reason: string }[] = [
   { selector: '.react-flow__handle', reason: 'canvas connection handles: the editor is not a phone page (it asks for a bigger screen)' },
   { selector: '.react-flow__controls-button', reason: 'canvas zoom buttons of the editor' },
   { selector: '[data-phone-audit="skip"]', reason: 'an element a page marks as decorative or a duplicate of a larger target' },
-  { selector: 'input[type="checkbox"], input[type="radio"]', reason: 'a native control inside a label that is 44 px tall (the label is the target)' },
+  { selector: LAYOUT_ALLOW, reason: 'a native control inside a label that is 44 px tall (the label is the target)' },
 ]
 
 export interface Measured { rule: Rule; detail: string; key: string }

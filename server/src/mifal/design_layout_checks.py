@@ -42,19 +42,42 @@ _TRIGGERS_JS = """([sel, max]) => {
 }"""
 
 
-async def _popups(page: Any) -> list[dict[str, Any]]:
-    """Click up to MAX_TRIGGERS menu triggers one by one and report the popups that open off the screen."""
+_MARK_JS = """(sel) => { for (const el of document.querySelectorAll(sel)) {
+  const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+  if (cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0) el.setAttribute('data-mifal-seen', '1');
+} }"""
+
+#: wait until the boxes of the popups have not moved for 3 frames (a popup that slides in is measured where it stops)
+_STABLE_JS = """(sel) => new Promise((done) => {
+  const snap = () => [...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(','); }).join('|');
+  let last = snap(), still = 0, frames = 0;
+  const tick = () => {
+    const now = snap();
+    still = now === last ? still + 1 : 0;
+    last = now;
+    if (still >= 3 || ++frames >= 40) return done(true);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})"""
+
+
+async def _popups(page: Any, found: list[dict[str, Any]]) -> None:
+    """Click up to MAX_TRIGGERS menu triggers one by one and add the popups that open off the screen to `found`. A popup that was
+    already visible before the click is not the trigger's: it is left out."""
     popup_sel = layout_rules.selectors()[1]
+    new_only = ", ".join(f"{part}:not([data-mifal-seen])" for part in popup_sel.split(", "))
     measure = layout_rules.page_function("measurePopups")
-    found: list[dict[str, Any]] = []
     labels = await page.evaluate(_TRIGGERS_JS, [TRIGGER_SELECTOR, MAX_TRIGGERS])
     url = page.url
     for i, label in enumerate(labels):
         trigger = page.locator(f'[data-mifal-trigger="{i}"]')
         try:
+            await page.evaluate(_MARK_JS, popup_sel)
             await trigger.click(timeout=2000)
             await page.wait_for_timeout(SETTLE_MS)
-            found += await page.evaluate(measure, [popup_sel, label])
+            await page.evaluate(_STABLE_JS, new_only)
+            found += await page.evaluate(measure, [new_only, label])
             if page.url != url:
                 break  # the click left the page: nothing more to look at
             await page.keyboard.press("Escape")
@@ -62,15 +85,18 @@ async def _popups(page: Any) -> list[dict[str, Any]]:
                 await trigger.click(timeout=2000)  # close it again so the next popup is alone on the page
         except Exception as exc:  # noqa: BLE001 - a trigger that cannot be clicked is not a finding
             log.info("layout check: trigger %r not clicked: %s", label, exc)
-    return found
 
 
 async def check_page(page: Any) -> list[dict[str, Any]]:
-    """The findings of the page as it is open now: `[{rule, element, detail}]`. The page is changed (menus are opened)."""
+    """The findings of the page as it is open now: `[{rule, element, detail}]`. The page is changed (menus are opened).
+    The rules get the audit's `allow` list (`LAYOUT_ALLOW`). When the popups run out of time, the rest is still reported."""
     control_sel, _ = layout_rules.selectors()
-    measured = await page.evaluate(layout_rules.page_function("measureLayout"), [[], control_sel])
+    measured = await page.evaluate(layout_rules.page_function("measureLayout"), [layout_rules.layout_allow(), control_sel])
     found = [m for m in measured if m.get("rule") in ("off-center", "overlap")]
-    found += await asyncio.wait_for(_popups(page), timeout=PAGE_DEADLINE_S)
+    try:
+        await asyncio.wait_for(_popups(page, found), timeout=PAGE_DEADLINE_S)
+    except (asyncio.TimeoutError, TimeoutError):
+        log.info("layout check: popups ran out of time: the findings so far are kept")
     return [
         {"rule": m["rule"], "element": str(m.get("key", "")), "detail": str(m.get("detail", ""))}
         for m in found if m.get("rule") in RULES and m.get("key") != "more"

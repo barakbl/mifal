@@ -33,6 +33,7 @@ import re
 import shutil
 import signal
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Awaitable, Callable
@@ -58,6 +59,9 @@ from .workflows import claim_label
 if TYPE_CHECKING:
     from .runtime.engine import Runtime
     from .runtime.ports import GhSubIssue, GitHub
+
+#: all layout checks of one walk together (seconds); the walk's own deadline is `acceptance_timeout_s`
+LAYOUT_CHECKS_BUDGET_S = 120.0
 
 log = logging.getLogger("mifal.design_acceptance")
 
@@ -938,6 +942,7 @@ async def _walk_app(ctx: Ctx) -> Walk:
         finally:
             await context.close()
         collector = Collector()
+        checks_spent = 0.0  # the layout checks have a budget of their own: once spent, the walk only takes shots
         for viewport in ds.SHOT_VIEWPORTS:
             for theme in ds.shot_themes(viewport):
                 context = await browser.new_context(**context_options(viewport, theme))
@@ -953,11 +958,13 @@ async def _walk_app(ctx: Ctx) -> Walk:
                             screens = await page.evaluate(_WHERE_JS)
                             reached = not item.screen_slug or item.screen_slug in screens
                             await page.screenshot(path=str(folder / item.file), full_page=True)
-                            if reached and theme == "light" and viewport in LAYOUT_CHECK_SIZES:
+                            if reached and theme == "light" and viewport in LAYOUT_CHECK_SIZES and checks_spent < LAYOUT_CHECKS_BUDGET_S:
+                                started = time.monotonic()
                                 try:  # a failed check never fails the walk
                                     collector.add(item.screen, item.state, viewport, await check_page(page))
                                 except Exception as exc:  # noqa: BLE001
                                     log.info("acceptance: layout check of %s at %s failed: %s", item.file, viewport, exc)
+                                checks_spent += time.monotonic() - started
                         except Exception as exc:  # noqa: BLE001 - one state failing must not stop the others
                             log.info("acceptance: shot %s %s/%s failed: %s", item.file, viewport, theme, exc)
                         finally:

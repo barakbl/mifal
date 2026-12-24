@@ -19,7 +19,7 @@ from .design_brief import DesignBrief
 from .runtime import design_state as ds
 from .design_layout_checks import SIZES as CHECK_SIZES, Collector, check_page
 from .design_shots import (
-    ORIGIN, ChromiumMissing, PAGE_TIMEOUT_MS, SCAFFOLD_CSS, ShotItem, all_shot_items, context_options, demo_router,
+    ORIGIN, PHONE_VIEWPORT_JS, ChromiumMissing, PAGE_TIMEOUT_MS, SCAFFOLD_CSS, ShotItem, all_shot_items, context_options, demo_router,
     launched_browser,
 )
 
@@ -188,6 +188,7 @@ async def layout_checks(browser: Any, serve: Any, items: list[ShotItem]) -> list
         for size in CHECK_SIZES:
             contexts[size] = await browser.new_context(**context_options(size, "light"))
             await contexts[size].route("**/*", serve)
+            await contexts[size].add_init_script(PHONE_VIEWPORT_JS)  # as the shots do: a demo without the tag is judged at the phone's width
         await asyncio.wait_for(
             asyncio.gather(*[one(i, size) for size in CHECK_SIZES for i in items]), timeout=CHECKS_DEADLINE_S,
         )

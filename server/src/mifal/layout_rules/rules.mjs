@@ -9,6 +9,9 @@ export const CONTROL_SELECTOR = 'a[href], button, input:not([type="hidden"]), se
 /** Selector of open popups (menus, selects, popovers, tooltips) for the `popup-outside` rule. */
 export const POPUP_SELECTOR = '[role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"], [data-slot="context-menu-content"], [data-slot="tooltip-content"], [data-slot="sheet-content"], [role="dialog"][data-slot="drawer-content"]'
 
+/** What the layout rules never look at: a native checkbox or radio inside a label that is the target. The audit and Design Studio both pass it as `allow`. */
+export const LAYOUT_ALLOW = 'input[type="checkbox"], input[type="radio"]'
+
 /**
  * Runs in the page: the layout rules of the iPhone sizes in one pass (`off-center`, `overlap`, `safe-area`). Everything
  * uses the visible rectangle of an element (clipped by every ancestor that is not `overflow: visible`) and skips what the

@@ -46,3 +46,11 @@ def selectors() -> tuple[str, str]:
             raise RuntimeError(f"{const} not found in rules.mjs")
         found.append(m.group(1))
     return found[0], found[1]
+
+
+def layout_allow() -> list[str]:
+    """The `allow` selectors the layout rules get (`LAYOUT_ALLOW` of rules.mjs): the audit passes the same one first."""
+    m = re.search(r"^const LAYOUT_ALLOW = '(.*)'$", rules_source(), flags=re.MULTILINE)
+    if not m:
+        raise RuntimeError("LAYOUT_ALLOW not found in rules.mjs")
+    return [m.group(1)]
