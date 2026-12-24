@@ -214,7 +214,8 @@ first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.
   diff against the base (`(empty: the branch is at <base>)` at the start). When the run reset the branch (`discarded`)
   the section says "The earlier work on this issue was discarded: the branch starts from <base> again", the status
   comments of earlier runs (`<!-- mifal:run …`) are left out of the issue comments, and a resumed-and-reset run carries
-  no "Progress so far".
+  no "Progress so far". Uncommitted and new files are listed too, and after a stopped step the section says so (issue
+  #1392, see [workflows.md](workflows.md)).
 - **Status comment**: one comment per run, created at run start and edited (debounced to ≥ 5 s) as steps finish.
   First line is the marker `<!-- mifal:run <ticket>/<seq> -->`. Content: title "🏭 mifal run <seq> · <status>",
   a step checklist (every step except Start) (`- [x] Planner · 1m04s`, running step bold with "running…", failed step ✕ with reason),
