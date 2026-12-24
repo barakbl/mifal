@@ -120,10 +120,20 @@ class LabCount(BaseModel):
     with_difference: int
     expected_false: float
     text: str
+    #: #1418: the same in plain words for the page; empty when no Trial was counted
+    chance_text: str = ""
+
+
+class LabListItem(LabExperiment):
+    """A row of the list (#1418): the experiment, the money booked so far and, for a running or paused Trial of the Planner, the
+    tickets done. Kept off `LabExperiment`, which `earlier` and `replications` share."""
+
+    spent_usd: float = 0.0
+    progress: LabProgress | None = None
 
 
 class LabList(BaseModel):
-    items: list[LabExperiment]
+    items: list[LabListItem]
     count: LabCount
 
 

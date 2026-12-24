@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { Link, useLocation } from 'react-router'
 import { headerNav, isNavActive, NavBadge, useLastRepoInfo, useInboxCount, useNavRepo, useTriageCount, usePendingKnowledge } from '@/components/app-nav'
+import { useLabOn } from '@/features/lab/toggle'
 import { MoreMenu } from '@/components/more-menu'
 import { useOverflowCount } from '@/hooks/use-overflow-count'
 import { cn } from '@/lib/utils'
@@ -18,7 +19,8 @@ export function AppNav({ className }: { className?: string }) {
   const last = useLastRepoInfo()
   const inbox = useInboxCount()
   const triage = useTriageCount()
-  const { primary, more } = headerNav(repo, pending, last, inbox, triage)
+  const lab = useLabOn() === true
+  const { primary, more } = headerNav(repo, pending, last, inbox, triage, lab)
   const boxRef = useRef<HTMLElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const fit = useOverflowCount(boxRef, measureRef, primary.map((i) => `${i.id}:${i.label}:${i.badge ?? 0}`).join())
@@ -34,6 +36,7 @@ export function AppNav({ className }: { className?: string }) {
             to={item.to}
             aria-current={active ? 'page' : undefined}
             data-testid={`nav-${item.id}`}
+            data-action={item.action}
             className={cn(LINK_CLASS, active ? 'text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}
           >
             {item.label}

@@ -313,11 +313,12 @@ def _rows(engine: Engine, repo: str) -> list[LabExperimentRow]:
         return list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == repo).order_by(col(LabExperimentRow.id))).all())
 
 
-def replication_of(engine: Engine, row: LabExperimentRow) -> str | None:
-    """`not_repeated`, `confirmed` or `not_confirmed` for a counted or decided Trial; computed on read, never stored."""
+def replication_of(engine: Engine, row: LabExperimentRow, rows: list[LabExperimentRow] | None = None) -> str | None:
+    """`not_repeated`, `confirmed` or `not_confirmed` for a counted or decided Trial; computed on read, never stored. `rows` are
+    the repo's rows when the caller has read them already."""
     if row.mode != "trial" or row.replicates is not None or row.state not in ("counted", "decided"):
         return None
-    done = [r for r in _rows(engine, row.repo) if r.replicates == row.id and r.verdict is not None and r.state in ("counted", "decided")]
+    done = [r for r in (_rows(engine, row.repo) if rows is None else rows) if r.replicates == row.id and r.verdict is not None and r.state in ("counted", "decided")]
     if not done:
         return "not_repeated"
     newest = max(done, key=lambda r: r.id or 0)
@@ -350,7 +351,9 @@ def list_experiments(engine: Engine, repo: str, state: str | None = None) -> dic
     if state is not None and state not in STATES:
         raise refusal(422, f"unknown state {state!r}", f"use one of {', '.join(STATES)}")
     rows = _rows(engine, repo)
-    items = [view(r, replication_of(engine, r)) for r in reversed(rows) if state is None or r.state == state]
+    kept = [r for r in reversed(rows) if state is None or r.state == state]
+    spent = lab_budget.spent_by(engine, [r.id or 0 for r in kept])
+    items = [{**view(r, replication_of(engine, r, rows)), "spent_usd": spent.get(r.id or 0, 0.0)} for r in kept]
     return {"items": items, "count": count(rows)}
 
 
@@ -363,7 +366,20 @@ def count(rows: list[LabExperimentRow]) -> dict[str, Any]:
     expected = ((n + 1) // 2) / 10
     text = (f"{n} {'Trial' if n == 1 else 'Trials'} counted, {different} with a difference. Expected false results: {expected:.1f}. "
             "If nothing really differed, about 1 in 20 Trials would still show a difference by chance.")
-    return {"counted": n, "with_difference": different, "expected_false": expected, "text": text}
+    return {"counted": n, "with_difference": different, "expected_false": expected, "text": text, "chance_text": _chance_text(n)}
+
+
+def _chance_text(n: int) -> str:
+    """The Trials counted and the false results to expect by chance, for the page (R41: the page never computes it). 5% of n,
+    half up, in whole numbers."""
+    if n == 0:
+        return ""
+    head = f"{n} {'Trial' if n == 1 else 'Trials'} counted."
+    if n == 1:
+        return f"{head} By chance alone, about 1 in 20 Trials shows a difference that is not real."
+    if n < 20:
+        return f"{head} By chance alone, expect 0 or 1 of them to show a difference that is not real."
+    return f"{head} By chance alone, expect about {(n + 10) // 20} of them to show a difference that is not real."
 
 
 # -- completeness ------------------------------------------------------------------------------------------------

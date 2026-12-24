@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, FlagIcon, InboxIcon, LightbulbIcon, ListChecksIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, CompassIcon, LayoutGridIcon, RocketIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeftIcon, BookOpenIcon, ChartNoAxesGanttIcon, FlagIcon, FlaskConicalIcon, InboxIcon, LightbulbIcon, ListChecksIcon, KanbanSquareIcon, ListTodoIcon, ScrollTextIcon, CompassIcon, LayoutGridIcon, RocketIcon, SettingsIcon, SlidersHorizontalIcon, SparklesIcon, ToggleRightIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useAttentionCount } from '@/features/inbox/useAttention'
 import { useTriageCount } from '@/features/triage/hooks'
@@ -7,7 +7,7 @@ import { repoPath, useOptionalRepoId, useRepos } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ChallengerMark } from '@/features/challenger/ChallengerMark'
 
-export type NavKey = 'inbox' | 'triage' | 'overview' | 'dashboard' | 'board' | 'daily' | 'workflows' | 'knowledge' | 'followups' | 'ideas' | 'challenger' | 'logs' | 'manager' | 'deploy' | 'toggles' | 'skills' | 'settings'
+export type NavKey = 'inbox' | 'triage' | 'overview' | 'dashboard' | 'board' | 'daily' | 'workflows' | 'knowledge' | 'followups' | 'ideas' | 'challenger' | 'lab' | 'logs' | 'manager' | 'deploy' | 'toggles' | 'skills' | 'settings'
 
 export interface NavItem {
   /** section this item highlights on; null = never highlighted */
@@ -19,6 +19,8 @@ export interface NavItem {
   icon: LucideIcon
   /** pending count shown as a badge (Knowledge) */
   badge?: number
+  /** `data-action` of the link, for the flows that click it (the Lab menu entry) */
+  action?: 'open-lab'
 }
 
 /** Which nav section a pathname belongs to (run pages count as Board, the editor as Workflows); null = none. */
@@ -39,6 +41,7 @@ export function navKeyOf(pathname: string): NavKey | null {
   if (rest.startsWith('/follow-ups')) return 'followups'
   if (rest.startsWith('/ideas')) return 'ideas'
   if (rest.startsWith('/challenger')) return 'challenger'
+  if (rest === '/lab' || rest.startsWith('/lab/')) return 'lab'
   if (rest.startsWith('/logs')) return 'logs'
   if (rest.startsWith('/manager')) return 'manager'
   if (rest.startsWith('/deploy')) return 'deploy'
@@ -77,6 +80,7 @@ const DEFS = {
   followups: { id: 'followups', key: 'followups', label: 'Follow-ups', icon: ListTodoIcon, scope: 'repo', keywords: ['nice to have', 'findings', 'reviewers'] },
   ideas: { id: 'ideas', key: 'ideas', label: 'Ideas', icon: LightbulbIcon, scope: 'repo', keywords: ['spark', 'notes', 'capture', 'brief', 'later'] },
   challenger: { id: 'challenger', key: 'challenger', label: 'Challenger', icon: ChallengerMark as unknown as LucideIcon, scope: 'repo', keywords: ['doubt', 'challenges', 'budget', 'cap', 'evidence', 'fact check'] },
+  lab: { id: 'lab', key: 'lab', label: 'Lab', icon: FlaskConicalIcon, scope: 'repo', action: 'open-lab', keywords: ['experiments', 'trial', 'verdict', 'compare', 'settings', 'self-check'] },
   workflows: { id: 'workflows', key: 'workflows', label: 'Workflows', icon: WorkflowIcon, scope: 'repo', keywords: ['list', 'factories', 'editor'] },
   logs: { id: 'logs', key: 'logs', label: 'Logs', icon: ScrollTextIcon, scope: 'repo', keywords: ['server', 'errors'] },
   manager: { id: 'manager', key: 'manager', label: 'Manager', icon: CompassIcon, scope: 'repo', keywords: ['activity', 'log', 'undo', 'board manager', 'suggestions'] },
@@ -103,6 +107,7 @@ function dest(id: DefId, repo: string | null, badge = 0): NavDestination {
     case 'followups': d.to = repoPath(r!, '/follow-ups'); break
     case 'ideas': d.to = repoPath(r!, '/ideas'); break
     case 'challenger': d.to = repoPath(r!, '/challenger'); break
+    case 'lab': d.to = repoPath(r!, '/lab'); break
     case 'workflows': d.to = repoPath(r!, '/workflows'); break
     case 'logs': d.to = repoPath(r!, '/logs'); break
     case 'manager': d.to = repoPath(r!, '/manager'); break
@@ -129,10 +134,10 @@ const GLOBAL_MORE: DefId[] = ['toggles', 'skills', 'global-settings']
  * Desktop header: a few primary links, the rest in More. Outside a repo More starts with "Back to <last repo>".
  * (The header further moves trailing primary links into More when they do not fit.)
  */
-export function headerNav(repo: string | null, pending = 0, last: LastRepo | null = null, inbox = 0, triage = 0): { primary: NavDestination[]; more: NavDestination[] } {
+export function headerNav(repo: string | null, pending = 0, last: LastRepo | null = null, inbox = 0, triage = 0, lab = false): { primary: NavDestination[]; more: NavDestination[] } {
   if (repo) {
     return {
-      primary: [dest('inbox', null, inbox), dest('triage', repo, triage), dest('board', repo), dest('daily', repo), dest('dashboard', repo), dest('knowledge', repo, pending), dest('followups', repo), dest('ideas', repo), dest('challenger', repo)],
+      primary: [dest('inbox', null, inbox), dest('triage', repo, triage), dest('board', repo), dest('daily', repo), dest('dashboard', repo), dest('knowledge', repo, pending), dest('followups', repo), dest('ideas', repo), dest('challenger', repo), ...(lab ? [dest('lab', repo)] : [])],
       more: REPO_MORE.map((id) => dest(id, repo)),
     }
   }
@@ -143,16 +148,17 @@ export function headerNav(repo: string | null, pending = 0, last: LastRepo | nul
 }
 
 /**
+ * The Lab (`lab`) shows only while its toggle is on, right after Challenger.
  * Phone tab bar: Inbox, Triage, Board, Dashboard + More (the sheet, with Repos and Knowledge) in a repo. Outside a repo: Inbox,
  * Repos, Triage, Dashboard + More (the way back to the last repo, Toggles, Skills and Global settings). Five tabs, with the
  * inbox count on the first and the untriaged count on Triage, so new tickets are one tap away. The More tab shows a dot when
  * something inside the sheet has a badge or news. `sheet` is null when there is no More tab.
  */
-export function tabBarNav(repo: string | null, last: LastRepo | null = null, pending = 0, inbox = 0, triage = 0): { tabs: NavDestination[]; sheet: NavDestination[] | null } {
+export function tabBarNav(repo: string | null, last: LastRepo | null = null, pending = 0, inbox = 0, triage = 0, lab = false): { tabs: NavDestination[]; sheet: NavDestination[] | null } {
   if (repo) {
     return {
       tabs: [dest('inbox', null, inbox), dest('triage', repo, triage), dest('board', repo), dest('dashboard', repo)],
-      sheet: [dest('repos', null), dest('daily', repo), dest('knowledge', repo, pending), dest('followups', repo), dest('ideas', repo), dest('challenger', repo), ...REPO_MORE.map((id) => dest(id, repo))],
+      sheet: [dest('repos', null), dest('daily', repo), dest('knowledge', repo, pending), dest('followups', repo), dest('ideas', repo), dest('challenger', repo), ...(lab ? [dest('lab', repo)] : []), ...REPO_MORE.map((id) => dest(id, repo))],
     }
   }
   return {
@@ -164,9 +170,9 @@ export function tabBarNav(repo: string | null, last: LastRepo | null = null, pen
 export interface PaletteNav { id: string; title: string; icon: LucideIcon; keywords: string[]; to: string; scope: 'repo' | 'global' }
 
 /** Every destination as a palette command (Repos is the palette's own "All repos" command). */
-export function paletteNav(repo: string | null): PaletteNav[] {
+export function paletteNav(repo: string | null, lab = false): PaletteNav[] {
   const ids: DefId[] = repo
-    ? ['inbox', 'triage', 'board', 'daily', 'dashboard', 'knowledge', 'followups', 'ideas', 'challenger', 'workflows', 'logs', 'manager', 'deploy', 'settings', 'toggles', 'skills', 'global-settings']
+    ? ['inbox', 'triage', 'board', 'daily', 'dashboard', 'knowledge', 'followups', 'ideas', 'challenger', ...(lab ? ['lab' as const] : []), 'workflows', 'logs', 'manager', 'deploy', 'settings', 'toggles', 'skills', 'global-settings']
     : ['inbox', 'triage', 'dashboard', 'toggles', 'skills', 'global-settings']
   return ids.map((id) => {
     const d = dest(id, repo)

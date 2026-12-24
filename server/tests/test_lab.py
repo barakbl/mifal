@@ -435,7 +435,8 @@ def test_a_decision_is_one_of_three_and_has_a_note(engine, runner):
 def test_the_count_with_0_1_and_20_counted_trials(engine, runner):
     assert lab.list_experiments(engine, REPO)["count"] == {
         "counted": 0, "with_difference": 0, "expected_false": 0.0,
-        "text": "0 Trials counted, 0 with a difference. Expected false results: 0.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance."}
+        "text": "0 Trials counted, 0 with a difference. Expected false results: 0.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance.",
+        "chance_text": ""}
     counted(engine, "clear")
     one = lab.list_experiments(engine, REPO)["count"]
     assert (one["counted"], one["with_difference"], one["expected_false"]) == (1, 1, 0.1)
@@ -471,6 +472,19 @@ def test_the_count_leaves_out_self_checks_drafts_and_stopped_ones(engine, runner
 def test_the_expected_false_results_round_half_up_without_floats(engine):
     rows = lambda n: [LabExperimentRow(mode="trial", state="counted", verdict="clear") for _ in range(n)]  # noqa: E731
     assert [lab.count(rows(n))["expected_false"] for n in (0, 1, 2, 3, 10, 20, 30)] == [0.0, 0.1, 0.1, 0.2, 0.5, 1.0, 1.5]
+
+
+def test_the_chance_sentence_for_the_page(engine):
+    rows = lambda n: [LabExperimentRow(mode="trial", state="counted", verdict="clear") for _ in range(n)]  # noqa: E731
+    text_of = lambda n: lab.count(rows(n))["chance_text"]  # noqa: E731
+    tail = "to show a difference that is not real."
+    assert text_of(0) == ""
+    assert text_of(1) == "1 Trial counted. By chance alone, about 1 in 20 Trials shows a difference that is not real."
+    assert text_of(7) == f"7 Trials counted. By chance alone, expect 0 or 1 of them {tail}"
+    assert text_of(19) == f"19 Trials counted. By chance alone, expect 0 or 1 of them {tail}"
+    assert text_of(20) == f"20 Trials counted. By chance alone, expect about 1 of them {tail}"
+    assert text_of(30) == f"30 Trials counted. By chance alone, expect about 2 of them {tail}"  # 1.5 rounds half up
+    assert text_of(63) == f"63 Trials counted. By chance alone, expect about 3 of them {tail}"
 
 
 def test_the_list_filters_by_state_newest_first(engine, runner):

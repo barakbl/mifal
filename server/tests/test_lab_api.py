@@ -199,6 +199,28 @@ def test_every_experiment_carries_its_pause_its_money_and_its_jobs(client, on, r
     assert (stopped["state"], stopped["pause_code"], stopped["pause_reason"]) == ("stopped", "", "")
 
 
+def test_the_list_carries_the_money_booked_and_the_tickets_done_of_a_running_trial(client, on, runner):
+    """#1418: a row of the list shows the money and the tickets, so the page asks for no detail per row."""
+    engine = ctx_of(client).engine
+    now = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+    draft = make(client)["id"]
+    running_id = running(client)
+    ended = running(client)
+    lab_budget.add_jobs(engine, running_id, [JobSpec("t1:a", "ticket 1, A", 2.0), JobSpec("t1:b", "ticket 1, B", 2.0)], now)
+    for job in lab_budget.jobs_of(engine, running_id):
+        lab_budget.begin_job(engine, job.id, "api", now)
+        lab_budget.finish_job(engine, job.id, {}, 0.75, "api", now)
+    lab.finish(engine, ended, "clear", {})
+    body = client.get(L).json()
+    items = {i["id"]: i for i in body["items"]}
+    assert items[draft]["spent_usd"] == 0.0 and items[draft]["progress"] is None
+    assert items[running_id]["spent_usd"] == 1.5
+    assert items[running_id]["progress"] == {"tickets": 20, "counted": 0, "left_out": 0}
+    assert items[ended]["state"] == "counted" and items[ended]["progress"] is None
+    assert body["count"]["chance_text"] == "1 Trial counted. By chance alone, about 1 in 20 Trials shows a difference that is not real."
+    assert [i["id"] for i in client.get(L, params={"state": "draft"}).json()["items"]] == [draft]
+
+
 def test_the_lab_hours_are_a_global_setting_that_the_whole_body_put_keeps(client):
     got = client.get("/api/settings").json()
     assert got["lab"] == {"hours": ""}

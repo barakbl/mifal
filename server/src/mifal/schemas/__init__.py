@@ -1072,6 +1072,7 @@ from .lab import LabExperimentDetail as LabExperimentDetail
 from .lab import LabJob as LabJob
 from .lab import LabJobs as LabJobs
 from .lab import LabList as LabList
+from .lab import LabListItem as LabListItem
 from .lab_trial import LabEstimate as LabEstimate
 from .lab_trial import LabEstimateSide as LabEstimateSide
 from .lab_trial import LabEstimateSides as LabEstimateSides

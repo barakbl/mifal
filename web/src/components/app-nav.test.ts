@@ -29,6 +29,9 @@ describe('navKeyOf', () => {
     expect(navKeyOf('/r/web/ideas')).toBe('ideas')
     expect(navKeyOf('/r/web/challenger')).toBe('challenger')
     expect(navKeyOf('/r/web/challenger/budget')).toBe('challenger')
+    expect(navKeyOf('/r/web/lab')).toBe('lab')
+    expect(navKeyOf('/r/web/lab/67')).toBe('lab')
+    expect(navKeyOf('/r/web/lab/new')).toBe('lab')
     expect(navKeyOf('/r/web/settings')).toBe('settings')
     expect(navKeyOf('/nope')).toBeNull()
   })
@@ -144,5 +147,28 @@ describe('isNavActive', () => {
     expect(isNavActive(headerNav('web').primary[2], '/r/web/runs/3/1')).toBe(true)
     expect(isNavActive(headerNav('web').primary[0], '/inbox')).toBe(true)
     expect(isNavActive(headerNav('web').primary[1], '/triage/recent')).toBe(true)
+  })
+})
+
+describe('the Lab entry (#1418)', () => {
+  it('is in no menu while the toggle is off (the default)', () => {
+    expect(headerNav('web').primary.map((i) => i.id)).not.toContain('lab')
+    expect(tabBarNav('web').sheet?.map((i) => i.id)).not.toContain('lab')
+    expect(paletteNav('web').map((n) => n.id)).not.toContain('nav.lab')
+  })
+
+  it('comes right after Challenger in the header, the phone sheet and the palette while it is on, and opens the list', () => {
+    const header = headerNav('web', 0, null, 0, 0, true).primary
+    expect(ids(header).slice(-2)).toEqual(['challenger', 'lab'])
+    expect(header.at(-1)).toMatchObject({ to: '/r/web/lab', label: 'Lab', action: 'open-lab' })
+    const sheet = ids(tabBarNav('web', null, 0, 0, 0, true).sheet ?? [])
+    expect(sheet[sheet.indexOf('challenger') + 1]).toBe('lab')
+    const palette = paletteNav('web', true).map((n) => n.id)
+    expect(palette[palette.indexOf('nav.challenger') + 1]).toBe('nav.lab')
+  })
+
+  it('is never offered outside a repo', () => {
+    expect(ids(headerNav(null, 0, null, 0, 0, true).primary)).not.toContain('lab')
+    expect(paletteNav(null, true).map((n) => n.id)).not.toContain('nav.lab')
   })
 })

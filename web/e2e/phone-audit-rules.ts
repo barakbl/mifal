@@ -180,7 +180,7 @@ export function measureTabBar(): { present: boolean; visible: boolean } {
 // ---- plain logic (vitest: src/phone-audit-rules.test.ts) ----
 
 export interface RouteVisit { label: string; url: string; expect?: string }
-export interface RouteDef { pattern: string; url: string; area: string; tabBar: boolean; redirect?: boolean; featureDirs: string[]; also?: RouteVisit[] }
+export interface RouteDef { pattern: string; url: string; area: string; tabBar: boolean; redirect?: boolean; featureDirs: string[]; also?: RouteVisit[]; /** why no menu, select or popover opens on this page (the audit has nothing to open) */ noOpens?: string }
 
 /** The tab bar is a phone element (`md:hidden`): it shows below 768 px on the pages that do not bring their own chrome. */
 export function expectTabBar(route: RouteDef, widthPx: number): boolean {

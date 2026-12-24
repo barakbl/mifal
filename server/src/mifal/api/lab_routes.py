@@ -60,7 +60,10 @@ def _detail(request: Request, row: Any) -> dict[str, Any]:
 def list_(request: Request, repo: str, state: str | None = None) -> dict[str, Any]:
     _gate(request)
     try:
-        return lab.list_experiments(ctx_of(request).engine, repo, state)
+        engine = ctx_of(request).engine
+        out = lab.list_experiments(engine, repo, state)
+        lab_trial.list_progress(engine, out["items"])
+        return out
     except lab.LabError as exc:
         raise _refused(exc) from exc
 
