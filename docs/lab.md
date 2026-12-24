@@ -394,10 +394,11 @@ tickets left out, and one row per ticket. `mifal lab show ID --ticket N` (`GET .
 that model id and effort when there are at least 5, else the repo's Planner cost normalised to Sonnet times the price ratio of the models. It
 says which one it used, and shows dollars and hours for both sides on every ticket. With no past Planner step it says there is no estimate.
 
-**The self-check.** `mifal lab new --template same-against-same` (`POST` with `{template: "same-against-same", budget_usd?}`) makes a Trial
-with two equal sides: Sonnet at high effort on both, 20 tickets, one look at 20, smallest difference 0.1, a budget of $60. It is the only case
-where equal sides are allowed, it is marked (`self_check: same_against_same`), its plan cannot be edited except the budget, it is not counted
-among the Trials and it is not repeated. It should end with `no_difference_seen`; honest noise of the model can also give `not_proven`.
+**The self-check.** `mifal lab new --template same-against-same` (`POST` with `{template: "same-against-same", model?, effort?, tickets?, budget_usd?}`) makes a Trial
+with two equal sides: by default Sonnet at high effort on both, 20 tickets, one look at 20, smallest difference 0.1, a budget of $60. The wizard (#1423)
+sets the model, the effort, the tickets (10 to 60) and the budget; the one look is the largest of 10, 20 and 30 that fits the tickets, and the sides stay
+equal. It is the only case where equal sides are allowed, it is marked (`self_check: same_against_same`), a draft of it can be edited in those four
+fields and no other, it is not counted among the Trials and it is not repeated. It should end with `no_difference_seen`; honest noise of the model can also give `not_proven`.
 
 **What it does not do.** A Trial writes no run record, ticket, event, brain note or board card, and nothing of it shows in the dashboard
 totals or the Inbox. Images attached to design tickets are not replayed (the same for both sides). The Coder, the reviewers and the blind judge
@@ -431,7 +432,25 @@ The list has four groups, each with its count: **Waits for you** (waiting ones, 
 (running and paused), **Drafts**, and **Ended** (decided, stopped and counted self-checks; 20 rows, then "Show N more of M" for up to 20 more). A row
 shows the number, a state chip, the date of the last change, the question (cut after three lines), one plain status line and the cost against the
 budget. The line above the list is the server's `chance_text`. The page reads the list every 30 seconds and makes no other Lab request.
-With nothing selected, the reading pane says how to read the five verdicts. `/lab/new` shows the two commands that make a draft until the form arrives.
+With nothing selected, the reading pane says how to read the five verdicts. `/lab/new` is the wizard (below).
+
+### The wizard (#1423)
+
+`/lab/new` writes a draft and `/lab/new?edit=ID` ("Edit draft", "Finish the draft") changes one, in four steps on the rail of the timeline: **Question**
+(what to test: two settings of the Planner, or the Lab itself; the question and what is known already), **Two sides** (whether the effort or the model
+differs, side A and side B, and the one setting both share), **What you expect** (the expectation, what the change doing nothing looks like, and the
+smallest difference in points) and **Size and limit** (tickets, 10 to 60, and the most it may spend, above $0 and at most $100: the limits of `lab.py`,
+copied to `web/src/features/lab/limits.json` and kept equal by a test). The self-check has three steps. "Next" checks the step and opens the following one; a
+problem is named next to the field and in a box at the top, and the focus goes to the first bad field. "Back" and "Change" keep the answers. Saving sends
+`POST` (or `PATCH` when editing), spends nothing, shows a notice and opens the draft. A failed save keeps everything and says to try again; it is never
+repeated by itself.
+
+The step is in the address (`?step=N`), one history entry per step, so the browser's Back moves one step. What was typed is kept in the tab
+(`sessionStorage`, per repo and per draft) until the draft is saved. Coming back shows "What you typed before is still here." with "Start over"; Start over
+shows "Form cleared." with "Undo", and the first edit of the fresh form removes that notice so Undo can never replace new text. A blank "What do you know
+already?" is saved as "Nothing known yet.", because a draft needs a written background before approval. A draft the form cannot show without losing
+part of its plan (an Explore, a change of model and effort together) keeps the command `mifal lab edit ID --file ...`; the kind of a draft cannot be
+switched; a replication asks only for its budget.
 
 ## One experiment on the page (#1419)
 
@@ -452,8 +471,8 @@ the Lab and that it is not counted as a Trial. Run folds to "N tickets counted, 
 none, the pane shows the header and one error box, "The result could not be loaded.", with "Try again". The decision, Repeat and the ticket rows are #1422.
 
 - **Draft.** Plan is the current step. Under Approval, "Move to approval" sends `submit` (it spends nothing). A draft that lacks fields says
-  "Still missing: ..." (the server's `missing`) and offers "Finish the draft", which opens `/lab/new?edit=ID`; until the form (#1423) reads it,
-  that address shows `mifal lab edit ID --file ...`.
+  "Still missing: ..." (the server's `missing`) and offers "Finish the draft", which opens `/lab/new?edit=ID`: the wizard (#1423), prefilled and opened at
+  the first step with a gap.
 - **Waiting.** Approval is the current step: one review sheet with what is known, both hypotheses, the one change (A "As it is now" against B "The
   change"), tickets, looks (the planned looks and the end of the plan), the smallest difference worth having, the estimate with its source per
   side, and the most it may spend. "Approve and sign" does not approve: it opens the confirm box, "Spend up to $X?", with the comparison, what is
@@ -476,7 +495,7 @@ turn it on: open Toggles, turn on `mifal-1384-lab`, come back. While the toggles
 ## API and CLI
 
 API under `/api/repos/{repo}/lab/experiments` (contract: `docs/api/1385-lab-experiments/openapi.yaml`): `GET` list (`?state=`,
-with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft), `POST /{id}/submit`,
+with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft; a self-check draft takes `model`, `effort`, `tickets` and `budget_usd`, contract `docs/api/1423-lab-self-check-fields`), `POST /{id}/submit`,
 `/approve`, `/stop`, `/decide`, `/new-version`, and `GET /{id}/tickets/{n}` (#1388: both plans of a ticket, once the Trial has ended). Approve
 answers 409 `error: ... next: ...` while no runner exists for the mode and step.
 Each item of the list also carries `spent_usd` (the money booked so far; money held by a running job is not in it) and `progress` (counts only,

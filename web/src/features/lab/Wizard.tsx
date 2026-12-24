@@ -1,0 +1,326 @@
+import { LoaderCircleIcon } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { HttpError } from '@/lib/api/client'
+import type { LabExperimentDetail } from '@/lib/api/types'
+import { repoPath } from '@/lib/repo'
+import { BackToList, PANE, PANE_TITLE } from './ExperimentPane'
+import { ErrorBox } from './ErrorBox'
+import { useSaveDraft } from './hooks'
+import { StepShell, Timeline } from './Timeline'
+import {
+  BUDGET_HINT, blank, check, dropKept, EFFORT_OPTIONS, firstBad, fromDraft, keptKey, MODEL_OPTIONS, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, writeKept,
+  type StepId, type WizardForm,
+} from './wizardRules'
+import { NumberField, RadioCards, SelectField, TextAreaField } from './WizardFields'
+
+const BTN = 'h-9 px-3 max-md:h-11 pointer-coarse:h-11'
+const NOTICE = 'mt-4 flex items-center justify-between gap-3 rounded-lg border bg-muted/50 p-3 text-sm'
+
+interface Errors { step: number; list: Record<string, string> }
+
+/**
+ * The four-step wizard that writes or edits a draft (#1423, R54, R58). The step is in the address (`?step=N`), one history entry per
+ * step, so the browser's Back moves one step. The typed text is kept in the tab while the owner is away; "Start over" drops it and can
+ * be undone until the first edit of the fresh form.
+ */
+export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: number | null; draft: LabExperimentDetail | null; titleRef: Ref<HTMLHeadingElement> }) {
+  const key = keptKey(repo, edit)
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [params] = useSearchParams()
+  const budgetOnly = !!draft && draft.replicates !== null // a replication keeps the plan of its original
+  const fresh = (): WizardForm => (draft ? fromDraft(draft) ?? blank() : blank())
+  const [start] = useState(() => { const kept = readKept(key); return { form: kept ?? fresh(), kept: kept !== null } })
+  const [form, setForm] = useState<WizardForm>(start.form)
+  const [restored, setRestored] = useState(start.kept)
+  const [cleared, setCleared] = useState<WizardForm | null>(null) // the form "Start over" dropped, for Undo
+  const [errors, setErrors] = useState<Errors | null>(null)
+  const [focusId, setFocusId] = useState<string | null>(null)
+  const [target, setTarget] = useState<number | null>(null) // the step shown while the history entries behind it are rebuilt
+  const dirty = useRef(false) // something was typed or a step was passed: only then the form is kept
+  const arrived = useRef(false)
+  // A step change is under way (its history entries are being written, or the browser is going back): a quick second click is ignored, so
+  // a double click on "Next" opens one step, never skips one, and never writes a second entry for the same step.
+  const moving = useRef(false)
+  const undoRef = useRef<HTMLButtonElement>(null)
+  const save = useSaveDraft(repo, key, edit)
+  const saving = save.isPending
+
+  const all = stepsOf(form)
+  const last = all.length - 1
+  const asked = params.get('step')
+  const urlAt = asked && /^\d+$/.test(asked) ? Math.max(0, Math.min(Number(asked) - 1, form.max, last)) : null
+  const at = budgetOnly ? last : target ?? urlAt ?? Math.min(form.at, last)
+  const depth = (location.state as { wiz?: number } | null)?.wiz ?? 0
+
+  const search = (step: number) => {
+    const p = new URLSearchParams(params)
+    p.set('step', String(step + 1))
+    return `?${p}`
+  }
+  /** Replace the entry with step 1 and push one entry per step up to `to`, so Back goes step by step. */
+  async function rebuild(to: number) {
+    if (budgetOnly) return // one screen: no entries to build
+    moving.current = true
+    setTarget(to)
+    try {
+      await navigate({ search: search(0) }, { replace: true, state: { wiz: 0 } })
+      for (let i = 1; i <= to; i++) await navigate({ search: search(i) }, { state: { wiz: i } })
+    } finally {
+      moving.current = false
+      setTarget(null)
+    }
+  }
+
+  // An address without a step is an arrival: it opens the step the owner left (kept text) or the draft's first gap, with the entries behind it
+  useEffect(() => {
+    if (arrived.current || asked) return
+    arrived.current = true
+    void rebuild(Math.min(start.form.at, stepsOf(start.form).length - 1))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, [])
+
+  // what was typed stays in the tab, with the step it is on
+  useEffect(() => {
+    if (dirty.current) writeKept(key, { ...form, at })
+  }, [form, at, key])
+
+  // a step change moves the focus to the step's heading; errors of another step go
+  // The guard opens only once the new step is in the DOM (not when navigate() resolves: the router applies its state in a transition), and
+  // never while rebuild() is still writing entries (`target`). rebuild() and a failed advance() release it themselves.
+  const seen = useRef(at)
+  useLayoutEffect(() => {
+    if (seen.current === at) return
+    seen.current = at
+    if (target === null) moving.current = false
+  }, [at, target])
+  const was = useRef(at)
+  useEffect(() => {
+    if (was.current === at) return
+    was.current = at
+    document.getElementById('form-step')?.focus()
+    setErrors((e) => (e && e.step === at ? e : null))
+  }, [at])
+  // the focus goes to the first bad field, once it is on screen (after this step change's heading focus)
+  useEffect(() => {
+    if (!focusId) return
+    const el = document.getElementById(focusId)
+    if (el) { el.focus(); setFocusId(null) }
+  }, [focusId, at, errors])
+  useEffect(() => { if (cleared) undoRef.current?.focus() }, [cleared])
+
+  function update(patch: Partial<WizardForm>) {
+    setCleared(null) // the first edit of the fresh form: Undo can no longer replace what was typed. No re-render of the fields: they keep their keys.
+    dirty.current = true
+    setForm((f) => ({ ...f, ...patch }))
+  }
+  function fail(step: number, list: Record<string, string>) {
+    setErrors({ step, list })
+    setFocusId(`f-${Object.keys(list)[0]}`)
+  }
+  function advance(to: number) {
+    moving.current = true
+    dirty.current = true
+    setErrors(null)
+    setForm((f) => ({ ...f, max: Math.max(f.max, to) }))
+    void (async () => {
+      await navigate({ search: search(at) }, { replace: true, state: { wiz: depth } })
+      await navigate({ search: search(to) }, { state: { wiz: depth + 1 } })
+    })().catch((e: unknown) => { moving.current = false; throw e }) // on success the step-change effect releases the guard
+  }
+  /** Back and Change: through the history when it has the entries, else by replacing the address; so the button and the browser agree. */
+  function goTo(to: number) {
+    dirty.current = true
+    setErrors(null)
+    const back = at - to
+    if (back <= 0 || moving.current) return
+    moving.current = true
+    if (depth >= back) void navigate(-back)
+    else void navigate({ search: search(to) }, { replace: true, state: { wiz: Math.max(0, depth - back) } })
+  }
+  function startOver() {
+    const next = { ...fresh(), at: 0, max: 0 }
+    setCleared({ ...form, at })
+    dropKept(key)
+    dirty.current = false
+    setRestored(false)
+    setErrors(null)
+    setForm(next)
+    void navigate({ search: search(0) }, { replace: true, state: { wiz: 0 } })
+  }
+  function undo() {
+    if (!cleared) return
+    setForm(cleared)
+    setRestored(true)
+    dirty.current = true
+    void rebuild(Math.min(cleared.at, stepsOf(cleared).length - 1))
+    setCleared(null)
+  }
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (saving || moving.current) return // a second press while a save runs or a step changes sends nothing
+    const own = check(all[at], form)
+    if (Object.keys(own).length) return fail(at, own)
+    if (at < last) return advance(at + 1)
+    const bad = budgetOnly ? null : firstBad(form)
+    if (bad) {
+      goTo(bad.step)
+      return fail(bad.step, bad.errors)
+    }
+    setErrors(null)
+    save.mutate(toBody(form, draft), {
+      onSuccess: (d) => {
+        toast('Draft saved. Nothing was spent.')
+        void navigate(repoPath(repo, `/lab/${d.id}`))
+      },
+    })
+  }
+
+  const title = edit !== null ? `Edit the draft of experiment ${edit}` : 'New experiment'
+  const shown = errors && errors.step === at ? errors.list : {}
+  const problems = Object.keys(shown).length
+  const notDraft = save.error instanceof HttpError && save.error.status === 409
+
+  return (
+    <div className={PANE} data-testid="lab-new">
+      <BackToList repo={repo} />
+      {budgetOnly ? null : <p data-testid="wizard-step-count" className="mt-2 text-sm text-muted-foreground md:mt-0">Step {at + 1} of {all.length}</p>}
+      <h2 ref={titleRef} tabIndex={-1} className={PANE_TITLE}>{title}</h2>
+      <p className="mt-2 text-muted-foreground">This makes a draft. It runs only after you approve it.</p>
+      {restored ? (
+        <div role="status" id="restored" className={NOTICE}>
+          <span>What you typed before is still here.</span>
+          <Button id="start-over" type="button" variant="outline" onClick={startOver} disabled={saving} className={BTN}>Start over</Button>
+        </div>
+      ) : null}
+      {cleared ? (
+        <div role="status" id="form-cleared" className={NOTICE}>
+          <span>Form cleared.</span>
+          <Button id="undo-clear" ref={undoRef} type="button" variant="outline" onClick={undo} disabled={saving} className={BTN}>Undo</Button>
+        </div>
+      ) : null}
+      <Timeline testId="wizard-steps">
+        {(budgetOnly ? [last] : all.map((_, i) => i)).map((i) => {
+          const id = all[i]
+          if (i < at) {
+            return (
+              <StepShell key={id} id={id} kind="done">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3">
+                  <div className="min-w-0">
+                    <h3 className="text-base leading-6 font-semibold">{TITLES[id]}</h3>
+                    <p data-testid={`wizard-summary-${id}`} className="text-base text-muted-foreground [overflow-wrap:anywhere]">{summary(id, form)}</p>
+                  </div>
+                  <Button id={`change-${id}`} type="button" variant="outline" aria-label={`Change: ${TITLES[id]}`} onClick={() => goTo(i)} disabled={saving} className={BTN}>Change</Button>
+                </div>
+              </StepShell>
+            )
+          }
+          if (i > at) {
+            return (
+              <StepShell key={id} id={id} kind="next"><h3 className="text-base leading-6 font-semibold text-muted-foreground">{TITLES[id]}</h3></StepShell>
+            )
+          }
+          return (
+            <StepShell key={id} id={id} kind="current">
+              <h3 id="form-step" tabIndex={-1} className="scroll-mt-20 text-base leading-6 font-semibold outline-none">{TITLES[id]}</h3>
+              <form id="wizard" noValidate onSubmit={submit} className="mt-3 grid gap-4">
+                {problems ? (
+                  <p id="form-problem" role="alert" className="rounded-lg border border-destructive p-4">{problems === 1 ? 'One answer needs a change.' : `${problems} answers need a change.`}</p>
+                ) : save.isError && at === last ? (
+                  <ErrorBox
+                    title="The draft was not saved."
+                    hint={notDraft ? 'This experiment is not a draft any more, so it cannot be changed here.' : 'Everything you wrote is still here. Try to save again.'}
+                    message={save.error.message}
+                  />
+                ) : null}
+                <StepFields id={id} form={form} update={update} errors={shown} edit={edit !== null} saving={saving} draft={budgetOnly ? draft : null} />
+                <div className="flex flex-wrap gap-2">
+                  <Button id={i === last ? 'save-draft' : 'next-step'} type="submit" disabled={saving} className={BTN}>
+                    {saving ? <><LoaderCircleIcon aria-hidden className="animate-spin" />Saving draft</> : save.isError && i === last ? 'Try again' : i === last ? 'Save draft' : 'Next'}
+                  </Button>
+                  {i > 0 && !budgetOnly ? <Button id="previous-step" type="button" variant="outline" onClick={() => goTo(i - 1)} disabled={saving} className={BTN}>Back</Button> : null}
+                </div>
+              </form>
+            </StepShell>
+          )
+        })}
+      </Timeline>
+    </div>
+  )
+}
+
+function StepFields({ id, form, update, errors, edit, saving, draft }: {
+  id: StepId; form: WizardForm; update: (p: Partial<WizardForm>) => void; errors: Record<string, string>; edit: boolean; saving: boolean
+  /** a replication: its plan is fixed, only the budget is asked */
+  draft: LabExperimentDetail | null
+}) {
+  const self = form.kind === 'self_check'
+  if (id === 'kind') {
+    return (
+      <>
+        <RadioCards
+          name="kind" legend="What do you want to test?" value={form.kind} onChange={(v) => update({ kind: v as WizardForm['kind'] })}
+          disabledValue={edit ? (self ? 'planner' : 'self_check') : undefined}
+          options={[
+            { value: 'planner', title: 'Two settings of the Planner', text: 'A Trial: both settings plan the same tickets, and the Lab compares the plans.' },
+            { value: 'self_check', title: 'The Lab itself', text: 'A self-check: both sides are equal, so the Lab should find no difference.' },
+          ]}
+        />
+        {self ? null : (
+          <>
+            <TextAreaField name="question" label="Your question" rows={2} value={form.question} onChange={(v) => update({ question: v })} hint="One sentence that can be answered with yes or no." error={errors.question} />
+            <TextAreaField name="background" label="What do you know already?" optional rows={3} value={form.background} onChange={(v) => update({ background: v })} />
+          </>
+        )}
+      </>
+    )
+  }
+  if (id === 'sides') {
+    if (self) {
+      return (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <SelectField name="model" label="Model on both sides" value={form.model} onChange={(v) => update({ model: v })} options={MODEL_OPTIONS} />
+          <SelectField name="effort" label="Effort on both sides" value={form.effort} onChange={(v) => update({ effort: v })} options={EFFORT_OPTIONS} />
+        </div>
+      )
+    }
+    const own = form.field === 'model' ? MODEL_OPTIONS : EFFORT_OPTIONS
+    return (
+      <>
+        <RadioCards
+          name="field" legend="What is different between A and B?" row value={form.field} onChange={(v) => update({ field: v as WizardForm['field'], ...sidesFor(v as WizardForm['field']) })}
+          options={[{ value: 'effort', title: 'The effort' }, { value: 'model', title: 'The model' }]}
+        />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <SelectField name="a" label="A, as it is now" value={form.a} onChange={(v) => update({ a: v })} options={own} />
+          <SelectField name="b" label="B, the change" value={form.b} onChange={(v) => update({ b: v })} options={own} error={errors.b} />
+        </div>
+        {form.field === 'model'
+          ? <SelectField name="effort" label="Effort on both sides" value={form.effort} onChange={(v) => update({ effort: v })} options={EFFORT_OPTIONS} />
+          : <SelectField name="model" label="Model on both sides" value={form.model} onChange={(v) => update({ model: v })} options={MODEL_OPTIONS} />}
+      </>
+    )
+  }
+  if (id === 'expect') {
+    return (
+      <>
+        <TextAreaField name="h1" label="What do you expect?" rows={2} value={form.h1} onChange={(v) => update({ h1: v })} hint="Written down first, so the result cannot change your mind about it." error={errors.h1} />
+        <TextAreaField name="h0" label="What if the change does nothing?" rows={2} value={form.h0} onChange={(v) => update({ h0: v })} error={errors.h0} />
+        <NumberField name="min_difference" label="Smallest difference worth having" after="points" value={form.min_difference} onChange={(v) => update({ min_difference: v })} error={errors.min_difference} hint="In file match: how well the files named in the plan fit the files that were merged." />
+      </>
+    )
+  }
+  return (
+    <>
+      {draft ? <p className="text-sm text-muted-foreground">This repeats experiment {draft.replicates}, so its plan stays as it was. Only the most it may spend can change.</p> : null}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {draft ? null : <NumberField name="tickets" label="Number of tickets" value={form.tickets} onChange={(v) => update({ tickets: v })} error={errors.tickets} hint={TICKETS_HINT} disabled={saving} />}
+        <NumberField name="budget_usd" label="Most it may spend" before="$" value={form.budget_usd} onChange={(v) => update({ budget_usd: v })} error={errors.budget_usd} hint={BUDGET_HINT} disabled={saving} />
+      </div>
+      <p className="text-sm text-muted-foreground">The draft shows an estimate in dollars and hours. Saving it spends nothing.</p>
+    </>
+  )
+}

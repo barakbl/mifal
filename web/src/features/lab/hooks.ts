@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFeatureOff } from '@/features/challenger/hooks'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { LabExperimentDetail } from '@/lib/api/types'
+import { dropKept, type DraftBody } from './wizardRules'
 
 /**
  * The Lab's list, read again every 30 s like the Challenger's. `enabled` is true only once the toggle is known to be on, so a Lab
@@ -70,3 +71,20 @@ function useMove(repo: string, id: number, call: (repo: string, id: number) => P
 
 export const useSubmitExperiment = (repo: string, id: number) => useMove(repo, id, api.submitLabExperiment)
 export const useApproveExperiment = (repo: string, id: number) => useMove(repo, id, api.approveLabExperiment)
+
+/**
+ * Save the wizard's form as a draft: a new one, or a change of draft `editId`. The answer is stored, the list is read again and the kept
+ * text goes, in `onSuccess` of the mutation itself, so it also happens when the owner left the page while the request ran. A save is
+ * never repeated by itself (d6): the owner presses "Try again".
+ */
+export function useSaveDraft(repo: string, key: string, editId: number | null) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: DraftBody) => (editId === null ? api.createLabExperiment(repo, body) : api.editLabExperiment(repo, editId, body)),
+    onSuccess: (detail) => {
+      qc.setQueryData(qk.labExperiment(repo, detail.id), detail)
+      void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
+      dropKept(key)
+    },
+  })
+}

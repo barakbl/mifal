@@ -6,6 +6,10 @@ export const labApi = {
   getLabExperiments: (repo: string) => req<LabList>('GET', r(repo, '/lab/experiments')),
   /** One experiment with its plan, estimate, sides and, for a draft, what it lacks. */
   getLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('GET', r(repo, `/lab/experiments/${id}`)),
+  /** A new draft; it spends nothing (docs/api/1385-lab-experiments, 1423-lab-self-check-fields). A 422 names what is refused. */
+  createLabExperiment: (repo: string, body: Record<string, unknown>) => req<LabExperimentDetail>('POST', r(repo, '/lab/experiments'), body),
+  /** Change a draft: the fields given. A 409 says the experiment is not a draft any more. */
+  editLabExperiment: (repo: string, id: number, body: Record<string, unknown>) => req<LabExperimentDetail>('PATCH', r(repo, `/lab/experiments/${id}`), body),
   /** A complete draft waits for the owner's approval (a 422 names what is missing). Spends nothing. */
   submitLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/submit`)),
   /** Locks the plan and lets the experiment spend up to its budget. The default does not skip the wait for tickets. */
