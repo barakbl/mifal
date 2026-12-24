@@ -13,6 +13,7 @@ AttentionKind = Literal[
     "more_time",  # #1405: a long step asks for more time (the run page or the Attention page answers)
     "challenger_action",  # #1217: the Challenger did something itself; Undo is the action
     "tip_compare",  # #1309: the effort comparison has enough runs in each hard group
+    "lab",  # #1424: an experiment waits for approval, or has a verdict and no decision
 ]
 AttentionAction = Literal[
     "answer", "fix_environment", "retry_merge", "retry_run", "mark_reviewed", "approve_brain", "fix_deploy", "fix_setup",
@@ -26,6 +27,8 @@ AttentionAction = Literal[
     "stub_orphaned",  # stub (#651): its waited-on ticket closed without merging; the options are the buttons
     "review_challenge",  # challenge (#1208): a Challenger card waits for the owner
     "undo_challenger_action",  # challenger_action (#1217): the notice carries Undo
+    "review_experiment",  # lab (#1424): an experiment waits for approval: opens its approval
+    "read_verdict",  # lab (#1424): an experiment ended and waits for a decision: opens its result
 ]
 
 
@@ -77,6 +80,19 @@ class AttentionChallenger(BaseModel):
     request_count: int = 0  # `requests`: how many requests of the card wait for an answer
 
 
+class AttentionLab(BaseModel):
+    """#1424: what the Inbox needs to draw a `lab` item without a Lab request."""
+
+    experiment_id: int
+    question: str = ""
+    budget_usd: float | None = None
+    spent_usd: float = 0.0
+    verdict: Literal["clear", "leaning", "no_difference_seen", "worse", "not_proven"] | None = None
+    result: dict | None = None
+    change: dict | None = None
+    min_difference: float | None = None
+
+
 class AttentionItem(BaseModel):
     """One thing that waits for the owner. The shape is shared by the inbox, the tab title and Telegram: keep it stable."""
 
@@ -110,6 +126,8 @@ class AttentionItem(BaseModel):
     coder_model: ModelEffort | None = None
     #: `challenge` and `challenger_action` items (#1203)
     challenger: AttentionChallenger | None = None
+    #: `lab` items (#1424)
+    lab: AttentionLab | None = None
 
 
 class AttentionCounts(BaseModel):

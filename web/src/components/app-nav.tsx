@@ -20,7 +20,7 @@ export interface NavItem {
   /** pending count shown as a badge (Knowledge) */
   badge?: number
   /** `data-action` of the link, for the flows that click it (the Lab menu entry) */
-  action?: 'open-lab'
+  action?: 'open-lab' | 'open-attention'
 }
 
 /** Which nav section a pathname belongs to (run pages count as Board, the editor as Workflows); null = none. */
@@ -70,7 +70,7 @@ type Def = Omit<NavDestination, 'to' | 'badge'>
  * derived from it by the functions below (order here is the order in More and the sheet).
  */
 const DEFS = {
-  inbox: { id: 'inbox', key: 'inbox', label: 'Inbox', icon: InboxIcon, scope: 'global', keywords: ['needs me', 'attention', 'waiting', 'questions', 'review'] },
+  inbox: { id: 'inbox', key: 'inbox', label: 'Inbox', icon: InboxIcon, scope: 'global', action: 'open-attention', keywords: ['needs me', 'attention', 'waiting', 'questions', 'review'] },
   triage: { id: 'triage', key: 'triage', label: 'Triage', icon: ListChecksIcon, scope: 'global', keywords: ['new issues', 'incoming', 'tickets', 'suggestion', 'board', 'recently triaged', 'undo'] },
   repos: { id: 'repos', key: 'overview', label: 'Repos', icon: LayoutGridIcon, scope: 'global', keywords: ['overview', 'home', 'list'] },
   board: { id: 'board', key: 'board', label: 'Board', icon: KanbanSquareIcon, scope: 'repo', keywords: ['home', 'issues', 'kanban'] },

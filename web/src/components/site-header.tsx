@@ -4,6 +4,7 @@ import { useCommandStore } from '@/app/commands'
 import { useLastRepo } from '@/components/app-nav'
 import { AppNav } from '@/components/header-nav'
 import { Logo, LogoMark } from '@/components/logo'
+import { useLabOn } from '@/features/lab/toggle'
 import { RepoSwitcher } from '@/components/repo-switcher'
 import { RuntimePill } from '@/components/runtime-pill'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -29,15 +30,17 @@ export function SiteHeader() {
   // the logo opens the Ideas page: of this repo, or of the last one while outside a repo (none yet: all repos)
   const lastRepo = useLastRepo()
   const ideasRepo = repo ?? lastRepo
+  // with the Lab on, the logo opens the Attention page (the Inbox), where its entries wait (#1424)
+  const labOn = useLabOn() === true
   const dailyPath = repo ? repoPath(repo, '/daily') : null
   const onDaily = dailyPath != null && (pathname === dailyPath || pathname.startsWith(`${dailyPath}/`))
   return (
     <header className="sticky top-0 z-30 -ml-(--safe-left) -mr-(--safe-right) border-b pt-(--safe-top) pr-(--safe-right) pl-(--safe-left) bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-14 max-w-[100rem] flex-nowrap items-center gap-2 px-4 sm:px-6">
         <Link
-          to={ideasRepo ? repoPath(ideasRepo, '/ideas') : '/'}
-          data-action="nav"
-          aria-label={ideasRepo ? 'mifal: Ideas' : 'mifal: all repos'}
+          to={labOn ? '/inbox' : ideasRepo ? repoPath(ideasRepo, '/ideas') : '/'}
+          data-action={labOn ? 'home' : 'nav'}
+          aria-label={labOn ? 'mifal: Inbox' : ideasRepo ? 'mifal: Ideas' : 'mifal: all repos'}
           className="-ml-1 flex shrink-0 items-center rounded-md px-1 py-2 outline-offset-2"
         >
           <Logo className="max-md:hidden" />

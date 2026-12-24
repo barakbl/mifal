@@ -21,6 +21,7 @@ import { useView } from '../lib/context'
 import { useWorkflowType } from '../lib/queries'
 import { WorkflowTypeIcon } from '@/lib/workflow-style'
 import { VersionMenu } from './VersionMenu'
+import { useLabOn } from '@/features/lab/toggle'
 import { usePersistence, type SaveStatus } from '../persistence'
 import { countIssues } from '../model/validation'
 
@@ -145,6 +146,7 @@ export function ValidationPill() {
 export function TopBar() {
   const repo = useRepoId()
   const p = usePersistence()
+  const labOn = useLabOn() === true
   const { readOnly } = useView()
   const actions = useEditorActions()
   // Below xl the bar does not hold the board link, redo, auto-layout and the theme switch beside the title (44 px each on a touch screen,
@@ -201,7 +203,7 @@ export function TopBar() {
           <ArrowLeft />
         </Link>
       </Tip>
-      <Link to="/" onClick={(e) => { e.preventDefault(); p.go('/') }} aria-label="mifal: all repos" className="hidden items-center rounded-md px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 xl:flex">
+      <Link to={labOn ? '/inbox' : '/'} onClick={(e) => { e.preventDefault(); p.go(labOn ? '/inbox' : '/') }} data-action={labOn ? 'home' : undefined} aria-label={labOn ? 'mifal: Inbox' : 'mifal: all repos'} className="hidden items-center rounded-md px-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 xl:flex">
         <Logo />
       </Link>
       <RepoSwitcher className="hidden h-8 max-w-48 shrink-0 lg:inline-flex" />
