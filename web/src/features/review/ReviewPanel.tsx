@@ -30,7 +30,7 @@ export function ReviewPanel({ open, onOpenChange, title, onDone, ...form }: Revi
         side="right"
         showCloseButton={false}
         data-testid="review-panel"
-        className="w-full! max-w-none! gap-0 p-0 sm:w-[min(640px,100vw)]!"
+        className="w-full! max-w-none! gap-0 p-0 data-[side=right]:right-0! data-[side=right]:pr-(--safe-right) sm:w-[min(640px,100vw)]!"
       >
         <div className="flex shrink-0 items-start gap-3 border-b p-4 sm:px-5">
           <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-brand/12 text-brand"><MessageSquareMoreIcon className="size-4" aria-hidden /></span>

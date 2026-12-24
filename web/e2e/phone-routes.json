@@ -103,7 +103,7 @@
         {
           "label": "Run drawer (phone)",
           "click": [
-            "[data-testid=\"mobile-run-row\"]"
+            "[data-testid=\"mobile-run-row\"] span.truncate"
           ],
           "expect": "[data-testid=\"run-drawer\"]",
           "below": 768
@@ -228,6 +228,14 @@
             "[data-testid=\"board-more\"]"
           ],
           "expect": "[data-testid=\"board-toolbar-more\"]"
+        },
+        {
+          "label": "Merge manager",
+          "click": [
+            "[data-testid=\"board-more\"]",
+            "[data-testid=\"board-merge\"]"
+          ],
+          "expect": "[role=\"dialog\"]"
         },
         {
           "label": "Answer a waiting card (phone)",
@@ -481,7 +489,7 @@
       "featureDirs": [
         "web/src/features/followups/"
       ],
-      "noOpens": "its chat (the Ask button) is a feature toggle that is off in the seed, and the notice only links to Toggles"
+      "noOpens": "the seed runs the page without the grouped-follow-ups feature, so Create ticket files the ticket at once (nothing opens) and the dialogs of the grouped page are not there; its chat (the Ask button) is off as well, and the notice only links to Toggles"
     },
     {
       "pattern": "/r/:repo/ideas",

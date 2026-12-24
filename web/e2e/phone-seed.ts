@@ -66,6 +66,12 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
     }
   } else notes.push(`could not start a daily: ${started.status()}`)
   if (!dailyId) notes.push('no daily: /dailies/{id} and /daily/{id} show their not-found state')
+  // the merge manager is on, so the board shows its "Merge manager" button (and its dialog is audited); last, so the runs above finish as before
+  try {
+    const settings = await (await request.get('/api/settings')).json()
+    const put = await request.put('/api/settings', { data: { ...settings, merge_manager: true } })
+    if (!put.ok()) notes.push(`could not turn the merge manager on: ${put.status()}: the board has no Merge button`)
+  } catch (e) { notes.push(`could not turn the merge manager on: ${String(e)}`) }
   return { dailyId, notes }
 }
 

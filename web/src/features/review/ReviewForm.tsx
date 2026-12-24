@@ -631,7 +631,7 @@ function ReviewFormBody({
         {!answer.isPending && <kbd className="ml-1 hidden rounded bg-primary-foreground/15 px-1 font-sans text-[10px] font-medium sm:inline" aria-hidden>{SEND_HINT}</kbd>}
       </Button>
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-        <Button ref={closeBtn} variant="outline" className="max-md:h-11 max-sm:px-2" onClick={() => setConfirm('close')} disabled={busy} data-testid="review-close">
+        <Button ref={closeBtn} variant="outline" className="max-md:h-11 max-sm:h-auto max-sm:min-h-11 max-sm:px-2 max-sm:py-1.5 max-sm:whitespace-normal" onClick={() => setConfirm('close')} disabled={busy} data-testid="review-close">
           <XIcon /> Close: nothing to do
         </Button>
         <Button variant="outline" className="max-md:h-11 max-sm:px-2 sm:border-transparent sm:bg-transparent sm:shadow-none" onClick={() => setConfirm('backlog')} disabled={busy} data-testid="review-backlog">

@@ -28,7 +28,7 @@ export function RunSheet({ ticket, seq, open, onOpenChange }: RunSheetProps) {
         side="right"
         showCloseButton={false}
         data-testid="run-sheet"
-        className="w-full! max-w-none! gap-0 p-0 sm:w-[min(880px,100vw)]!"
+        className="w-full! max-w-none! gap-0 p-0 data-[side=right]:right-0! data-[side=right]:pr-(--safe-right) sm:w-[min(880px,100vw)]!"
       >
         <SheetTitle className="sr-only">{ticket === 'explore' ? 'Explore run' : `Issue #${ticket}`}, run {seq}</SheetTitle>
         <SheetDescription className="sr-only">Steps, timings, traces and results of this run.</SheetDescription>

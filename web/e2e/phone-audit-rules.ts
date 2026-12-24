@@ -161,7 +161,7 @@ export function measureClipped(scope?: string | null): Measured[] {
       let hidden = false
       for (let p: HTMLElement | null = n.parentElement; p && p !== el.parentElement; p = p.parentElement) {
         const cs = getComputedStyle(p)
-        if (cs.position === 'absolute' || cs.position === 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || cs.overflowX === 'hidden' || cs.overflowX === 'clip' || (p !== el && (p.clientWidth <= 1 || p.clientHeight <= 1))) { hidden = true; break }
+        if (cs.position === 'absolute' || cs.position === 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || cs.overflowX === 'hidden' || cs.overflowX === 'clip' || (p !== el && cs.display !== 'inline' && (p.clientWidth <= 1 || p.clientHeight <= 1))) { hidden = true; break }
       }
       if (hidden) continue
       const range = document.createRange()

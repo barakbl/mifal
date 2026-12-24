@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
-  ArrowLeft, CircleAlert, CircleCheck, Keyboard, KanbanSquare, LayoutDashboard, Map as MapIcon, MessageSquare, MoreHorizontal,
+  ArrowLeft, CircleAlert, CircleCheck, Home, Keyboard, KanbanSquare, LayoutDashboard, Map as MapIcon, MessageSquare, MoreHorizontal,
   Power, Redo2, Settings2, TriangleAlert, Undo2, Undo as RevertIcon, Upload,
 } from 'lucide-react'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -14,7 +14,7 @@ import { repoPath, useRepoId, workflowBoardPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useEditorActions } from '../actions'
 import { useEditor } from '../lib/context'
-import { MOD_LABEL, useMediaQuery } from '../lib/hooks'
+import { MOD_LABEL, useIsMobile, useMediaQuery } from '../lib/hooks'
 import { useIssues } from '../lib/queries'
 import { useEditorUi } from '../lib/ui-store'
 import { useView } from '../lib/context'
@@ -150,6 +150,7 @@ export function TopBar() {
   // Below xl the bar does not hold the board link, redo, auto-layout and the theme switch beside the title (44 px each on a touch screen,
   // they ran past the right edge at 951 px, and Publish with them): they go into "More actions", as on a phone.
   const compact = useMediaQuery('(max-width: 1279px)')
+  const isMobile = useIsMobile()
   const canUndo = useEditor((s) => s.past.length > 0)
   const canRedo = useEditor((s) => s.future.length > 0)
   const minimap = useEditorUi((s) => s.minimap)
@@ -192,7 +193,7 @@ export function TopBar() {
     <header
       // the status pill and the rounded corners of a phone: the bar starts below the top inset and keeps clear of the side insets.
       // On a phone the name and the version go on a second row: two 44 px rows do not fit in one 56 px bar.
-      className="flex min-h-[calc(3.5rem+var(--safe-top))] shrink-0 flex-wrap items-center gap-1 border-b bg-background pt-(--safe-top) pr-[max(0.5rem,var(--safe-right))] pl-[max(0.5rem,var(--safe-left))] md:h-[calc(3rem+var(--safe-top))] md:flex-nowrap md:gap-1.5 md:pr-[max(0.75rem,var(--safe-right))] md:pl-[max(0.75rem,var(--safe-left))]"
+      className="flex min-h-[calc(3.5rem+var(--safe-top))] shrink-0 flex-wrap items-center gap-1 border-b bg-background pt-(--safe-top) pr-[max(0.5rem,var(--safe-right))] pl-[max(0.5rem,var(--safe-left))] md:h-[calc(3rem+var(--safe-top))] md:min-h-0 md:flex-nowrap md:gap-1.5 md:pr-[max(0.75rem,var(--safe-right))] md:pl-[max(0.75rem,var(--safe-left))]"
       data-testid="editor-topbar"
     >
       <Tip label="Back to workflows">
@@ -275,6 +276,9 @@ export function TopBar() {
         <DropdownMenuContent align="end" className="w-60 min-w-56">
           <DropdownMenuItem data-testid="details-menu" className="min-h-11 md:min-h-0" onClick={() => p.setDetailsOpen(true)}><Settings2 /> Workflow details…</DropdownMenuItem>
           {compact && (
+            <DropdownMenuItem data-testid="home-menu" className="min-h-11" onClick={() => p.go('/')}><Home /> All repos</DropdownMenuItem>
+          )}
+          {compact && (
             <DropdownMenuItem data-testid="board-menu" className="min-h-11" onClick={() => p.go(boardPath)}><KanbanSquare /> Open board</DropdownMenuItem>
           )}
           {!readOnly && latestInactive && p.latestVersion != null && (
@@ -292,7 +296,7 @@ export function TopBar() {
           {!readOnly && (
             <DropdownMenuItem data-testid="discard-menu" className="min-h-11 md:min-h-0" disabled={!p.hasDraft} onClick={() => p.setConfirmDiscardOpen(true)}><RevertIcon /> Discard draft</DropdownMenuItem>
           )}
-          {!compact && (
+          {!isMobile && (
             <DropdownMenuItem onClick={actions.toggleMinimap}><MapIcon /> {minimap ? 'Hide' : 'Show'} minimap</DropdownMenuItem>
           )}
           <DropdownMenuItem className="min-h-11 md:min-h-0" onClick={actions.showShortcuts}><Keyboard /> Keyboard shortcuts <DropdownMenuShortcut>?</DropdownMenuShortcut></DropdownMenuItem>

@@ -176,6 +176,11 @@ test.describe('a label wider than its button (#1376)', () => {
     expect(found).toHaveLength(1)
     expect(found[0].detail).toContain('Merge 3 notes now')
   })
+  test('a label wrapped in an inline span still spills out', async ({ page }) => {
+    await page.setContent(`<!doctype html><html><head>${STYLE}</head><body>${row('<button style="flex:1 1 0;min-width:44px;white-space:nowrap;overflow:visible"><span>Merge 3 notes now</span></button>')}</body></html>`)
+    const found = await page.evaluate(measureClipped, null)
+    expect(found).toHaveLength(1)
+  })
   test('a button that holds its label passes', async ({ page }) => {
     await page.setContent(`<!doctype html><html><head>${STYLE}</head><body>${row('<button style="flex:none;white-space:nowrap">Merge 3 notes now</button>')}</body></html>`)
     expect(await page.evaluate(measureClipped, null)).toEqual([])
