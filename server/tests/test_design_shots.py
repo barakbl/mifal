@@ -33,8 +33,10 @@ def test_the_plan_is_every_state_by_viewport_and_theme():
         "#screen=main-screen&state=empty", "#screen=main-screen&state=error", "#screen=detail",
     ]
     combos = shots.matrix(items)
-    assert len(combos) == 3 * 2 * 2
-    assert {(v, t) for _, v, t in combos} == {("360", "light"), ("360", "dark"), ("desktop", "light"), ("desktop", "dark")}
+    assert len(combos) == 3 * 5  # 360 and desktop in light and dark, the open iPhone in light only (#1377)
+    assert {(v, t) for _, v, t in combos} == {
+        ("360", "light"), ("360", "dark"), ("iphone-open", "light"), ("desktop", "light"), ("desktop", "dark"),
+    }
 
 
 def test_slugs_are_safe_and_names_that_collide_stay_apart():
@@ -86,7 +88,7 @@ def test_take_shots_writes_every_state_viewport_and_theme_to_the_index(tmp_path,
     monkeypatch.setattr(shots, "SHOOTER", _fake_shooter)
     design = tmp_path / "design"
     index = run(shots.take_shots(design, "a", "v1", parse_brief_markdown(BRIEF)))
-    assert index["status"] == "ok" and len(index["shots"]) == 12
+    assert index["status"] == "ok" and len(index["shots"]) == 15 and index["touch"] is True
     assert shots.read_index(design, "a", "v1")["shots"] == index["shots"]
     for s in index["shots"]:
         assert ds.shot_file(design, "a", "v1", s["viewport"], s["theme"], s["file"]) is not None
@@ -140,6 +142,17 @@ def test_a_screenshot_is_served_as_a_png_and_nothing_else(api, project):
     assert api.get(f"{url}/360/light/link--default.png").status_code == 404
 
 
+def test_the_open_iphone_shot_is_served_in_light_and_there_is_none_in_dark(api, project):
+    folder = _shots_dir(project) / "iphone-open-light"
+    folder.mkdir(parents=True)
+    (folder / "main--default.png").write_bytes(shots.TINY_PNG)
+    url = f"{R}/issues/5/design/options/a/versions/v1/screenshots"
+    ok = api.get(f"{url}/iphone-open/light/main--default.png")
+    assert ok.status_code == 200 and ok.headers["content-type"] == "image/png" and ok.content == shots.TINY_PNG
+    assert api.get(f"{url}/iphone-open/dark/main--default.png").status_code == 404
+    assert api.get(f"{url}/iphone-closed/light/main--default.png").status_code == 404  # a Focus view size only: no shots
+
+
 def test_the_shots_state_is_none_before_any_shot(api):
     r = api.get(f"{R}/issues/5/design/options/a/versions/v1/screenshots")
     assert r.status_code == 200 and r.json()["status"] == "none" and r.json()["shots"] == []
@@ -152,7 +165,7 @@ def _png_width(path) -> int:
 
 
 @needs_chromium
-def test_the_demo_is_shot_at_360_and_desktop_in_both_themes(tmp_path, monkeypatch):
+def test_the_demo_is_shot_at_360_iphone_open_and_desktop(tmp_path, monkeypatch):
     monkeypatch.setattr(shots, "SHOOTER", None)  # the real Chromium
     design = tmp_path / "design"
     v1 = design / "options" / "a" / "v1"
@@ -171,7 +184,7 @@ def test_the_demo_is_shot_at_360_and_desktop_in_both_themes(tmp_path, monkeypatc
     (v1 / "app.js").write_text(_FAKE_APP_JS)
     index = run(shots.take_shots(design, "a", "v1", brief))
     assert index["status"] == "ok", index["error"]
-    assert len(index["shots"]) == 12 and all(s["reached"] for s in index["shots"])
+    assert len(index["shots"]) == 15 and all(s["reached"] for s in index["shots"])
     narrow = ds.shot_file(design, "a", "v1", "360", "light", "main-screen--empty.png")
     wide = ds.shot_file(design, "a", "v1", "desktop", "light", "main-screen--empty.png")
     assert narrow is not None and wide is not None and narrow.stat().st_size > 0
@@ -179,7 +192,7 @@ def test_the_demo_is_shot_at_360_and_desktop_in_both_themes(tmp_path, monkeypatc
     assert ds.shot_file(design, "a", "v1", "360", "dark", "detail--default.png") is not None
     # a state the demo cannot show is still shot, and flagged
     again = run(shots.take_shots(design, "a", "v1", parse_brief_markdown("# T\n\n## Screens\n- **Detail**\n  - Nope\n")))
-    assert again["status"] == "ok" and [s["reached"] for s in again["shots"]] == [False] * 4
+    assert again["status"] == "ok" and [s["reached"] for s in again["shots"]] == [False] * 5
 
 
 def test_the_shot_script_hides_the_demos_state_switcher():
@@ -244,3 +257,52 @@ def test_states_that_share_a_slug_are_flagged():
     warnings = shots.duplicate_state_slugs(brief("empty (first run)", "empty (after delete)", "full"))
     assert len(warnings) == 1 and "empty (first run)" in warnings[0] and "empty (after delete)" in warnings[0]
     assert shots.duplicate_state_slugs(brief("empty", "full")) == []
+
+
+@needs_chromium
+def test_a_coarse_pointer_style_shows_at_360_and_iphone_open_but_not_on_desktop(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.setattr(shots, "SHOOTER", None)  # the real Chromium
+    design = tmp_path / "design"
+    v1 = design / "options" / "a" / "v1"
+    v1.mkdir(parents=True)
+    (v1 / "index.html").write_text(
+        '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff}'
+        '@media (pointer: coarse){body{background:rgb(255,0,0)}}</style></head>'
+        '<body><section data-screen="Detail"><p>Hi</p></section></body></html>', encoding="utf-8",
+    )
+    index = run(shots.take_shots(design, "a", "v1", parse_brief_markdown("# T\n\n## Screens\n- **Detail**\n")))
+    assert index["status"] == "ok", index["error"]
+
+    def corner(viewport: str) -> tuple[int, int, int]:
+        path = ds.shot_file(design, "a", "v1", viewport, "light", "detail--default.png")
+        assert path is not None
+        with Image.open(path) as img:
+            return img.convert("RGB").getpixel((img.width - 2, img.height - 2))
+
+    assert corner("360") == (255, 0, 0) and corner("iphone-open") == (255, 0, 0)
+    assert corner("desktop") == (255, 255, 255)
+    wide = ds.shot_file(design, "a", "v1", "iphone-open", "light", "detail--default.png")
+    assert wide is not None and _png_width(wide) == 951
+    assert ds.shot_file(design, "a", "v1", "iphone-open", "dark", "detail--default.png") is None  # light only
+
+
+def test_the_phone_sizes_are_one_list():
+    """The studio's sizes and the phone audit's (web/e2e/phone-audit-rules.ts) come from layout_rules/sizes.json (#1377)."""
+    import json
+    import re
+    from pathlib import Path
+
+    from mifal import layout_rules, phone_audit
+
+    sizes = layout_rules.sizes()
+    assert shots.VIEWPORT_SIZES["iphone-open"] == sizes["iphone-open"] == (951, 669)
+    assert sizes["iphone-closed"] == (466, 678)
+    ts = (Path(__file__).resolve().parents[2] / "web" / "e2e" / "phone-audit-rules.ts").read_text(encoding="utf-8")
+    for name, (w, h) in sizes.items():
+        assert re.search(rf"name: '{name}', width: {w}, height: {h},", ts), name
+    from_json = json.loads((Path(layout_rules.__file__).parent / "sizes.json").read_text(encoding="utf-8"))
+    assert {k: (v["width"], v["height"]) for k, v in from_json.items()} == sizes
+    assert set(phone_audit.IPHONE_SIZES) == set(sizes)
+    assert {n: str(w) for n, (w, _) in sizes.items()} == phone_audit.IPHONE_WIDTHS

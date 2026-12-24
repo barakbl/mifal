@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Pin } from '@/lib/api/types'
 import {
-  applyLabel, applyPreview, boxAnchor, briefScreenStates, demoHash, focusSearch, isUnreached, parseFocusSearch, viewportOf, filterChanges, framePins, groupFindings, isFromFrame, NO_FILTERS, parsePinMessage, roundLine, SOURCE_LABEL, validReason,
+  applyLabel, applyPreview, boxAnchor, briefScreenStates, demoHash, FOCUS_VIEWS, focusSearch, viewportLabel, isUnreached, parseFocusSearch, viewportOf, filterChanges, framePins, groupFindings, isFromFrame, NO_FILTERS, parsePinMessage, roundLine, SOURCE_LABEL, validReason,
   type ChangeFilters,
 } from './pins'
 
@@ -153,6 +153,22 @@ describe('the focus view URL', () => {
     expect(p).toEqual({ option: '', version: '', view: 'phone', theme: 'light', screen: '', state: '' })
     expect(viewportOf('phone')).toBe('360')
     expect(viewportOf('desktop')).toBe('desktop')
+  })
+
+  it('knows the four sizes of #1377: phone, iPhone closed, iPhone open and desktop', () => {
+    expect(FOCUS_VIEWS.map((v) => [v.view, v.viewport, v.width, v.height])).toEqual([
+      ['phone', '360', 360, null], ['iphone-closed', 'iphone-closed', 466, 678], ['iphone-open', 'iphone-open', 951, 669], ['desktop', 'desktop', 1280, null],
+    ])
+    for (const v of FOCUS_VIEWS) {
+      const p = parseFocusSearch(new URLSearchParams(focusSearch({ view: v.view })))
+      expect(p.view).toBe(v.view)
+      expect(viewportOf(p.view)).toBe(v.viewport)
+    }
+    expect(focusSearch({ view: 'iphone-open' })).toBe('?view=iphone-open')
+    expect(viewportLabel('iphone-open', 'x')).toBe('iPhone open')
+    expect(viewportLabel('iphone-closed', 'x')).toBe('iPhone closed')
+    expect(viewportLabel('360', 'phone')).toBe('phone') // the older two sizes keep their words
+    expect(viewportLabel('desktop', 'desktop')).toBe('desktop')
   })
 })
 

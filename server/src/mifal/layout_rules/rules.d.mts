@@ -1,0 +1,5 @@
+export type Measured = { rule: 'off-center' | 'overlap' | 'safe-area' | 'popup-outside'; detail: string; key: string }
+export const CONTROL_SELECTOR: string
+export const POPUP_SELECTOR: string
+export function measureLayout(args: readonly [string[], string]): Measured[]
+export function measurePopups(args: readonly [string, string]): Measured[]

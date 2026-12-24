@@ -1,11 +1,11 @@
 // The focus view at /r/:repo/design/:issue/view: one demo at real size in a new tab (docs/design-studio.md, "Focus view").
 // The demo stays in the same sandboxed frame as on the studio page; mifal's toolbar and panel are around it. The view
-// (phone / desktop), theme, screen, state, option and version are in the URL, so a link reopens the same view.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+// (phone / iPhone closed / iPhone open / desktop), theme, screen, state, option and version are in the URL, so a link reopens the same view.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import {
-  ArrowLeftIcon, CrosshairIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SmartphoneIcon, SunIcon, ChevronUpIcon, ChevronDownIcon, Loader2Icon, UploadIcon,
+  ArrowLeftIcon, CrosshairIcon, MonitorIcon, MoonIcon, RotateCcwIcon, SmartphoneIcon, SunIcon, TabletIcon, TabletSmartphoneIcon, ChevronUpIcon, ChevronDownIcon, Loader2Icon, UploadIcon,
 } from 'lucide-react'
 import NotFound from '@/app/NotFound'
 import { Button } from '@/components/ui/button'
@@ -33,7 +33,8 @@ import { OverflowMenu } from './OverflowMenu'
 import { PublishDialog } from './PublishDialog'
 import { activeOptions, bringChoices } from './options'
 import {
-  applyPreview, briefScreenStates, demoHash, focusSearch, isUnreached, parseFocusSearch, viewportOf, type FocusParams, type PinClick,
+  applyPreview, briefScreenStates, demoHash, FOCUS_VIEWS, focusSearch, isUnreached, parseFocusSearch, viewportOf, type FocusParams, type FocusView,
+  type PinClick,
 } from './pins'
 import { useDemoBridge } from './useDemoBridge'
 import { latestVersion, versionLabel } from './versions'
@@ -42,6 +43,9 @@ import { Working } from './Working'
 const DESKTOP_WIDTH = 1280
 const PHONE_WIDTH = 360
 const SHEET_PEEK = 48
+const VIEW_ICON: Record<FocusView, ReactNode> = {
+  phone: <SmartphoneIcon />, 'iphone-closed': <TabletSmartphoneIcon />, 'iphone-open': <TabletIcon />, desktop: <MonitorIcon />,
+}
 
 const errorText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
@@ -250,17 +254,22 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
   const scaled = phone && params.view === 'desktop' && area.width > 0
   const scale = scaled ? area.width / DESKTOP_WIDTH : 1
   const areaHeight = Math.max(0, area.height - (phone ? SHEET_PEEK : 0)) // the sheet's handle covers the foot of the area
-  const frameStyle = scaled
-    ? { width: DESKTOP_WIDTH, height: areaHeight / scale, transform: `scale(${scale})`, transformOrigin: '0 0', colorScheme: theme }
-    : { colorScheme: theme }
+  // the iPhone sizes are a fixed frame (#1377): centred, scaled down to fit the width and the height of the area
+  const fixedSize = FOCUS_VIEWS.find((v) => v.view === params.view && v.height !== null)
+  const fixed = fixedSize && fixedSize.height !== null ? { width: fixedSize.width, height: fixedSize.height } : null
+  const fit = fixed && area.width > 0 && areaHeight > 0 ? Math.min(1, area.width / fixed.width, areaHeight / fixed.height) : 1
+  const frameStyle = fixed
+    ? { width: fixed.width, height: fixed.height, transform: `scale(${fit})`, transformOrigin: '0 0', colorScheme: theme }
+    : scaled
+      ? { width: DESKTOP_WIDTH, height: areaHeight / scale, transform: `scale(${scale})`, transformOrigin: '0 0', colorScheme: theme }
+      : { colorScheme: theme }
   const frame = (
     <DemoFrame
       number={number} option={option} version={version} hash={hash} frameRef={bridge.frameRef} onLoad={bridge.onLoad} style={frameStyle}
-      className={cn('min-h-0', scaled ? 'h-auto w-auto max-w-none' : 'h-full w-full')}
+      className={cn('min-h-0', scaled || fixed ? 'h-auto w-auto max-w-none' : 'h-full w-full')}
     />
   )
 
-  const viewToggle = () => update({ view: params.view === 'phone' ? 'desktop' : 'phone' })
   const themeToggle = () => update({ theme: theme === 'dark' ? 'light' : 'dark' })
   const segment = (on: boolean) => cn('max-md:hidden', on && 'bg-muted')
 
@@ -279,12 +288,14 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
           {versions.map((v) => <option key={v} value={v}>{meta0(v) ? versionLabel(meta0(v)!) : v}</option>)}
         </select>
         <div className="flex items-center gap-1 max-md:hidden" role="group" aria-label="View">
-          <Button variant="outline" size="sm" className={segment(params.view === 'phone')} aria-pressed={params.view === 'phone'} data-testid="view-phone" onClick={() => update({ view: 'phone' })}>
-            <SmartphoneIcon /> Phone
-          </Button>
-          <Button variant="outline" size="sm" className={segment(params.view === 'desktop')} aria-pressed={params.view === 'desktop'} data-testid="view-desktop" onClick={() => update({ view: 'desktop' })}>
-            <MonitorIcon /> Desktop
-          </Button>
+          {FOCUS_VIEWS.map((v) => (
+            <Button
+              key={v.view} variant="outline" size="sm" className={cn(segment(params.view === v.view), 'max-lg:w-9 max-lg:px-0')} aria-pressed={params.view === v.view}
+              aria-label={v.label} data-testid={`view-${v.view}`} onClick={() => update({ view: v.view })}
+            >
+              {VIEW_ICON[v.view]} <span className="max-lg:hidden">{v.label}</span>
+            </Button>
+          ))}
         </div>
         <div className="flex items-center gap-1 max-md:hidden" role="group" aria-label="Theme">
           <Button variant="outline" size="sm" className={segment(theme === 'light')} aria-pressed={theme === 'light'} data-testid="theme-light" onClick={() => update({ theme: 'light' })}>
@@ -319,7 +330,9 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
           <OverflowMenu
             testId="focus-more-actions" label="View actions"
             items={[
-              { id: 'focus-view-toggle', label: params.view === 'phone' ? 'Desktop view' : 'Phone view', icon: params.view === 'phone' ? <MonitorIcon /> : <SmartphoneIcon />, onSelect: viewToggle },
+              ...FOCUS_VIEWS.filter((v) => v.view !== params.view).map((v) => ({
+                id: `focus-view-${v.view}`, label: `${v.label} view`, icon: VIEW_ICON[v.view], onSelect: () => update({ view: v.view }),
+              })),
               { id: 'focus-theme-toggle', label: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? <SunIcon /> : <MoonIcon />, onSelect: themeToggle },
               ...versions.filter((v) => v !== version).map((v) => ({ id: `focus-version-${v}`, label: `Open ${v}`, icon: <RotateCcwIcon />, onSelect: () => update({ version: v }) })),
             ]}
@@ -335,6 +348,11 @@ function FocusView({ number, option, versions, parked, paused, archived, needsPi
         >
           {params.view === 'phone' ? (
             <div className="mx-auto h-full max-w-full overflow-hidden border-x bg-white" style={{ width: PHONE_WIDTH }} data-testid="focus-frame-box">{frame}</div>
+          ) : fixed ? (
+            <div
+              className="absolute left-1/2 overflow-hidden rounded-sm border bg-white shadow-sm" data-testid="focus-frame-box"
+              style={{ width: fixed.width * fit, height: fixed.height * fit, top: areaHeight / 2, transform: 'translate(-50%, -50%)' }}
+            >{frame}</div>
           ) : scaled ? (
             <div className="overflow-hidden" style={{ width: area.width, height: areaHeight }} data-testid="focus-frame-box">{frame}</div>
           ) : (

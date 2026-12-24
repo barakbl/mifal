@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +64,28 @@ def png_changed(a: Path, b: Path) -> bool:
     except Exception:  # not a PNG, truncated, too big (DecompressionBombError): counts as changed
         return True
     return differing > width * height * MAX_DIFF_SHARE
+
+
+def shot_changed(old_base: Path | None, new_base: Path | None, key: str) -> bool:
+    """Whether one shot differs between two versions. A shot of a size that older versions never had (`iphone-open`) has
+    nothing to be compared with: it is not a change (#1377)."""
+    if old_base is None or new_base is None:
+        return True
+    if ds.is_optional_shot_key(key) and not (old_base / key).exists():
+        return False
+    return png_changed(old_base / key, new_base / key)
+
+
+async def comparable_base(design: Path, option: str, version: str, brief: DesignBrief, scratch: Path) -> Path | None:
+    """The folder to compare a baseline version's shots from. A version shot before #1377 has 360 shots of a non-touch
+    page, so a comparison with today's touch shots would reopen screens that did not change: that version is shot again
+    with today's settings into `scratch` (its demo is still on disk). Returns None to use the version's own folder (it is
+    current, or there is no browser)."""
+    if read_index(design, option, version).get("touch"):
+        return None
+    out = scratch / version
+    index = await take_shots(design, option, version, brief, out=out)
+    return out if index.get("status") == "ok" else None
 
 
 # -- the store ----------------------------------------------------------------------------------------------
@@ -160,15 +183,22 @@ def missing_files(design: Path, option: str) -> list[str]:
     return out
 
 
-def _compare(design: Path, option: str, entry: dict[str, Any], new_version: str) -> bool:
-    """Whether any approved shot of the screen differs from the same shot on the new version."""
-    old_base, new_base = ds.shots_dir(design, option, str(entry["version"])), ds.shots_dir(design, option, new_version)
+def _compare(
+    design: Path, option: str, entry: dict[str, Any], new_version: str, bases: dict[str, Path] | None = None,
+) -> bool:
+    """Whether any approved shot of the screen differs from the same shot on the new version. `bases` maps a version to
+    the folder to compare from instead of its own (see `comparable_base`)."""
+    version = str(entry["version"])
+    old_base = (bases or {}).get(version) or ds.shots_dir(design, option, version)
+    new_base = ds.shots_dir(design, option, new_version)
     if old_base is None or new_base is None:
         return True
-    return any(png_changed(old_base / k, new_base / k) for k in entry.get("shots", {}))
+    return any(shot_changed(old_base, new_base, k) for k in entry.get("shots", {}))
 
 
-def compare_after_apply(design: Path, option: str, new_version: str, applied: str) -> list[str]:
+def compare_after_apply(
+    design: Path, option: str, new_version: str, applied: str, bases: dict[str, Path] | None = None,
+) -> list[str]:
     """The new version's shots exist: an approved screen whose shots changed is reopened ("changed by v<n>: <items>"), an
     unchanged one moves its approval to the new version. Returns the reopened screens."""
     index = read_index(design, option, new_version)
@@ -179,7 +209,7 @@ def compare_after_apply(design: Path, option: str, new_version: str, applied: st
     for screen, entry in approved(design, option).items():
         if str(entry.get("version")) == new_version:
             continue
-        if _compare(design, option, entry, new_version):
+        if _compare(design, option, entry, new_version, bases):
             data[option][screen] = {
                 "reopened": {"version": new_version, "reason": f"changed by {new_version}: {applied}".strip(": ")[:400]},
                 "at": now_iso(),
@@ -202,7 +232,15 @@ async def retake_and_compare(
     SHOTS_ACTIVE.add(key)
     try:
         await take_shots(design, option, new_version, brief)
-        return await asyncio.to_thread(compare_after_apply, design, option, new_version, applied)
+        with tempfile.TemporaryDirectory(prefix="mifal-design-base-") as tmp:
+            bases: dict[str, Path] = {}
+            for old in dict.fromkeys(str(e.get("version")) for e in approved(design, option).values()):
+                if old == new_version:
+                    continue
+                base = await comparable_base(design, option, old, brief, Path(tmp))
+                if base is not None:
+                    bases[old] = base
+            return await asyncio.to_thread(compare_after_apply, design, option, new_version, applied, bases)
     finally:
         SHOTS_ACTIVE.discard(key)
 

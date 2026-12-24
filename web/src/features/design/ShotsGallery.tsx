@@ -1,4 +1,4 @@
-// The screenshots of one demo version: every screen x state, at 360 px and desktop, in light and dark. A grid with
+// The screenshots of one demo version: every screen x state, at 360 px, an open iPhone (light only) and desktop, in light and dark. A grid with
 // viewport and theme toggles, a lightbox for the full image, "not reached" badges and a Retake button.
 import { Hint } from '@/components/hint'
 import { useMemo, useState } from 'react'
@@ -10,7 +10,7 @@ import type { Shot, ShotsState, ShotTheme, ShotViewport } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
-export const VIEWPORT_LABEL: Record<ShotViewport, string> = { '360': '360 px', desktop: 'Desktop' }
+export const VIEWPORT_LABEL: Record<ShotViewport, string> = { '360': '360 px', 'iphone-open': 'iPhone open', desktop: 'Desktop' }
 export const THEME_LABEL: Record<ShotTheme, string> = { light: 'Light', dark: 'Dark' }
 
 /** "Main screen · Empty" */
@@ -49,7 +49,10 @@ export function ShotsGallery({ number, option, version, state, loading, canTake,
   const [theme, setTheme] = useState<ShotTheme>('light')
   const [open, setOpen] = useState<Shot | null>(null)
   const status = state?.status ?? 'none'
-  const shots = useMemo(() => pickShots(state?.shots ?? [], viewport, theme), [state?.shots, viewport, theme])
+  // the open iPhone is shot in light only (dark has the same layout): Dark shows its light shots, and says so
+  const lightOnly = viewport === 'iphone-open'
+  const shots = useMemo(() => pickShots(state?.shots ?? [], viewport, lightOnly ? 'light' : theme), [state?.shots, viewport, theme, lightOnly])
+  const missingSize = lightOnly && shots.length === 0 && (state?.shots ?? []).length > 0
   const unreached = (state?.shots ?? []).filter((s) => !s.reached && s.viewport === '360' && s.theme === 'light').length
   const url = (s: Shot) => shotUrl(repo, number, option, version, s.viewport, s.theme, s.file)
 
@@ -67,7 +70,7 @@ export function ShotsGallery({ number, option, version, state, loading, canTake,
         <div className="max-w-sm space-y-2">
           <CameraIcon className="mx-auto size-6 text-muted-foreground" aria-hidden />
           <p className="text-sm font-medium">No screenshots yet</p>
-          <p className="text-sm text-muted-foreground">Every screen and state of the brief at 360 px and desktop, in light and dark. A review takes them too.</p>
+          <p className="text-sm text-muted-foreground">Every screen and state of the brief at 360 px, on an open iPhone (light only) and on desktop, in light and dark. A review takes them too.</p>
           {canTake && (
             <Button className="max-md:h-11" data-testid="shots-take" disabled={taking} onClick={onTake}><CameraIcon /> Take screenshots</Button>
           )}
@@ -99,6 +102,14 @@ export function ShotsGallery({ number, option, version, state, loading, canTake,
           </Button>
         )}
       </div>
+      {lightOnly && theme === 'dark' && (
+        <p data-testid="shots-light-only-note" className="text-xs text-muted-foreground">Light only: the open iPhone has the same layout in dark, so it is not shot twice.</p>
+      )}
+      {missingSize && (
+        <p data-testid="shots-size-missing" className="text-xs text-muted-foreground">
+          This version has no iPhone open shots: it was shot before that size existed.{canTake ? ' Retake to add them.' : ''}
+        </p>
+      )}
       {unreached > 0 && (
         <p data-testid="shots-unreached-note" className="flex items-start gap-2 text-xs text-status-warn-text">
           <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />

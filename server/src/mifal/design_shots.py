@@ -1,5 +1,6 @@
-"""Screenshots of a demo version (docs/design-studio.md): every screen x state of the brief at 360 px and desktop, in
-light and dark, taken with Playwright's Chromium.
+"""Screenshots of a demo version (docs/design-studio.md): every screen x state of the brief at 360 px, an open iPhone
+(951 x 669, light only) and desktop, in light and dark, taken with Playwright's Chromium. The two phone sizes are shot as
+a touch screen, so `@media (pointer: coarse)` applies (#1377).
 
 No socket is opened: the page lives at the made-up origin `http://demo.invalid/`, and every request is answered from
 the version folder (and the vendored design kit) through `page.route`, with the same CSP headers the real route sends,
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from . import layout_rules
 from .runtime import design_state as ds
 from .runtime.runindex import now_iso
 from .schemas import DesignBrief, Shot
@@ -30,7 +32,7 @@ from .schemas import DesignBrief, Shot
 log = logging.getLogger("mifal.design_shots")
 
 ORIGIN = "http://demo.invalid"
-VIEWPORT_SIZES = {"360": (360, 740), "desktop": (1280, 800)}
+VIEWPORT_SIZES = {"360": (360, 740), "iphone-open": layout_rules.sizes()["iphone-open"], "desktop": (1280, 800)}
 MAX_ITEMS = 150
 PAGE_TIMEOUT_MS = 15_000
 INSTALL_HINT = "install the browser with `python -m playwright install chromium`"
@@ -136,7 +138,25 @@ def duplicate_state_slugs(brief: DesignBrief) -> list[str]:
 
 
 def matrix(items: list[ShotItem]) -> list[tuple[ShotItem, str, str]]:
-    return [(i, v, t) for v in ds.SHOT_VIEWPORTS for t in ds.SHOT_THEMES for i in items]
+    return [(i, v, t) for v in ds.SHOT_VIEWPORTS for t in ds.shot_themes(v) for i in items]
+
+
+#: A phone (`is_mobile`) lays a page without `<meta name="viewport">` out at 980 px wide, so a 360 px shot of such a demo
+#: would be a zoomed-out page. The shot adds the tag when the page has none: the design is judged at the phone's width.
+PHONE_VIEWPORT_JS = (
+    "document.addEventListener('DOMContentLoaded', () => { if (!document.querySelector('meta[name=viewport]')) {"
+    " const m = document.createElement('meta'); m.name = 'viewport'; m.content = 'width=device-width, initial-scale=1';"
+    " document.head.appendChild(m); } });"
+)
+
+
+def context_options(viewport: str, theme: str) -> dict[str, Any]:
+    """The browser context of one shot size: the phone sizes are a touch phone (coarse pointer), desktop is not."""
+    w, h = VIEWPORT_SIZES[viewport]
+    opts: dict[str, Any] = {"viewport": {"width": w, "height": h}, "color_scheme": theme}
+    if viewport in ds.TOUCH_VIEWPORTS:
+        opts.update(has_touch=True, is_mobile=True)
+    return opts
 
 
 #: (design dir, option, version, items, out dir) → shots as dicts; tests swap it for a function that writes tiny PNGs
@@ -229,10 +249,11 @@ async def _playwright_shooter(
     shots: list[dict[str, Any]] = []
     async with launched_browser() as browser:
         for viewport in ds.SHOT_VIEWPORTS:
-            w, h = VIEWPORT_SIZES[viewport]
-            for theme in ds.SHOT_THEMES:
-                ctx = await browser.new_context(viewport={"width": w, "height": h}, color_scheme=theme)  # type: ignore[arg-type]
+            for theme in ds.shot_themes(viewport):
+                ctx = await browser.new_context(**context_options(viewport, theme))
                 try:
+                    if viewport in ds.TOUCH_VIEWPORTS:
+                        await ctx.add_init_script(PHONE_VIEWPORT_JS)
                     await ctx.route("**/*", serve)
                     folder = out / f"{viewport}-{theme}"
                     folder.mkdir(parents=True, exist_ok=True)
@@ -307,7 +328,8 @@ async def take_shots(
     base.mkdir(parents=True, exist_ok=True)
     items = plan_shots(brief)
     shooter = SHOOTER or _playwright_shooter
-    index: dict[str, Any] = {"status": "ok", "error": "", "shots": [], "made_at": now_iso()}
+    # "touch": the phone sizes were shot as a touch screen (#1377); an index without it was made before and its 360 shots differ
+    index: dict[str, Any] = {"status": "ok", "error": "", "shots": [], "made_at": now_iso(), "touch": True}
     token = STAGE_ROOT.set(stage)
     try:
         index["shots"] = await shooter(design, option, version, items, base)

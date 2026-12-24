@@ -37,7 +37,7 @@ from .design_brief import (
 )
 from .design_profile import DesignProfileStore
 from .design_build import BriefNotApproved, DesignError, NotLatest, _planned
-from .design_facts import LAYOUT_JSON, load_facts
+from .design_facts import LAYOUT_JSON, check_warnings, load_facts
 from .design_layout_check import screen_problems
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title
 from .design_review import (
@@ -1393,7 +1393,10 @@ class DesignFinisher:
         if not c.has_ui or not c.version:
             return None, []
         root = ds.shots_dir(c.design, c.option, c.version)
-        return root, [s for s in c.shots if s.get("reached", True) and s.get("theme") == "light"] if root is not None else []
+        # two sizes only (d8): the split job's pictures are a desktop and a 360 shot; `iphone-open` stays out of its coverage
+        return root, [
+            s for s in c.shots if s.get("reached", True) and s.get("theme") == "light" and s.get("viewport") in ("360", "desktop")
+        ] if root is not None else []
 
     def _split_prompt(self, c: _Ctx, attached: int = 0) -> str:
         known: list[str] = []
@@ -1644,6 +1647,7 @@ class DesignFinisher:
         )
         if c.has_ui:
             warnings.extend(check_surface(self._option_info(c)[1], drafts))
+            warnings.extend(check_warnings(c.facts))  # layout checks without a model (#1377)
             proposal.layout_problems = facts_problems(c.facts, drafts, [s.name for s in c.brief.screens])
             warnings.extend(p for bad in proposal.layout_problems.values() for p in bad)
         proposal.warnings = warnings

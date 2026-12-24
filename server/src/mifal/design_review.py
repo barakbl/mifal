@@ -1,6 +1,6 @@
 """Screenshots, the UI/UX review of a demo version and the finish gate (docs/design-studio.md).
 
-    shots     Chromium renders every screen x state at 360 px and desktop, light and dark (design_shots.py)
+    shots     Chromium renders every screen x state at 360 px, an open iPhone (951 x 669, light only) and desktop, light and dark (design_shots.py)
     review    the seed reviewers `agent-ui` and `agent-ux` read the screenshots, the demo code and the brief and
               answer with findings; two studio jobs of kind `review`, run in parallel
     merge     one cheap job groups the new findings with each other and with the option's changes list (screen + state +
@@ -22,6 +22,7 @@ import asyncio
 import difflib
 import logging
 import re
+import tempfile
 import threading
 from importlib import resources
 from pathlib import Path
@@ -44,6 +45,7 @@ from .design_build import (
 from .design_selector import parse_selector
 from .design_spec import build_requirements, shotless, shotless_message
 from . import design_shots
+from .design_facts import check_warnings, load_facts
 from .design_shots import all_shot_items, duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
@@ -156,25 +158,26 @@ def shot_path(root: Path, shot: dict[str, Any]) -> Path:
 
 
 def coverage_gaps(shots: list[dict[str, Any]], root: Path, seen: set[str]) -> list[tuple[str, str]]:
-    """`(screen, viewport)` of every screen in `shots` with a reached shot at that viewport (`desktop`, `360`) of which
+    """`(screen, viewport)` of every screen in `shots` with a reached shot at that viewport (`desktop`, `360`, `iphone-open`) of which
     the reviewer saw none. `seen`: the paths attached as images or read from the trace."""
     have: dict[tuple[str, str], bool] = {}
     for s in shots:
         if s.get("reached", True):
             key = (str(s["screen"]), str(s["viewport"]))
             have[key] = have.get(key, False) or str(shot_path(root, s)) in seen
-    order = {vp: i for i, vp in enumerate(("desktop", "360"))}
+    order = {vp: i for i, vp in enumerate(("desktop", "360", "iphone-open"))}
     return sorted((k for k, ok in have.items() if not ok), key=lambda k: (order.get(k[1], 9), k[0]))
 
 
 def coverage_first(shots: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The reached shots in the order they are attached: one light desktop shot of every screen first, then one light
-    360 shot of every screen, then the rest (light before dark, 360 before desktop). Desktop comes first because a
+    360 shot of every screen, then one `iphone-open` shot of every screen, then the rest (light before dark, 360 before
+    desktop). Desktop comes first because a
     review that saw no desktop shot of a screen fails: with the 24-image cap, 14 screens fit only this way (#1197)."""
     reached = [s for s in shots if s.get("reached", True)]
     screens = list(dict.fromkeys(str(s["screen"]) for s in reached))
     firsts: list[dict[str, Any]] = []
-    for vp in ("desktop", "360"):
+    for vp in ("desktop", "360", "iphone-open"):
         for screen in screens:
             pick = next((s for s in reached if s["screen"] == screen and s["viewport"] == vp and s["theme"] == "light"), None) or next(
                 (s for s in reached if s["screen"] == screen and s["viewport"] == vp), None
@@ -817,16 +820,20 @@ class DesignReview:
                     best = (n, str(r.get("id")), str(r.get("version") or f.stem.split("-", 1)[1]))
         return (best[1], best[2]) if best else None
 
-    def _changed_screens(self, design: Path, option: str, old: str, new: str, shots: list[dict[str, Any]]) -> list[str]:
-        """The screens with a shot that differs (screenshot diff) from the same shot of the version that was last reviewed."""
-        old_base, new_base = ds.shots_dir(design, option, old), ds.shots_dir(design, option, new)
+    def _changed_screens(
+        self, design: Path, option: str, old: str, new: str, shots: list[dict[str, Any]], old_base: Path | None = None,
+    ) -> list[str]:
+        """The screens with a shot that differs (screenshot diff) from the same shot of the version that was last reviewed.
+        `old_base`: a folder to compare from instead of the old version's own (a version shot before #1377 is shot again)."""
+        old_base = old_base or ds.shots_dir(design, option, old)
+        new_base = ds.shots_dir(design, option, new)
         changed: list[str] = []
         for s in shots:
             key = ds.shot_key(str(s["viewport"]), str(s["theme"]), str(s["file"]))
             name = str(s["screen"])
             if name in changed:
                 continue
-            if old_base is None or new_base is None or da.png_changed(old_base / key, new_base / key):
+            if da.shot_changed(old_base, new_base, key):
                 changed.append(name)
         return changed
 
@@ -901,7 +908,9 @@ class DesignReview:
                "approved. Report only what is wrong in them now (the diff below shows what changed)."), "",
             *([f"Approved screens, frozen: do not review or mention them: {', '.join(frozen)}.", ""] if frozen else []),
             "## Screenshots", "",
-            "One per screen and state at 360 px wide (`360`) and desktop (`desktop`), in the `light` and `dark` theme. "
+            "One per screen and state at 360 px wide (`360`), on an open foldable iPhone (`iphone-open`, 951 x 669 px: the "
+            "desktop layout, but on a touch screen; light theme only) and on desktop (`desktop`), in the `light` and `dark` "
+            "theme. The `360` and `iphone-open` shots are taken as a touch phone: styles under `@media (pointer: coarse)` apply. "
             "A shot marked *not reached: ignore* is the page as it opened: mifal checks that screens and states open "
             "from their links and tells the person itself, so never report a screen or state as unreachable. The demo's "
             "state switcher (marked `data-mifal-scaffold`) is mifal's scaffolding, not the design: it is hidden in the "
@@ -920,8 +929,8 @@ class DesignReview:
             lines.append("")
         lines += [
             "## Coverage", "",
-            "Open at least one desktop shot and one 360 shot of every screen listed above (the first shot of each "
-            "viewport is enough), and list what you opened in `shots_opened` (`screen` and `viewport`). On a phone a screen is "
+            "Open at least one desktop shot and one 360 shot of every screen listed above, and an `iphone-open` shot where "
+            "one is listed (the first shot of each viewport is enough), and list what you opened in `shots_opened` (`screen` and `viewport`). On a phone a screen is "
             "often a single list: the desktop layout (columns, side panels) is only visible in the desktop shots. A review "
             "that saw no desktop shot is run again.", "",
             "## Earlier reviews", "",
@@ -939,7 +948,7 @@ class DesignReview:
             "\"Out of scope\".",
             "- Lines of the brief that start with `Decided:` are findings the person already dismissed: never raise them again.",
             f"- At most {MAX_FINDINGS} findings, the most important first. Every finding names the shot it is about: the "
-            "`screen` and `state` (as listed above), the `viewport` (`360` or `desktop`) and the `theme` (`light` or "
+            "`screen` and `state` (as listed above), the `viewport` (`360`, `iphone-open` or `desktop`) and the `theme` (`light` or "
             "`dark`); a finding that names none of the listed shots is dropped. Where you can, add a `selector` of the element.",
             *([] if first else [
                 "- Report only `blocking` and `should_fix` findings: nice-to-haves are dropped after the first round. "
@@ -974,10 +983,14 @@ class DesignReview:
         first = last is None
         frozen = sorted(da.frozen_screens(design, option))
         every = list(dict.fromkeys(str(s["screen"]) for s in index["shots"]))
-        scope = every if first else [
-            n for n in await asyncio.to_thread(self._changed_screens, design, option, last[1], version, index["shots"])  # type: ignore[index]
-            if n not in frozen
-        ]
+        scope = every
+        if not first:
+            with tempfile.TemporaryDirectory(prefix="mifal-design-base-") as tmp:
+                base = await da.comparable_base(design, option, last[1], self._brief_for(design, option, last[1]), Path(tmp))  # type: ignore[index]
+                changed = await asyncio.to_thread(
+                    self._changed_screens, design, option, last[1], version, index["shots"], base,  # type: ignore[index]
+                )
+            scope = [n for n in changed if n not in frozen]
         if not scope:  # later round, nothing changed in an unapproved screen: no job, and the person is told
             self._update(
                 design, option, version, rid, status="done", nothing_changed=True, previous=last[0] if last else None,
@@ -1188,7 +1201,9 @@ class DesignReview:
         that were reopened."""
         red = project_redactor(self.project)
         warnings: list[str] = []
-        warnings.extend(duplicate_state_slugs(self._brief_for(design, option, version)))
+        brief = self._brief_for(design, option, version)
+        warnings.extend(duplicate_state_slugs(brief))
+        warnings.extend(check_warnings(await load_facts(design, option, version, brief)))  # layout checks without a model (#1377)
         taken = [Shot(**{k: v for k, v in s.items() if k in Shot.model_fields}) for s in shots or []]
         for item in _unreached(taken):
             warnings.append(_unreached_warning(item, _why_of(taken, item["screen"], item["state"])))
