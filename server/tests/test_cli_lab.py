@@ -1,0 +1,168 @@
+"""`mifal lab` against a fake client (the rules are covered by test_lab and test_lab_api)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+import yaml
+from cli_helpers import runner
+
+from mifal import cli, features, lab
+from mifal import issue_client as ic
+from mifal.cli import app
+from mifal.home import Home, home_dir
+
+OFF = "error: the Lab is off. next: turn on mifal-1384-lab on the Toggles page"
+
+DETAIL = {
+    "id": 3, "mode": "trial", "state": "counted", "version": 2, "question": "Does Opus plan better than Sonnet?", "background": "Nothing known",
+    "background_refs": ["run 5"], "h1": "Opus names more files", "h0": "Same share", "change": {"field": "planner_model", "a": "sonnet", "b": "opus"},
+    "main_measure": "right_files", "side_measures": ["cost_usd"], "other_explanations": "longer plans", "tickets": 20, "looks": [10, 20], "budget_usd": 40.0,
+    "min_difference": 0.1, "verdict": "clear", "replication": "not_repeated", "plan_hash": "a" * 64, "locked_at": "2026-12-24T10:00:00+00:00",
+    "created": "2026-12-24T09:00:00+00:00", "updated": "2026-12-24T10:00:00+00:00", "stop_reason": "", "replicates": None, "decision": None, "decision_note": "",
+    "events": [{"at": "2026-12-24T09:00:00+00:00", "kind": "created", "from_state": "", "to_state": "draft", "who": "owner", "note": ""}],
+    "earlier": [{"id": 1, "state": "stopped", "verdict": None, "question": "Earlier?"}], "replications": [],
+}
+COUNT = {"counted": 20, "with_difference": 4, "expected_false": 1.0, "text": "20 Trials counted, 4 with a difference. Expected false results: 1.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance."}
+
+
+class Fake:
+    repo = "o-r"
+    base = "http://x"
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, Any]] = []
+        self.error: ic.ApiError | None = None
+
+    def _url(self, path: str) -> str:
+        return "http://x/api/repos/o-r" + path
+
+    def _answer(self, method: str, path: str, body: Any) -> Any:
+        self.calls.append((method, path, body))
+        if self.error:
+            raise self.error
+        if method == "GET" and path.startswith("/lab/experiments?") or path == "/lab/experiments" and method == "GET":
+            return {"items": [{**DETAIL, "created": "2026-12-24T09:00:00+00:00"}], "count": COUNT}
+        return {**DETAIL, "state": "decided" if path.endswith("/decide") else "waiting", "warnings": ["This result is not confirmed by a replication."] if path.endswith("/decide") else []}
+
+    def get(self, path: str) -> Any:
+        return self._answer("GET", path, None)
+
+    def post(self, path: str, body: Any = None) -> Any:
+        return self._answer("POST", path, body)
+
+    def request(self, method: str, path: str, body: Any = None) -> Any:
+        return self._answer(method, path, body)
+
+
+@pytest.fixture
+def fake(monkeypatch) -> Fake:
+    monkeypatch.delenv("MIFAL_AGENT", raising=False)
+    monkeypatch.setenv("NO_COLOR", "1")
+    client = Fake()
+    monkeypatch.setattr(cli, "_issue_client", lambda repo, url, home: client)
+    return client
+
+
+@pytest.fixture
+def on():
+    features.set_feature(Home(home_dir()), lab.TOGGLE, "on", by="test")
+
+
+def test_list_prints_the_count(fake):
+    out = runner.invoke(app, ["lab", "list", "--state", "counted"])
+    assert out.exit_code == 0 and "#3" in out.stdout and "Does Opus plan better than Sonnet?" in out.stdout
+    assert out.stdout.strip().splitlines()[-1] == COUNT["text"]
+    assert fake.calls[-1][1] == "/lab/experiments?state=counted"
+
+
+def test_show_gives_the_scientific_word_next_to_the_plain_one(fake):
+    out = runner.invoke(app, ["lab", "show", "3"])
+    assert out.exit_code == 0, out.stderr
+    for text in ("research hypothesis (research or alternative hypothesis, H1)", "null hypothesis (null hypothesis, H0)", "background (literature review, prior evidence)",
+                 "the one change (independent variable)", "main measure (dependent variable, primary outcome)", "side measures (secondary outcomes)",
+                 "other explanations (confounders)", "the locked plan (pre-registration)", "number of tickets (sample size)",
+                 "smallest difference worth having (minimum effect of interest)", "looks (interim analyses, with corrected limits)", "earlier experiments", "#1 stopped no result", "replication: not_repeated"):
+        assert text in out.stdout, text
+
+
+def test_the_writers_call_the_server(fake):
+    assert runner.invoke(app, ["lab", "edit", "3", "--submit"]).exit_code == 0
+    assert fake.calls[-1][:2] == ("POST", "/lab/experiments/3/submit")
+    assert runner.invoke(app, ["lab", "edit", "3", "--new-version"]).exit_code == 0
+    assert fake.calls[-1][:2] == ("POST", "/lab/experiments/3/new-version")
+    assert runner.invoke(app, ["lab", "approve", "3"]).exit_code == 0
+    assert fake.calls[-1][:2] == ("POST", "/lab/experiments/3/approve")
+    out = runner.invoke(app, ["lab", "stop", "3", "--reason", "too costly"])
+    assert out.exit_code == 0 and fake.calls[-1] == ("POST", "/lab/experiments/3/stop", {"reason": "too costly"})
+    out = runner.invoke(app, ["lab", "decide", "3", "adopted", "--note", "good"])
+    assert out.exit_code == 0 and "warning: This result is not confirmed by a replication." in out.stderr
+    assert fake.calls[-1] == ("POST", "/lab/experiments/3/decide", {"decision": "adopted", "note": "good"})
+    out = runner.invoke(app, ["lab", "new", "--replicates", "3", "--budget", "20"])
+    assert out.exit_code == 0 and fake.calls[-1] == ("POST", "/lab/experiments", {"replicates": 3, "budget_usd": 20.0})
+
+
+def test_edit_sends_the_file_as_a_patch(fake, tmp_path):
+    f = tmp_path / "e.yaml"
+    f.write_text("budget_usd: 50\n")
+    assert runner.invoke(app, ["lab", "edit", "3", "--file", str(f)]).exit_code == 0
+    assert fake.calls[-1] == ("PATCH", "/lab/experiments/3", {"budget_usd": 50})
+
+
+def test_a_dry_run_calls_nothing(fake, on):
+    for argv in (["approve", "3"], ["stop", "3", "--reason", "x"], ["decide", "3", "rejected", "--note", "x"], ["edit", "3", "--submit"], ["new", "--replicates", "3"]):
+        out = runner.invoke(app, ["lab", *argv, "--dry-run"])
+        assert out.exit_code == 0 and "dry run" in (out.stdout + out.stderr).lower(), (argv, out.stdout, out.stderr)
+    assert fake.calls == []
+
+
+def test_the_template_is_accepted_by_new_file(fake, on, tmp_path):
+    out = runner.invoke(app, ["lab", "new", "--template"])
+    assert out.exit_code == 0 and out.stdout == lab.TEMPLATE
+    assert "# " in out.stdout and yaml.safe_load(out.stdout)["change"]["b"] == {"model": "opus", "effort": "high"}
+    f = tmp_path / "e.yaml"
+    f.write_text(out.stdout)
+    assert runner.invoke(app, ["lab", "new", "--file", str(f)]).exit_code == 0
+    assert fake.calls[-1] == ("POST", "/lab/experiments", yaml.safe_load(lab.TEMPLATE))
+    assert json.loads(runner.invoke(app, ["lab", "new", "--template", "--json"]).stdout)["template"] == lab.TEMPLATE
+
+
+def test_with_the_toggle_off_every_command_says_how_to_turn_it_on(fake, tmp_path):
+    f = tmp_path / "e.yaml"
+    f.write_text("budget_usd: 50\n")
+    fake.error = ic.ApiError(404, OFF, "feature_off")
+    for argv in (["list"], ["show", "3"], ["new", "--file", str(f)], ["new", "--replicates", "3"], ["edit", "3", "--submit"], ["edit", "3", "--new-version"],
+                 ["edit", "3", "--file", str(f)], ["approve", "3"], ["stop", "3", "--reason", "x"], ["decide", "3", "adopted", "--note", "x"],
+                 ["new", "--template"], ["new", "--file", str(f), "--dry-run"], ["approve", "3", "--dry-run"], ["stop", "3", "--reason", "x", "--dry-run"],
+                 ["decide", "3", "adopted", "--note", "x", "--dry-run"], ["edit", "3", "--submit", "--dry-run"]):
+        out = runner.invoke(app, ["lab", *argv])
+        assert out.exit_code == 5 and out.stderr.strip() == "error: the Lab is off. next: turn on mifal-1384-lab on the Toggles page", argv
+
+
+def test_a_refusal_keeps_the_server_line_and_exit_codes(fake):
+    fake.error = ic.ApiError(409, "error: experiment 3 is still a draft. next: mifal lab edit 3 --submit", "lab_refused")
+    out = runner.invoke(app, ["lab", "approve", "3"])
+    assert out.exit_code == 5 and out.stderr.strip() == "error: experiment 3 is still a draft. next: mifal lab edit 3 --submit"
+    fake.error = ic.ApiError(404, "error: no experiment 9. next: mifal lab list", "lab_refused")
+    assert runner.invoke(app, ["lab", "show", "9"]).exit_code == 4
+    fake.error = ic.ApiError(422, "error: the draft is not complete: missing h1. next: mifal lab edit 3 --file <file>", "lab_refused")
+    assert runner.invoke(app, ["lab", "edit", "3", "--submit"]).exit_code == 2
+
+
+def test_usage_errors(fake, tmp_path):
+    for argv in (["new"], ["new", "--file", str(tmp_path / "none.yaml")], ["new", "--budget", "5"], ["edit", "3"], ["stop", "3"], ["decide", "3", "maybe", "--note", "x"], ["decide", "3", "adopted"]):
+        out = runner.invoke(app, ["lab", *argv])
+        assert out.exit_code == 2 and out.stderr.startswith("error: ") and " next: " in out.stderr, argv
+    f = tmp_path / "bad.yaml"
+    f.write_text("- a\n- b\n")
+    assert runner.invoke(app, ["lab", "new", "--file", str(f)]).exit_code == 2
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("argv", [["approve", "3"], ["stop", "3", "--reason", "x"], ["decide", "3", "adopted", "--note", "x"]])
+def test_a_mifal_agent_cannot_approve_stop_or_decide(fake, monkeypatch, argv):
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    out = runner.invoke(app, ["lab", *argv])
+    assert out.exit_code == 5 and f"`mifal lab {argv[0]}`" in out.stderr and "mifal issue" not in out.stderr and fake.calls == []

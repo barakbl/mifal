@@ -61,6 +61,13 @@ commands:
   challenger dismiss   Dismiss a challenge with a reason.
   challenger allow     Allow one thing a look asked for (one web page, or more budget for the second look).
   challenger deny      Deny one thing a look asked for.
+  lab list             List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect.
+  lab show             Show one experiment: its plan, what is known before it, its state and what happened to it.
+  lab new              Start a draft from a YAML file or a replication of a counted Trial.
+  lab edit             Change a draft, submit it, or make a new version.
+  lab approve          Approve a waiting experiment: it starts and its plan is locked (pre-registration).
+  lab stop             Stop an experiment with a reason.
+  lab decide           Decide what to do with a counted experiment.
   service install      Write the launchd agent and load it (safe to run again).
   service uninstall    Stop the agent and remove its plist.
   service start        Load the agent (says who owns the home when another server runs).
@@ -1174,6 +1181,151 @@ exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, challenge 
 changes: the running server: denies one request of a look; when all requests of the card are denied nothing runs
 needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
 example: mifal challenger deny 7 2
+```
+
+## mifal lab list
+
+```text
+mifal lab list [--state STATE] [--json] [-r REPO] [--url URL] [--home PATH]
+List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect.
+options:
+  --state     str   draft, waiting, running, paused, counted, decided or stopped.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines, newest first, then the count of experiments; --json: {schema, items[{id,mode,state,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}
+exit: 0 ok, 2 bad usage (unknown state), 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
+example: mifal lab list --state counted
+```
+
+## mifal lab show
+
+```text
+mifal lab show ID [--json] [-r REPO] [--url URL] [--home PATH]
+Show one experiment: its plan, what is known before it, its state and what happened to it.
+args:
+  ID  int, required  Experiment id (see `mifal lab list`).
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines: the record with the scientific word next to the plain one, earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, events[], earlier[], replications[], ...}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
+example: mifal lab show 3
+```
+
+## mifal lab new
+
+```text
+mifal lab new [-f PATH] [--template] [--replicates INT] [--budget BUDGET] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Start a draft from a YAML file or a replication of a counted Trial.
+options:
+  -f, --file    path   A YAML file with the fields (see --template).
+  --template           Print a commented example: the Planner on Sonnet against Opus, both at high effort.
+  --replicates  int    Repeat a counted Trial on other tickets (a replication, same plan, own approval and budget).
+  --budget      float  With --replicates: the budget in dollars (default: the original's).
+  --dry-run            Print what it would do and change nothing.
+  -r, --repo    str    Repo id (default: the registered repo containing the current directory).
+  --url         str    Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home        path   mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json               Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --template prints a commented YAML file; --json: {schema, ok, id, state, version}
+exit: 0 ok, 2 bad usage or a value the Lab refuses (a budget over 100, two changes, two equal sides), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the Lab is off, or the original is not a counted Trial)
+changes: the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
+example: mifal lab new --template > experiment.yaml && mifal lab new --file experiment.yaml
+```
+
+## mifal lab edit
+
+```text
+mifal lab edit ID [-f PATH] [--submit] [--new-version] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Change a draft, submit it, or make a new version.
+args:
+  ID  int, required  Experiment id (see `mifal lab list`).
+options:
+  -f, --file     path  A YAML file with the fields to change (draft only).
+  --submit             Send the complete draft to the owner for approval (the plan is locked then: pre-registration).
+  --new-version        Make a new draft with the next version of a locked experiment; the old one stays as it was.
+  --dry-run            Print what it would do and change nothing.
+  -r, --repo     str   Repo id (default: the registered repo containing the current directory).
+  --url          str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home         path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json               Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, id, state, version}
+exit: 0 ok, 2 bad usage or a value the Lab refuses (a draft that is not complete lists every missing field), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not a draft, the Lab is off)
+changes: the running server: changes a draft from a YAML file (--file), submits it for approval (--submit), or makes a new draft of a locked experiment (--new-version); a locked plan never changes
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
+example: mifal lab edit 3 --submit
+```
+
+## mifal lab approve
+
+```text
+mifal lab approve ID [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Approve a waiting experiment: it starts and its plan is locked (pre-registration).
+args:
+  ID  int, required  Experiment id (see `mifal lab list`).
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, id, state, version}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not waiting, not complete, no runner yet, an agent, or the Lab is off)
+changes: the running server: a waiting experiment starts and its plan is locked for good (plan_hash); it needs a runner for its mode and step
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On; a person (refused inside a mifal agent)
+example: mifal lab approve 3
+```
+
+## mifal lab stop
+
+```text
+mifal lab stop ID [--reason REASON] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Stop an experiment with a reason.
+args:
+  ID  int, required  Experiment id (see `mifal lab list`).
+options:
+  --reason    str   Why it stops (required).
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, id, state, version}
+exit: 0 ok, 2 bad usage (no --reason), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (a draft, counted, decided or stopped one, an agent, or the Lab is off)
+changes: the running server: a waiting, running or paused experiment is stopped for good, with the reason kept
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On; a person (refused inside a mifal agent)
+example: mifal lab stop 3 --reason "too costly"
+```
+
+## mifal lab decide
+
+```text
+mifal lab decide ID DECISION [--note NOTE] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Decide what to do with a counted experiment.
+args:
+  ID        int, required  Experiment id (see `mifal lab list`).
+  DECISION  str, required  adopted, rejected or new_experiment.
+options:
+  --note      str   Why (required).
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line, the warnings on stderr; --json: {schema, ok, id, state, version, warnings[]}
+exit: 0 ok, 2 bad usage (unknown decision, no --note), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (not counted, an agent, or the Lab is off)
+changes: the running server: a counted experiment is decided (adopted, rejected or new_experiment) with a note; adopting a clear Trial that no replication confirmed prints a warning and still works
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On; a person (refused inside a mifal agent)
+example: mifal lab decide 3 adopted --note "worth the cost"
 ```
 
 ## mifal service install

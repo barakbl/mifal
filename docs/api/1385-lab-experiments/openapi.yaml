@@ -1,0 +1,230 @@
+openapi: 3.1.0
+info: {title: mifal Lab experiments, version: '1'}
+paths:
+  /api/repos/{repo}/lab/experiments:
+    parameters: [{$ref: '#/components/parameters/repo'}]
+    get:
+      parameters:
+        - {name: state, in: query, schema: {$ref: '#/components/schemas/State'}}
+      responses:
+        '200':
+          description: Experiments, newest first, and the count over all of them
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/List'}
+              example: {items: [], count: {counted: 20, with_difference: 4, expected_false: 1.0, text: '20 Trials counted, 4 with a difference. Expected false results: 1.0. If nothing really differed, about 1 in 20 Trials would still show a difference by chance.'}}
+        '404': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {$ref: '#/components/schemas/Draft'}
+                - {$ref: '#/components/schemas/Replicate'}
+            examples:
+              trial:
+                value: {mode: trial, question: 'Does Opus plan better than Sonnet?', source: owner, background: Nothing known, h1: Opus names more of the right files, h0: Both name the same share, change: {field: planner_model, a: {model: sonnet, effort: high}, b: {model: opus, effort: high}}, step: planner, main_measure: right_files, tickets: 20, looks: [10, 20], budget_usd: 40}
+              replication:
+                value: {replicates: 3, budget_usd: 40}
+      responses:
+        '201':
+          description: The new draft
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+              example: {id: 1, version: 1, state: draft, mode: trial, question: 'Does Opus plan better than Sonnet?', events: [], earlier: [], replications: []}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}:
+    parameters: [{$ref: '#/components/parameters/repo'}, {$ref: '#/components/parameters/id'}]
+    get:
+      responses:
+        '200': {$ref: '#/components/responses/Detail'}
+        '404': {$ref: '#/components/responses/Error'}
+    patch:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Draft'}
+            example: {budget_usd: 50}
+      responses:
+        '200': {$ref: '#/components/responses/Detail'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}/submit:
+    parameters: [{$ref: '#/components/parameters/repo'}, {$ref: '#/components/parameters/id'}]
+    post:
+      responses:
+        '200': {$ref: '#/components/responses/Detail'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}/approve:
+    parameters: [{$ref: '#/components/parameters/repo'}, {$ref: '#/components/parameters/id'}]
+    post:
+      responses:
+        '200': {$ref: '#/components/responses/Detail'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}/stop:
+    parameters: [{$ref: '#/components/parameters/repo'}, {$ref: '#/components/parameters/id'}]
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [reason], additionalProperties: false, properties: {reason: {type: string, minLength: 1}}}
+            example: {reason: Too costly}
+      responses:
+        '200': {$ref: '#/components/responses/Detail'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}/decide:
+    parameters: [{$ref: '#/components/parameters/repo'}, {$ref: '#/components/parameters/id'}]
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [decision, note], additionalProperties: false, properties: {decision: {enum: [adopted, rejected, new_experiment]}, note: {type: string}}}
+            example: {decision: adopted, note: Worth the cost}
+      responses:
+        '200':
+          description: Decided, with any warnings
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Detail'}
+                  - {type: object, required: [warnings], properties: {warnings: {type: array, items: {type: string}}}}
+              example: {id: 1, version: 1, state: decided, mode: trial, question: 'Does Opus plan better than Sonnet?', events: [], earlier: [], replications: [], decision: adopted, warnings: [This result is not confirmed by a replication.]}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+  /api/repos/{repo}/lab/experiments/{id}/new-version:
+    parameters: [{$ref: '#/components/parameters/repo'}, {$ref: '#/components/parameters/id'}]
+    post:
+      responses:
+        '201': {$ref: '#/components/responses/Detail'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+components:
+  parameters:
+    repo: {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+    id: {name: id, in: path, required: true, schema: {type: integer}, example: 1}
+  responses:
+    Detail:
+      description: One experiment with events, earlier experiments and replications
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Detail'}
+          example: {id: 1, version: 1, state: waiting, mode: trial, question: 'Does Opus plan better than Sonnet?', events: [], earlier: [], replications: []}
+    Error:
+      description: One-line refusal
+      content:
+        application/json:
+          schema: {type: object, required: [detail], properties: {detail: {type: string}, reason: {type: string}}}
+          example: {detail: 'error: the Lab is off. next: turn on mifal-1384-lab on the Toggles page', reason: feature_off}
+  schemas:
+    State: {enum: [draft, waiting, running, paused, counted, decided, stopped]}
+    Verdict: {enum: [clear, leaning, no_difference_seen, worse, not_proven]}
+    Side:
+      oneOf:
+        - {type: string}
+        - {type: object, additionalProperties: {type: [string, number, boolean]}}
+    Change:
+      type: object
+      required: [field, a, b]
+      additionalProperties: false
+      properties: {field: {type: string, pattern: '^[a-z][a-z0-9_]*$'}, a: {$ref: '#/components/schemas/Side'}, b: {$ref: '#/components/schemas/Side'}}
+    Draft:
+      type: object
+      additionalProperties: false
+      properties:
+        mode: {enum: [trial, explore]}
+        question: {type: string}
+        source: {type: string}
+        background: {type: string}
+        background_refs: {type: array, items: {type: string}}
+        h1: {type: string}
+        h0: {type: string}
+        other_explanations: {type: string}
+        change: {$ref: '#/components/schemas/Change'}
+        step: {enum: [planner]}
+        main_measure: {type: string}
+        side_measures: {type: array, items: {type: string}}
+        min_difference: {type: [number, 'null'], exclusiveMinimum: 0}
+        tickets: {type: integer, minimum: 10, maximum: 60}
+        looks: {type: array, items: {enum: [10, 20, 30]}}
+        budget_usd: {type: number, exclusiveMinimum: 0, maximum: 100}
+    Replicate:
+      type: object
+      required: [replicates]
+      additionalProperties: false
+      properties: {replicates: {type: integer}, budget_usd: {type: number, exclusiveMinimum: 0, maximum: 100}}
+    Experiment:
+      allOf:
+        - type: object
+          required: [id, repo, mode, state, version, question, created, updated]
+          properties:
+            id: {type: integer}
+            repo: {type: string}
+            state: {$ref: '#/components/schemas/State'}
+            version: {type: integer}
+            previous_id: {type: [integer, 'null']}
+            replicates: {type: [integer, 'null']}
+            stop_reason: {type: string}
+            verdict: {oneOf: [{$ref: '#/components/schemas/Verdict'}, {type: 'null'}]}
+            result: {type: [object, 'null']}
+            decision: {type: [string, 'null']}
+            decision_note: {type: string}
+            locked_at: {type: [string, 'null'], format: date-time}
+            plan_hash: {type: string}
+            replication: {enum: [not_repeated, confirmed, not_confirmed, null]}
+            created: {type: string, format: date-time}
+            updated: {type: string, format: date-time}
+            mode: {enum: [trial, explore]}
+            question: {type: string}
+            source: {type: string}
+            background: {type: string}
+            background_refs: {type: array, items: {type: string}}
+            h1: {type: string}
+            h0: {type: string}
+            other_explanations: {type: string}
+            change: {oneOf: [{$ref: '#/components/schemas/Change'}, {type: 'null'}]}
+            step: {type: string}
+            main_measure: {type: string}
+            side_measures: {type: array, items: {type: string}}
+            min_difference: {type: [number, 'null']}
+            tickets: {type: [integer, 'null']}
+            looks: {type: array, items: {type: integer}}
+            budget_usd: {type: [number, 'null']}
+    Detail:
+      allOf:
+        - {$ref: '#/components/schemas/Experiment'}
+        - type: object
+          required: [events, earlier, replications]
+          properties:
+            events: {type: array, items: {type: object, properties: {at: {type: string, format: date-time}, kind: {type: string}, from_state: {type: string}, to_state: {type: string}, who: {type: string}, note: {type: string}}}}
+            earlier: {type: array, items: {$ref: '#/components/schemas/Experiment'}}
+            replications: {type: array, items: {$ref: '#/components/schemas/Experiment'}}
+    List:
+      type: object
+      required: [items, count]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Experiment'}}
+        count:
+          type: object
+          required: [counted, with_difference, expected_false, text]
+          properties: {counted: {type: integer}, with_difference: {type: integer}, expected_false: {type: number}, text: {type: string}}

@@ -1,0 +1,585 @@
+"""The Lab's store (#1385, docs/lab.md): the experiment record, its states, the lock on the plan, replications and the
+count of experiments. No FastAPI: the API and the CLI call these functions, so they cannot differ.
+
+Everything is behind the toggle `mifal-1384-lab` (`enabled`). Nothing here runs an experiment: `RUNNERS` is empty until
+#1388 adds the first one."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import threading
+from collections.abc import Callable
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import Engine, update
+from sqlmodel import Session, col, select
+
+from . import features
+from .db import LabEventRow, LabExperimentRow
+
+TOGGLE = "mifal-1384-lab"
+
+MODES = ("trial", "explore")
+STATES = ("draft", "waiting", "running", "paused", "counted", "decided", "stopped")
+VERDICTS = ("clear", "leaning", "no_difference_seen", "worse", "not_proven")
+DECISIONS = ("adopted", "rejected", "new_experiment")
+STEPS = ("planner",)
+LOOKS = (10, 20, 30)
+TICKETS_MIN, TICKETS_MAX = 10, 60
+BUDGET_MAX_USD = 100.0
+DIFFERENT = ("clear", "worse")  # the verdicts that count as "a difference"
+
+#: the only moves an experiment may make (docs/lab.md, "States"); `counted` comes only from `running`; nothing leaves
+#: `decided` or `stopped`
+MOVES: dict[str, frozenset[str]] = {
+    "draft": frozenset({"waiting"}),
+    "waiting": frozenset({"running", "stopped"}),
+    "running": frozenset({"paused", "counted", "stopped"}),
+    "paused": frozenset({"running", "stopped"}),
+    "counted": frozenset({"decided"}),
+    "decided": frozenset(),
+    "stopped": frozenset(),
+}
+
+#: every field of the plan: all of them are fixed by approval (`plan_hash`)
+PLAN_FIELDS = (
+    "mode", "question", "source", "background", "background_refs", "h1", "h0", "replicates", "other_explanations",
+    "change", "step", "main_measure", "side_measures", "min_difference", "tickets", "looks", "budget_usd",
+)
+#: plan fields stored as JSON text in `<name>_json`
+_JSON_FIELDS = ("background_refs", "change", "side_measures", "looks")
+_TEXT_FIELDS = ("question", "background", "h1", "h0", "other_explanations", "main_measure")
+
+#: the plain word and the scientific one for each field (docs/lab.md, "Glossary")
+GLOSSARY: dict[str, tuple[str, str]] = {
+    "h1": ("research hypothesis", "research or alternative hypothesis, H1"),
+    "h0": ("null hypothesis", "null hypothesis, H0"),
+    "background": ("background", "literature review, prior evidence"),
+    "change": ("the one change", "independent variable"),
+    "main_measure": ("main measure", "dependent variable, primary outcome"),
+    "side_measures": ("side measures", "secondary outcomes"),
+    "other_explanations": ("other explanations", "confounders"),
+    "plan_hash": ("the locked plan", "pre-registration"),
+    "mode": ("mode", "Explore / Trial: exploratory / confirmatory research"),
+    "tickets": ("number of tickets", "sample size"),
+    "min_difference": ("smallest difference worth having", "minimum effect of interest"),
+    "looks": ("looks", "interim analyses, with corrected limits"),
+    "replicates": ("repeat on other tickets", "replication"),
+}
+
+TEMPLATE = """\
+# A Lab experiment (docs/lab.md). Save it as a file and run: mifal lab new --file <file>
+mode: trial            # trial (code counts, only a Trial is proof) or explore (an agent works freely and hands over drafts)
+question: Does Opus plan better than Sonnet?   # plain words, ends with a question mark
+source: owner          # owner, or the id of a challenge
+# background: what is already known, before the hypothesis. "Nothing known" is allowed, but it must be written.
+background: Nothing known yet about the Planner on Opus against Sonnet.
+background_refs: []    # where it comes from: experiments, runs, tickets or links
+h1: Opus names more of the right files than Sonnet   # research hypothesis (H1)
+h0: Both name the same share of the right files     # null hypothesis (H0)
+other_explanations: Opus may take longer, and long plans may name more files   # what else could explain a difference
+# the one change: exactly one field, and two different sides
+change:
+  field: planner_model
+  a: {model: sonnet, effort: high}
+  b: {model: opus, effort: high}
+step: planner          # what is replayed
+main_measure: right_files   # one main measure; the side measures explain and never decide
+side_measures: [cost_usd]
+min_difference: 0.1    # the smallest difference worth having (optional)
+tickets: 20            # 10 to 60
+looks: [10, 20]        # look after this many tickets (10, 20 or 30)
+budget_usd: 40         # above 0, at most 100
+"""
+
+#: (mode, step) -> a function that starts the experiment after approval. #1388 adds the first one.
+Runner = Callable[[Engine, "LabExperimentRow"], None]
+RUNNERS: dict[tuple[str, str], Runner] = {}
+
+_LOCK = threading.RLock()  # the ticket lists of replications are checked against each other under it
+
+
+class LabError(Exception):
+    """A refusal: `status` is the HTTP status, `message` the `error: ... next: ...` line."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def refusal(status: int, what: str, next_: str) -> LabError:
+    return LabError(status, f"error: {what.rstrip('.')}. next: {next_}")
+
+
+def off_message() -> str:
+    return f"error: the Lab is off. next: turn on {TOGGLE} on the Toggles page"
+
+
+def enabled(home: Any = None) -> bool:
+    return features.is_on(TOGGLE, home)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+# -- validation of given values ---------------------------------------------------------------------------------
+
+
+def _is_num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _bad(what: str, next_: str) -> LabError:
+    return refusal(422, what, next_)
+
+
+def _side(v: Any, name: str) -> Any:
+    if isinstance(v, str):
+        if not v.strip():
+            raise _bad(f"change.{name} is empty", "name what that side is, for example sonnet")
+        return v.strip()
+    if isinstance(v, dict) and v:
+        if not all(isinstance(k, str) and isinstance(x, (str, int, float, bool)) for k, x in v.items()):
+            raise _bad(f"change.{name} may only hold flat settings", "use a word, or {model: opus, effort: high}")
+        return v
+    raise _bad(f"change.{name} must be a word or a flat set of settings", "use a word, or {model: opus, effort: high}")
+
+
+def _clean_change(v: Any) -> dict[str, Any] | None:
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        raise _bad("change must be one object {field, a, b}, not a list", "name exactly one change")
+    extra = sorted(set(v) - {"field", "a", "b"})
+    if extra:
+        raise _bad(f"change has unknown keys: {', '.join(extra)}", "an experiment has exactly one change: {field, a, b}")
+    missing = [k for k in ("field", "a", "b") if k not in v]
+    if missing:
+        raise _bad(f"change lacks {', '.join(missing)}", "write {field, a, b}")
+    field = v["field"]
+    if not isinstance(field, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", field):
+        raise _bad("change.field must be a lowercase word such as planner_model", "use letters, digits and underscores")
+    a, b = _side(v["a"], "a"), _side(v["b"], "b")
+    if a == b:
+        raise _bad("the two sides of the change are equal", "give side a and side b different values")
+    return {"field": field, "a": a, "b": b}
+
+
+def _str_list(v: Any, name: str) -> list[str]:
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise _bad(f"{name} must be a list of words", f"write {name} as a list")
+    return [x.strip() for x in v if x.strip()]
+
+
+def _clean_one(name: str, v: Any) -> Any:
+    if name == "mode":
+        if v not in MODES:
+            raise _bad(f"mode must be one of {', '.join(MODES)}", "use trial or explore")
+        return v
+    if name in _TEXT_FIELDS:
+        if not isinstance(v, str):
+            raise _bad(f"{name} must be text", f"write {name} as plain words")
+        v = v.strip()
+        if name == "question" and v and not v.endswith("?"):
+            raise _bad("the question must end with a question mark", "write it as a question")
+        return v
+    if name == "source":
+        if v == "owner" or (isinstance(v, str) and v.isdigit()) or (isinstance(v, int) and not isinstance(v, bool) and v > 0):
+            return str(v)
+        raise _bad("source must be owner or a challenge id", "use owner, or the number of the challenge")
+    if name == "step":
+        if v not in STEPS:
+            raise _bad(f"step must be one of {', '.join(STEPS)}", "only the Planner can be replayed so far")
+        return v
+    if name in ("background_refs", "side_measures"):
+        return _str_list(v, name)
+    if name == "change":
+        return _clean_change(v)
+    if name == "min_difference":
+        if v is None:
+            return None
+        if not _is_num(v) or v <= 0:
+            raise _bad("min_difference must be above 0", "write the smallest difference worth having, or leave it out")
+        return float(v)
+    if name == "tickets":
+        if not isinstance(v, int) or isinstance(v, bool) or not TICKETS_MIN <= v <= TICKETS_MAX:
+            raise _bad(f"tickets must be a whole number from {TICKETS_MIN} to {TICKETS_MAX}", "choose how many old tickets to use")
+        return v
+    if name == "looks":
+        if not isinstance(v, list) or not all(isinstance(x, int) and not isinstance(x, bool) for x in v):
+            raise _bad("looks must be a list of ticket counts", f"use some of {list(LOOKS)}")
+        if any(x not in LOOKS for x in v) or v != sorted(set(v)):
+            raise _bad("looks may only be 10, 20 or 30, each once, in order", f"use some of {list(LOOKS)}")
+        return list(v)
+    if name == "budget_usd":
+        if not _is_num(v) or not 0 < v <= BUDGET_MAX_USD:
+            raise _bad(f"budget_usd must be above 0 and at most {BUDGET_MAX_USD:g}", "set a budget in dollars")
+        return float(v)
+    raise _bad(f"unknown field {name!r}", "see `mifal lab new --template` for the fields")  # replicates is not given by hand
+
+
+def clean(given: Any, allowed: tuple[str, ...] = PLAN_FIELDS) -> dict[str, Any]:
+    """Check the given values at once and return them cleaned. A bad value or an unknown key is a 422."""
+    if not isinstance(given, dict):
+        raise _bad("the body must be an object of fields", "see `mifal lab new --template`")
+    if "changes" in given:
+        raise _bad("an experiment has one change, not `changes`", "write a single `change: {field, a, b}`")
+    unknown = sorted(k for k in given if k not in allowed or k == "replicates")
+    if unknown:
+        raise _bad(f"unknown fields: {', '.join(unknown)}", "see `mifal lab new --template` for the fields")
+    return {k: _clean_one(k, v) for k, v in given.items()}
+
+
+def _cross_check(values: dict[str, Any]) -> None:
+    main, side = values.get("main_measure"), values.get("side_measures") or []
+    if main and main in side:
+        raise _bad("the main measure is also a side measure", "a side measure explains and never decides; remove it from side_measures")
+    tickets = values.get("tickets")
+    if tickets is not None and any(x > tickets for x in values.get("looks") or []):
+        raise _bad("a look comes after more tickets than the experiment has", "use looks that are at most tickets")
+
+
+# -- rows and views ----------------------------------------------------------------------------------------------
+
+
+def _col(name: str) -> str:
+    return f"{name}_json" if name in _JSON_FIELDS else name
+
+
+def _get_field(row: LabExperimentRow, name: str) -> Any:
+    if name in _JSON_FIELDS:
+        return json.loads(getattr(row, _col(name)) or "null")
+    return getattr(row, name)
+
+
+def plan_of(row: LabExperimentRow) -> dict[str, Any]:
+    return {name: _get_field(row, name) for name in PLAN_FIELDS}
+
+
+def plan_hash(row: LabExperimentRow) -> str:
+    return hashlib.sha256(json.dumps(plan_of(row), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _apply(row: LabExperimentRow, values: dict[str, Any]) -> None:
+    for name, v in values.items():
+        setattr(row, _col(name), json.dumps(v, ensure_ascii=False) if name in _JSON_FIELDS else v)
+
+
+def view(row: LabExperimentRow, replication: str | None = None) -> dict[str, Any]:
+    return {
+        "id": row.id, "repo": row.repo, "state": row.state, "version": row.version, "previous_id": row.previous_id,
+        "stop_reason": row.stop_reason, "verdict": row.verdict, "result": json.loads(row.result_json or "null"),
+        "decision": row.decision, "decision_note": row.decision_note, "locked_at": row.locked_at, "plan_hash": row.plan_hash,
+        "replication": replication, "created": row.created, "updated": row.updated, **plan_of(row),
+    }
+
+
+def _event(s: Session, experiment_id: int, kind: str, who: str, note: str = "", from_state: str = "", to_state: str = "") -> None:
+    s.add(LabEventRow(experiment_id=experiment_id, at=_now(), kind=kind, from_state=from_state, to_state=to_state, who=who, note=note))
+
+
+def get_row(engine: Engine, experiment_id: int, repo: str | None = None) -> LabExperimentRow:
+    with Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None or (repo is not None and row.repo != repo):
+            raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
+        return row
+
+
+def events_of(engine: Engine, experiment_id: int) -> list[dict[str, Any]]:
+    with Session(engine) as s:
+        rows = s.exec(select(LabEventRow).where(LabEventRow.experiment_id == experiment_id).order_by(col(LabEventRow.id))).all()
+    return [{"at": e.at, "kind": e.kind, "from_state": e.from_state, "to_state": e.to_state, "who": e.who, "note": e.note} for e in rows]
+
+
+def _rows(engine: Engine, repo: str) -> list[LabExperimentRow]:
+    with Session(engine) as s:
+        return list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == repo).order_by(col(LabExperimentRow.id))).all())
+
+
+def replication_of(engine: Engine, row: LabExperimentRow) -> str | None:
+    """`not_repeated`, `confirmed` or `not_confirmed` for a counted or decided Trial; computed on read, never stored."""
+    if row.mode != "trial" or row.replicates is not None or row.state not in ("counted", "decided"):
+        return None
+    done = [r for r in _rows(engine, row.repo) if r.replicates == row.id and r.verdict is not None and r.state in ("counted", "decided")]
+    if not done:
+        return "not_repeated"
+    newest = max(done, key=lambda r: r.id or 0)
+    return "confirmed" if newest.verdict == row.verdict and row.verdict in DIFFERENT else "not_confirmed"
+
+
+def earlier(engine: Engine, row: LabExperimentRow) -> list[dict[str, Any]]:
+    """Every earlier experiment of the repo on the same step and the same kind of change, in any state."""
+    change = _get_field(row, "change")
+    if not change:
+        return []
+    out = []
+    for r in _rows(engine, row.repo):
+        if (r.id or 0) >= (row.id or 0) or r.step != row.step:
+            continue
+        other = _get_field(r, "change")
+        if other and other.get("field") == change["field"]:
+            out.append(view(r, replication_of(engine, r)))
+    return out
+
+
+def detail(engine: Engine, row: LabExperimentRow) -> dict[str, Any]:
+    reps = [view(r) for r in _rows(engine, row.repo) if r.replicates == row.id]
+    return {**view(row, replication_of(engine, row)), "events": events_of(engine, row.id or 0), "earlier": earlier(engine, row), "replications": reps}
+
+
+def list_experiments(engine: Engine, repo: str, state: str | None = None) -> dict[str, Any]:
+    """Newest first, and the count over all of them (`state` narrows the items, not the count)."""
+    if state is not None and state not in STATES:
+        raise refusal(422, f"unknown state {state!r}", f"use one of {', '.join(STATES)}")
+    rows = _rows(engine, repo)
+    items = [view(r, replication_of(engine, r)) for r in reversed(rows) if state is None or r.state == state]
+    return {"items": items, "count": count(rows)}
+
+
+def count(rows: list[LabExperimentRow]) -> dict[str, Any]:
+    """The Trials counted (self-checks, drafts and stopped ones left out), those with a difference, and how many false
+    results to expect if nothing really differed: 5% of the counted Trials, one decimal, half up (no float rounding)."""
+    counted = [r for r in rows if r.mode == "trial" and r.verdict is not None and not r.self_check and r.state in ("counted", "decided")]
+    different = sum(1 for r in counted if r.verdict in DIFFERENT)
+    n = len(counted)
+    expected = ((n + 1) // 2) / 10
+    text = (f"{n} {'Trial' if n == 1 else 'Trials'} counted, {different} with a difference. Expected false results: {expected:.1f}. "
+            "If nothing really differed, about 1 in 20 Trials would still show a difference by chance.")
+    return {"counted": n, "with_difference": different, "expected_false": expected, "text": text}
+
+
+# -- completeness ------------------------------------------------------------------------------------------------
+
+_TRIAL_REQUIRED = ("question", "background", "h1", "h0", "change", "main_measure", "tickets", "budget_usd")
+_EXPLORE_REQUIRED = ("question", "background", "budget_usd")
+
+
+def missing(row: LabExperimentRow) -> list[str]:
+    required = _TRIAL_REQUIRED if row.mode == "trial" else _EXPLORE_REQUIRED
+    return [f for f in required if _get_field(row, f) in (None, "", [])]
+
+
+def _require_complete(row: LabExperimentRow) -> None:
+    gaps = missing(row)
+    if gaps:
+        raise refusal(422, f"the {row.mode} draft {row.id} is not complete: missing {', '.join(gaps)}",
+                      f"mifal lab edit {row.id} --file <file> with those fields, then mifal lab edit {row.id} --submit")
+
+
+# -- writers -----------------------------------------------------------------------------------------------------
+
+
+def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
+    """A new draft, or (with `replicates`) a draft with the plan of a counted Trial. A partial draft is saved; given values
+    are checked at once."""
+    if isinstance(body, dict) and "replicates" in body:
+        return _replicate(engine, repo, body, who)
+    values = clean(body)
+    values.setdefault("mode", "trial")
+    _cross_check(values)
+    row = LabExperimentRow(repo=repo, created=_now(), updated=_now())
+    _apply(row, values)
+    with Session(engine) as s:
+        s.add(row)
+        s.flush()
+        _event(s, row.id or 0, "created", who, to_state="draft")
+        s.commit()
+        s.refresh(row)
+    return row
+
+
+def _replicate(engine: Engine, repo: str, body: dict[str, Any], who: str) -> LabExperimentRow:
+    extra = sorted(set(body) - {"replicates", "budget_usd"})
+    if extra:
+        raise _bad(f"a replication has the plan of its original; only budget_usd can differ, not {', '.join(extra)}", "give only replicates and budget_usd")
+    rid = body["replicates"]
+    if not isinstance(rid, int) or isinstance(rid, bool):
+        raise _bad("replicates must be the id of an experiment", "mifal lab list")
+    budget = _clean_one("budget_usd", body["budget_usd"]) if "budget_usd" in body else None
+    with _LOCK:
+        orig = get_row(engine, rid, repo)
+        if orig.mode != "trial" or orig.state not in ("counted", "decided") or orig.verdict is None:
+            raise refusal(409, f"experiment {rid} is not a counted Trial ({orig.mode}, {orig.state})", "replicate a Trial that has a result")
+        if orig.replicates is not None:
+            raise refusal(409, f"experiment {rid} is itself a replication", f"replicate the original, experiment {orig.replicates}")
+        row = LabExperimentRow(repo=repo, created=_now(), updated=_now(), replicates=orig.id)
+        _apply(row, {k: v for k, v in plan_of(orig).items() if k != "replicates"})
+        if budget is not None:
+            row.budget_usd = budget
+        with Session(engine) as s:
+            s.add(row)
+            s.flush()
+            _event(s, row.id or 0, "created", who, note=f"replicates experiment {rid}", to_state="draft")
+            s.commit()
+            s.refresh(row)
+    return row
+
+
+def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str) -> LabExperimentRow:
+    """Change a draft. A replication can only change its budget. Once submitted, no plan field can change."""
+    row = get_row(engine, experiment_id, repo)
+    if row.state != "draft":
+        raise refusal(409, f"experiment {row.id} is {row.state}: its plan is fixed", f"mifal lab edit {row.id} --new-version makes a new draft")
+    if row.replicates is not None:
+        extra = sorted(k for k in (body if isinstance(body, dict) else {}) if k != "budget_usd")
+        if extra:
+            raise _bad(f"a replication keeps the plan of its original; only budget_usd can change, not {', '.join(extra)}", "give only budget_usd")
+    values = clean(body)
+    merged = {**plan_of(row), **values}
+    _cross_check(merged)
+    with _LOCK, Session(engine) as s:
+        fresh = s.get(LabExperimentRow, experiment_id)
+        if fresh is None or fresh.state != "draft":
+            raise refusal(409, f"experiment {experiment_id} is no longer a draft", "mifal lab show " + str(experiment_id))
+        _apply(fresh, values)
+        fresh.updated = _now()
+        s.add(fresh)
+        _event(s, experiment_id, "edited", who, note=", ".join(sorted(values)))
+        s.commit()
+        s.refresh(fresh)
+        return fresh
+
+
+def _move(engine: Engine, experiment_id: int, to: str, who: str, note: str = "", **fields: Any) -> LabExperimentRow:
+    """One conditional update: the row moves only if it is still in the state the rules were checked against."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None:
+            raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
+        old = row.state
+        if to not in MOVES.get(old, frozenset()):
+            raise refusal(409, f"experiment {experiment_id} cannot go from {old} to {to}", f"mifal lab show {experiment_id}")
+        done = s.execute(update(LabExperimentRow).where(col(LabExperimentRow.id) == experiment_id, col(LabExperimentRow.state) == old)
+                      .values(state=to, updated=_now(), **fields))
+        if done.rowcount != 1:
+            raise refusal(409, f"experiment {experiment_id} changed while it was moved", f"mifal lab show {experiment_id}")
+        _event(s, experiment_id, "state", who, note=note, from_state=old, to_state=to)
+        s.commit()
+        s.expire_all()
+        return s.get(LabExperimentRow, experiment_id)  # type: ignore[return-value]
+
+
+def submit(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExperimentRow:
+    """draft -> waiting for the owner. Everything must be there; the default looks are filled in."""
+    row = get_row(engine, experiment_id, repo)
+    if row.state != "draft":
+        raise refusal(409, f"experiment {row.id} is {row.state}, not a draft", f"mifal lab show {row.id}")
+    _require_complete(row)
+    fields: dict[str, Any] = {}
+    if row.mode == "trial" and not _get_field(row, "looks"):
+        fields["looks_json"] = json.dumps([x for x in LOOKS if x <= (row.tickets or 0)])
+    return _move(engine, experiment_id, "waiting", who, **fields)
+
+
+def approve(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExperimentRow:
+    """waiting -> running, and the plan is locked in the same update. Needs a runner for the mode and step."""
+    row = get_row(engine, experiment_id, repo)
+    if row.state == "draft":
+        raise refusal(409, f"experiment {row.id} is still a draft", f"mifal lab edit {row.id} --submit")
+    if row.state != "waiting":
+        raise refusal(409, f"experiment {row.id} is {row.state}: only a waiting experiment can be approved", f"mifal lab show {row.id}")
+    _require_complete(row)
+    runner = RUNNERS.get((row.mode, row.step))
+    if runner is None:
+        raise refusal(409, f"no runner exists yet for a {row.mode} on the {row.step} step", "wait for the ticket that adds the first runner (#1388)")
+    now = _now()
+    moved = _move(engine, experiment_id, "running", who, note="approved", locked_at=now, plan_hash=plan_hash(row))
+    try:
+        runner(engine, moved)
+    except Exception as exc:  # noqa: BLE001 - a runner that cannot start stops the experiment with its reason
+        _move(engine, experiment_id, "stopped", "lab", note="the runner did not start", stop_reason=f"the runner did not start: {exc}")
+        raise refusal(409, f"the runner of experiment {experiment_id} did not start: {exc}", f"mifal lab show {experiment_id}") from exc
+    return get_row(engine, experiment_id)
+
+
+def stop(engine: Engine, repo: str, experiment_id: int, reason: Any, who: str) -> LabExperimentRow:
+    if not isinstance(reason, str) or not reason.strip():
+        raise _bad("a stop needs a reason", "write why it stops")
+    get_row(engine, experiment_id, repo)
+    return _move(engine, experiment_id, "stopped", who, note=reason.strip(), stop_reason=reason.strip())
+
+
+def pause(engine: Engine, experiment_id: int, who: str = "lab", note: str = "") -> LabExperimentRow:
+    return _move(engine, experiment_id, "paused", who, note=note)
+
+
+def resume(engine: Engine, experiment_id: int, who: str = "lab") -> LabExperimentRow:
+    return _move(engine, experiment_id, "running", who)
+
+
+def finish(engine: Engine, experiment_id: int, verdict: str, result: dict[str, Any], who: str = "lab") -> LabExperimentRow:
+    """running -> counted with the verdict code gave. Only code calls this (no route)."""
+    if verdict not in VERDICTS:
+        raise _bad(f"unknown verdict {verdict!r}", f"use one of {', '.join(VERDICTS)}")
+    return _move(engine, experiment_id, "counted", who, note=verdict, verdict=verdict, result_json=json.dumps(result))
+
+
+def set_tickets(engine: Engine, experiment_id: int, tickets: list[int]) -> LabExperimentRow:
+    """The tickets code picked, once, while running. A replication may not share a ticket with its original or with another
+    replication of it. Only code calls this (no route)."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None:
+            raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
+        if row.state != "running":
+            raise refusal(409, f"experiment {experiment_id} is {row.state}: tickets are picked while it runs", f"mifal lab show {experiment_id}")
+        if json.loads(row.ticket_list_json or "[]"):
+            raise refusal(409, f"experiment {experiment_id} already has its tickets", "the list is fixed once picked")
+        if len(set(tickets)) != len(tickets) or len(tickets) != row.tickets:
+            raise refusal(422, f"the list needs {row.tickets} different tickets", "pick the number the plan says")
+        if row.replicates is not None:
+            related = [r for r in s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == row.repo)).all()
+                       if r.id != row.id and (r.id == row.replicates or r.replicates == row.replicates)]
+            taken = {t for r in related for t in json.loads(r.ticket_list_json or "[]")}
+            shared = sorted(taken & set(tickets))
+            if shared:
+                raise refusal(422, f"tickets {', '.join(map(str, shared))} were used by the original or another replication",
+                              "a replication needs other tickets")
+        row.ticket_list_json = json.dumps(tickets)
+        row.updated = _now()
+        s.add(row)
+        _event(s, experiment_id, "tickets", "lab", note=f"{len(tickets)} tickets")
+        s.commit()
+        s.refresh(row)
+        return row
+
+
+def decide(engine: Engine, repo: str, experiment_id: int, decision: Any, note: Any, who: str) -> tuple[LabExperimentRow, list[str]]:
+    """counted -> decided, with a note. Adopting a `clear` Trial that no replication confirmed warns and still works."""
+    if decision not in DECISIONS:
+        raise _bad(f"decision must be one of {', '.join(DECISIONS)}", "use adopted, rejected or new_experiment")
+    if not isinstance(note, str) or not note.strip():
+        raise _bad("a decision needs a note", "write why in the note")
+    row = get_row(engine, experiment_id, repo)
+    warnings: list[str] = []
+    if decision == "adopted" and row.verdict == "clear" and row.mode == "trial" and replication_of(engine, row) != "confirmed":
+        warnings.append("This result is not confirmed by a replication. It is adopted anyway: the decision is yours.")
+    moved = _move(engine, experiment_id, "decided", who, note=f"{decision}: {note.strip()}", decision=decision, decision_note=note.strip())
+    return moved, warnings
+
+
+def new_version(engine: Engine, repo: str, experiment_id: int, who: str) -> LabExperimentRow:
+    """A new draft with the same plan and the next version that points to the old one, which stays as it was."""
+    old = get_row(engine, experiment_id, repo)
+    if old.state == "draft":
+        raise refusal(409, f"experiment {old.id} is a draft: edit it", f"mifal lab edit {old.id} --file <file>")
+    if old.replicates is not None:
+        raise refusal(409, f"experiment {old.id} is a replication: its plan is its original's", f"mifal lab new --replicates {old.replicates}")
+    with _LOCK:
+        if any(r.previous_id == old.id for r in _rows(engine, old.repo)):
+            raise refusal(409, f"experiment {old.id} already has a newer version", "mifal lab list")
+        row = LabExperimentRow(repo=old.repo, created=_now(), updated=_now(), version=old.version + 1, previous_id=old.id)
+        _apply(row, plan_of(old))
+        with Session(engine) as s:
+            s.add(row)
+            s.flush()
+            _event(s, row.id or 0, "created", who, note=f"version {row.version} of experiment {old.id}", to_state="draft")
+            s.commit()
+            s.refresh(row)
+    return row

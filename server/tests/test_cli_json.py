@@ -104,6 +104,10 @@ class FakeBoardClient:
             return {"id": 4, "title": "Dark mode", "maturity": "shaping", "status": "active", "tags": [], "source_kind": "page", "notes": [{"text": "a"}], "files": [], "links": [{"kind": "ticket", "target": "5"}], "brief": "## Problem\nx", "brief_versions": 2, "ticket_number": None, "total_cost_usd": 0.5}
         if path == "/ideas/4/brief/versions":
             return {"versions": [{"version": 1, "by": "you", "created_at": "t"}]}
+        if path.startswith("/lab/experiments/"):
+            return {"id": 3, "mode": "trial", "state": "counted", "version": 1, "question": "Does it?", "events": [], "earlier": [], "replications": []}
+        if path.startswith("/lab/"):
+            return {"items": [{"id": 3, "mode": "trial", "state": "counted", "question": "Does it?"}], "count": {"counted": 1, "with_difference": 0, "expected_false": 0.1, "text": "1 Trial counted."}}
         if path.startswith("/challenges/"):
             return {"id": 7, "target": "brain", "kind": "B1", "title": "Why?", "state": "your_call", "evidence": [{"type": "run", "ref": "5/1", "fact": "x"}], "events": [{"id": 1, "at": "t", "kind": "opened", "who": "rule", "why": ""}]}
         if path.startswith("/challenges"):
@@ -117,10 +121,15 @@ class FakeBoardClient:
         return {"tickets": [{"number": 9, "title": "Done", "pr": 12}]}
 
     def request(self, method: str, path: str, body: Any = None) -> Any:
+        if path.startswith("/lab/"):
+            assert method == "PATCH"
+            return {"id": 3, "state": "draft", "version": 1}
         assert (method, path) == ("PUT", "/ideas/4/brief")
         return {"id": 4, "maturity": "shaping", "brief_versions": 3}
 
     def post(self, path: str, body: Any = None) -> Any:
+        if path.startswith("/lab/"):
+            return {"id": 3, "state": "decided" if path.endswith("/decide") else "waiting", "version": 1, "warnings": ["not confirmed"] if path.endswith("/decide") else []}
         if path.startswith("/challenges/") and path.endswith("/answer"):
             return {"request": {"id": 2, "state": "allowed" if body["answer"] == "allow" else "denied"}, "open_requests": 0, "second_look": None}
         if path in ("/publish", "/publish/upload"):
@@ -232,6 +241,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
     old = vault.parent / "old-vault" / "repos" / "o" / "r" / "gotchas"
     old.mkdir(parents=True, exist_ok=True)
     (old / "a.md").write_text("# A gotcha\n\nbody\n", encoding="utf-8")
+    (root / "lab.yaml").write_text("question: Does it?\nbackground: Nothing known\n")
     subprocess.run(["git", "remote", "add", "origin", "https://github.com/acme/proj.git"], cwd=root, capture_output=True)  # `brain remember` names the repo
     return [
         (["version"], {"version": cli.__version__}),
@@ -287,6 +297,16 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["challenger", "undo", "7"], {"ok": True, "id": 7}),
         (["challenger", "allow", "7", "2"], {"ok": True, "id": 7, "request": 2, "state": "allowed"}),
         (["challenger", "deny", "7", "2"], {"ok": True, "id": 7, "request": 2, "state": "denied"}),
+        (["lab", "list"], {"items": [{"id": 3}], "count": {"counted": 1}}),
+        (["lab", "show", "3"], {"id": 3, "state": "counted"}),
+        (["lab", "new", "--file", str(root / "lab.yaml")], {"ok": True, "id": 3}),
+        (["lab", "new", "--replicates", "3", "--budget", "20"], {"ok": True, "id": 3}),
+        (["lab", "edit", "3", "--file", str(root / "lab.yaml")], {"ok": True, "id": 3}),
+        (["lab", "edit", "3", "--submit"], {"ok": True, "id": 3, "state": "waiting"}),
+        (["lab", "edit", "3", "--new-version"], {"ok": True, "id": 3}),
+        (["lab", "approve", "3"], {"ok": True, "id": 3}),
+        (["lab", "stop", "3", "--reason", "too costly"], {"ok": True, "id": 3}),
+        (["lab", "decide", "3", "adopted", "--note", "good"], {"ok": True, "id": 3, "state": "decided", "warnings": ["not confirmed"]}),
         (["triage", "list"], {"items": [{"number": 7}]}),
         (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
         (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),
@@ -324,11 +344,11 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
-        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "tailscale", "publish", "merge"} else argv[0])
+        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge"} else argv[0])
     assert {"doctor", "report time", "version"} <= ran
     # every command is covered: a new command without a case here fails this list
     commands = set(all_commands()) - EXEMPT
-    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "tailscale", "publish", "merge"} else 1]) for argv, _ in _cases(local, vault)}
+    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge"} else 1]) for argv, _ in _cases(local, vault)}
     assert commands <= covered | {"issue watch", "smoke"}, sorted(commands - covered)
 
 
