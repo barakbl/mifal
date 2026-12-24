@@ -649,6 +649,10 @@ def test_the_http_flow_build_pin_chat_apply_restore(tmp_path, project, web_dist)
         assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "proposed"}).json()["status"] == "proposed"
         assert api.patch(f"{o}/versions/v1/pins/p1", json={"status": "approved"}).json()["status"] == "approved"
         assert [p["id"] for p in api.get(f"{o}/versions/v1/pins").json()] == ["p1"]
+        wrong = api.patch(f"{o}/versions/v1/pins/p1", json={"screen": "Nowhere"})  # #1412: only a screen of the brief
+        assert wrong.status_code == 422 and wrong.json()["reason"] == "bad_pin"
+        chosen = api.patch(f"{o}/versions/v1/pins/p1", json={"screen": "Detail"}).json()
+        assert chosen["screen"] == "Detail" and chosen["screen_unknown"] is False
         chat = api.post(f"{o}/versions/v1/chat", json={"text": "hello"}).json()
         assert [m["role"] for m in chat["messages"]] == ["user", "assistant"]
         assert api.get(f"{o}/versions/v1/chat").json()["messages"][1]["text"].startswith("Fake chat reply")

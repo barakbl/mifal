@@ -10,7 +10,7 @@ import { FinishPopup } from './FinishPopup'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getScreens: vi.fn(), getFinishGate: vi.fn(), approveScreen: vi.fn(), undoDrop: vi.fn(), applyDesignChanges: vi.fn(), reopenScreen: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(), decideFindings: vi.fn(), decideFinding: vi.fn(), getBrief: vi.fn() } }
+  return { ...mod, api: { getScreens: vi.fn(), getFinishGate: vi.fn(), approveScreen: vi.fn(), undoDrop: vi.fn(), applyDesignChanges: vi.fn(), reopenScreen: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(), decideFindings: vi.fn(), decideFinding: vi.fn(), getBrief: vi.fn(), patchPin: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }))
 vi.mock('./FinishDialog', () => ({ FinishDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="split-stub" /> : null) }))
@@ -216,6 +216,33 @@ describe('ApproveGrid', () => {
       expect(m.applyDesignChanges.mock.calls[0].slice(3)).toEqual([{ version: 'v2' }])
     })
 
+    it('asks to reopen the approved screens when Apply is refused, and then sends them in reopen', async () => {
+      waiting()
+      m.applyDesignChanges.mockRejectedValueOnce(new HttpError(409, 'p1 is about Board, which is approved: reopen the screen first', { reason: 'screen_frozen', screens: ['Board', 'Save dialog'] }))
+      m.applyDesignChanges.mockResolvedValue({})
+      const onRefine = vi.fn()
+      const user = userEvent.setup()
+      grid({ onRefine })
+      await user.click(await screen.findByTestId('apply-first-button'))
+      expect(await screen.findByTestId('reopen-apply')).toHaveTextContent('These changes are about 2 approved screens. Reopen them and apply?')
+      expect(screen.getByTestId('reopen-apply-screens')).toHaveTextContent('BoardSave dialog')
+      await user.click(screen.getByTestId('reopen-apply-confirm'))
+      await waitFor(() => expect(m.applyDesignChanges).toHaveBeenCalledTimes(2))
+      expect(m.applyDesignChanges.mock.calls[1].slice(3)).toEqual([{ version: 'v2', reopen: ['Board', 'Save dialog'] }])
+      await waitFor(() => expect(onRefine).toHaveBeenCalled())
+    })
+
+    it('Cancel on the reopen question sends nothing more', async () => {
+      waiting()
+      m.applyDesignChanges.mockRejectedValueOnce(new HttpError(409, 'p1 is about Board, which is approved: reopen the screen first', { reason: 'screen_frozen', screens: ['Board', 'Save dialog'] }))
+      const user = userEvent.setup()
+      grid()
+      await user.click(await screen.findByTestId('apply-first-button'))
+      await user.click(await screen.findByTestId('reopen-apply-cancel'))
+      await waitFor(() => expect(screen.queryByTestId('reopen-apply')).not.toBeInTheDocument())
+      expect(m.applyDesignChanges).toHaveBeenCalledTimes(1)
+    })
+
     it('shows the dropped line with Undo, and Undo sends the batch', async () => {
       screens = { ...screens, dropped: { batch: 'b7', count: 5, screens: ['Board'] } }
       m.undoDrop.mockResolvedValue({ ...screens, dropped: null })
@@ -244,6 +271,49 @@ describe('ApproveGrid', () => {
     screens = { version: 'v2', screens: [] }
     grid()
     expect(await screen.findByTestId('approve-empty')).toHaveTextContent('Screens appear once a demo is built')
+  })
+})
+
+describe('open changes that are not on a known screen', () => {
+  const lost = (id: string, over: Partial<Pin> = {}): Pin => ({
+    id, selector: '#x', rx: 0.5, ry: 0.5, text: `lost ${id}`, status: 'proposed', reason: '', created_at: '2026-01-01T00:00:00Z', source: 'ux',
+    screen: 'experiment-runing', screen_unknown: true, ...over,
+  } as Pin)
+
+  it('are listed above the cards with the written name, even when every screen is approved, and take a chosen screen', async () => {
+    const user = userEvent.setup()
+    screens = { version: 'v2', screens: [scr('Board', { status: 'approved' }), scr('Save dialog', { status: 'approved' })] }
+    m.getFinishGate.mockResolvedValue(gate())
+    m.patchPin.mockResolvedValue({})
+    grid({ pins: [lost('p1'), lost('p2', { status: 'rejected' }), lost('p3', { screen_unknown: false, screen: 'Board' })] })
+    const box = await screen.findByTestId('unknown-screen-changes')
+    expect(box).toHaveTextContent('1 open change is not on a known screen')
+    expect(within(box).getAllByTestId('unknown-change')).toHaveLength(1)
+    expect(box).toHaveTextContent('Written as “experiment-runing”')
+    expect(screen.getByTestId('approve-count')).toHaveTextContent('2 of 2 screens approved')
+    const choose = screen.getByTestId('unknown-choose-p1') as HTMLSelectElement
+    expect([...choose.options].map((o) => o.text)).toEqual(['Choose the screen…', 'Board', 'Save dialog'])
+    await user.selectOptions(choose, 'Save dialog')
+    await waitFor(() => expect(m.patchPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'p1', { screen: 'Save dialog' }))
+  })
+
+  it('are not shown when there are none, and cannot be assigned while the design is locked', async () => {
+    grid({ pins: [] })
+    await screen.findAllByTestId('approve-card')
+    expect(screen.queryByTestId('unknown-screen-changes')).toBeNull()
+  })
+
+  it('a locked design shows them without a choice', async () => {
+    grid({ pins: [lost('p1')], editable: false, lockedReason: 'A job is running' })
+    expect(await screen.findByTestId('unknown-screen-changes')).toBeInTheDocument()
+    expect(screen.queryByTestId('unknown-choose-p1')).toBeNull()
+  })
+
+  it('are counted in the Finish popup, which never blocks on them by itself', async () => {
+    wrap(
+      <FinishPopup open onOpenChange={() => {}} number={9} option="a" version="v2" gate={gate()} screens={screens} pins={[lost('p1'), lost('p2')]} state={{ briefApproved: true, openQuestions: 0, busy: false }} onGo={() => {}} onDone={() => {}} />,
+    )
+    expect(await screen.findByTestId('fix-unknown-screen')).toHaveTextContent('2 changes are not on a known screen')
   })
 })
 
@@ -290,6 +360,20 @@ describe('FinishPopup', () => {
     await waitFor(() => expect(m.approveScreen).toHaveBeenCalledTimes(2))
     expect(m.approveScreen.mock.calls.map((c) => c[3])).toEqual(['Save dialog', 'Saved searches'])
     expect(m.approveScreen.mock.calls.every((c) => c[4] === undefined)).toBe(true)
+  })
+
+  it('asks to reopen the approved screens when its Apply is refused, and then sends them in reopen', async () => {
+    screens = { ...screens, screens: screens.screens.map((x) => (x.screen === 'Board' ? { ...x, open_items: 2, approved_items: 2 } : x)) }
+    m.applyDesignChanges.mockRejectedValueOnce(new HttpError(409, 'p1 is about Board, which is approved: reopen the screen first', { reason: 'screen_frozen', screens: ['Board', 'Save dialog'] }))
+    m.applyDesignChanges.mockResolvedValue({})
+    const user = userEvent.setup()
+    popup(gate())
+    await user.click(await within(await screen.findByTestId('fix-apply')).findByTestId('apply-first-button'))
+    expect(await screen.findByTestId('reopen-apply')).toHaveTextContent('These changes are about 2 approved screens. Reopen them and apply?')
+    await user.click(screen.getByTestId('reopen-apply-confirm'))
+    await waitFor(() => expect(m.applyDesignChanges).toHaveBeenCalledTimes(2))
+    expect(m.applyDesignChanges.mock.calls[1].slice(3)).toEqual([{ version: 'v2', reopen: ['Board', 'Save dialog'] }])
+    expect(screen.getByTestId('finish-popup')).toBeInTheDocument()
   })
 
   it('goes straight to the split when nothing is missing', async () => {

@@ -26,13 +26,14 @@ import {
 import { activeOptions, earlierOptions, failedJob, optionJobState, optionLabel, planFromState } from './options'
 import { OptionsSetup } from './OptionsSetup'
 import { ChangesPanel } from './ChangesPanel'
+import { ReopenApplyConfirm } from './ReopenApplyConfirm'
 import { ReviewStatus } from './ReviewStatus'
 import { ApplyBox, applyHint } from './FocusPanel'
 import { ScreensList } from './ScreensList'
 import { UnreachedBox } from './UnreachedBox'
 import { ShotsGallery } from './ShotsGallery'
 import { SideBySide } from './SideBySide'
-import { applyPreview, briefScreenStates, demoHash, focusSearch } from './pins'
+import { applyPreview, briefScreenStates, demoHash, focusSearch, screenNames } from './pins'
 import { FocusScreensList } from './FocusScreensList'
 import { useDemoBridge } from './useDemoBridge'
 import { compareDefault, latestVersion, nextVersion, versionLabel, VERSION_SELECT_CLASS } from './versions'
@@ -153,6 +154,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
 
   return (
     <div className="space-y-3" data-testid="design-canvas">
+      <ReopenApplyConfirm ask={apply.ask} pending={apply.isPending} onConfirm={() => apply.confirmReopen({ onSuccess: () => setPicked(null) })} onCancel={apply.cancelReopen} />
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium" data-testid="option-title">{optionLabel({ id: option, name: info?.name ?? '' })}</span>
         {info?.picked && info.multi && (
@@ -236,7 +238,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
         <CompareView number={number} option={option} versions={versions} metas={detail.data?.versions ?? []} left={pair[0]} right={pair[1]} onChange={(l, r) => setPair([l, r])} />
       ) : null}
 
-      <div className={comparing ? 'grid gap-4 md:hidden lg:grid-cols-[minmax(0,1fr)_22rem]' : 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]'}>
+      <div className={comparing ? 'grid grid-cols-[minmax(0,1fr)] gap-4 md:hidden lg:grid-cols-[minmax(0,1fr)_22rem]' : 'grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]'}>
         <div className="min-w-0 space-y-2">
           <div role="tablist" aria-label="Demo views" className="flex flex-wrap items-center gap-1.5" onKeyDown={viewTabs.onKeyDown}>
             {([
@@ -279,6 +281,7 @@ function OptionView({ number, state, option, parked, versions, info, picking = f
             blocked={blockedWhy}
             onSaveDraft={() => undefined} onCancelDraft={() => undefined}
             onHold={(p, status) => patchPin.mutate({ id: p.id, body: { status } })}
+            screenChoices={screenNames(briefScreenStates(briefQ.data?.markdown ?? ''))} onChooseScreen={(p, screen) => patchPin.mutate({ id: p.id, body: { screen } })}
             onDecide={(p, action, reason) => decide.mutate({ id: p.id, body: { action, ...(reason ? { reason } : {}) } })}
             onBulk={(body) => decideMany.mutate(body)}
           >

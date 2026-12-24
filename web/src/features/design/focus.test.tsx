@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import type { BriefState, ChatState, DesignOptionState, DesignVersion, OptionsPlan, Pin, StudioJob, StudioState } from '@/lib/api/types'
 import { hasOwnMobileChrome, isFocusView } from '@/components/mobile-tab-bar'
 import FocusViewPage from './FocusViewPage'
@@ -293,6 +293,21 @@ describe('the changes list and Apply', () => {
     expect(screen.getByTestId('apply-hint')).toHaveTextContent('Up to $2.00')
     await userEvent.click(btn)
     await waitFor(() => expect(m.applyDesignChanges).toHaveBeenCalledWith('test', 9, 'a', { version: 'v2' }))
+  })
+
+  it('asks to reopen the approved screens before it applies, and Cancel starts nothing', async () => {
+    m.listPins.mockResolvedValue([pin('p1')])
+    m.applyDesignChanges.mockRejectedValue(new HttpError(409, 'frozen', { reason: 'screen_frozen', screens: ['Main screen', 'Detail'] }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('panel-tab-changes'))
+    const btn = await screen.findByTestId('apply-changes')
+    await waitFor(() => expect(btn).toBeEnabled())
+    await userEvent.click(btn)
+    expect(await screen.findByTestId('reopen-apply')).toHaveTextContent('These changes are about 2 approved screens. Reopen them and apply?')
+    expect(screen.getByTestId('reopen-apply-confirm')).toHaveTextContent('Reopen and apply')
+    await userEvent.click(screen.getByTestId('reopen-apply-cancel'))
+    await waitFor(() => expect(screen.queryByTestId('reopen-apply')).toBeNull())
+    expect(m.applyDesignChanges).toHaveBeenCalledTimes(1)
   })
 
   it('is off with nothing approved, and while a job runs', async () => {

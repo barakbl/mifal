@@ -192,6 +192,9 @@ export function focusSearch(p: Partial<FocusParams>): string {
 
 export interface ScreenState { screen: string; state: string }
 
+/** The screen names of a brief, once each: the choices for a change that is not on a known screen (#1412). */
+export const screenNames = (states: ScreenState[]): string[] => [...new Set(states.map((x) => x.screen))]
+
 /** Every screen × state of the brief (`## Screens`: a bullet per screen, indented bullets are its states); mirrors design_brief.py. */
 export function briefScreenStates(markdown: string): ScreenState[] {
   const m = /^##[ \t]+Screens[ \t]*$/im.exec(markdown)

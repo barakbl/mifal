@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from PIL import Image
 from test_design_build import built, design_of, no_shots
@@ -10,11 +12,14 @@ from test_design_run import run
 
 from mifal import design_approvals as da
 from mifal import design_build as db
+from mifal import design_changes as dc
 from mifal import design_review as dr
 from mifal import design_selfcheck as sc
 from mifal import design_shots as shots
 from mifal.design_build import PinClosed
+from mifal.runtime.runindex import save_record
 from mifal.schemas import AddPinRequest, ApplyRequest, DecisionRequest, PatchPinRequest, ScreenRequest
+from mifal.studio import StudioBudgetExceeded
 
 
 def _wide(path, width: int, bad: set[int] = frozenset(), delta: int = 100):
@@ -704,3 +709,224 @@ async def shots_fake(design, option, version, items, out):
         (folder / item.file).write_bytes(shots.TINY_PNG)
         made.append({"screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme, "file": item.file, "reached": True})
     return made
+
+
+# -- #1412: a reviewer's name for a screen is matched to the brief; Apply asks to reopen -----------------------
+
+SLUG_BRIEF = asked("[fake:ux-slug-names]")
+
+
+def _add(h, n, *, screen: str, status: str = "approved", source: str = "ux", state: str = ""):
+    """An open change as an older design (or a reviewer) wrote it: the screen is stored as written, no matching."""
+    design = design_of(h, n)
+    data = dc.read(design)
+    pid = f"p{dc.next_number(data)}"
+    data["a"].append({
+        "id": pid, "status": status, "source": source, "text": f"change on {screen}", "screen": screen, "state": state,
+        "selector": "#main", "version": "v1",
+    })
+    dc.write(design, data)
+    return pid
+
+
+def _prompt_of(h, n, job):
+    return (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+
+
+def _do_not_change(prompt: str) -> list[str]:
+    if "## Do not change" not in prompt:
+        return []
+    section = prompt.split("## Do not change", 1)[1].split("\n## ", 1)[0]
+    return [line[2:].strip() for line in section.splitlines() if line.startswith("- ")]
+
+
+def _asked_to_change(prompt: str) -> set[str]:
+    section = prompt.split("## Approved changes", 1)[1].split("\n## ", 1)[0]
+    out = set()
+    for line in section.splitlines():
+        if line.startswith("- id: ") and " · on: " in line:
+            out.add(line.split(" · on: ", 1)[1].split(" · ")[0].strip())
+    return out
+
+
+def test_the_ux_reviewers_screen_name_is_stored_as_the_briefs_name_and_approve_counts_both_reviewers(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=SLUG_BRIEF)
+        found = rv.review_state(n, "a", "v1").findings
+        assert {p.source for p in found} == {"ui", "ux"}
+        assert {p.screen for p in found} == {"Main screen"} and not any(p.screen_unknown for p in found)
+        stored = json.loads((design_of(h, n) / "changes.json").read_text())["a"]
+        assert {c["screen"] for c in stored if c["source"] == "ux"} == {"Main screen"}  # saved right, not only read right
+        main = _by_name(rv, n)["Main screen"]
+        assert main.open_items == len([p for p in found if p.status in ("proposed", "approved")])
+        assert {c["source"] for c in da.open_items(design_of(h, n), "a", "Main screen")} == {"ui", "ux"}
+        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen", drop=_open_ids(rv, n, "Main screen"), batch="b1"))
+        after = rv.review_state(n, "a", "v1").findings
+        assert {p.status for p in after if p.screen == "Main screen"} == {"rejected"}  # both reviewers' findings left out
+        assert {p.source for p in after if p.reason == "approved as is"} == {"ui", "ux"}
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_screen_renamed_in_the_brief_before_an_apply_still_counts_by_its_card_name(tmp_path):
+    async def main():
+        from mifal.schemas import SaveBriefRequest
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        design = design_of(h, n)
+        pid = _add(h, n, screen="detail", status="proposed")
+        studio.save_brief(n, SaveBriefRequest(markdown=(design / "brief.md").read_text().replace("Detail", "Details"), has_ui=True))
+        got = next(c for c in dc.read(design)["a"] if c["id"] == pid)
+        assert got["screen"] == "Detail" and not got.get("screen_unknown")  # the card (the version's brief) still says Detail
+        pin = b.patch_pin(n, "a", "v1", pid, PatchPinRequest(screen="Detail"))  # and the card's name is accepted
+        assert pin.screen == "Detail" and not pin.screen_unknown
+        assert b.patch_pin(n, "a", "v1", pid, PatchPinRequest(screen="Details")).screen == "Details"  # as is the brief's new one
+        with pytest.raises(db.BadPin):
+            b.patch_pin(n, "a", "v1", pid, PatchPinRequest(screen="Nowhere"))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_both_reviewers_prompts_hold_the_exact_names(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=SLUG_BRIEF)
+        prompts = [p.read_text() for p in sorted((design_of(h, n) / "jobs").glob("*/prompt.md")) if "# Design review" in p.read_text()]
+        assert {("Reviewer: ui" in p, "Reviewer: ux" in p) for p in prompts} == {(True, False), (False, True)}
+        for p in prompts:
+            names = p.split("## Names", 1)[1].split("## Coverage", 1)[0]
+            assert "screen “Main screen”; states: “Empty”, “Error”" in names and "screen “Detail”" in names
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_apply_asks_to_reopen_an_approved_screen_and_after_reopen_it_runs_without_forbidding_it(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        _approve(rv, n, "Main screen", "Detail")
+        pid = _add(h, n, screen="main-screen")  # the UX reviewer's way of writing it
+        assert next(c for c in dc.read(design_of(h, n))["a"] if c["id"] == pid)["screen"] == "Main screen"
+        jobs = len(h.record(n).studio_jobs)
+        with pytest.raises(db.ScreenFrozen, match="reopen the screen first") as err:
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        assert err.value.screens == ["Main screen"] and len(h.record(n).studio_jobs) == jobs  # nothing started
+        assert set(da.approved(design_of(h, n), "a")) == {"Main screen", "Detail"}  # and nothing was reopened
+        job = b.apply(n, "a", ApplyRequest(version="v1", reopen=["main screen", "Not a screen"]))
+        prompt = _prompt_of(h, n, job)
+        assert _do_not_change(prompt) == ["Detail"]
+        assert _asked_to_change(prompt) == {"Main screen"}
+        assert set(da.approved(design_of(h, n), "a")) == {"Detail"}
+        entry = da.of_option(design_of(h, n), "a")["Main screen"]
+        assert entry["reopened"]["reason"] == "reopened to apply changes"
+        await db.drain()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_no_apply_prompt_asks_to_change_a_screen_it_forbids(tmp_path):
+    async def main():
+        for i, (approved_screens, written, reopen) in enumerate([
+            (("Main screen",), ["main-screen"], ["Main screen"]),
+            (("Main screen", "Detail"), ["main-screen", "DETAIL"], ["Main screen", "Detail"]),
+            (("Main screen", "Detail"), ["detail"], ["Detail"]),
+            (("Detail",), ["main-screen"], []),  # a screen that is not approved is not forbidden
+        ]):
+            h, studio, b, rv, n = await reviewed(tmp_path / str(i), brief=asked("[fake:no-findings]"))
+            _approve(rv, n, *approved_screens)
+            for w in written:
+                _add(h, n, screen=w)
+            job = b.apply(n, "a", ApplyRequest(version="v1", reopen=reopen))
+            prompt = _prompt_of(h, n, job)
+            assert not set(_do_not_change(prompt)) & _asked_to_change(prompt), prompt
+            await db.drain()
+            await h.rt.stop()
+
+    run(main())
+
+
+def test_a_partial_reopen_is_refused_and_a_refused_job_reopens_nothing(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        _approve(rv, n, "Main screen", "Detail")
+        _add(h, n, screen="main-screen")
+        _add(h, n, screen="detail")
+        with pytest.raises(db.ScreenFrozen) as err:
+            b.apply(n, "a", ApplyRequest(version="v1", reopen=["Main screen"]))
+        assert err.value.screens == ["Detail"]
+        rec = h.rt.index.load(str(n), 1)
+        rec.studio_budget_usd = 0.0  # used up
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        with pytest.raises(StudioBudgetExceeded):
+            b.apply(n, "a", ApplyRequest(version="v1", reopen=["Main screen", "Detail"]))
+        assert set(da.approved(design_of(h, n), "a")) == {"Main screen", "Detail"}
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_change_on_no_known_screen_is_open_for_the_design_and_stops_an_apply_while_a_screen_is_approved(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        pid = _add(h, n, screen="Nowhere", status="proposed", source="you")
+        got = b.list_pins(n, "a", "v1")
+        assert [p.screen_unknown for p in got if p.id == pid] == [True]
+        assert all(s.open_items == 0 for s in rv.screens(n, "a").screens)  # on no screen: no screen's open items hide it
+        # approving every screen, "Approve anyway" or not, leaves it open
+        _approve(rv, n, "Main screen", "Detail")
+        assert next(p for p in b.list_pins(n, "a", "v1") if p.id == pid).status == "proposed"
+        b.patch_pin(n, "a", "v1", pid, PatchPinRequest(status="approved"))
+        with pytest.raises(db.ScreenUnknown, match=f"{pid} is not on a known screen"):
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        # choosing the screen is the way out: it must be a screen of the brief
+        with pytest.raises(db.BadPin, match="not a screen of the brief"):
+            b.patch_pin(n, "a", "v1", pid, PatchPinRequest(screen="Nowhere"))
+        fixed = b.patch_pin(n, "a", "v1", pid, PatchPinRequest(screen="Detail"))
+        assert fixed.screen == "Detail" and not fixed.screen_unknown and fixed.state == ""
+        with pytest.raises(db.ScreenFrozen) as err:
+            b.apply(n, "a", ApplyRequest(version="v1"))
+        assert err.value.screens == ["Detail"]
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_change_on_no_known_screen_does_not_apply_without_an_approved_screen_blocking_it(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        _add(h, n, screen="Nowhere")
+        job = b.apply(n, "a", ApplyRequest(version="v1"))  # no screen is approved: nothing can be frozen
+        assert "Nowhere" in _prompt_of(h, n, job)
+        await db.drain()
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_review_with_an_open_change_on_no_screen_is_not_clean_and_the_hint_is_not_given(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        before = _by_name(rv, n)
+        assert before["Detail"].review == "clean" and before["Detail"].reason == "reviewed, nothing open: approve it"
+        design = design_of(h, n)
+        data = dc.read(design)
+        data["a"].append({"id": "p90", "status": "proposed", "source": "ux", "text": "t", "screen": "Nowhere", "review": "r1", "version": "v1", "selector": "#x"})
+        dc.write(design, data)
+        after = _by_name(rv, n)
+        assert after["Detail"].review == "reviewed" and after["Detail"].reason == ""
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_a_frozen_refusal_of_an_apply_carries_the_screens_in_its_body():
+    from mifal.api.design_routes import _api_error
+
+    frozen = _api_error(db.ScreenFrozen("p1 is about Main screen, which is approved: reopen the screen first", ["Main screen", "Detail"]))
+    assert frozen.status == 409 and frozen.body["reason"] == "screen_frozen" and frozen.body["screens"] == ["Main screen", "Detail"]
+    plain = _api_error(db.ScreenFrozen("p1 is about Detail, which is approved: reopen the screen first"))
+    assert "screens" not in plain.body  # approving a change names no list
+    unknown = _api_error(db.ScreenUnknown("p7 is not on a known screen: choose its screen first"))
+    assert unknown.status == 409 and unknown.body["reason"] == "screen_unknown" and "screens" not in unknown.body

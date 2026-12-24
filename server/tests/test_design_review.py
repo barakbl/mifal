@@ -14,7 +14,7 @@ from mifal import design_review as dr
 from mifal import design_shots as shots
 from mifal.runtime import design_state as ds
 from mifal.runtime.runindex import save_record
-from mifal.schemas import AddPinRequest, ApplyRequest, BulkDecisionRequest, DecisionRequest, PatchPinRequest
+from mifal.schemas import AddPinRequest, ApplyRequest, BulkDecisionRequest, DecisionRequest, PatchPinRequest, ScreenRequest
 from mifal.studio import StudioBudgetExceeded, StudioClosed
 from test_design_shots import _fake_shooter
 
@@ -571,7 +571,7 @@ def _found(summary: str, **kw):
                    "viewport": "360", "selector": "#main", **kw})
 
 
-async def _merge(rv, h, b, n, found, matches=None, fail=False):
+async def _merge(rv, h, b, n, found, matches=None, fail=False, in_scope=None):
     """Run the merge step on `found` with the merge job's answer fixed (`matches`), or failing."""
     record = h.record(n)
     design = design_of(h, n)
@@ -582,7 +582,49 @@ async def _merge(rv, h, b, n, found, matches=None, fail=False):
         return matches or {}
 
     rv._merge_job = job
-    return await rv._add_findings(n, record, design, "a", "v1", "r9", found)
+    return await rv._add_findings(n, record, design, "a", "v1", "r9", found, in_scope=in_scope)
+
+
+def test_a_finding_in_slug_form_about_an_approved_screen_is_dropped_and_one_on_no_screen_is_kept(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen"))
+        found = [
+            _found("About the approved screen", screen="main-screen", state="empty", theme="light"),
+            _found("About a screen nobody has", screen="Nowhere", state=""),
+            _found("About the other screen", screen="detail", state=""),
+        ]
+        counts = await _merge(rv, h, b, n, found)
+        assert counts["findings"] == 2
+        mine = {p.text: p for p in b.list_pins(n, "a", "v1") if p.review == "r9"}
+        assert set(mine) == {"About a screen nobody has", "About the other screen"}
+        assert mine["About the other screen"].screen == "Detail" and not mine["About the other screen"].screen_unknown
+        assert mine["About a screen nobody has"].screen == "Nowhere" and mine["About a screen nobody has"].screen_unknown
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_with_shots_in_scope_a_name_written_differently_or_on_no_screen_is_kept_and_a_finding_without_a_shot_is_dropped(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path, brief=asked("[fake:no-findings]"))
+        in_scope = [{"screen": "Main screen", "state": "Empty", "viewport": "360", "theme": "light"}]
+        found = [
+            _found("Written without spaces", screen="MainScreen", state="empty", theme="light"),
+            _found("Written as the data-screen value", screen="main-screen", state="empty", theme="light"),
+            _found("About a screen nobody has", screen="Nowhere", state="", viewport="360px", theme="Light"),
+            _found("On a viewport no shot has", screen="Nowhere", state="", viewport="1280", theme="light"),
+            _found("About a known screen out of scope", screen="Detail", state="", theme="light"),
+        ]
+        counts = await _merge(rv, h, b, n, found, in_scope=in_scope)
+        assert counts["findings"] == 3 and counts["no_shot"] == 2
+        mine = {p.text: p for p in b.list_pins(n, "a", "v1") if p.review == "r9"}
+        assert mine["Written without spaces"].screen == "Main screen" and mine["Written without spaces"].state == "Empty"
+        assert mine["Written as the data-screen value"].screen == "Main screen"
+        assert mine["About a screen nobody has"].screen == "Nowhere" and mine["About a screen nobody has"].screen_unknown
+        await h.rt.stop()
+
+    run(main())
 
 
 def test_the_merge_step_bumps_a_duplicate_drops_one_of_a_rejected_item_and_reopens_an_applied_one(tmp_path):

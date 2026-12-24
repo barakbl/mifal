@@ -8,8 +8,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { DisabledReason } from '@/components/hint'
 import type { FinishGate, Pin, ScreensState } from '@/lib/api/types'
-import { approvable, approvedTotal, cardsOf, failLine, statesWithoutShot } from './approveModel'
+import { approvable, approvedTotal, cardsOf, failLine, statesWithoutShot, unknownScreenPins } from './approveModel'
 import { ApplyFirst, DroppedLine } from './DropNotices'
+import { ReopenApplyConfirm } from './ReopenApplyConfirm'
 import { DOCS_LIMIT_MB, docsMb, FinishDialog } from './FinishDialog'
 import { useApplyChanges, useDecideFindings, useShotOverride, useUndoDrop } from './hooks'
 import { OpenQuestions } from './OpenQuestions'
@@ -161,6 +162,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
                     count={toApply} pending={apply.isPending} onApply={() => apply.mutate(version)}
                     why={state.busy ? 'A job is running. Wait for it to finish.' : null}
                   />
+                  <ReopenApplyConfirm ask={apply.ask} pending={apply.isPending} onConfirm={() => apply.confirmReopen()} onCancel={apply.cancelReopen} />
                 </Row>
               )}
               {toApprove.length > 0 && (
@@ -194,6 +196,11 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
               )}
               {open_.length > 0 && (
                 <Row id="changes" title={plural(open_.length, 'open change', 'open changes')}>
+                  {unknownScreenPins(pins).length > 0 && (
+                    <p data-testid="fix-unknown-screen" className="text-sm text-muted-foreground">
+                      {plural(unknownScreenPins(pins).length, 'change is', 'changes are')} not on a known screen: choose the screen in Refine or on the Approve step.
+                    </p>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     <DisabledReason reason={proposed.length === 0 ? 'Only changes still to decide can be handed to the Coder.' : state.busy ? 'A job is running. Wait for it to finish.' : null}>
                       <Button

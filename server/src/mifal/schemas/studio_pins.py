@@ -37,6 +37,8 @@ class Pin(BaseModel):
     #: where the change is about (a finding names them; "" for a pin on the page)
     screen: str = ""
     state: str = ""
+    #: an open change whose `screen` matches no screen of the brief (or two): computed when the list is read, never stored
+    screen_unknown: bool = False
     viewport: str = ""
     theme: str = ""
     #: the review (`r1`) a finding came from, and what the reviewer suggested
@@ -79,6 +81,8 @@ class PatchPinRequest(BaseModel):
     #: `proposed` holds a change back from Apply, `approved` puts it in (a rejection is a decision, with a reason)
     status: Literal["approved", "proposed"] | None = None
     text: str | None = Field(None, max_length=1000)
+    #: the screen of the change, chosen from the brief's own names (the way out of "Not on a known screen")
+    screen: str | None = Field(None, max_length=200)
 
 
 class ChatElement(BaseModel):
@@ -132,6 +136,8 @@ class ApplyRequest(BaseModel):
     #: the version the changes are for: it must be the latest (otherwise the page is out of date)
     version: str = Field(pattern=r"^v[1-9][0-9]{0,3}$")
     note: str = Field("", max_length=2000)
+    #: approved screens the person agreed to reopen so that changes about them can be applied (#1412)
+    reopen: list[str] = Field(default_factory=list, max_length=200)
 
 
 class RestoreRequest(BaseModel):
