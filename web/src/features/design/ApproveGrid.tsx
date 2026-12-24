@@ -10,8 +10,10 @@ import { shotUrl } from '@/lib/api/client'
 import type { Pin } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
-import { type CardFilter, type ScreenCard, approvable, cardsOf, filterCounts, matches, sameScreen, toApprove } from './approveModel'
-import { useDecideFinding, useFinishGate, useScreenApproval, useScreens, useShotOverride } from './hooks'
+import { type CardFilter, type ScreenCard, approvable, approvedTotal, cardsOf, filterCounts, matches, sameScreen, toApprove } from './approveModel'
+import { type DropLists, DropDialog } from './DropDialog'
+import { ApplyFirst, DroppedLine } from './DropNotices'
+import { useApplyChanges, useDecideFinding, useFinishGate, useScreenApproval, useScreens, useShotOverride, useUndoDrop } from './hooks'
 import { useApproveMany } from './useApproveMany'
 import { ReviewBadge } from './ReviewBadge'
 import { ScreenChanges } from './ScreenChanges'
@@ -95,6 +97,10 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
   const approval = useScreenApproval(number, option)
   const many = useApproveMany(number, option)
   const decide = useDecideFinding(number, option, version)
+  const apply = useApplyChanges(number, option)
+  const undo = useUndoDrop(number, option)
+  /** the approval waiting for the owner's answer on what to do with open changes: the screens with changes and the clean ones */
+  const [asking, setAsking] = useState<{ withChanges: string[]; clean: string[] } | null>(null)
   const [filter, setFilter] = useState<CardFilter>(filterRequest?.filter ?? 'all')
   const requested = filterRequest?.nonce ?? null
   const lastNonce = useRef(requested)
@@ -108,11 +114,27 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
   const cards = useMemo(() => cardsOf(screensQ.data, gateQ.data), [screensQ.data, gateQ.data])
   const counts = filterCounts(cards)
   const ticked = toApprove(cards, off, on)
-  const leaveOut = new Set(cards.filter((c) => c.openItems > 0 && ticked.includes(c.screen)).map((c) => c.screen))
+  const approvedCount = approvedTotal(cards)
   const openOn = (screen: string) => pins.filter((p) => (p.status === 'proposed' || p.status === 'approved') && sameScreen(p.screen ?? '', screen))
   const shown = cards.filter((c) => matches(c, filter))
   const busy = many.running || approval.isPending
   const approveAllWhy = !editable ? lockedReason : ticked.length === 0 ? 'Tick at least one screen to approve.' : busy ? 'Saving the last change…' : null
+  const applyWhy = !editable ? lockedReason : apply.isPending ? 'Applying…' : null
+  // approve these screens: the ones with open changes ask first (the full list, drop or carry), the others go straight through
+  const start = (screens: string[]) => {
+    const withChanges = screens.filter((s) => (cards.find((c) => c.screen === s)?.openItems ?? 0) > 0)
+    if (withChanges.length === 0) void many.run(screens)
+    else setAsking({ withChanges, clean: screens.filter((s) => !withChanges.includes(s)) })
+  }
+  const askingNow = asking && {
+    withChanges: asking.withChanges.filter((s) => cards.some((c) => c.screen === s && approvable(c) && c.openItems > 0)),
+    clean: asking.clean.filter((s) => cards.some((c) => c.screen === s && approvable(c))),
+  }
+  const confirmDrop = async (mode: 'drop' | 'carry', lists: DropLists) => {
+    if (!askingNow) return
+    const extra = Object.fromEntries(Object.entries(lists).map(([screen, ids]) => [screen, mode === 'drop' ? { drop: ids } : { carry: ids }]))
+    if (await many.run([...askingNow.clean, ...askingNow.withChanges], extra)) setAsking(null)
+  }
   const flip = (set: ReadonlySet<string>, screen: string) => { const n = new Set(set); if (n.has(screen)) n.delete(screen); else n.add(screen); return n }
   const toggle = (c: ScreenCard) => (c.openItems > 0 ? setOn((s) => flip(s, c.screen)) : setOff((s) => flip(s, c.screen)))
 
@@ -135,10 +157,16 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
   const approved = cards.filter((c) => c.kind === 'approved' || c.kind === 'not-needed').length
   return (
     <section id="approve-screens" aria-label="Approve screens" data-testid="approve-grid" className="scroll-mt-24 space-y-3">
+      {approvedCount > 0 && (
+        <ApplyFirst count={approvedCount} why={applyWhy} pending={apply.isPending} onApply={() => apply.mutate(version, { onSuccess: () => onRefine?.() })} />
+      )}
+      {screensQ.data?.dropped && (
+        <DroppedLine dropped={screensQ.data.dropped} why={!editable ? lockedReason : null} pending={undo.isPending} onUndo={() => undo.mutate(screensQ.data!.dropped!.batch)} />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm text-muted-foreground" data-testid="approve-count">{approved} of {cards.length} screens approved</p>
         <DisabledReason reason={approveAllWhy}>
-          <Button className="max-md:h-11 max-md:w-full" data-testid="approve-all" disabled={approveAllWhy !== null} onClick={() => void many.run(ticked, leaveOut)}>
+          <Button variant={approvedCount > 0 ? 'outline' : 'default'} className="max-md:h-11 max-md:w-full" data-testid="approve-all" disabled={approveAllWhy !== null} onClick={() => start(ticked)}>
             {many.running ? <Loader2Icon className="animate-spin" /> : <CheckCircle2Icon />} Approve all ({ticked.length} ticked)
           </Button>
         </DisabledReason>
@@ -198,21 +226,22 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="flex min-h-6 flex-1 items-center gap-2 text-sm max-md:min-h-11">
                     <input
-                      type="checkbox" checked={c.openItems > 0 ? on.has(c.screen) : !off.has(c.screen)} onChange={() => toggle(c)} data-testid="card-tick" aria-label={`Include ${c.screen} in Approve all`}
+                      type="checkbox" checked={c.approvedItems === 0 && (c.openItems > 0 ? on.has(c.screen) : !off.has(c.screen))} disabled={c.approvedItems > 0}
+                      onChange={() => toggle(c)} data-testid="card-tick" aria-label={`Include ${c.screen} in Approve all`}
                       className="size-4 accent-[var(--brand)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     />
-                    <span>{c.openItems > 0 ? 'Include (leaves its changes out)' : 'Include'}</span>
+                    <span>{c.approvedItems > 0 ? 'Apply its approved changes first' : c.openItems > 0 ? 'Include (asks what to do with its changes)' : 'Include'}</span>
                   </label>
                   <DisabledReason reason={why}>
                     {c.openItems > 0 ? (
                       <Button
                         size="sm" variant="outline" className="max-md:h-11" data-testid="card-approve-anyway" disabled={why !== null}
-                        onClick={() => approval.mutate({ screen: c.screen, leaveOut: true })}
+                        onClick={() => start([c.screen])}
                       >
                         Approve anyway
                       </Button>
                     ) : (
-                      <Button size="sm" variant="outline" className="max-md:h-11" data-testid="card-approve" disabled={why !== null} onClick={() => approval.mutate({ screen: c.screen })}>
+                      <Button size="sm" variant="outline" className="max-md:h-11" data-testid="card-approve" disabled={why !== null} onClick={() => void many.run([c.screen])}>
                         Approve
                       </Button>
                     )}
@@ -230,6 +259,12 @@ export function ApproveGrid({ number, option, version, editable, lockedReason, o
           )
         })}
       </ul>
+      {askingNow && askingNow.withChanges.length > 0 && (
+        <DropDialog
+          number={number} open onOpenChange={(o) => { if (!o) setAsking(null) }} screens={askingNow.withChanges.map((s) => ({ screen: s, openItems: cards.find((c) => c.screen === s)?.openItems ?? 0 }))}
+          pins={pins} moved={many.moved} busy={many.running} onConfirm={(mode, lists) => void confirmDrop(mode, lists)}
+        />
+      )}
     </section>
   )
 }

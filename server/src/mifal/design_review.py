@@ -24,6 +24,7 @@ import logging
 import re
 import tempfile
 import threading
+import uuid
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -54,7 +55,7 @@ from .runtime.paths import TRACE_JSONL
 from .runtime.runindex import now_iso
 from .runtime.trace import read_trace
 from .schemas import (
-    BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, FinishGate, MissingShot, Pin, ReviewInfo, ReviewState,
+    BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, DroppedChanges, FinishGate, MissingShot, Pin, ReviewInfo, ReviewState,
     RunRecord, ScreenRequest, ScreensState, Shot, ShotsState,
 )
 from .studio import _EPS, StudioBudgetExceeded, _parked_step, remaining_usd
@@ -127,6 +128,12 @@ _REVIEWS_ACTIVE: set[tuple[str, int, str, str, str]] = set()
 
 class ReviewRunning(DesignError):
     reason = "review_running"
+
+
+class OpenChangesMoved(DesignError):
+    """The open changes of a screen are not the ones the owner saw in the list (#1413): look at the list again."""
+
+    reason = "open_changes_changed"
 
 
 class ShotsRunning(DesignError):
@@ -672,7 +679,10 @@ class DesignReview:
         versions = self.b._versions(design, option)
         if not versions:
             return ScreensState()
-        return ScreensState(screens=self._screen_list(design, option, versions[-1], record), version=versions[-1])
+        return ScreensState(
+            screens=self._screen_list(design, option, versions[-1], record), version=versions[-1],
+            dropped=self._dropped(design, option),
+        )
 
     def _screen_target(self, number: int, option: str, screen: str) -> tuple[RunRecord, Path, str]:
         record = self.b._record(number)
@@ -689,28 +699,65 @@ class DesignReview:
         return record, design, versions[-1]
 
     def approve_screen(self, number: int, option: str, req: ScreenRequest) -> ScreensState:
-        """Approve every state of a screen on the latest version: it is frozen from now on."""
+        """Approve every state of a screen on the latest version: it is frozen from now on. Its open changes (proposed or
+        approved) are dropped or carried only when the request names exactly those ids: the owner saw that list (#1413)."""
         record, design, latest = self._screen_target(number, option, req.screen)
         mine = [
             c for c in dc.items(design, option)
             if c.get("status") in ("proposed", "approved") and da.screen_key({req.screen}, str(c.get("screen", ""))) is not None
         ]
-        if not req.leave_out_open and any(c.get("status") == "approved" for c in mine):
+        ids = {str(c.get("id")) for c in mine}
+        if req.drop and req.carry:
+            raise BadPin("drop the open changes or carry them, not both")
+        listed = req.drop if req.drop is not None else req.carry
+        if listed is not None:
+            if set(listed) != ids or len(listed) != len(set(listed)):
+                raise OpenChangesMoved("the open changes of this screen changed: look at the list again")
+        elif req.leave_out_open and mine:
+            raise OpenChangesMoved("name the changes you drop: look at the list of this screen first")
+        elif any(c.get("status") == "approved" for c in mine):
             # the next Apply would fail on every item with screen_frozen
             raise BadPin("apply or reject the approved changes for this screen first")
+        prior = da.raw_entry(design, option, req.screen)
         try:
             da.approve(design, option, latest, self._brief_for(design, option, latest), req.screen, self.shot_overrides(design, option))
         except da.ApprovalError as exc:
             raise BadPin(str(exc)) from exc
-        if req.leave_out_open and mine:
-            self._leave_out(number, design, option, {str(c.get("id")) for c in mine})
+        if listed and req.drop is not None:
+            batch = req.batch or "b" + uuid.uuid4().hex[:10]
+            self._leave_out(number, design, option, req.screen, batch, prior, ids)
+        elif listed:
+            self._carry_open(number, design, option, ids)
         self.studio.bus.run(record.ticket, record.seq)
         return self.screens(number, option)
 
-    def _leave_out(self, number: int, design: Path, option: str, ids: set[str]) -> None:
-        """The screen was approved as is: its open changes are rejected ("approved as is"), so the list and the frozen
-        screen agree. One write, and one `Decided:` line per change in the brief."""
+    def _leave_out(
+        self, number: int, design: Path, option: str, screen: str, batch: str, prior: dict[str, Any] | None, ids: set[str],
+    ) -> None:
+        """The screen was approved with its open changes dropped (the owner confirmed the list): they are rejected
+        ("approved as is"), so the list and the frozen screen agree. What they were is written to `drops.json` first (Undo),
+        then one write and one `Decided:` line per change in the brief."""
         req = DecisionRequest(action="reject", reason=LEFT_OUT_REASON)
+        data = dc.read(design)
+        mine = [p for p in data.get(option, []) if isinstance(p, dict) and p.get("id") in ids and p.get("status") in ("proposed", "approved")]
+        drops = ds.read_json(design / ds.DROPS_JSON, [])
+        drops.append({
+            "batch": batch, "option": option, "screen": screen, "at": now_iso(), "prior": prior,
+            "changes": [{"id": p["id"], "status": p["status"], "reason": str(p.get("reason", ""))} for p in mine],
+        })
+        ds.write_json(design / ds.DROPS_JSON, drops)
+        lines: list[str] = []
+        for pin in mine:
+            entry = self._decide_pin(pin, req)
+            if entry is not None:
+                lines.extend(entry[1])
+        dc.write(design, data)
+        if lines:
+            self.studio.add_decisions(number, lines, DECIDED_HEADING)
+
+    def _carry_open(self, number: int, design: Path, option: str, ids: set[str]) -> None:
+        """Carry to dev: the open changes of the approved screen go to the build tickets (`## Carry into implementation`)."""
+        req = DecisionRequest(action="carry")
         data = dc.read(design)
         lines: list[str] = []
         for pin in data.get(option, []):
@@ -720,7 +767,65 @@ class DesignReview:
                     lines.extend(entry[1])
         dc.write(design, data)
         if lines:
-            self.studio.add_decisions(number, lines, DECIDED_HEADING)
+            self.studio.add_decisions(number, lines, CARRY_HEADING)
+
+    def _dropped(self, design: Path, option: str) -> DroppedChanges | None:
+        """The newest batch of this option that still has a change rejected "approved as is" (the line with Undo)."""
+        records = [r for r in ds.read_json(design / ds.DROPS_JSON, []) if isinstance(r, dict) and r.get("option") == option]
+        if not records:
+            return None
+        pins = {str(p.get("id")): p for p in dc.items(design, option)}
+
+        def still(r: dict[str, Any]) -> int:
+            return sum(
+                1 for c in r.get("changes", [])
+                if pins.get(str(c.get("id")), {}).get("status") == "rejected" and pins[str(c["id"])].get("reason") == LEFT_OUT_REASON
+            )
+
+        for batch in dict.fromkeys(str(r.get("batch")) for r in reversed(records)):
+            mine = [r for r in records if r.get("batch") == batch]
+            count = sum(still(r) for r in mine)
+            if count:
+                return DroppedChanges(batch=batch, count=count, screens=[str(r.get("screen")) for r in mine if still(r)])
+        return None
+
+    def undo_drop(self, number: int, option: str, batch: str) -> ScreensState:
+        """Give back what an approval dropped: each change gets its old status and reason, the screens are open again and
+        their lines leave the brief. A change the owner decided again since stays as it is. An unknown batch is a no-op."""
+        record, design, _latest = self._screen_target(number, option, "")
+        file = design / ds.DROPS_JSON
+        records = ds.read_json(file, [])
+        mine = [r for r in records if isinstance(r, dict) and r.get("batch") == batch and r.get("option") == option]
+        if not mine:
+            return self.screens(number, option)
+        data = dc.read(design)
+        pins = {str(p.get("id")): p for p in data.get(option, []) if isinstance(p, dict)}
+        restored: list[dict[str, Any]] = []
+        for r in mine:
+            for c in r.get("changes", []):
+                pin = pins.get(str(c.get("id")))
+                if pin is not None and pin.get("status") == "rejected" and pin.get("reason") == LEFT_OUT_REASON:
+                    text = str(pin.get("text", ""))
+                    restored.append({"text": text})
+                    pin["status"], pin["reason"] = str(c.get("status", "proposed")), str(c.get("reason", ""))
+        dc.write(design, data)
+        still_out = {
+            str(p.get("text", "")) for p in pins.values()
+            if p.get("status") == "rejected" and p.get("reason") == LEFT_OUT_REASON
+        }
+        lines = [
+            ln for t in dict.fromkeys(r["text"] for r in restored) if t not in still_out
+            for ln in (decided_line(t, LEFT_OUT_REASON), old_decided_line(t, LEFT_OUT_REASON))
+        ]
+        if lines:
+            self.studio.remove_decisions(number, lines, DECIDED_HEADING)
+        for r in mine:
+            screen = str(r.get("screen"))
+            if da.screen_key(da.approved(design, option), screen) is not None:
+                da.restore_entry(design, option, screen, r.get("prior"))
+        ds.write_json(file, [r for r in records if r not in mine])
+        self.studio.bus.run(record.ticket, record.seq)
+        return self.screens(number, option)
 
     def reopen_screen(self, number: int, option: str, req: ScreenRequest) -> ScreensState:
         record, design, _latest = self._screen_target(number, option, req.screen)

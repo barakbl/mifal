@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FinishGate, ScreenStatus, ScreensState } from '@/lib/api/types'
-import { cardsOf, filterCounts, matches, toApprove } from './approveModel'
+import { approvedTotal, cardsOf, filterCounts, matches, toApprove } from './approveModel'
 
 const scr = (screen: string, p: Partial<ScreenStatus> = {}): ScreenStatus => ({
   screen, status: 'not reviewed', reason: '', version: '', states: [{ state: 'default', file: `${screen}.png`, reached: true, override: '' }], open_items: 0, ...p,
@@ -29,6 +29,12 @@ describe('cardsOf', () => {
     expect(matches(cards[2], 'not-needed')).toBe(true)
     expect(toApprove(cards, new Set())).toEqual(['A', 'B'])
     expect(toApprove(cards, new Set(['A']))).toEqual(['B'])
+  })
+
+  it('never approves a screen with approved changes that are not applied, even when it is ticked', () => {
+    const cards = cardsOf(state(scr('A'), scr('B', { open_items: 3, approved_items: 3 }), scr('C', { open_items: 1 })), gate([]))
+    expect(toApprove(cards, new Set(), new Set(['B', 'C']))).toEqual(['A', 'C'])
+    expect(approvedTotal(cards)).toBe(3)
   })
 
   it('is empty without screens', () => { expect(cardsOf(undefined, undefined)).toEqual([]) })

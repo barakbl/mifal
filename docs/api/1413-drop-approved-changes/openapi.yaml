@@ -1,0 +1,86 @@
+openapi: 3.1.0
+info: {title: Drop approved changes, version: '1'}
+paths:
+  /api/repos/{repo}/issues/{number}/design/options/{option}/screens/approve:
+    post:
+      parameters: &p
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+        - {name: option, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [screen]
+              properties:
+                screen: {type: string, minLength: 1, maxLength: 200}
+                leave_out_open: {type: boolean, default: false}
+                drop: {type: [array, 'null'], items: {type: string}}
+                carry: {type: [array, 'null'], items: {type: string}}
+                batch: {type: string, maxLength: 64, default: ''}
+            example: {screen: Board, drop: [p3, p5], batch: b1}
+      responses:
+        '200':
+          description: screens list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScreensState'}
+              example: {version: v2, screens: [{screen: Board, status: approved, open_items: 0, approved_items: 0}], dropped: {batch: b1, count: 2, screens: [Board]}}
+        '409':
+          description: the open changes differ from the list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'the open changes of this screen changed: look at the list again'}
+        '422':
+          description: approved changes and no list, or both lists
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: apply or reject the approved changes for this screen first}
+  /api/repos/{repo}/issues/{number}/design/options/{option}/screens/undo-drop:
+    post:
+      parameters: *p
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [batch], properties: {batch: {type: string, minLength: 1, maxLength: 64}}}
+            example: {batch: b1}
+      responses:
+        '200':
+          description: screens list after the undo (unchanged for an unknown batch)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScreensState'}
+              example: {version: v2, screens: [{screen: Board, status: has open items, open_items: 2, approved_items: 1}], dropped: null}
+        '409':
+          description: a job is running
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: a build or change is running for this option}
+components:
+  schemas:
+    Error: {type: object, required: [detail], properties: {detail: {type: string}}}
+    ScreensState:
+      type: object
+      properties:
+        version: {type: string}
+        screens:
+          type: array
+          items:
+            type: object
+            properties:
+              screen: {type: string}
+              status: {type: string}
+              open_items: {type: integer}
+              approved_items: {type: integer}
+        dropped:
+          type: [object, 'null']
+          properties:
+            batch: {type: string}
+            count: {type: integer}
+            screens: {type: array, items: {type: string}}

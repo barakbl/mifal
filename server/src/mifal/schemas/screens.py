@@ -28,13 +28,24 @@ class ScreenStatus(BaseModel):
     version: str = ""
     states: list[ScreenStateShots] = Field(default_factory=list)
     open_items: int = 0
+    #: how many of the open changes the owner approved and that are not applied yet (#1413)
+    approved_items: int = 0
     #: the review badge: `reviewed` (findings), `clean` (nothing found), `changed` (an Apply touched it after its last review)
     review: Literal["reviewed", "changed", "clean"] | None = None
     reviewed_in: str = ""
 
 
+class DroppedChanges(BaseModel):
+    """The newest approval that dropped changes and was not undone (#1413): `Undo` gives them back."""
+
+    batch: str
+    count: int
+    screens: list[str] = Field(default_factory=list)
+
+
 class ScreensState(BaseModel):
     screens: list[ScreenStatus] = Field(default_factory=list)
+    dropped: DroppedChanges | None = None
     #: the version whose thumbnails are listed (the latest, or the approved one for an approved screen: `version` of it)
     version: str = ""
 
@@ -45,3 +56,16 @@ class ScreenRequest(BaseModel):
     screen: str = Field(min_length=1, max_length=200)
     #: approve only: reject the screen's open changes with the reason "approved as is" instead of refusing
     leave_out_open: bool = False
+    #: approve only: the ids of the open changes (proposed and approved) the owner saw in the list and drops. They must be
+    #: exactly the screen's open changes, else the server answers 409 (#1413)
+    drop: list[str] | None = None
+    #: approve only: the same ids, carried to the build tickets instead of dropped
+    carry: list[str] | None = None
+    #: approve only: one id for the screens approved together, so one Undo gives them all back
+    batch: str = Field(default="", max_length=64)
+
+
+class UndoDropRequest(BaseModel):
+    """`POST .../options/{option}/screens/undo-drop`."""
+
+    batch: str = Field(min_length=1, max_length=64)

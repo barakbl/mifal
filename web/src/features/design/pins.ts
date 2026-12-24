@@ -81,6 +81,14 @@ export const SEVERITY_LABEL: Record<FindingSeverity, string> = { blocking: 'Bloc
 export const SEVERITY_ORDER: FindingSeverity[] = ['blocking', 'should_fix', 'nice_to_have']
 export const SOURCE_LABEL: Record<PinSource, string> = { you: 'You', chat: 'Chat', ui: 'UI review', ux: 'UX review', brief: 'Brief', tester: 'Tester' }
 
+const OWN_SOURCES: PinSource[] = ['you', 'chat', 'brief', 'tester']
+
+/** The order of the list of changes an approval drops: the owner's own first, then the reviewers'; approved before proposed. */
+export function dropOrder(pins: Pin[]): Pin[] {
+  const rank = (p: Pin) => (OWN_SOURCES.includes(p.source) ? 0 : 2) + (p.status === 'approved' ? 0 : 1)
+  return pins.map((p, i) => ({ p, i })).sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i).map((x) => x.p)
+}
+
 /** Findings by severity, most severe first; one without a severity counts as `should_fix`. */
 export function groupFindings(findings: Pin[]): { severity: FindingSeverity; items: Pin[] }[] {
   return SEVERITY_ORDER.map((severity) => ({
