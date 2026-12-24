@@ -65,6 +65,7 @@ jobs:
     outputs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
+      box: ${{ steps.filter.outputs.box }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,6 +78,9 @@ jobs:
         run: |
           server=true
           web=true
+          box=false
+          # the Lab's box tests (#1390) need Docker: they run for a change that can touch the box, nightly and by hand, not on every push
+          case "$EVENT" in schedule|workflow_dispatch) box=true ;; esac
           if [ "$EVENT" = "pull_request" ]; then
             files=$(git diff --name-only "origin/$BASE_REF...HEAD")
             # a change to the workflow or the CI scripts tests everything
@@ -84,9 +88,13 @@ jobs:
               echo "$files" | grep -q '^server/' || server=false
               echo "$files" | grep -q '^web/' || web=false
             fi
+            if echo "$files" | grep -qE '^(server/src/mifal/(lab_|runtime/agent_|runtime/ports\.py)|server/tests/test_lab_box|\.github/workflows/ci\.yml)'; then
+              box=true
+            fi
           fi
           echo "server=$server" >> "$GITHUB_OUTPUT"
           echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "box=$box" >> "$GITHUB_OUTPUT"
 
   server:
     name: server (${{ matrix.shard }})
@@ -185,6 +193,49 @@ jobs:
           path: server/perf.xml
           if-no-files-found: ignore
           overwrite: true  # a rerun of failed jobs uploads the same names again
+
+  lab-box:
+    # The Lab's box tests (#1390, docs/lab.md): a real Docker container. Fixed to GitHub's ubuntu-latest, where Docker runs, and
+    # not to CI_RUNS_ON: the self-hosted runner on the owner's Mac may have no Docker, and then the tests would only be skipped.
+    # Here a missing Docker, or a missing image, fails the job (MIFAL_REQUIRE_DOCKER=1) instead of skipping. Part of `test`.
+    name: lab-box
+    needs: changes
+    if: needs.changes.outputs.box == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - name: Configure git identity
+        run: |
+          echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+          git config --file "$RUNNER_TEMP/gitconfig" user.name "ci"
+          git config --file "$RUNNER_TEMP/gitconfig" user.email "ci@example.invalid"
+      - name: Install server dependencies
+        run: uv sync --frozen
+        working-directory: server
+      - name: Pull the box image
+        # the tests never pull: the image is pinned by digest (server/src/mifal/lab_box.py, IMAGE)
+        run: docker pull "$(uv run python -c 'from mifal.lab_box import IMAGE; print(IMAGE)')"
+        working-directory: server
+      - name: Box tests
+        run: env -u MIFAL_BIND_HOST MIFAL_REQUIRE_DOCKER=1 uv run pytest -q tests/test_lab_box_docker.py --junitxml=junit.xml
+        working-directory: server
+      - name: Upload the JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-junit-shard-box
+          path: server/junit.xml
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Containers left behind
+        # no test may leave a box: every container of the Lab carries the label mifal.lab
+        if: always()
+        run: test -z "$(docker ps -aq --filter label=mifal.lab)"
 
   stability:
     # Each added or changed server test file, 5 times in a row without the retry (and once with the chaos delay), in
@@ -335,7 +386,7 @@ jobs:
   test:
     # The one required check for the tests: it passes when every job it needs passed or was skipped by a path filter.
     name: test
-    needs: [changes, server, web]
+    needs: [changes, server, web, lab-box]
     if: always()
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 10

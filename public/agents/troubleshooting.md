@@ -110,6 +110,12 @@ Symptom: `agent_shell` is `warn`: "unknown (the login shell is used); SHELL is n
 Cause: the server started without `SHELL` (for example from launchd).
 Fix: none needed in most cases. Start `mifal serve` from a shell that sets `SHELL`.
 
+## docker
+
+Symptom: `docker` says "Docker is not installed" or "installed but not running". It is always `ok`: it is information only.
+Cause: only the Lab's box (`mifal lab try-box`) needs Docker. The rest of mifal never does.
+Fix: none needed unless the person wants to try the box. Then hand them the install or start step (install Docker, or start Docker Desktop or OrbStack), and check with `mifal lab try-box --check-only`. Do not install or start Docker yourself.
+
 ## workflow
 
 Symptom: `workflow` is `error`: "No workflow is active", "has no active version", or a validation error.

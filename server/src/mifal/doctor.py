@@ -551,6 +551,27 @@ def _check_fact_check_isolation() -> DoctorCheck:
     return _check("fact_check_isolation", label, "warn", f"{st.detail}. Fact checks do not run until this is fixed.", st.fix, True)
 
 
+def _check_docker() -> DoctorCheck:
+    """#1390: information only. Only the Lab's box (`mifal lab try-box`) needs Docker; the rest of mifal never does, so this
+    row is `ok` whatever it finds."""
+    from . import lab_box
+
+    label = "Docker (only for the Lab's box)"
+    path = lab_box.docker_path()
+    if path is None:
+        return _check("docker", label, "ok", f"Docker is not installed. Only the Lab's box needs it. To try the box: {lab_box.NEXT_INSTALL}.")
+    try:
+        proc = subprocess.run(
+            [path, "version", "--format", "{{.Server.Version}}"], capture_output=True, text=True, timeout=5, check=False,
+            env=lab_box.host_env(), stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return _check("docker", label, "ok", f"Docker is installed but did not answer. Only the Lab's box needs it. To try the box: {lab_box.NEXT_START}.")
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return _check("docker", label, "ok", f"Docker is installed but not running. Only the Lab's box needs it. To try the box: {lab_box.NEXT_START}.")
+    return _check("docker", label, "ok", f"Docker {proc.stdout.strip()} is running (used only by the Lab's box).")
+
+
 def _claude_settings_brain_dir() -> str | None:
     """`env.MIFAL_BRAIN_DIR` of Claude Code's settings.json (read only), None when absent or unreadable."""
     from .claude_memory import claude_dir
@@ -615,7 +636,7 @@ def run_local(root: Path) -> DoctorReport:
         _check_uv(), _check_node(), _which_fix("npm", "npm", "npm", "node@20", "npm"), _check_claude_on_path(),
         _check_path(), _check_mifal_home(root), _check_server(root), _check_port(root),
         *gh[2:], sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale(),
-        _check_fact_check_isolation(), check_one_vault(brain_resolve.resolve(root).path, registered_roots(root)),
+        _check_docker(), _check_fact_check_isolation(), check_one_vault(brain_resolve.resolve(root).path, registered_roots(root)),
     ]
     return DoctorReport(checks=checks, ok=all(c.status != "error" for c in checks))
 

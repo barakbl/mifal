@@ -701,6 +701,9 @@ class AgentRequest:
     #: #739 (reviewers): the first `prompt_shared` characters of `prompt` are what every reviewer of a round shares; the SDK
     #: sends them as their own cacheable block, then the rest (0 = one block)
     prompt_shared: int = 0
+    #: #1390: the Lab's box (`lab_box.Box`, locked and checked). Set, the agent keeps running on the host, every built-in tool is
+    #: off and the only tools are the box's (`lab_tools`); any other call is refused and counted. None for every other agent.
+    box: Any = None
     #: matching context for the fake runner
     ticket: str = ""
     attempt: int = 1

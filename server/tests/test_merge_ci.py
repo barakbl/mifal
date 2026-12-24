@@ -615,11 +615,25 @@ def test_ci_shards_server_tests_and_runs_quarantined_ones_in_shard_one():
     assert "--reruns" not in " ".join(s.get("run", "") for s in wf["jobs"]["web"]["steps"])  # web tests: no retries
 
 
+def test_the_lab_box_job_runs_the_docker_tests_on_github_and_fails_without_docker():
+    """#1390: the box tests need Docker. The job is fixed to ubuntu-latest, requires Docker and leaves no container."""
+    wf = ci_workflow()
+    box = wf["jobs"]["lab-box"]
+    assert box["runs-on"] == "ubuntu-latest" and box["needs"] == "changes" and box["if"] == "needs.changes.outputs.box == 'true'"
+    steps = {s.get("name"): s for s in box["steps"]}
+    assert "docker pull" in steps["Pull the box image"]["run"]
+    run = steps["Box tests"]["run"]
+    assert "MIFAL_REQUIRE_DOCKER=1" in run and "tests/test_lab_box_docker.py" in run
+    assert steps["Upload the JUnit report"]["with"]["name"] == "server-junit-shard-box"  # the test job merges `server-junit-shard-*`
+    assert "mifal.lab" in steps["Containers left behind"]["run"]
+    assert wf["jobs"]["changes"]["outputs"]["box"] == "${{ steps.filter.outputs.box }}"
+
+
 def test_the_aggregate_test_job_keeps_its_name_and_needs_every_job():
     wf = ci_workflow()
     test = wf["jobs"]["test"]
     assert test["name"] == "test" and wf["jobs"]["lint"]["name"] == "lint"
-    assert set(test["needs"]) == {"changes", "server", "web"} and test["if"] == "always()"
+    assert set(test["needs"]) == {"changes", "server", "web", "lab-box"} and test["if"] == "always()"
     upload = next(s for s in test["steps"] if s.get("with", {}).get("name") == merge_ci.TEST_REPORT)
     assert "actions/upload-artifact" in upload["uses"]
 

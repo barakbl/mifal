@@ -1085,14 +1085,74 @@ def effective_effort(effort: str | None, model: str | None = None) -> str | None
     return DEFAULT_EFFORT if family_of(model) in ("sonnet", "opus") else None
 
 
+#: #1390: an agent with a box can take a command of up to 10 minutes: the MCP tool call may wait that long (+ the host's grace)
+_BOX_TOOL_TIMEOUT_MS = "700000"
+
+
+def _box_hook(req: AgentRequest) -> Any:
+    """A `PreToolUse` hook with no matcher: it sees every tool call and denies each name `lab_tools.allowed` rejects, counting it."""
+    from .. import lab_tools
+
+    async def hook(input_data: Any, tool_use_id: str | None, context: Any) -> dict[str, Any]:
+        name = str(input_data.get("tool_name", ""))
+        if lab_tools.allowed(name, req.output_schema):
+            return {}
+        req.box.log.refuse(name, tool_use_id)
+        return _deny(f"{name} is not available: this agent works only in its box, with {', '.join(lab_tools.NAMES)}")
+
+    return hook
+
+
+def _box_kwargs(req: AgentRequest) -> dict[str, Any]:
+    """#1390: the arguments of `build_options`'s one `ClaudeAgentOptions` for an agent that has a box. The agent runs on the
+    host, but every built-in tool is off (shell, files, web, sub-agents) and the only tools are the box's. Nothing of the repo
+    is loaded: no settings, no plugins, no other MCP server."""
+    from .. import lab_tools
+
+    box = req.box
+    if not getattr(box, "checked", False):
+        raise ValueError("an agent gets a box only after the locked-box check passed")
+    if req.web is not None or req.read_dirs or req.open_dirs or req.bash_only:
+        raise ValueError("a box agent has no web, read_dirs, open_dirs or bash_only: its tools are the box's")
+    return dict(
+        system_prompt=req.system_prompt,  # plain text: Claude Code's own prompt describes the host's shell and files
+        cwd=str(req.cwd),
+        model=req.model,
+        tools=[],  # no built-in tool definition reaches the model
+        allowed_tools=list(lab_tools.NAMES),
+        disallowed_tools=list(lab_tools.BUILTIN_NAMES),
+        mcp_servers={lab_tools.SERVER: lab_tools.server(box)},
+        strict_mcp_config=True,  # no other MCP server, whatever the host's files say
+        permission_mode="dontAsk",
+        max_buffer_size=MAX_BUFFER_BYTES,
+        max_turns=req.max_turns,
+        max_budget_usd=req.max_budget_usd,
+        setting_sources=[],
+        plugins=[],
+        env={
+            **masked_markers(), "ENABLE_CLAUDEAI_MCP_SERVERS": "false", "ENABLE_TOOL_SEARCH": "false",
+            "MCP_TOOL_TIMEOUT": _BOX_TOOL_TIMEOUT_MS, **req.env, "MIFAL_AGENT": "1",
+        },
+        hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[_box_hook(req)])]},
+        output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
+        resume=req.resume_session,
+    )
+
+
 def build_options(req: AgentRequest) -> ClaudeAgentOptions:
     extra: dict[str, Any] = {"effort": effective_effort(req.effort, req.model)}
     if extra["effort"] is None:
         extra = {}
+    # the one place `ClaudeAgentOptions` is built (the buffer size and the effort reach every session type): #1390 an agent with a
+    # box gets its own arguments, every other agent the host's
+    return ClaudeAgentOptions(**(_box_kwargs(req) if req.box is not None else _host_kwargs(req)), **extra)
+
+
+def _host_kwargs(req: AgentRequest) -> dict[str, Any]:
     plan_path = req.step_dir / "plan.md" if req.role == "planner" else None
     web = req.web
     read_dirs = [*req.read_dirs, scratch_dir(req.step_dir), *([_web.downloads_dir(req.step_dir)] if web is not None else [])]
-    return ClaudeAgentOptions(
+    return dict(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
         system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
         cwd=str(req.cwd),
@@ -1112,7 +1172,6 @@ def build_options(req: AgentRequest) -> ClaudeAgentOptions:
         hooks={"PreToolUse": [HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only, reads_shell="Bash" not in req.tools and set(READ_ONLY_TOOLS) <= set(req.tools))], timeout=_hook_timeout(req))]},
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
-        **extra,
     )
 
 
@@ -1156,6 +1215,9 @@ class _State:
     #: every `ResultMessage` of the session, in order (the step's cost is their sum)
     results: list[ResultMessage] = field(default_factory=list)
     unfinished: list[str] = field(default_factory=list)
+    #: #1390: the request's box, so a tool call that is not one of its tools is counted as refused
+    box: Any = None
+    output_schema: Any = None
 
     def awaited(self) -> list[str]:
         """Labels of the open background tasks the step waits for: moved by the shell limit, or running tests. A Monitor
@@ -1173,6 +1235,15 @@ class _State:
         if self.init is None and not self.commands_changed:
             return None
         return {"init": _jsonable(self.init or {}), "commands_changed": _jsonable(self.commands_changed)}
+
+
+def _count_refused(state: _State, block: Any) -> None:
+    """#1390: the CLI can reject an unknown tool without calling the hook: every call of an agent with a box that is not one of
+    the box's tools is counted here too (once per call id)."""
+    from .. import lab_tools
+
+    if not lab_tools.allowed(block.name, state.output_schema):
+        state.box.log.refuse(block.name, block.id)
 
 
 def billing_from_key_source(src: Any) -> Literal["api", "subscription"] | None:
@@ -1239,7 +1310,7 @@ class SdkAgentRunner:
         mapper = TraceMapper()
         on_trace(mapper.prompt_entry(req.system_prompt, req.prompt, req.model, req.tools))
         client = ClaudeSDKClient(build_options(req))
-        state = _State()
+        state = _State(box=req.box, output_schema=req.output_schema)
         driver = asyncio.create_task(self._drive(client, req, mapper, on_trace, state))
         try:
             done, _ = await asyncio.wait({driver}, timeout=req.timeout_s)
@@ -1305,6 +1376,8 @@ class SdkAgentRunner:
                 state.last_text = "\n".join(texts)
             for b in msg.content:
                 if isinstance(b, ToolUseBlock):
+                    if state.box is not None:
+                        _count_refused(state, b)
                     state.last_tool = last_tool_label(b.name, b.input)
                     command = b.input.get("command") if isinstance(b.input, dict) else None
                     state.tool_calls[b.id] = (b.name, command if isinstance(command, str) else "")

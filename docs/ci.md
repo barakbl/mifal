@@ -77,6 +77,23 @@ The required `test` check never passes without the tests having run: there is no
 repo variable that did this was removed in #383). A path filter is different: when nothing in `server/` or `web/`
 changed, there is nothing to test.
 
+## The Lab's box tests (#1390)
+
+The tests of the Lab's Docker box (`server/tests/test_lab_box_docker.py`) need a real container, so they have a job of
+their own, `lab-box`:
+
+- **Where.** Fixed to GitHub's `ubuntu-latest`, never `CI_RUNS_ON`: Docker runs there, and the self-hosted runner on the
+  owner's Mac may have none (the tests would only be skipped).
+- **When.** For a pull request that touches `server/src/mifal/lab_*`, `runtime/agent_*`, `runtime/ports.py`, the box tests or
+  `ci.yml`, and in the nightly and manual runs. Not on a push (it pulls an image of about 400 MB). The `changes` job gives it
+  the output `box`.
+- **What.** It pulls the image pinned by digest (`lab_box.IMAGE`), then runs the file with `MIFAL_REQUIRE_DOCKER=1`: a missing
+  Docker or a missing image **fails** the job instead of skipping it. Last, it checks that no container with the label
+  `mifal.lab` is left. Its report is the artifact `server-junit-shard-box`, which `test` merges with the shards'.
+- **The required check.** `test` needs `lab-box`; a skipped job (the path filter said no) passes the gate, a failed one does not.
+- **Elsewhere.** In the six shards the same file is collected too, and its tests are skipped with the reason (no Docker, or the
+  image is not pulled, with the `docker pull` command) where Docker is missing.
+
 ## Protecting main
 
 Branch protection is GitHub repo state, so it is applied by a script:

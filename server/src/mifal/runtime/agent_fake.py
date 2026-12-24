@@ -144,13 +144,16 @@ class FakeAgentRunner:
         plan = self._plan(req)
         entries: list[TraceEntry] = []
         for n, call in enumerate(plan.tool_calls, 1):
+            if req.box is not None:  # #1390: the same gate as the real runner, then the real box
+                entries += await _box_call(req, f"fake-tool-{n}", call)
+                continue
             entries += _tool_entries(f"fake-tool-{n}", str(call.get("tool", "Tool")), call.get("input") or {},
                                      str(call.get("output", "")))
         edit_error: str | None = None
         try:
             if req.role == "coder" and "conflict marker" in req.prompt:
                 _resolve_markers(req.cwd)
-            for n, edit in enumerate(plan.edits, 1):
+            for n, edit in enumerate([] if req.box is not None else plan.edits, 1):  # #1390: `edits` write on the host: never for a box
                 if "git" in edit:  # the agent runs git itself (commit, merge, reset)
                     out = _run_git(req.cwd, [str(a) for a in edit["git"]])
                     entries += _tool_entries(f"fake-edit-{n}", "Bash", {"command": "git " + " ".join(map(str, edit["git"]))}, out)
@@ -352,6 +355,29 @@ def _tool_entries(tool_id: str, tool: str, tool_input: dict[str, Any], output: s
         TraceEntry(seq=0, ts="", kind="tool_use", tool=tool, tool_use_id=tool_id, input=tool_input),
         TraceEntry(seq=0, ts="", kind="tool_result", tool=tool, tool_use_id=tool_id, text=output, is_error=False),
     ]
+
+
+async def _box_call(req: AgentRequest, tool_id: str, call: dict[str, Any]) -> list[TraceEntry]:
+    """#1390: one scripted tool call of an agent that has a box. A name that `lab_tools.allowed` rejects (a built-in tool such as
+    `Bash`) is refused and counted and nothing runs; a box tool goes to the real box, as the real runner's MCP server does."""
+    from .. import lab_tools
+
+    name = str(call.get("tool", "Tool"))
+    tool_input = call.get("input") if isinstance(call.get("input"), dict) else {}
+    entries = [TraceEntry(seq=0, ts="", kind="tool_use", tool=name, tool_use_id=tool_id, input=tool_input)]
+    if not lab_tools.allowed(name, req.output_schema):
+        req.box.log.refuse(name, tool_id)
+        text, is_error = f"{name} is not available: this agent works only in its box, with {', '.join(lab_tools.NAMES)}", True
+    else:
+        op = name.rsplit("__", 1)[-1]
+        given = {k: tool_input[k] for k in lab_tools.KEYS.get(op, ()) if k in tool_input}
+        try:
+            answer = await req.box.call(op, given) if op in lab_tools.KEYS else {"ok": True, "output": ""}
+        except Exception as e:  # a failed call is an answer, as in the real server
+            answer = {"ok": False, "error": getattr(e, "what", None) or f"{type(e).__name__}: {e}"}
+        text, is_error = lab_tools.answer_text(op, answer)
+    entries.append(TraceEntry(seq=0, ts="", kind="tool_result", tool=name, tool_use_id=tool_id, text=text, is_error=is_error))
+    return entries
 
 
 def _structured_text(structured: dict[str, Any]) -> str:
@@ -660,6 +686,10 @@ def _daily_default(req: AgentRequest) -> _Base:
 
 
 def _role_default(req: AgentRequest) -> _Base:
+    if req.ticket == "lab-try-box":  # the fixed task of `mifal lab try-box` (lab_try.py): a scripted run of it
+        from .. import lab_try
+
+        return _Base(text=lab_try.FAKE_SUMMARY, tool_calls=lab_try.fake_calls())
     if req.ticket == "daily":
         return _daily_default(req)
     design = _design_default(req)
