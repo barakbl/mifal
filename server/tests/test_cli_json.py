@@ -104,6 +104,8 @@ class FakeBoardClient:
             return {"id": 4, "title": "Dark mode", "maturity": "shaping", "status": "active", "tags": [], "source_kind": "page", "notes": [{"text": "a"}], "files": [], "links": [{"kind": "ticket", "target": "5"}], "brief": "## Problem\nx", "brief_versions": 2, "ticket_number": None, "total_cost_usd": 0.5}
         if path == "/ideas/4/brief/versions":
             return {"versions": [{"version": 1, "by": "you", "created_at": "t"}]}
+        if path == "/lab/bench":
+            return {"runs": 5, "usable": 2, "groups": [{"size": "1-3", "area": "server", "tickets": 2, "unused": 2, "explore": 0, "trial": 0}], "uses": [{"times": 0, "tickets": 2}], "left_out": [{"reason": "not_succeeded", "text": "the run did not succeed", "runs": 3}]}
         if path.startswith("/lab/experiments/"):
             return {"id": 3, "mode": "trial", "state": "counted", "version": 1, "question": "Does it?", "events": [], "earlier": [], "replications": []}
         if path.startswith("/lab/"):
@@ -299,6 +301,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["challenger", "deny", "7", "2"], {"ok": True, "id": 7, "request": 2, "state": "denied"}),
         (["lab", "list"], {"items": [{"id": 3}], "count": {"counted": 1}}),
         (["lab", "show", "3"], {"id": 3, "state": "counted"}),
+        (["lab", "bench"], {"runs": 5, "usable": 2, "groups": [{"size": "1-3"}], "uses": [{"times": 0}], "left_out": [{"reason": "not_succeeded"}]}),
         (["lab", "new", "--file", str(root / "lab.yaml")], {"ok": True, "id": 3}),
         (["lab", "new", "--replicates", "3", "--budget", "20"], {"ok": True, "id": 3}),
         (["lab", "edit", "3", "--file", str(root / "lab.yaml")], {"ok": True, "id": 3}),

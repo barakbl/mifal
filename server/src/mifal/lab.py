@@ -191,7 +191,9 @@ def _clean_one(name: str, v: Any) -> Any:
     if name == "source":
         if v == "owner" or (isinstance(v, str) and v.isdigit()) or (isinstance(v, int) and not isinstance(v, bool) and v > 0):
             return str(v)
-        raise _bad("source must be owner or a challenge id", "use owner, or the number of the challenge")
+        if isinstance(v, str) and re.fullmatch(r"explore:[1-9]\d*", v):
+            return v
+        raise _bad("source must be owner, a challenge id or explore:ID", "use owner, the number of the challenge, or explore:ID of the Explore the Trial came from")
     if name == "step":
         if v not in STEPS:
             raise _bad(f"step must be one of {', '.join(STEPS)}", "only the Planner can be replayed so far")
@@ -385,6 +387,7 @@ def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
     values = clean(body)
     values.setdefault("mode", "trial")
     _cross_check(values)
+    _check_source(engine, repo, values.get("source"))
     row = LabExperimentRow(repo=repo, created=_now(), updated=_now())
     _apply(row, values)
     with Session(engine) as s:
@@ -394,6 +397,17 @@ def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
         s.commit()
         s.refresh(row)
     return row
+
+
+def _check_source(engine: Engine, repo: str, source: Any) -> None:
+    """`explore:ID` must name an Explore of the same repo (`_clean_one` has no database)."""
+    if not isinstance(source, str) or not source.startswith("explore:"):
+        return
+    eid = int(source.split(":", 1)[1])
+    with Session(engine) as s:
+        other = s.get(LabExperimentRow, eid)
+    if other is None or other.repo != repo or other.mode != "explore":
+        raise _bad(f"source {source} is not an Explore of this repo", "name an Explore of this repo, see mifal lab list")
 
 
 def _replicate(engine: Engine, repo: str, body: dict[str, Any], who: str) -> LabExperimentRow:
@@ -435,6 +449,7 @@ def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str) -> 
     values = clean(body)
     merged = {**plan_of(row), **values}
     _cross_check(merged)
+    _check_source(engine, repo, values.get("source"))
     with _LOCK, Session(engine) as s:
         fresh = s.get(LabExperimentRow, experiment_id)
         if fresh is None or fresh.state != "draft":
@@ -535,31 +550,101 @@ def finish(engine: Engine, experiment_id: int, verdict: str, result: dict[str, A
     return _move(engine, experiment_id, "counted", who, note=verdict, verdict=verdict, result_json=json.dumps(result))
 
 
-def set_tickets(engine: Engine, experiment_id: int, tickets: list[int]) -> LabExperimentRow:
-    """The tickets code picked, once, while running. A replication may not share a ticket with its original or with another
-    replication of it. Only code calls this (no route)."""
+def ticket_entries(row: LabExperimentRow) -> list[dict[str, Any]]:
+    """The tickets of an experiment as `{ticket, run, use}`. `ticket_list_json` holds `{seed, tickets: [...]}`; a plain list
+    of numbers (the shape before #1387) and an empty list are read too."""
+    raw = json.loads(row.ticket_list_json or "[]")
+    items = raw.get("tickets", []) if isinstance(raw, dict) else raw
+    return [
+        {"ticket": int(i["ticket"]), "run": i.get("run"), "use": i.get("use") or row.mode} if isinstance(i, dict)
+        else {"ticket": int(i), "run": None, "use": row.mode}
+        for i in items
+    ]
+
+
+def ticket_seed(row: LabExperimentRow) -> int | None:
+    raw = json.loads(row.ticket_list_json or "[]")
+    return raw.get("seed") if isinstance(raw, dict) else None
+
+
+def _store(row: LabExperimentRow, seed: int | None, entries: list[dict[str, Any]]) -> None:
+    row.ticket_list_json = json.dumps({"seed": seed, "tickets": entries})
+
+
+def ticket_uses(engine: Engine, repo: str) -> dict[int, dict[str, int]]:
+    """{ticket: {"explore": n, "trial": n}}: how often each old ticket was used, derived from the experiments."""
+    out: dict[int, dict[str, int]] = {}
+    for r in _rows(engine, repo):
+        for e in ticket_entries(r):
+            use = out.setdefault(e["ticket"], {"explore": 0, "trial": 0})
+            use[e["use"] if e["use"] in use else r.mode] += 1
+    return out
+
+
+def _excluded(rows: list[LabExperimentRow], row: LabExperimentRow) -> set[int]:
+    taken: set[int] = set()
+    for r in rows:
+        if r.id == row.id:
+            continue
+        related = row.replicates is not None and (r.id == row.replicates or r.replicates == row.replicates)
+        from_explore = row.source == f"explore:{r.id}"
+        if related or from_explore:
+            taken |= {e["ticket"] for e in ticket_entries(r)}
+    return taken
+
+
+def excluded_tickets(engine: Engine, row: LabExperimentRow) -> set[int]:
+    """Tickets the experiment may not use: those of its original and of the other replications of it, and those seen in the
+    Explore it came from (`source: explore:ID`)."""
+    return _excluded(_rows(engine, row.repo), row)
+
+
+def set_tickets(
+    engine: Engine, experiment_id: int, tickets: list[int], *, seed: int | None = None, runs: dict[int, int] | None = None,
+) -> LabExperimentRow:
+    """The tickets code picked, once, while running (with the seed and the run of each). A replication may not share a ticket
+    with its original or with another replication of it, and a Trial may not use a ticket its Explore saw. Only code calls
+    this (no route)."""
     with _LOCK, Session(engine) as s:
         row = s.get(LabExperimentRow, experiment_id)
         if row is None:
             raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
         if row.state != "running":
             raise refusal(409, f"experiment {experiment_id} is {row.state}: tickets are picked while it runs", f"mifal lab show {experiment_id}")
-        if json.loads(row.ticket_list_json or "[]"):
+        if ticket_entries(row):
             raise refusal(409, f"experiment {experiment_id} already has its tickets", "the list is fixed once picked")
         if len(set(tickets)) != len(tickets) or len(tickets) != row.tickets:
             raise refusal(422, f"the list needs {row.tickets} different tickets", "pick the number the plan says")
-        if row.replicates is not None:
-            related = [r for r in s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == row.repo)).all()
-                       if r.id != row.id and (r.id == row.replicates or r.replicates == row.replicates)]
-            taken = {t for r in related for t in json.loads(r.ticket_list_json or "[]")}
-            shared = sorted(taken & set(tickets))
-            if shared:
-                raise refusal(422, f"tickets {', '.join(map(str, shared))} were used by the original or another replication",
-                              "a replication needs other tickets")
-        row.ticket_list_json = json.dumps(tickets)
+        shared = sorted(_excluded(list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == row.repo)).all()), row) & set(tickets))
+        if shared:
+            raise refusal(422, f"tickets {', '.join(map(str, shared))} were used by the original, another replication or the Explore of this experiment",
+                          "a replication needs other tickets")
+        _store(row, seed, [{"ticket": t, "run": (runs or {}).get(t), "use": row.mode} for t in tickets])
         row.updated = _now()
         s.add(row)
         _event(s, experiment_id, "tickets", "lab", note=f"{len(tickets)} tickets")
+        s.commit()
+        s.refresh(row)
+        return row
+
+
+def mark_seen(engine: Engine, experiment_id: int, ticket: int, run: int | None = None) -> LabExperimentRow:
+    """A running Explore opened an old ticket: remember it, so a Trial that came from it leaves the ticket out. Idempotent;
+    a Trial's tickets come from the pick only."""
+    with _LOCK, Session(engine) as s:
+        row = s.get(LabExperimentRow, experiment_id)
+        if row is None:
+            raise refusal(404, f"no experiment {experiment_id}", "mifal lab list")
+        if row.mode != "explore":
+            raise refusal(409, f"experiment {experiment_id} is a Trial: its tickets come from the pick", f"mifal lab show {experiment_id}")
+        if row.state != "running":
+            raise refusal(409, f"experiment {experiment_id} is {row.state}: only a running Explore sees tickets", f"mifal lab show {experiment_id}")
+        entries = ticket_entries(row)
+        if any(e["ticket"] == ticket for e in entries):
+            return row
+        _store(row, ticket_seed(row), [*entries, {"ticket": ticket, "run": run, "use": "explore"}])
+        row.updated = _now()
+        s.add(row)
         s.commit()
         s.refresh(row)
         return row

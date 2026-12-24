@@ -40,6 +40,7 @@ from .api.triage_routes import global_router as triage_global_router, router as 
 from .api.log_routes import router as log_router
 from .api.feature_routes import router as feature_router
 from .api.challenge_routes import router as challenge_router
+from .api.lab_routes import bench_router as lab_bench_router
 from .api.lab_routes import router as lab_router
 from .api.fact_check_routes import router as fact_check_router
 from .api.tip_routes import router as tip_router
@@ -313,6 +314,7 @@ def create_app(
     app.include_router(manager_router)
     app.include_router(challenge_router)
     app.include_router(lab_router)
+    app.include_router(lab_bench_router)
     app.include_router(fact_check_router)
     app.include_router(tip_router)
     app.include_router(model_move_router)

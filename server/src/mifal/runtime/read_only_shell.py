@@ -9,6 +9,7 @@ first and are not touched."""
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -155,6 +156,9 @@ def _inside(text: str, glob: bool, dirs: set[Path], root: Path) -> bool:
         head = re.split(r"[*?\[]", text, maxsplit=1)[0]
         if ".." in Path(text[len(head):]).parts:
             return False
+        # bash before 5.2 lets `.*` stand for `..`: a dotted glob part that can match it climbs out
+        if any(p.startswith(".") and re.search(r"[*?\[]", p) and fnmatch.fnmatchcase("..", p) for p in text.split("/")):
+            return False
         text = head.rpartition("/")[0] or ("/" if head.startswith("/") else ".")
     for d in dirs:
         resolved = (d / text).resolve()
@@ -199,8 +203,8 @@ def _known_options(tool: str, words: list[_Word]) -> bool:
 
 
 def _reads(tool: str, words: list[_Word], dirs: set[Path], root: Path) -> bool:
-    if tool in _TALK:
-        return True
+    if tool in _TALK:  # the shell expands a glob here, so what it lists must be inside too
+        return all(_inside(w.text, True, dirs, root) for w in words if w.glob)
     texts = [w.text for w in words]
     ended = "--" in texts  # everything after it is a name, also when it looks like an option
     if ended and any(t.startswith("-") for t in texts[texts.index("--") + 1:]):

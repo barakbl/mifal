@@ -601,11 +601,26 @@ class Hub:
         except Exception:  # noqa: BLE001 - never block the start
             log.exception("brain migration failed")
 
+    async def _clean_lab_copies(self) -> None:
+        """#1387: remove the clean copies a crash left in the temp folder (only the Lab's own, marked ones), while the Lab
+        toggle is on. Best effort: a failure is logged and never blocks the start."""
+        from . import lab, lab_copy
+
+        try:
+            if not await asyncio.to_thread(lab.enabled, self.home.root):
+                return
+            removed = await asyncio.to_thread(lab_copy.clean_up)
+            if removed:
+                log.info("lab: removed %d left-over copies", len(removed))
+        except Exception:  # noqa: BLE001 - never block the start
+            log.exception("clean-up of the Lab's copies failed")
+
     async def start(self) -> None:
         """Open every registered (and `only`-selected) repo that is ok, start its runtime; start the health loop."""
         self._loop = asyncio.get_running_loop()
         self.first_sync_gate.begin()
         await self._migrate_brain()
+        await self._clean_lab_copies()
         if self._loop not in _sized_loops:
             executor = ThreadPoolExecutor(max_workers=IO_WORKERS, thread_name_prefix="mifal-io")
             self._loop.set_default_executor(executor)

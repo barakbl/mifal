@@ -217,6 +217,25 @@ def format_lab_list(data: dict[str, Any], *, color: bool) -> list[str]:
     return [*(lines or ["No experiments."]), "", clean(data["count"]["text"])]
 
 
+def format_lab_bench(data: dict[str, Any], *, color: bool) -> list[str]:
+    """`mifal lab bench`: the pool by size and area, how often tickets were used, and why other runs cannot be used."""
+    lines = [style(f"{data['usable']} of {data['runs']} runs can be replayed", bold=True, color=color), ""]
+    if data["groups"]:
+        lines.append("size   area    tickets  unused  in Explore  in Trial")
+        lines += [
+            f"{g['size']:<6} {g['area']:<7} {g['tickets']:>7}  {g['unused']:>6}  {g['explore']:>10}  {g['trial']:>8}" for g in data["groups"]
+        ]
+        lines.append("")
+    if data["uses"]:
+        lines.append("How often a ticket was used:")
+        lines += [f"  {u['times']} {'time' if u['times'] == 1 else 'times'}: {u['tickets']} {'ticket' if u['tickets'] == 1 else 'tickets'}" for u in data["uses"]]
+        lines.append("")
+    if data["left_out"]:
+        lines.append("Why other runs cannot be used:")
+        lines += [f"  {x['runs']:>4}  {x['reason']}: {clean(x['text'])}" for x in data["left_out"]]
+    return lines if lines[-1] else lines[:-1]
+
+
 def _lab_label(name: str) -> str:
     from .lab import GLOSSARY
 

@@ -115,3 +115,36 @@ class LabCount(BaseModel):
 class LabList(BaseModel):
     items: list[LabExperiment]
     count: LabCount
+
+
+class LabBenchGroup(BaseModel):
+    size: Literal["1-3", "4-8", "9+"]
+    area: Literal["server", "web", "both"]
+    tickets: int
+    unused: int
+    explore: int
+    trial: int
+
+
+class LabBenchUses(BaseModel):
+    times: int
+    tickets: int
+
+
+class LabBenchLeftOut(BaseModel):
+    reason: Literal[
+        "not_succeeded", "other_kind", "no_prompt", "no_plan_files", "not_a_fresh_start", "start_commit_missing",
+        "unknown_merge", "already_in_start", "no_code_files", "older_run",
+    ]
+    text: str
+    runs: int
+
+
+class LabBench(BaseModel):
+    """#1387: which old tickets a Planner Trial can replay, how often they were used, and why other runs cannot be used."""
+
+    runs: int
+    usable: int
+    groups: list[LabBenchGroup]
+    uses: list[LabBenchUses]
+    left_out: list[LabBenchLeftOut]
