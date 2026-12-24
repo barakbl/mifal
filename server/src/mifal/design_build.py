@@ -29,8 +29,10 @@ from typing import Any, get_args
 from .models import OPUS as _M_OPUS, SONNET as _M_SONNET
 from .agents import load_agent_meta, parse_frontmatter, strip_frontmatter
 from . import design_approvals as da
+from . import design_assumptions as das
 from . import design_auto_review as aur
 from . import design_changes as dc
+from . import design_documents as ddoc
 from . import design_selfcheck as sc
 from . import design_shots as dc_shots
 from .config import Project
@@ -45,7 +47,7 @@ from .runtime.roles import READ_ONLY_TOOLS
 from .runtime.runindex import now_iso
 from .schemas.common import Effort
 from .schemas import (
-    AddPinRequest, ApplyRequest, BringFrom, ChatElement, ChatMessage, ChatState, DesignOptionState, DesignVersion, DirectionDraft,
+    AddPinRequest, ApplyRequest, Assumption, AssumptionAnswerRequest, BringFrom, ChatElement, ChatMessage, ChatState, DesignOptionState, DesignVersion, DirectionDraft,
     DirectionsProposal, MissingShot, OptionsPlan, OptionsRound, PatchPinRequest, Pin, PlannedOption, RunRecord, StudioJob,
 )
 from .studio import (
@@ -86,10 +88,24 @@ DIRECTIONS_SCHEMA: dict[str, Any] = {
 JOB_KINDS = ("build", "apply")
 _DIFF_LINES = 200
 
+#: what the designer assumed about the product's rules (#1414); optional: an answer without it is still accepted
+ASSUMPTIONS_SCHEMA: dict[str, Any] = {"type": "array", "items": {
+    "type": "object",
+    "properties": {"text": {"type": "string"}, "screen": {"type": "string"}, "settles": {"type": "string"}},
+    "required": ["text"],
+}}
+
+BUILD_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"summary": {"type": "string"}, "assumptions": ASSUMPTIONS_SCHEMA},
+    "required": ["summary"],
+}
+
 APPLY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "summary": {"type": "string"},
+        "assumptions": ASSUMPTIONS_SCHEMA,
         "pins": {"type": "array", "items": {
             "type": "object",
             "properties": {
@@ -343,6 +359,7 @@ class DesignBuilder:
             round=int(info[0]["n"]) if info else 0, archived=info is None or info[0] is not current,
             picked=plan.get("picked") == option and info is not None and info[0] is current, versions=out, building=self._running(record, option), finishing=self._finishing(record, option), failed=self._last_failed(record, option),
             brief_changed=changed, pending_messages=pending, approved=approved,
+            assumptions=[Assumption(**a) for a in das.items(design, option)],
         )
 
     # -- the agent ----------------------------------------------------------------------------------
@@ -382,6 +399,14 @@ class DesignBuilder:
         """The profile's CSS goes into the working folder as `design-profile.css` (a change request gets the refreshed one)."""
         stage.mkdir(parents=True, exist_ok=True)
         (stage / DEMO_CSS).write_text(DesignProfileStore(self.project).css_text(), encoding="utf-8")
+
+    def _documents(self, number: int, brief_md: str) -> ddoc.Documents:
+        """The repo documents the brief or the design issue names (design_documents.py); never raises."""
+        try:
+            return ddoc.collect(self.project, brief_md, self.studio._issue_body(number))
+        except Exception:  # noqa: BLE001 - a job never fails for its documents; the prompt then names none
+            log.exception("design: the documents of #%s could not be collected", number)
+            return ddoc.Documents()
 
     def _design_context(self, brief_md: str) -> tuple[list[str], list[Path], str]:
         """The prompt blocks for the look and the fake data, the folders the Designer may read besides its own, and the
@@ -586,6 +611,7 @@ class DesignBuilder:
         model, effort = self._job_model_effort(record, "build", file_model)
         version = "v1"
         context, read_dirs, fingerprint = self._design_context(brief.markdown)
+        documents = self._documents(number, brief.markdown)
         lines = [
             BUILD_HEADER, "",
             f"Option {option}, version {version}. Your working folder holds only `{DEMO_CSS}`: write the whole demo there "
@@ -603,6 +629,7 @@ class DesignBuilder:
         lines += [
             "## Brief (approved)", "", brief.markdown.strip(), "",
             *context,
+            *ddoc.prompt_lines(documents, ds.DOCS_FOLDER),
             "## Rules", "",
             "- Standalone HTML/CSS/JS; scripts in .js files only (no inline scripts); no network.",
             "- Every screen and every state in the brief is reachable, through a small state switcher (mark it "
@@ -615,6 +642,8 @@ class DesignBuilder:
             "`html[data-theme=\"light\"]` (the same colours as the media query): the full screen view switches the theme with that "
             "attribute.",
             "- Fake data in `data.js`, shaped as above. Use the design kit from `/api/design-kit/kit.js` and `/api/design-kit/icons.js`.",
+            "", "## Answer", "",
+            "Reply with the structured result: a short `summary` of what you built and `assumptions`.", *das.ANSWER_LINES,
         ]
         prompt = "\n".join(lines)
         turns, timeout, _ = BUILD_LIMITS
@@ -626,7 +655,12 @@ class DesignBuilder:
         text = brief.markdown
 
         def finish(done: StudioJob, result: Any) -> None:
-            self._finalize(number, option, version, stage, done, kind="build", from_version=None, brief_text=text, summary=_first_line(result.text if result else ""), profile=fingerprint)
+            structured = result.structured if result is not None and isinstance(result.structured, dict) else {}
+            summary = str(structured.get("summary") or "").strip() or _first_line(result.text if result else "")
+            self._finalize(
+                number, option, version, stage, done, kind="build", from_version=None, brief_text=text, summary=summary,
+                profile=fingerprint, assumptions=structured.get("assumptions"),
+            )
 
         async def check(done: StudioJob, result: Any) -> Any:
             return await sc.run(
@@ -638,8 +672,9 @@ class DesignBuilder:
             _ACTIVE.add((record.ticket, record.seq, job.id))
             stage.mkdir(parents=True, exist_ok=True)
             self._stage_css(stage)
+            ddoc.write(documents, ds.docs_dir(stage))
             _spawn(self._job_task(
-                number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, None, finish, read_dirs, check, effort,
+                number, record, job, jdir, stage, file, body, prompt, tools, turns, timeout, BUILD_SCHEMA, finish, read_dirs, check, effort,
             ))
 
         return job, start
@@ -829,16 +864,20 @@ class DesignBuilder:
         if diff:
             lines += ["## Brief changes", "", "The approved brief changed since this version was made:", "", "```diff", diff, "```", ""]
         context, read_dirs, fingerprint = self._design_context(self._brief_text(design))
+        documents = self._documents(number, self._brief_text(design))
         names = self._names_rule(parse_brief_markdown(self._brief_text(design)))
         if names:
             lines += ["## Names", "", "The shooter finds screens and states by these exact `data-screen` / `data-state` values:", *names, ""]
         lines += [
             *context,
+            *ddoc.prompt_lines(documents, ds.DOCS_FOLDER),
+            *das.prompt_lines(das.items(design, option)),
             f"Your folder has the current `{DEMO_CSS}` of the repo's design profile: keep using its tokens, and use the "
             "fake-data rules above for any data you add or change.", "",
             "## Answer", "",
             "Reply with the structured result: a short `summary` of what you changed and, for every change id above, "
             "`outcome` applied (you did it) or skipped (you did not, with the `reason`).",
+            *das.ANSWER_LINES,
         ]
         prompt = "\n".join(lines)
         file, body, _, tools = self._designer()
@@ -854,6 +893,7 @@ class DesignBuilder:
         stage = ds.staging_dir(design, option, job.id)
         ds.copy_tree(self._version_dir(design, option, latest), stage)
         self._stage_css(stage)
+        ddoc.write(documents, ds.docs_dir(stage))
         for src_option, src_version in refs.items():
             ds.copy_tree(self._version_dir(design, src_option, src_version), ds.ref_dir(stage, src_option))
         # An unapproved brief edit was not sent to the agent: keep the old snapshot so re-approving still offers its diff.
@@ -870,7 +910,7 @@ class DesignBuilder:
             summary = str(structured.get("summary") or _first_line(result.text if result else ""))
             self._finalize(
                 number, option, version, stage, done, kind="apply", from_version=latest, brief_text=text, summary=summary,
-                outcomes=outcomes, pin_ids=pin_ids, profile=fingerprint,
+                outcomes=outcomes, pin_ids=pin_ids, profile=fingerprint, assumptions=structured.get("assumptions"),
             )
 
         async def check(done: StudioJob, result: Any) -> Any:
@@ -904,11 +944,12 @@ class DesignBuilder:
             if done.status != "succeeded":
                 return
             try:
-                shutil.rmtree(stage / "_ref", ignore_errors=True)  # a read-only reference, never part of a version
+                ds.strip_reference_dirs(stage)  # read-only references (`_ref`, `_docs`), never part of a version
                 reason = ds.validate_demo(stage)
                 if reason is None and selfcheck is not None:  # #612: one correction pass on the rendered screens
                     result = await selfcheck(done, result)
                     done = next((j for j in self.studio.latest(number).studio_jobs if j.id == job.id), done)  # its cost counts
+                    ds.strip_reference_dirs(stage)
                     reason = ds.validate_demo(stage)
                 if reason is None:
                     finish(done, result)
@@ -928,7 +969,7 @@ class DesignBuilder:
     def _finalize(
         self, number: int, option: str, version: str, stage: Path, job: StudioJob, *, kind: str, from_version: str | None,
         brief_text: str, summary: str, outcomes: dict[str, tuple[str, str, bool]] | None = None,
-        pin_ids: list[str] | None = None, profile: str = "",
+        pin_ids: list[str] | None = None, profile: str = "", assumptions: Any = None,
     ) -> None:
         record = self._record(number)
         _parked_step(record)  # a closed design keeps no new version
@@ -945,6 +986,10 @@ class DesignBuilder:
         })
         self._write_snapshot(design, option, version, brief_text)
         picked = False
+        try:  # a guess that cannot be stored never loses the version
+            das.add(design, option, version, assumptions, brief_text, project_redactor(self.project))
+        except Exception:  # noqa: BLE001
+            log.exception("design: the assumptions of %s/%s could not be stored", option, version)
         if kind == "build":
             plan = self._plan(design)
             cur = _current(plan)
@@ -1102,6 +1147,51 @@ class DesignBuilder:
             suggestion["added"] = pin.id
             ds.write_json(chat_file, messages)
         return pin
+
+    def answer_assumption(self, number: int, option: str, assumption_id: str, req: AssumptionAnswerRequest) -> Assumption:
+        """The owner confirms an assumption of the designer, corrects it (the correction becomes an approved change that
+        the next Apply sends) or takes a confirmation back (#1414)."""
+        record = self._record(number)
+        _parked_step(record)
+        design = self._design(record)
+        self._check_option(option)
+        data = das.read(design)
+        item = next((a for a in data.get(option, []) if a.get("id") == assumption_id), None)
+        if item is None:
+            raise NotFound("no such assumption")
+        self._require_editable(design, option)
+        status = item.get("status", "open")
+        if status == "corrected":
+            raise PinClosed(f"{assumption_id} was corrected: its change is on the changes list")
+        if req.answer == "right":
+            if status != "open":
+                raise PinClosed(f"{assumption_id} is already confirmed")
+            item["status"], item["answered_at"] = "right", now_iso()
+        elif req.answer == "reopen":
+            if status != "right":
+                raise PinClosed(f"{assumption_id} is not confirmed")
+            item["status"], item["answered_at"] = "open", ""
+        else:
+            correction = " ".join(req.correction.split())
+            if not correction:
+                raise BadPin("say what is right instead")
+            hit = da.screen_key(set(da.approved(design, option)), str(item.get("screen", ""))) if item.get("screen") else None
+            if hit is not None:
+                raise ScreenFrozen(f"{assumption_id} is about {hit}, which is approved: reopen the screen first")
+            red = project_redactor(self.project)
+            changes = dc.read(design)
+            versions = self._versions(design, option)
+            pin = Pin(
+                id=f"p{dc.next_number(changes)}", selector="body", status="approved", source="you", created_at=now_iso(),
+                text=red.text(f"The designer assumed: {item['text']} This is wrong. What is right: {correction}"),
+                version=versions[-1] if versions else "", screen=str(item.get("screen", "")),
+            )
+            changes.setdefault(option, []).append(pin.model_dump())
+            dc.write(design, changes)
+            item["status"], item["correction"], item["pin"], item["answered_at"] = "corrected", red.text(correction), pin.id, now_iso()
+        das.write(design, data)
+        self.studio.bus.run(record.ticket, record.seq)
+        return Assumption(**item)
 
     def patch_pin(self, number: int, option: str, version: str, pin_id: str, req: PatchPinRequest) -> Pin:
         record = self._record(number)

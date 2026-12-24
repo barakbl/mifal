@@ -1,6 +1,6 @@
 // Design studio (docs/design-studio.md): mirrors server/src/mifal/schemas/studio.py.
 import type { FindingSeverity } from './runs'
-import type { FinishGateDocs } from './design-docs'
+import type { FinishGateDocs, OptionAssumptions, ReviewRules } from './design-docs'
 
 export type StudioJobStatus = 'running' | 'succeeded' | 'failed'
 /** #663: where a build / apply job is */
@@ -132,7 +132,7 @@ export interface OptionsPlan {
 }
 
 /** `GET /issues/{n}/design/options/{k}` */
-export interface DesignOptionState {
+export interface DesignOptionState extends OptionAssumptions {
   id: string
   name?: string
   direction?: string
@@ -235,7 +235,7 @@ export interface ShotsState {
 
 export type ReviewStatus = 'running' | 'done' | 'failed'
 export interface ReviewerRef { agent: string; job: string | null; status: 'running' | 'succeeded' | 'failed'; error: string }
-export interface ReviewInfo {
+export interface ReviewInfo extends ReviewRules {
   id: string
   version: string
   status: ReviewStatus

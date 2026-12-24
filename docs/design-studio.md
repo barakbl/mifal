@@ -112,6 +112,8 @@ design/changes.json           the changes list: {option: [change]} (before #610 
 design/briefs/<k>-<v>.md      the brief a version was made from
 design/shots/<k>/<v>/<viewport>-<theme>/<screen>--<state>.png + index.json   the screenshots of a version
 design/reviews/<k>-<v>.json   the reviews of a version
+design/assumptions.json       {option: [assumption]}: what the designer assumed and the owner's answers (#1414)
+design/review-docs/<k>-<v>-<r>/   the repo documents a review reads; removed when the review ends (#1414)
 design/reviews-in/<id>.json   a tester's review file as it was loaded (#1095); `<id>.chat.json` beside it: the import (warnings,
                               unresolved comment ids, the agent's message, the ids of the changes it proposed)
 design/approvals.json         {option: {screen: {version, shots: {<shot key>: <sha256>}, at}}}: the approved screens (#612);
@@ -261,6 +263,64 @@ result is checked like a build and renamed to `v<n+1>`. Then, for each item that
 `applied` (`applied_in: "v2"`); skipped and its selector still matches the new HTML (or it is a chat item) → still
 `approved`, so the next Apply sends it again; skipped and the target is gone → `rejected` ("the target no longer exists in
 v2"). The list belongs to the option, so nothing is copied to the new version.
+
+## The designer reads the documents and says what it guessed (#1414)
+
+The demo of #1408 broke five rules of the product it was made for (6 to 60 tickets where the server allows 10 to 60, no upper
+limit for the budget, a "Not now" the server refuses, a pause that does not exist, a daily budget where each experiment has
+its own). The brief said "use the API of `docs/lab.md`", but the designer's folder held only the demo, so it guessed, said so
+in a list nobody saw, and the reviewers did not know the rules either. Four things change that.
+
+**1. The documents** (`design_documents.py`). The files that the brief or the design issue names (`docs/lab.md`,
+`docs/api/…/openapi.yaml`) are read from the **committed tree** (`git ls-tree` and `git cat-file` on HEAD, no shell) and copied
+read-only to `_docs/<path>` in the working folder of a build and of an Apply, and to `design/review-docs/<k>-<v>-<r>/` for the
+two reviewers. They are removed before the demo is checked (`design_state.strip_reference_dirs`; `validate_demo` refuses a
+`_docs` or `_ref` folder), so a saved or published version never holds them. Only document types are copied (`.md .mdx .rst
+.txt .adoc .yaml .yml .json`), at most 12 files, 200 KB each and 600 KB together, redacted like every prompt. Everything a
+text names that is not copied is listed in the prompt with the reason, so the designer never has to guess what a missing
+file says: `outside the repo` (absolute, `~`, `..`), `not in the repo`, `not committed to git` (untracked), `a link`,
+`too big`, `over the total limit`, `not text`, `not a document` (a code file), `mifal's own folder`, `may hold secrets`.
+Names beyond the caps (40 looked at, 20 listed) are counted, and the prompt says "N more named files were not looked at or
+listed: assume nothing about them".
+
+The prompt block is `## Documents of the product`: read every file before writing a screen; where the brief and a document
+differ, follow the brief and list the difference as an assumption.
+
+**Limits of the types.** The "Fake data" block adds a `Limits:` line under each chosen type (`design_limits.py`), worked out
+from the whole definition, not the 40 lines the prompt shows: `Field(ge/gt/le/lt/multiple_of/min_length/max_length)` (also
+inside `Annotated`), `Literal[…]`, an `Enum`, aliases and number constants of the same file (Python, with `ast`), and unions
+of string literals (TypeScript). Example: `Limits: tickets 10 to 60; budget_usd above 0, at most 100; mode one of trial, explore`.
+
+**2. Assumptions to check.** A build and an Apply answer with `assumptions`: a list of `{text, screen, settles}` (what it
+assumed, on which screen, what would settle it). The list is optional: an answer without one, or one that is not a list, is
+still accepted. They are stored in `design/assumptions.json` (`design_assumptions.py`; at most 12 per answer; one that repeats
+a stored one is dropped: the same words, or one wording that holds all the words of the other, at least 0.7 of them, **with the same
+numbers and the same negations** (`not`, `no`, `never`, `cannot`, `only`), so "6 to 60" and "10 to 60", or "can be resumed"
+and "cannot be resumed", stay two guesses; in doubt it is new) and shown in Refine as **Assumptions to check**, above the Load review row. The owner says **Right** or **Correct
+it**: a correction becomes an approved change (source `you`, on the assumption's screen), so the next Apply sends it and
+the changes list and the Finish popup need no new path. A correction about an approved screen is refused (`screen_frozen`):
+reopen the screen first. A confirmed one can be taken back; a corrected one cannot (its change is on the list).
+`POST /api/repos/{repo}/issues/{n}/design/options/{k}/assumptions/{id}/answer` with `{answer: right | correct | reopen,
+correction}`; `GET …/options/{k}` has `assumptions`. The next Apply and review prompts list what was confirmed (keep it, do
+not ask again), corrected and still open.
+
+**3. The rules check in the review.** The reviewers get the same documents and compare the screens, the code and `data.js`
+with them. A contradiction goes in the reviewer's separate `contradictions` list (`design_rules.py`): `document`, `quote`,
+`demo`, `fix` and the shot. mifal makes each one a `should_fix` finding, `<what the demo does>. <document> says: "<quote>"`,
+after checking that the quote is in one of the given documents (white space, case, Markdown marks and table bars aside): a
+quote that is in none is dropped with a warning in the review. A contradiction that names no known shot is kept, on the first
+shot of its screen or on the whole page. The review says whether the rules were checked (`rules` on the review):
+`checked` (a reviewer opened a given document or gave a valid quote), `unread` (documents were given and no reviewer opened
+one), `no_documents` (none named; the reviewers are told not to judge the rules). The Review card shows it, with the documents
+left out.
+
+**4. Finish.** The Finish popup lists the assumptions nobody answered (`open_assumptions` of the finish gate) and does not
+stop on a clear gate; it **never blocks**. If the owner goes on, each ticket body gets a `## Not checked` block (between
+`<!-- mifal:not-checked -->` markers, so it is replaced, never repeated) with `- Not checked: <text> (<screen>). To settle:
+<settles>`, on the tickets that own the screen, else the first. It says they are not requirements. The split job is told to
+write no criterion, Look or Interactions line that states one; a criterion that does restate one is a warning of the
+proposal. The block is written again when the tickets are made, so an answer given after the proposal counts. A confirmed
+guess is not put into the tickets.
 
 ## Design profile and fake data
 

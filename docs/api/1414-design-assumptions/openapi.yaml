@@ -1,0 +1,206 @@
+openapi: 3.1.0
+info:
+  title: Design Studio assumptions and the rules check
+  version: '1'
+  description: >-
+    One new route. The three GET routes exist already and only gain optional fields; the schemas here show the fields that matter.
+paths:
+  /api/repos/{repo}/issues/{number}/design/options/{option}/assumptions/{assumption_id}/answer:
+    post:
+      summary: The owner confirms an assumption of the designer, corrects it (the correction becomes an approved change), or takes a confirmation back.
+      parameters:
+        - {$ref: '#/components/parameters/repo'}
+        - {$ref: '#/components/parameters/number'}
+        - {$ref: '#/components/parameters/option'}
+        - {name: assumption_id, in: path, required: true, schema: {type: string, maxLength: 16}, example: s1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssumptionAnswerRequest'}
+            examples:
+              right: {value: {answer: right}}
+              correct: {value: {answer: correct, correction: An experiment takes 10 to 60 tickets.}}
+              reopen: {value: {answer: reopen}}
+      responses:
+        '200':
+          description: The assumption after the answer
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Assumption'}
+              example:
+                id: s1
+                text: An experiment takes 6 to 60 tickets.
+                screen: New experiment
+                settles: The limits in docs/lab.md
+                status: corrected
+                version: v1
+                correction: An experiment takes 10 to 60 tickets.
+                pin: p4
+                answered_at: '2026-12-24T18:00:00+00:00'
+        '404':
+          description: No design run, option or assumption with this name
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: no such assumption, reason: not_found}
+        '409':
+          description: The design is closed (studio_closed), the option cannot be changed (not_picked, option_archived), the screen is approved (screen_frozen), or the assumption is already answered (pin_closed)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 's1 is about New experiment, which is approved: reopen the screen first', reason: screen_frozen}
+        '422':
+          description: A correction without a text (bad_pin), or a body that does not fit the schema
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: say what is right instead, reason: bad_pin}
+  /api/repos/{repo}/issues/{number}/design/options/{option}:
+    get:
+      summary: The state of one demo option. New field assumptions.
+      parameters:
+        - {$ref: '#/components/parameters/repo'}
+        - {$ref: '#/components/parameters/number'}
+        - {$ref: '#/components/parameters/option'}
+      responses:
+        '200':
+          description: The option
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, versions, assumptions]
+                properties:
+                  id: {type: string}
+                  versions: {type: array, items: {type: object}}
+                  assumptions: {type: array, items: {$ref: '#/components/schemas/Assumption'}}
+              example:
+                id: a
+                versions: []
+                assumptions:
+                  - {id: s1, text: An experiment takes 6 to 60 tickets., screen: New experiment, settles: The limits in docs/lab.md, status: open, version: v1, correction: '', pin: null, answered_at: ''}
+        '404':
+          description: No design run or option with this name
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: no such option, reason: not_found}
+  /api/repos/{repo}/issues/{number}/design/options/{option}/finish-gate:
+    get:
+      summary: Whether the design may be finished. New field open_assumptions, which never blocks.
+      parameters:
+        - {$ref: '#/components/parameters/repo'}
+        - {$ref: '#/components/parameters/number'}
+        - {$ref: '#/components/parameters/option'}
+      responses:
+        '200':
+          description: The gate
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [can_finish, blockers, open_assumptions]
+                properties:
+                  can_finish: {type: boolean}
+                  blockers: {type: array, items: {type: string}}
+                  open_assumptions: {type: array, items: {$ref: '#/components/schemas/Assumption'}}
+              example:
+                can_finish: true
+                blockers: []
+                open_assumptions:
+                  - {id: s2, text: Not now puts an experiment back to draft., screen: Experiment, settles: The allowed steps in docs/lab.md, status: open, version: v1, correction: '', pin: null, answered_at: ''}
+        '404':
+          description: No design run or option with this name
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: no such option, reason: not_found}
+  /api/repos/{repo}/issues/{number}/design/options/{option}/versions/{version}/review:
+    get:
+      summary: The newest review of a version. The review says whether the product's rules were checked.
+      parameters:
+        - {$ref: '#/components/parameters/repo'}
+        - {$ref: '#/components/parameters/number'}
+        - {$ref: '#/components/parameters/option'}
+        - {name: version, in: path, required: true, schema: {type: string}, example: v1}
+      responses:
+        '200':
+          description: The review state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [review, findings]
+                properties:
+                  review:
+                    oneOf:
+                      - {type: 'null'}
+                      - type: object
+                        required: [id, version, status]
+                        properties:
+                          id: {type: string}
+                          version: {type: string}
+                          status: {type: string, enum: [running, done, failed]}
+                          rules: {type: string, enum: ['', checked, unread, no_documents], description: Empty for a review from before this change or one that did not end}
+                          documents: {type: array, items: {type: string}, description: Documents a reviewer opened or quoted}
+                          documents_unread: {type: array, items: {type: string}}
+                          documents_left_out: {type: array, items: {$ref: '#/components/schemas/LeftOutDocument'}}
+                  findings: {type: array, items: {type: object}}
+              example:
+                review:
+                  id: r1
+                  version: v1
+                  status: done
+                  rules: checked
+                  documents: [docs/lab.md]
+                  documents_unread: []
+                  documents_left_out: [{path: docs/old.md, reason: not in the repo}]
+                findings: []
+        '404':
+          description: No design run, option or version with this name
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: no version a/v9, reason: not_found}
+components:
+  parameters:
+    repo: {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+    number: {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 1408}
+    option: {name: option, in: path, required: true, schema: {type: string, maxLength: 32}, example: a}
+  schemas:
+    Assumption:
+      type: object
+      required: [id, text, screen, settles, status, version, correction, pin, answered_at]
+      properties:
+        id: {type: string}
+        text: {type: string, description: What the designer assumed}
+        screen: {type: string, description: The screen of the brief it is about; empty when it is about none}
+        settles: {type: string, description: What would settle it}
+        status: {type: string, enum: [open, right, corrected]}
+        version: {type: string, description: The version whose job raised it}
+        correction: {type: string}
+        pin: {type: [string, 'null'], description: The approved change the correction made}
+        answered_at: {type: string}
+      example: {id: s1, text: An experiment takes 6 to 60 tickets., screen: New experiment, settles: The limits in docs/lab.md, status: open, version: v1, correction: '', pin: null, answered_at: ''}
+    AssumptionAnswerRequest:
+      type: object
+      required: [answer]
+      properties:
+        answer: {type: string, enum: [right, correct, reopen]}
+        correction: {type: string, maxLength: 1000, default: '', description: Required when answer is correct}
+      example: {answer: right}
+    LeftOutDocument:
+      type: object
+      required: [path, reason]
+      properties:
+        path: {type: string}
+        reason: {type: string}
+      example: {path: docs/old.md, reason: not in the repo}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {description: A message, or the list of field errors of a body that does not fit the schema}
+        reason: {type: string}
+      example: {detail: no such assumption, reason: not_found}

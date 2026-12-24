@@ -8,6 +8,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { useDemoBridge } from './useDemoBridge'
 import type { Pin, ReviewImport, StudioState } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
+import { AssumptionsCard } from './AssumptionsCard'
 import { RaiseBudgetDialog } from './BudgetBar'
 import { ChangesPanel } from './ChangesPanel'
 import { DemoCard } from './DemoCard'
@@ -26,6 +27,7 @@ import { PublishStatus } from './PublishStatus'
 import { ReviewCard } from './ReviewCard'
 import type { StepId } from './studioSteps'
 import { UnreachedBox } from './UnreachedBox'
+import { useAnswerAssumption } from './useAssumptions'
 import { APPLY_CAP_USD, latestVersion, nextVersion, sortVersions } from './versions'
 import { VersionsCard } from './VersionsCard'
 import { landedLine, Working } from './Working'
@@ -79,6 +81,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
   const send = useSendChat(number, option, version)
   const askFix = useAskDesignerFix(number, option, latest)
   const apply = useApplyChanges(number, option)
+  const answerAssumption = useAnswerAssumption(number, option)
   const restore = useRestoreVersion(number, option, setPicked)
   const briefQ = useBrief(number, parked)
   const screensQ = useScreens(number, option, parked)
@@ -201,6 +204,10 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
       })()}
       {meta?.summary && meta.kind === 'apply' && <p className="text-xs text-muted-foreground" data-testid="version-summary">{meta.summary}</p>}
 
+      <AssumptionsCard
+        items={detail.data?.assumptions ?? []} editable={editable} busy={answerAssumption.isPending}
+        onAnswer={(id, body) => answerAssumption.mutate({ id, body })}
+      />
       {parked && (
         <div className="flex flex-wrap items-center gap-2" data-testid="review-load">
           <input

@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from .studio import MissingShot
+from .studio_assumptions import Assumption, LeftOutDocument, RulesStatus
 from .studio_pins import Pin
 
 
@@ -74,6 +75,12 @@ class ReviewInfo(BaseModel):
     nothing_changed: bool = False
     skipped_nice: int = 0
     no_shot: int = 0
+    #: #1414: whether the review compared the demo with the product's documents: `checked`, `unread` (given, but no
+    #: reviewer opened or quoted one), `no_documents`; "" for a review from before this, or one that did not end
+    rules: RulesStatus = ""
+    documents: list[str] = Field(default_factory=list)
+    documents_unread: list[str] = Field(default_factory=list)
+    documents_left_out: list[LeftOutDocument] = Field(default_factory=list)
 
 
 class ShotOverrideRequest(BaseModel):
@@ -105,6 +112,8 @@ class FinishGate(BaseModel):
     #: the dark screenshots are left out of the docs PR (the design is too big) and what the dialog says about it
     dark_left_out: bool = False
     docs_notice: str = ""
+    #: #1414: assumptions of the designer nobody answered: listed before Finish, never a blocker
+    open_assumptions: list[Assumption] = Field(default_factory=list)
 
 
 class ReviewState(BaseModel):

@@ -44,13 +44,14 @@ export type FocusFilter = 'to-approve' | 'no-shot' | 'open'
 export interface FocusTarget { step: StepId; anchor?: string; filter?: FocusFilter }
 
 /** Where each missing item is fixed: the checklist and the Finish popup share these, so they behave the same. */
-export const FIX: Record<'brief' | 'questions' | 'screens' | 'shots' | 'changes', FocusTarget> = {
+export const FIX: Record<'brief' | 'questions' | 'screens' | 'shots' | 'changes' | 'assumptions', FocusTarget> = {
   brief: { step: 'brief', anchor: 'brief' },
   questions: { step: 'brief', anchor: 'open-questions' },
   screens: { step: 'approve', anchor: 'approve-screens', filter: 'to-approve' },
   // the override of a state with no screenshot lives on the Approve card
   shots: { step: 'approve', anchor: 'approve-screens', filter: 'no-shot' },
   changes: { step: 'refine', anchor: 'changes-panel', filter: 'open' },
+  assumptions: { step: 'refine', anchor: 'assumptions' },
 }
 
 export interface StepInfo {
