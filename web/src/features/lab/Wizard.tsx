@@ -1,5 +1,5 @@
 import { LoaderCircleIcon } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -42,6 +42,9 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
   const [target, setTarget] = useState<number | null>(null) // the step shown while the history entries behind it are rebuilt
   const dirty = useRef(false) // something was typed or a step was passed: only then the form is kept
   const arrived = useRef(false)
+  // A step change is under way (its history entries are being written, or the browser is going back): a quick second click is ignored, so
+  // a double click on "Next" opens one step, never skips one, and never writes a second entry for the same step.
+  const moving = useRef(false)
   const undoRef = useRef<HTMLButtonElement>(null)
   const save = useSaveDraft(repo, key, edit)
   const saving = save.isPending
@@ -61,11 +64,13 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
   /** Replace the entry with step 1 and push one entry per step up to `to`, so Back goes step by step. */
   async function rebuild(to: number) {
     if (budgetOnly) return // one screen: no entries to build
+    moving.current = true
     setTarget(to)
     try {
       await navigate({ search: search(0) }, { replace: true, state: { wiz: 0 } })
       for (let i = 1; i <= to; i++) await navigate({ search: search(i) }, { state: { wiz: i } })
     } finally {
+      moving.current = false
       setTarget(null)
     }
   }
@@ -84,6 +89,14 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
   }, [form, at, key])
 
   // a step change moves the focus to the step's heading; errors of another step go
+  // The guard opens only once the new step is in the DOM (not when navigate() resolves: the router applies its state in a transition), and
+  // never while rebuild() is still writing entries (`target`). rebuild() and a failed advance() release it themselves.
+  const seen = useRef(at)
+  useLayoutEffect(() => {
+    if (seen.current === at) return
+    seen.current = at
+    if (target === null) moving.current = false
+  }, [at, target])
   const was = useRef(at)
   useEffect(() => {
     if (was.current === at) return
@@ -109,20 +122,22 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
     setFocusId(`f-${Object.keys(list)[0]}`)
   }
   function advance(to: number) {
+    moving.current = true
     dirty.current = true
     setErrors(null)
     setForm((f) => ({ ...f, max: Math.max(f.max, to) }))
     void (async () => {
       await navigate({ search: search(at) }, { replace: true, state: { wiz: depth } })
       await navigate({ search: search(to) }, { state: { wiz: depth + 1 } })
-    })()
+    })().catch((e: unknown) => { moving.current = false; throw e }) // on success the step-change effect releases the guard
   }
   /** Back and Change: through the history when it has the entries, else by replacing the address; so the button and the browser agree. */
   function goTo(to: number) {
     dirty.current = true
     setErrors(null)
     const back = at - to
-    if (back <= 0) return
+    if (back <= 0 || moving.current) return
+    moving.current = true
     if (depth >= back) void navigate(-back)
     else void navigate({ search: search(to) }, { replace: true, state: { wiz: Math.max(0, depth - back) } })
   }
@@ -146,7 +161,7 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
   }
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (saving) return // a second press while a save runs sends nothing
+    if (saving || moving.current) return // a second press while a save runs or a step changes sends nothing
     const own = check(all[at], form)
     if (Object.keys(own).length) return fail(at, own)
     if (at < last) return advance(at + 1)
