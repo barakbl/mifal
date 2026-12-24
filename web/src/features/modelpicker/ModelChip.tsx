@@ -21,7 +21,7 @@ export function ModelChip({ number, tip = null, className }: { number: number; t
         aria-label={`Coder: ${text}${own ? '' : ' (default)'}. Change`}
         onClick={() => setOpen(true)}
         className={cn(
-          'inline-flex min-h-8 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11',
+          'inline-flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border bg-card px-2.5 py-1 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 max-md:min-h-11',
           className,
         )}
       >
