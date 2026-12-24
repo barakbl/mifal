@@ -35,6 +35,8 @@ CHANGES_JSON = "changes.json"
 #: {option: {"<screen>::<state>": reason}}: states the owner said need no screenshot
 SHOT_OVERRIDES_JSON = "shot-overrides.json"
 APPROVALS_JSON = "approvals.json"
+#: [{batch, option, screen, at, prior, changes: [{id, status, reason}]}]: the changes an approval dropped, for Undo (#1413)
+DROPS_JSON = "drops.json"
 PROFILE_JSON = "profile.json"
 VERSIONS_JSON = "versions.json"
 #: {auto_review: bool}: the design's settings (schemas/design_settings.py)

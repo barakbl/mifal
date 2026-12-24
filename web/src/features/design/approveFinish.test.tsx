@@ -3,14 +3,14 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api/client'
+import { api, HttpError } from '@/lib/api/client'
 import type { FinishGate, Pin, ScreenStatus, ScreensState } from '@/lib/api/types'
 import { ApproveGrid } from './ApproveGrid'
 import { FinishPopup } from './FinishPopup'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getScreens: vi.fn(), getFinishGate: vi.fn(), approveScreen: vi.fn(), reopenScreen: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(), decideFindings: vi.fn(), decideFinding: vi.fn(), getBrief: vi.fn() } }
+  return { ...mod, api: { getScreens: vi.fn(), getFinishGate: vi.fn(), approveScreen: vi.fn(), undoDrop: vi.fn(), applyDesignChanges: vi.fn(), reopenScreen: vi.fn(), setShotOverride: vi.fn(), clearShotOverride: vi.fn(), decideFindings: vi.fn(), decideFinding: vi.fn(), getBrief: vi.fn() } }
 })
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }))
 vi.mock('./FinishDialog', () => ({ FinishDialog: ({ open }: { open: boolean }) => (open ? <div data-testid="split-stub" /> : null) }))
@@ -114,35 +114,114 @@ describe('ApproveGrid', () => {
       expect(m.decideFinding.mock.calls[0].slice(4)).toEqual(['p1', { action: 'reject', reason: 'Not for this release' }])
     })
 
-    it('Approve anyway approves the screen and asks the server to leave its changes out', async () => {
+    const pinsOf = () => [
+      { ...pin('p1', 'Make the heading bigger'), source: 'ui' as const },
+      { ...pin('p2', 'Use the real names'), source: 'you' as const, status: 'approved' as const },
+    ]
+
+    it('Approve anyway lists every change, the owner own first, and sends exactly those ids on Drop', async () => {
       open()
       const user = userEvent.setup()
-      grid({ pins: [pin('p1', 'Make the heading bigger')] })
+      grid({ pins: pinsOf() })
       const cards = await screen.findAllByTestId('approve-card')
       expect(within(cards[0]).queryByTestId('card-approve')).toBeNull()
       await user.click(within(cards[0]).getByTestId('card-approve-anyway'))
+      const changes = await screen.findAllByTestId('drop-change')
+      expect(changes.map((c) => within(c).getByTestId('drop-source').textContent)).toEqual(['Asked by You', 'Asked by UI review'])
+      expect(within(changes[0]).getByTestId('drop-approved')).toBeInTheDocument()
+      expect(screen.getByTestId('drop-confirm')).toHaveTextContent('Approve and drop 2 changes')
+      expect(m.approveScreen).not.toHaveBeenCalled()
+      await user.click(screen.getByTestId('drop-confirm'))
       await waitFor(() => expect(m.approveScreen).toHaveBeenCalledTimes(1))
-      expect(m.approveScreen.mock.calls[0].slice(3)).toEqual(['Board', true])
+      const [screenName, extra] = m.approveScreen.mock.calls[0].slice(3)
+      expect(screenName).toBe('Board')
+      expect(extra).toEqual({ drop: ['p2', 'p1'], batch: expect.any(String) })
     })
 
-    it('Approve all leaves changes out only for the screens that were ticked', async () => {
+    it('Carry to dev sends the same ids as carry', async () => {
       open()
       const user = userEvent.setup()
-      grid({ pins: [pin('p1', 'Make the heading bigger')] })
+      grid({ pins: pinsOf() })
+      await user.click(within((await screen.findAllByTestId('approve-card'))[0]).getByTestId('card-approve-anyway'))
+      await user.click(await screen.findByTestId('drop-carry'))
+      await waitFor(() => expect(m.approveScreen).toHaveBeenCalledTimes(1))
+      expect(m.approveScreen.mock.calls[0][4]).toEqual({ carry: ['p2', 'p1'], batch: expect.any(String) })
+    })
+
+    it('cancel approves nothing, and a list that does not match the count cannot be confirmed', async () => {
+      open()
+      const user = userEvent.setup()
+      grid({ pins: [pin('p1', 'Make the heading bigger')] }) // the server counts 2
+      await user.click(within((await screen.findAllByTestId('approve-card'))[0]).getByTestId('card-approve-anyway'))
+      expect(await screen.findByTestId('drop-confirm')).toBeDisabled()
+      await user.click(screen.getByTestId('drop-cancel'))
+      expect(screen.queryByTestId('drop-dialog')).toBeNull()
+      expect(m.approveScreen).not.toHaveBeenCalled()
+    })
+
+    it('says the list changed when the server refuses it, and stays open', async () => {
+      open()
+      m.approveScreen.mockRejectedValueOnce(new HttpError(409, 'the open changes of this screen changed', { reason: 'open_changes_changed' }))
+      const user = userEvent.setup()
+      grid({ pins: pinsOf() })
+      await user.click(within((await screen.findAllByTestId('approve-card'))[0]).getByTestId('card-approve-anyway'))
+      await user.click(await screen.findByTestId('drop-confirm'))
+      expect(await screen.findByTestId('drop-moved')).toHaveTextContent('The list changed. Look again.')
+      expect(screen.getByTestId('drop-dialog')).toBeInTheDocument()
+    })
+
+    it('Approve all asks first for a ticked screen with changes, and approves the clean one with no list', async () => {
+      open()
+      const user = userEvent.setup()
+      grid({ pins: pinsOf() })
       const cards = await screen.findAllByTestId('approve-card')
       await user.click(within(cards[0]).getByTestId('card-tick'))
       await user.click(screen.getByTestId('approve-all'))
+      await user.click(await screen.findByTestId('drop-confirm'))
       await waitFor(() => expect(m.approveScreen).toHaveBeenCalledTimes(2))
       const byScreen = Object.fromEntries(m.approveScreen.mock.calls.map((c) => [c[3], c[4]]))
-      expect(byScreen).toEqual({ Board: true, 'Save dialog': false })
+      expect(byScreen['Save dialog']).toEqual(undefined)
+      expect(byScreen.Board).toEqual({ drop: ['p2', 'p1'], batch: expect.any(String) })
+    })
+  })
+
+  describe('a screen with approved changes that are not applied yet', () => {
+    const waiting = () => {
+      screens = { ...screens, screens: screens.screens.map((x) => (x.screen === 'Board' ? { ...x, open_items: 3, approved_items: 3, status: 'has open items' as const } : x)) }
+    }
+
+    it('offers Apply first, leaves the screen out of Approve all and disables its tick', async () => {
+      waiting()
+      m.applyDesignChanges.mockResolvedValue({})
+      const user = userEvent.setup()
+      grid()
+      const cards = await screen.findAllByTestId('approve-card')
+      expect(screen.getByTestId('apply-first')).toHaveTextContent('3 changes you approved are not in the demo yet. Apply them first.')
+      expect(screen.getByTestId('apply-first-button')).toHaveTextContent('Apply 3 changes')
+      expect(within(cards[0]).getByTestId('card-tick')).toBeDisabled()
+      expect(screen.getByTestId('approve-all')).toHaveTextContent('1 ticked')
+      await user.click(screen.getByTestId('apply-first-button'))
+      await waitFor(() => expect(m.applyDesignChanges).toHaveBeenCalled())
+      expect(m.applyDesignChanges.mock.calls[0].slice(3)).toEqual([{ version: 'v2' }])
     })
 
-    it('shows only the filter that a link asked for', async () => {
-      grid({ filterRequest: { filter: 'no-shot', nonce: 1 } })
-      await screen.findAllByTestId('approve-card')
-      expect(screen.getAllByTestId('approve-card')).toHaveLength(1)
-      expect(screen.getByTestId('filter-no-shot')).toHaveAttribute('aria-pressed', 'true')
+    it('shows the dropped line with Undo, and Undo sends the batch', async () => {
+      screens = { ...screens, dropped: { batch: 'b7', count: 5, screens: ['Board'] } }
+      m.undoDrop.mockResolvedValue({ ...screens, dropped: null })
+      const user = userEvent.setup()
+      grid()
+      expect(await screen.findByTestId('dropped-line')).toHaveTextContent('5 changes were dropped')
+      await user.click(screen.getByTestId('dropped-undo'))
+      await waitFor(() => expect(m.undoDrop).toHaveBeenCalled())
+      expect(m.undoDrop.mock.calls[0].slice(3)).toEqual(['b7'])
     })
+  })
+
+  it('shows only the filter that a link asked for', async () => {
+    grid({ filterRequest: { filter: 'no-shot', nonce: 1 } })
+    await screen.findAllByTestId('approve-card')
+    expect(screen.getAllByTestId('approve-card')).toHaveLength(1)
+    expect(screen.getByTestId('filter-no-shot')).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('turns Approve all off while a job runs', async () => {
@@ -184,6 +263,22 @@ describe('FinishPopup', () => {
     await user.click(screen.getByTestId('finish-recommended-go'))
     expect(await screen.findByTestId('split-stub')).toBeInTheDocument()
     expect(m.approveScreen).toHaveBeenCalledTimes(3)
+  })
+
+  it('names Apply first and leaves a screen with approved changes out of the recommended choices', async () => {
+    screens = { ...screens, screens: screens.screens.map((x) => (x.screen === 'Board' ? { ...x, open_items: 2, approved_items: 2 } : x)), dropped: { batch: 'b1', count: 4, screens: ['Save dialog'] } }
+    const user = userEvent.setup()
+    popup(gate())
+    expect(await screen.findByTestId('fix-apply')).toHaveTextContent('2 changes you approved are not in the demo yet')
+    expect(screen.getByTestId('fix-screens')).toHaveTextContent('2 screens to approve')
+    expect(screen.getByTestId('dropped-line')).toHaveTextContent('4 changes were dropped')
+    await user.click(screen.getByTestId('finish-recommended'))
+    expect(screen.getByTestId('recommended-list')).toHaveTextContent('Approve 2 screens: Save dialog, Saved searches')
+    expect(screen.getByTestId('recommended-still')).toHaveTextContent('2 approved changes to apply')
+    await user.click(screen.getByTestId('finish-recommended-go'))
+    await waitFor(() => expect(m.approveScreen).toHaveBeenCalledTimes(2))
+    expect(m.approveScreen.mock.calls.map((c) => c[3])).toEqual(['Save dialog', 'Saved searches'])
+    expect(m.approveScreen.mock.calls.every((c) => c[4] === undefined)).toBe(true)
   })
 
   it('goes straight to the split when nothing is missing', async () => {

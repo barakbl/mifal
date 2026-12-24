@@ -83,13 +83,16 @@ test.describe('Approve and the Fix links', () => {
     }
   }
 
-  test('Approve anyway approves the screen and asks to leave its open changes out', async ({ page }) => {
+  test('Approve anyway lists the open changes, and approves with their ids once confirmed', async ({ page }) => {
     const bodies: unknown[] = []
     await stub(page, bodies)
     await page.goto(rp(`/design/${ISSUE}?step=approve`))
     const card = page.getByTestId('approve-card').first()
     await expect(card.getByTestId('card-open-changes')).toContainText('5 open changes')
     await card.getByTestId('card-approve-anyway').click()
-    await expect.poll(() => bodies).toEqual([{ screen: 'Board', leave_out_open: true }])
+    await expect(page.getByTestId('drop-change')).toHaveCount(5)
+    expect(bodies).toEqual([])
+    await page.getByTestId('drop-confirm').click()
+    await expect.poll(() => bodies).toEqual([{ screen: 'Board', drop: ['p1', 'p2', 'p3', 'p4', 'p5'], batch: expect.any(String) }])
   })
 })

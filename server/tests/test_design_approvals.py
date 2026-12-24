@@ -174,7 +174,11 @@ def test_an_approved_screen_is_frozen_for_apply_and_for_approving_a_change(tmp_p
     run(main())
 
 
-def test_approving_a_screen_anyway_leaves_its_open_changes_out_with_the_reason(tmp_path):
+def _open_ids(rv, n, screen):
+    return [p.id for p in rv.review_state(n, "a", "v1").findings if p.screen == screen and p.status in ("proposed", "approved")]
+
+
+def test_approving_a_screen_with_a_list_drops_its_open_changes_with_the_reason(tmp_path):
     async def main():
         h, studio, b, rv, n = await reviewed(tmp_path)
         found = rv.review_state(n, "a", "v1").findings
@@ -184,15 +188,108 @@ def test_approving_a_screen_anyway_leaves_its_open_changes_out_with_the_reason(t
         rv.decide(n, "a", "v1", mine[0].id, DecisionRequest(action="approve"))  # an approved one blocks a plain approval
         with pytest.raises(dr.BadPin, match="apply or reject the approved changes"):
             _approve(rv, n, "Main screen")
-        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen", leave_out_open=True))
+        state = rv.screens(n, "a")
+        assert next(x for x in state.screens if x.screen == "Main screen").approved_items == 1
+        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen", drop=_open_ids(rv, n, "Main screen"), batch="b1"))
         after = {p.id: p for p in rv.review_state(n, "a", "v1").findings}
         for p in mine:
             assert after[p.id].status == "rejected" and after[p.id].reason == "approved as is"
         for p in other:
             assert after[p.id].status == p.status  # the other screens' changes are untouched
         assert _by_name(rv, n)["Main screen"].status == "approved"
+        dropped = rv.screens(n, "a").dropped
+        assert dropped is not None and dropped.batch == "b1" and dropped.count == len(mine) and dropped.screens == ["Main screen"]
         brief = (design_of(h, n) / "brief.md").read_text()
         assert "left as is (screen approved): " in brief and "rejected: approved as is" not in brief
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_no_request_without_the_list_can_reject_a_change(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        found = rv.review_state(n, "a", "v1").findings
+        mine = [p for p in found if p.screen == "Main screen"]
+        rv.decide(n, "a", "v1", mine[0].id, DecisionRequest(action="approve"))
+        before = {p.id: p.status for p in rv.review_state(n, "a", "v1").findings}
+        for req in (
+            ScreenRequest(screen="Main screen", leave_out_open=True),
+            ScreenRequest(screen="Main screen"),
+            ScreenRequest(screen="Main screen", drop=[mine[0].id]),  # a change added after the list was built
+            ScreenRequest(screen="Main screen", carry=[]),
+        ):
+            with pytest.raises(dr.DesignError):
+                rv.approve_screen(n, "a", req)
+        ids = _open_ids(rv, n, "Main screen")
+        with pytest.raises(dr.BadPin, match="not both"):
+            rv.approve_screen(n, "a", ScreenRequest(screen="Main screen", drop=ids, carry=ids))
+        assert {p.id: p.status for p in rv.review_state(n, "a", "v1").findings} == before
+        assert _by_name(rv, n)["Main screen"].status != "approved"
+        assert rv.screens(n, "a").dropped is None
+        with pytest.raises(dr.OpenChangesMoved):
+            rv.approve_screen(n, "a", ScreenRequest(screen="Main screen", drop=[*ids, "p999"]))
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_carry_to_dev_puts_the_open_changes_under_carry_into_implementation(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        mine = [p for p in rv.review_state(n, "a", "v1").findings if p.screen == "Main screen"]
+        rv.decide(n, "a", "v1", mine[0].id, DecisionRequest(action="approve"))
+        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen", carry=_open_ids(rv, n, "Main screen")))
+        after = {p.id: p for p in rv.review_state(n, "a", "v1").findings}
+        assert all(after[p.id].status == "carried" for p in mine)
+        assert _by_name(rv, n)["Main screen"].status == "approved"
+        brief = (design_of(h, n) / "brief.md").read_text()
+        carry = brief.split("## Carry into implementation", 1)[1]
+        assert mine[0].text[:30] in carry
+        assert "left as is" not in brief
+        assert rv.screens(n, "a").dropped is None
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_undo_gives_back_the_states_reopens_the_screens_and_cleans_the_brief(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        found = rv.review_state(n, "a", "v1").findings
+        before_brief = (design_of(h, n) / "brief.md").read_text()
+        screens = sorted({p.screen for p in found})
+        rv.decide(n, "a", "v1", next(p.id for p in found if p.screen == screens[0]), DecisionRequest(action="approve"))
+        states = {p.id: (p.status, p.reason) for p in rv.review_state(n, "a", "v1").findings}
+        for name in screens:
+            rv.approve_screen(n, "a", ScreenRequest(screen=name, drop=_open_ids(rv, n, name), batch="b9"))
+        assert rv.screens(n, "a").dropped.count == len([p for p in found if p.screen in screens])  # type: ignore[union-attr]
+        state = rv.undo_drop(n, "a", "b9")
+        assert state.dropped is None
+        assert {p.id: (p.status, p.reason) for p in rv.review_state(n, "a", "v1").findings} == states
+        assert any(p.status == "approved" for p in rv.review_state(n, "a", "v1").findings)
+        assert all(_by_name(rv, n)[name].status != "approved" for name in screens)
+        for text in [(design_of(h, n) / "brief.md").read_text(), *(f.read_text() for f in (design_of(h, n) / "briefs").glob("*.md"))]:
+            assert "left as is" not in text
+        assert (design_of(h, n) / "brief.md").read_text().replace("\n## Decided\n", "").strip() == before_brief.strip()
+        again_state = rv.undo_drop(n, "a", "b9")  # a second undo changes nothing
+        assert {p.id: (p.status, p.reason) for p in rv.review_state(n, "a", "v1").findings} == states and again_state.dropped is None
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_undo_leaves_a_change_the_owner_decided_again(tmp_path):
+    async def main():
+        h, studio, b, rv, n = await reviewed(tmp_path)
+        ids = _open_ids(rv, n, "Main screen")
+        assert ids
+        rv.approve_screen(n, "a", ScreenRequest(screen="Main screen", drop=ids, batch="b2"))
+        rv.decide(n, "a", "v1", ids[0], DecisionRequest(action="reopen"))
+        rv.decide(n, "a", "v1", ids[0], DecisionRequest(action="reject", reason="on purpose"))
+        rv.undo_drop(n, "a", "b2")
+        after = {p.id: p for p in rv.review_state(n, "a", "v1").findings}
+        assert after[ids[0]].status == "rejected" and after[ids[0]].reason == "on purpose"
         await h.rt.stop()
 
     run(main())
@@ -203,7 +300,7 @@ def test_approving_anyway_a_screen_that_cannot_be_approved_leaves_the_changes_al
         h, studio, b, rv, n = await reviewed(tmp_path)
         found = rv.review_state(n, "a", "v1").findings
         with pytest.raises(dr.BadPin):
-            rv.approve_screen(n, "a", ScreenRequest(screen="No such screen", leave_out_open=True))
+            rv.approve_screen(n, "a", ScreenRequest(screen="No such screen", drop=[]))
         after = {p.id: p.status for p in rv.review_state(n, "a", "v1").findings}
         assert after == {p.id: p.status for p in found}
         await h.rt.stop()

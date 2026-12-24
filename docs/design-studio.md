@@ -337,14 +337,33 @@ event loop is not starved) with a small tolerance (`design_approvals.TOLERANCE`:
 most 0.2 % of the pixels may). Another size or mode, a missing or an undecodable file counts as changed. A screen that changed goes back to `has open items` with `changed by v<n>: <the items applied>`; an
 unchanged one stays approved, now on the new version. Without Chromium nothing is compared and the approvals stay as they are.
 
-**Approve anyway (#996).** Open changes on a screen do not stop it from being approved. `POST .../screens/approve` takes
-`leave_out_open` (default false): the screen is approved first; then each of its `proposed` or `approved` changes is rejected
-with the reason `approved as is`, in one write, with a `Decided:` line each in the brief, so the frozen screen and the changes
-list agree. A failed approval (no shots, a screen that is not in the brief) leaves the changes as they were. Without the flag
-the old rule stays: an `approved` change on the screen refuses the approval (422 `bad_pin`, "apply or reject the approved
-changes for this screen first"). In the studio, the card of a screen with open changes says "N open changes", lists them with
-**Reject** (a one-line reason) and **Show** (opens the change in Refine), and offers **Approve anyway**. Such a screen starts
-unticked for "Approve all", which sends `leave_out_open` only for the ones that were ticked.
+**Approve anyway (#996, #1413).** Open changes on a screen do not stop it from being approved, but nothing is dropped
+that the owner did not see in a list. `POST .../screens/approve` takes `drop` or `carry`: the ids of **every** open
+(`proposed` or `approved`) change of the screen. The ids must be exactly the screen's open changes, else the server answers
+409 `open_changes_changed` ("look at the list again") and changes nothing, so a change added after the owner saw the list is
+never dropped unseen. Both lists together are 422 `bad_pin`. `leave_out_open` alone can no longer reject anything (409); an
+`approved` change with no list still refuses the approval (422, "apply or reject the approved changes for this screen first").
+
+- `drop`: the screen is approved, then each listed change is rejected with the reason `approved as is`, with a `Decided:` line
+  each in the brief (only a change dropped knowingly is written there). Before that, `design/drops.json` records, per screen
+  and `batch` (one id for the screens approved together): the screen's earlier approvals entry and each change's earlier
+  status and reason.
+- `carry` (**Carry to dev**): the screen is approved and the listed changes are carried, under `## Carry into implementation`.
+  No record, no Undo.
+- **Undo** (`POST .../screens/undo-drop` with the `batch`): each change that is still rejected "approved as is" gets its earlier
+  status and reason back (`approved` stays `approved`), the screens are open again, and their `Decided:` lines leave the
+  brief and its snapshots. A change the owner has decided again since is left alone. An unknown or already undone batch is a
+  no-op. `GET .../screens` returns `dropped: {batch, count, screens}` for the newest batch that still has a dropped change.
+  Drops made before #1413 have no record, so they have no Undo.
+
+In the studio, an `approved` change that is not applied yet is work to do, not an open question: the Approve step starts with
+"N changes you approved are not in the demo yet. Apply them first." and **Apply N changes**; such a screen is never in
+**Approve all**, and its tick is off. The card of a screen with open changes says "N open changes", lists them with **Reject**
+and **Show**, and offers **Approve anyway** (and the tick "Include (asks what to do with its changes)"): both open a dialog
+with the full list, the owner's own changes first, who asked for each and an "Approved" mark, and the choices **Approve and
+drop N changes**, **Carry to dev** and **Cancel**. After a drop a line "N changes were dropped" with **Undo** stays on the step.
+The Finish popup has the same Apply-first row and Undo line; "Use the recommended choices and finish" never drops a change:
+it skips a screen with approved changes, and a screen with only undecided changes is approved with those left open.
 
 ### The designer checks its own work
 

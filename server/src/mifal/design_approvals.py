@@ -173,6 +173,25 @@ def reopen(design: Path, option: str, screen: str, reason: str = "reopened by yo
     write(design, data)
 
 
+def raw_entry(design: Path, option: str, screen: str) -> dict[str, Any] | None:
+    """The stored approvals entry of a screen as it is (approved, reopened, or None), to put it back on Undo."""
+    got = of_option(design, option).get(screen)
+    return dict(got) if isinstance(got, dict) else None
+
+
+def restore_entry(design: Path, option: str, screen: str, prior: dict[str, Any] | None) -> None:
+    """Undo of an approval: the screen is open again, as it was before (a reopened entry back, else none)."""
+    if isinstance(prior, dict) and prior.get("version"):
+        reopen(design, option, screen)
+        return
+    data = read(design)
+    if isinstance(prior, dict) and prior.get("reopened"):
+        data.setdefault(option, {})[screen] = prior
+    else:
+        data.get(option, {}).pop(screen, None)
+    write(design, data)
+
+
 def missing_files(design: Path, option: str) -> list[str]:
     """The approved screens whose approved shot files are gone from disk (Finish needs them for the tickets)."""
     out = []
@@ -291,5 +310,6 @@ def screen_list(
             reason = "reviewed, nothing open: approve it" if reviewed else ""
         out.append(ScreenStatus(
             screen=screen, status=status, reason=reason, version=version, states=states, open_items=todo,  # type: ignore[arg-type]
+            approved_items=sum(1 for c in open_items(design, option, screen) if c.get("status") == "approved"),
         ))
     return out

@@ -8,9 +8,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { DisabledReason } from '@/components/hint'
 import type { FinishGate, Pin, ScreensState } from '@/lib/api/types'
-import { approvable, cardsOf } from './approveModel'
+import { approvable, approvedTotal, cardsOf } from './approveModel'
+import { ApplyFirst, DroppedLine } from './DropNotices'
 import { DOCS_LIMIT_MB, docsMb, FinishDialog } from './FinishDialog'
-import { useDecideFindings, useShotOverride } from './hooks'
+import { useApplyChanges, useDecideFindings, useShotOverride, useUndoDrop } from './hooks'
 import { OpenQuestions } from './OpenQuestions'
 import { FIX, type FocusTarget } from './studioSteps'
 import { useApproveMany } from './useApproveMany'
@@ -80,6 +81,8 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   const [stage, setStage] = useState<'fixes' | 'recommended' | 'split'>('fixes')
   const many = useApproveMany(number, option)
   const decide = useDecideFindings(number, option, version)
+  const apply = useApplyChanges(number, option)
+  const undo = useUndoDrop(number, option)
   const clear = isClear(gate, state.busy)
   // opening with nothing missing goes straight to the split; closing resets
   useEffect(() => {
@@ -88,11 +91,13 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   }, [open, clear])
 
   const cards = cardsOf(screens, gate)
-  const toApprove = cards.filter(approvable)
+  // a screen with approved changes that are not applied yet is not approved here: they come first (#1413)
+  const toApprove = cards.filter((c) => approvable(c) && c.approvedItems === 0)
+  const toApply = approvedTotal(cards)
   const missingShots = gate?.missing_shots ?? []
   const proposed = pins.filter((p) => p.status === 'proposed')
   const open_ = pins.filter((p) => p.status === 'proposed' || p.status === 'approved')
-  const known = (state.busy ? 1 : 0) + (state.briefApproved ? 0 : 1) + state.openQuestions + toApprove.length + missingShots.length + open_.length
+  const known = (state.busy ? 1 : 0) + (state.briefApproved ? 0 : 1) + state.openQuestions + toApprove.length + toApply + missingShots.length + open_.length
   // what the server blocks on that none of the rows above explains
   const other = (gate?.blockers ?? []).filter(() => known === 0)
   // what recommended choices cannot settle (only screens are decided), so the user stays in the fixes
@@ -100,6 +105,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
     ...(state.busy ? ['a running job'] : []),
     ...(state.briefApproved ? [] : ['the brief to approve']),
     ...(state.openQuestions > 0 ? [plural(state.openQuestions, 'open question', 'open questions')] : []),
+    ...(toApply > 0 ? [`${plural(toApply, 'approved change', 'approved changes')} to apply`] : []),
     ...(missingShots.length > 0 ? [plural(missingShots.length, 'state with no screenshot', 'states with no screenshot')] : []),
     ...(open_.length > 0 ? [plural(open_.length, 'open change', 'open changes')] : []),
     ...other,
@@ -139,6 +145,14 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
               {state.briefApproved && state.openQuestions > 0 && (
                 <Row id="questions" title={plural(state.openQuestions, 'open question', 'open questions')}>
                   <OpenQuestions number={number} />
+                </Row>
+              )}
+              {toApply > 0 && (
+                <Row id="apply" title="Approved changes are not in the demo yet">
+                  <ApplyFirst
+                    count={toApply} pending={apply.isPending} onApply={() => apply.mutate(version)}
+                    why={state.busy ? 'A job is running. Wait for it to finish.' : null}
+                  />
                 </Row>
               )}
               {toApprove.length > 0 && (
@@ -181,6 +195,9 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
               )}
               {other.length > 0 && other.map((b) => <Row key={b} id="other" title={b} />)}
             </ul>
+            {screens?.dropped && (
+              <DroppedLine dropped={screens.dropped} why={state.busy ? 'A job is running. Wait for it to finish.' : null} pending={undo.isPending} onUndo={() => undo.mutate(screens.dropped!.batch)} />
+            )}
             {gate?.docs_bytes != null && (
               <p data-testid="popup-docs-size" className="text-xs text-muted-foreground">Docs PR: {docsMb(gate.docs_bytes)} MB of {DOCS_LIMIT_MB} MB</p>
             )}
