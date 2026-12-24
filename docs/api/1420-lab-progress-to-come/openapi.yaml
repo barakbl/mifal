@@ -1,0 +1,60 @@
+openapi: 3.1.0
+info:
+  title: Lab progress, tickets still to come (#1420)
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/lab/experiments/{experiment_id}:
+    get:
+      summary: One experiment; progress gains to_come (additive)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: experiment_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The experiment (only the changed part is described)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  progress:
+                    oneOf:
+                      - $ref: '#/components/schemas/LabProgress'
+                      - type: 'null'
+              example:
+                progress: {tickets: 20, counted: 7, left_out: 1, to_come: 13}
+  /api/repos/{repo}/lab/experiments:
+    get:
+      summary: The list; each item's progress gains to_come (additive)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The list (only the changed part is described)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        progress:
+                          oneOf:
+                            - $ref: '#/components/schemas/LabProgress'
+                            - type: 'null'
+              example:
+                items:
+                  - progress: {tickets: 20, counted: 7, left_out: 0, to_come: 13}
+components:
+  schemas:
+    LabProgress:
+      type: object
+      required: [tickets, counted, left_out, to_come]
+      properties:
+        tickets: {type: integer, minimum: 0}
+        counted: {type: integer, minimum: 0}
+        left_out: {type: integer, minimum: 0}
+        to_come: {type: integer, minimum: 0}

@@ -13,6 +13,10 @@ export const labApi = {
   /** A complete draft waits for the owner's approval (a 422 names what is missing). Spends nothing. */
   submitLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/submit`)),
   /** Locks the plan and lets the experiment spend up to its budget. The default does not skip the wait for tickets. */
+  /** Stops a running, paused or waiting experiment for good. The reason is kept with it; an empty one is refused (422). */
+  stopLabExperiment: (repo: string, id: number, reason: string) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/stop`), { reason }),
+  /** A new draft with the same plan and the next version; the experiment itself stays as it was. Spends nothing. */
+  newVersionLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/new-version`)),
   approveLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/approve`)),
 }
 

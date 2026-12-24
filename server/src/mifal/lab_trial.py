@@ -525,15 +525,19 @@ class PlannerTrial:
 # -- what the API shows ------------------------------------------------------------------------------------------
 
 def progress(row: LabExperimentRow, jobs: list[LabJobRow]) -> dict[str, int]:
-    """Only counts, never a number of the measure: `tickets` the plan wants, `counted` with both sides finished, `left_out`. Read
+    """Only counts, never a number of the measure: `tickets` the plan wants, `counted` with both sides finished, `left_out`, `to_come` still to run. Read
     from the jobs' states, so no plan is parsed on every read."""
     done: set[tuple[int, str]] = set()
     for j in jobs:
         parsed = _parse_key(j.key)
         if parsed is not None and j.status == "done":
             done.add((parsed[0], parsed[1]))
-    counted = sum(1 for e in _entries(row) if not e.get("left_out") and (int(e["ticket"]), "a") in done and (int(e["ticket"]), "b") in done)
-    return {"tickets": row.tickets or 0, "counted": counted, "left_out": len(_tickets_left_out(row))}
+    entries = _entries(row)
+    kept = [e for e in entries if not e.get("left_out")]
+    counted = sum(1 for e in kept if (int(e["ticket"]), "a") in done and (int(e["ticket"]), "b") in done)
+    # `to_come`: the tickets that still count, after a reserve ticket took the place of a left-out one; all of them before the pick
+    to_come = len(kept) - counted if entries else (row.tickets or 0)
+    return {"tickets": row.tickets or 0, "counted": counted, "left_out": len(_tickets_left_out(row)), "to_come": to_come}
 
 
 def list_progress(engine: Engine, items: list[dict[str, Any]]) -> list[dict[str, Any]]:

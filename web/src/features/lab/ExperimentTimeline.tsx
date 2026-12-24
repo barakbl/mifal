@@ -2,7 +2,8 @@ import type { ReactNode } from 'react'
 import { formatCost } from '@/lib/format-run'
 import type { LabExperimentDetail, LabListItem } from '@/lib/api/types'
 import { DraftApproval, WaitingApproval } from './ApprovalStep'
-import { comparisonLine, costLine, formatLabDate, looksLine, selfCheckName, statusLine, verdictName } from './lib'
+import { comparisonLine, costLine, formatLabDate, looksLine, selfCheckName, statusLine, VERDICT_CLOSED, verdictName } from './lib'
+import { RunStep } from './RunStep'
 import { Known, PlanFacts } from './PlanFacts'
 import { runSummary, ticketsLine } from './result'
 import { VerdictResult } from './VerdictResult'
@@ -18,6 +19,9 @@ export interface Moves {
   moveError: string
   approving: boolean
   approveError: string
+  onStop: (reason: string) => void
+  stopping: boolean
+  stopError: string
 }
 
 const lowerFirst = (s: string) => (s ? `${s[0].toLowerCase()}${s.slice(1)}` : s)
@@ -28,7 +32,7 @@ function planSummary(e: LabExperimentDetail): string {
   return [compare, e.tickets ? `${e.tickets} tickets` : ''].filter(Boolean).join(', ') || 'The plan'
 }
 
-/** The run and the result are the next tickets' work (#1420 to #1422); until then a step says what the list knows. */
+/** The stopped experiment's view is #1422's work; until then a step says what the list knows. */
 function Placeholder({ e }: { e: LabExperimentDetail }) {
   return (
     <div>
@@ -85,9 +89,10 @@ export function ExperimentTimeline({ e, moves }: { e: LabExperimentDetail; moves
   const runKind: StepKind = draft || waiting || neverRan ? 'next' : e.state === 'running' || e.state === 'paused' ? 'current' : 'done'
   const verdictKind: StepKind = ended ? 'current' : 'next'
   const looks = looksLine(e.looks, e.tickets)
+  const live = e.state === 'running' || e.state === 'paused'
   const result = ended && e.verdict ? e.result : null
   // for an ended experiment the dates are known: the lock, and the move to "counted"
-  const lockDate = ended ? formatLabDate(e.locked_at ?? '') : ''
+  const lockDate = approved ? formatLabDate(e.locked_at ?? '') : ''
   const countedAt = e.events?.find((ev) => ev.to_state === 'counted')?.at
   const runDate = result && countedAt ? formatLabDate(countedAt) : ''
   const verdictTitle = result && e.verdict ? (e.self_check ? selfCheckName(e.verdict) : verdictName(e.verdict, result)) : ''
@@ -108,16 +113,16 @@ export function ExperimentTimeline({ e, moves }: { e: LabExperimentDetail; moves
         title="Run"
         kind={runKind}
         date={runDate}
-        summary={draft || waiting ? 'Starts after you approve' : neverRan ? 'Never started' : result ? runSummary(result, e.budget?.spent_usd) : statusLine(e)}
+        summary={draft || waiting ? 'Starts after you approve' : neverRan ? 'Never started' : result ? runSummary(result, e.budget?.spent_usd) : live && e.progress ? `${e.progress.counted} of ${e.progress.tickets} tickets done` : statusLine(e)}
         defaultOpen={runKind === 'current'}
       >
-        {runKind === 'next' ? null : result ? <RunFacts e={e} r={result} /> : <Placeholder e={e} />}
+        {runKind === 'next' ? null : result ? <RunFacts e={e} r={result} /> : live ? <RunStep repo={moves.repo} e={e} items={moves.items} onStop={moves.onStop} stopping={moves.stopping} stopError={moves.stopError} /> : <Placeholder e={e} />}
       </Step>
       <Step
         id="verdict"
         title="Verdict"
         kind={verdictKind}
-        summary={result ? verdictTitle : waiting && looks ? `Looked at ${lowerFirst(looks)}` : e.state === 'stopped' ? 'No verdict: it was stopped' : 'Comes at the end'}
+        summary={result ? verdictTitle : live ? VERDICT_CLOSED : waiting && looks ? `Looked at ${lowerFirst(looks)}` : e.state === 'stopped' ? 'No verdict: it was stopped' : 'Comes at the end'}
         defaultOpen={verdictKind === 'current'}
       >
         {verdictKind === 'next' ? null : result ? <VerdictResult e={e} r={result} /> : <Placeholder e={e} />}

@@ -6,7 +6,8 @@ export type LabVerdict = 'clear' | 'leaning' | 'no_difference_seen' | 'worse' | 
 export type LabPauseCode = '' | 'usage_limit' | 'ticket' | 'hours' | 'experiment' | 'budget' | 'no_runner'
 
 /** Counts only, for a running or paused Trial of the Planner; null for every other experiment. */
-export interface LabProgress { tickets: number; counted: number; left_out: number }
+/** `to_come` is the tickets that still count and are not done: a reserve ticket that replaced a left-out one is in it. */
+export interface LabProgress { tickets: number; counted: number; left_out: number; to_come: number }
 
 /** A row of the list: the experiment, the money booked so far and, while it runs, the tickets done. */
 export interface LabListItem {
@@ -15,6 +16,10 @@ export interface LabListItem {
   mode: 'trial' | 'explore'
   state: LabState
   version: number
+  /** the experiment this one is the next version of */
+  previous_id: number | null
+  /** when the owner signed; null before */
+  locked_at: string | null
   /** the experiment this one repeats */
   replicates: number | null
   question: string
@@ -87,7 +92,6 @@ export interface LabChange { field?: string; a?: unknown; b?: unknown; [k: strin
 export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 'result'> {
   result: LabResult | null
   stop_reason: string
-  locked_at: string | null
   plan_hash: string
   source: string
   background: string
@@ -103,6 +107,8 @@ export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 're
   tickets: number | null
   looks: number[]
   budget: { limit_usd: number; spent_usd: number; held_usd: number; left_usd: number } | null
+  /** the jobs by state; the page reads only the status and the most a job may cost */
+  jobs: { items: { status: 'open' | 'running' | 'done' | 'failed'; max_usd: number }[] }
   estimate: LabEstimate | null
   sides: LabSides | null
   /** the limit of the measure, always (docs/lab.md "The measure") */
