@@ -429,6 +429,17 @@ describe('the result of an ended experiment (#1421)', () => {
     expect(await screen.findByTestId('verdict-result')).toBeInTheDocument()
   }, 12_000)
 
+  it('keeps a loaded result on screen when a later read of it fails', async () => {
+    m.getLabExperiment.mockResolvedValue(labEnded('clear', { id: 13 }))
+    const { qc } = page('/13')
+    expect(await screen.findByTestId('verdict-result')).toBeInTheDocument()
+    m.getLabExperiment.mockRejectedValue(new HttpError(500, 'error: the result file could not be read'))
+    await qc.invalidateQueries({ queryKey: qk.labExperiment('widgets', 13) })
+    await waitFor(() => expect(qc.getQueryState(qk.labExperiment('widgets', 13))?.status).toBe('error'))
+    expect(screen.getByTestId('verdict-result')).toBeInTheDocument()
+    expect(screen.queryByTestId('lab-error')).toBeNull()
+  }, 15_000)
+
   it('shows the same error view when an ended experiment has no result', async () => {
     m.getLabExperiment.mockResolvedValue(labEnded('clear', { id: 13, verdict: null, result: null }))
     page('/13')

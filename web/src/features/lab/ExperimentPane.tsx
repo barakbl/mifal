@@ -74,7 +74,7 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
     const retry = () => void q.refetch()
     // "Ended" is read from the experiment, or from the list row until it is read
     const ended = (e ?? item)?.state === 'counted' || (e ?? item)?.state === 'decided'
-    const resultFailed = ended && !notFound && (q.isError || (!!e && (!e.verdict || !e.result)))
+    const resultFailed = ended && !notFound && (e ? !e.verdict || !e.result : q.isError)
 
     if (!head) {
       const loading = num !== null && !q.isError

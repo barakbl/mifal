@@ -42,6 +42,20 @@ describe('resultWords', () => {
     const w = words('leaning', { mean_difference: 0.045, low: 0.01, high: 0.08 })
     expect(w.reason).toBe('High effort looks better by 4.5 points, but that is less than the smallest gain worth having.')
   })
+  it('says chance could still explain a clear-of-zero lean that reaches the smallest gain', () => {
+    const w = words('leaning', { mean_difference: 0.08, low: 0.01, high: 0.15 })
+    expect(w.reason).toBe('High effort looks better by 8 points, but not by enough to rule out chance.')
+    expect(w.meaning).toBe('B looks better, but chance could still explain it. Repeat it before you rely on it.')
+  })
+  it('does not name a smallest gain when there is none', () => {
+    const w = words('leaning', { mean_difference: 0.03, low: 0.01, high: 0.05 }, { min_difference: null })
+    expect(w.reason).toBe('High effort looks better by 3 points, but not by enough to rule out chance.')
+  })
+  it('says chance for a lean to A with a range clear of zero', () => {
+    const w = words('leaning', { mean_difference: -0.03, low: -0.06, high: -0.01 })
+    expect(w.reason).toBe('High effort looks worse by 3 points, but not by enough to rule out chance.')
+    expect(w.meaning).toBe('A looks better, but chance could still explain it. Repeat it before you rely on it.')
+  })
   it('says no difference with the smallest one worth having', () => {
     expect(words('no_difference_seen').reason).toBe('No difference worth having: on average the two sides are less than 5 points apart.')
   })

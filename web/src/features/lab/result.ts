@@ -73,9 +73,14 @@ export function resultWords(e: Basis, r: LabResult): ResultWords {
       const toA = mean < 0
       const verb = toA ? 'worse' : 'better'
       const to = toA ? 'A' : 'B'
-      return touchesZero
-        ? { title, reason: `${b} looks ${verb} by ${n} points, but the range still touches zero, so chance could explain it.${stopped}`, meaning: `${to} looks better, but the range still touches zero. Repeat it before you rely on it.` }
-        : { title, reason: `${b} looks ${verb} by ${n} points, but that is less than the smallest gain worth having.${stopped}`, meaning: `${to} looks better, but by less than the smallest difference worth having. Repeat it before you rely on it.` }
+      if (touchesZero) {
+        return { title, reason: `${b} looks ${verb} by ${n} points, but the range still touches zero, so chance could explain it.${stopped}`, meaning: `${to} looks better, but the range still touches zero. Repeat it before you rely on it.` }
+      }
+      // the range is clear of zero: the gain is only "too small" when B is ahead and the mean is under the smallest gain
+      if (!toA && min != null && mean < min) {
+        return { title, reason: `${b} looks ${verb} by ${n} points, but that is less than the smallest gain worth having.${stopped}`, meaning: `${to} looks better, but by less than the smallest difference worth having. Repeat it before you rely on it.` }
+      }
+      return { title, reason: `${b} looks ${verb} by ${n} points, but not by enough to rule out chance.${stopped}`, meaning: `${to} looks better, but chance could still explain it. Repeat it before you rely on it.` }
     }
     case 'no_difference_seen':
       return {
