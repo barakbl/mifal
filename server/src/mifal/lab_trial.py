@@ -51,7 +51,10 @@ MEASURES = ("file_match", "right_files")
 JOB_MAX_USD = 5.0
 JOB_TIMEOUT_S = 1200
 TRIES = 2  # a side runs once, and once more after a technical error
-LIMIT_NOTE = "The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it."
+LIMIT_NOTE = (
+    "File match only says whether the plan named the right files. It does not say whether the code that followed was good. "
+    "The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it."
+)
 TRACE_DIR = "_lab"
 _KEY = re.compile(r"t(\d+):([ab]):(\d+)")
 _MODEL = re.compile(MODEL_PATTERN)

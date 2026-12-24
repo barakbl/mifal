@@ -37,6 +37,36 @@ export interface LabListItem {
   progress: LabProgress | null
 }
 
+/** One side of a result: tickets counted, the money of the whole side, and the means over the counted tickets (lab_trial._result). */
+export interface LabResultSide {
+  tickets?: number
+  cost_usd?: number
+  mean_cost_usd?: number
+  minutes?: number
+  mean_minutes?: number
+  mean_file_match?: number
+  [k: string]: unknown
+}
+
+/** The server's result of an ended Trial. A Trial with no ticket measured on both sides has only `verdict`, `reason`, `n: 0`, `limit_note` and `left_out`. */
+export interface LabResult {
+  verdict: LabVerdict
+  reason: string
+  n: number
+  stopped_early?: boolean
+  counts?: { n: number; b_better: number; a_better: number; equal: number; text: string }
+  mean_difference?: number | null
+  low?: number | null
+  high?: number | null
+  sides?: { a: LabResultSide; b: LabResultSide }
+  left_out?: { ticket: number; reason: string }[]
+  limit_note?: string
+  self_check?: string | null
+  [k: string]: unknown
+}
+
+export interface LabEvent { at: string; kind: string; from_state: string; to_state: string; who: string; note: string }
+
 export interface LabCount {
   counted: number
   with_difference: number
@@ -59,7 +89,8 @@ export interface LabEstimate { usd: number | null; hours: number | null; sides: 
 export interface LabChange { field?: string; a?: unknown; b?: unknown; [k: string]: unknown }
 
 /** One experiment with its whole plan (docs/api/1385-lab-experiments, 1419-lab-detail-sides). */
-export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd'> {
+export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 'result'> {
+  result: LabResult | null
   stop_reason: string
   plan_hash: string
   source: string
@@ -80,6 +111,9 @@ export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd'> {
   jobs: { items: { status: 'open' | 'running' | 'done' | 'failed'; max_usd: number }[] }
   estimate: LabEstimate | null
   sides: LabSides | null
+  /** the limit of the measure, always (docs/lab.md "The measure") */
+  limit_note?: string | null
+  events?: LabEvent[]
   /** the plan fields a draft still lacks, by the rule of submit */
   missing: string[]
 }

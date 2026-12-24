@@ -367,8 +367,8 @@ plan (the plan format allows them) stands for the code files it covers at the st
 precision. Side measures never decide: the share of merged files the plan named (`recall`), the share of planned files that were changed
 (`precision`), cost, minutes, turns, questions and refused calls.
 
-**It always prints this limit:** "The merged files were written by following an older plan, so this measure leans to the kind of Planner
-that wrote it." (`limit_note`, in `mifal lab show` and the API.)
+**It always prints this limit:** "File match only says whether the plan named the right files. It does not say whether the code that followed was
+good. The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it." (`limit_note`, in `mifal lab show` and the API.)
 
 **Jobs and errors.** One job is one side, planned one at a time (`t<ticket>:<side>:<try>`), so a side that finished is kept after a restart and
 the open one runs again from its start. A technical error (a crash, a timeout, no valid plan) fails the job and repeats that side once under a
@@ -458,8 +458,17 @@ An experiment opens as a timeline of **Question, Plan, Approval, Run and Verdict
 replication, the question) comes from the list row at once; the timeline comes from `GET /{id}` (read once, again when the list says the
 experiment changed, and every 30 seconds only while it runs or is paused). Loading shows bones in place of the timeline; an error shows its own
 box with the server's words and "Try again", and the header stays. The current step is open, earlier ones are folded to a line and unfold with their
-chevron. The Run step of a running or paused experiment is described below (#1420); Run of an ended or stopped one and Verdict show the status line, the
-cost and `mifal lab show ID` until their own tickets fill them (#1421, #1422).
+chevron. The Run step of a running or paused experiment is described below (#1420). Run and Verdict of a stopped experiment show the status line, the cost
+and `mifal lab show ID` until its own ticket fills them (#1422).
+
+**The result (#1421).** For an ended experiment (`counted` or `decided`) the Verdict step is open and shows, all from the server's `result`: the verdict
+name (the largest text of the step), one plain sentence of why, a muted line of what it means, the range sentence with the chart, "B was better on X,
+equal on Y and worse on Z of N tickets", the table of A and B (file match, cost and time of one plan, cost of all plans, right-aligned, each side headed
+by its setting's name) and the limit of the measure (`limit_note`). The sentences are chosen in the page from the verdict and the numbers; the page
+computes no statistic. The chart has a fixed scale of -18 to +18 points (a wider value is clamped), the zero line, a grey band for the smallest
+difference worth having, the range as a bar and the average as a dot. A self-check says "Self-check passed", "failed" or "not proven", that it tests
+the Lab and that it is not counted as a Trial. Run folds to "N tickets counted, $X spent". When the result cannot be read, or an ended experiment has
+none, the pane shows the header and one error box, "The result could not be loaded.", with "Try again". The decision, Repeat and the ticket rows are #1422.
 
 - **Draft.** Plan is the current step. Under Approval, "Move to approval" sends `submit` (it spends nothing). A draft that lacks fields says
   "Still missing: ..." (the server's `missing`) and offers "Finish the draft", which opens `/lab/new?edit=ID`: the wizard (#1423), prefilled and opened at
