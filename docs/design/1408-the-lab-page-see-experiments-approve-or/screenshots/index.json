@@ -1,0 +1,1403 @@
+{
+ "status": "ok",
+ "error": "",
+ "made_at": "2026-12-24T16:06:01.988052+00:00",
+ "touch": true,
+ "shots": [
+  {
+   "screen": "Attention page entry",
+   "state": "waiting for approval",
+   "viewport": "360",
+   "theme": "light",
+   "file": "attention-page-entry--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "ended",
+   "viewport": "360",
+   "theme": "light",
+   "file": "attention-page-entry--ended.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "waiting for approval",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "attention-page-entry--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "ended",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "attention-page-entry--ended.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "waiting for approval",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "attention-page-entry--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "ended",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "attention-page-entry--ended.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "waiting for approval",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "attention-page-entry--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "ended",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "attention-page-entry--ended.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "waiting for approval",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "attention-page-entry--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Attention page entry",
+   "state": "ended",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "attention-page-entry--ended.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-list--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "empty",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-list--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-list--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "many items",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-list--many-items.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "toggle off (address explains how to turn the Lab on)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-list--toggle-off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-list--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "empty",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-list--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-list--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "many items",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-list--many-items.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "toggle off (address explains how to turn the Lab on)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-list--toggle-off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "loading",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-list--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "empty",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-list--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "error",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-list--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "many items",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-list--many-items.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "toggle off (address explains how to turn the Lab on)",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-list--toggle-off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-list--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "empty",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-list--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-list--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "many items",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-list--many-items.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "toggle off (address explains how to turn the Lab on)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-list--toggle-off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-list--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "empty",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-list--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-list--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "many items",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-list--many-items.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment list",
+   "state": "toggle off (address explains how to turn the Lab on)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-list--toggle-off.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "draft",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-before-approval--draft.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "waiting for approval",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-before-approval--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-before-approval--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-before-approval--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "confirm approval",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-before-approval--confirm-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "draft",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-before-approval--draft.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "waiting for approval",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-before-approval--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "loading",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-before-approval--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-before-approval--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "confirm approval",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-before-approval--confirm-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "draft",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-before-approval--draft.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "waiting for approval",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-before-approval--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "loading",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-before-approval--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "error",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-before-approval--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "confirm approval",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-before-approval--confirm-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "draft",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-before-approval--draft.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "waiting for approval",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-before-approval--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-before-approval--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-before-approval--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "confirm approval",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-before-approval--confirm-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "draft",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-before-approval--draft.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "waiting for approval",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-before-approval--waiting-for-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "loading",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-before-approval--loading.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-before-approval--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment before approval",
+   "state": "confirm approval",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-before-approval--confirm-approval.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "running",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-running--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "waiting (usage limit, ticket, hours, another experiment, budget)",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-running--waiting.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "paused",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-running--paused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "stop confirmation with reason",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-running--stop-confirmation-with-reason.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-running--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "running",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-running--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "waiting (usage limit, ticket, hours, another experiment, budget)",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-running--waiting.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "paused",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-running--paused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "stop confirmation with reason",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-running--stop-confirmation-with-reason.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-running--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "running",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-running--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "waiting (usage limit, ticket, hours, another experiment, budget)",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-running--waiting.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "paused",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-running--paused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "stop confirmation with reason",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-running--stop-confirmation-with-reason.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "error",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-running--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "running",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-running--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "waiting (usage limit, ticket, hours, another experiment, budget)",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-running--waiting.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "paused",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-running--paused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "stop confirmation with reason",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-running--stop-confirmation-with-reason.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-running--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "running",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-running--running.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "waiting (usage limit, ticket, hours, another experiment, budget)",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-running--waiting.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "paused",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-running--paused.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "stop confirmation with reason",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-running--stop-confirmation-with-reason.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment running",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-running--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "counted",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--counted.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "decided",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--decided.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "stopped",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--stopped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: clear",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--verdict-clear.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: leaning",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--verdict-leaning.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: no difference",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--verdict-no-difference.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: worse",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--verdict-worse.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: not proven",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--verdict-not-proven.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "self-check",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--self-check.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "experiment-result--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "counted",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--counted.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "decided",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--decided.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "stopped",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--stopped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: clear",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--verdict-clear.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: leaning",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--verdict-leaning.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: no difference",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--verdict-no-difference.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: worse",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--verdict-worse.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: not proven",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--verdict-not-proven.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "self-check",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--self-check.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "experiment-result--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "counted",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--counted.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "decided",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--decided.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "stopped",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--stopped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: clear",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--verdict-clear.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: leaning",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--verdict-leaning.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: no difference",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--verdict-no-difference.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: worse",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--verdict-worse.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: not proven",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--verdict-not-proven.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "self-check",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--self-check.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "error",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "experiment-result--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "counted",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--counted.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "decided",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--decided.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "stopped",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--stopped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: clear",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--verdict-clear.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: leaning",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--verdict-leaning.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: no difference",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--verdict-no-difference.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: worse",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--verdict-worse.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: not proven",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--verdict-not-proven.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "self-check",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--self-check.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "experiment-result--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "counted",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--counted.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "decided",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--decided.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "stopped",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--stopped.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: clear",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--verdict-clear.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: leaning",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--verdict-leaning.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: no difference",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--verdict-no-difference.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: worse",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--verdict-worse.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "verdict: not proven",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--verdict-not-proven.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "self-check",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--self-check.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "Experiment result",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "experiment-result--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "empty",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-experiment-form--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "validation error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-experiment-form--validation-error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "saving",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-experiment-form--saving.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "error",
+   "viewport": "360",
+   "theme": "light",
+   "file": "new-experiment-form--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "empty",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-experiment-form--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "validation error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-experiment-form--validation-error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "saving",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-experiment-form--saving.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "error",
+   "viewport": "360",
+   "theme": "dark",
+   "file": "new-experiment-form--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "empty",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "new-experiment-form--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "validation error",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "new-experiment-form--validation-error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "saving",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "new-experiment-form--saving.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "error",
+   "viewport": "iphone-open",
+   "theme": "light",
+   "file": "new-experiment-form--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "empty",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-experiment-form--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "validation error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-experiment-form--validation-error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "saving",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-experiment-form--saving.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "light",
+   "file": "new-experiment-form--error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "empty",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-experiment-form--empty.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "validation error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-experiment-form--validation-error.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "saving",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-experiment-form--saving.webp",
+   "reached": true,
+   "why": ""
+  },
+  {
+   "screen": "New experiment form",
+   "state": "error",
+   "viewport": "desktop",
+   "theme": "dark",
+   "file": "new-experiment-form--error.webp",
+   "reached": true,
+   "why": ""
+  }
+ ]
+}
