@@ -86,7 +86,7 @@ describe('MoreSheet', () => {
     await user.click(screen.getByTestId('tab-more'))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByRole('link', { name: 'Logs' }).className).toContain('min-h-11')
-    expect(dialog.className).toContain('safe-area-inset-bottom')
+    expect(dialog.className).toContain('--safe-bottom')
   })
 })
 

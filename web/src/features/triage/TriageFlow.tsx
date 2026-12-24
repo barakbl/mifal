@@ -142,7 +142,7 @@ export function TriageFlow({ repo, repoName, ticket, boards, upNext, queue, leve
         </div>
         <TicketHeader ticket={ticket} repoName={repoName} />
         {/* only this row is sticky: just under the app top bar (h-14), so it never covers the ticket header */}
-        <div className="sticky top-14 z-20 -mx-4 border-b bg-background/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="sticky top-[calc(3.5rem+var(--safe-top))] z-20 -mx-4 border-b bg-background/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6">
           <Stepper step={step} values={values} onPick={setStep} />
         </div>
         {save.isError && (

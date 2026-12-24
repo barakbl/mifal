@@ -337,3 +337,66 @@ def test_executor_gives_the_ui_reviewers_only_their_runs_phone_folders(tmp_path)
             assert path_denial("Read", {"file_path": str(denied)}, cwd, dirs) is not None, denied
     code = Executor._step_read_dirs(stub, SimpleNamespace(agent="agents/agent-code.md"))
     assert path_denial("Read", {"file_path": str(run_dir / "phone-audit" / "after" / "settings" / "x.jpg")}, cwd, code) is not None
+
+
+def _projects(cmd):
+    return [c for c in cmd if c.startswith("--project=")]
+
+
+def _audit(tmp_path, sizes, webkit):
+    sub = tmp_path / f"w{len(list(tmp_path.iterdir()))}"
+    sub.mkdir()
+    web = _web(sub)
+    seen = {}
+
+    def runner(cmd, cwd, env):
+        seen["cmd"] = cmd
+        return SimpleNamespace(returncode=0)
+
+    res = phone_audit.run_audit(web, runner=runner, sizes=sizes, has_webkit=lambda w: webkit)
+    return res, seen["cmd"]
+
+
+def test_every_size_runs_in_its_engine_and_a_plain_run_uses_both(tmp_path):
+    res, cmd = _audit(tmp_path, None, True)
+    assert _projects(cmd) == ["--project=phone-audit", "--project=phone-audit-webkit"] and res.warning == ""
+    _, cmd = _audit(tmp_path, ["360", "390"], True)
+    assert _projects(cmd) == ["--project=phone-audit"]
+    _, cmd = _audit(tmp_path, ["iphone-open", "951"], True)
+    assert _projects(cmd) == ["--project=phone-audit-webkit"]
+    _, cmd = _audit(tmp_path, ["360", "iphone-closed"], True)
+    assert _projects(cmd) == ["--project=phone-audit", "--project=phone-audit-webkit"]
+
+
+def test_without_webkit_a_plain_run_warns_in_one_line_and_audits_chromium_only(tmp_path):
+    res, cmd = _audit(tmp_path, None, False)
+    assert _projects(cmd) == ["--project=phone-audit"]
+    assert "\n" not in res.warning and phone_audit.WEBKIT_INSTALL in res.warning and "skipped" in res.warning
+
+
+def test_the_cli_refuses_an_iphone_size_without_webkit_and_names_the_install_command(tmp_path, monkeypatch):
+    web = _web(tmp_path)
+    called = []
+    monkeypatch.setattr(phone_audit, "webkit_installed", lambda w: False)
+    monkeypatch.setattr(phone_audit, "run_audit", lambda *a, **k: called.append(1))
+    res = CliRunner().invoke(app, ["phone-audit", "--web-dir", str(web), "--sizes", "iphone-open", "--no-open"])
+    assert res.exit_code == 2 and called == []
+    assert "error: WebKit is not installed" in res.output and f"next: {phone_audit.WEBKIT_INSTALL}" in res.output
+
+
+def test_the_cli_prints_the_warning_of_a_plain_run(tmp_path, monkeypatch):
+    web = _web(tmp_path)
+    report = web / "e2e" / "__phone__" / "report.json"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("{}")
+    monkeypatch.setattr(phone_audit, "run_audit", lambda *a, **k: phone_audit.AuditResult(code=0, report=report, failures=[], warning="WebKit is not installed: skipped. next: x"))
+    res = CliRunner().invoke(app, ["phone-audit", "--web-dir", str(web), "--no-open"])
+    assert res.exit_code == 0 and "warning: WebKit is not installed" in res.output
+
+
+def test_the_webkit_probe_says_no_when_node_is_missing(tmp_path, monkeypatch):
+    def boom(*a, **k):
+        raise FileNotFoundError("node")
+
+    monkeypatch.setattr(phone_audit.subprocess, "run", boom)
+    assert phone_audit.webkit_installed(tmp_path) is False

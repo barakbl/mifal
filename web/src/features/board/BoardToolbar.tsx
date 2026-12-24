@@ -26,7 +26,7 @@ function LiveIndicator() {
       className={cn('inline-flex items-center gap-1.5 text-xs', connected ? 'text-muted-foreground' : 'text-status-warn-text')}
     >
       <span aria-hidden className={cn('size-1.5 rounded-full', connected ? 'bg-status-ok' : 'bg-status-warn motion-safe:animate-pulse')} />
-      <span className="max-sm:sr-only">{connected ? 'Live' : 'Reconnecting…'}</span>
+      <span className="compact-bar:sr-only">{connected ? 'Live' : 'Reconnecting…'}</span>
     </span>
   )
 }
@@ -67,8 +67,8 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
   const workflow = board.workflow
   const version = board.workflow_version ?? summary?.meta.active_version ?? null
   return (
-    <div className="flex items-center gap-2 max-md:flex-wrap sm:gap-3" data-testid="board-toolbar">
-      <h1 className="flex min-w-0 items-center gap-1.5 font-mono text-sm font-semibold tracking-tight">
+    <div className="flex items-center gap-2 compact-bar:flex-wrap sm:gap-3" data-testid="board-toolbar">
+      <h1 className="flex min-w-24 shrink items-center gap-1.5 font-mono text-sm font-semibold tracking-tight">
         <GitBranchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="truncate" data-testid="board-repo">{board.repo ?? 'No repository'}</span>
       </h1>
@@ -92,7 +92,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
       <div className="flex-1" />
       <LiveIndicator />
       {board.synced_at && (
-        <span className="hidden text-xs text-muted-foreground tabular-nums md:inline" data-testid="synced-at">
+        <span className="hidden text-xs text-muted-foreground tabular-nums wide-bar:inline" data-testid="synced-at">
           Synced {formatRelative(board.synced_at, now)}
         </span>
       )}
@@ -101,15 +101,15 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         to={`/triage?repo=${encodeURIComponent(repo)}`}
         data-testid="board-triage"
         aria-label={untriaged > 0 ? `${untriaged} to triage` : 'Triage'}
-        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative h-8 max-md:h-11 max-md:px-2.5')}
+        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'relative h-8 compact-bar:h-11 compact-bar:px-2.5')}
       >
         <ListChecksIcon aria-hidden />
         {/* the tickets with no board wait on the Triage page, not in a Backlog (#522): the chip says how many */}
-        <span data-testid={untriaged > 0 ? 'board-triage-chip' : undefined} className="max-md:sr-only">{untriaged > 0 ? `${untriaged > 99 ? '99+' : untriaged} to triage` : 'Triage'}</span>
+        <span data-testid={untriaged > 0 ? 'board-triage-chip' : undefined} className="compact-bar:sr-only">{untriaged > 0 ? `${untriaged > 99 ? '99+' : untriaged} to triage` : 'Triage'}</span>
         {/* phones: the short word beside the icon, so the chip says what it is; the count sits on its corner */}
-        <span aria-hidden className="md:hidden">Triage</span>
+        <span aria-hidden className="wide-bar:hidden">Triage</span>
         {untriaged > 0 && (
-          <span data-testid="board-triage-count" aria-hidden className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold tabular-nums leading-none text-brand-foreground max-md:absolute max-md:-top-1.5 max-md:-right-1.5 md:hidden">
+          <span data-testid="board-triage-count" aria-hidden className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold tabular-nums leading-none text-brand-foreground compact-bar:absolute compact-bar:-top-1.5 compact-bar:-right-1.5 wide-bar:hidden">
             {untriaged > 99 ? '99+' : untriaged}
           </span>
         )}
@@ -126,7 +126,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         aria-expanded={more}
         aria-controls="board-toolbar-more"
         onClick={() => setMore((v) => !v)}
-        className="size-11 px-0 md:hidden"
+        className="size-11 px-0 wide-bar:hidden"
       >
         <EllipsisIcon />
       </Button>
@@ -136,11 +136,11 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         ref={moreRow}
         id="board-toolbar-more"
         data-testid="board-toolbar-more"
-        className={cn('md:contents', more ? 'max-md:flex max-md:basis-full max-md:flex-wrap max-md:items-center max-md:gap-2 max-md:border-t max-md:pt-2' : 'max-md:hidden')}
+        className={cn('wide-bar:contents', more ? 'compact-bar:flex compact-bar:basis-full compact-bar:flex-wrap compact-bar:items-center compact-bar:gap-2 compact-bar:border-t compact-bar:pt-2' : 'compact-bar:hidden')}
       >
       {workflow && (
         <>
-          <span className="text-xs text-muted-foreground md:hidden" data-testid="more-label-autonomy">Autonomy</span>
+          <span className="text-xs text-muted-foreground wide-bar:hidden" data-testid="more-label-autonomy">Autonomy</span>
           <AutonomyDefaultControl workflow={workflow} />
         </>
       )}
@@ -152,7 +152,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
           data-testid="board-merge"
           aria-label="Merge manager"
           onClick={() => setMergeOpen(true)}
-          className="h-8 max-md:h-11"
+          className="h-8 compact-bar:h-11"
         >
           <GitMergeIcon />
           <span>Merge</span>
@@ -165,7 +165,7 @@ export function BoardToolbar({ board, summary, onSendBack }: { board: Board; sum
         aria-label="Sync with GitHub"
         disabled={sync.isPending}
         onClick={() => sync.mutate()}
-        className="h-8 max-md:h-11"
+        className="h-8 compact-bar:h-11"
       >
         {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />}
         <span>Sync</span>

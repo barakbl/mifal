@@ -2,78 +2,6 @@
  "_comment": "Known phone-audit failures (docs/phone-audit.md): one entry per route, size, theme and rule, with the number of violations accepted. More fails; fewer (or none) makes the entry stale and fails until it is lowered or removed.",
  "known": [
   {
-   "route": "/",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/dashboard",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/dashboard",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/dashboard",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/dashboard",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
    "route": "/f/:name",
    "size": "360",
    "theme": "dark",
@@ -94,7 +22,7 @@
    "size": "360",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -119,7 +47,7 @@
    "size": "360",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -144,7 +72,7 @@
    "size": "390",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -169,7 +97,7 @@
    "size": "390",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -188,42 +116,6 @@
    "rule": "sideways-scroll",
    "count": 1,
    "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/factories",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/factories",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/factories",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/factories",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
   },
   {
    "route": "/r/:repo/deploy/:sha",
@@ -294,7 +186,7 @@
    "size": "360",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -319,7 +211,7 @@
    "size": "360",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -344,7 +236,7 @@
    "size": "390",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -369,7 +261,7 @@
    "size": "390",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -390,198 +282,6 @@
    "reason": "sideways scroll (sideways-scroll ticket)"
   },
   {
-   "route": "/r/:repo/factories",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
    "route": "/r/:repo/workflows/:id",
    "size": "360",
    "theme": "dark",
@@ -594,7 +294,7 @@
    "size": "360",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -611,7 +311,7 @@
    "size": "360",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -628,7 +328,7 @@
    "size": "390",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -645,7 +345,7 @@
    "size": "390",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
+   "count": 24,
    "reason": "controls under 44 px (touch-target ticket #732)",
    "ticket": 732
   },
@@ -664,187 +364,13 @@
    "rule": "sideways-scroll",
    "count": 1,
    "reason": "sideways scroll (sideways-scroll ticket)"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "dark",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "light",
-   "rule": "clipped-text",
-   "count": 1,
-   "reason": "clipped text"
-  },
-  {
-   "route": "/settings",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/settings",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/settings",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/settings",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/workflows",
-   "size": "360",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/workflows",
-   "size": "360",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/workflows",
-   "size": "390",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/workflows",
-   "size": "390",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px (touch-target ticket #732)",
-   "ticket": 732
-  },
-  {
-   "route": "/dashboard",
-   "size": "768",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/dashboard",
-   "size": "768",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
   },
   {
    "route": "/f/:name",
    "size": "768",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 25,
    "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
    "ticket": 807
   },
@@ -853,43 +379,7 @@
    "size": "768",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/factories",
-   "size": "768",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/factories",
-   "size": "768",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/",
-   "size": "768",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 4,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/",
-   "size": "768",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 4,
+   "count": 25,
    "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
    "ticket": 807
   },
@@ -916,7 +406,7 @@
    "size": "768",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 25,
    "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
    "ticket": 807
   },
@@ -925,25 +415,7 @@
    "size": "768",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "768",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/r/:repo/factories",
-   "size": "768",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
+   "count": 25,
    "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
    "ticket": 807
   },
@@ -966,65 +438,11 @@
    "ticket": 807
   },
   {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/r/:repo/runs/:ticket/:seq",
-   "size": "768",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "768",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "768",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 5,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "768",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
-   "route": "/r/:repo/workflows",
-   "size": "768",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
-  },
-  {
    "route": "/r/:repo/workflows/:id",
    "size": "768",
    "theme": "dark",
    "rule": "touch-target",
-   "count": 26,
+   "count": 25,
    "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
    "ticket": 807
   },
@@ -1033,63 +451,1482 @@
    "size": "768",
    "theme": "light",
    "rule": "touch-target",
-   "count": 26,
+   "count": 25,
    "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
    "ticket": 807
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "768",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "360",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "390",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
   },
   {
    "route": "/runs/:ticket/:seq",
    "size": "768",
    "theme": "dark",
-   "rule": "touch-target",
+   "rule": "clipped-text",
    "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
+   "reason": "clipped text"
   },
   {
    "route": "/runs/:ticket/:seq",
    "size": "768",
    "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "clipped text"
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 25,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 25,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/dailies/:id",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 6,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/dailies/:id",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 6,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/dailies/:id",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/dailies/:id",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily",
+   "size": "iphone-open",
+   "theme": "dark",
    "rule": "touch-target",
    "count": 1,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily/:id",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily/:id",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "safe-area",
+   "count": 4,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily/:id",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily/:id",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "safe-area",
+   "count": 4,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily/:id",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily/:id",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "safe-area",
+   "count": 3,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/daily/:id",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "safe-area",
+   "count": 3,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/deploy/:sha",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "console-error",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 25,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 25,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "tab-bar",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/f/:name",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 2,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 2,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 2,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/follow-ups",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 2,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "overlap",
+   "count": 5,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/knowledge",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "overlap",
+   "count": 5,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/runs/:ticket/:seq",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "safe-area",
+   "count": 2,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "safe-area",
+   "count": 2,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/settings",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 25,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 25,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "overlap",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "sideways-scroll",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/r/:repo/workflows/:id",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "touch-target",
+   "count": 24,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "clipped-text",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/runs/:ticket/:seq",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
   },
   {
    "route": "/settings",
-   "size": "768",
+   "size": "iphone-closed",
    "theme": "dark",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
+   "rule": "off-center",
+   "count": 4,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
   },
   {
    "route": "/settings",
-   "size": "768",
+   "size": "iphone-closed",
    "theme": "light",
-   "rule": "touch-target",
-   "count": 9,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
+   "rule": "off-center",
+   "count": 4,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
   },
   {
-   "route": "/workflows",
-   "size": "768",
+   "route": "/settings",
+   "size": "iphone-open",
    "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
+   "rule": "off-center",
+   "count": 4,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
   },
   {
-   "route": "/workflows",
-   "size": "768",
+   "route": "/settings",
+   "size": "iphone-open",
+   "theme": "dark",
+   "rule": "safe-area",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/settings",
+   "size": "iphone-open",
    "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "controls under 44 px on a touch tablet at 768 px: settings switch rows overlap their hit areas, canvas edge labels scale with the editor zoom, and some inline links and chips sit in the md layout (follow-up ticket #807)",
-   "ticket": 807
+   "rule": "off-center",
+   "count": 4,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/settings",
+   "size": "iphone-open",
+   "theme": "light",
+   "rule": "safe-area",
+   "count": 1,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/settings",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 4,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/settings",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 4,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/toggles",
+   "size": "iphone-closed",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 15,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/toggles",
+   "size": "iphone-closed",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 15,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/toggles",
+   "size": "iphone-open-portrait",
+   "theme": "dark",
+   "rule": "off-center",
+   "count": 15,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
+  },
+  {
+   "route": "/toggles",
+   "size": "iphone-open-portrait",
+   "theme": "light",
+   "rule": "off-center",
+   "count": 15,
+   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
+   "ticket": 1376
   }
  ]
 }

@@ -28,9 +28,9 @@ export function TriageRow({ ticket, repoName, selected, onToggle, onClose, error
           to={triageTicketPath(ticket.repo, ticket.number)}
           state={{ queue, age }}
           data-testid="triage-title"
-          className="block truncate rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          className="flex items-center rounded-sm text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring"
         >
-          {ticket.title}
+          <span className="truncate">{ticket.title}</span>
         </Link>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 items-center gap-1"><GitBranchIcon className="size-3 shrink-0" aria-hidden /><span className="truncate">{repoName}</span></span>

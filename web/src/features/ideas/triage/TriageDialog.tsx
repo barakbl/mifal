@@ -106,7 +106,7 @@ function Form({ idea, slug, preview, pending, onClose }: { idea: Idea; slug?: st
     return (
       <>
         <div className="min-h-0 flex-1 overflow-y-auto p-4"><ResultView result={result} slug={slug} /></div>
-        <footer className="flex flex-wrap justify-end gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <footer className="flex flex-wrap justify-end gap-2 border-t p-3 pb-[max(0.75rem,var(--safe-bottom))]">
           <Button type="button" variant="outline" className="h-11 max-md:flex-1" onClick={onClose}>Back to the idea</Button>
           <Button type="button" className="h-11 max-md:flex-1" onClick={() => navigate(`/triage?repo=${encodeURIComponent(repo)}`)}>Open Triage</Button>
         </footer>
@@ -191,7 +191,7 @@ function Form({ idea, slug, preview, pending, onClose }: { idea: Idea; slug?: st
           </section>
         )}
       </div>
-      <footer className="flex flex-wrap items-center gap-2 border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <footer className="flex flex-wrap items-center gap-2 border-t p-3 pb-[max(0.75rem,var(--safe-bottom))]">
         <p data-testid="triage-status" className="min-w-0 flex-1 text-xs text-muted-foreground max-md:basis-full">
           {problem ?? `${kept(questions)} open · ${asking(questions)} ask me`}
         </p>

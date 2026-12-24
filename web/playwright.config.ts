@@ -58,13 +58,28 @@ export default defineConfig({
     {
       name: 'desktop-chromium',
       use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
-      testIgnore: /(mobile(-multirepo|-review|-phase6|-keyboard|-hints|-overflow|-daily)?|site|touch-targets|phone-audit)\.spec\.ts/,
+      testIgnore: /(mobile(-multirepo|-review|-phase6|-keyboard|-hints|-overflow|-daily)?|site|touch-targets|phone-audit|phone-audit-selftest|phone-fold)\.spec\.ts/,
     },
     {
       // The phone audit (docs/phone-audit.md): sizes and themes are set per test; CI runs it on web PRs.
       name: 'phone-audit',
       use: { ...devices['Desktop Chrome'] },
       testMatch: /phone-audit\.spec\.ts/,
+      retries: 0,
+    },
+    {
+      // The same audit in WebKit, Safari's engine: the iPhone sizes (phone-audit.spec.ts skips the others).
+      // Needs `npx playwright install webkit`; CI runs it as a second, parallel job.
+      name: 'phone-audit-webkit',
+      use: { ...devices['Desktop Safari'] },
+      testMatch: /phone-audit\.spec\.ts/,
+      retries: 0,
+    },
+    {
+      // The rules' self-test and the fold test (WebKit). They run against the fake seed, so `mifal phone-audit` leaves them out; the WebKit CI job adds this project.
+      name: 'phone-audit-webkit-rules',
+      use: { ...devices['Desktop Safari'] },
+      testMatch: [/phone-audit-selftest\.spec\.ts/, /phone-fold\.spec\.ts/],
       retries: 0,
     },
     {

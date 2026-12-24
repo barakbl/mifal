@@ -32,13 +32,13 @@ export function SiteHeader() {
   const dailyPath = repo ? repoPath(repo, '/daily') : null
   const onDaily = dailyPath != null && (pathname === dailyPath || pathname.startsWith(`${dailyPath}/`))
   return (
-    <header className="sticky top-0 z-30 border-b bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
+    <header className="sticky top-0 z-30 -ml-(--safe-left) -mr-(--safe-right) border-b pt-(--safe-top) pr-(--safe-right) pl-(--safe-left) bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-14 max-w-[100rem] flex-nowrap items-center gap-2 px-4 sm:px-6">
         <Link
           to={ideasRepo ? repoPath(ideasRepo, '/ideas') : '/'}
           data-action="nav"
           aria-label={ideasRepo ? 'mifal: Ideas' : 'mifal: all repos'}
-          className="-ml-1 shrink-0 rounded-md px-1 py-2 outline-offset-2"
+          className="-ml-1 flex shrink-0 items-center rounded-md px-1 py-2 outline-offset-2"
         >
           <Logo className="max-md:hidden" />
           <LogoMark className="md:hidden" />

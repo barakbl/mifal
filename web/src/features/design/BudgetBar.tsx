@@ -87,7 +87,7 @@ export function BudgetBar({ s, parked, onRaise }: { s: StudioState; parked: bool
     <>
       <div
         data-testid="budget-chip" role="status" aria-label="Run budget"
-        className="sticky top-14 z-20 -mx-4 flex items-center gap-2 border-b bg-background/90 px-4 py-1.5 text-xs backdrop-blur md:hidden"
+        className="sticky top-[calc(3.5rem+var(--safe-top))] z-20 -mx-4 flex items-center gap-2 border-b bg-background/90 px-4 py-1.5 text-xs backdrop-blur md:hidden"
       >
         <WalletIcon className="size-3.5 text-muted-foreground" aria-hidden />
         <span className="tabular-nums">{formatCost(s.spent_usd)} of {formatCost(s.budget_usd)}</span>
@@ -101,7 +101,7 @@ export function BudgetBar({ s, parked, onRaise }: { s: StudioState; parked: bool
 
       <section
         aria-label="Run budget" data-testid="design-budget" data-tone={meter.tone}
-        className={cn('rounded-xl border bg-card p-3.5 sm:p-4', running && 'md:sticky md:top-14 md:z-20')}
+        className={cn('rounded-xl border bg-card p-3.5 sm:p-4', running && 'md:sticky md:top-[calc(3.5rem+var(--safe-top))] md:z-20')}
       >
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <WalletIcon className="size-4 text-muted-foreground" aria-hidden />

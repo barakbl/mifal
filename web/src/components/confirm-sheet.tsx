@@ -11,7 +11,7 @@ export const isYes = (text: string) => text.trim().toLowerCase() === 'yes'
 
 const SHEET =
   'data-[size=default]:sm:max-w-md max-md:top-auto max-md:bottom-[var(--kb-inset,0px)] max-md:left-0 max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 ' +
-  'max-md:rounded-b-none max-md:max-h-[calc(var(--vvh,100dvh)*0.85)] max-md:overflow-y-auto max-md:pb-[max(1rem,env(safe-area-inset-bottom))] data-[size=default]:max-md:max-w-none'
+  'max-md:rounded-b-none max-md:max-h-[calc(var(--vvh,100dvh)*0.85)] max-md:overflow-y-auto max-md:pb-[max(1rem,var(--safe-bottom))] data-[size=default]:max-md:max-w-none'
 
 export interface ConfirmSheetProps {
   open: boolean

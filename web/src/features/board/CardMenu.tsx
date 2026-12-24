@@ -101,6 +101,7 @@ export function CardMenu({ card, column, className }: { card: BoardCard; column:
             size="icon-sm"
             aria-label={`Actions for #${card.number}`}
             data-testid={`card-menu-${card.number}`}
+            data-overlay-control
             className={cn(
               'text-muted-foreground md:[@media(hover:hover)]:opacity-0 md:[@media(hover:hover)]:group-focus-within/card:opacity-100 md:[@media(hover:hover)]:group-hover/card:opacity-100 md:[@media(hover:hover)]:data-popup-open:opacity-100',
               className,

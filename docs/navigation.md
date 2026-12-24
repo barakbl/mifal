@@ -44,12 +44,16 @@ iOS Safari does not shrink `dvh` when the keyboard opens, so sheets and composer
 
 ## Phone rules
 
-What every page must satisfy below `md`; `docs/phone-audit.md` checks the first three on every page, at 360, 390 and 768 px, in light and dark.
+What every page must satisfy below `md`; `docs/phone-audit.md` checks the first three on every page, at 360, 390 and 768 px (Chromium) and at the iPhone Duo sizes 466 x 678, 951 x 669 and 669 x 951 px (WebKit), in light and dark. The iPhone sizes add four rules, below.
 
 - **44 x 44 px targets**: every visible control (link, button, input, select, tab, switch) is at least 44 x 44 px on touch sizes. A smaller visible glyph gets a larger hit area (padding, `max-md:h-11`), not a smaller control.
 - **No sideways page scroll**: `documentElement.scrollWidth` never exceeds `clientWidth`. Long text wraps (`break-words`, `min-w-0` on flex children) or is cut with an ellipsis and a way to read it; wide content (tables, code, the graph canvas) scrolls inside its own container.
 - **No text cut by `overflow: hidden`** without an ellipsis or a way to see all of it.
 - **The tab bar** shows on every page that is not a focus view (pages with their own mobile chrome set it in `phone-routes.json`).
+- **Text and icons are centred** (`off-center`): the visible text of a tab, button, pill or column title is within 4 px of the middle of its box. A tall box (a 44 px touch target) centres its content (`inline-flex items-center`), it never leaves it at the top.
+- **No overlap** (`overlap`): two controls of the same layer overlap by at most 3 px. The board toolbar is *compact* (`compact-bar:` / `wide-bar:` variants in `index.css`) below 768 px and, on touch, up to 1100 px: an unfolded iPhone is 951 px wide with touch sizes, so `md:` alone would give it the desktop row. What does not fit goes into the "..." menu.
+- **Menus stay on the screen** (`popup-outside`): a menu, select, popover or tooltip is fully inside `visualViewport` (collision padding of 8 px plus the safe strips, `max-h-(--available-height)`, scrolling inside itself). It **closes** when its trigger loses its box (a header nav that goes `display: none`) and, on touch, when the layout width changes (a fold, an unfold, a turn: each changes the width); a change of height alone (the keyboard) never closes it. This is `useDismiss` in `web/src/components/ui/use-dismiss.ts`, used by the `ui/` dropdown menu, popover, select, tooltip and context menu, the More sheet and the repo switcher. Other dialogs and sheets stay open, so typed text is not lost.
+- **Safe areas** (`safe-area`): `index.css` defines `--safe-top`, `--safe-right`, `--safe-bottom` and `--safe-left` from `env(safe-area-inset-*)`. Use the variables, never `env()` in a class: the header, the page body (left and right padding), the tab bar, sheets, dialogs and toasts read them, and the audit sets them (Playwright's WebKit reports 0). The phone's status pill sits about 75 px from the right edge when unfolded.
 - **Hints**: there is no hover on a phone, so a tooltip is never the only place for information. Put the text on the page, or behind a tap (`docs/phone-audit.md` lists the pages that need review).
 - **Keyboard**: see "On-screen keyboard" above. On touch, Return in a chat composer is a new line and the send button sends; with a fine pointer Enter sends and Shift+Enter is a new line.
 
@@ -60,6 +64,8 @@ On a coarse pointer (`pointer: coarse`: phones and tablets in touch mode) every 
 sentence takes the `touch-target-inline` class (an invisible 44 px hit area); a custom block control takes
 `touch-target`. Do not add `max-md:min-h-11`. `web/e2e/touch-targets.spec.ts` audits the main pages in the `mobile`
 project; its short allowlist is in `web/e2e/touch-audit.ts` (a dense table opts in with `data-touch="dense"`).
+
+**`Hint` keeps the size of its text.** A `Hint` (`data-hint`) is left out of the 44 px minimum rules: on touch its wrapper is as big as what it wraps, and its 44 px touch area is an invisible centred `::after` (like `touch-target-inline`), except inside a link, button, tab or menu item, where the control around it is the target. A `Hint` never changes the layout of what it wraps; do not patch its call sites. (The old rule made the wrapper `[role="button"]` 44 px tall with its text at the top, so tabs, column titles and pills sat 12-14 px above the middle.) The audit's `touch-target` rule counts that `::after` as part of the target.
 
 **Overlapping hit areas.** `touch-target-inline` is a pseudo-element centred on the link's box. Two inline links less
 than 44 px apart get overlapping hit areas (the later one in DOM order wins the overlap): put links that sit side by

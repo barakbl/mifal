@@ -110,7 +110,7 @@ export function UpdateBanner() {
       data-testid="update-banner"
       role={model.tone === 'fail' ? 'alert' : 'status'}
       className={cn(
-        'border-b px-4 py-2 text-sm sm:px-6',
+        'border-b px-4 py-2 pt-[calc(0.5rem+var(--safe-top))] text-sm sm:px-6',
         model.tone === 'info' && 'bg-brand/10',
         model.tone === 'warn' && 'bg-status-warn/10',
         model.tone === 'fail' && 'bg-status-fail/10',

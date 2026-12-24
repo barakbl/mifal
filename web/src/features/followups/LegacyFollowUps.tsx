@@ -61,9 +61,9 @@ export default function LegacyFollowUps() {
   const items = query.data ?? []
   const busyId = close.isPending ? close.variables : ticket.isPending ? ticket.variables : null
   return (
-    <div className="min-h-dvh max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
+    <div className="min-h-dvh max-md:pb-[calc(3.5rem+var(--safe-bottom))]">
       <SiteHeader />
-      <main className="mx-auto max-w-4xl px-4 py-8 max-md:pb-[calc(9rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-10">
+      <main className="mx-auto max-w-4xl px-4 py-8 max-md:pb-[calc(9rem+var(--safe-bottom))] sm:px-6 sm:py-10">
         <NewFeatureNotice toggle="mifal-156-followups-grouped">Grouped Follow-ups is available</NewFeatureNotice>
         <PageHeader title="Follow-ups" description="Nice-to-fix items the reviewers noted but did not block on. Open a ticket for one, or close it." />
         <TriageStrip triaged={triaged} onTriaged={setTriaged} />

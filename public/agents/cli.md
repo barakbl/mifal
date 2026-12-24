@@ -9,7 +9,7 @@ commands:
   version              Print the version.
   serve                Serve the API and the built UI for every registered repo.
   run                  Run the workflow engine headless (no UI) for all repos, or --repo ID: sync GitHub, run Ready issues, open PRs.
-  phone-audit          Audit every page at 360, 390 and 768 px, light and dark (docs/phone-audit.md); open the contact sheet.
+  phone-audit          Audit every page at 360, 390, 768 px and the iPhone Duo sizes (closed 466, open 951, turned 669), light and dark (docs/phone-audit.md); open the contact sheet.
   doctor               Check that this machine (and with --repo, that repo) is ready to run workflows.
   smoke                Smoke-check the deployed service of a repo: API checks and headless flows against its prod URL.
   merged               List the latest merged tickets, newest first: PR, when it merged and how long it took.
@@ -153,7 +153,7 @@ example: mifal run --once --repo owner-name
 
 ```text
 mifal phone-audit [--url URL] [--route ROUTE] [--web-dir PATH] [--no-open] [--json] [--out PATH] [--sizes SIZES] [--themes THEMES]
-Audit every page at 360, 390 and 768 px, light and dark (docs/phone-audit.md); open the contact sheet.
+Audit every page at 360, 390, 768 px and the iPhone Duo sizes (closed 466, open 951, turned 669), light and dark (docs/phone-audit.md); open the contact sheet.
 options:
   --url      str              Audit a running app (no seed, report only) instead of the fake server.
   --route    str, repeatable  Only this route pattern, e.g. '/r/:repo' (repeatable).
@@ -161,11 +161,11 @@ options:
   --no-open                   Do not open the contact sheet.
   --json                      Print the failures as JSON.
   --out      path             Write the screenshots and report to this folder (own port and home).
-  --sizes    str              Only these widths, e.g. 360,390.
+  --sizes    str              Only these sizes, by width or name: 360, 390, 768 (Chromium) and iphone-closed, iphone-open, iphone-open-portrait (WebKit; 466, 951, 669), e.g. 360,iphone-open.
   --themes   str              Only these themes, e.g. light,dark.
 json: not available: it writes screenshots; its own --json is not part of this contract
 output: text lines; --json: one JSON object
-exit: 0 ok, 1 the audit broke, 2 bad usage
+exit: 0 ok, 1 the audit broke, 2 bad usage or an iPhone size asked for without WebKit installed
 changes: local files: screenshots and a report under --out or a temp folder; opens the contact sheet unless --no-open
 needs: mifal's web/ folder and Playwright
 example: mifal phone-audit --no-open --json

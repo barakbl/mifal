@@ -26,6 +26,12 @@ REPORT_DIR = Path("web") / "e2e" / "__phone__"
 #: the reviewers that get the phone audit (the web list `PHONE_REVIEWERS` in PhoneShots.tsx mirrors it)
 UI_REVIEWERS = ("agent-ui.md", "agent-ux.md", "agent-ui-ux.md")
 SHOT_SIZES = ("360", "390")
+#: the sizes of the audit, by engine (web/e2e/phone-audit-rules.ts SIZES): the iPhone Duo sizes run in WebKit, the rest in Chromium
+CHROMIUM_SIZES = ("360", "390", "768")
+IPHONE_SIZES = ("iphone-closed", "iphone-open", "iphone-open-portrait")
+#: the width of each iPhone size, so `--sizes 951` names `iphone-open` like the spec does
+IPHONE_WIDTHS = {"iphone-closed": "466", "iphone-open": "951", "iphone-open-portrait": "669"}
+WEBKIT_INSTALL = "cd web && npx playwright install webkit"
 THEMES = ("light", "dark")
 MAX_SHOTS = 24
 MAX_VIOLATIONS = 10
@@ -221,6 +227,26 @@ class AuditResult:
     failures: list[str]
     timed_out: bool = False
     error: str = ""
+    #: one line for the reader when part of the audit did not run (WebKit missing: the iPhone sizes were skipped)
+    warning: str = ""
+
+
+def asks_for_iphone(sizes: list[str] | None) -> bool:
+    """Whether `--sizes` names an iPhone size (by name or by width)."""
+    return any(s in IPHONE_SIZES or s in IPHONE_WIDTHS.values() for s in sizes or [])
+
+
+def asks_for_chromium(sizes: list[str] | None) -> bool:
+    return not sizes or any(s not in IPHONE_SIZES and s not in IPHONE_WIDTHS.values() for s in sizes)
+
+
+def webkit_installed(web: Path) -> bool:
+    """Whether Playwright's WebKit is downloaded: a short node probe in web/ (`webkit.executablePath()` exists on disk)."""
+    probe = "const {webkit}=require('playwright-core');process.exit(require('fs').existsSync(webkit.executablePath())?0:1)"
+    try:
+        return subprocess.run(["node", "-e", probe], cwd=web, capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def failures_of(report: Path, live: bool) -> list[str]:
@@ -275,6 +301,7 @@ def run_audit(
     sizes: list[str] | None = None,
     themes: list[str] | None = None,
     timeout: float | None = None,
+    has_webkit: Callable[[Path], bool] = webkit_installed,
 ) -> AuditResult:
     """Run the audit spec. With `out` (a run's before/after shots, docs/phone-audit.md) the shots and report go there, on a
     free port and a scratch e2e home, in the python environment that runs mifal; `timeout` kills the run (the shots
@@ -302,7 +329,19 @@ def run_audit(
     # an earlier run's results must never pass for this run's: a run that dies early leaves no report
     for stale in (report, report.with_name("contact-sheet.html"), report.with_name("areas.md")):
         stale.unlink(missing_ok=True)
-    cmd = ["npx", "playwright", "test", "--project=phone-audit", "--reporter=line,./e2e/phone-audit-reporter.ts"]
+    # each size runs in its own engine: Chromium for 360, 390 and 768, WebKit (Safari's engine) for the iPhone sizes
+    projects: list[str] = []
+    warning = ""
+    if asks_for_chromium(sizes):
+        projects.append("--project=phone-audit")
+    if asks_for_iphone(sizes) or not sizes:
+        if has_webkit(web):
+            projects.append("--project=phone-audit-webkit")
+        elif sizes:
+            warning = f"WebKit is not installed: the iPhone sizes did not run. next: {WEBKIT_INSTALL}"
+        else:
+            warning = f"WebKit is not installed: the iPhone sizes were skipped. next: {WEBKIT_INSTALL}"
+    cmd = ["npx", "playwright", "test", *projects, "--reporter=line,./e2e/phone-audit-reporter.ts"]
     kwargs = {"timeout": timeout} if timeout else {}
     timed_out, error = False, ""
     try:
@@ -315,7 +354,7 @@ def run_audit(
         if scratch is not None:
             shutil.rmtree(scratch, ignore_errors=True)
     failures = failures_of(report, live=bool(url) or out is not None) if report.is_file() else []
-    return AuditResult(code=code, report=report, failures=failures, timed_out=timed_out, error=error)
+    return AuditResult(code=code, report=report, failures=failures, timed_out=timed_out, error=error, warning=warning)
 
 
 def open_sheet(report: Path, opener: Callable[[str], object] = webbrowser.open) -> Path:

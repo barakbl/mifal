@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { pickShot, CLIP_HEIGHT, type ShotOptions, type ShotPage } from '../e2e/phone-shot'
 
-function fake(sizes: Record<string, number>, height = 1000) {
+function fake(sizes: Record<string, number>, height = 1000, dpr = 3) {
   const calls: ShotOptions[] = []
   const page: ShotPage = {
     async screenshot(o) {
@@ -9,7 +9,7 @@ function fake(sizes: Record<string, number>, height = 1000) {
       const key = o.clip ? 'clip' : o.type
       return Buffer.alloc(sizes[key] ?? 1)
     },
-    async evaluate<T>() { return { width: 360, height } as T },
+    async evaluate<T>() { return { width: 360, height, dpr } as T },
   }
   return { page, calls }
 }
@@ -35,5 +35,20 @@ describe('pickShot', () => {
   it('keeps the JPEG of a short page that is still big (nothing to clip)', async () => {
     const { page } = fake({ png: 5000, jpeg: 4000 }, 2000)
     expect((await pickShot(page, 1000)).data.length).toBe(4000)
+  })
+  it('takes a page too tall for the device scale at CSS scale (WebKit on Linux refuses over 32767 px)', async () => {
+    const { page, calls } = fake({ png: 100 }, 12000, 3)
+    await pickShot(page, 1000)
+    expect(calls[0].scale).toBe('css')
+  })
+  it('keeps the device scale for a page that fits', async () => {
+    const { page, calls } = fake({ png: 100 }, 10000, 3)
+    await pickShot(page, 1000)
+    expect(calls[0].scale).toBeUndefined()
+  })
+  it('keeps CSS scale on the JPEG and the clip of a tall page', async () => {
+    const { page, calls } = fake({ png: 5000, jpeg: 4000, clip: 300 }, 12000, 3)
+    await pickShot(page, 1000)
+    expect(calls.map((c) => c.scale)).toEqual(['css', 'css', 'css'])
   })
 })

@@ -42,7 +42,7 @@ export default function SkillsPage() {
     </Button>
   )
   return (
-    <div className="min-h-dvh max-md:pb-[calc(3.5rem+env(safe-area-inset-bottom))]">
+    <div className="min-h-dvh max-md:pb-[calc(3.5rem+var(--safe-bottom))]">
       <SiteHeader />
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
         <PageHeader title="Skills" description="Claude skills kept as pinned snapshots, each with a short summary and its risk flags.">

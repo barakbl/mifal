@@ -32,14 +32,14 @@ export function RunSheet({ ticket, seq, open, onOpenChange }: RunSheetProps) {
       >
         <SheetTitle className="sr-only">{ticket === 'explore' ? 'Explore run' : `Issue #${ticket}`}, run {seq}</SheetTitle>
         <SheetDescription className="sr-only">Steps, timings, traces and results of this run.</SheetDescription>
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3 pt-[env(safe-area-inset-top)] sm:px-4">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-3 pt-[var(--safe-top)] sm:px-4">
           <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label="Close run view" />}><XIcon /></SheetClose>
           <span className="flex-1 truncate text-sm text-muted-foreground">{ticket === 'explore' ? 'Explorer' : `Issue #${ticket}`} · Run {seq}</span>
           <Link to={repoPath(repo, `/runs/${ticket}/${seq}`)} className={buttonVariants({ variant: 'outline', size: 'sm' })} data-testid="open-full-page">
             <MaximizeIcon />Open full page
           </Link>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6" data-testid="run-sheet-scroll">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-[max(1rem,var(--safe-bottom))] sm:px-6" data-testid="run-sheet-scroll">
           <RunView ticket={ticket} seq={seq} onSelectSeq={onSelectSeq} />
         </div>
       </SheetContent>

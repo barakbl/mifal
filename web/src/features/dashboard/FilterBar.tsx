@@ -239,7 +239,7 @@ export function FilterBar(p: Props) {
               <FilterSelect label="Status" testid="filter-status" value={p.filters.status} options={STATUS_OPTIONS} onChange={(v) => p.onChange({ status: v })} />
               <FilterSelect label="Kind" testid="filter-kind" value={p.filters.kind} options={KIND_OPTIONS} onChange={(v) => p.onChange({ kind: v })} />
             </div>
-            <SheetFooter className="flex-row gap-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <SheetFooter className="flex-row gap-2 pb-[max(1rem,var(--safe-bottom))]">
               <Button variant="outline" className="h-11 flex-1" onClick={p.onReset} disabled={count === 0}>Reset</Button>
               <Button className="h-11 flex-1" onClick={() => setSheet(false)}>Done</Button>
             </SheetFooter>

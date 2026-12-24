@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  checkTabBar, expectTabBar, failuresByArea, ignoredConsole, judge, slug, type Known, type Result, type RouteDef,
+  RULES, SIZES, checkTabBar, expectTabBar, failuresByArea, ignoredConsole, judge, slug, type Known, type Result, type RouteDef,
 } from '../e2e/phone-audit-rules'
 
 // #735: jsdom cannot measure layout, so what is covered here is the logic around the measurements (the tab-bar rule,
@@ -67,5 +67,27 @@ describe('report helpers', () => {
     expect(failuresByArea([result({ violations: [{ rule: 'load', detail: 'x' }] }), result({ area: 'run' })])).toEqual({ board: 1, run: 0 })
     expect(slug('/r/:repo/w/:workflow')).toBe('r-repo-w-workflow')
     expect(slug('/')).toBe('home')
+  })
+})
+
+describe('sizes and engines (#1375)', () => {
+  it('names the three iPhone Duo sizes, with touch, in WebKit; the old three stay in Chromium', () => {
+    const by = Object.fromEntries(SIZES.map((x) => [x.name, x]))
+    expect([by['iphone-closed'].width, by['iphone-closed'].height]).toEqual([466, 678])
+    expect([by['iphone-open'].width, by['iphone-open'].height]).toEqual([951, 669])
+    expect([by['iphone-open-portrait'].width, by['iphone-open-portrait'].height]).toEqual([669, 951])
+    for (const n of ['iphone-closed', 'iphone-open', 'iphone-open-portrait']) {
+      expect(by[n].engine).toBe('webkit')
+      expect(by[n].touch).toBe(true)
+      expect(by[n].iphone).toBe(true)
+    }
+    for (const n of ['360', '390', '768']) expect(by[n].engine).toBe('chromium')
+  })
+  it('knows the four layout rules, and the ratchet judges them like the others', () => {
+    for (const r of ['off-center', 'overlap', 'popup-outside', 'safe-area'] as const) expect(RULES).toContain(r)
+    const r = result({ size: 'iphone-open', violations: [{ rule: 'off-center', detail: 'span "Ready"' }] })
+    expect(judge([r], []).failures).toHaveLength(1)
+    const known: Known = { route: route.pattern, size: 'iphone-open', theme: 'light', rule: 'off-center', count: 1, reason: 'part 2', ticket: 1376 }
+    expect(judge([r], [known]).failures).toEqual([])
   })
 })

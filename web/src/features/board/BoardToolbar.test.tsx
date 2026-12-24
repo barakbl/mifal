@@ -50,10 +50,20 @@ describe('BoardToolbar on a phone', () => {
     setup()
     await userEvent.click(screen.getByTestId('board-more'))
     const row = screen.getByTestId('board-toolbar-more')
-    expect(row.className).toContain('max-md:border-t')
+    expect(row.className).toContain('compact-bar:border-t')
     expect(screen.getByTestId('more-label-autonomy')).toHaveTextContent('Autonomy')
     expect(screen.getByTestId('board-merge')).toHaveTextContent('Merge')
     expect(screen.getByTestId('board-sync')).toHaveTextContent('Sync')
+  })
+
+  it('keeps the phone layout up to 1100 px on touch (compact-bar), and the desktop one only when wide (#1375)', () => {
+    setup()
+    const row = screen.getByTestId('board-toolbar-more')
+    expect(row.className).toContain('wide-bar:contents')
+    expect(screen.getByTestId('board-more').className).toContain('wide-bar:hidden')
+    expect(screen.getByTestId('board-toolbar').className).toContain('compact-bar:flex-wrap')
+    // no md-based class is left in the toolbar: it would split the layout at 768 px again
+    expect(screen.getByTestId('board-toolbar').outerHTML).not.toMatch(/(?:max-)?md:(?:hidden|contents|inline|flex|h-)/)
   })
 
   it('moves focus into the row when it opens', async () => {

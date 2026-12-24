@@ -52,6 +52,7 @@ function Bars({ rows, metric, testid, color, active, onPick, canPick }: { rows: 
               <button
                 type="button"
                 data-testid="spend-row"
+                data-multi-row
                 data-key={r.key}
                 aria-pressed={active?.(r) ?? false}
                 aria-label={`${r.label}: ${value}, ${formatPct(r.pct)}. Filter by this`}

@@ -45,7 +45,7 @@ export function NoteSheet({ note, whole, outgoing, incoming, hops, onHops, onFoc
   const used = note ? usageOf(note) : 0
   return (
     <Drawer open={note !== null} onOpenChange={(o) => { if (!o) onExit() }} modal={false} showSwipeHandle>
-      <DrawerContent data-testid="note-sheet" className="brain-map max-h-[42dvh] pb-[env(safe-area-inset-bottom)]">
+      <DrawerContent data-testid="note-sheet" className="brain-map max-h-[42dvh] pb-[var(--safe-bottom)]">
         {note && (
           <div className="grid min-h-0 min-w-0 grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto px-4 pb-4 pt-2">
             <div className="grid gap-1">

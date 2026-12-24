@@ -3,9 +3,17 @@
 import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "cn"
+import { safeCollisionPadding, useDismiss } from "./use-dismiss"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
-const Select = SelectPrimitive.Root
+/** The Positioner, measuring the safe area only while the popup is mounted (inside the Portal), never on a closed trigger's render. */
+function SafePositioner(props: SelectPrimitive.Positioner.Props) {
+  return <SelectPrimitive.Positioner collisionPadding={safeCollisionPadding()} {...props} />
+}
+
+function Select<Value, Multiple extends boolean | undefined = false>(props: SelectPrimitive.Root.Props<Value, Multiple>) {
+  return <SelectPrimitive.Root {...useDismiss(props)} />
+}
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   return (
@@ -71,7 +79,7 @@ function SelectContent({
   >) {
   return (
     <SelectPrimitive.Portal>
-      <SelectPrimitive.Positioner
+      <SafePositioner
         side={side}
         sideOffset={sideOffset}
         align={align}
@@ -89,7 +97,7 @@ function SelectContent({
           <SelectPrimitive.List>{children}</SelectPrimitive.List>
           <SelectScrollDownButton />
         </SelectPrimitive.Popup>
-      </SelectPrimitive.Positioner>
+      </SafePositioner>
     </SelectPrimitive.Portal>
   )
 }

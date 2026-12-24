@@ -5,8 +5,22 @@ fact; now every web PR visits every route and shows what it looks like.
 
 ## What it does
 
-`web/e2e/phone-audit.spec.ts` (the Playwright project `phone-audit`) visits each route of `web/e2e/phone-routes.json` at
-**360 x 780, 390 x 844 and 768 x 1024**, in **light and dark**, against the throwaway e2e server (fake GitHub and agents) with
+`web/e2e/phone-audit.spec.ts` visits each route of `web/e2e/phone-routes.json` at six sizes, in **light and dark**.
+Each size runs in its own engine:
+
+| size | width x height | engine (Playwright project) |
+|---|---|---|
+| `360` | 360 x 780 | Chromium (`phone-audit`) |
+| `390` | 390 x 844 (iPhone 13) | Chromium |
+| `768` | 768 x 1024 (a touch tablet) | Chromium |
+| `iphone-closed` | 466 x 678 (iPhone Duo folded) | **WebKit**, Safari's engine (`phone-audit-webkit`) |
+| `iphone-open` | 951 x 669 (unfolded: wider than `md`, so the desktop header comes with touch sizes) | WebKit |
+| `iphone-open-portrait` | 669 x 951 (unfolded and turned) | WebKit |
+
+All six have touch (`hasTouch`). The iPhone sizes were measured on real screenshots (3x). The spec skips a size in the other engine
+(`test.skip` on `browserName`), so a run of both projects visits each size once. WebKit needs `cd web && npx playwright install webkit`.
+It runs against the throwaway e2e server (fake GitHub and agents) with
+seeded data against the throwaway e2e server (fake GitHub and agents) with
 seeded data (`web/e2e/phone-seed.ts`: cards in several columns, finished runs, a long Daily transcript, long titles; issues 70-89 of
 `alpha` belong to the audit). Per page, size and theme it checks (`web/e2e/phone-audit-rules.ts`):
 
@@ -18,6 +32,20 @@ seeded data (`web/e2e/phone-seed.ts`: cards in several columns, finished runs, a
 | `tab-bar` | the bottom tab bar is visible where the route has one (below 768 px) and absent where it should not be |
 | `console-error` | a console error or uncaught exception (`CONSOLE_IGNORE` lists the few ignored, with reasons) |
 | `load` | the page answered 5xx |
+| `off-center` | **iPhone sizes only.** The visible text or icon of a tab, button, pill or column title is 4 px or more off the middle of its box, or (a label beside an icon) off the middle of its row. Text only for screen readers (`sr-only`), hidden, `inert` and transparent elements do not count. Multi-line boxes (cards) have no single middle and are skipped. `data-center` marks a box no selector finds; a control marked `data-multi-row` (a text row above a bar) is skipped |
+| `overlap` | **iPhone sizes only.** Two controls, neither inside the other and in the same layer (both in flow, or both fixed or sticky), overlap by more than 3 px in both directions; a control marked `data-overlay-control` (the card menu button, laid over its card on purpose) is skipped |
+| `popup-outside` | **iPhone sizes only.** On every page the audit opens each menu, select and popover of the header, the board toolbar (and its "..." row) and the first card, waits until it has settled, and checks that it lies fully inside `visualViewport` (1 px slack), then presses Escape and waits for it to go |
+| `safe-area` | **iPhone sizes only.** The audit sets `--safe-top: 20px; --safe-right: 75px; --safe-bottom: 34px; --safe-left: 0` on `<html>` (Playwright's WebKit reports 0; the real phone has a status pill about 75 px from the right edge). No control of a fixed or sticky part, and none in the first screen, may lie in a reserved strip (the bottom strip is checked for fixed parts only) |
+
+The layout rules use the **visible rectangle** of an element (clipped by every ancestor that is not `overflow: visible`). `touch-target`
+counts an invisible 44 px hit area (an absolute `::after`, as `touch-target-inline` and a `Hint` on plain text make) as part of the target.
+`web/e2e/phone-audit-selftest.spec.ts` (project `phone-audit-webkit-rules`, which the WebKit CI job runs with the audit; its failures go into `report.json` and turn `phone-audit` red; `mifal phone-audit` leaves it out) has one small page that breaks each new rule and one that does not (an icon button with an
+`sr-only` label included).
+
+**The fold test** (`web/e2e/phone-fold.spec.ts`, WebKit): for the header "More", the repo switcher and the tab bar's "More", open and
+closed, at the top and scrolled down, the window goes closed, open, turned, closed. After each step no popup is left without its
+visible trigger, and the menu opens inside the screen. It also checks that the five tabs of the bottom bar are straight (icons on one
+line, labels on one line, none higher than the bar) and that the board toolbar does not overlap at 768, 951 and 1100 px.
 
 It writes, to `web/e2e/__phone__/` (git-ignored): one screenshot per page, size and theme (`<area>/<route>-<w>-<theme>.png`),
 `report.json`, `areas.md` (violations per area) and `contact-sheet.html` (every screenshot on one page, grouped by area and route).
@@ -30,6 +58,12 @@ A violation **not** in the list fails the test and names `page | size | theme | 
 run ("remove it"), so a fix ticket (#729 sideways scroll, #732 touch targets, the area design tickets) must delete its entries. The audit
 is the proof that the fix works.
 
+## Known failures on the iPhone sizes
+
+The first run of the iPhone sizes found problems on pages other than the five that part 1 (#1375) cleaned (the board, Repos, Triage, Inbox and
+Dashboard have none). They are in `phone-audit-known.json` with `"ticket": 1376`: the part 2 ticket cleans them and deletes the entries.
+Counts can differ a little between WebKit on macOS and on Ubuntu; compare the first CI run.
+
 ## Adding a route
 
 Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `url`, `area`, `tabBar`, `featureDirs`). The vitest guard
@@ -38,15 +72,18 @@ Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `ur
 
 ## Run it
 
-- `cd web && npx playwright test --project=phone-audit` (builds the app, boots the e2e server on `PHONE_AUDIT_PORT`, else the step's `MIFAL_PORT_BASE`, else 8790, docs/port-blocks.md; `E2E_REUSE=1` reuses one).
-- `mifal phone-audit [--route PATTERN ...] [--url URL] [--no-open] [--json] [--web-dir DIR] [--out DIR] [--sizes 360,390] [--themes light,dark]`: runs the same, prints the failures and opens the
-  contact sheet. With `--url` it audits a running app (for example `http://127.0.0.1:4995`): no seed, no known list, it only reports.
+- `cd web && npx playwright test --project=phone-audit --project=phone-audit-webkit` (Chromium and WebKit; `--reporter=line,./e2e/phone-audit-reporter.ts` also writes `report.json` and the contact sheet; builds the app, boots the e2e server on `PHONE_AUDIT_PORT`, else the step's `MIFAL_PORT_BASE`, else 8790, docs/port-blocks.md; `E2E_REUSE=1` reuses one).
+- `mifal phone-audit [--route PATTERN ...] [--url URL] [--no-open] [--json] [--web-dir DIR] [--out DIR] [--sizes 360,iphone-open] [--themes light,dark]`: runs the same, prints the failures and opens the
+  contact sheet. `--sizes` takes a width or a name (`iphone-closed` = 466, `iphone-open` = 951, `iphone-open-portrait` = 669). A size runs in its engine: Chromium sizes only start `phone-audit`, iPhone sizes `phone-audit-webkit`.
+  When WebKit is not installed, asking for an iPhone size fails at once with `error: WebKit is not installed ... next: cd web && npx playwright install webkit` (exit 2); a plain run audits the Chromium sizes and prints one `warning:` line with the same command. With `--url` it audits a running app (for example `http://127.0.0.1:4995`): no seed, no known list, it only reports.
 - Exit code 1 when there are new failures.
 
 ## CI
 
-The `phone-audit` job (`.github/workflows/ci.yml`) runs on pull requests that change `web/`, in under 15 minutes. It uploads the folder as
-the artifact `phone-audit` and comments on the PR with the new failures and the artifact link (one comment marked `<!-- mifal:phone-audit -->`, edited on each push). It is `continue-on-error` and in
+The audit runs in two parallel jobs, `phone-audit-run (chromium)` and `phone-audit-run (webkit)` (a matrix, `fail-fast: false`), each under 15 minutes, so the wait stays what it was. Each uploads
+its folder as the artifact `phone-audit-<engine>`. The job **`phone-audit`** (the name the Spec review reads) downloads both, comments on the PR with
+the new failures of both engines and the artifact link (one comment marked `<!-- mifal:phone-audit -->`, edited on each push; a missing report is said in it) and fails when either run failed or left no report
+(`scripts/phone_audit_comment.py`). All three are `continue-on-error` and in
 `merge_manager.OPTIONAL_CHECKS`: it does not block a merge at first. To make it required once the known list is short, add it to the `needs`
 of the `test` job (like `stability`, `docs/ci.md`) and remove it from `OPTIONAL_CHECKS`.
 
@@ -93,7 +130,8 @@ the Read calls on the two folders in the step's trace and writes `phone-opened.j
 
 **Image size.** `web/e2e/phone-shot.ts` writes a PNG when it is at most `PHONE_AUDIT_MAX_KB` (600); otherwise a JPEG (quality 60,
 `<stem>.jpg`); otherwise, for a page longer than 4000 px, a JPEG of its top 4000 px (quality 40). Readers (`phone_audit.shot_file`, the
-brief, the API) look for `.png` and then `.jpg`.
+brief, the API) look for `.png` and then `.jpg`. A page taller than 32,767 px at the device scale (about 10,900 CSS px at 3x) is shot at
+`scale: 'css'`, decided by page height and scale, not by platform: WebKit on Linux refuses larger images, macOS does not.
 
 **The run page** shows the pairs in the step detail of the UI and UX review steps (`PhoneShots.tsx`): per route the before and the after
 at the chosen width and theme, the violations and the skipped routes. API: `GET /api/runs/{ticket}/{seq}/phone-audit` (the pairs, as

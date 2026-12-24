@@ -50,7 +50,7 @@ export function PublishDialog({ open, onOpenChange, number, option, version }: {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="publish-dialog"
-        className="max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[90dvh] max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:overflow-y-auto max-md:rounded-b-none max-md:rounded-t-2xl max-md:pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-md"
+        className="max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[90dvh] max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:overflow-y-auto max-md:rounded-b-none max-md:rounded-t-2xl max-md:pb-[max(1rem,var(--safe-bottom))] sm:max-w-md"
       >
         <DialogHeader>
           <DialogTitle>Publish a demo version</DialogTitle>

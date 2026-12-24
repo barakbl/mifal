@@ -16,6 +16,7 @@ export interface SmallTarget {
 export const ALLOWLIST: { selector: string; reason: string }[] = [
   { selector: '.react-flow__handle', reason: 'canvas connection handles are not tapped on a phone (the editor is read-only there)' },
   { selector: 'input[type="file"]', reason: 'a hidden file input; its visible button is audited' },
+  { selector: '[data-hint]', reason: 'a Hint around plain text (#1375): its 44 px area is an invisible ::after, which a parent with overflow: hidden (a truncated title) clips to its own height, as the old 44 px box was; the hint only repeats text that is on the page' },
   { selector: 'table[data-touch="dense"] tbody td a, table[data-touch="dense"] tbody td button', reason: 'a dense table that opts in with data-touch="dense": the row itself is the 44 px target' },
 ]
 
@@ -30,6 +31,12 @@ export async function collectSmallTargets(page: Page): Promise<SmallTarget[]> {
       for (const el of Array.from(document.querySelectorAll<HTMLElement>(sel))) {
         if ((el as HTMLButtonElement).disabled || el.closest('[aria-hidden="true"], [inert]')) continue
         if (allow.some((a) => el.matches(a))) continue
+        // a Hint (data-hint) or another control inside a control is part of that target, which is measured itself
+        {
+          const outer = el.parentElement?.closest(sel)
+          // a Hint wrapper (data-hint) around a control is not its target: the control is measured itself
+          if (outer && !outer.hasAttribute('data-hint')) continue
+        }
         const style = getComputedStyle(el)
         if (style.visibility === 'hidden' || style.display === 'none' || style.pointerEvents === 'none') continue
         const r = el.getBoundingClientRect()

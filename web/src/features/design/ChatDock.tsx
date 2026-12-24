@@ -68,7 +68,7 @@ export function ChatDock({ badges, children, messageCount = 0, openKey = 0, phon
       <>
         {!sheet && (
           <Button
-            className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] right-4 z-30 h-11 rounded-full px-4 shadow-lg" data-testid="chat-fab" aria-haspopup="dialog" onClick={() => setSheet(true)}
+            className="fixed bottom-[calc(4.25rem+var(--safe-bottom))] right-4 z-30 h-11 rounded-full px-4 shadow-lg" data-testid="chat-fab" aria-haspopup="dialog" onClick={() => setSheet(true)}
           >
             <MessageSquareIcon /> Chat
           </Button>

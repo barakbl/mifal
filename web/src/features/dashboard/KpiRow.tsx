@@ -80,7 +80,7 @@ function RunsTile({ data }: { data: DashboardResponse }) {
     <Tile label="Runs · success" testid="kpi-runs">
       <div className="flex flex-wrap items-end justify-between gap-x-2 gap-y-1.5">
         <Tooltip>
-          <TooltipTrigger render={<button type="button" className="flex min-w-0 items-baseline gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${c.finished} runs finished, ${formatPct(c.success_pct)} success. ${successBreakdown(c)}`} />}>
+          <TooltipTrigger render={<button type="button" className="grid min-w-0 grid-flow-col content-center items-baseline justify-start gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${c.finished} runs finished, ${formatPct(c.success_pct)} success. ${successBreakdown(c)}`} />}>
             <Big>{c.finished}</Big>
             <span className="text-sm font-medium text-muted-foreground tabular-nums" data-testid="kpi-success">{formatPct(c.success_pct)} ok</span>
           </TooltipTrigger>

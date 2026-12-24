@@ -160,7 +160,7 @@ export function Hint({
     tabIndex: focusable ? 0 : undefined,
     'data-hint': '',
     // a disabled button swallows pointer events: let the wrapper take the press so the hint still opens
-    className: cn('inline-flex max-w-full [&>button:disabled]:pointer-events-none', className),
+    className: cn('inline-flex max-w-full min-w-0 [&>button:disabled]:pointer-events-none', className),
   }
   // the description lives in <body>, not beside the trigger: it must not become part of the text of a link or a cell around it
   const sr = typeof document === 'undefined' ? null : createPortal(<span id={id} hidden>{text}</span>, document.body)
