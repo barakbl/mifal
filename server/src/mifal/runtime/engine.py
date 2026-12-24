@@ -3316,11 +3316,17 @@ class Runtime:
 
     # ---- phase 5: User review (docs/research-review.md §5) ----------------------------------------------
 
-    def _waiting_run(self, number: int) -> tuple[RunRecord, Any]:
-        """The issue's latest run and its waiting step, or `NotWaiting`."""
+    def _waiting_run(self, number: int, only: str | None = None) -> tuple[RunRecord, Any]:
+        """The issue's latest run and its waiting step, or `NotWaiting`. `only`: the waiting step to answer (#1405: with
+        parallel branches several reviews wait)."""
         latest = self.index.latest_for_issue(number)
         if latest is None or latest.status != "waiting":
             raise NotWaiting(number)
+        if only is not None:
+            step = next((s for s in latest.steps if s.id == only and s.status == "waiting" and s.review is not None), None)
+            if step is None:
+                raise NotWaiting(number)
+            return latest, step
         step = next(
             (s for s in latest.steps if s.id == latest.waiting_step and s.status == "waiting" and s.review is not None),
             None,
@@ -3338,10 +3344,10 @@ class Runtime:
 
     async def answer_review(
         self, number: int, req: AnswerReviewRequest, *, source: Literal["ui", "github", "manager"] = "ui",
-        author: str | None = None,
+        author: str | None = None, only_step: str | None = None,
     ) -> RunSummary:
         """Record the answer on the waiting step and queue the run to continue. `NotWaiting`; ValueError (empty)."""
-        record, step = self._waiting_run(number)
+        record, step = self._waiting_run(number, only_step)
         answers = [a.strip() for a in req.answers]
         note = req.note.strip()
         if step.review.kind == "more_time":  # #1405: only a person in mifal gives a step more time
@@ -3370,7 +3376,7 @@ class Runtime:
             if choice in ("wontfix", "backlog"):  # these end the run: no executor goes on
                 return await self._end_not_done(number, choice, note)
         async with self.issue_guard(number):
-            record, step = self._waiting_run(number)  # re-read: another answer may have won while we waited
+            record, step = self._waiting_run(number, only_step)  # re-read: another answer may have won while we waited
             review = step.review
             if review.kind == "screenshots":
                 choice = spec_shots.screenshots_choice(answers[0] if answers else "")
@@ -3444,10 +3450,11 @@ class Runtime:
         waiting = [s for s in latest.steps if s.status == "waiting" and s.review is not None and s.review.kind == "more_time"]
         if latest.status != "waiting" or not waiting:
             raise NotWaiting(number)
-        if step_id is not None and not any(s.review.source_step == step_id for s in waiting):  # type: ignore[union-attr]
+        picked = [s for s in waiting if step_id is None or s.review.source_step == step_id]  # type: ignore[union-attr]
+        if not picked:
             raise NotWaiting(number)
         answer = f"extend:{minutes}" if choice == "extend" else "stop"
-        return await self.answer_review(number, AnswerReviewRequest(answers=[answer]))
+        return await self.answer_review(number, AnswerReviewRequest(answers=[answer]), only_step=picked[0].id)
 
     async def answer_web_access(self, number: int, answers: list[WebChoice]) -> RunSummary:
         """#713: answer the open web access requests of the issue's run. A run whose agent step holds a call goes on at

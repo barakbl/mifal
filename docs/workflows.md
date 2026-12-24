@@ -1233,7 +1233,7 @@ answers: the manager and `source: github` get a `PermissionError`, `POST .../ste
   manual Pause) pauses the step at its next check: it is finished `interrupted`, goes back on the frontier and continues the
   session after the restart with its remaining time (at least twice the check margin). It is not an extension and asks nothing.
 - **A restart** keeps `RunRecord.step_time[node_id]` (the count, the question and its time). A step that ran when mifal
-  stopped starts again with its extended limit and the same count; an open question whose time has passed pauses at once.
+  stopped starts again with its extended limit and the same count; an open question is dropped at a restart and the next check asks again.
 - The manager's `stuck_step` and `idle_card` detectors skip a step that is extended or asks, and a run that waits at "More
   time"; they offer no "wait" or "cancel" for it.
 

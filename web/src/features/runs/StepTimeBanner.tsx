@@ -11,7 +11,7 @@ export function StepTimeBanner({ record }: { record: RunRecord }) {
   const entry = Object.values(record.step_time ?? {}).find((t) => t.step_id && (t.ask != null || t.extra_s > 0) && record.steps.some((s) => s.id === t.step_id && s.status === 'running'))
   if (!live || !entry || number === undefined) return null
   const step = record.steps.find((s) => s.id === entry.step_id)
-  const max = 2
+  const max = record.limits.agent_extensions
   const label = stepTimeLabel({ base_s: entry.base_s, extra_s: entry.extra_s, extensions: entry.extensions, max_extensions: max })
   return (
     <section className="space-y-3 rounded-xl border border-status-warn/30 bg-status-warn/10 p-4" data-testid="step-time-banner" aria-label="Step time">

@@ -47,14 +47,24 @@ def _base_note(step: StepRecord, base_branch: str | None) -> str:
     return f" · {len(ids)} already failing on {base_branch or 'the base'} (`{step.baseline.base_sha[:7]}`): {shown}{more}"
 
 
-def _step_line(step: StepRecord, base_branch: str | None = None) -> str:
+def _time_note(record: RunRecord, step: StepRecord) -> str:
+    """` · 2 h + 1 h, extension 1 of 2` for a running step that got more time (#1405): the note to the owner."""
+    from .step_time import limit_text
+
+    st = next((t for t in record.step_time.values() if t.step_id == step.id), None)
+    if st is None or not st.extra_s or step.status != "running":
+        return ""
+    return f" · {limit_text(st)}, extension {st.extensions} of {record.limits.agent_extensions}"
+
+
+def _step_line(step: StepRecord, base_branch: str | None = None, time_note: str = "") -> str:
     name = step.node_name + (f" (try {step.attempt})" if step.attempt > 1 else "")
     dur = fmt_duration(step.duration_ms)
     swarm = f" ({len(step.agents)} agents)" if step.node_type == "research" and step.agents else ""
     if step.status == "waiting":
         return f"- [ ] ⏸ **{name}** · Waiting for your answer"
     if step.status == "running":
-        return f"- [ ] **{name}**{swarm} · running…"
+        return f"- [ ] **{name}**{swarm} · running…{time_note}"
     if step.status == "succeeded":
         return (f"- [x] {name}{swarm} · {dur}" + (f" · {step.summary}" if step.summary and step.node_type == "check" else "")
                 + _base_note(step, base_branch))
@@ -75,7 +85,7 @@ def render(record: RunRecord) -> str:
         lines += [story, ""]
     for warning in record.warnings:
         lines += [f"> ⚠️ {warning}", ""]
-    lines += [_step_line(s, record.base_branch) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
+    lines += [_step_line(s, record.base_branch, _time_note(record, s)) for s in sorted(record.steps, key=lambda s: s.index) if s.node_type != "start"]
     if record.risk:
         note = f": {record.risk.note.strip()}" if record.risk.note.strip() else ""
         lines += ["", f"**Risk:** {record.risk.level.capitalize()}{note}"]
@@ -184,6 +194,7 @@ INSPECTOR_MARKER = "<!-- mifal:inspector -->"  # a note from the umbrella inspec
 #: the comment mifal posts when it closes an umbrella whose sub-tickets are all closed
 UMBRELLA_SUMMARY_MARKER = "<!-- mifal:umbrella-summary -->"
 UMBRELLA_FINAL_MARKER = "<!-- mifal:umbrella-final -->"
+STEP_TIME_MARKER = "<!-- mifal:step-time -->"  # the note about a step near its time limit (#1405)
 
 
 def is_mifal_comment(body: str) -> bool:

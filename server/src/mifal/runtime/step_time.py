@@ -179,7 +179,7 @@ class TimeWatch:
     auto: bool = True
     on_extended: Callable[[int, int], None] | None = None
     on_ask: Callable[[StepTimeAsk], None] | None = None
-    on_answered: Callable[[], None] | None = None
+    on_answered: Callable[[int], None] | None = None
 
     def __post_init__(self) -> None:
         self.start = self.clock()
@@ -193,6 +193,8 @@ class TimeWatch:
         self._last_entry = self.start
         self._note: str | None = None
         self._answer: tuple[Literal["extend", "stop"], int] | None = None
+        #: set by `answer`: `run_timed` wakes at once instead of at the next poll
+        self.wake = asyncio.Event()
         self.session_id: str | None = None
         self.last_decision: Decision | None = None
         if self.worktree is not None:
@@ -232,6 +234,7 @@ class TimeWatch:
 
     def answer(self, choice: Literal["extend", "stop"], minutes: int = 0) -> None:
         self._answer = (choice, minutes)
+        self.wake.set()
 
     # ---- time -----------------------------------------------------------------------------------
 
@@ -252,7 +255,8 @@ class TimeWatch:
         ahead = [self.deadline_s - t]
         if not self.checked:
             ahead.append(self.limit_s - margin_s(self.limit_s) - t)
-        return max(0.0, min(min(ahead), POLL_S * 4))
+        cap = POLL_S if self.state.ask is not None else POLL_S * 4  # an open question: look often (below RUN_CAP_SLACK_S)
+        return max(0.0, min(min(ahead), cap))
 
     async def tick(self) -> StopReason | None:
         """Look at the clock and what is due. A reason means: stop the call."""
@@ -288,7 +292,7 @@ class TimeWatch:
         self.auto = False
         self._note = _note_text(self.limit_s - self.elapsed())
         if self.on_answered is not None:
-            self.on_answered()
+            self.on_answered(seconds)
 
     async def _check(self, t: float) -> StopReason | None:
         if self.update_waiting():  # a mifal update waits for this step: it pauses here and goes on after the restart
@@ -331,6 +335,7 @@ class TimeWatch:
         st.extensions += 1
         st.extra_s += add
         st.limit_s += add
+        st.ask = None
         self._note = _note_text(self.limit_s - self.elapsed())
         if self.on_extended is not None:
             self.on_extended(add, st.extensions)
@@ -342,7 +347,7 @@ class TimeWatch:
         self._last_snap = snap
         now = self.clock()
         running = any(r.ended is None for r in self._runs)
-        repeats, command = self.repeats(now)
+        repeats, command = self.repeats(now, snap)
         idle = now - self._last_entry
         if changed:
             idle = 0.0
@@ -354,14 +359,19 @@ class TimeWatch:
         self._results_at_check = self._results
         return facts
 
-    def repeats(self, now: float) -> tuple[int, str]:
+    def repeats(self, now: float, current: Snapshot | None = None) -> tuple[int, str]:
         """How often the latest long command ran again and again with no file change in between: the trailing runs of
-        the same text (a long run that is still going counts), where the files at the end of each are the same."""
+        the same text (a long run that is still going counts), where the files at the end of each are the same.
+        `current` is the worktree now: it stands for the end of a run that still goes, and a file changed since the
+        last run ended means the agent works on something (no circles)."""
         long_runs = [r for r in self._runs if r.long(now)]
         if not long_runs:
             return 0, ""
         last = long_runs[-1]
-        count, snap = 0, last.snap
+        snap = last.snap if last.ended is not None else current
+        if last.ended is not None and last.snap is not None and current is not None and current != last.snap:
+            return 0, last.command
+        count = 0
         for r in reversed(long_runs):
             if r.command != last.command or (r.snap is not None and snap is not None and r.snap != snap):
                 break
@@ -380,12 +390,15 @@ async def run_timed(driver: asyncio.Future[Any], watch: TimeWatch) -> Ended:
     """Wait for `driver` while the watch looks at the clock. Ends when the driver is done or the watch says stop."""
     while True:
         timer = asyncio.ensure_future(watch.sleep(watch.seconds_to_next()))
+        woken = asyncio.ensure_future(watch.wake.wait())
         try:
-            await asyncio.wait({driver, timer}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({driver, timer, woken}, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            timer.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await timer
+            for task in (timer, woken):
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        watch.wake.clear()
         if driver.done():
             return Ended()
         reason = await watch.tick()

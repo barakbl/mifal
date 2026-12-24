@@ -3157,7 +3157,9 @@ class RunExecutor(StepTimeMixin):
                 step.files.prompt = PROMPT_MD
                 step.files.trace = TRACE_JSONL
             self._save(step)
-            watch = self._time_watch(step, timed) if timed is not None and not watches else None  # the first call only
+            watch = None
+            if timed is not None:  # #1405: every call of a timed step is watched, with what is left of its limit
+                watch = self._time_watch(step, timed if not watches else self._time_later_call(timed))
             if watch is not None:
                 watches.append(watch)
             req = AgentRequest(
@@ -3258,7 +3260,7 @@ class RunExecutor(StepTimeMixin):
             raise self._usage_paused(step, until)
         if result.status == "ok" and self.env.usage_limit is not None:
             self.env.usage_limit.ok()
-        if result.status == "limit" and watches and (failure := self._time_failure(step, watches[0])) is not None:
+        if result.status == "limit" and watches and (failure := self._time_failure(step, watches[-1])) is not None:
             raise failure  # #1405: the step ran long: the run waits for a person (or for a mifal update), nothing failed
         if result.status == "limit":
             reason = result.limit or "agent_timeout"

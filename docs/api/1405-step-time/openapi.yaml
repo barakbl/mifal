@@ -57,6 +57,12 @@ paths:
             application/json:
               schema: {type: object, properties: {detail: {type: string}}}
               example: {detail: 'error: a mifal agent cannot approve time. next: ask the person'}
+        '404':
+          description: The issue has no run
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: Issue not found}
         '409':
           description: No time question is open, or the run's cost limit is reached
           content:

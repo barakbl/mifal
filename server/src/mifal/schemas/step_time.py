@@ -37,6 +37,8 @@ class StepTime(BaseModel):
     #: the limit of the call that runs now (or ran last); `used_s` is what the calls before it worked
     limit_s: int = 0
     used_s: int = 0
+    #: what all the calls of this node cost so far (`StepRecord.cost_usd` holds the last call only)
+    cost_usd: float = 0.0
     #: automatic extensions taken, and the seconds all extensions (automatic and approved) added
     extensions: int = 0
     extra_s: int = 0

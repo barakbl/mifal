@@ -14,6 +14,13 @@ export function StepTimePanel({
 }: { number: number; ticket: string; seq: number; stepId?: string; onDone?: () => void; disabled?: boolean }) {
   const repo = useRepoId()
   const invalidate = useInvalidateReview(number, ticket, seq)
+  return <StepTimeButtons repo={repo} number={number} stepId={stepId} invalidate={invalidate} onDone={onDone} disabled={disabled} />
+}
+
+/** The same buttons without a route: the Attention page lists rows of every repo, so it names the repo and what to refresh. */
+export function StepTimeButtons({
+  repo, number, stepId, invalidate, onDone, disabled = false,
+}: { repo: string; number: number; stepId?: string; invalidate: () => void; onDone?: () => void; disabled?: boolean }) {
   const send = useMutation({
     mutationFn: (body: { choice: 'extend' | 'stop'; minutes?: number }) => api.answerStepTime(repo, number, { ...body, step_id: stepId ?? null }),
     onSuccess: (_r, body) => {

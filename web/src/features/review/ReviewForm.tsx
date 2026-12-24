@@ -378,7 +378,7 @@ export function ReviewForm(props: ReviewFormProps) {
             <MarkdownPreview source={q.data.output} />
           </div>
         )}
-        <StepTimePanel number={props.number} ticket={props.ticket} seq={props.seq} onDone={() => props.onDone?.('sent')} />
+        <StepTimePanel number={props.number} ticket={props.ticket} seq={props.seq} stepId={review.source_step ?? undefined} onDone={() => props.onDone?.('sent')} />
       </div>
     )
   }

@@ -16,7 +16,8 @@ from typing import Any
 from ..schemas import Activation, StepRecord, StepReview, StepTime, StepTimeAsk, StepTimeFacts
 from . import step_time, stopped_step
 from .deliver import RunFailure
-from .ports import AgentResult
+from .ports import AgentResult, GitHubError
+from .status_comment import STEP_TIME_MARKER
 from .step_time import TimeWatch
 
 log = logging.getLogger(__name__)
@@ -101,8 +102,10 @@ class StepTimeMixin:
         resume = st.resume
         st.step_id = step.id
         st.resume, st.parked, st.facts = None, None, None
+        st.ask = None  # a question open at a restart is asked again by the next check
         if resume == "approved":
-            st.limit_s += st.approved_s
+            # the person gave this many minutes: they start now, whatever the step used (grace time, unused margin)
+            st.limit_s = st.used_s + st.approved_s
             self._granted_s += st.approved_s
             st.approved_s = 0
         left = st.limit_s - st.used_s
@@ -110,6 +113,12 @@ class StepTimeMixin:
         call_limit = max(left, floor, 1)
         resume_id = st.session_id if resume else None
         return TimedCall(st, call_limit, resume_id, auto=resume != "approved")
+
+    def _time_later_call(self, call: TimedCall) -> TimedCall:
+        """A second call of the same step (a fresh session after an approval, a retry): it gets what is left of the limit."""
+        st = call.state
+        left = max(st.limit_s - st.used_s, 2 * step_time.MARGIN_MIN_S)
+        return TimedCall(st, left, call.resume_id, call.auto)
 
     def _time_watch(self, step: StepRecord, call: TimedCall) -> TimeWatch:
         r, env = self.record, self.env
@@ -128,7 +137,7 @@ class StepTimeMixin:
         )
         watch.on_extended = lambda add, n: self._time_extended(step, watch, add, n)
         watch.on_ask = lambda ask: self._time_asked(step, watch, ask)
-        watch.on_answered = lambda: self._time_given(step, watch)
+        watch.on_answered = lambda seconds: self._time_given(step, watch, seconds)
         self._time_watches[step.id] = watch
         return watch
 
@@ -160,13 +169,20 @@ class StepTimeMixin:
         gh, r = self.env.ports.github, self.record
         if gh is not None and r.issue is not None:
             body = (
-                f"### {step.node_name} is close to its time limit\n\n{ask.reason}.\n\nIt keeps working until "
+                f"{STEP_TIME_MARKER}\n### {step.node_name} is close to its time limit\n\n{ask.reason}.\n\nIt keeps working until "
                 f"{stopped_step.duration_text(left)} from now. Give it more time in mifal, or run "
                 f"`mifal issue extend {r.issue.number} --minutes 60`. With no answer the run waits."
             )
-            self._spawn_bg(asyncio.to_thread(gh.create_comment, r.issue.number, body))  # type: ignore[attr-defined]
+            self._spawn_bg(self._time_comment(gh, r.issue.number, body, step))  # type: ignore[attr-defined]
 
-    def _time_given(self, step: StepRecord, watch: TimeWatch) -> None:
+    async def _time_comment(self, gh: Any, number: int, body: str, step: StepRecord) -> None:
+        try:
+            await asyncio.to_thread(gh.create_comment, number, body)
+        except GitHubError as exc:
+            self._event("warning", f"Could not post the time note on #{number}: {exc}", step=step.id)
+
+    def _time_given(self, step: StepRecord, watch: TimeWatch, seconds: int) -> None:
+        self._granted_s += seconds  # the run's duration limit follows what a person gave
         self._event(
             "step.extended", f"{step.node_name} was given more time: {step_time.limit_text(watch.state)}", step=step.id,
             by="person",
@@ -191,6 +207,7 @@ class StepTimeMixin:
             return result
         st = watch.state
         st.used_s += int(watch.elapsed())
+        st.cost_usd += result.cost_usd
         st.session_id = result.session_id or st.session_id or watch.session_id
         if watch.stopped is None:
             st.ask = None  # the step ended by itself: the question is moot
@@ -233,14 +250,14 @@ class StepTimeMixin:
             last, commands = stopped_step.activity(trace, self.redactor.text)
             files = step_time.git_snapshot(self.worktree).count if self.worktree.exists() else 0
             return StepTimeFacts(
-                worked_s=st.used_s, cost_usd=step.cost_usd, files_changed=files, last_line=last, commands=list(commands),
+                worked_s=st.used_s, cost_usd=st.cost_usd, files_changed=files, last_line=last, commands=list(commands),
             )
 
         try:
             return await asyncio.to_thread(work)
         except Exception as exc:  # noqa: BLE001 - the question is shown with less rather than not at all
             log.warning("could not read the facts of the stopped step %s: %s", step.id, exc)
-            return StepTimeFacts(worked_s=st.used_s, cost_usd=step.cost_usd)
+            return StepTimeFacts(worked_s=st.used_s, cost_usd=st.cost_usd)
 
     # ---- the answer ---------------------------------------------------------------------------
 
@@ -280,7 +297,7 @@ def _hours(seconds: float) -> str:
 
 def time_question_md(step: StepRecord, st: StepTime, max_ext: int) -> str:
     """The question: how long the step worked, what it cost, how many files it changed, what it did last."""
-    facts = st.facts or StepTimeFacts(worked_s=st.used_s, cost_usd=step.cost_usd)
+    facts = st.facts or StepTimeFacts(worked_s=st.used_s, cost_usd=st.cost_usd)
     lines = [
         f"## {step.node_name} needs more time",
         "",

@@ -140,8 +140,48 @@ def _chatty(watch: st.TimeWatch) -> asyncio.Future[Any]:
 
 def _watch(clock: StillClock, state: StepTime, **kw: Any) -> st.TimeWatch:
     return st.TimeWatch(
-        state=state, limit_s=state.limit_s, worktree=None, clock=clock.monotonic, sleep=clock.sleep, **kw,
+        state=state, limit_s=state.limit_s, **{"worktree": None, **kw}, clock=clock.monotonic, sleep=clock.sleep,
     )
+
+
+def _command_runs(watch: st.TimeWatch, clock: StillClock, files: list[st.Snapshot], *, last_still_runs: bool) -> st.Snapshot:
+    """Three 6 minute runs of one command; `files[i]` is the worktree when run i ended (or, for a run that still goes, now)."""
+    current = files[0]
+    watch.snapshot = lambda _w: current  # type: ignore[assignment]
+    for i, snap in enumerate(files):
+        watch.observe(TraceEntry(seq=i, ts="", kind="tool_use", tool="Bash", tool_use_id=f"b{i}", input={"command": "pytest -q"}))
+        clock.now += 360
+        current = snap
+        if not (last_still_runs and i == len(files) - 1):
+            watch.observe(TraceEntry(seq=i, ts="", kind="tool_result", tool="Bash", tool_use_id=f"b{i}", text="1 failed"))
+    return current
+
+
+def _snap(n: int) -> st.Snapshot:
+    return st.Snapshot("h", frozenset({("a.py", n, 1)}))
+
+
+def test_an_edit_and_retest_loop_is_not_circles_even_when_the_last_run_still_goes():
+    clock = StillClock()
+    watch = _watch(clock, StepTime(base_s=7200, limit_s=7200), snapshot=lambda _w: _snap(0), worktree=Path("."))
+    now = _command_runs(watch, clock, [_snap(1), _snap(2), _snap(3)], last_still_runs=True)
+    assert watch.repeats(clock.now, now)[0] == 1  # files changed between the runs: only the running one counts
+    other = _watch(clock, StepTime(base_s=7200, limit_s=7200), snapshot=lambda _x: _snap(0), worktree=Path("."))
+    _command_runs(other, clock, [_snap(1), _snap(2), _snap(3)], last_still_runs=False)
+    assert other.repeats(clock.now, _snap(4))[0] == 0  # a file changed after the last run ended: the agent works on something
+
+
+def test_the_same_command_with_no_file_change_is_circles_also_while_the_last_run_goes():
+    clock = StillClock()
+    watch = _watch(clock, StepTime(base_s=7200, limit_s=7200), snapshot=lambda _w: _snap(0), worktree=Path("."))
+    now = _command_runs(watch, clock, [_snap(1), _snap(1), _snap(1)], last_still_runs=True)
+    assert watch.repeats(clock.now, now)[0] == 3
+
+
+def test_a_posted_time_note_is_a_mifal_comment():
+    from mifal.runtime.status_comment import STEP_TIME_MARKER, is_mifal_comment
+
+    assert is_mifal_comment(f"{STEP_TIME_MARKER}\n### Coder is close to its time limit")
 
 
 def test_a_watch_that_sees_nothing_for_a_long_time_stops_the_step():
@@ -248,6 +288,11 @@ def test_after_the_second_extension_the_run_waits_and_the_work_stays(tmp_path):
         assert (worktree(h, rec) / "w0.txt").read_text() == "0"  # the uncommitted work is still there
         question = (h.paths.step_dir(str(n), rec.seq, waiting[0].id) / "output.md").read_text()
         assert "Cost:" in question and "Files changed:" in question and "1 more hour" in question
+        running = rec.model_copy(deep=True)  # the status comment of a step that runs with extra time says so
+        next(x for x in running.steps if x.id == coder.id).status = "running"
+        from mifal.runtime.status_comment import render
+
+        assert "extension 2 of 2" in render(running)
         view = summarize(rec).step_time  # the card and the run summary say it: "2 h + 1 h, extension 2 of 2"
         assert view is not None and view.waiting and view.extensions == 2 and view.max_extensions == 2 and view.extra_s == 2400
         await h.rt.stop()
@@ -490,22 +535,22 @@ def test_the_manager_and_a_github_reply_cannot_give_more_time(tmp_path):
 @pytest.mark.timeout(120)
 def test_the_run_cost_limit_refuses_more_time(tmp_path):
     async def main():
-        h, clock = harness(tmp_path, work(60), limits={"run_max_cost_usd": 0.05}, )
-        h.agents._defaults["cost_usd"] = 0.02
+        h, clock = harness(tmp_path, work(60))
         await h.rt.start()
         clock.go(minutes=900)
         n = h.issue()
         await h.run_to_idle()
         rec = h.record(n)
-        if rec.status == "waiting":  # the plan, the Coder and its work cost more than the limit
-            rec.cost_usd = rec.limits.run_max_cost_usd
-            from mifal.runtime.runindex import save_record
+        assert rec.status == "waiting"  # parked after two extensions, under the normal cost limit
+        rec.cost_usd = rec.limits.run_max_cost_usd
+        from mifal.runtime.runindex import save_record
 
-            save_record(h.paths, rec)
-            h.rt.index.upsert(rec)
-            with pytest.raises(TimeNotAllowed):
-                await h.rt.extend_step(n, "extend", 60)
-            await h.rt.extend_step(n, "stop")
+        save_record(h.paths, rec)
+        h.rt.index.upsert(rec)
+        with pytest.raises(TimeNotAllowed):
+            await h.rt.extend_step(n, "extend", 60)
+        assert h.record(n).status == "waiting"
+        await h.rt.extend_step(n, "stop")
         await h.rt.stop()
 
     run(main())
