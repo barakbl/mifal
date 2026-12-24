@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from ..schemas import Activation, RunError, StepRecord, StepReview, StepTime, StepTimeAsk, StepTimeFacts
+from ..schemas import Activation, StepRecord, StepReview, StepTime, StepTimeAsk, StepTimeFacts
 from . import step_time, stopped_step
 from .deliver import RunFailure
 from .ports import AgentResult
