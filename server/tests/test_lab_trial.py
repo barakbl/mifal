@@ -296,7 +296,7 @@ def _differences(one: AgentRequest, two: AgentRequest) -> set[str]:
 def test_the_request_is_todays_planner_in_a_clean_copy_with_the_saved_prompt(tmp_path, monkeypatch):
     async def main():
         h, world, agent = make(tmp_path, monkeypatch, tickets=12)
-        i = trial(h)
+        trial(h)
         await h.rt.start()
         await until(lambda: len(agent.requests) >= 2, "a ticket is planned")
         req = agent.requests[0]
