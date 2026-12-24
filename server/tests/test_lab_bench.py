@@ -9,7 +9,7 @@ from collections import Counter
 
 import pytest
 import yaml
-from lab_helpers import commit, git, make_repo, project, prompt_text, write_run
+from lab_helpers import FakeRunner, commit, git, make_repo, project, prompt_text, write_run
 from sqlalchemy import text
 from sqlmodel import Session
 
@@ -197,7 +197,7 @@ def test_a_replication_shares_nothing_and_too_few_left_gives_both_numbers(engine
     pool = pool_of({("1-3", "server"): 30})
     original = lab.create(engine, REPO, yaml.safe_load(lab.TEMPLATE), "o").id
     lab.submit(engine, REPO, original, "o")
-    lab.RUNNERS[("trial", "planner")] = lambda e, r: None
+    lab.RUNNERS[("trial", "planner")] = FakeRunner()
     try:
         lab.approve(engine, REPO, original, "o")
         first = lab.set_tickets(engine, original, [e.ticket for e in pick(pool, 20, 1)], seed=1)
@@ -220,8 +220,8 @@ def test_a_replication_shares_nothing_and_too_few_left_gives_both_numbers(engine
 
 
 def test_the_store_refuses_what_the_pick_leaves_out_and_remembers_the_seed(engine):
-    lab.RUNNERS[("trial", "planner")] = lambda e, r: None
-    lab.RUNNERS[("explore", "planner")] = lambda e, r: None
+    lab.RUNNERS[("trial", "planner")] = FakeRunner()
+    lab.RUNNERS[("explore", "planner")] = FakeRunner()
     try:
         explore = lab.create(engine, REPO, {"mode": "explore", "question": "What?", "background": "none", "budget_usd": 5}, "o").id
         lab.submit(engine, REPO, explore, "o")
@@ -263,7 +263,7 @@ def test_pick_for_stores_the_seed_and_the_list_and_nobody_names_a_ticket(tmp_pat
     w = World(tmp_path)
     for t in range(1, 31):
         w.ticket(t)
-    lab.RUNNERS[("trial", "planner")] = lambda e, r: None
+    lab.RUNNERS[("trial", "planner")] = FakeRunner()
     try:
         i = lab.create(engine, REPO, {**yaml.safe_load(lab.TEMPLATE), "tickets": 10, "looks": [10]}, "o").id
         lab.submit(engine, REPO, i, "o")

@@ -558,3 +558,30 @@ def test_background_off_starts_no_loops(tmp_path, home, monkeypatch, background)
         assert {t.get_coro().__name__ for t in loops} == {method for method, _ in LOOPS.values()}  # a server runs them all
     else:
         assert hub_tasks == set() and loops == []
+
+
+def test_the_lab_copies_are_cleaned_before_any_repo_opens_so_no_loop_can_hold_one(tmp_path, home, monkeypatch):
+    """#1386 with #1387: the clean-up of left-over Lab copies runs once, before the first repo (and so its `mifal-lab` loop)
+    starts; a job that a restart resumes makes its own copy after that."""
+    order: list[str] = []
+    clean = Hub._clean_lab_copies
+
+    async def cleaned(self):
+        order.append("clean")
+        await clean(self)
+
+    async def opened(self, row):
+        order.append("open")
+
+    monkeypatch.setattr(Hub, "_clean_lab_copies", cleaned)
+    monkeypatch.setattr(Hub, "_activate", opened)
+
+    async def go():
+        hub = make_hub(home)
+        await hub.add(AddRepoRequest(path=str(mk_repo(tmp_path / "a")), explore=False))
+        order.clear()  # `add` opens the repo once; the start opens it again because no context was made
+        await hub.start()
+        await hub.stop()
+
+    asyncio.run(go())
+    assert order == ["clean", "open"]

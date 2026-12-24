@@ -272,6 +272,17 @@ describe('GlobalSettingsPage', () => {
     expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).pause_deploys).toBe(true)
   })
 
+  it("keeps the Lab's hours on a save (the page has no field for them; the server keeps the whole body) (#1386)", async () => {
+    m.getGlobalSettings.mockResolvedValue({ ...global, lab: { hours: '23:00-07:00' } })
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const sw = await screen.findByRole('switch', { name: 'Pause all deploys' })
+    await userEvent.click(sw)
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).lab).toEqual({ hours: '23:00-07:00' })
+  })
+
   it('saves the node name and the auto-take authors, and refuses a bad node name', async () => {
     m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
     renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })

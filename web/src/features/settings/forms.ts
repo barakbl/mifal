@@ -214,6 +214,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
     manager: managerFromGlobalForm(v, base.manager),
     challenger: challengerFromForm(v, base.challenger),
+    lab: base.lab, // no field on the page yet: a save must keep the hours (the server keeps the whole body)
   }
 }
 

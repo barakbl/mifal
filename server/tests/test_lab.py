@@ -7,6 +7,7 @@ import json
 
 import pytest
 import yaml
+from lab_helpers import FakeRunner, install
 from sqlalchemy import text
 from sqlmodel import Session
 
@@ -26,11 +27,8 @@ def engine(tmp_path):
 
 @pytest.fixture
 def runner(monkeypatch):
-    """A runner that starts nothing: the first real one comes with #1388."""
-    started: list[int] = []
-    monkeypatch.setitem(lab.RUNNERS, ("trial", "planner"), lambda engine, row: started.append(row.id))
-    monkeypatch.setitem(lab.RUNNERS, ("explore", "planner"), lambda engine, row: started.append(row.id))
-    return started
+    """A runner that starts nothing: the first real one comes with #1388. Returns the ids it was started for."""
+    return install(monkeypatch).started_on
 
 
 def body(**kw):
@@ -53,7 +51,7 @@ def at(engine, state: str, **kw) -> int:
     if state == "running":
         return i
     if state == "paused":
-        lab.pause(engine, i)
+        lab.pause(engine, i, "ticket", "ticket #12 is running")
         return i
     if state == "stopped":
         lab.stop(engine, REPO, i, "no", "owner")
@@ -136,10 +134,11 @@ def test_events_say_who_did_what(engine, runner):
 
 
 def test_a_runner_that_fails_stops_the_experiment(engine, monkeypatch):
-    def boom(engine, row):
-        raise RuntimeError("no box")
+    class Boom(FakeRunner):
+        def start(self, engine, row):
+            raise RuntimeError("no box")
 
-    monkeypatch.setitem(lab.RUNNERS, ("trial", "planner"), boom)
+    install(monkeypatch, Boom())
     i = draft(engine)
     lab.submit(engine, REPO, i, "owner")
     assert "no box" in refused(409, lab.approve, engine, REPO, i, "owner")
@@ -502,8 +501,9 @@ def test_an_old_database_opens_and_keeps_its_data(tmp_path):
 
 
 def test_the_lab_tables_are_the_only_new_ones(tmp_path):
+    """#1385 made the experiment and its events; #1386 adds the ledger and the jobs."""
     e = make_engine(tmp_path / "x.db")
     create_tables(e)
     with e.connect() as c:
         names = {r[0] for r in c.execute(text("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'lab_%'"))}
-    assert names == {"lab_experiments", "lab_events"}
+    assert names == {"lab_experiments", "lab_events", "lab_spend", "lab_jobs"}

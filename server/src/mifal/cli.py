@@ -2367,7 +2367,7 @@ def _lab_done(row: dict[str, Any], verb: str) -> None:
 
 
 @lab_app.command("list")
-@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines, newest first, then the count of experiments; --json: {schema, items[{id,mode,state,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}", example="mifal lab list --state counted", exit="0 ok, 2 bad usage (unknown state), 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines, newest first (a paused experiment says why), then the count of experiments; --json: {schema, items[{id,mode,state,pause_code,pause_reason,question,verdict,replication,...}], count{counted,with_difference,expected_false,text}}", example="mifal lab list --state counted", exit="0 ok, 2 bad usage (unknown state), 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off")
 def lab_list(
     state: Annotated[Optional[str], typer.Option("--state", help="draft, waiting, running, paused, counted, decided or stopped.")] = None,
     as_json: JsonOpt = False,
@@ -2401,7 +2401,7 @@ def lab_bench(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt =
 
 
 @lab_app.command("show")
-@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events; --json: {schema, id, state, mode, question, h1, h0, change, verdict, replication, plan_hash, power (0 to 1, or null when it does not apply), events[], earlier[], replications[], ...}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events; --json: {schema, id, state, pause_code, pause_reason, mode, question, h1, h0, change, verdict, replication, plan_hash, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), ...}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo or experiment, 5 the Lab is off")
 def lab_show(number: LabArg, as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Show one experiment: its plan, what is known before it, its state and what happened to it."""
     from .cli_style import format_lab, lab_power
