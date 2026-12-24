@@ -283,6 +283,14 @@ describe('LabPage', () => {
       expect(screen.getByText('Comes when the number of tickets and the change are filled in')).toBeInTheDocument()
     })
 
+    it('shows the server\'s words under the title when a move to approval fails after the experiment moved on', async () => {
+      m.submitLabExperiment.mockRejectedValue(new HttpError(409, 'error: the draft 68 was already submitted. next: mifal lab show 68'))
+      await open(68, { state: 'draft', replicates: null })
+      m.getLabExperiment.mockResolvedValue(labDetail({ id: 68, state: 'waiting', replicates: null }))
+      await userEvent.click(screen.getByRole('button', { name: 'Move to approval' }))
+      expect(await screen.findByTestId('lab-moved-error')).toHaveTextContent('error: the draft 68 was already submitted. next: mifal lab show 68')
+    })
+
     it('shows a refused move to approval inline', async () => {
       m.submitLabExperiment.mockRejectedValue(new HttpError(422, 'error: the trial draft 68 is not complete. next: mifal lab edit 68'))
       await open(68, { state: 'draft', replicates: null })

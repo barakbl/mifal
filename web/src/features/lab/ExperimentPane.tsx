@@ -97,12 +97,13 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
 
     const chip = chipOf(head)
     const amount = head.budget_usd == null ? '' : formatCost(head.budget_usd)
-    const moved = approve.error && e && e.state !== 'waiting' ? approve.error.message : ''
+    const moved = approve.error && e && e.state !== 'waiting' ? approve.error.message : submit.error && e && e.state !== 'draft' ? submit.error.message : ''
 
     const onMove = () => {
       submit.mutate(undefined, { onSuccess: () => setNotice('Moved to approval. Nothing is spent until you sign.') })
     }
     const onApprove = () => {
+      submit.reset()
       approve.mutate(undefined, { onSuccess: (d) => setNotice(`Approved up to ${d.budget_usd == null ? amount : formatCost(d.budget_usd)}. The plan is locked.`) })
     }
     const onNotNow = () => {
