@@ -269,3 +269,18 @@ def test_no_expected_part_is_a_usage_error(tmp_path, capsys):
 @pytest.mark.parametrize("text,want", [("\x1b[31mred\x1b[0m `code`\nsecond", "red 'code'"), ("\n\n  ", ""), ("x" * 300, "x" * 199 + "…")])
 def test_clean_keeps_one_short_plain_line(text, want):
     assert en.clean(text) == want
+
+
+def test_700_long_failures_fit_in_the_body_and_a_second_identical_night_gets_no_comment(tmp_path):
+    long = "a very long test title that goes on and on " * 2
+    specs = [make_spec("big.spec.ts", i, f"{long}{i}", "unexpected", message="x") for i in range(1, 701)]
+    write_report(tmp_path, PARTS[0], specs)
+    write_report(tmp_path, PARTS[1], [make_spec("m.spec.ts", 3, "fine", "expected", "mobile")])
+    gh = FakeGitHub()
+    run(tmp_path, gh)
+    body = gh.issues[0]["body"]
+    assert len(body) <= 65536
+    assert len(en.keys_in(body)) == 700  # the whole list survived, compressed
+    gh.calls.clear()
+    run(tmp_path, gh)
+    assert gh.writes() == ["update"] and gh.issues[0]["comments"] == []

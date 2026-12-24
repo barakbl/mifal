@@ -22,10 +22,12 @@ Exit 0 = done, 1 = a GitHub call failed, 2 = bad arguments.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import subprocess
 import sys
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -34,7 +36,8 @@ MARKER = "<!-- e2e-night -->"
 BOT = "github-actions[bot]"
 TITLE = "Browser tests failed last night"
 MAX_LISTED = 50
-KEYS_RE = re.compile(r"<!-- e2e-night:keys (\[.*?\]) -->", re.S)
+BODY_LIMIT = 65536  # GitHub rejects an issue body longer than this
+KEYS_RE = re.compile(r"<!-- e2e-night:keys ([A-Za-z0-9+/=]+) -->")
 FAILING_OPEN, FAILING_CLOSE = "<!-- e2e-night:failing -->", "<!-- /e2e-night:failing -->"
 REPORT_NAME = re.compile(r"^e2e-night-(?P<part>.+)\.json$")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -167,10 +170,10 @@ def keys_in(body: str) -> list[str]:
     m = KEYS_RE.search(body or "")
     if m:
         try:
-            keys = json.loads(m.group(1))
+            keys = json.loads(zlib.decompress(base64.b64decode(m.group(1))))
             if isinstance(keys, list):
                 return [str(k) for k in keys]
-        except ValueError:
+        except (ValueError, zlib.error):
             pass
     m = re.search(re.escape(FAILING_OPEN) + r"(.*?)" + re.escape(FAILING_CLOSE), body or "", re.S)
     if not m:
@@ -180,7 +183,7 @@ def keys_in(body: str) -> list[str]:
 
 def _keys_comment(keys: list[str]) -> str:
     """All keys, so the next night compares with the whole list and not with the 50 that are shown."""
-    payload = json.dumps(keys).replace("<", "\\u003c").replace(">", "\\u003e").replace("-", "\\u002d")
+    payload = base64.b64encode(zlib.compress(json.dumps(keys).encode())).decode()  # no "-" or ">" to end the comment
     return f"<!-- e2e-night:keys {payload} -->"
 
 
@@ -214,9 +217,12 @@ def render(night: Night, run_url: str, previous: str | None) -> str:
         out += ["## Parts that broke", *[f"- {b}" for b in night.broken], ""]
     if night.flaky:
         out += [f"## Passed on the retry ({len(night.flaky)})", *_listed(night.flaky), ""]
-    out += [_keys_comment(known_keys(night, previous)), ""]
-    out += ["This issue is kept by `scripts/e2e_night.py`: it is updated on the next red night and closed on the next green one. Do not close it by hand."]
-    return "\n".join(out)
+    footer = ["This issue is kept by `scripts/e2e_night.py`: it is updated on the next red night and closed on the next green one. Do not close it by hand."]
+    keys = _keys_comment(known_keys(night, previous))
+    body = "\n".join([*out, keys, "", *footer])
+    if len(body) > BODY_LIMIT:  # last guard: leave the key list out, keys_in then sees the listed lines
+        body = "\n".join([*out, *footer])
+    return body[:BODY_LIMIT]
 
 
 def change_comment(old: list[str], new: list[str], run_url: str) -> str | None:
