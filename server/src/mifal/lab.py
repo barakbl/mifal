@@ -701,7 +701,8 @@ def set_tickets(
 
 def replace_ticket(engine: Engine, experiment_id: int, ticket: int, reason: str) -> dict[str, Any] | None:
     """A ticket is left out (a side failed twice): it stays in the list marked with its `reason`, and the first reserve takes
-    its place at the end of the list. Returns the ticket that came in, or None when no reserve is left. Idempotent for a ticket
+    its place at the end of the list. A reserve ticket that the original, another replication or the Explore it came from holds
+    meanwhile is dropped, not used. Returns the ticket that came in, or None when no reserve is left. Idempotent for a ticket
     already left out. Only code calls this (no route)."""
     with _LOCK, Session(engine) as s:
         row = s.get(LabExperimentRow, experiment_id)
@@ -717,7 +718,9 @@ def replace_ticket(engine: Engine, experiment_id: int, ticket: int, reason: str)
         if mine.get("left_out"):
             return None
         mine["left_out"] = reason
-        spare = raw.get("reserve") or []
+        # a reserve ticket is in no list until it takes a place, so another replication may have picked it meanwhile
+        blocked = _excluded(list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == row.repo)).all()), row)
+        spare = [e for e in raw.get("reserve") or [] if e.get("ticket") not in blocked]
         taken = spare.pop(0) if spare else None
         if taken is not None:
             entries.append(taken)

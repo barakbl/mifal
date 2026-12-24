@@ -74,6 +74,7 @@ paths:
                     b: {basis: history, usd: 1.2, minutes: 8, samples: 12}
                   text: 'about $48 and 5.3 hours, from 12 past Planner steps'
                 progress: {tickets: 20, counted: 0, left_out: 0}
+                self_check: same_against_same
                 limit_note: The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it.
         '422': {$ref: '#/components/responses/Error'}
   /api/repos/{repo}/lab/experiments/{id}:
@@ -167,6 +168,7 @@ components:
         progress:
           type: [object, 'null']
           properties: {tickets: {type: integer}, counted: {type: integer}, left_out: {type: integer}}
+        self_check: {type: string, description: 'same_against_same for the self-check, else empty'}
         limit_note: {type: [string, 'null']}
     Estimate:
       type: object

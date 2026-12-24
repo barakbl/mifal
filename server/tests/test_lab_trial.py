@@ -4,7 +4,10 @@ request. Small repos and run records are built under `tmp_path`; the loop `mifal
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
+import shutil
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -15,7 +18,7 @@ from lab_helpers import REPO, approved, commit, git, prompt_text, write_run
 from sqlmodel import Session, select
 from timing import StillClock
 
-from mifal import features, lab, lab_bench, lab_budget, lab_trial, lab_verdict
+from mifal import features, lab, lab_bench, lab_budget, lab_copy, lab_trial, lab_verdict
 from mifal.db import IssueRow, LabSpendRow, RunRow
 from mifal.home import Home, home_dir
 from mifal.lab_runner import LabStop
@@ -166,6 +169,24 @@ def make(tmp_path: Path, monkeypatch, tickets: int = 40) -> tuple[Harness, World
     return h, world, agent
 
 
+def plain_copies(monkeypatch, tmp_path: Path) -> None:
+    """Two folders instead of a git clone for each of 60 sides: the order and the counts of a long Trial do not depend on the
+    copy (the tests of the request and of what a Trial leaves behind use the real one), and 60 clones are what a delayed run
+    could not finish in time."""
+
+    @contextlib.asynccontextmanager
+    async def plain(source, entry, *, base=None):
+        root = Path(tempfile.mkdtemp(dir=tmp_path))
+        (root / "repo").mkdir()
+        (root / "step").mkdir()
+        try:
+            yield lab_copy.Copy(root=root, repo=root / "repo", step=root / "step")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    monkeypatch.setattr(lab_copy, "clean_copy", plain)
+
+
 def trial(h: Harness, **kw: Any) -> int:
     plan: dict[str, Any] = {"tickets": 10, "looks": [10], "min_difference": None, "budget_usd": 100, "main_measure": "file_match"}
     plan.update(kw)
@@ -176,8 +197,10 @@ def state(h: Harness, i: int) -> str:
     return lab.get_row(h.engine, i).state
 
 
-async def until(pred, what: str):
-    await wait_for(pred, describe=lambda: what)
+async def until(pred, what: str, timeout: float = 30.0):
+    # every poll is a turn of the event loop, and a delayed turn (`-p chaos`) blocks the loop the Trial runs on: a poll every
+    # 5 ms made a slow run slower still. 50 ms is far below what any wait here needs.
+    await wait_for(pred, timeout=timeout, interval=0.05, describe=lambda: what)
 
 
 def jobs(h: Harness, i: int) -> dict[str, tuple[str, float | None]]:
@@ -199,12 +222,14 @@ SIDE = {"a": SONNET, "b": OPUS}
 # -- the whole way -----------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.timeout(240)
 def test_a_trial_of_30_tickets_goes_from_approve_to_counted_and_every_side_runs_once_in_the_stored_order(tmp_path, monkeypatch):
     async def main():
         h, world, agent = make(tmp_path, monkeypatch, tickets=40)
+        plain_copies(monkeypatch, tmp_path)
         i = trial(h, tickets=30, looks=[10, 20, 30])
         await h.rt.start()
-        await until(lambda: state(h, i) == "counted", "the Trial counts")
+        await until(lambda: state(h, i) == "counted", "the Trial counts", timeout=200)  # 60 jobs: a delayed run needs a minute or two
         row = lab.get_row(h.engine, i)
         raw = lab.ticket_list(row)
         entries = raw["tickets"]
@@ -682,7 +707,8 @@ def _snapshot(h: Harness) -> dict[str, Any]:
     with Session(h.engine) as s:
         runs = sorted((r.ticket, r.seq, r.status) for r in s.exec(select(RunRow)).all())
         issues = sorted(r.number for r in s.exec(select(IssueRow)).all())
-    columns = board.build_board(h.project, h.engine, h.rt, "default").model_dump(mode="json")
+    built = board.build_board(h.project, h.engine, h.rt, "default").model_dump(mode="json")
+    columns = {"columns": built["columns"], "cards": built["cards"]}  # not `runtime`: it holds the free disk space, which moves
     return {
         "runs": runs, "issues": issues, "tickets": h.paths.list_tickets(), "github": [list(getattr(h.gh, "calls", []))],
         "brain": (home_dir() / "brain").exists(), "board": columns,
@@ -813,6 +839,31 @@ def test_the_pick_keeps_a_reserve_that_counts_as_used_only_when_it_takes_a_place
     assert lab.ticket_uses(h.engine, REPO)[spare[0]] == {"explore": 0, "trial": 1}
     assert [e["ticket"] for e in lab.ticket_list(after)["reserve"]] == spare[1:]
     assert row.id == after.id
+
+
+def test_a_reserve_ticket_another_replication_picked_meanwhile_is_dropped_not_used(tmp_path, monkeypatch):
+    h, world, agent = make(tmp_path, monkeypatch, tickets=20)
+    original = trial(h, tickets=10)
+    lab.set_tickets(h.engine, original, list(range(1, 11)), seed=1)
+    lab.finish(h.engine, original, "clear", {})
+
+    def replication() -> int:
+        i = lab.create(h.engine, REPO, {"replicates": original}, "owner").id
+        lab.submit(h.engine, REPO, i, "owner")
+        lab.approve(h.engine, REPO, i, "owner")
+        return i
+
+    a, b = replication(), replication()
+    lab.set_tickets(h.engine, a, list(range(11, 21)), seed=2, reserve=[21, 22, 23])
+    lab.set_tickets(h.engine, b, [21, *range(24, 33)], seed=3)  # B picked A's first reserve ticket: it is in no list of A
+    taken = lab.replace_ticket(h.engine, a, 11, "side A failed twice")
+    assert taken is not None and taken["ticket"] == 22  # 21 is B's: it is dropped, and 22 takes the place
+    after = lab.ticket_list(lab.get_row(h.engine, a))
+    assert [e["ticket"] for e in after["tickets"]][-1] == 22 and [e["ticket"] for e in after["reserve"]] == [23]
+    assert lab.replace_ticket(h.engine, a, 12, "side A failed twice")["ticket"] == 23
+    assert lab.replace_ticket(h.engine, a, 13, "side A failed twice") is None  # the reserve ran out: nothing of B's is pulled in
+    mine = {e["ticket"] for e in lab.ticket_entries(lab.get_row(h.engine, a))}
+    assert not mine & {e["ticket"] for e in lab.ticket_entries(lab.get_row(h.engine, b))}
 
 
 def test_first_side_is_seeded_and_stable():
