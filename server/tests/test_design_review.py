@@ -103,7 +103,7 @@ def test_a_review_runs_both_reviewers_and_the_findings_become_pins(tmp_path):
         state = rv.review_state(n, "a", "v1")
         assert state.review is not None and state.review.status == "done" and state.review.id == "r1"
         assert [(r.agent, r.status) for r in state.review.reviewers] == [("ui", "succeeded"), ("ux", "succeeded")]
-        assert state.shots.status == "ok" and len(state.shots.shots) == 12  # three screens x states x 2 x 2: 2 + 1 states
+        assert state.shots.status == "ok" and len(state.shots.shots) == 15  # 3 screens x states x (360 light and dark, desktop light and dark, iphone-open light)
         assert len(state.findings) == 4
         assert {p.source for p in state.findings} == {"ui", "ux"}
         assert all(p.status == "proposed" and p.review == "r1" and p.severity for p in state.findings)
@@ -133,6 +133,11 @@ def test_the_reviewers_get_the_screenshots_the_brief_and_no_browser(tmp_path):
         root = design_of(h, n) / "shots" / "a" / "v1"
         assert str(root / "360-dark" / "main-screen--empty.png") in prompt
         assert str(root / "desktop-light" / "detail--default.png") in prompt
+        # #1377: the open iPhone is listed with its shot, and a finding may name it
+        assert str(root / "iphone-open-light" / "detail--default.png") in prompt
+        assert "`iphone-open`" in prompt and "951 x 669" in prompt and "pointer: coarse" in prompt
+        assert "`360`, `iphone-open` or `desktop`" in prompt
+        assert dr.REVIEW_SCHEMA["properties"]["findings"]["items"]["properties"]["viewport"]["enum"] == ["360", "iphone-open", "desktop"]
         assert "## Brief" in prompt and "Main screen" in prompt and "`Decided:`" in prompt
         await h.rt.stop()
 
@@ -238,7 +243,7 @@ def test_taking_the_shots_on_demand_and_retaking(tmp_path):
         assert rv.take_shots(n, "a", "v1").status == "running"  # one at a time
         await db.drain()
         first = rv.shots_state(n, "a", "v1")
-        assert first.status == "ok" and len(first.shots) == 12
+        assert first.status == "ok" and len(first.shots) == 15
         rv.take_shots(n, "a", "v1")
         await db.drain()
         assert rv.shots_state(n, "a", "v1").made_at >= first.made_at

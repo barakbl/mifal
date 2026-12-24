@@ -33,7 +33,42 @@ complete.
 Server tests retry once inside CI (`--reruns 1`); the repo's `mifal-test.sh` runs `pytest -n auto --reruns 1 --reruns-delay 1 --rerun-except Timeout`, so mifal's Tests step retries once too. mifal reads the JUnit
 report and records every retried test as a flake (`docs/flaky-tests.md`). Web tests have no retries.
 
-Python is linted with ruff (pyflakes rules `F` only, config in `server/pyproject.toml`; test files ignore F401/F811 because pytest fixtures are imported and used as parameters). Python has no type checker. e2e (Playwright) is not part of the required checks; the one exception is the `phone-audit` job, which `test` needs (`docs/phone-audit.md`).
+Python is linted with ruff (pyflakes rules `F` only, config in `server/pyproject.toml`; test files ignore F401/F811 because pytest fixtures are imported and used as parameters). Python has no type checker. e2e (Playwright) is not part of the required checks; the one exception is the `phone-audit` job, which `test` needs (`docs/phone-audit.md`). The rest of the browser suite runs at night (next section).
+
+## Browser tests at night
+
+The browser suite (`web/e2e`, about 640 tests, 22 minutes with 3 workers) runs **only here**, never on a pull request:
+nobody ran it for weeks and 12 desktop tests broke unseen (#1391).
+
+| What | Where | When |
+|---|---|---|
+| Server and web unit tests, lint | `ci.yml`: `server (N)`, `web (N)`, `lint`; `test` is the required one | every pull request |
+| The phone audit (`phone-audit` project) | `ci.yml`: `phone-audit-run`, `phone-audit` | pull requests that change `web/`; **required**: `test` needs `phone-audit` |
+| The rest of the browser suite: projects `desktop-chromium` and `mobile` | `e2e-night.yml` | every night at 04:17 UTC, and by hand |
+| The browser tests **near the change** | the ticket's own run (Coder, reviewers): single files such as `npx playwright test --project=desktop-chromium e2e/overview.spec.ts` | while a ticket is built |
+
+**A ticket never runs the whole browser suite.** It runs the specs near its change, one file at a time; the night job runs
+the rest. A ticket that breaks a distant spec shows up the next morning in the night issue, not in the pull request.
+
+`e2e-night.yml` has a `schedule` and a `workflow_dispatch` trigger and **no `pull_request`**; none of its jobs is a
+required check (`server/tests/test_e2e_night_workflow.py` reads the file for this). Start it by hand with
+`gh workflow run e2e-night.yml -R barakbl/mifal` (it can only be started once the file is on `main`).
+
+- **The parts.** Six jobs `e2e (<project> N/M)`: `desktop-chromium` in four, `mobile` in two (`--shard`), two workers each,
+  one retry, and a Playwright limit of 14 minutes inside the job's 20, so a part that hangs still writes its report.
+  Every part has its own ports and temp folder (`MIFAL_PORT_BASE`, `MIFAL_TEST_TMP`), so a run on the Mac never meets a
+  mifal run on 8790/8791. With `CI_RUNS_ON` set the parts run one after another on the one runner, about an hour; a
+  pull request's CI waits behind them. Change the matrix when a part takes more than 15 minutes.
+- **The artifacts.** Per part, always: `e2e-night-json-<project>-<N>` (the JSON report) and `e2e-night-report-<project>-<N>`
+  (the HTML report, and `test-results/` with the screenshots, traces and videos of the failures).
+- **The issue.** The job `e2e-night-issue` runs `scripts/e2e_night.py` after the parts. There is **one** issue, found by
+  the marker `<!-- e2e-night -->` among the open issues of `github-actions[bot]`. A red night opens it with the failing tests
+  (at most 50) and the link to the run; the next red night replaces its body and comments only when the list changed
+  (new, fixed); a green night comments and closes it. A test that passed on its retry is listed apart and is not red.
+  A night that **broke** (a part wrote no report, ran no test, or reported an error such as the global timeout) is never
+  green: it opens or updates the issue, names the broken parts, keeps the earlier list as "last known" and never closes it.
+  Only a run on `main` writes the issue; a manual run on a branch prints what it would do (`--dry-run`).
+- **Without the marker `mifal:`.** mifal keeps issues with a `<!-- mifal:… -->` marker out of Triage; this one has to be seen.
 
 ## CI is part of the run
 

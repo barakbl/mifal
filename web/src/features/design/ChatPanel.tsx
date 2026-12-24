@@ -11,12 +11,13 @@ import { cn } from '@/lib/utils'
 import { useRepoId } from '@/lib/repo'
 import { PublishPageButton } from '@/features/publish/PublishPageButton'
 import { BringSelect } from './BringSelect'
+import { viewportLabel } from './pins'
 
 function elementChip(m: ChatMessage): string | null {
   const el = m.element
   if (!el) return null
   const where = [el.screen, el.state].filter(Boolean).join(' · ')
-  return [el.label || el.text || el.selector, where, el.viewport === '360' ? 'phone' : 'desktop', el.theme].filter(Boolean).join(' · ')
+  return [el.label || el.text || el.selector, where, viewportLabel(el.viewport, el.viewport === '360' ? 'phone' : 'desktop'), el.theme].filter(Boolean).join(' · ')
 }
 
 /** One suggestion: an editable line and "Add to changes". Added ones show as added. */

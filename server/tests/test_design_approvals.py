@@ -408,7 +408,7 @@ def test_finish_writes_the_approved_screenshots_of_each_screen(tmp_path):
         entry = da.approved(design_of(h, n), "a")["Detail"]
         assert entry["version"] == "v1" and set(entry["shots"]) == {
             "360-light/detail--default.png", "360-dark/detail--default.png", "desktop-light/detail--default.png",
-            "desktop-dark/detail--default.png",
+            "desktop-dark/detail--default.png", "iphone-open-light/detail--default.png",
         }
         assert da.missing_files(design_of(h, n), "a") == []
         (design_of(h, n) / "shots" / "a" / "v1" / "360-light" / "detail--default.png").unlink()
@@ -432,6 +432,12 @@ def test_finish_writes_the_approved_screenshots_of_each_screen(tmp_path):
 
 def _shot(screen, viewport, theme="light", state="", reached=True):
     return {"screen": screen, "state": state, "viewport": viewport, "theme": theme, "file": f"{screen}.png", "reached": reached}
+
+
+def test_the_open_iphone_shot_comes_after_the_other_two_and_a_gap_on_it_is_named(tmp_path):
+    shots_ = [_shot("A", "iphone-open"), _shot("A", "360", "dark"), _shot("A", "desktop"), _shot("A", "360")]
+    assert [(s["viewport"], s["theme"]) for s in dr.coverage_first(shots_)][:3] == [("desktop", "light"), ("360", "light"), ("iphone-open", "light")]
+    assert dr.coverage_gaps(shots_, tmp_path, set()) == [("A", "desktop"), ("A", "360"), ("A", "iphone-open")]
 
 
 def test_coverage_gaps_name_the_screens_with_no_seen_shot_per_viewport(tmp_path):
@@ -521,3 +527,79 @@ def test_a_review_that_saw_no_desktop_shot_of_a_screen_is_run_again_with_the_mis
         await h.rt.stop()
 
     run(main())
+
+
+# -- #1377: a version shot before the open iPhone existed --------------------------------------------------------
+
+def _version_shots(design, version: str, *, touch: bool, iphone: bool, brighter: bool = False) -> None:
+    """The shots of one version of option `a`: 360 and desktop in light (and an iPhone one), an index with or without `touch`."""
+    base = shots.ds.shots_dir(design, "a", version)
+    keys = ["360-light", "desktop-light", *(["iphone-open-light"] if iphone else [])]
+    made = []
+    for key in keys:
+        (base / key).mkdir(parents=True, exist_ok=True)
+        _block(base / key / "main--default.png", "RGB", 40 if brighter and key == "360-light" else 0, 60)
+        viewport = key.rsplit("-light", 1)[0]
+        made.append({"screen": "Main", "state": "", "viewport": viewport, "theme": "light", "file": "main--default.png", "reached": True})
+    index = {"status": "ok", "error": "", "shots": made, "made_at": "t"}
+    if touch:
+        index["touch"] = True
+    shots.write_index(design, "a", version, index)
+
+
+def _approved_on(design, version: str) -> None:
+    index = shots.read_index(design, "a", version)
+    da.write(design, {"a": {"Main": {"version": version, "shots": da._hashes(design, "a", version, index, "Main"), "at": "t"}}})
+
+
+def test_a_missing_iphone_open_shot_is_not_a_change(tmp_path):
+    design = tmp_path / "design"
+    _version_shots(design, "v1", touch=True, iphone=False)
+    _version_shots(design, "v2", touch=True, iphone=True)
+    old, new = shots.ds.shots_dir(design, "a", "v1"), shots.ds.shots_dir(design, "a", "v2")
+    assert not da.shot_changed(old, new, "iphone-open-light/main--default.png")
+    assert da.shot_changed(old, new, "360-light/nothing.png")  # any other missing shot is a change
+
+
+def test_an_unchanged_screen_of_a_version_without_the_iphone_size_keeps_its_approval(tmp_path):
+    design = tmp_path / "design"
+    _version_shots(design, "v1", touch=False, iphone=False)
+    _approved_on(design, "v1")
+    _version_shots(design, "v2", touch=True, iphone=True)
+    assert da.compare_after_apply(design, "a", "v2", "") == []
+    entry = da.approved(design, "a")["Main"]
+    assert entry["version"] == "v2" and "iphone-open-light/main--default.png" in entry["shots"]
+
+
+def test_a_real_change_still_reopens_the_screen_of_an_old_version(tmp_path):
+    design = tmp_path / "design"
+    _version_shots(design, "v1", touch=False, iphone=False)
+    _approved_on(design, "v1")
+    _version_shots(design, "v2", touch=True, iphone=True, brighter=True)
+    assert da.compare_after_apply(design, "a", "v2", "bigger title") == ["Main"]
+    assert da.read(design)["a"]["Main"]["reopened"]["version"] == "v2"
+
+
+def test_an_old_baseline_is_shot_again_with_todays_settings_before_the_comparison(tmp_path, monkeypatch):
+    design = tmp_path / "design"
+    _version_shots(design, "v1", touch=False, iphone=False)
+    from mifal.design_brief import parse_brief_markdown
+
+    brief = parse_brief_markdown("# T\n\n## Screens\n- **Main**\n")
+    monkeypatch.setattr(shots, "SHOOTER", shots_fake)
+    scratch = tmp_path / "scratch"
+    base = run(da.comparable_base(design, "a", "v1", brief, scratch))
+    assert base == scratch / "v1" and (base / "iphone-open-light" / "main--default.png").is_file()
+    assert shots.read_index(design, "a", "v1").get("touch") is None  # the version's own folder is untouched
+    _version_shots(design, "v3", touch=True, iphone=True)
+    assert run(da.comparable_base(design, "a", "v3", brief, scratch)) is None  # a current version is used as it is
+
+
+async def shots_fake(design, option, version, items, out):
+    made = []
+    for item, viewport, theme in shots.matrix(items):
+        folder = out / f"{viewport}-{theme}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / item.file).write_bytes(shots.TINY_PNG)
+        made.append({"screen": item.screen, "state": item.state, "viewport": viewport, "theme": theme, "file": item.file, "reached": True})
+    return made

@@ -21,7 +21,7 @@ All six have touch (`hasTouch`). The iPhone sizes were measured on real screensh
 (`test.skip` on `browserName`), so a run of both projects visits each size once. WebKit needs `cd web && npx playwright install webkit`.
 It runs against the throwaway e2e server (fake GitHub and agents) with
 seeded data (`web/e2e/phone-seed.ts`: cards in several columns, finished runs, a long Daily transcript, long titles; issues 70-89 of
-`alpha` belong to the audit). Per page, size and theme it checks (`web/e2e/phone-audit-rules.ts`):
+`alpha` belong to the audit). Per page, size and theme it checks (`web/e2e/phone-audit-rules.ts`; the in-page layout rules `off-center`, `overlap`, `popup-outside` and `safe-area` live in `server/src/mifal/layout_rules/rules.mjs` and are imported from there, because Design Studio runs the same rules on its demos and on the built app, #1377; the iPhone sizes are in `layout_rules/sizes.json`, and a test fails when the audit's `SIZES`, `mifal.phone_audit` or the studio's shot sizes differ):
 
 | rule | meaning |
 |---|---|

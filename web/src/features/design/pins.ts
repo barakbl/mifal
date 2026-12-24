@@ -132,13 +132,31 @@ export function filterChanges(pins: Pin[], f: ChangeFilters): Pin[] {
 
 // -- the focus view's URL (docs/design-studio.md, "Focus view") ----------------------------------------------------
 
-export type FocusView = 'phone' | 'desktop'
+export type FocusView = 'phone' | 'iphone-closed' | 'iphone-open' | 'desktop'
+/** The size a change or a chat question is made at: the shot viewport names, plus the iPhone closed (no shots, no checks). */
+export type PinViewport = '360' | 'iphone-closed' | 'iphone-open' | 'desktop'
+/**
+ * The four sizes of the focus view (#1377), in the order of the toolbar. `phone` and `desktop` fill the area (the phone's
+ * frame is 360 px wide, the desktop's is 1280 px wide and scaled down on a phone); the iPhone sizes are a fixed frame
+ * (iPhone Duo: closed 466 x 678, open 951 x 669) that is centred and scaled down to fit both width and height. The frame
+ * is sized only: the viewer's own pointer decides what `pointer: coarse` does.
+ */
+export const FOCUS_VIEWS: { view: FocusView; viewport: PinViewport; label: string; width: number; height: number | null }[] = [
+  { view: 'phone', viewport: '360', label: 'Phone', width: 360, height: null },
+  { view: 'iphone-closed', viewport: 'iphone-closed', label: 'iPhone closed', width: 466, height: 678 },
+  { view: 'iphone-open', viewport: 'iphone-open', label: 'iPhone open', width: 951, height: 669 },
+  { view: 'desktop', viewport: 'desktop', label: 'Desktop', width: 1280, height: null },
+]
+/** The iPhone sizes by name ("iPhone open"); `other` is what the list showed before for the two older sizes ("360", "phone"). */
+export const viewportLabel = (viewport: string | undefined, other: string): string =>
+  FOCUS_VIEWS.find((v) => v.viewport === viewport && v.view.startsWith('iphone'))?.label ?? other
+
 export type FocusTheme = 'light' | 'dark'
 export interface FocusParams { option: string; version: string; view: FocusView; theme: FocusTheme; screen: string; state: string }
 export const FOCUS_DEFAULTS: FocusParams = { option: '', version: '', view: 'phone', theme: 'light', screen: '', state: '' }
 
 /** The shot viewport a focus view corresponds to. */
-export const viewportOf = (view: FocusView): '360' | 'desktop' => (view === 'phone' ? '360' : 'desktop')
+export const viewportOf = (view: FocusView): PinViewport => FOCUS_VIEWS.find((v) => v.view === view)?.viewport ?? 'desktop'
 
 /** The focus view's state from its query string; an unknown value falls back to its default. */
 export function parseFocusSearch(search: URLSearchParams): FocusParams {
@@ -146,7 +164,7 @@ export function parseFocusSearch(search: URLSearchParams): FocusParams {
   const option = /^[a-z]$/.test(get('option')) ? get('option') : ''
   const version = /^v[1-9][0-9]{0,3}$/.test(get('version')) ? get('version') : ''
   return {
-    option, version, view: get('view') === 'desktop' ? 'desktop' : 'phone', theme: get('theme') === 'dark' ? 'dark' : 'light',
+    option, version, view: FOCUS_VIEWS.find((v) => v.view === get('view'))?.view ?? 'phone', theme: get('theme') === 'dark' ? 'dark' : 'light',
     screen: get('screen').slice(0, 200), state: get('state').slice(0, 200),
   }
 }

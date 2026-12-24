@@ -1,0 +1,60 @@
+openapi: 3.1.0
+info:
+  title: Design Studio iPhone sizes
+  version: '1377'
+paths:
+  /api/repos/{repo}/issues/{number}/design/options/{option}/versions/{version}/pins:
+    post:
+      summary: Add a change at a size (viewport enum widened)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+        - {name: option, in: path, required: true, schema: {type: string}}
+        - {name: version, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                selector: {type: string, maxLength: 300}
+                rx: {type: number, minimum: 0, maximum: 1}
+                ry: {type: number, minimum: 0, maximum: 1}
+                text: {type: string, maxLength: 1000}
+                screen: {type: string}
+                state: {type: string}
+                viewport: {type: string, enum: ['', '360', iphone-closed, iphone-open, desktop]}
+            example: {selector: '#save', rx: 0.5, ry: 0.5, text: Centre the label, screen: Main, state: Empty, viewport: iphone-open}
+      responses:
+        '201':
+          description: The new change
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  viewport: {type: string}
+                  status: {type: string}
+              example: {id: p3, viewport: iphone-open, status: approved}
+  /api/repos/{repo}/issues/{number}/design/options/{option}/versions/{version}/screenshots/{viewport}/{theme}/{name}:
+    get:
+      summary: One screenshot (iphone-open exists in light only)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+        - {name: option, in: path, required: true, schema: {type: string}}
+        - {name: version, in: path, required: true, schema: {type: string}}
+        - {name: viewport, in: path, required: true, schema: {type: string, enum: ['360', iphone-open, desktop]}, example: iphone-open}
+        - {name: theme, in: path, required: true, schema: {type: string, enum: [light, dark]}, example: light}
+        - {name: name, in: path, required: true, schema: {type: string}, example: main--empty.png}
+      responses:
+        '200':
+          description: PNG
+          content:
+            image/png:
+              schema: {type: string, contentEncoding: binary}
+              example: (binary)
+        '404':
+          description: No such shot

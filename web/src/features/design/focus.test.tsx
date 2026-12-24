@@ -120,6 +120,20 @@ describe('the toolbar', () => {
     expect(where).not.toContain('view=')
   })
 
+  it('offers the four sizes, each in the URL', async () => {
+    renderPage()
+    await screen.findByTestId('demo-frame')
+    const group = screen.getByRole('group', { name: 'View' })
+    expect(within(group).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Phone', 'iPhone closed', 'iPhone open', 'Desktop'])
+    for (const [view, width] of [['iphone-closed', '466px'], ['iphone-open', '951px']] as const) {
+      await userEvent.click(screen.getByTestId(`view-${view}`))
+      expect(screen.getByTestId('focus-area')).toHaveAttribute('data-view', view)
+      expect(screen.getByTestId(`view-${view}`)).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByTestId('demo-frame').style.width).toBe(width)
+      expect(where).toContain(`view=${view}`)
+    }
+  })
+
   it('reopens the same view from a link', async () => {
     renderPage('/r/test/design/9/view?option=a&version=v1&view=desktop&theme=dark&screen=Main&state=Empty')
     const frame = await screen.findByTestId('demo-frame')
@@ -183,6 +197,23 @@ describe('the inspector', () => {
     await waitFor(() => expect(m.sendDesignChat).toHaveBeenCalledWith('test', 9, 'a', 'v2', 'Bigger?', undefined, expect.objectContaining({
       screen: 'Main', state: 'Empty', viewport: 'desktop', theme: 'dark',
     })))
+  })
+
+  it('a change made at iPhone open keeps that size, and the list and the chat name it', async () => {
+    const made = pin('p1', { viewport: 'iphone-open', screen: 'Main', state: 'Empty' })
+    m.addPin.mockResolvedValue(made)
+    m.listPins.mockResolvedValue([made])
+    renderPage('/r/test/design/9/view?option=a&version=v2&view=iphone-open&screen=Main&state=Empty')
+    await screen.findByTestId('demo-frame')
+    expect(screen.getByTestId('view-iphone-open')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('focus-area')).toHaveAttribute('data-view', 'iphone-open')
+    expect(screen.getByTestId('demo-frame').style.width).toBe('951px')
+    await userEvent.click(screen.getByTestId('inspect-toggle'))
+    fromFrame(elementClick)
+    await userEvent.type(await screen.findByTestId('inspector-text'), 'Keep the menu on the screen')
+    await userEvent.click(screen.getByTestId('inspector-request'))
+    await waitFor(() => expect(m.addPin).toHaveBeenCalledWith('test', 9, 'a', 'v2', expect.objectContaining({ viewport: 'iphone-open' })))
+    expect(await screen.findByTestId('pin-where-p1')).toHaveTextContent('Main · Empty · iPhone open')
   })
 
   it('Request change adds an item at that element and opens the changes list', async () => {

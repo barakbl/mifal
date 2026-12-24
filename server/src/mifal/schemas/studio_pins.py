@@ -69,7 +69,8 @@ class AddPinRequest(BaseModel):
     source: Literal["you", "chat"] = "you"
     screen: str = Field("", max_length=200)
     state: str = Field("", max_length=200)
-    viewport: Literal["", "360", "desktop"] = ""
+    #: `iphone-closed` / `iphone-open` (#1377): the sizes of a foldable iPhone, picked in the focus view
+    viewport: Literal["", "360", "iphone-closed", "iphone-open", "desktop"] = ""
     #: the chat message and suggestion this item came from: a suggestion is added once
     from_suggestion: SuggestionRef | None = None
 
@@ -88,7 +89,7 @@ class ChatElement(BaseModel):
     label: str = Field("", max_length=80)
     screen: str = Field("", max_length=200)
     state: str = Field("", max_length=200)
-    viewport: Literal["360", "desktop"] = "desktop"
+    viewport: Literal["360", "iphone-closed", "iphone-open", "desktop"] = "desktop"
     theme: Literal["light", "dark"] = "light"
 
 

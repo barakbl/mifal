@@ -57,6 +57,20 @@ test.describe('design focus view', () => {
     await expect.poll(async () => (await view.getByTestId('focus-frame-box').boundingBox())?.width ?? 0).toBeGreaterThan(700)
     await expect(view).toHaveURL(/view=desktop/)
 
+    // the iPhone sizes (#1377): a fixed frame (466 x 678, 951 x 669 px) centred and scaled down to fit the window, in the URL
+    for (const [id, width] of [['iphone-closed', 466], ['iphone-open', 951]] as const) {
+      await view.getByTestId(`view-${id}`).click()
+      await expect(view.getByTestId('focus-area')).toHaveAttribute('data-view', id)
+      await expect(view).toHaveURL(new RegExp(`view=${id}`))
+      await expect.poll(async () => view.getByTestId('demo-frame').evaluate((f) => (f as HTMLElement).style.width)).toBe(`${width}px`)
+      const box = (await view.getByTestId('focus-frame-box').boundingBox())!
+      const area = (await view.getByTestId('focus-area').boundingBox())!
+      expect(box.width).toBeLessThanOrEqual(area.width + 1)
+      expect(box.height).toBeLessThanOrEqual(area.height + 1)
+      expect(Math.abs(box.x + box.width / 2 - (area.x + area.width / 2))).toBeLessThan(2) // centred
+    }
+    await view.getByTestId('view-desktop').click()
+
     // theme: the demo follows it (mifal's page script flips the demo's own prefers-color-scheme rules)
     await view.getByTestId('theme-dark').click()
     await expect(view).toHaveURL(/theme=dark/)
@@ -124,16 +138,18 @@ test.describe('design focus view', () => {
     expect(await noHorizontalScroll(view)).toBe(true)
     await expectTouchSized(view, ['sheet-handle', 'focus-more-actions', 'inspect-toggle', 'screen-picker', 'focus-back'])
     await view.getByTestId('focus-more-actions').click()
-    await expect(view.getByTestId('focus-view-toggle-menu')).toBeVisible()
+    await expect(view.getByTestId('focus-view-desktop-menu')).toBeVisible()
+    await expect(view.getByTestId('focus-view-iphone-closed-menu')).toBeVisible()
+    await expect(view.getByTestId('focus-view-iphone-open-menu')).toBeVisible()
     await expect(view.getByTestId('focus-theme-toggle-menu')).toBeVisible()
-    await view.getByTestId('focus-view-toggle-menu').click() // Desktop view: 1280 px scaled to fit
+    await view.getByTestId('focus-view-desktop-menu').click() // Desktop view: 1280 px scaled to fit
     await expect(view.getByTestId('focus-area')).toHaveAttribute('data-view', 'desktop')
     await expect.poll(async () => (await view.getByTestId('demo-frame').evaluate((f) => (f as HTMLElement).style.width))).toBe('1280px')
     expect(await noHorizontalScroll(view)).toBe(true)
     await view.getByTestId('focus-more-actions').click()
-    await view.getByTestId('focus-view-toggle-menu').click() // back to Phone view
+    await view.getByTestId('focus-view-phone-menu').click() // back to Phone view
     await expect(view.getByTestId('focus-area')).toHaveAttribute('data-view', 'phone')
-    await expect(view.getByTestId('focus-view-toggle-menu')).toBeHidden()
+    await expect(view.getByTestId('focus-view-phone-menu')).toBeHidden()
     await view.getByTestId('sheet-handle').click()
     await expect(view.getByTestId('changes-panel')).toBeVisible() // the tab it was on
     await expectTouchSized(view, ['panel-tab-chat', 'panel-tab-changes'])
@@ -148,6 +164,18 @@ test.describe('design focus view', () => {
     await expect(view.getByTestId('inspector-box')).toBeVisible()
     await expectTouchSized(view, ['inspector-ask', 'inspector-request'])
     expect(await noHorizontalScroll(view)).toBe(true)
+
+    // iPhone open on a 360 px window: the 951 px frame is scaled to fit, and a change made there keeps its size
+    await view.getByTestId('inspector-text').fill('Keep the menu on the screen')
+    await view.getByTestId('focus-more-actions').click()
+    await view.getByTestId('focus-view-iphone-open-menu').click()
+    await expect(view.getByTestId('focus-area')).toHaveAttribute('data-view', 'iphone-open')
+    await expect.poll(async () => view.getByTestId('demo-frame').evaluate((f) => (f as HTMLElement).style.width)).toBe('951px')
+    await expect.poll(async () => Math.round((await view.getByTestId('focus-frame-box').boundingBox())?.width ?? 0)).toBeLessThanOrEqual(360)
+    expect(await noHorizontalScroll(view)).toBe(true)
+    await view.getByTestId('inspector-request').click()
+    await expect(view.getByTestId('changes-panel')).toContainText('Keep the menu on the screen')
+    await expect(view.getByTestId('changes-panel').locator('li', { hasText: 'Keep the menu on the screen' })).toContainText('iPhone open')
   })
 })
 

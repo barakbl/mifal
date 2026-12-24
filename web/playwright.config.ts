@@ -37,6 +37,8 @@ export default defineConfig({
       MIFAL_BRAIN_DIR: E2E_BRAIN_DIR,
       MIFAL_FAKE_AGENT: E2E_AGENT,
       MIFAL_POLL_INTERVAL_S: '1',
+      // a sub-ticket stacks on a reviewed blocker at once, not after the 15 minutes of production (stacked-umbrella.spec.ts)
+      MIFAL_STACK_WAIT_S: '0',
       MIFAL_TOGGLES_E2E_ADMIN_TOKEN: E2E_TOGGLES_TOKEN,
     },
     reuseExistingServer: !!process.env.E2E_REUSE,

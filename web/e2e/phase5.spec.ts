@@ -6,7 +6,7 @@
 //   20 [fake:risk:high] → high risk badge on the card and the run page
 //   21 [fake:ask]       → Close: nothing to do → issue closed, run succeeded, the card leaves the board
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { api, card, deleteWorkflow, DEV_TEMPLATE_NODES, nodes, readFakeGithub, rp, uniqueName, wp } from './helpers'
+import { api, card, deleteWorkflow, devTemplateNodes, nodes, readFakeGithub, rp, setAutonomy, uniqueName, wp } from './helpers'
 
 interface Summary { ticket: string; seq: number; status: string; risk: { level: string } | null; waiting_step: string | null }
 interface StepRec { id: string; node_name: string; node_type: string; status: string; outcome: string | null; agents: { index: number; status: string }[] }
@@ -37,6 +37,7 @@ test.describe('phase 5', () => {
 
   test('new workflow: pick the Development type, then its template card; the editor shows research and review nodes', async ({ page, request }) => {
     const name = uniqueName('p5tpl').toLowerCase()
+    const templateNodes = await devTemplateNodes(request)
     await page.goto(rp('/workflows'))
     await page.getByTestId('new-workflow-button').click()
     await page.getByTestId('new-workflow-name').fill(name)
@@ -50,12 +51,12 @@ test.describe('phase 5', () => {
     await expect(tpl).toContainText('Development')
     await expect(tpl).toHaveAttribute('data-selected', 'true') // the type's only template is preselected
     await expect(tpl.getByTestId('template-thumbnail')).toBeVisible()
-    await expect(tpl.getByTestId('thumb-node')).toHaveCount(DEV_TEMPLATE_NODES)
+    await expect(tpl.getByTestId('thumb-node')).toHaveCount(templateNodes)
     await tpl.click()
     await page.getByTestId('new-workflow-submit').click()
     await expect(page).toHaveURL(new RegExp(`/workflows/${name}$`))
     try {
-      await expect(nodes(page)).toHaveCount(DEV_TEMPLATE_NODES)
+      await expect(nodes(page)).toHaveCount(templateNodes)
       const canvas = page.getByTestId('editor-canvas')
       await expect(canvas.locator('[data-node-type="research"]')).toHaveCount(1)
       await expect(canvas.locator('[data-node-type="review"]')).toHaveCount(2)
@@ -73,6 +74,8 @@ test.describe('phase 5', () => {
   })
 
   test('[fake:ask]: the card waits in Review with "Questions · 2", answered in the panel it continues to Done', async ({ page, request }) => {
+    // at the default autonomy 3 the Planner's `ask` becomes `code`: only at 1 or 2 does the run wait for the answers
+    await setAutonomy(request, 17, 2)
     await ready(request, 17)
     await page.goto(wp())
     const c = reviewList(page).getByTestId('card-17')
@@ -171,6 +174,7 @@ test.describe('phase 5', () => {
   })
 
   test('Close: nothing to do ends the run without a PR and closes the issue', async ({ page, request }) => {
+    await setAutonomy(request, 21, 2)
     await ready(request, 21)
     await page.goto(wp())
     const c = reviewList(page).getByTestId('card-21')

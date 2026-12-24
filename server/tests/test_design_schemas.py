@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from pathlib import Path
 
 from mifal import design_schemas as dsx
@@ -98,3 +100,17 @@ def test_the_repo_walk_is_done_once_per_ttl(tmp_path, monkeypatch):
     now[0] += dsx._DEFS_TTL_S + 1
     dsx.collect_schemas(root, "invoices")
     assert len(walks) == 2
+
+
+def test_a_pin_and_a_chat_element_may_name_the_foldable_iphone_sizes():
+    """#1377: the focus view offers four sizes; a change made at one keeps it."""
+    from pydantic import ValidationError
+
+    from mifal.schemas import AddPinRequest, ChatElement
+
+    for viewport in ("", "360", "iphone-closed", "iphone-open", "desktop"):
+        assert AddPinRequest(selector="#a", viewport=viewport).viewport == viewport
+    for viewport in ("360", "iphone-closed", "iphone-open", "desktop"):
+        assert ChatElement(selector="#a", viewport=viewport).viewport == viewport
+    with pytest.raises(ValidationError):
+        AddPinRequest(selector="#a", viewport="ipad")

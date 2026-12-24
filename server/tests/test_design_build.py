@@ -902,3 +902,19 @@ def test_a_newly_published_version_reaches_the_next_build_of_an_open_run(tmp_pat
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_change_at_the_open_iphone_keeps_its_size_and_the_apply_prompt_gives_its_pixels(tmp_path):
+    """#1377: the focus view's iPhone sizes: the item keeps `iphone-open` and the designer is told its pixels and touch."""
+    async def main():
+        h, studio, b, n = await built(tmp_path)
+        pin = b.add_pin(n, "a", "v1", AddPinRequest(selector="#main", text="Centre the label", viewport="iphone-open"))
+        assert pin.viewport == "iphone-open" and pin.status == "approved"
+        assert [p.viewport for p in b.list_pins(n, "a", "v1")] == ["iphone-open"]
+        job = b.apply(n, "a", ApplyRequest(version="v1"))
+        await db.drain()
+        prompt = (design_of(h, n) / "jobs" / job.id / "prompt.md").read_text()
+        assert "iphone-open (951 x 669 px, touch)" in prompt
+        await h.rt.stop()
+
+    run(main())

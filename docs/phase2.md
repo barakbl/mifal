@@ -868,6 +868,7 @@ with dirty state; validation inline.
 | `MIFAL_FAKE_GITHUB=<path>` | FakeGitHub persisted at that JSON file (`FakeGitHubState`; PR conversation comments, e.g. feedback replies, are in `pr_comments`) |
 | `MIFAL_FAKE_AGENT=<path>` | FakeAgentRunner with that YAML script |
 | `MIFAL_POLL_INTERVAL_S` | overrides `poll_interval_s` and `idle_poll_interval_s` for the engine only (tests use 1); reported as `RuntimeStatus.poll_interval_override_s` |
+| `MIFAL_STACK_WAIT_S` | overrides the 15 minutes a blocker must have waited before a sub-ticket stacks on it (`stack.STACK_WAIT_S`); the e2e server sets 0 |
 
 ## 16. Build ownership (swarm)
 

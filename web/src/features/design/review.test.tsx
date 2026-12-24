@@ -109,6 +109,28 @@ describe('screenshots', () => {
     expect(screen.getByTestId('shots-viewport-desktop')).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('shows the open iPhone in light only, says so under Dark, and says when a version has none (#1377)', async () => {
+    m.getDesignShots.mockResolvedValue(shots({ shots: [...all, shot({ viewport: 'iphone-open' })] }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-shots'))
+    await userEvent.click(await screen.findByTestId('shots-viewport-iphone-open'))
+    expect(screen.getByTestId('shots-viewport-iphone-open')).toHaveTextContent('iPhone open')
+    expect(screen.getAllByTestId('shot')[0].querySelector('img')).toHaveAttribute('src', expect.stringContaining('/screenshots/iphone-open/light/main-screen--empty.png'))
+    expect(screen.queryByTestId('shots-light-only-note')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('shots-theme-dark'))
+    expect(screen.getByTestId('shots-light-only-note')).toHaveTextContent('Light only')
+    expect(screen.getAllByTestId('shot')).toHaveLength(1) // the light shot, not an empty page
+  })
+
+  it('a version shot before the open iPhone existed says so and offers a retake', async () => {
+    m.getDesignShots.mockResolvedValue(shots({ shots: all }))
+    renderPage()
+    await userEvent.click(await screen.findByTestId('view-shots'))
+    await userEvent.click(await screen.findByTestId('shots-viewport-iphone-open'))
+    expect(screen.getByTestId('shots-size-missing')).toHaveTextContent('Retake to add them')
+    expect(screen.queryAllByTestId('shot')).toHaveLength(0)
+  })
+
   it('opens a shot in a lightbox and retakes them', async () => {
     m.getDesignShots.mockResolvedValue(shots({ shots: all }))
     m.takeDesignShots.mockResolvedValue(shots({ status: 'running' }))

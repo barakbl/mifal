@@ -17,8 +17,10 @@ from typing import Any
 
 from .design_brief import DesignBrief
 from .runtime import design_state as ds
+from .design_layout_checks import SIZES as CHECK_SIZES, Collector, check_page
 from .design_shots import (
-    ORIGIN, ChromiumMissing, PAGE_TIMEOUT_MS, SCAFFOLD_CSS, ShotItem, all_shot_items, demo_router, launched_browser,
+    ORIGIN, PHONE_VIEWPORT_JS, ChromiumMissing, PAGE_TIMEOUT_MS, SCAFFOLD_CSS, ShotItem, all_shot_items, context_options, demo_router,
+    launched_browser,
 )
 
 log = logging.getLogger("mifal.design")
@@ -28,6 +30,8 @@ LAYOUT_JSON = "layout.json"
 VIEWPORTS: dict[str, dict[str, int]] = {"desktop": {"width": 1280, "height": 800}, "phone": {"width": 360, "height": 780}}
 PARALLEL = 8
 DEADLINE_S = 120.0
+#: the layout checks (#1377) have a deadline of their own: when they run out, the other facts are kept
+CHECKS_DEADLINE_S = 90.0
 
 _PROBE_JS = """() => {
   const skip = '[data-mifal-scaffold],.switcher__panel,#state-switcher';
@@ -114,6 +118,14 @@ async def load_facts(design: Path, option: str, version: str, brief: DesignBrief
     return facts
 
 
+def check_warnings(facts: dict[str, Any] | None) -> list[str]:
+    """The layout findings of the facts (`off-center`, `overlap`, `popup-outside`) as one line each, for the warnings of a
+    review and of the split proposal. None or a file from before the checks: none."""
+    from .design_layout_checks import describe
+
+    return [describe(c) for c in (facts or {}).get("checks", []) if isinstance(c, dict)]
+
+
 def _clean(label: str) -> str:
     """`Spark 6` and `Grill me $0.82` are `Spark` and `Grill me`: counts and prices are not names."""
     words = str(label).split()
@@ -133,15 +145,61 @@ def _clean_cell(cell: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def build(items: list[ShotItem], cells: dict[tuple[str, str, str], dict[str, Any]], seconds: float) -> dict[str, Any]:
-    """The `layout.json` document: screens -> states -> sizes -> what is visible."""
+def build(
+    items: list[ShotItem], cells: dict[tuple[str, str, str], dict[str, Any]], seconds: float,
+    checks: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """The `layout.json` document: screens -> states -> sizes -> what is visible, and `checks`: the layout findings
+    (`off-center`, `overlap`, `popup-outside`) with screen, state, size and element (#1377)."""
     screens: dict[str, Any] = {}
     for item in items:
         states = screens.setdefault(item.screen, {"states": {}})["states"]
         states[item.state or "default"] = {
             vp: _clean_cell(cells.get((item.screen, item.state, vp), {})) for vp in VIEWPORTS
         }
-    return {"version": 1, "pages": len(items) * len(VIEWPORTS), "seconds": round(seconds, 1), "screens": screens}
+    return {
+        "version": 1, "pages": len(items) * len(VIEWPORTS), "seconds": round(seconds, 1), "screens": screens,
+        "checks": checks or [],
+    }
+
+
+async def layout_checks(browser: Any, serve: Any, items: list[ShotItem]) -> list[dict[str, str]]:
+    """The layout findings of the demo: every screen x state opened as a touch phone at 360 px and as an open iPhone, with
+    the scaffold hidden. One finding per rule and element. A failure here is logged and gives none (never fails the facts)."""
+    collector = Collector()
+    gate = asyncio.Semaphore(PARALLEL)
+    contexts: dict[str, Any] = {}
+
+    async def one(item: ShotItem, size: str) -> None:
+        async with gate:
+            page = await contexts[size].new_page()
+            try:
+                page.set_default_timeout(PAGE_TIMEOUT_MS)
+                await page.goto(f"{ORIGIN}/index.html{item.hash}", wait_until="load")
+                await page.add_style_tag(content=SCAFFOLD_CSS)
+                await page.evaluate("() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60)))")
+                collector.add(item.screen, item.state, size, await check_page(page))
+            except Exception as exc:  # noqa: BLE001 - one page failing must not stop the others
+                log.info("layout check of %s at %s failed: %s", item.file, size, exc)
+            finally:
+                await page.close()
+
+    try:
+        for size in CHECK_SIZES:
+            contexts[size] = await browser.new_context(**context_options(size, "light"))
+            await contexts[size].route("**/*", serve)
+            await contexts[size].add_init_script(PHONE_VIEWPORT_JS)  # as the shots do: a demo without the tag is judged at the phone's width
+        await asyncio.wait_for(
+            asyncio.gather(*[one(i, size) for size in CHECK_SIZES for i in items]), timeout=CHECKS_DEADLINE_S,
+        )
+    except (asyncio.TimeoutError, TimeoutError):
+        log.info("layout checks ran out of time: the findings so far are kept")
+    except Exception:  # noqa: BLE001
+        log.exception("layout checks failed")
+    finally:
+        for ctx in contexts.values():
+            await ctx.close()
+    return collector.findings()
 
 
 async def extract_facts(design: Path, option: str, version: str, brief: DesignBrief) -> dict[str, Any]:
@@ -177,4 +235,5 @@ async def extract_facts(design: Path, option: str, version: str, brief: DesignBr
         finally:
             for ctx in contexts.values():
                 await ctx.close()
-    return build(items, cells, time.monotonic() - start)
+        checks = await layout_checks(browser, serve, items)
+    return build(items, cells, time.monotonic() - start, checks)
