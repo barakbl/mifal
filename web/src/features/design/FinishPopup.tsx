@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { DisabledReason } from '@/components/hint'
 import type { FinishGate, Pin, ScreensState } from '@/lib/api/types'
-import { approvable, approvedTotal, cardsOf } from './approveModel'
+import { approvable, approvedTotal, cardsOf, failLine, statesWithoutShot } from './approveModel'
 import { ApplyFirst, DroppedLine } from './DropNotices'
 import { DOCS_LIMIT_MB, docsMb, FinishDialog } from './FinishDialog'
 import { useApplyChanges, useDecideFindings, useShotOverride, useUndoDrop } from './hooks'
@@ -94,10 +94,14 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   // a screen with approved changes that are not applied yet is not approved here: they come first (#1413)
   const toApprove = cards.filter((c) => approvable(c) && c.approvedItems === 0)
   const toApply = approvedTotal(cards)
+  // "approved already" is true only when no card waits for a screenshot or an open item
+  const allSettled = cards.every((c) => c.kind === 'approved' || c.kind === 'not-needed')
   const missingShots = gate?.missing_shots ?? []
+  // a version with no screenshots at all: the gate lists nothing, but no screen can be approved
+  const noShots = screens?.shots_status !== undefined && screens.shots_status !== 'ok' ? statesWithoutShot(screens, gate) : 0
   const proposed = pins.filter((p) => p.status === 'proposed')
   const open_ = pins.filter((p) => p.status === 'proposed' || p.status === 'approved')
-  const known = (state.busy ? 1 : 0) + (state.briefApproved ? 0 : 1) + state.openQuestions + toApprove.length + toApply + missingShots.length + open_.length
+  const known = (state.busy ? 1 : 0) + (state.briefApproved ? 0 : 1) + state.openQuestions + toApprove.length + toApply + missingShots.length + noShots + open_.length
   // what the server blocks on that none of the rows above explains
   const other = (gate?.blockers ?? []).filter(() => known === 0)
   // what recommended choices cannot settle (only screens are decided), so the user stays in the fixes
@@ -107,6 +111,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
     ...(state.openQuestions > 0 ? [plural(state.openQuestions, 'open question', 'open questions')] : []),
     ...(toApply > 0 ? [`${plural(toApply, 'approved change', 'approved changes')} to apply`] : []),
     ...(missingShots.length > 0 ? [plural(missingShots.length, 'state with no screenshot', 'states with no screenshot')] : []),
+    ...(noShots > 0 ? [plural(noShots, 'state with no screenshot yet', 'states with no screenshot yet')] : []),
     ...(open_.length > 0 ? [plural(open_.length, 'open change', 'open changes')] : []),
     ...other,
   ]
@@ -169,13 +174,19 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
                     </DisabledReason>
                     <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go(FIX.screens)}>Look at them first</Button>
                   </div>
-                  {many.progress?.failed && <p role="alert" className="text-sm text-status-fail-text">“{many.progress.failed}” could not be approved.</p>}
+                  {many.progress?.failed && <p role="alert" data-testid="fix-approve-failed" className="break-words text-sm text-status-fail-text [overflow-wrap:anywhere]">{failLine(many.progress)}</p>}
                 </Row>
               )}
               {missingShots.length > 0 && (
                 <Row id="shots" title={`${plural(missingShots.length, 'state', 'states')} with no screenshot`}>
                   <MissingShotFix number={number} option={option} version={version} shots={missingShots} />
                   <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go(FIX.shots)}>Fix on the screens</Button>
+                </Row>
+              )}
+              {noShots > 0 && (
+                <Row id="no-shots" title={`${plural(noShots, 'state has', 'states have')} no screenshot yet`}>
+                  <p className="text-sm text-muted-foreground">{screens?.shots_status === 'running' ? 'They are being taken: this window updates by itself.' : 'Run the review or take the screenshots on the Approve step.'}</p>
+                  <Button size="sm" variant="ghost" className="max-md:h-11" onClick={() => go(FIX.shots)}>Open the screens</Button>
                 </Row>
               )}
               {open_.length > 0 && (
@@ -222,7 +233,13 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
               <DialogDescription>Here is what will be decided for you. You can still edit the tickets before they are created.</DialogDescription>
             </DialogHeader>
             <ul data-testid="recommended-list" className="space-y-1.5 text-sm">
-              <li>{toApprove.length > 0 ? `Approve ${plural(toApprove.length, 'screen', 'screens')}: ${toApprove.map((c) => c.screen).join(', ')}.` : 'All screens are approved already.'}</li>
+              <li data-testid="recommended-approve">
+                {toApprove.length > 0
+                  ? `Approve ${plural(toApprove.length, 'screen', 'screens')}: ${toApprove.map((c) => c.screen).join(', ')}.`
+                  : allSettled
+                    ? 'All screens are approved already.'
+                    : 'No screen can be approved yet: they have no screenshots.'}
+              </li>
               {still.length > 0 && (
                 <li data-testid="recommended-still">Still needed from you before you can finish: {still.join(', ')}. Fix them in the list; they are not decided for you.</li>
               )}
@@ -230,7 +247,7 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
             <p data-testid="recommended-cost" className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
               Drafting the split takes a minute or two and counts against the design budget.
             </p>
-            {many.progress?.failed && <p role="alert" className="text-sm text-status-fail-text">“{many.progress.failed}” could not be approved. Nothing else was changed.</p>}
+            {many.progress?.failed && <p role="alert" data-testid="recommended-failed" className="break-words text-sm text-status-fail-text [overflow-wrap:anywhere]">{failLine(many.progress)}</p>}
             <DialogFooter className="max-md:flex-col">
               <Button variant="outline" className="max-md:h-11" disabled={many.running} onClick={() => setStage('fixes')}>Back</Button>
               <Button className="max-md:h-11" data-testid="finish-recommended-go" disabled={many.running || state.busy} onClick={() => void (toApprove.length === 0 && still.length > 0 ? setStage('fixes') : approveAndFinish())}>

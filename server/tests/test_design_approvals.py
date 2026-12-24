@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from PIL import Image
-from test_design_build import built, design_of
+from test_design_build import built, design_of, no_shots
 from test_design_review import COLORS, SCREEN_COLORS, _png, again, asked, fake_shots, reviewed  # noqa: F401  (autouse fixture)
 from test_design_run import run
 
@@ -90,8 +90,9 @@ def test_screens_are_listed_with_four_statuses_and_a_state_can_be_not_needed(tmp
         h, studio, b, n = await built(tmp_path, brief=asked("[fake:blocking]"))
         rv = dr.DesignReview(b)
         assert {x.status for x in rv.screens(n, "a").screens} == {"not reviewed"}
-        with pytest.raises(dr.BadPin, match="screenshots"):
-            _approve(rv, n, "Detail")  # nothing was shot yet
+        no_shots(h, n)  # the build took them: the review below takes them again
+        with pytest.raises(dr.BadPin, match="Detail has no screenshots yet: run the review first, or take the screenshots"):
+            _approve(rv, n, "Detail")
         rv.start(n, "a", "v1")
         await db.drain()
         states = _by_name(rv, n)
@@ -409,6 +410,7 @@ def _apply_with_pin(b, n, text):
 def test_the_designer_names_the_after_shot_for_every_applied_item(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
+        no_shots(h, n)  # the self-check compares with v1's shots when it has some: these are tiny and all alike
         pin, job = _apply_with_pin(b, n, "Make the heading bigger")
         await db.drain()
         item = next(c for c in b.list_pins(n, "a", "v2") if c.id == pin.id)
@@ -424,6 +426,7 @@ def test_the_designer_names_the_after_shot_for_every_applied_item(tmp_path):
 def test_an_item_the_designer_shows_in_no_shot_is_applied_unverified_with_a_reason(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
+        no_shots(h, n)
         pin, job = _apply_with_pin(b, n, "Make the heading bigger [fake:selfcheck-noshot]")
         await db.drain()
         item = next(c for c in b.list_pins(n, "a", "v2") if c.id == pin.id)
@@ -443,6 +446,7 @@ def test_an_item_the_designer_shows_in_no_shot_is_applied_unverified_with_a_reas
 def test_a_verified_applied_pin_cannot_be_patched(tmp_path):
     async def main():
         h, studio, b, n = await built(tmp_path)
+        no_shots(h, n)
         pin, _job = _apply_with_pin(b, n, "Make the heading bigger")
         await db.drain()
         assert next(c for c in b.list_pins(n, "a", "v2") if c.id == pin.id).unverified is False

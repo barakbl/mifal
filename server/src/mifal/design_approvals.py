@@ -26,6 +26,28 @@ from .schemas import DesignBrief, ScreenStateShots, ScreenStatus
 
 #: (ticket, seq, option, version) whose screenshots are being taken by this process
 SHOTS_ACTIVE: set[tuple[str, int, str, str]] = set()
+#: the same keys, each with an event that is set when the pass ends: a review that starts meanwhile waits on it
+_SHOTS_DONE: dict[tuple[str, int, str, str], asyncio.Event] = {}
+
+
+def shots_begin(key: tuple[str, int, str, str]) -> None:
+    """The shots of `key` are being taken. Idempotent: an Apply's retake nests inside the build's own mark."""
+    SHOTS_ACTIVE.add(key)
+    _SHOTS_DONE.setdefault(key, asyncio.Event())
+
+
+def shots_end(key: tuple[str, int, str, str]) -> None:
+    """The pass is over (or failed): wake whoever waits. Always call it in a `finally`; idempotent."""
+    SHOTS_ACTIVE.discard(key)
+    done = _SHOTS_DONE.pop(key, None)
+    if done is not None:
+        done.set()
+
+
+async def shots_wait(key: tuple[str, int, str, str]) -> None:
+    """Return when no pass is taking the shots of `key` (at once when none is: a test may add to the set by hand)."""
+    while (done := _SHOTS_DONE.get(key)) is not None:
+        await done.wait()
 
 #: two shots of a screen are the same when at most this share of the pixels differ by more than TOLERANCE per channel
 TOLERANCE = 8
@@ -149,7 +171,8 @@ def approve(
         raise ApprovalError(f"{screen} is not a screen of the brief")
     index = read_index(design, option, version)
     if index.get("status") != "ok":
-        raise ApprovalError("take the screenshots first: the screen is approved from what it looks like")
+        why = f" ({index['error']})" if index.get("error") else ""
+        raise ApprovalError(f"{screen} has no screenshots yet: run the review first, or take the screenshots{why}")
     shots = _screen_shots(index, screen)
     absent = [
         i.state or "default" for i in items
@@ -248,7 +271,7 @@ async def retake_and_compare(
     """After an Apply: retake the new version's shots (only when a screen is approved) and compare."""
     if not approved(design, option):
         return []
-    SHOTS_ACTIVE.add(key)
+    shots_begin(key)
     try:
         await take_shots(design, option, new_version, brief)
         with tempfile.TemporaryDirectory(prefix="mifal-design-base-") as tmp:
@@ -261,7 +284,7 @@ async def retake_and_compare(
                     bases[old] = base
             return await asyncio.to_thread(compare_after_apply, design, option, new_version, applied, bases)
     finally:
-        SHOTS_ACTIVE.discard(key)
+        shots_end(key)
 
 
 # -- the screens list ----------------------------------------------------------------------------------------

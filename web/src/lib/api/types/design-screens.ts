@@ -1,3 +1,6 @@
+// The Approve step's screens list (#612, #1410).
+import type { ShotsStatus } from './design'
+
 export type ScreenStatusName = 'not reviewed' | 'has open items' | 'approved' | 'not needed'
 export interface ScreenStateShots { state: string; file: string; reached: boolean; override: string }
 /** One screen of the brief on the screens list (#612) */
@@ -16,6 +19,12 @@ export interface ScreenStatus {
 }
 /** The newest approval that dropped changes and was not undone: shown with Undo (#1413) */
 export interface DroppedChanges { batch: string; count: number; screens: string[] }
-export interface ScreensState { screens: ScreenStatus[]; version: string; dropped?: DroppedChanges | null }
+export interface ScreensState {
+  screens: ScreenStatus[]; version: string; dropped?: DroppedChanges | null
+  /** The screenshots of the newest version (absent on an older server: the page then only trusts the finish gate). */
+  shots_status?: ShotsStatus; shots_error?: string
+  /** Any review of the option ended normally; a review of the newest version runs; why its newest review failed. */
+  reviewed?: boolean; review_running?: boolean; review_error?: string
+}
 /** `POST .../screens/approve`: `drop` or `carry` name every open change of the screen the owner saw in the list */
 export interface ApproveScreenExtra { drop?: string[]; carry?: string[]; batch?: string }
