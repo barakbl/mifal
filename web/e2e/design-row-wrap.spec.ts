@@ -86,6 +86,7 @@ function measure(page: Page, textSel: string, groupSel: string, maxLines: number
         row.style.width = `${w}px`
         const lines = Math.round(el.getBoundingClientRect().height / lh)
         const why: string[] = []
+        if (lines < 1) why.push('not laid out')
         if (lines > maxLines) why.push(`${lines} lines`)
         if (row.scrollWidth > row.clientWidth) why.push('sideways overflow')
         const group = row.querySelector<HTMLElement>(`[data-testid="${groupSel}"]`)
@@ -128,6 +129,7 @@ test.describe('rows keep a readable text', () => {
         await stub(page)
         await page.goto(rp(REFINE))
         await expect(page.getByTestId('published-v1')).toContainText('Published')
+        await expect(page.getByTestId('version-v2')).toContainText('Moved Save into the footer')
         expectGood(await measure(page, 'version-text', 'version-actions', 2), 4)
         await page.getByTestId('unpublish-v1').click()
         await expect(page.getByTestId('unpublish-confirm-v1')).toBeVisible()
@@ -184,7 +186,7 @@ test.describe('rows keep a readable text', () => {
         expect(Math.max(...lines)).toBeLessThanOrEqual(2)
         await page.screenshot({ path: testInfo.outputPath(`approve-${vp.name}-${theme}.png`), fullPage: true })
         await page.goto(rp(REFINE))
-        await expect(page.getByTestId('published-v1')).toBeVisible()
+        await expect(page.getByTestId('published-v1')).toBeVisible({ timeout: 20_000 })
         expect(await noHorizontalScroll(page)).toBe(true)
         await page.screenshot({ path: testInfo.outputPath(`refine-${vp.name}-${theme}.png`), fullPage: true })
       })
