@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { ABOVE_TAB_BAR } from '@/components/mobile-tab-bar'
+import { cn } from '@/lib/utils'
 
 interface Props {
   title: string
@@ -19,7 +21,7 @@ export function AiSurface({ title, description, testId, children, footer }: Prop
         <p className="text-sm text-muted-foreground">{description}</p>
       </header>
       <div className="px-4 py-3">{children}</div>
-      {footer && <footer className="sticky bottom-0 rounded-b-xl bg-card px-4 pt-2 pb-4">{footer}</footer>}
+      {footer && <footer className={cn(ABOVE_TAB_BAR, 'sticky bottom-0 rounded-b-xl bg-card px-4 pt-2 pb-4 md:pb-[calc(1rem+var(--safe-bottom))]')}>{footer}</footer>}
     </section>
   )
 }
