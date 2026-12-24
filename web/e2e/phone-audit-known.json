@@ -1292,27 +1292,9 @@
   {
    "route": "/r/:repo/knowledge",
    "size": "iphone-open",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "iphone-open",
    "theme": "light",
    "rule": "off-center",
    "count": 1,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/r/:repo/knowledge",
-   "size": "iphone-open",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
    "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
    "ticket": 1376
   },
@@ -1349,24 +1331,6 @@
    "theme": "light",
    "rule": "overlap",
    "count": 5,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/r/:repo/logs",
-   "size": "iphone-open",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 1,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/r/:repo/logs",
-   "size": "iphone-open",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 1,
    "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
    "ticket": 1376
   },
@@ -1517,15 +1481,6 @@
   {
    "route": "/r/:repo/settings",
    "size": "iphone-open",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 14,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "iphone-open",
    "theme": "light",
    "rule": "off-center",
    "count": 1,
@@ -1543,15 +1498,6 @@
   },
   {
    "route": "/r/:repo/settings",
-   "size": "iphone-open",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 14,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/r/:repo/settings",
    "size": "iphone-open-portrait",
    "theme": "dark",
    "rule": "off-center",
@@ -1562,27 +1508,9 @@
   {
    "route": "/r/:repo/settings",
    "size": "iphone-open-portrait",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 14,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "iphone-open-portrait",
    "theme": "light",
    "rule": "off-center",
    "count": 1,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/r/:repo/settings",
-   "size": "iphone-open-portrait",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 14,
    "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
    "ticket": 1376
   },
@@ -1965,24 +1893,6 @@
    "ticket": 1376
   },
   {
-   "route": "/time",
-   "size": "iphone-open",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/time",
-   "size": "iphone-open",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
    "route": "/toggles",
    "size": "iphone-closed",
    "theme": "dark",
@@ -1997,24 +1907,6 @@
    "theme": "light",
    "rule": "off-center",
    "count": 15,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/toggles",
-   "size": "iphone-open",
-   "theme": "dark",
-   "rule": "touch-target",
-   "count": 2,
-   "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
-   "ticket": 1376
-  },
-  {
-   "route": "/toggles",
-   "size": "iphone-open",
-   "theme": "light",
-   "rule": "touch-target",
-   "count": 2,
    "reason": "iPhone Duo sizes and rules: the page is cleaned in part 2 (#1376)",
    "ticket": 1376
   },
