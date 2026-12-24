@@ -721,6 +721,9 @@ class AgentRequest:
     #: `cwd` must be the copy. Set, the guard replaces every other hook, and there is no web and no plugin. None for every
     #: other agent.
     closed_doors: Any = None
+    #: #1390: the Lab's box (`lab_box.Box`, locked and checked). Set, the agent keeps running on the host, every built-in tool is
+    #: off and the only tools are the box's (`lab_tools`); any other call is refused and counted. None for every other agent.
+    box: Any = None
     #: matching context for the fake runner
     ticket: str = ""
     attempt: int = 1

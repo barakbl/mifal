@@ -2546,6 +2546,90 @@ def lab_decide(
     _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/decide", body)), "Decided")
 
 
+def _run_cancellable(coro: Any) -> Any:
+    """Run a coroutine so that Ctrl-C and SIGTERM cancel it (its `finally` removes the box), then exit 130."""
+
+    async def main() -> Any:
+        task = asyncio.ensure_future(coro)
+        loop = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, task.cancel)
+        try:
+            return await task
+        finally:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                loop.remove_signal_handler(sig)
+
+    try:
+        return asyncio.run(main())
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        fail("interrupted: the box was removed", "mifal lab try-box --check-only", EXIT_INTERRUPTED)
+
+
+def _try_box_text(report: Any) -> list[str]:
+    from . import lab_try
+
+    def row(w: Any) -> str:
+        return f"  {'ok  ' if w.ok else 'FAIL'} {w.name}" + (f": {w.detail}" if not w.ok and w.detail else "")
+
+    out = ["The locked-box check (the box must reach none of these):"]
+    out += [f"  {'ok  ' if w.ok else 'FAIL'} {w.name}: {w.detail}" for w in report.locked]
+    if not report.check_only:
+        out += [f"What worked (agent {report.model or 'unknown'}, {report.turns if report.turns is not None else '?'} turns):"]
+        out += [row(w) for w in report.worked]
+        out += [
+            f"Refused tool calls: {len(report.refused)}" + (f" ({', '.join(report.refused)})" if report.refused else ""),
+            f"Tool calls: {report.calls}, median {report.median_call_s:.2f} s, longest {report.longest_call_s:.2f} s",
+            f"Cost: ${report.cost_usd:.4f} (limit ${lab_try.MAX_USD:g}; not part of any experiment's budget)",
+            f"Trace: {report.trace}",
+        ]
+    out.append(f"Box removed: {'yes' if report.removed else 'NO: run `docker ps -a --filter label=mifal.lab`'}")
+    return out
+
+
+@lab_app.command("try-box")
+@doc(changes="Docker: starts one locked container with the Lab's label and removes it at the end (only containers with that label are ever touched); with the paid form it also runs one agent with a model (at most $1) whose tools work only inside the box; local files: a trace under <mifal home>/lab/try-box", needs="Docker installed and running (image about 400 MB, pulled once), the toggle mifal-1384-lab On; the paid form needs a person (refused inside a mifal agent), --check-only and --dry-run do not", output="text: the five locked-box checks, what worked, refused tool calls, tool-call times, cost, trace path, box removed; --json: {schema, ok, check_only, locked[{check,ok,found}], worked[{check,ok,detail}], refused[], calls, median_call_s, longest_call_s, cost_usd, turns, model, status, error, trace, box_removed}", example="mifal lab try-box --check-only", exit="0 all worked, 1 a check or the task failed, or Docker is missing or not running, 2 bad usage, 5 refused (the Lab is off, or the paid form inside a mifal agent), 130 interrupted")
+def lab_try_box(
+    check_only: Annotated[bool, typer.Option("--check-only", help="Only the free part: start the box and run the locked-box check; no model, no cost.")] = False,
+    dry_run: DryRunOpt = False,
+    home: HomeOpt = None,
+) -> None:
+    """Try the Lab's box: start one locked Docker container, prove it is locked, let one agent do a small task whose tools work only inside it, and remove it."""
+    from . import lab_box, lab_try
+    from .runtime.build import build_agent_runner
+
+    if not check_only and not dry_run:
+        _refuse_for_agents("try-box", "lab")  # a paid model run: only a person starts it
+    _lab_local_gate(home)
+    if dry_run:
+        dry_run_report(lab_try.dry_run_lines(check_only))
+        return
+    h = _open_home(home)
+
+    def say(message: str) -> None:
+        typer.echo(message, err=True)
+
+    try:
+        report = _run_cancellable(lab_try.run_try(h.root, build_agent_runner(), check_only=check_only, say=say))
+    except lab_box.BoxLocked as e:
+        if not cli_json.active():  # the JSON error carries the same words in its message
+            for name, ok, found in lab_box.LockedResult(e.found).lines() if e.found else []:
+                typer.echo(f"  {'ok  ' if ok else 'FAIL'} {name}: {found}", err=True)
+        fail(e.what, e.next, 1, code="box_not_locked")
+    except lab_box.DockerMissing as e:
+        fail(e.what, e.next, 1, code="docker_missing")
+    except lab_box.DockerNotRunning as e:
+        fail(e.what, e.next, 1, code="docker_not_running")
+    except lab_box.BoxError as e:
+        fail(e.what, e.next, 1, code="box_failed")
+    if cli_json.active():
+        cli_json.emit(report.as_dict())
+    else:
+        _print_lines(_try_box_text(report))
+    if not report.ok:
+        raise typer.Exit(1)
+
+
 @app.command("merged")
 @doc(changes="nothing (read-only)", needs="mifal serve running", output="text lines; --json: {schema, tickets[{ticket,title,url,merged_at,...}]}", example="mifal merged --last 5 --repo owner-name", exit="0 ok, 3 mifal serve not reachable, 4 no such repo")
 def merged(

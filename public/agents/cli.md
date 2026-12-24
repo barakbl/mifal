@@ -69,6 +69,7 @@ commands:
   lab approve          Approve a waiting experiment: it starts and its plan is locked (pre-registration).
   lab stop             Stop an experiment with a reason.
   lab decide           Decide what to do with a counted experiment.
+  lab try-box          Try the Lab's box: start one locked Docker container, prove it is locked, let one agent do a small task whose tools work only inside it, and remove it.
   service install      Write the launchd agent and load it (safe to run again).
   service uninstall    Stop the agent and remove its plist.
   service start        Load the agent (says who owns the home when another server runs).
@@ -1344,6 +1345,23 @@ exit: 0 ok, 2 bad usage (unknown decision, no --note), 3 mifal serve not reachab
 changes: the running server: a counted experiment is decided (adopted, rejected or new_experiment) with a note; adopting a clear Trial that no replication confirmed prints a warning and still works
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On; a person (refused inside a mifal agent)
 example: mifal lab decide 3 adopted --note "worth the cost"
+```
+
+## mifal lab try-box
+
+```text
+mifal lab try-box [--check-only] [--dry-run] [--home PATH] [--json]
+Try the Lab's box: start one locked Docker container, prove it is locked, let one agent do a small task whose tools work only inside it, and remove it.
+options:
+  --check-only        Only the free part: start the box and run the locked-box check; no model, no cost.
+  --dry-run           Print what it would do and change nothing.
+  --home        path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json              Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: the five locked-box checks, what worked, refused tool calls, tool-call times, cost, trace path, box removed; --json: {schema, ok, check_only, locked[{check,ok,found}], worked[{check,ok,detail}], refused[], calls, median_call_s, longest_call_s, cost_usd, turns, model, status, error, trace, box_removed}
+exit: 0 all worked, 1 a check or the task failed, or Docker is missing or not running, 2 bad usage, 5 refused (the Lab is off, or the paid form inside a mifal agent), 130 interrupted
+changes: Docker: starts one locked container with the Lab's label and removes it at the end (only containers with that label are ever touched); with the paid form it also runs one agent with a model (at most $1) whose tools work only inside the box; local files: a trace under <mifal home>/lab/try-box
+needs: Docker installed and running (image about 400 MB, pulled once), the toggle mifal-1384-lab On; the paid form needs a person (refused inside a mifal agent), --check-only and --dry-run do not
+example: mifal lab try-box --check-only
 ```
 
 ## mifal service install

@@ -77,7 +77,8 @@ def fake(monkeypatch) -> Fake:
 
 
 @pytest.fixture
-def on():
+def on(monkeypatch):
+    monkeypatch.delenv("MIFAL_AGENT", raising=False)  # a person runs these (the tests may themselves run inside a mifal agent)
     features.set_feature(Home(home_dir()), lab.TOGGLE, "on", by="test")
 
 
@@ -249,3 +250,133 @@ def test_lab_power_is_a_share_for_a_draft_and_none_otherwise():
     assert lab_power({**draft, "main_measure": "cost_usd"}) is None
     assert lab_power({**draft, "tickets": None}) is None
     assert lab_power({"id": 1, "state": "counted"}) is None
+
+
+# ---- mifal lab try-box (#1390) ----
+
+
+class Marker:
+    """A `docker` on PATH that only records that it was run: the refusals must never get here."""
+
+    def __init__(self, tmp_path, monkeypatch, script: str | None = None) -> None:
+        self.dir = tmp_path / "bin"
+        self.dir.mkdir()
+        self.ran = tmp_path / "docker-ran"
+        docker = self.dir / "docker"
+        docker.write_text(script or f"#!/bin/sh\ntouch {self.ran}\nexit 1\n")
+        docker.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{self.dir}:/usr/bin:/bin")
+
+
+class StubRun:
+    """A stand-in for `lab_try.run_try`: records how it was called, answers with a report (or raises)."""
+
+    def __init__(self, report=None, error: Exception | None = None) -> None:
+        from mifal import lab_try
+
+        self.calls: list[dict] = []
+        self.error = error
+        self.report = report or lab_try.TryReport(
+            locked=[lab_try.Worked(n, True, "unreachable") for n in ("the host's home folder", "the Docker socket", "a Claude login", "GitHub", "another internet address")],
+            worked=[lab_try.Worked("right result in the box", True, "x"), lab_try.Worked("a failed run, then a good one", True, "2 runs")],
+            refused=["Bash"], calls=5, median_call_s=0.21, longest_call_s=0.4, cost_usd=0.1234, turns=6, model="claude-sonnet-x", status="ok", trace="/t/trace.jsonl", removed=True,
+        )
+
+    async def __call__(self, home, agents, *, check_only=False, say=None):
+        self.calls.append({"check_only": check_only})
+        if self.error:
+            raise self.error
+        if check_only:
+            self.report.check_only, self.report.worked = True, []
+        return self.report
+
+
+@pytest.fixture
+def stub(monkeypatch) -> StubRun:
+    from mifal import lab_try
+
+    monkeypatch.delenv("MIFAL_AGENT", raising=False)
+    run = StubRun()
+    monkeypatch.setattr(lab_try, "run_try", run)
+    return run
+
+
+def test_try_box_prints_what_worked(on, stub):
+    out = runner.invoke(app, ["lab", "try-box"])
+    assert out.exit_code == 0, (out.stdout, out.stderr)
+    text = out.stdout
+    assert "The locked-box check" in text and "ok   GitHub: unreachable" in text
+    assert "What worked (agent claude-sonnet-x, 6 turns)" in text and "ok   right result in the box" in text
+    assert "Refused tool calls: 1 (Bash)" in text and "median 0.21 s, longest 0.40 s" in text
+    assert "Cost: $0.1234" in text and "Trace: /t/trace.jsonl" in text and "Box removed: yes" in text
+    assert stub.calls == [{"check_only": False}]
+
+
+def test_try_box_check_only_starts_no_agent(on, stub):
+    out = runner.invoke(app, ["lab", "try-box", "--check-only"])
+    assert out.exit_code == 0 and "What worked" not in out.stdout and "Cost" not in out.stdout and "Box removed: yes" in out.stdout
+    assert stub.calls == [{"check_only": True}]
+
+
+def test_try_box_exits_1_when_the_task_did_not_work(on, stub):
+    stub.report.worked[0].ok = False
+    out = runner.invoke(app, ["lab", "try-box"])
+    assert out.exit_code == 1 and "FAIL right result in the box" in out.stdout
+
+
+def test_try_box_dry_run_starts_nothing(on, stub, tmp_path, monkeypatch):
+    docker = Marker(tmp_path, monkeypatch)
+    out = runner.invoke(app, ["lab", "try-box", "--dry-run"])
+    assert out.exit_code == 0 and "dry run: would start one box" in out.stdout and "one agent" in out.stdout and "at most $1" in out.stdout
+    only = runner.invoke(app, ["lab", "try-box", "--check-only", "--dry-run"])
+    assert only.exit_code == 0 and "locked-box check" in only.stdout and "one agent" not in only.stdout
+    assert stub.calls == [] and not docker.ran.exists()
+
+
+def test_a_mifal_agent_cannot_run_the_paid_form(on, stub, tmp_path, monkeypatch):
+    docker = Marker(tmp_path, monkeypatch)
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    out = runner.invoke(app, ["lab", "try-box"])
+    assert out.exit_code == 5 and out.stderr.count("\n") == 1
+    assert out.stderr.startswith("error: `mifal lab try-box` is refused inside a mifal agent") and " next: " in out.stderr
+    assert stub.calls == [] and not docker.ran.exists()  # no `docker`, no model
+
+
+def test_a_mifal_agent_may_check_the_box_and_dry_run(on, stub, monkeypatch):
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    assert runner.invoke(app, ["lab", "try-box", "--check-only"]).exit_code == 0
+    assert stub.calls == [{"check_only": True}]
+    assert runner.invoke(app, ["lab", "try-box", "--dry-run"]).exit_code == 0
+    assert stub.calls == [{"check_only": True}]  # the dry run starts nothing
+
+
+@pytest.mark.parametrize("argv", [[], ["--check-only"], ["--dry-run"], ["--check-only", "--dry-run"]])
+def test_try_box_with_the_lab_off_never_touches_docker(argv, stub, tmp_path, monkeypatch):
+    docker = Marker(tmp_path, monkeypatch)
+    out = runner.invoke(app, ["lab", "try-box", *argv])
+    assert out.exit_code == 5 and out.stderr.strip() == OFF
+    assert stub.calls == [] and not docker.ran.exists()
+
+
+def test_try_box_without_docker_is_one_line(on, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    out = runner.invoke(app, ["lab", "try-box", "--check-only"])
+    assert out.exit_code == 1 and out.stderr.count("\n") == 1
+    assert out.stderr.startswith("error: Docker is not installed. next: install Docker")
+
+
+def test_try_box_with_docker_not_running_is_one_line(on, tmp_path, monkeypatch):
+    Marker(tmp_path, monkeypatch, "#!/bin/sh\necho 'Cannot connect to the Docker daemon' >&2\nexit 1\n")
+    out = runner.invoke(app, ["lab", "try-box", "--check-only"])
+    assert out.exit_code == 1 and out.stderr.count("\n") == 1
+    assert out.stderr.strip() == "error: Docker is not running. next: start Docker, then mifal lab try-box --check-only"
+
+
+def test_try_box_names_what_a_box_could_reach(on, stub):
+    from mifal import lab_box
+
+    names = list(lab_box.CHECK_NAMES)
+    stub.error = lab_box.BoxLocked("the locked-box check failed for: GitHub", {**{n: [] for n in names}, "github": ["github.com"]})
+    out = runner.invoke(app, ["lab", "try-box", "--check-only"])
+    assert out.exit_code == 1 and "FAIL GitHub: github.com" in out.stderr and "error: the locked-box check failed for: GitHub. next: " in out.stderr
+    assert "no agent was started" in out.stderr

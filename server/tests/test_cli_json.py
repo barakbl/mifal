@@ -16,10 +16,10 @@ import typer
 from cli_helpers import add_repo, make_git_repo
 from typer.testing import CliRunner
 
-from mifal import cli, cli_help, cli_json, tailscale
+from mifal import cli, cli_help, cli_json, features, lab, tailscale
 from mifal import issue_client as ic
 from mifal.cli import app
-from mifal.home import dispose_home_engines
+from mifal.home import Home, dispose_home_engines, home_dir
 
 runner = CliRunner()
 EXEMPT = {"completion", "serve", "tui", "phone-audit"}
@@ -244,6 +244,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
     old.mkdir(parents=True, exist_ok=True)
     (old / "a.md").write_text("# A gotcha\n\nbody\n", encoding="utf-8")
     (root / "lab.yaml").write_text("question: Does it?\nbackground: Nothing known\n")
+    features.set_feature(Home(home_dir()), lab.TOGGLE, "on", by="test")  # `lab try-box --dry-run` asks the toggle, not the server
     subprocess.run(["git", "remote", "add", "origin", "https://github.com/acme/proj.git"], cwd=root, capture_output=True)  # `brain remember` names the repo
     return [
         (["version"], {"version": cli.__version__}),
@@ -310,6 +311,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["lab", "approve", "3"], {"ok": True, "id": 3}),
         (["lab", "stop", "3", "--reason", "too costly"], {"ok": True, "id": 3}),
         (["lab", "decide", "3", "adopted", "--note", "good"], {"ok": True, "id": 3, "state": "decided", "warnings": ["not confirmed"]}),
+        (["lab", "try-box", "--dry-run"], {"dry_run": True}),
         (["triage", "list"], {"items": [{"number": 7}]}),
         (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
         (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),
@@ -556,3 +558,35 @@ def test_idea_errors_and_dry_run(fake_client):
         result = runner.invoke(app, [*argv, "--dry-run"])
         assert result.exit_code == 0, (result.stdout, result.stderr)
     assert posted == []
+
+
+def test_try_box_json_documents(monkeypatch, tmp_path):
+    from mifal import lab_box, lab_try
+
+    features.set_feature(Home(home_dir()), lab.TOGGLE, "on", by="test")
+    report = lab_try.TryReport(
+        check_only=True, locked=[lab_try.Worked(label, True, "unreachable") for label in lab_box.CHECK_NAMES.values()], removed=True,
+    )
+
+    async def fine(home, agents, *, check_only=False, say=None):
+        return report
+
+    real = lab_try.run_try
+    monkeypatch.setattr(lab_try, "run_try", fine)
+    document = doc_of(runner.invoke(app, ["lab", "try-box", "--check-only", "--json"]))
+    assert document["ok"] is True and document["box_removed"] is True and len(document["locked"]) == 5 and document["worked"] == []
+    assert set(document) >= {"check_only", "locked", "worked", "refused", "calls", "median_call_s", "longest_call_s", "cost_usd", "trace"}
+
+    async def locked(home, agents, *, check_only=False, say=None):
+        raise lab_box.BoxLocked("the locked-box check failed for: GitHub", {**{n: [] for n in lab_box.CHECK_NAMES}, "github": ["github.com"]})
+
+    monkeypatch.setattr(lab_try, "run_try", locked)
+    result = runner.invoke(app, ["lab", "try-box", "--check-only", "--json"])
+    error = assert_error(result, "box_not_locked", 1)
+    assert "GitHub" in error["message"]
+
+    monkeypatch.setattr(lab_try, "run_try", real)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert_error(runner.invoke(app, ["lab", "try-box", "--check-only", "--json"]), "docker_missing", 1)
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    assert_error(runner.invoke(app, ["lab", "try-box", "--json"]), "agent_refused", 5)

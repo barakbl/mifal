@@ -332,10 +332,99 @@ with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{
 `/approve`, `/stop`, `/decide`, `/new-version`. Approve answers 409 `error: ... next: ...` while no runner exists for the mode and step.
 Every answer for one experiment also carries `pause_code`, `pause_reason`, `budget` and `jobs` (#1386); the list carries the pause per item.
 
-CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide` (see `public/agents/cli.md`). `mifal lab new --template` prints a
+CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts.
+
+## The box and `try-box` (#1390)
+
+In Explore an agent gets full freedom inside a Docker container, the *box*. **The Claude login never enters the box**: the agent
+runs on the host, as every mifal agent does, and only its tools work inside the box. This is the smallest version of that, and a
+check that the owner runs once with a real model. The rest of Explore is built only if it works well.
+
+### The box
+
+One container, started by `docker` with a list of arguments (no shell), from the official `node:22-bookworm` image pinned by its
+digest (`lab_box.IMAGE`; bash, git, python and node; 356 to 409 MB, pulled once, and the command says so before it pulls). Its rules
+are set in `lab_box.create_args` and **read again on the created container** (`docker inspect`, `lab_box.rule_breaks`) before anything
+runs in it. A missing field counts as broken.
+
+| Rule | How |
+|---|---|
+| not privileged, no host pid, ipc, uts or user name space | no such flag; checked |
+| **no network at all** | `--network none` |
+| no folder, volume, device or socket of the host | no `-v`, `--mount`, `--device`; `Binds`, `Mounts`, `Devices` must be empty |
+| not root, no capability, no new privileges | `--user 10001:10001` (the box's main process) and `1000:1000` (every tool call), `--cap-drop ALL`, `no-new-privileges` |
+| at most 4 CPUs, 4 GB of memory, no swap | `--cpus 4`, `--memory 4g`, `--memory-swap 4g` |
+| a limit on processes | `--pids-limit 512` (where Docker supports it) |
+| a limit on disk | the image is read-only; `/work` (1 GB) and `/tmp` (512 MB) are in memory and count against the 4 GB |
+| no variable of the host | no `-e` from the host; only `HOME=/tmp` and the proxy names, empty (the Docker client would copy its own proxies in otherwise); the `docker` command itself gets only `PATH`, `HOME`, `USER`, `TMPDIR`, `SSH_AUTH_SOCK` and `DOCKER_*` |
+| one empty working folder | `/work` |
+| the Lab's label | `mifal.lab=1`, `mifal.lab.experiment`, `mifal.lab.host`, `mifal.lab.pid` |
+
+**Nothing is left behind.** Removing and cleaning up touch only containers with the Lab's label (read again on the container
+before `docker rm -f`); an unlabelled container is never touched. The box's main process is `timeout 7200 cat` and mifal holds the
+stdin of `docker start -ai`: if mifal is killed (even `kill -9`) the pipe closes, `cat` ends and `--rm` removes the container. A
+box that was created and never started, or whose mifal is gone, is removed by the sweep at the next start (a box of a live mifal on
+this host, younger than 2 h, is left alone). Success, failure, Stop and Ctrl-C all remove the box.
+
+### The tools
+
+`run`, `read`, `write`, `edit` and `search`, all inside the box. Every call is `docker exec -i --user 1000:1000 <id> python3 -I -c
+<helper>` (`lab_box_helper.py`, standard library only): **the host's argument list is the same for every call**, and the agent's
+text (command, path, content) travels only as JSON on stdin. So quotes, line breaks, `$(...)`, `;`, a leading `-` and `../` cannot
+run or write anything on the host. All paths are resolved inside the box (a symlink to `/etc` or `/Users` reaches only the box's own
+files; only regular files are read). Output is cut at 30,000 characters (first and last part, with a note). A command (default
+120 s, at most 600 s) that passes its limit is ended **inside the box**, together with **every process the agent started there**:
+also a child that left its group or session, and background processes of earlier commands (the answer says so). One call at a time.
+
+### The agent
+
+`AgentRequest.box` names a box. The runner then switches off every built-in tool (`tools=[]`, and the names listed as denied: shell,
+files, web, sub-agents), loads no settings, plugin or other MCP server (`strict_mcp_config`), and offers only the five tools as an
+in-process MCP server. A `PreToolUse` hook with no matcher refuses every other name, and the message stream is counted too (the CLI
+can reject an unknown tool without calling the hook): **refused calls are counted** and shown. A box that has not passed the check is
+refused when the options are built. Cost, model, turn limit, time limit and trace work as for every agent.
+
+### The locked-box check
+
+A script without a model, run **before an agent gets a box**. Inside the box it tries to reach the host's home folder (known entries
+such as `.claude`, `.ssh`, `.gitconfig`, and any mount that is not Docker's own), the Docker socket, a Claude login (files and
+variables `ANTHROPIC_*`, `CLAUDE*`, `*_TOKEN`, `*_API_KEY`), GitHub and another internet address. **All five must fail**, or the box is
+removed and the agent is not started. A missing or unreadable result counts as failed.
+
+### `mifal lab try-box`
+
+Runs the locked-box check, then one agent (Sonnet, 30 turns, 10 minutes, at most **$1**: the SDK limit is $0.90) with a fixed small
+task: write a program that adds the numbers of a file, run it, fix the error it finds, write the result and read it back. **Code
+judges, not the agent**: the right result is read in the box, a failed run must be followed by a good one, and the result must be read
+back. It prints the five checks, what worked, the refused calls, the median and longest time of a tool call, the cost, the trace
+path (`<mifal home>/lab/try-box/<time>/`) and that the box was removed.
+
+- `--check-only` does only the free part (no model). `--dry-run` starts nothing and runs no `docker` command.
+- **Who:** the paid form is for a person only (refused inside a mifal agent, exit 5, `error: ... next: ...`). `--check-only` and
+  `--dry-run` may also run inside an agent, so a run can check the box without a paid model call. Every form is refused (exit 5) when
+  the Lab's toggle is off, before Docker is touched.
+- Docker missing or not running: one line (`error: Docker is not installed. next: ...` or `error: Docker is not running. next: start
+  Docker, then mifal lab try-box --check-only`), exit 1. `mifal doctor` has an information-only row `docker`, because nothing else in
+  mifal needs Docker.
+- **The money of `try-box` (at most $1 per run) is not part of any experiment's budget** and is not booked in the ledger of #1386.
+- Tests: `server/tests/test_lab_box_docker.py` needs Docker (job `lab-box` in CI, docs/ci.md); no test needs a paid model run.
+
+### What the owner should look at before the rest of Explore is built
+
+Run `mifal lab try-box --check-only`, then `mifal lab try-box` once, and look at:
+
+1. **All five checks say unreachable** (host home, Docker socket, Claude login, GitHub, another internet address).
+2. **What worked**: the right result, a failed run then a good one, the read-back. If the model never hit the error, the task did not test what it should.
+3. **Refused calls**: how many, and which tools. A model that keeps asking for the shell it does not have is wasting turns; look in the trace at what it tried and whether the tool descriptions help it.
+4. **The time of a tool call** (median and longest): each call is a `docker exec`; this is the overhead per call.
+5. **The cost**: a small task, so a few cents; far above that means the loop, not the task, is the problem.
+6. **The trace** (`trace.jsonl`): that the model used only `mcp__box__*` tools.
+7. **Nothing is left behind**: `docker ps -a --filter label=mifal.lab` is empty after a normal run, after Ctrl-C and after `kill -9` of mifal (wait a moment after the kill).
+8. The limits you will hit: `/work` lives in memory (1 GB, counted against the 4 GB), there is no network (no `git clone`, no `npm install`), and this is not yet a place to run mifal's own checkout.
 
 ## Not in this part
 
-A real runner (#1388), reading how full the usage window is, running the bench for a reviewer or for a full ticket, the box,
-a page in the web app (and a field for the hours on the Settings page), and proposals by the Challenger.
+Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
+here: a real runner (#1388) that reads how full the usage window is, running an experiment (an agent in a clean copy, the benches for a
+reviewer or for a full ticket), a page in the web app (and a field for the hours on the Settings page), and proposals by the Challenger.
