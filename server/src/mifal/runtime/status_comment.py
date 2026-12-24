@@ -204,6 +204,14 @@ _REVIEW_HEADINGS = {
     "studio": "mifal is designing this feature in the studio",
     "net": "mifal is building the safety net",
     "web_access": "an agent asks to read a web host",
+    "more_time": "a step used its time and needs a decision",
+}
+
+
+#: #1405: a reply on GitHub never gives a step more time; only a person in mifal does
+_REVIEW_FOOTERS = {
+    "more_time": "Give it more time in mifal, or run `mifal issue extend <number> --minutes 60`. "
+                 "A reply on GitHub does not give it time.",
 }
 
 
@@ -219,5 +227,5 @@ def render_review_comment(record: RunRecord, step: StepRecord, content_md: str) 
         "",
         content_md.strip(),
         "",
-        "Reply to this comment on GitHub, or answer in mifal. Replying continues the run.",
+        _REVIEW_FOOTERS.get(kind, "Reply to this comment on GitHub, or answer in mifal. Replying continues the run."),
     ]) + "\n"

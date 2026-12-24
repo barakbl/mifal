@@ -1439,6 +1439,32 @@ def issue_answer(
     typer.echo(f"Answered. {_status_line(summary)}")
 
 
+@issue_app.command("extend")
+@doc(changes="the running server: gives the long agent step the run waits at (or asks about) more time, or stops it", needs="mifal serve running, a step that asks for more time (the run waits at \"More time\", or the Attention page shows the question); a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue extend 42 --minutes 60", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (no step asks for time, the run's cost limit is reached, or inside a mifal agent)")
+def issue_extend(
+    number: IssueArg,
+    minutes: Annotated[Optional[int], typer.Option("--minutes", min=1, max=240, help="How many minutes to add (1 to 240; the screen offers 60 and 120).")] = None,
+    stop: Annotated[bool, typer.Option("--stop", help="Stop here: end the run as a time limit does, the work stays in the worktree.")] = False,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Give the step a run waits at more time, or stop it. Only a person can."""
+    _refuse_for_agents("extend")
+    if stop == (minutes is not None):
+        fail("give --minutes N to extend, or --stop to stop", "mifal issue extend 42 --minutes 60", EXIT_USAGE, code="usage")
+    client = _issue_client(repo, url, home)
+    body = {"choice": "stop"} if stop else {"choice": "extend", "minutes": minutes}
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/step-time", f"{'stop' if stop else f'give {minutes} more minutes to'} the step of #{number}", body)
+    summary = _issue_call(lambda: client.post(f"/issues/{number}/step-time", body))
+    if cli_json.active():
+        cli_json.emit(_summary_doc(summary))
+        return
+    typer.echo(f"{'Stopped' if stop else f'Gave {minutes} more minutes'}. {_status_line(summary)}")
+
+
 @issue_app.command("close")
 @doc(changes="the running server: closes the review and the GitHub issue", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue close 42 --note \"already done\" --yes", exit="0 ok, 2 bad usage or needs --yes (no terminal), 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_close(

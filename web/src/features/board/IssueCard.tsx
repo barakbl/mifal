@@ -2,6 +2,7 @@ import { Hint } from '@/components/hint'
 import { memo, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
 import { Link } from 'react-router'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
+import { stepTimeLabel } from '@/features/review/stepTime'
 import { Loader2Icon, BanIcon, CheckIcon, CircleHelpIcon, HourglassIcon, RepeatIcon, ExternalLinkIcon, FlaskConicalIcon, HandIcon, LockIcon, CircleCheckBigIcon, GitMergeIcon, GitPullRequestIcon, LayersIcon, MessageSquareReplyIcon, PaletteIcon, RotateCcwIcon, SendIcon, ShieldCheckIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { StatusDot } from '@/components/run-status'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -340,6 +341,11 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           )}
         </span>
         <span className="line-clamp-2 text-[13px] leading-[1.35] font-medium break-words text-card-foreground max-md:pr-8">{card.title}</span>
+        {run?.step_time && (
+          <span data-testid={`step-time-${card.number}`} className="flex items-center gap-1.5 text-[12px] leading-[1.35] break-words text-muted-foreground">
+            <HourglassIcon className="size-3 shrink-0" aria-hidden /> {run.step_time.node_name}: {stepTimeLabel(run.step_time)}{run.step_time.waiting ? ', waits for you' : run.step_time.asking ? ', asks for time' : ''}
+          </span>
+        )}
         {run?.ci && (
           <span data-testid={`ci-line-${card.number}`} role="status" className="flex items-center gap-1.5 text-[12px] leading-[1.35] break-words text-muted-foreground">
             <span aria-hidden className="inline-flex"><PendingSpinner /></span> {run.ci}

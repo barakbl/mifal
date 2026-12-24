@@ -367,3 +367,39 @@ def test_a_broken_detector_is_logged_and_the_others_still_run(ctx, rt, monkeypat
     assert [p.state for p in problems(ctx, "idle_card")] == ["open"]  # not resolved by a detector that did not run
     assert "error" in event_kinds(ctx)
 
+
+
+# ---- #1405: a long step that asks for more time ------------------------------------------------------------------
+
+
+def test_a_step_that_asks_for_time_or_was_extended_is_not_offered_a_wait_or_cancel(ctx, rt):
+    from mifal.schemas import StepTime, StepTimeAsk
+
+    turn_on(ctx)
+    for number, state in (
+        (7, StepTime(step_id="01-coder", base_s=1200, limit_s=1200, ask=StepTimeAsk(asked_at=ago(1), until=ago(-29)))),
+        (8, StepTime(step_id="01-coder", base_s=1200, limit_s=2400, extra_s=1200, extensions=1)),
+    ):
+        issue(ctx, number)
+        history(ctx, "n2", "Coder", 10)
+        rec = run(ctx, number, 1, "running", steps=[step(1, "n2", "Coder", "agent", status="running", started_at=ago(31))])
+        rec.step_time = {"n2": state.model_copy(update={"step_id": rec.steps[0].id})}
+        save_record(RuntimePaths(ctx.project), rec)
+        RunIndex(ctx.project, ctx.engine).upsert(rec)
+    issue(ctx, 9)
+    run(ctx, 9, 1, "running", steps=[step(1, "n2", "Coder", "agent", status="running", started_at=ago(31))])
+    assert [p.ticket for p in detect.detect_stuck_steps(_ctx(ctx, rt))] == [9]  # only the step with no extension question
+
+
+def test_a_run_that_waits_at_more_time_is_no_idle_card_and_has_its_own_attention_item(ctx, rt):
+    issue(ctx, 11)
+    review = StepReview(kind="more_time", source_step="01-coder", target="n2")
+    since = (NOW - timedelta(hours=13)).isoformat()
+    run(ctx, 11, 1, "waiting", waiting_step="02-more-time", waiting_since=since,
+        steps=[step(1, "n2", "Coder", "agent", status="interrupted"),
+               step(2, "n2", "More time", "review", status="waiting", review=review)])
+    assert detect.detect_idle_cards(_ctx(ctx, rt, free=0)) == []  # the owner is asked; the manager adds nothing
+    items = attention_mod._ticket_items(ctx, "test")  # noqa: SLF001
+    assert [i.kind for i in items if i.issue_number == 11] == ["more_time"]  # not also a plain question
+    [item] = [i for i in items if i.issue_number == 11]
+    assert item.action == "more_time" and item.since == since

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from .agents import Risk
 from .autonomy import Autonomy
 from .chat import PremortemSave
+from .step_time import StepTimeView
 from .common import BoardColumn, MAX_BATCH_TASKS, MAX_NEW_ISSUE_BODY, MAX_NEW_ISSUE_TITLE, ProdVerifyMode, ReviewKind, RunKind, RunStatus, StepStatus, ValidationIssue, Verdict, WorkflowId
 from .merge import BaseHealth, MergeOutcomeKind
 from .progress import StepProgressData
@@ -67,6 +68,7 @@ class CardRun(BaseModel):
     stack_on: int | None = None
     stack_hold: StackHold | None = None
     progress: StepProgressData | None = None  # #303: a running test step's live state
+    step_time: StepTimeView | None = None  # #1405: the limit of the long step, with its extensions
 
 
 class CardSandbox(BaseModel):

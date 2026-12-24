@@ -16,6 +16,7 @@ from .risk import DiffRisk, EffectiveRisk
 from .run_origin import RunOriginFields
 from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
 from .verify_sandbox import SandboxStage
+from .step_time import StepTimeRunState, StepTimeView
 from .web import WebRunState
 from .settings import RuntimeLimits
 from .shots import AcceptedFinding, ShotsWaiver
@@ -64,7 +65,7 @@ class VerifyInfo(BaseModel):
     manual: bool = False
 
 
-class RunRecord(WebRunState, RunOriginFields):
+class RunRecord(WebRunState, StepTimeRunState, RunOriginFields):
     """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
     schema_version: Literal[1] = 1
     ticket: str
@@ -195,6 +196,7 @@ class RunEvent(BaseModel):
         "stack.restacked", "stack.retargeted", "stack.paused", "stack.resumed", "run.held", "run.released", "usage_limit.hit", "usage_limit.paused",
         "usage_limit.resumed", "label.request", "label.reverted", "model.changed", "model.applied", "tip.effort", "tip.model", "planner.boost",
         "inspector.note", "inspector.note_hidden",
+        "step.extended", "step.time_asked", "step.time_paused",  # #1405
     ]
     message: str
     data: dict[str, object] = Field(default_factory=dict)
@@ -230,6 +232,7 @@ class RunSummary(BaseModel):
     verify: VerifyInfo | None = None  # `verify` runs: the release and prod link
     stack_on: int | None = None  # stacked umbrellas: the sub-ticket this run is stacked on
     stack_hold: StackHold | None = None  # the stack is paused ("Blocker #N failed")
+    step_time: StepTimeView | None = None  # #1405: the limit of the step that is long, with its extensions
 
     @model_validator(mode="before")
     @classmethod

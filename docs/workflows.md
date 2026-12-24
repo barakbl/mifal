@@ -1193,3 +1193,50 @@ agents' `model:` lines (a test names the ones that lag). An unedited seed agent 
 repo's Settings ("Limits & model"), which lists what changes and rewrites only the model id. A run keeps the repo default
 model it started with. Every agent step sends an effort (`medium` when nothing sets one). The cost estimate and the
 effort comparison are kept per model id.
+
+## A long step is extended, not failed (issue #1405)
+
+An agent step that reaches its time limit used to be stopped and the run failed, also when it went well. Now the step is
+looked at before the limit, and its time is the **limit plus extensions**.
+
+**The check.** At `limit - clamp(limit / 8, 2 min, 15 min)` (never before half of the limit) code looks at facts, with no
+model call: the files that changed in the worktree since the last check (HEAD, and each changed file's size and time), the
+tool results since then, whether a command runs now, how often the same long command (5 minutes or more) ran again with no
+file changed, and the run's cost and duration against its limits. The agent keeps working meanwhile.
+
+| What the check sees | What mifal does |
+|---|---|
+| the same long command 3 times or more with no file changed in between ("circles"), or no result and no file change for 20 minutes or more with no command running ("stuck") | stops the agent and pauses the ticket, with the reason |
+| files changed or new results | extends by the step's own limit (at most 60 minutes), writes a `step.extended` event, tells the agent its new limit, and updates the status comment |
+| neither | "unclear": opens a question, the agent keeps working up to 30 minutes past the limit; no answer by then: pause |
+
+`limits.agent_extensions` (0 to 2, default 2; Settings, per repo) is how many times mifal extends a step by itself. At 0 a
+step stops at its limit and goes to the question. An extension never goes past `run_max_cost_usd` or `run_max_duration_s`
+(an extension that the duration limit cuts below 5 minutes is not given).
+
+**The pause.** The step is stopped, finished `interrupted` with `limit:agent_timeout` (so the next brief says "time limit",
+#1392), its work stays in the worktree, and the run waits at a **More time** review step, like the web access park (#713).
+No retry and no fix round is used. The question shows how long the step worked, what it cost, how many files it changed, its
+last line and its longest commands, and offers **1 more hour**, **2 more hours** and **Stop here**. It is on the Attention
+page (`more_time`), on the run page and in a GitHub comment (a reply there is ignored: it has no `comment_id`). Only a person
+answers: the manager and `source: github` get a `PermissionError`, `POST .../step-time` and `/review/answer` refuse
+`X-Mifal-Agent` (403 `agent_refused`), and `mifal issue extend` is refused inside an agent.
+
+- **More time** sets `approved_s` and queues the same node: the step continues the saved Claude session (`resume_session`)
+  with the new limit and a prompt that says so. When the session is gone the step starts with the brief (which has the
+  #1392 facts and the new limit). An approved call has no more automatic extensions; when it is used up the run waits and
+  asks again.
+- **Stop here** fails the step with `limit:agent_timeout` and the run ends as a timeout does today; resume-from-step works.
+- A question that is open while the step still runs is answered the same way (`extend_step`): the same call goes on with the
+  new limit.
+- **A mifal update** that waits for running steps (`Runtime.update_waiting`, set by `SelfUpdater._pause_all`, never by a
+  manual Pause) pauses the step at its next check: it is finished `interrupted`, goes back on the frontier and continues the
+  session after the restart with its remaining time (at least twice the check margin). It is not an extension and asks nothing.
+- **A restart** keeps `RunRecord.step_time[node_id]` (the count, the question and its time). A step that ran when mifal
+  stopped starts again with its extended limit and the same count; an open question whose time has passed pauses at once.
+- The manager's `stuck_step` and `idle_card` detectors skip a step that is extended or asks, and a run that waits at "More
+  time"; they offer no "wait" or "cancel" for it.
+
+The card and the run page show "2 h + 1 h, extension 1 of 2". Code: `runtime/step_time.py` (the check and `run_timed`),
+`runtime/step_time_exec.py` (the executor side), `agent_sdk._run`. Research sub-agents, capped calls, checks, CI waits and
+merge stages keep their fixed limits.

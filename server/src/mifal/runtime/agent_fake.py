@@ -58,6 +58,7 @@ role-based default (plan, coder summary, approving verdict, repository explorati
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import subprocess
@@ -86,7 +87,7 @@ from ..schemas import (
     SpecRow,
     VerdictOutput,
 )
-from . import usage_limit
+from . import step_time, usage_limit
 from .context_report import estimate_tokens
 from .ports import SCHEMA_FAILED, SCHEMA_FAILED_MESSAGE, AgentRequest, AgentResult, TraceSink
 from .roles import render_verdict_md
@@ -129,6 +130,8 @@ class FakeAgentRunner:
         self.images_seen: list[list[Path]] = []
         #: #739: (node name, prompt, prompt_shared) of every request, so a test can compare what reviewers share
         self.prompts_seen: list[tuple[str, str, int]] = []
+        #: #1405: (`resume_session`, the limit of the step's watch in seconds) of every request
+        self.limits_seen: list[tuple[str | None, int | None]] = []
         self._rules: list[dict[str, Any]] = []
         if script_path is not None:
             data = yamlio.load(script_path.read_text(encoding="utf-8")) or {}
@@ -139,6 +142,7 @@ class FakeAgentRunner:
 
     async def run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
         self.prompts_seen.append((req.node_name, req.prompt, req.prompt_shared))
+        self.limits_seen.append((req.resume_session, req.time.limit_s if req.time is not None else None))
         if req.images:
             self.images_seen.append(list(req.images))
         plan = self._plan(req)
@@ -169,14 +173,58 @@ class FakeAgentRunner:
         on_trace(TraceEntry(seq=0, ts="", kind="prompt", text=req.prompt,
                             data={"system_prompt": req.system_prompt, "model": req.model, "tools": req.tools,
                                   "effort": req.effort}))
+        watch = req.time
         pause = plan.delay_s / (len(entries) + 2)
-        for entry in entries:
+        if watch is not None:  # #1405: the step's time passes on the watch's clock (`minutes` of a tool call)
+            sink = on_trace
+
+            def on_trace(entry: TraceEntry) -> None:  # noqa: F811 - the watch hears every entry, as with the real runner
+                watch.observe(entry)
+                sink(entry)
+
+            watch.set_session("fake-session")
+        spans = {f"fake-tool-{n}": call for n, call in enumerate(plan.tool_calls, 1)}
+
+        async def emit() -> None:
+            cursor = watch.clock() if watch is not None else 0.0
+            for entry in entries:
+                await asyncio.sleep(pause)
+                call = spans.get(entry.tool_use_id or "") if watch is not None else None
+                if call is not None and entry.kind == "tool_result":
+                    # the call ends `minutes` of the watch's clock after the one before it; the clock moves by the watch's
+                    # own polling, so the fake only looks at it (a test lets time pass with `StillClock.go`)
+                    cursor += float(call.get("minutes") or 0) * 60
+                    while watch.clock() < cursor:
+                        await asyncio.sleep(0.002)
+                    if call.get("write"):  # a file the tool call changes when it ends
+                        (req.cwd / str(call["write"])).write_text(str(call.get("content", entry.tool_use_id)), encoding="utf-8")
+                on_trace(entry)
             await asyncio.sleep(pause)
-            on_trace(entry)
-        await asyncio.sleep(pause)
-        if final_text:
-            on_trace(TraceEntry(seq=0, ts="", kind="text", text=final_text))
-        await asyncio.sleep(pause)
+            if final_text:
+                on_trace(TraceEntry(seq=0, ts="", kind="text", text=final_text))
+            await asyncio.sleep(pause)
+
+        if watch is None:
+            await emit()
+        else:
+            driver = asyncio.ensure_future(emit())
+            try:
+                ended = await step_time.run_timed(driver, watch)
+            except asyncio.CancelledError:
+                driver.cancel()
+                raise
+            if ended.reason is not None:
+                driver.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await driver
+                msg = f"Agent step timed out after {watch.limit_s}s"
+                on_trace(TraceEntry(seq=0, ts="", kind="limit", text=msg, data={"limit": "agent_timeout"}))
+                return AgentResult(
+                    status="limit", limit="agent_timeout", error=msg, cost_usd=plan.cost_usd, session_id="fake-session",
+                    text=final_text, model=req.model, duration_ms=int(watch.elapsed() * 1000),
+                    tokens=TokenUsage(input=plan.turns * 1200, output=plan.turns * 300), num_turns=plan.turns,
+                )
+            driver.result()
 
         usage = TokenUsage(input=plan.turns * 1200, output=plan.turns * 300)
         common: dict[str, Any] = {
@@ -266,6 +314,9 @@ def _matches(match: dict[str, Any], req: AgentRequest) -> bool:
                 return False
         elif key == "attempt":
             if req.attempt != int(want):
+                return False
+        elif key == "resumed":  # #1405: the call continues a session (after more time or a mifal update)
+            if bool(req.resume_session) != bool(want):
                 return False
         elif key == "prompt_has":  # #1161: the second Spec ask (`## Missing rows`) can fail on its own
             if str(want) not in req.prompt:

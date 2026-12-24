@@ -714,6 +714,9 @@ class AgentRequest:
     web: Any = None
     web_asker: Any = None
     resume_session: str | None = None
+    #: #1405: the step's `TimeWatch` (runtime/step_time.py): the runner waits through `run_timed` and stops the call when it
+    #: says so. None = one fixed `timeout_s`, as for every call that is not a workflow step
+    time: Any = None
     #: #739 (reviewers): the first `prompt_shared` characters of `prompt` are what every reviewer of a round shares; the SDK
     #: sends them as their own cacheable block, then the rest (0 = one block)
     prompt_shared: int = 0

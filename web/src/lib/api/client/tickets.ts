@@ -4,6 +4,7 @@ import type {
   Board,
   ClaimIssueRequest,
   CloseReviewRequest,
+  StepTimeAnswer,
   CoderModelPreset,
   CreateIssueRequest,
   CreateIssuesRequest,
@@ -93,6 +94,9 @@ export const ticketsApi = {
   /** #713: answer the open web access requests of the issue's run (Allow for this run / Always allow / Deny) */
   answerWebAccess: (repo: string, n: number, body: WebAnswerRequest) =>
     req<{ ticket: string; seq: number; status: string }>('POST', r(repo, `/issues/${n}/web-access`), body),
+  /** #1405: a person gives a long agent step more time, or stops it (409 when no step asks; 403 for a mifal agent) */
+  answerStepTime: (repo: string, n: number, body: StepTimeAnswer) =>
+    req<RunSummary>('POST', r(repo, `/issues/${n}/step-time`), body),
   /** phase 5: "Close: nothing to do" — ends the waiting run without a PR and closes the GitHub issue */
   closeReview: (repo: string, n: number, body: CloseReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/close`), body),

@@ -8,6 +8,17 @@ export interface RuntimeLimits {
   check_timeout_s: number
   run_max_cost_usd: number
   run_max_duration_s: number
+  /** #1405: how often mifal extends a step that makes progress by itself (0 = never) */
+  agent_extensions: number
+}
+/** null = inherit the global value */
+export interface RuntimeLimitsOverride {
+  agent_timeout_s: number | null
+  agent_max_turns: number | null
+  check_timeout_s: number | null
+  run_max_cost_usd: number | null
+  run_max_duration_s: number | null
+  agent_extensions: number | null
 }
 export interface RuntimeSettings {
   repo: string | null

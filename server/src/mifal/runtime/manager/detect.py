@@ -187,6 +187,9 @@ def detect_stuck_steps(ctx: DetectCtx) -> list[Problem]:
             started = _when(st.started_at)
             if st.status != "running" or started is None:
                 continue
+            timed = record.step_time.get(st.node_id)
+            if timed is not None and timed.step_id == st.id and (timed.ask is not None or timed.extra_s):
+                continue  # #1405: the step's own time check asks the owner; the manager offers no wait or cancel of its own
             usual = ctx.index.usual_step_ms(st.node_id, record)
             if usual is None:
                 continue  # no history: there is nothing to compare with
@@ -292,6 +295,8 @@ def detect_idle_cards(ctx: DetectCtx) -> list[Problem]:
         try:
             record = ctx.index.load(run.ticket, run.seq)
             since = _when(record.waiting_since) or since
+            if any(s.status == "waiting" and s.review is not None and s.review.kind == "more_time" for s in record.steps):
+                continue  # #1405: only a person gives more time: the Attention item asks, the manager adds nothing
         except (OSError, ValueError):
             pass
         if since is None or ctx.now - since < WAITING_IDLE:

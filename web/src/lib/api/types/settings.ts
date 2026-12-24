@@ -1,5 +1,5 @@
 import type { RunSummary } from './board'
-import type { RuntimeLimits, RuntimeSettings, RuntimeStatus } from './runtime'
+import type { RuntimeLimits, RuntimeLimitsOverride, RuntimeSettings, RuntimeStatus } from './runtime'
 import type { Effort, PlannerBoost, TipEffort, TipModel, WorkflowCounts } from './workflow'
 
 // =============================================================================================
@@ -180,14 +180,7 @@ export interface UpdateState {
   boot_id: string | null
 }
 
-/** null = inherit the global value */
-export interface RuntimeLimitsOverride {
-  agent_timeout_s: number | null
-  agent_max_turns: number | null
-  check_timeout_s: number | null
-  run_max_cost_usd: number | null
-  run_max_duration_s: number | null
-}
+export type { RuntimeLimitsOverride } from './runtime'
 
 /** `runtime:` in <repo>/.mifal/config.yaml; every null inherits */
 export interface RepoSettings {

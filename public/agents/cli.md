@@ -29,6 +29,7 @@ commands:
   issue status         Print the latest run of an issue: status, steps and, when waiting, the review's questions.
   issue watch          Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled).
   issue answer         Answer the User review a run waits at.
+  issue extend         Give the step a run waits at more time, or stop it.
   issue close          Close the review a run waits at ("nothing to do") and the issue.
   issue cancel         Cancel the issue's active run.
   issue retry          Retry the issue's last run.
@@ -522,6 +523,28 @@ exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5
 changes: the running server: answers the User review the run waits at
 needs: mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)
 example: mifal issue answer 42 -a "yes" --note "ok"
+```
+
+## mifal issue extend
+
+```text
+mifal issue extend N [--minutes INT] [--stop] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Give the step a run waits at more time, or stop it.
+args:
+  N  int, required  Issue number.
+options:
+  --minutes   int   How many minutes to add (1 to 240; the screen offers 60 and 120).
+  --stop            Stop here: end the run as a time limit does, the work stays in the worktree.
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: one text line; --json: {schema, ok, ticket, seq, status}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (no step asks for time, the run's cost limit is reached, or inside a mifal agent)
+changes: the running server: gives the long agent step the run waits at (or asks about) more time, or stops it
+needs: mifal serve running, a step that asks for more time (the run waits at "More time", or the Attention page shows the question); a person (refused inside a mifal agent)
+example: mifal issue extend 42 --minutes 60
 ```
 
 ## mifal issue close

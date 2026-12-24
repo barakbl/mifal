@@ -44,7 +44,7 @@ from .bash_guard import PATH_HINT, UNKNOWN_CWD, command_denial, strip_quoted_her
 from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
 from .coder_tip import SYNTHETIC_MODEL
-from . import usage_limit
+from . import step_time, usage_limit
 from .ports import SCHEMA_FAILED, SCHEMA_FAILED_MESSAGE, UNFINISHED_TESTS_SUMMARY, AgentRequest, AgentResult, TraceSink
 from .read_only_shell import is_read_only
 from .roles import DENIED_TOOLS, READ_ONLY_TOOLS, builtin_tools
@@ -1186,10 +1186,25 @@ def _host_kwargs(req: AgentRequest) -> dict[str, Any]:
         plugins=[] if doors is not None else _brain_plugins(),
         # MIFAL_AGENT: the mifal-brain hooks skip mifal's agents (the briefing is in the prompt already)
         env={**masked_markers(), **connectors_off(tools), **req.env, "MIFAL_AGENT": "1"},
-        hooks={"PreToolUse": [hook]},
+        hooks=_hooks(hook, req),
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
     )
+
+
+def _hooks(pre: Any, req: AgentRequest) -> dict[str, Any]:
+    """`PreToolUse` always; with a time watch (#1405) also `PostToolUse`, which tells the agent its new limit once."""
+    hooks: dict[str, Any] = {"PreToolUse": [pre]}
+    watch = req.time
+    if watch is not None:
+        async def tell_limit(_input: Any, _tool_use_id: Any, _ctx: Any) -> dict[str, Any]:
+            note = watch.take_note()
+            if not note:
+                return {}
+            return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": note}}
+
+        hooks["PostToolUse"] = [HookMatcher(matcher=".*", hooks=[tell_limit])]
+    return hooks
 
 
 def _brain_plugins() -> list[Any]:
@@ -1235,6 +1250,8 @@ class _State:
     #: #1390: the request's box, so a tool call that is not one of its tools is counted as refused
     box: Any = None
     output_schema: Any = None
+    #: #1405: the step's time watch: it hears the session id at once and every trace entry
+    watch: Any = None
 
     def awaited(self) -> list[str]:
         """Labels of the open background tasks the step waits for: moved by the shell limit, or running tests. A Monitor
@@ -1335,9 +1352,20 @@ class SdkAgentRunner:
         mapper = TraceMapper()
         on_trace(mapper.prompt_entry(req.system_prompt, req.prompt, req.model, req.tools))
         client = ClaudeSDKClient(build_options(req))
-        state = _State(box=req.box, output_schema=req.output_schema)
+        state = _State(box=req.box, output_schema=req.output_schema, watch=req.time)
+        if req.time is not None:  # #1405: the watch hears what the agent does (the check reads it)
+            inner = on_trace
+
+            def on_trace(entry: TraceEntry) -> None:
+                req.time.observe(entry)
+                inner(entry)
         driver = asyncio.create_task(self._drive(client, req, mapper, on_trace, state))
         try:
+            if req.time is not None:
+                ended = await step_time.run_timed(driver, req.time)
+                if ended.reason is not None:
+                    return await self._on_timeout(client, driver, req, state, on_trace, started)
+                return self._finish(driver.result(), state, req, on_trace, started)
             done, _ = await asyncio.wait({driver}, timeout=req.timeout_s)
             if not done:
                 return await self._on_timeout(client, driver, req, state, on_trace, started)
@@ -1379,6 +1407,8 @@ class SdkAgentRunner:
             state.commands_changed.append(msg.data)
         if isinstance(msg, SystemMessage) and msg.subtype == "init":
             state.init = dict(msg.data or {})
+            if state.watch is not None:  # #1405: the session is saved at once: a pause continues it
+                state.watch.set_session((msg.data or {}).get("session_id"))
             state.billing = billing_from_key_source((msg.data or {}).get("apiKeySource")) or state.billing
         if isinstance(msg, TaskStartedMessage):
             state.open_tasks[msg.task_id] = (msg.tool_use_id, msg.description or "")
@@ -1427,7 +1457,8 @@ class SdkAgentRunner:
             driver.cancel()
             with contextlib.suppress(BaseException):
                 await driver
-        msg = f"Agent step timed out after {req.timeout_s}s"
+        limit_s = req.time.limit_s if req.time is not None else req.timeout_s
+        msg = f"Agent step timed out after {limit_s}s"
         if state.awaited():
             msg += f"; {UNFINISHED_TESTS_SUMMARY}"
         on_trace(TraceEntry(seq=0, ts="", kind="limit", text=msg, data={"limit": "agent_timeout"}))
@@ -1441,6 +1472,8 @@ class SdkAgentRunner:
         base.status, base.limit, base.error, base.structured = "limit", "agent_timeout", msg, None
         base.billing = state.billing
         base.session = state.session()
+        if req.time is not None:  # #1405: the session to continue, also when the stopped turn reported none
+            base.session_id = base.session_id or req.time.session_id
         base.duration_ms = base.duration_ms or int((time.monotonic() - started) * 1000)
         return base
 

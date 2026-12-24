@@ -16,6 +16,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   screenshots: 'Screenshots?',
   no_change: 'Nothing changed?',
   web_access: 'Web access',
+  more_time: 'More time',
 }
 
 /** The answers of a "ticket changed" review (the server also maps a GitHub reply to one of these). */
