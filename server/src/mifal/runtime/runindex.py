@@ -19,6 +19,7 @@ from ..ids import entry_id
 from ..risk_diff import effective_risk
 from ..schemas import DiffRisk, RunEvent, RunRecord, RunSummary
 from ..util import atomic_write, iso
+from . import step_time
 from .paths import STEP_JSON, RuntimePaths
 from .redact import project_redactor
 
@@ -156,7 +157,7 @@ def summarize(record: RunRecord) -> RunSummary:
         risk=record.risk, risk_diff=record.risk_diff, risk_effective=effective_risk(record.risk, record.risk_diff),
         waiting_step=record.waiting_step, waited_ms=record.waited_ms, verify=record.verify,
         stack_on=record.stack_on, stack_hold=record.stack_hold,
-        wait_reason=record.wait_reason, wait_until=record.wait_until,
+        wait_reason=record.wait_reason, wait_until=record.wait_until, step_time=step_time.view_for(record),
     )
 
 

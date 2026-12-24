@@ -51,6 +51,7 @@ A run can stop at a User review step and wait for a person. The kinds are `quest
 
 - Answer: `mifal issue answer <n> --answer "first" --answer "" --note "optional"`. One `--answer` per question, in order; `""` skips one. For verify and approval, a note says what to change. For environment, an empty answer means "Retry".
 - Close it as "nothing to do": `mifal issue close <n> --note "..."`.
+- **More time**: a long agent step that makes progress is extended by itself, at most twice (the card says "2 h + 1 h, extension 1 of 2"). After that, or when it goes in circles, the run waits at a "More time" question and the work stays in the worktree. Only a person answers: `mifal issue extend <n> --minutes 60` (or `--stop` to end the run as a time limit does). It is refused inside a mifal agent (exit 5): ask the person.
 - Ask the person before you answer, close, cancel or retry for them. Inside mifal's own agents (`MIFAL_AGENT=1`) these four are refused (exit 3): an agent must not answer its own review.
 - Exit code 2 from `answer` or `close` means the run is not waiting any more; run `status` again.
 

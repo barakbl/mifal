@@ -143,7 +143,7 @@ export function buildRun(over: Partial<RunRecord> = {}, steps: StepRecord[] = bu
     cost_usd: 1.37, tokens: { input: 98000, output: 15200, cache_read: 40000, cache_write: 9000 }, steps,
     active: steps.filter((s) => s.status === 'running').map((s) => s.id), frontier: [], joins: {}, retries: { e4: 1, e6: 1 },
     labels: ['mifal:running'], error: null, pr: null, status_comment_id: null, resume_of: null, feedback: null, explore: null,
-    limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
+    limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200, agent_extensions: 2 },
     ...over,
   }
   return { record, workflow: f, columns, run_dir: '/p/.mifal/runtime/42/runs/2', merge_stages: [] }

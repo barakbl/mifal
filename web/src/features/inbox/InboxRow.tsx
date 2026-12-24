@@ -11,6 +11,7 @@ import { api, qk } from '@/lib/api/client'
 import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { StepTimeButtons } from '@/features/review/StepTimePanel'
 import { ReviewCard, type SendBackBody } from '@/features/review/card/ReviewCard'
 import { ChallengerRow } from './ChallengerRow'
 import { ManagerChat } from './ManagerChat'
@@ -33,6 +34,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   brain_recurring: { icon: BookOpenIcon, cls: 'text-status-warn-text' },
   stub: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
   web_access: { icon: GlobeIcon, cls: 'text-status-warn-text' },
+  more_time: { icon: HourglassIcon, cls: 'text-status-warn-text' },
   umbrella_stuck: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
   design_check: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
   challenge: { icon: CircleHelpIcon, cls: 'text-brand' },
@@ -58,6 +60,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   allow_host: 'Answer',
   review_challenge: 'Review',
   undo_challenger_action: 'Open',
+  more_time: 'Give more time',
 }
 
 export function actionLabel(item: AttentionItem): string {
@@ -247,6 +250,20 @@ function TipCompareActions({ item, btn }: { item: AttentionItem; btn: string }) 
   )
 }
 
+/** #1405: the three answers of a step that needs time, on the row itself, and a link to the run page for the facts. */
+function TimeOptions({ item, btn }: { item: AttentionItem; btn: string }) {
+  const qc = useQueryClient()
+  if (item.issue_number == null) return null
+  return (
+    <div data-testid="time-options" className="flex flex-col gap-2">
+      <StepTimeButtons repo={item.repo} number={item.issue_number} invalidate={() => void qc.invalidateQueries({ queryKey: qk.attention })} />
+      <Button variant="ghost" className={cn(btn, 'sm:self-start')} nativeButton={false} render={<Link to={item.link} data-testid="inbox-action" aria-label={nameFor(item, 'Open the run')} />}>
+        Open the run
+      </Button>
+    </div>
+  )
+}
+
 interface Props {
   item: AttentionItem
   now: number
@@ -338,6 +355,8 @@ function PlainRow({ item, now, state, onRun, onApplied, discussing: openProp, on
           <p data-testid="inbox-info" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
             <HourglassIcon aria-hidden className="size-4" />{until ? `Waiting until ${until}` : 'Waiting for the limit to reset'}
           </p>
+        ) : item.kind === 'more_time' && item.issue_number != null ? (
+          <TimeOptions item={item} btn={btn} />
         ) : item.kind === 'tip_compare' ? (
           <TipCompareActions item={item} btn={btn} />
         ) : isOneClick(item) ? (

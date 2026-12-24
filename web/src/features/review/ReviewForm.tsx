@@ -14,6 +14,7 @@ import { RunReviewCard } from './card/RunReviewCard'
 import { QuestionOptions, recommendedOption } from './QuestionOptions'
 import { defaultPicks, toChoices, WebHostChoices, type WebPick } from './WebHostChoices'
 import { useReviewActions, type ReviewResult } from './hooks'
+import { StepTimePanel } from './StepTimePanel'
 import { answeredLine, clearDraft, draftKey, canSkip, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, NOT_DONE_CHOICES, notDoneLabel, SCREENSHOTS_CHOICES, screenshotsLabel, OVERLAP_CHOICES, overlapLabel, NO_CHANGE_CHOICES, noChangeLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
 import { repoPath, useRepoId } from '@/lib/repo'
 
@@ -368,6 +369,18 @@ export function ReviewForm(props: ReviewFormProps) {
   const review = q.data.review
   if (!review) {
     return <p className="p-4 text-sm text-muted-foreground sm:p-5" data-testid="review-missing">This step has no review details.</p>
+  }
+  if (review.kind === 'more_time' && !review.answered_at) {  // #1405: three buttons, no text: only a person gives time
+    return (
+      <div className="space-y-4 p-4 sm:p-5" data-testid="more-time-review">
+        {q.data.output?.trim() && (
+          <div tabIndex={0} className="max-h-96 overflow-y-auto rounded-lg border bg-card px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring/50" data-testid="review-output">
+            <MarkdownPreview source={q.data.output} />
+          </div>
+        )}
+        <StepTimePanel number={props.number} ticket={props.ticket} seq={props.seq} stepId={review.source_step ?? undefined} onDone={() => props.onDone?.('sent')} />
+      </div>
+    )
   }
   return <ReviewFormBody {...props} review={review} output={q.data.output} />
 }

@@ -20,6 +20,8 @@ Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 class RuntimeLimits(BaseModel):
     agent_timeout_s: int = Field(1200, ge=30, le=86400)
+    #: #1405: how often mifal extends a step that makes progress by itself (0 = never: the step pauses at its limit)
+    agent_extensions: int = Field(2, ge=0, le=2)
     agent_max_turns: int = Field(60, ge=1, le=1000)
     check_timeout_s: int = Field(600, ge=5, le=86400)
     run_max_cost_usd: float = Field(5.0, gt=0, le=1000)
@@ -420,6 +422,7 @@ class RuntimeLimitsOverride(BaseModel):
     """Per-repo limit overrides; None = inherit the global value."""
 
     agent_timeout_s: int | None = Field(None, ge=30, le=86400)
+    agent_extensions: int | None = Field(None, ge=0, le=2)
     agent_max_turns: int | None = Field(None, ge=1, le=1000)
     check_timeout_s: int | None = Field(None, ge=5, le=86400)
     run_max_cost_usd: float | None = Field(None, gt=0, le=1000)

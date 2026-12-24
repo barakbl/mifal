@@ -25,7 +25,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const global: GlobalSettings = {
   challenger: CHALLENGER_DEFAULTS,
   poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765, learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: { telegram_enabled: false, notify_question: true, notify_environment: true, notify_run_failed: true, notify_merge_failed: true, notify_needs_review: true, notify_base_red: true, notify_usage_limit: true }, merge_manager: false, manager: MANAGER_DEFAULTS, node_name: '', auto_take_authors: [],
-  limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
+  limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200, agent_extensions: 2 },
 }
 const toggle = (state: 'on' | 'off') => ({ toggles: [{ name: 'mifal-1204-challenger', description: '', state, ticket: null, pr: null, created_at: '', changed_at: '', changed_by: '', declared: true, cleanup: false }], new: [] })
 

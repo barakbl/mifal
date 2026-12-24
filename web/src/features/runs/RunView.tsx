@@ -20,6 +20,7 @@ import { ResearchDocument } from './ResearchDocument'
 import { RunHeader } from './RunHeader'
 import { StackStrip } from './StackStrip'
 import { WebAccessBanner } from './WebAccessBanner'
+import { StepTimeBanner } from './StepTimeBanner'
 import { WhereToLook } from './WhereToLook'
 import { Timeline } from './Timeline'
 
@@ -159,6 +160,7 @@ function RunViewInner({ ticket, seq, onSelectSeq }: RunViewProps) {
         {r.kind !== 'explore' && r.kind !== 'umbrella' && <ChallengerView ticket={ticket} seq={seq} status={r.status} />}
       </div>
       <WebAccessBanner record={r} />
+      <StepTimeBanner record={r} />
       <StackStrip stack={detail.stack} ticket={ticket} />
       <ContextSummary ticket={ticket} seq={seq} onGotoStep={goto} />
       <WhereToLook block={r.where_to_look} onGotoStep={goto} />

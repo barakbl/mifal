@@ -8,7 +8,7 @@ import { EXAMPLE_MODEL_ID } from '@/lib/models'
 
 export type NumKey =
   | 'poll_interval_s' | 'max_concurrent_total' | 'max_concurrent_checks' | 'max_concurrent' | 'worktree_keep_days' | 'idle_poll_interval_s' | 'phone_audit_max_routes' | 'phone_audit_timeout_s'
-  | 'agent_timeout_s' | 'agent_max_turns' | 'baseline_timeout_min' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s'
+  | 'agent_timeout_s' | 'agent_max_turns' | 'baseline_timeout_min' | 'check_timeout_s' | 'run_max_cost_usd' | 'run_max_duration_s' | 'agent_extensions'
 
 export interface NumSpec {
   key: NumKey
@@ -35,6 +35,7 @@ export const SPECS: Record<NumKey, NumSpec> = {
   idle_poll_interval_s: { key: 'idle_poll_interval_s', label: 'Idle poll interval', unit: 'seconds', factor: 1, min: 5, max: 3600, int: true, testId: 'idle-poll', help: 'How often an idle repo is checked. A mifal:ready label added on GitHub is seen up to this long later on an idle repo. The same value as the poll interval turns it off.' },
   baseline_timeout_min: { key: 'baseline_timeout_min', label: 'Baseline timeout', unit: 'minutes', factor: 1, min: 1, max: 600, int: true, testId: 'baseline-timeout', help: 'How long the failed tests are run on the base commit to tell old failures from new ones. When it runs out the baseline is stopped and the failures count as the branch’s.' },
   agent_timeout_s: { key: 'agent_timeout_s', label: 'Agent step timeout', unit: 'minutes', factor: 60, min: 30, max: 86400, int: true, testId: 'agent-timeout', help: 'The longest a single agent step may take before it is stopped.' },
+  agent_extensions: { key: 'agent_extensions', label: 'Automatic extensions', unit: 'times', factor: 1, min: 0, max: 2, int: true, testId: 'agent-extensions', help: 'How often mifal gives an agent step that makes progress more time by itself before it asks you. 0 turns it off: a step stops at its time limit and waits for you.' },
   agent_max_turns: { key: 'agent_max_turns', label: 'Agent max turns', unit: 'turns', factor: 1, min: 1, max: 1000, int: true, testId: 'agent-turns', help: 'Conversation turns an agent may take in one step.' },
   check_timeout_s: { key: 'check_timeout_s', label: 'Check timeout', unit: 'minutes', factor: 60, min: 5, max: 86400, int: true, testId: 'check-timeout', help: 'The longest a check script may run. A timeout counts as a failed check.' },
   run_max_cost_usd: { key: 'run_max_cost_usd', label: 'Run cost cap', unit: 'USD', factor: 1, min: 0.01, max: 1000, int: false, testId: 'cost-cap', help: 'A run fails once agents have spent this much.' },
@@ -48,7 +49,7 @@ export const WEEKDAYS = [
   { value: 'sun', label: 'Sunday' },
 ] as const
 
-export const LIMIT_KEYS = ['agent_timeout_s', 'agent_max_turns', 'check_timeout_s', 'run_max_cost_usd', 'run_max_duration_s'] as const satisfies readonly (keyof RuntimeLimits)[]
+export const LIMIT_KEYS = ['agent_timeout_s', 'agent_extensions', 'agent_max_turns', 'check_timeout_s', 'run_max_cost_usd', 'run_max_duration_s'] as const satisfies readonly (keyof RuntimeLimits)[]
 
 /** The Chat switches: what to push to Telegram (key of `ChatSettings`, label). All on by default. */
 export const CHAT_NOTIFY = [

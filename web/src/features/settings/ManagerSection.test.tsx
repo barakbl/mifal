@@ -19,7 +19,7 @@ const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 const GLOBAL_BASE = {
   poll_interval_s: 30, max_concurrent_total: 5, max_concurrent_checks: 2, default_model: 'claude-sonnet-5-5', default_effort: null, host: '127.0.0.1', port: 8765,
   learn_from_runs: true, self_update: 'notify', self_update_interval_s: 120, chat: {}, merge_manager: false, node_name: '', auto_take_authors: [],
-  limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200 },
+  limits: { agent_timeout_s: 1200, agent_max_turns: 60, check_timeout_s: 600, run_max_cost_usd: 5, run_max_duration_s: 7200, agent_extensions: 2 },
 } as never
 
 let latest: FormValues = {}

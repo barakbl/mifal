@@ -20,6 +20,7 @@ the global `/api/events` stream.
 | `mifal issue status N [--json] [--step ID]` | Latest run: status, steps with their status, and the waiting step with its review kind, instructions and numbered questions. `--json` prints the raw run detail; `--step ID` prints that step's output (the step a review reads). |
 | `mifal issue watch N [--trace]` | One line per meaningful change, until the run ends (see below). |
 | `mifal issue answer N --answer TEXT … [--note TEXT] [--dry-run]` | Answers the waiting review. `--answer` is repeatable, in question order; `""` skips a question. An environment review needs no answer (empty = "Retry"). |
+| `mifal issue extend N (--minutes M \| --stop) [--dry-run]` | Gives the long agent step the run waits at ("More time"), or one that asks while it runs, `M` more minutes (1 to 240), or stops it ("Stop here": the run fails as a time limit does, the work stays). Only a person: refused inside a mifal agent. `docs/workflows.md`, "A long step is extended, not failed". |
 | `mifal issue close N [--note TEXT] [--yes] [--dry-run]` | Closes the review ("nothing to do") and the issue. Needs `--yes` without a terminal. |
 | `mifal issue cancel N [--yes] [--dry-run]` | Cancels the active run. Needs `--yes` without a terminal. |
 | `mifal issue retry N [--mode resume\|scratch] [--dry-run]` | Retries the last run (default `resume`). A resume is refused (exit 5, `retries_exhausted`) when the run used up its review rounds: use `send-back` (needs an open PR) or `--mode scratch` instead. |

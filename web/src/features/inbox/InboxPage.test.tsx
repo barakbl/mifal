@@ -9,7 +9,7 @@ import InboxPage from './InboxPage'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getAttention: vi.fn(), setReviewed: vi.fn(), runMerge: vi.fn(), retryIssue: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getAttention: vi.fn(), answerStepTime: vi.fn(), setReviewed: vi.fn(), runMerge: vi.fn(), retryIssue: vi.fn(), listRepos: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -202,6 +202,19 @@ describe('InboxPage kinds', () => {
     expect(row.queryByRole('link')).toBeNull()
     expect(row.queryByRole('button')).toBeNull()
     expect(row.queryByText(/#\d+/)).toBeNull() // no issue number to show
+  })
+
+  it('more_time shows the three answers on the row and a link to the run', async () => {
+    m.answerStepTime.mockResolvedValue({})
+    m.getAttention.mockResolvedValue(makeAttention([makeItem({ id: 't', kind: 'more_time', action: 'more_time', issue_number: 4, link: '/r/widgets/runs/4/1' })]))
+    open()
+    const row = within(await screen.findByTestId('inbox-row'))
+    expect(row.getByTestId('step-time-60')).toHaveTextContent('1 more hour')
+    expect(row.getByTestId('step-time-120')).toHaveTextContent('2 more hours')
+    expect(row.getByTestId('step-time-stop')).toHaveTextContent('Stop here')
+    expect(row.getByTestId('inbox-action')).toHaveAttribute('href', '/r/widgets/runs/4/1')
+    await userEvent.click(row.getByTestId('step-time-60'))
+    await waitFor(() => expect(m.answerStepTime).toHaveBeenCalledWith('widgets', 4, { choice: 'extend', minutes: 60, step_id: null }))
   })
 
   it('the Answer link points at the question on the run page; links carry the ticket in their name', async () => {

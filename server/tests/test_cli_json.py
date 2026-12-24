@@ -271,6 +271,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "status", "12"], {"record": {"status": "succeeded"}}),
         (["issue", "status", "12", "--step", "02-code"], {"output": "done"}),
         (["issue", "answer", "12", "-a", "yes"], {"ok": True, "ticket": "12", "seq": 2, "status": "running"}),
+        (["issue", "extend", "12", "--minutes", "60"], {"ok": True, "ticket": "12", "seq": 2, "status": "running"}),
         (["issue", "close", "12", "--yes"], {"ok": True}),
         (["issue", "cancel", "12", "--yes"], {"ok": True}),
         (["issue", "retry", "12"], {"ok": True}),

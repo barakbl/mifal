@@ -400,6 +400,7 @@ class SelfUpdater:
             if rt is None:
                 continue
             was_paused = bool(getattr(rt, "is_paused", lambda: False)())
+            rt.update_waiting = True  # #1405: a step pauses at its next time check, and goes on after the restart
             await rt.pause()
             if not was_paused:
                 paused.append(ctx.id)
@@ -473,6 +474,14 @@ class SelfUpdater:
             await self._resume(paused)
             self._clear_marker()
             self._set(avail.model_copy(update={"status": "failed", "error": str(exc), "step": None, "running": 0, "merging": 0}))
+        finally:
+            self._update_over()
+
+    def _update_over(self) -> None:
+        """#1405: no update waits for the steps any more (a Pause by hand stays)."""
+        for ctx in self.hub.contexts():
+            if ctx.runtime is not None:
+                ctx.runtime.update_waiting = False
 
     def _pull_and_build(
         self, avail: UpdateState, progress: Callable[[str], None] | None = None

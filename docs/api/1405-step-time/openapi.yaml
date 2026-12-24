@@ -1,0 +1,77 @@
+openapi: 3.1.0
+info:
+  title: Step time approval
+  version: '1'
+paths:
+  /api/repos/{repo}/issues/{number}/step-time:
+    post:
+      summary: A person gives a long agent step more time, or stops it. Works while the step still runs and while the run is paused.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: number, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [choice]
+              properties:
+                choice: {type: string, enum: [extend, stop]}
+                minutes: {type: [integer, 'null'], minimum: 1, maximum: 240, description: Required when choice is extend}
+                step_id: {type: [string, 'null'], description: Which step, when several ask}
+            examples:
+              oneHour: {value: {choice: extend, minutes: 60}}
+              stop: {value: {choice: stop}}
+      responses:
+        '200':
+          description: The run summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ticket, seq, status]
+                properties:
+                  ticket: {type: string}
+                  seq: {type: integer}
+                  status: {type: string}
+                  step_time:
+                    type: [object, 'null']
+                    properties:
+                      step_id: {type: string}
+                      node_name: {type: string}
+                      base_s: {type: integer}
+                      extra_s: {type: integer}
+                      extensions: {type: integer}
+                      max_extensions: {type: integer}
+                      asking: {type: boolean}
+                      waiting: {type: boolean}
+              example:
+                ticket: '42'
+                seq: 1
+                status: queued
+                step_time: {step_id: 03-coder, node_name: Coder, base_s: 7200, extra_s: 3600, extensions: 2, max_extensions: 2, asking: false, waiting: false}
+        '403':
+          description: A mifal agent called (code agent_refused)
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: 'error: a mifal agent cannot approve time. next: ask the person'}
+        '404':
+          description: The issue has no run
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: Issue not found}
+        '409':
+          description: No time question is open, or the run's cost limit is reached
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: No step is asking for time}
+        '422':
+          description: extend without minutes, or minutes out of range
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}}
+              example: {detail: minutes is required to extend}

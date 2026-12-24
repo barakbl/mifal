@@ -10,6 +10,7 @@ from .model_override import ModelEffort
 AttentionKind = Literal[
     "question", "environment", "merge_failed", "run_failed", "needs_review", "brain", "prod", "setup", "base_red", "usage_limit",
     "manager", "stub", "web_access", "umbrella_stuck", "brain_recurring", "challenge", "design_check",
+    "more_time",  # #1405: a long step asks for more time (the run page or the Attention page answers)
     "challenger_action",  # #1217: the Challenger did something itself; Undo is the action
     "tip_compare",  # #1309: the effort comparison has enough runs in each hard group
 ]
@@ -19,6 +20,7 @@ AttentionAction = Literal[
     "open_board",  # base_red (#383): the ticket "main is red" is on the board
     "check_machine",  # environment (#615): the flaky-test guard tripped; Settings has the doctor
     "wait",
+    "more_time",  # more_time (#1405): 1 more hour / 2 more hours / Stop here
     "manager_apply",  # manager (#411): the item's own options are the buttons
     "allow_host",  # web_access (#713): Allow for this run / Always allow / Deny
     "stub_orphaned",  # stub (#651): its waited-on ticket closed without merging; the options are the buttons
