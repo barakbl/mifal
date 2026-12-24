@@ -60,10 +60,25 @@ const RESULT = {
   umbrella: { number: 964, url: 'https://github.com/acme/board/issues/964' }, umbrella_error: null, notes_written: 2, closed: true, errors: [],
 }
 
-interface Scenario { brief?: string; screens?: unknown[]; gate?: Record<string, unknown>; jobs?: unknown[]; approvals?: string[]; finishBodies?: Record<string, unknown>[] }
+interface Scenario {
+  brief?: string; screens?: unknown[]; gate?: Record<string, unknown>; jobs?: unknown[]; approvals?: string[]; finishBodies?: Record<string, unknown>[]
+  /** the screenshot and review fields of the screens list (#1410), as the server sends them */
+  fields?: Record<string, unknown>
+  /** every approval is refused with this message (422), like the server does */
+  refuse?: string
+  /** the requests that started a review or took the screenshots */
+  started?: string[]
+}
+
+/** What the server says about the newest version: reviewed, screenshots there. */
+const REVIEWED = { shots_status: 'ok', shots_error: '', reviewed: true, review_running: false, review_error: '' }
+const NEVER = { ...REVIEWED, reviewed: false }
+/** A version with no screenshots: no state reached. */
+const unshot = (screens: unknown[]) => screens.map((x) => ({ ...(x as Record<string, unknown>), states: [shot('Default', '', false)] }))
 
 /** Answers every studio request of the issue from `s`. Approving a screen changes it, like the server. */
 async function stub(page: Page, s: Scenario = {}) {
+  const live = { fields: s.fields ?? {} as Record<string, unknown>, screens: undefined as unknown[] | undefined }
   const screens = (s.screens ?? SCREENS).map((x) => ({ ...(x as Record<string, unknown>) })) as Record<string, unknown>[]
   let approved = false
   const gate = () => gateOf({
@@ -77,10 +92,19 @@ async function stub(page: Page, s: Scenario = {}) {
     if (route.request().method() === 'POST') {
       if (p.endsWith('/screens/approve')) {
         const { screen } = route.request().postDataJSON() as { screen: string }
+        if (s.refuse) return route.fulfill({ status: 422, json: { detail: s.refuse, reason: 'bad_pin' } })
         s.approvals?.push(screen)
         for (const x of screens) if (x.screen === screen) x.status = 'approved'
         approved = screens.every((x) => x.status === 'approved' || x.status === 'not needed')
-        return json({ screens, version: 'v2' })
+        return json({ screens, version: 'v2', ...live.fields })
+      }
+      if (/\/versions\/v2\/screenshots$/.test(p)) {
+        s.started?.push('screenshots')
+        return route.fulfill({ status: 202, json: { status: 'running', error: '', shots: [], made_at: '', unreached: [] } })
+      }
+      if (/\/versions\/v2\/review$/.test(p)) {
+        s.started?.push('review')
+        return route.fulfill({ status: 202, json: { id: 'r1', version: 'v2', status: 'running', reviewers: [], started_at: '', error: '', summaries: {} } })
       }
       if (p === '/split/propose') return json(PROPOSAL)
       if (p === '/finish') {
@@ -92,7 +116,7 @@ async function stub(page: Page, s: Scenario = {}) {
     if (p === '') return json(studio({ jobs: s.jobs ?? [] }))
     if (p === '/brief') return json({ markdown: s.brief ?? CLEAR, has_ui: true, approved: true, comment_url: null, demos_exist: true })
     if (p === '/options') return json(plan)
-    if (p.endsWith('/screens')) return json({ screens, version: 'v2' })
+    if (p.endsWith('/screens')) return json({ screens: live.screens ?? screens, version: 'v2', ...live.fields })
     if (p.endsWith('/finish-gate')) return json(gate())
     if (p.endsWith('/pins')) return json([])
     if (/\/options\/a$/.test(p)) return json({ id: 'a', versions: [version('v1'), version('v2')], building: null, failed: null, brief_changed: false, pending_messages: 0, approved: 0 })
@@ -100,6 +124,7 @@ async function stub(page: Page, s: Scenario = {}) {
     if (p.includes('/demo/')) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Demo</title><main style="font:16px sans-serif;padding:24px"><h1>Saved searches</h1></main>' })
     return route.fulfill({ status: 404, json: { detail: 'not stubbed' } })
   })
+  return live
 }
 
 function record(entry: { requirement: string; screen: string; state: string; viewport: string; theme: string; file: string }) {
@@ -269,6 +294,57 @@ test.describe('approve, finish and tour', () => {
     await expect(page.getByText('Tour skipped. Replay it any time from Tour at the top.')).toBeVisible()
     await expect(page.getByTestId('tour-button')).toHaveAttribute('data-highlighted', 'false')
     await shoot(page, 'R52', 'first-run-tour', 'skipped', async () => { await expect(page.getByTestId('tour-button')).toBeVisible() }, false)
+  })
+
+  test('#1410 an option that was never reviewed says the review comes first', async ({ page }) => {
+    const started: string[] = []
+    await stub(page, { fields: NEVER, started })
+    await page.goto(rp(APPROVE))
+    await expect(page.getByTestId('notice-unreviewed')).toContainText('Option A was not reviewed yet. Run the review first')
+    await expect(page.getByTestId('notice-run-review')).toContainText('Run review')
+    await expect(page.getByTestId('approve-all')).toBeEnabled()
+    await shoot(page, '#1410', 'approve-screens', 'never-reviewed', async () => { await expect(page.getByTestId('notice-unreviewed')).toBeVisible() })
+    await page.getByTestId('notice-run-review').click()
+    await expect.poll(() => started).toEqual(['review'])
+  })
+
+  test('#1410 the screenshots are being taken: Approve all is off, then on without a reload', async ({ page }) => {
+    const live = await stub(page, { screens: unshot(SCREENS), fields: { ...NEVER, shots_status: 'running' } })
+    await page.goto(rp(APPROVE))
+    await expect(page.getByTestId('notice-shots-taking')).toContainText('Taking the screenshots, about a minute')
+    await expect(page.getByTestId('approve-all')).toBeDisabled()
+    await expect(page.getByTestId('notice-approve-without')).toBeDisabled()
+    await expect(page.getByTestId('approve-card').first()).toHaveAttribute('data-kind', 'no-shot')
+    await shoot(page, '#1410', 'approve-screens', 'taking-the-screenshots', async () => { await expect(page.getByTestId('notice-shots-taking')).toBeVisible() })
+    live.screens = SCREENS.map((x) => ({ ...x }))
+    live.fields = REVIEWED
+    await expect(page.getByTestId('approve-all')).toBeEnabled() // the page polls: no reload
+    await expect(page.getByTestId('approve-notice')).toHaveCount(0)
+  })
+
+  test('#1410 no screenshots, or taking them failed: the reason, Run review and Take screenshots', async ({ page }) => {
+    const started: string[] = []
+    await stub(page, { screens: unshot(SCREENS), fields: { ...REVIEWED, shots_status: 'failed', shots_error: 'the browser crashed' }, started })
+    await page.goto(rp(APPROVE))
+    await expect(page.getByTestId('notice-shots-missing')).toContainText('Taking the screenshots failed: the browser crashed')
+    await expect(page.getByTestId('notice-run-review')).toBeVisible()
+    await shoot(page, '#1410', 'approve-screens', 'screenshots-failed', async () => { await expect(page.getByTestId('notice-shots-missing')).toBeVisible() })
+    await page.getByTestId('notice-take-shots').click()
+    await expect.poll(() => started).toEqual(['screenshots'])
+  })
+
+  test('#1410 a failed approval keeps the server message in the line that stays', async ({ page }) => {
+    const message = 'Board has no screenshots yet: run the review first, or take the screenshots'
+    const live = await stub(page, { fields: REVIEWED, refuse: message })
+    await page.goto(rp(APPROVE))
+    await grid(page)
+    live.screens = unshot(SCREENS) // what the list says after the refusal
+    live.fields = { ...REVIEWED, shots_status: 'none' }
+    await page.getByTestId('approve-all').click()
+    await expect(page.getByTestId('approve-progress')).toContainText(`Approved 0 of 3. ${message}.`)
+    await expect(page.getByTestId('approve-fail-actions').getByTestId('notice-take-shots')).toBeVisible()
+    await expect(page.getByTestId('approve-fail-actions').getByTestId('notice-run-review')).toBeVisible()
+    await shoot(page, '#1410', 'approve-screens', 'failed-approval', async () => { await expect(page.getByTestId('approve-progress')).toBeVisible() })
   })
 
   test('R65 on a phone: follow progress, approve a screen, open Finish', async ({ page }) => {

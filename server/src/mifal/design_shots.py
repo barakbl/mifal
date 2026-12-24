@@ -287,6 +287,11 @@ def read_index(design: Path, option: str, version: str) -> dict[str, Any]:
     return ds.read_json(base / INDEX_JSON, {}) if base is not None else {}
 
 
+def has_shots(index: dict[str, Any]) -> bool:
+    """Whether the version has screenshots to look at: the pass ended `ok` and took at least one."""
+    return index.get("status") == "ok" and bool(index.get("shots"))
+
+
 def unreached(index: dict[str, Any], items: list[ShotItem]) -> list[tuple[ShotItem, str]] | None:
     """The items of the plan that no shot reached, each with what the page showed instead.
 

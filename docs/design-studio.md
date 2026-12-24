@@ -323,8 +323,29 @@ controls; `ScreensList` is a reusable component (the focus view's picker mounts 
 
 **Approve** covers every state of the screen. The dialog shows each state's thumbnail (360 px and desktop) first; a state
 with no reached shot cannot be approved unless it is overridden as "not needed" (today's shot override, one state at a
-time). The shots must exist (else 422 `bad_pin` "take the screenshots first"). Approving stores the version and the
+time). The shots must exist, else 422 `bad_pin` "<screen> has no screenshots yet: run the review first, or take the screenshots"
+(with the pass's reason in brackets when it failed or there is no browser). Approving stores the version and the
 SHA-256 of every shot of the screen in `approvals.json`.
+
+**What the Approve step says (#1410).** `GET .../screens` carries five more fields about the newest version: `shots_status`
+(`none`, `running` while any version of the option is being shot, `ok`, `unavailable`, `failed`; an `ok` pass that took nothing
+reads `failed`, "the demo has nothing to shoot"), `shots_error`, `reviewed` (a review of the option ended normally),
+`review_running` and `review_error` (the newest review of the newest version). The step turns them into one notice above the cards:
+
+| State | What the owner sees |
+|---|---|
+| never reviewed | "Option C was not reviewed yet. Run the review first: it checks every screen and takes the screenshots." with **Run review** (up to $3) and a quieter **Approve without a review**; Approve all stays on (advised, not forced) |
+| a review is running | "The review is running"; Approve all and the card buttons are off with that reason |
+| screenshots being taken | "Taking the screenshots, about a minute"; Approve all is off with that reason and turns on by itself (the page polls every 3 s) |
+| none, failed, no browser | the reason, with **Run review** and **Take screenshots**; Approve all is off |
+| reviewed, screenshots there | no notice |
+
+A card with no screenshot (the gate lists a state no shot reached, or `shots_status` is not `ok`) is `no-shot`, never "To approve".
+**Approve without a review** does what Approve all does and is off until the screenshots are there. A failed approval keeps the
+server's message in the line that stays ("Approved 0 of 6. Experiment list has no screenshots yet: …"), for Approve all, for one
+card and in the Finish popup; with a missing screenshot the line also has **Take screenshots** and (when there are none at all)
+**Run review**. A restart of mifal in the middle of a pass leaves pictures but no `index.json` (it is written at the end): the
+state reads `none` and the step offers both buttons, so nothing waits for ever. Contract: `docs/api/1410-approve-step-state/`.
 
 **Approved means frozen.** Reviewers skip the screen (later rounds do not list it, and a finding about it is dropped); the
 Apply prompt has a `## Do not change` section naming the approved screens; approving an item (or Apply, for one that was
@@ -405,14 +426,20 @@ must be visible, else the shot is still taken but flagged `reached: false` (show
 `data-mifal-scaffold`, and the shot script injects `display:none` for that attribute (and the older `#state-switcher`,
 `.state-switcher`, `[data-state-switcher]`) before it checks `reached` and takes the picture, so no shot shows it and it
 cannot make a state look reached. Without Chromium the result is `unavailable` with the install hint, not an error. Shots are taken on
-demand (the Screenshots tab, or first thing in a review), not on every build, and cost nothing.
+demand (the Screenshots tab, or first thing in a review) and by themselves where the Approve step needs them (#1410): a **pick**
+(also the automatic pick of a round of one option when its build lands), a **restore** and every **Apply** take the newest
+version's shots in the background when it has none (`DesignReview.ensure_shots`, started through
+`design_auto_review.shots_if_none`; picking an option that has them takes nothing, and a `failed` or `unavailable` pass counts as
+none, so picking again tries again). They cost nothing and use no model. With approved screens the retake after an Apply is that
+pass. `design_approvals.shots_begin` / `shots_end` / `shots_wait` mark a running pass and wake whoever waits for it.
 A shot that was not reached carries `why`: the URL it used, the `data-screen` / `data-state` values the page showed instead,
 and the first console or page error (about 300 characters, `why_text`). The warning for that state repeats it.
 
 ## Review
 
 **Review** (`POST .../versions/<v>/review`, 202; only for the latest version, 409 `not_latest`; 409 `review_running`,
-`option_busy` while a build / change runs, 402 at the budget cap) runs the seed reviewers `agent-ui.md` and `agent-ux.md`
+`option_busy` while a build / change runs, 402 at the budget cap; a review that starts while the version's screenshots are being
+taken is accepted and waits for that pass, so they are taken once (#1410)) runs the seed reviewers `agent-ui.md` and `agent-ux.md`
 (the repo's copy, else the packaged seed) as two parallel studio jobs of kind `review` (Sonnet, 20 turns, 10 min, $1.50
 each). Reviewers have no browser: the prompt lists the absolute paths of the in-scope screenshots (grouped by screen and state)
 and **attaches them as images** (`AgentRequest.images`, a streaming user message with base64 `image` blocks; the first 24,
@@ -856,6 +883,7 @@ others stay built; `POST .../options/<k>/build` retries it with the same directi
 
 **Pick.** With more than one option in the active round, **Pick this option** (`POST .../options/<k>/pick`, the option needs
 a version) chooses the one that Apply, Restore and new pins work on (409 `not_picked`); chat and reading stay open for all.
+Picking also starts the screenshots of the option's newest version when it has none (#1410).
 A round of one option is picked when its build lands. Options of an earlier round can be viewed only (409
 `option_archived`).
 
@@ -967,7 +995,8 @@ The Refine step is one column: the next action, the job that runs (or its failur
 - **Auto review.** `GET/PUT /issues/{n}/design/settings` holds `{auto_review}` (default `true`, stored in `design/settings.json`). When on, an
   **Apply** that ends starts a review of its new version (after the retake of the approved screens' shots). A build or a restore never
   does, and an Apply never fails because its review could not start (a busy option or an exhausted budget only logs). The review answer
-  carries `auto`, and the Refine card has the "Auto review" switch.
+  carries `auto`, and the Refine card has the "Auto review" switch. With the review off, over budget or refused, the Apply still
+  takes its version's screenshots (#1410), and a restore takes them too but never reviews.
 - **Finish never requires a review**, with the switch on or off. The Finish gate looks at approvals, not at reviews.
 - **Per-screen badge.** `ScreenStatus.review` is `reviewed` (the newest review that covered the screen raised a finding on it), `clean`
   (it covered the screen and found nothing) or `changed` (an applied change touched the screen in a version after that review);

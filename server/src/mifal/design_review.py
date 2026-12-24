@@ -47,7 +47,7 @@ from .design_selector import parse_selector
 from .design_spec import build_requirements, shotless, shotless_message
 from . import design_shots
 from .design_facts import check_warnings, load_facts
-from .design_shots import all_shot_items, duplicate_state_slugs, plan_shots, read_index, take_shots, unreached
+from .design_shots import all_shot_items, duplicate_state_slugs, has_shots, plan_shots, read_index, take_shots, unreached
 from .runtime import design_state as ds
 from .runtime.redact import project_redactor
 from .runtime.roles import READ_ONLY_TOOLS
@@ -56,7 +56,7 @@ from .runtime.runindex import now_iso
 from .runtime.trace import read_trace
 from .schemas import (
     BulkDecisionRequest, BulkDecisionResult, DecisionRequest, DesignBrief, DroppedChanges, FinishGate, MissingShot, Pin, ReviewInfo, ReviewState,
-    RunRecord, ScreenRequest, ScreensState, Shot, ShotsState,
+    RunRecord, ScreenRequest, ScreensState, Shot, ShotsState, ShotsStatus,
 )
 from .studio import _EPS, StudioBudgetExceeded, _parked_step, remaining_usd
 
@@ -452,10 +452,34 @@ class DesignReview:
         reviews = self._reviews(design, option, version, record)
         if reviews and reviews[-1].get("status") == "running":
             raise ReviewRunning("a review of this version is running: wait for it")
-        brief = self._brief_for(design, option, version)
-        _SHOTS_ACTIVE.add(key)
-        _spawn(self._shots_task(key, design, option, version, brief))
+        self._begin_shots(key, design, option, version)
         return ShotsState(status="running")
+
+    def ensure_shots(self, record: RunRecord, option: str, version: str) -> bool:
+        """Take the screenshots of a version in the background when it has none (a pick, a restore, an Apply: they use no
+        model and no budget). Does nothing when it has some, when they are being taken, or when a review of the version
+        runs (that review takes them). A `failed` or `unavailable` pass counts as none, so a new pick tries again.
+        Returns whether a pass was started."""
+        design = self.b._design(record)
+        self.b._version_dir(design, option, version)
+        key = (record.ticket, record.seq, option, version)
+        if key in _SHOTS_ACTIVE or has_shots(read_index(design, option, version)):
+            return False
+        reviews = self._reviews(design, option, version, record)
+        if reviews and reviews[-1].get("status") == "running":
+            return False
+        self._begin_shots(key, design, option, version)
+        return True
+
+    def _begin_shots(self, key: tuple[str, int, str, str], design: Path, option: str, version: str) -> None:
+        brief = self._brief_for(design, option, version)
+        da.shots_begin(key)
+        try:
+            _spawn(self._shots_task(key, design, option, version, brief))
+        except BaseException:
+            da.shots_end(key)  # no task will end it
+            raise
+        self.studio.bus.run(key[0], key[1])  # the page sees "taking the screenshots" at once
 
     async def _shots_task(
         self, key: tuple[str, int, str, str], design: Path, option: str, version: str, brief: DesignBrief,
@@ -465,7 +489,8 @@ class DesignReview:
         except Exception:  # noqa: BLE001 - take_shots reports its own failures; this is the unexpected rest
             log.exception("design: screenshots of %s/%s failed", option, version)
         finally:
-            _SHOTS_ACTIVE.discard(key)
+            da.shots_end(key)
+            self.studio.bus.run(key[0], key[1])  # the page sees the end of the pass
 
     # -- the review records ------------------------------------------------------------------------
 
@@ -679,10 +704,33 @@ class DesignReview:
         versions = self.b._versions(design, option)
         if not versions:
             return ScreensState()
+        latest = versions[-1]
+        shots_status, shots_error = self._option_shots(record, design, option, latest)
+        reviews = self._reviews(design, option, latest, record)
+        newest = reviews[-1] if reviews else {}
         return ScreensState(
-            screens=self._screen_list(design, option, versions[-1], record), version=versions[-1],
+            screens=self._screen_list(design, option, latest, record), version=latest,
+            shots_status=shots_status, shots_error=shots_error, reviewed=self._any_done_review(design, option),
+            review_running=newest.get("status") == "running",
+            review_error=str(newest.get("error", "")) if newest.get("status") == "failed" else "",
             dropped=self._dropped(design, option),
         )
+
+    def _option_shots(self, record: RunRecord, design: Path, option: str, version: str) -> tuple[ShotsStatus, str]:
+        """What the Approve step knows about the screenshots of the newest version: `running` while any version of the
+        option is being shot (the rule of `_screen_target`), `none` when there is no index (also after a restart that
+        interrupted a pass: the index is written at the end), `failed` for a pass that took nothing."""
+        if any(k[:3] == (record.ticket, record.seq, option) for k in _SHOTS_ACTIVE):
+            return "running", ""
+        index = read_index(design, option, version)
+        if not index:
+            return "none", ""
+        status = index.get("status")
+        if status == "ok":
+            if has_shots(index):
+                return "ok", ""
+            return "failed", "the demo has nothing to shoot"
+        return ("unavailable" if status == "unavailable" else "failed"), str(index.get("error", ""))
 
     def _screen_target(self, number: int, option: str, screen: str) -> tuple[RunRecord, Path, str]:
         record = self.b._record(number)
@@ -853,8 +901,6 @@ class DesignReview:
         reviews = self._reviews(design, option, version, record)
         if reviews and reviews[-1].get("status") == "running":
             raise ReviewRunning("a review of this version is already running")
-        if (record.ticket, record.seq, option, version) in _SHOTS_ACTIVE:
-            raise ShotsRunning("the screenshots are being taken: try again in a moment")
         if remaining_usd(record) <= _EPS:
             raise StudioBudgetExceeded(
                 f"the run budget of ${record.studio_budget_usd:.2f} is used up: the studio is paused; raise it to go on"
@@ -1069,14 +1115,15 @@ class DesignReview:
 
     async def _review(self, number: int, record: RunRecord, design: Path, option: str, version: str, rid: str) -> None:
         shots_key = (record.ticket, record.seq, option, version)
+        await da.shots_wait(shots_key)  # a pick or an Apply may be taking them: use that pass, do not take them twice
         index = read_index(design, option, version)
-        if index.get("status") != "ok" or not index.get("shots"):
-            _SHOTS_ACTIVE.add(shots_key)
+        if not has_shots(index):
+            da.shots_begin(shots_key)
             try:
                 index = await take_shots(design, option, version, self._brief_for(design, option, version))
             finally:
-                _SHOTS_ACTIVE.discard(shots_key)
-        if index.get("status") != "ok" or not index.get("shots"):
+                da.shots_end(shots_key)
+        if not has_shots(index):
             self._update(
                 design, option, version, rid, status="failed",
                 error=f"no screenshots to review: {index.get('error') or 'the demo has nothing to shoot'}"[:500],

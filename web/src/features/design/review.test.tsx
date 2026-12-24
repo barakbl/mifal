@@ -170,6 +170,13 @@ describe('the review', () => {
     expect(screen.getByTestId('start-review')).toBeDisabled()
   })
 
+  it('keeps Review on while only the screenshots are being taken: the review waits for them (#1410)', async () => {
+    m.getDesignReview.mockResolvedValue(review({ shots: shots({ status: 'running' }) }))
+    renderPage()
+    expect(await screen.findByTestId('review-running')).toHaveTextContent('Taking screenshots')
+    expect(screen.getByTestId('start-review')).toBeEnabled()
+  })
+
   it('shows a failed review with its reason', async () => {
     m.getDesignReview.mockResolvedValue(review({ review: { id: 'r1', version: 'v1', status: 'failed', reviewers: [], started_at: '', error: 'ux: the reviewer failed', summaries: {} } }))
     renderPage()

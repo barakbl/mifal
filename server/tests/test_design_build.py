@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,12 @@ async def built(tmp_path, **kw):
     return h, studio, b, n
 
 
+def no_shots(h, n, option="a", version="v1"):
+    """A version nobody shot: a build, a pick and a restore take the screenshots by themselves (#1410), so a test that
+    needs the older state removes them."""
+    shutil.rmtree(ds.shots_dir(design_of(h, n), option, version))
+
+
 # -- build ---------------------------------------------------------------------------------------------------
 
 def test_build_writes_v1_from_the_approved_brief_and_counts_its_cost(tmp_path):
@@ -75,7 +82,7 @@ def test_build_writes_v1_from_the_approved_brief_and_counts_its_cost(tmp_path):
         assert (job.kind, job.option, job.version, job.status) == ("build", "a", "v1", "succeeded")
         assert job.model == "claude-opus-5-6" and job.cost_usd > 0
         assert state.versions[0].cost_usd == job.cost_usd and studio.state(n).spent_usd == job.cost_usd
-        assert state.versions[0].unreached == [] and not state.versions[0].shots_checked
+        assert state.versions[0].unreached == [] and state.versions[0].shots_checked  # a round of one is picked: its shots were taken
         assert not list((design_of(h, n) / "options" / "a").glob(".build-*"))  # the staging folder is gone
         await h.rt.stop()
 
@@ -209,6 +216,7 @@ def test_the_box_lists_only_what_the_shots_could_not_reach_and_agrees_with_the_g
     async def main():
         h, studio, b, n = await built(tmp_path)
         design = design_of(h, n)
+        no_shots(h, n)  # the build took them (#1410); the box starts from none
         v = lambda: b.state(n, "a").versions[0]  # noqa: E731
         assert v().unreached == [] and v().shots_checked is False  # no shots yet: nothing listed
         brief = parse_brief_markdown((design / "briefs" / "a-v1.md").read_text())
@@ -522,7 +530,7 @@ def test_an_element_in_chat_hands_the_agent_the_matching_screenshot(tmp_path):
         h, studio, b, n = await built(tmp_path)
         design = design_of(h, n)
         base = ds.shots_dir(design, "a", "v1")
-        (base / "360-dark").mkdir(parents=True)
+        (base / "360-dark").mkdir(parents=True, exist_ok=True)  # the build took shots already (#1410)
         (base / "360-dark" / "main-screen--empty.png").write_bytes(b"\x89PNG")
         index = {"status": "ok", "shots": [
             {"screen": "Main screen", "state": "Empty", "viewport": "360", "theme": "dark", "file": "main-screen--empty.png", "reached": True},
@@ -659,12 +667,12 @@ def test_the_http_flow_build_pin_chat_apply_restore(tmp_path, project, web_dist)
         assert api.get(f"{R}/issues/5/design").json()["options"] == [{"id": "a", "versions": ["v1", "v2"]}]
         restored = api.post(f"{o}/restore", json={"version": "v1"})
         assert restored.status_code == 200 and restored.json()["id"] == "v3" and restored.json()["kind"] == "restore"
-        # #612: the screens list and approving a screen (the shots were taken by the build's self-check only: take them first)
-        screens = api.get(f"{o}/screens").json()
+        # #612: the screens list and approving a screen. The restore takes its screenshots by itself (#1410): wait for them
+        screens = asyncio.run(_wait_shots(api, o))
         assert screens["version"] == "v3" and {x["status"] for x in screens["screens"]} == {"not reviewed"}
-        no_shots = api.post(f"{o}/screens/approve", json={"screen": "Detail"})
-        assert no_shots.status_code == 422 and no_shots.json()["reason"] == "bad_pin", no_shots.text
-        assert api.post(f"{o}/screens/reopen", json={"screen": "Detail"}).status_code == 422  # not approved
+        assert screens["shots_status"] == "ok" and screens["reviewed"] is False
+        assert api.post(f"{o}/screens/approve", json={"screen": "Detail"}).status_code == 200  # no review needed
+        assert api.post(f"{o}/screens/reopen", json={"screen": "Main screen"}).status_code == 422  # not approved
         assert api.post(f"{o}/screens/approve", json={"screen": ""}).status_code == 422
         assert api.get(f"{R}/issues/5/design/options/%2e%2e").status_code in (404, 422)
         assert api.post(f"{R}/issues/5/design/options/A/restore", json={"version": "v1"}).status_code == 404
@@ -672,16 +680,26 @@ def test_the_http_flow_build_pin_chat_apply_restore(tmp_path, project, web_dist)
         assert len(costs) == 3 and all(c > 0 for c in costs)  # build, chat, apply
 
 
-async def _wait(api, url: str, versions: int = 1) -> dict:
-    """Poll the option state until it shows `versions` versions and no running job (deadline, no fixed sleep)."""
+async def _poll(api, url: str, done) -> dict:
+    """GET `url` until `done(answer)` holds (a deadline, no fixed sleep)."""
     loop = asyncio.get_running_loop()
     end = loop.time() + 60
     while True:
-        state = (await asyncio.to_thread(api.get, url)).json()
-        if len(state["versions"]) >= versions and state["building"] is None:
-            return state
-        assert loop.time() < end, state
+        answer = (await asyncio.to_thread(api.get, url)).json()
+        if done(answer):
+            return answer
+        assert loop.time() < end, answer
         await asyncio.sleep(0.05)
+
+
+async def _wait_shots(api, url: str) -> dict:
+    """Poll the screens list until the screenshots of the newest version are taken."""
+    return await _poll(api, f"{url}/screens", lambda a: a["shots_status"] not in ("running", "none"))
+
+
+async def _wait(api, url: str, versions: int = 1) -> dict:
+    """Poll the option state until it shows `versions` versions and no running job."""
+    return await _poll(api, url, lambda a: len(a["versions"]) >= versions and a["building"] is None)
 
 
 # -- design profile and fake data (feature design 4/8) ----------------------------------------------------------

@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .studio_review import ShotsStatus
+
 ScreenStatusName = Literal["not reviewed", "has open items", "approved", "not needed"]
 
 
@@ -48,6 +50,15 @@ class ScreensState(BaseModel):
     dropped: DroppedChanges | None = None
     #: the version whose thumbnails are listed (the latest, or the approved one for an approved screen: `version` of it)
     version: str = ""
+    #: the screenshots of the newest version: `running` while any version of the option is being shot, `none` when there
+    #: are none (never taken, or a restart interrupted the pass), `failed` / `unavailable` with `shots_error`
+    shots_status: ShotsStatus = "none"
+    shots_error: str = ""
+    #: any review of the option ended normally (the Approve step advises a review when none did)
+    reviewed: bool = False
+    #: a review of the newest version is running; `review_error` is why its newest review failed ("" otherwise)
+    review_running: bool = False
+    review_error: str = ""
 
 
 class ScreenRequest(BaseModel):

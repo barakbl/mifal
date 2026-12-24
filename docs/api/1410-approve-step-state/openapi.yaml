@@ -1,0 +1,194 @@
+openapi: 3.1.0
+info:
+  title: Approve step state
+  version: '1'
+  description: >-
+    Five additive fields on ScreensState say whether the newest version has screenshots and whether the option was reviewed.
+    A review that starts while the screenshots are being taken is accepted and waits for them (it was 409 shots_running).
+paths:
+  /api/repos/{repo}/issues/{number}/design/options/{option}/screens:
+    get:
+      summary: Each screen of the brief, and the screenshot and review state of the option's newest version
+      parameters:
+        - {$ref: '#/components/parameters/Repo'}
+        - {$ref: '#/components/parameters/Number'}
+        - {$ref: '#/components/parameters/Option'}
+      responses:
+        '200':
+          description: The screens list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScreensState'}
+              examples:
+                taking:
+                  value:
+                    version: v1
+                    shots_status: running
+                    shots_error: ''
+                    reviewed: false
+                    review_running: false
+                    review_error: ''
+                    screens:
+                      - screen: Experiment list
+                        status: not reviewed
+                        reason: ''
+                        version: ''
+                        states: [{state: Empty, file: experiment-list--empty.png, reached: false, override: ''}]
+                        open_items: 0
+                        review: null
+                        reviewed_in: ''
+                failed:
+                  value:
+                    version: v1
+                    shots_status: unavailable
+                    shots_error: Chromium is not installed
+                    reviewed: false
+                    review_running: false
+                    review_error: ''
+                    screens: []
+        '404':
+          description: No such run or option
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: no such option, reason: not_found}
+  /api/repos/{repo}/issues/{number}/design/options/{option}/screens/approve:
+    post:
+      summary: Approve every state of one screen on the newest version
+      parameters:
+        - {$ref: '#/components/parameters/Repo'}
+        - {$ref: '#/components/parameters/Number'}
+        - {$ref: '#/components/parameters/Option'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [screen]
+              properties:
+                screen: {type: string, minLength: 1, maxLength: 200}
+                leave_out_open: {type: boolean, default: false}
+            example: {screen: Experiment list, leave_out_open: false}
+      responses:
+        '200':
+          description: The screens list after the approval
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScreensState'}
+              example:
+                version: v1
+                shots_status: ok
+                shots_error: ''
+                reviewed: false
+                review_running: false
+                review_error: ''
+                screens:
+                  - screen: Experiment list
+                    status: approved
+                    reason: ''
+                    version: v1
+                    states: [{state: Empty, file: experiment-list--empty.png, reached: true, override: ''}]
+                    open_items: 0
+                    review: null
+                    reviewed_in: ''
+        '409':
+          description: A job runs for the option, or its screenshots are being taken
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'the screenshots are being taken: try again in a moment', reason: shots_running}
+        '422':
+          description: The screen cannot be approved; detail says why
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                noScreenshots:
+                  value: {detail: 'Experiment list has no screenshots yet: run the review first, or take the screenshots', reason: bad_pin}
+                approvedChange:
+                  value: {detail: apply or reject the approved changes for this screen first, reason: bad_pin}
+  /api/repos/{repo}/issues/{number}/design/options/{option}/versions/{version}/review:
+    post:
+      summary: Start the UI and UX review of the newest version. When its screenshots are being taken, the review waits for them.
+      parameters:
+        - {$ref: '#/components/parameters/Repo'}
+        - {$ref: '#/components/parameters/Number'}
+        - {$ref: '#/components/parameters/Option'}
+        - {name: version, in: path, required: true, schema: {type: string, pattern: '^v[0-9]+$'}}
+      responses:
+        '202':
+          description: The running review
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, version, status]
+                properties:
+                  id: {type: string}
+                  version: {type: string}
+                  status: {type: string, enum: [running, done, failed]}
+                  started_at: {type: string}
+                  error: {type: string}
+              example: {id: r1, version: v1, status: running, started_at: '2026-12-24T10:00:00Z', error: ''}
+        '402':
+          description: The run budget is used up
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: the run budget of $20.00 is used up, reason: budget_exhausted}
+        '409':
+          description: A review, a build or a change is already running, or the version is not the newest
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: a review of this version is already running, reason: review_running}
+components:
+  parameters:
+    Repo: {name: repo, in: path, required: true, schema: {type: string}}
+    Number: {name: number, in: path, required: true, schema: {type: integer}}
+    Option: {name: option, in: path, required: true, schema: {type: string}}
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    ScreenStateShots:
+      type: object
+      properties:
+        state: {type: string}
+        file: {type: string}
+        reached: {type: boolean}
+        override: {type: string}
+    ScreenStatus:
+      type: object
+      required: [screen, status]
+      properties:
+        screen: {type: string}
+        status: {type: string, enum: [not reviewed, has open items, approved, not needed]}
+        reason: {type: string}
+        version: {type: string}
+        states:
+          type: array
+          items: {$ref: '#/components/schemas/ScreenStateShots'}
+        open_items: {type: integer}
+        review: {type: [string, 'null'], enum: [reviewed, changed, clean, null]}
+        reviewed_in: {type: string}
+    ScreensState:
+      type: object
+      required: [screens, version, shots_status, shots_error, reviewed, review_running, review_error]
+      properties:
+        screens:
+          type: array
+          items: {$ref: '#/components/schemas/ScreenStatus'}
+        version: {type: string, description: The newest version}
+        shots_status:
+          type: string
+          enum: [none, running, ok, unavailable, failed]
+          description: The screenshots of the newest version; running while any version of the option is being shot
+        shots_error: {type: string, description: Why the screenshots failed or are unavailable}
+        reviewed: {type: boolean, description: Any review of the option has ended normally}
+        review_running: {type: boolean, description: A review of the newest version is running}
+        review_error: {type: string, description: Why the newest review of the newest version failed}

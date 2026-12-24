@@ -154,6 +154,8 @@ export function ReviewStatus({
 }) {
   const review = state?.review ?? null
   const running = review?.status === 'running' || state?.shots.status === 'running'
+  // only a review blocks another: while the screenshots are being taken a review may start (it waits for them, #1410)
+  const reviewing = review?.status === 'running'
   const warnings = review?.warnings ?? []
   const unreached = state?.shots.unreached ?? []
   const unreachedNames = unreached.map((u) => (u.state ? `${u.screen} · ${u.state}` : u.screen))
@@ -166,7 +168,7 @@ export function ReviewStatus({
       <div className="flex flex-wrap items-center gap-2">
         <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><ScanEyeIcon className="size-3.5" aria-hidden /> UI and UX review</p>
         <Button
-          size="sm" className="ml-auto max-md:h-11" data-testid="start-review" disabled={!editable || running || starting || paused || nothingNew || applyFirst} onClick={onReview}
+          size="sm" className="ml-auto max-md:h-11" data-testid="start-review" disabled={!editable || reviewing || starting || paused || nothingNew || applyFirst} onClick={onReview}
         >
           <ScanEyeIcon /> {review ? 'Review again' : 'Review'}
         </Button>

@@ -502,6 +502,7 @@ class DesignBuilder:
             raise NotBuilt("this option has no demo yet")
         plan["picked"] = option
         self._write_plan(design, plan)
+        aur.shots_if_none(self, record, option, self._versions(design, option)[-1])  # no model, no cost
         self.studio.bus.run(record.ticket, record.seq)
         return self.plan_state(number)
 
@@ -943,19 +944,23 @@ class DesignBuilder:
             "profile_fingerprint": profile,
         })
         self._write_snapshot(design, option, version, brief_text)
+        picked = False
         if kind == "build":
             plan = self._plan(design)
             cur = _current(plan)
             if cur is not None and [o["id"] for o in cur["options"]] == [option]:
                 plan["picked"] = option  # a round of one option needs no pick
                 self._write_plan(design, plan)
+            picked = plan.get("picked") == option
         if from_version is not None:
             self._settle_changes(design, option, version, target, outcomes or {}, set(pin_ids or []))
         if da.approved(design, option):  # #612: retake the approved screens' shots and compare (an Apply, or a rebuild)
             done_items = [c for c in dc.items(design, option) if c.get("applied_in") == version]
             what = "; ".join(f"{c['id']} {' '.join(str(c.get('text', '')).split())[:60]}" for c in done_items[:5]) or ("the change request" if kind == "apply" else "a rebuild")
-            da.SHOTS_ACTIVE.add((record.ticket, record.seq, option, version))  # the gate says so at once
+            da.shots_begin((record.ticket, record.seq, option, version))  # the gate says so at once
             _spawn(self._retake(record, design, option, version, brief, what))
+        elif picked:  # the picked option (or the only one of its round) is ready to approve: take its shots
+            aur.shots_if_none(self, record, option, version)
         if kind == "apply":  # the automatic review starts when the job is over (design_auto_review.py)
             aur.DUE[(record.ticket, record.seq, job.id)] = (option, version)
         self.studio.bus.run(record.ticket, record.seq)
@@ -967,7 +972,7 @@ class DesignBuilder:
         except Exception:  # noqa: BLE001 - the approvals stay as they were; the person can retake the shots
             log.exception("design: comparing the approved screens of %s/%s failed", option, version)
         finally:
-            da.SHOTS_ACTIVE.discard((record.ticket, record.seq, option, version))
+            da.shots_end((record.ticket, record.seq, option, version))
             if (record.ticket, record.seq, option, version) in aur.AFTER_SHOTS:
                 aur.AFTER_SHOTS.discard((record.ticket, record.seq, option, version))
                 aur.start_if_on(self, record, option, version)
@@ -983,6 +988,8 @@ class DesignBuilder:
             aur.AFTER_SHOTS.add(shots)
         else:
             aur.start_if_on(self, record, *due)
+            # with the review off, over budget or refused, the shots are still taken; a review that started has them
+            aur.shots_if_none(self, record, *due)
 
     def _write_meta(self, design: Path, option: str, version: str, meta: dict[str, Any]) -> None:
         data = self._meta(design)
@@ -1045,8 +1052,10 @@ class DesignBuilder:
         })
         self._write_snapshot(design, option, new, brief_text)
         if da.approved(design, option):  # #612: the restored version may not look like the approved screens
-            da.SHOTS_ACTIVE.add((record.ticket, record.seq, option, new))
+            da.shots_begin((record.ticket, record.seq, option, new))
             _spawn(self._retake(record, design, option, new, parse_brief_markdown(brief_text), f"restored from {version}"))
+        else:
+            aur.shots_if_none(self, record, option, new)
         self.studio.bus.run(record.ticket, record.seq)
         return next(v for v in self.state(number, option).versions if v.id == new)
 
