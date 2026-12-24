@@ -29,9 +29,10 @@ export function VersionsCard({ number, option, versions, metas, editable, restor
           return (
             <li key={id} data-testid={`version-${id}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
               <span className="rounded-full border px-2 py-0.5 text-xs font-medium tabular-nums">{id}</span>
-              <span className="min-w-0 flex-1 break-words text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              <span data-testid="version-text" className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {m ? m.summary || versionLabel(m) : ''}{m && m.kind !== 'restore' && m.cost_usd > 0 ? ` · ${formatCost(m.cost_usd)}` : ''}
               </span>
+              <span data-testid="version-actions" className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
               {pub && (
                 <span
                   data-testid={`published-${id}`} data-state={pub.removing ? 'removing' : pub.state}
@@ -73,6 +74,7 @@ export function VersionsCard({ number, option, versions, metas, editable, restor
                   </Button>
                 </>
               )}
+              </span>
             </li>
           )
         })}
