@@ -74,6 +74,10 @@ test.describe('popup-outside', () => {
     const found = await page.evaluate(measurePopups, [POPUP_SELECTOR, 'More'] as const)
     expect(found.map((m) => m.rule)).toEqual(['popup-outside'])
   })
+  test('a menu cut off inside a page wrapper with overflow hidden is still found', async ({ page }) => {
+    const found = await run(page, `<div style="overflow:hidden;height:100vh;position:relative">${menu(-50)}</div>`)
+    expect(found.map((m) => m.rule)).toEqual(['popup-outside'])
+  })
 })
 
 test.describe('safe-area', () => {

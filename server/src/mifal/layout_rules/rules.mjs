@@ -211,6 +211,8 @@ export function measurePopups([popupSel, trigger, centredSel, safe]) {
     // a list inside a popup that scrolls (a select with many items) shows only what its popup shows: use the visible part
     let r = { left: r0.left, top: r0.top, right: r0.right, bottom: r0.bottom, width: r0.width, height: r0.height }
     for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      // only a wrapper that is part of a popup clips it: a page wrapper with overflow hidden must not hide a popup that is cut off
+      if (!p.closest(popupSel)) continue
       const pcs = getComputedStyle(p)
       if (pcs.overflowX === 'visible' && pcs.overflowY === 'visible') continue
       const pr = p.getBoundingClientRect()
