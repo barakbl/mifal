@@ -46,6 +46,8 @@ class LabProgress(BaseModel):
     tickets: int
     counted: int
     left_out: int
+    #: the tickets that still count and are not done (a reserve ticket replaces a left-out one)
+    to_come: int
 
 
 class LabTicketSide(BaseModel):

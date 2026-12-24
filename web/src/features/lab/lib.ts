@@ -2,7 +2,8 @@
 // the words for them. docs/lab.md has the states and the verdicts.
 import { formatCost } from '@/lib/format-run'
 import { friendlyModel } from '@/lib/models'
-import type { LabChange, LabEstimate, LabEstimateSide, LabExperimentDetail, LabListItem, LabSide, LabSides, LabVerdict } from '@/lib/api/types'
+import type { LabChange, LabEstimate, LabEstimateSide, LabExperimentDetail, LabListItem, LabPauseCode, LabSide, LabSides, LabVerdict } from '@/lib/api/types'
+import limits from './limits.json'
 
 export type GroupKey = 'waits' | 'running' | 'drafts' | 'ended'
 export interface Group { key: GroupKey; title: string; items: LabListItem[] }
@@ -231,3 +232,54 @@ export function startLine(items: LabListItem[] | undefined, id: number): string 
   const other = items?.find((e) => e.state === 'running' && e.id !== id)
   return other ? `It starts after experiment ${other.id} ends.` : 'It starts by itself when no ticket needs Claude.'
 }
+
+// -- the run (#1420) ----------------------------------------------------------------------------------------------------------
+// Why a running experiment waits or is paused, in plain words. The server's reason says what happens; the page adds what the owner
+// can do. A budget pause never shows the server's own text: it names command-line steps.
+
+/** The server's reason as a sentence: first letter up, a full stop at the end ('' stays ''). */
+function sentence(reason: string): string {
+  const t = reason.trim()
+  if (!t) return ''
+  const up = `${t[0].toUpperCase()}${t.slice(1)}`
+  return /[.!?]$/.test(up) ? up : `${up}.`
+}
+
+/** The pauses that end by themselves: the owner has nothing to do. The others (budget, no runner) need the owner. */
+export const SELF_RESOLVING: readonly LabPauseCode[] = ['usage_limit', 'ticket', 'hours', 'experiment']
+
+/** A pause the owner has to act on: the experiment does not go on by itself. */
+export const needsOwner = (code: LabPauseCode): boolean => code === 'budget' || code === 'no_runner'
+
+/** The largest budget an experiment may have (limits.json); an experiment at it can only be stopped. */
+export const BUDGET_LIMIT = limits.budget_max_usd
+
+/** True when the budget pause can be answered with a larger budget. */
+export const canRaiseBudget = (e: Pick<LabExperimentDetail, 'pause_code' | 'budget_usd'>): boolean =>
+  e.pause_code === 'budget' && (e.budget_usd ?? 0) < BUDGET_LIMIT
+
+/** The plain sentence under the title of a pause box: why it waits and what happens next. Empty when the experiment is not paused. */
+export function pauseSentence(e: Pick<LabExperimentDetail, 'state' | 'pause_code' | 'pause_reason' | 'budget_usd' | 'budget' | 'jobs' | 'replicates'>): string {
+  if (e.state !== 'paused') return ''
+  const reason = sentence(e.pause_reason)
+  switch (e.pause_code) {
+    case 'usage_limit': return `${reason || "Claude's usage limit is reached."} The experiment goes on by itself after that.`.trim()
+    case 'ticket': return `${reason || 'A ticket needs Claude.'} Your tickets go first, and the experiment goes on by itself after that.`
+    case 'hours': return `${reason || "It is outside the Lab's hours."} It goes on by itself when they start.`
+    case 'experiment': return `${reason || 'Another experiment has the Lab.'} Only one experiment runs at a time, so this one goes on when the Lab is free.`
+    case 'no_runner': return 'This version of mifal has no way to run it. Update mifal, or stop the experiment.'
+    case 'budget': {
+      const used = e.budget ? e.budget.spent_usd + e.budget.held_usd : null
+      const next = e.jobs.items.find((j) => j.status === 'open')
+      const figures = e.budget_usd == null || used == null ? '' : `: ${formatCost(used)} of ${formatCost(e.budget_usd)} is used${next ? `, and the next plan may cost up to ${formatCost(next.max_usd)}` : ''}`
+      const lead = `This experiment's own budget is not enough${figures}.`
+      const what = e.replicates != null ? 'replication' : 'version'
+      if (canRaiseBudget({ pause_code: e.pause_code, budget_usd: e.budget_usd })) return `${lead} Stop it, or make a new ${what} with a larger budget. A new ${what} starts from the beginning.`
+      return `${lead} The budget is already at the most there is, ${formatCost(BUDGET_LIMIT)}, so it can only be stopped.`
+    }
+    default: return reason
+  }
+}
+
+/** The Verdict step while the experiment runs: nothing of the result or the plans is shown, and nothing is asked for them (R43, R92). */
+export const VERDICT_CLOSED = 'Opens when the experiment ends. Until then the result and the plans stay closed, so a lucky start cannot mislead anyone.'

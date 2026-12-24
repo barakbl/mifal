@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MANY } from './fixtures'
-import { labItem } from './fixtures'
-import { chipOf, comparisonLine, costLine, estimateLine, estimateSideLine, formatLabDate, groupExperiments, looksLine, minDifferenceLine, missingWords, sameOnBothLine, selfCheckName, sideName, startLine, statusLine, verdictName } from './lib'
+import { labDetail, labItem } from './fixtures'
+import { canRaiseBudget, chipOf, comparisonLine, costLine, estimateLine, estimateSideLine, formatLabDate, groupExperiments, looksLine, minDifferenceLine, missingWords, needsOwner, pauseSentence, sameOnBothLine, selfCheckName, sideName, startLine, statusLine, verdictName } from './lib'
 
 describe('groupExperiments', () => {
   it('makes the four groups of the design with their counts, waiting ones before counted ones', () => {
@@ -164,5 +164,61 @@ describe('the plan in plain words (#1419)', () => {
     expect(startLine(MANY.items, 67)).toBe('It starts after experiment 66 ends.')
     expect(startLine(MANY.items, 66)).toBe('It starts by itself when no ticket needs Claude.')
     expect(startLine(undefined, 1)).toBe('It starts by itself when no ticket needs Claude.')
+  })
+})
+
+describe('pauseSentence (R46): each reason of the gate has its own plain sentence', () => {
+  const paused = (code: Parameters<typeof labDetail>[0]['pause_code'], reason: string, over: Parameters<typeof labDetail>[0] extends infer T ? Partial<T> : never = {}) =>
+    labDetail({ id: 14, state: 'paused', replicates: null, pause_code: code, pause_reason: reason, budget_usd: 36, budget: { limit_usd: 36, spent_usd: 30.1, held_usd: 3, left_usd: 2.9 }, ...over })
+  const NO_ACTION = /do not have to do anything|nothing to do/i
+
+  it('usage limit: the server words, then that it goes on by itself', () => {
+    expect(pauseSentence(paused('usage_limit', 'the Claude usage limit is in effect until 17:00'))).toBe('The Claude usage limit is in effect until 17:00. The experiment goes on by itself after that.')
+  })
+
+  it('ticket: the owner\'s tickets go first', () => {
+    expect(pauseSentence(paused('ticket', 'ticket #12 is running'))).toBe('Ticket #12 is running. Your tickets go first, and the experiment goes on by itself after that.')
+  })
+
+  it("hours: it goes on when the Lab's hours start", () => {
+    expect(pauseSentence(paused('hours', "it is outside the Lab's hours (22:00-06:00)"))).toBe("It is outside the Lab's hours (22:00-06:00). It goes on by itself when they start.")
+  })
+
+  it('another experiment: one at a time', () => {
+    expect(pauseSentence(paused('experiment', 'experiment 12 was approved first and has the Lab'))).toBe('Experiment 12 was approved first and has the Lab. Only one experiment runs at a time, so this one goes on when the Lab is free.')
+  })
+
+  it('budget: this experiment\'s own budget, the figures, the way out, and no command and no daily budget', () => {
+    const text = pauseSentence(paused('budget', 'the budget is not enough (mifal lab new --replicates 3)', { jobs: { items: [{ status: 'done', max_usd: 1 }, { status: 'open', max_usd: 5.5 }] } }))
+    expect(text).toBe("This experiment's own budget is not enough: $33.10 of $36.00 is used, and the next plan may cost up to $5.50. Stop it, or make a new version with a larger budget. A new version starts from the beginning.")
+    expect(text).not.toMatch(/mifal lab|daily|do not have to do anything/i)
+  })
+
+  it('budget: drops the clause for the next plan when no job is open, and says replication for a replication', () => {
+    const text = pauseSentence(paused('budget', 'x', { replicates: 3 }))
+    expect(text).toContain('$33.10 of $36.00 is used.')
+    expect(text).toContain('make a new replication with a larger budget')
+  })
+
+  it('budget at the maximum: it can only be stopped', () => {
+    const e = paused('budget', 'x', { budget_usd: 100 })
+    expect(canRaiseBudget(e)).toBe(false)
+    expect(pauseSentence(e)).toContain('already at the most there is, $100.00, so it can only be stopped.')
+    expect(pauseSentence(e)).not.toMatch(/new version/)
+  })
+
+  it('no runner: says this version of mifal cannot run it, and that the owner updates mifal or stops it', () => {
+    const text = pauseSentence(paused('no_runner', 'no runner exists for a trial on the planner step'))
+    expect(text).toBe('This version of mifal has no way to run it. Update mifal, or stop the experiment.')
+    expect(text).not.toMatch(NO_ACTION)
+  })
+
+  it('an unknown code shows the server\'s words, and a running experiment has no sentence', () => {
+    expect(pauseSentence(paused('' as never, 'something new'))).toBe('Something new.')
+    expect(pauseSentence(labDetail({ id: 1, state: 'running', pause_code: '', pause_reason: '' }))).toBe('')
+  })
+
+  it('only the budget and a missing runner need the owner', () => {
+    expect(['usage_limit', 'ticket', 'hours', 'experiment', 'budget', 'no_runner'].map((c) => needsOwner(c as never))).toEqual([false, false, false, false, true, true])
   })
 })

@@ -2,7 +2,8 @@ import type { ReactNode } from 'react'
 import { formatCost } from '@/lib/format-run'
 import type { LabExperimentDetail, LabListItem } from '@/lib/api/types'
 import { DraftApproval, WaitingApproval } from './ApprovalStep'
-import { comparisonLine, costLine, formatLabDate, looksLine, statusLine } from './lib'
+import { comparisonLine, costLine, formatLabDate, looksLine, statusLine, VERDICT_CLOSED } from './lib'
+import { RunStep } from './RunStep'
 import { Known, PlanFacts } from './PlanFacts'
 import { Step, Timeline, type StepKind } from './Timeline'
 
@@ -16,6 +17,9 @@ export interface Moves {
   moveError: string
   approving: boolean
   approveError: string
+  onStop: (reason: string) => void
+  stopping: boolean
+  stopError: string
 }
 
 const lowerFirst = (s: string) => (s ? `${s[0].toLowerCase()}${s.slice(1)}` : s)
@@ -26,7 +30,7 @@ function planSummary(e: LabExperimentDetail): string {
   return [compare, e.tickets ? `${e.tickets} tickets` : ''].filter(Boolean).join(', ') || 'The plan'
 }
 
-/** The run and the result are the next tickets' work (#1420 to #1422); until then a step says what the list knows. */
+/** The result of an ended or stopped experiment is the next tickets' work (#1421, #1422); until then a step says what the list knows. */
 function Placeholder({ e }: { e: LabExperimentDetail }) {
   return (
     <div>
@@ -70,32 +74,34 @@ export function ExperimentTimeline({ e, moves }: { e: LabExperimentDetail; moves
   const runKind: StepKind = draft || waiting || neverRan ? 'next' : e.state === 'running' || e.state === 'paused' ? 'current' : 'done'
   const verdictKind: StepKind = ended ? 'current' : 'next'
   const looks = looksLine(e.looks, e.tickets)
+  const live = e.state === 'running' || e.state === 'paused'
+  const signed = approved ? formatLabDate(e.locked_at ?? '') : undefined
 
   return (
     <Timeline>
       <Step id="question" title="Question" kind="done" date={formatLabDate(e.created)} summary="Why it was asked and what is known" defaultOpen={draft ? !!e.background.trim() : false}>
         <Known e={e} />
       </Step>
-      <Step id="plan" title="Plan" kind={draft ? 'current' : 'done'} summary={planSummary(e)} defaultOpen={draft}>
+      <Step id="plan" title="Plan" kind={draft ? 'current' : 'done'} date={signed} summary={planSummary(e)} defaultOpen={draft}>
         <PlanFacts e={e} />
       </Step>
-      <Step id="approval" title="Approval" kind={approvalKind} summary={approvalSummary} defaultOpen={waiting}>
+      <Step id="approval" title="Approval" kind={approvalKind} date={signed} summary={approvalSummary} defaultOpen={waiting}>
         {approval}
       </Step>
       <Step
         id="run"
         title="Run"
         kind={runKind}
-        summary={draft || waiting ? 'Starts after you approve' : neverRan ? 'Never started' : statusLine(e)}
+        summary={draft || waiting ? 'Starts after you approve' : neverRan ? 'Never started' : live && e.progress ? `${e.progress.counted} of ${e.progress.tickets} tickets done` : statusLine(e)}
         defaultOpen={runKind === 'current'}
       >
-        {runKind === 'next' ? null : <Placeholder e={e} />}
+        {runKind === 'next' ? null : live ? <RunStep repo={moves.repo} e={e} items={moves.items} onStop={moves.onStop} stopping={moves.stopping} stopError={moves.stopError} /> : <Placeholder e={e} />}
       </Step>
       <Step
         id="verdict"
         title="Verdict"
         kind={verdictKind}
-        summary={waiting && looks ? `Looked at ${lowerFirst(looks)}` : e.state === 'stopped' ? 'No verdict: it was stopped' : 'Comes at the end'}
+        summary={live ? VERDICT_CLOSED : waiting && looks ? `Looked at ${lowerFirst(looks)}` : e.state === 'stopped' ? 'No verdict: it was stopped' : 'Comes at the end'}
         defaultOpen={verdictKind === 'current'}
       >
         {verdictKind === 'next' ? null : <Placeholder e={e} />}
