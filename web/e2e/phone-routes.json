@@ -285,6 +285,15 @@
           ],
           "expect": "[data-testid=\"more-sheet\"]",
           "below": 768
+        },
+        {
+          "label": "Runtime in the More sheet",
+          "click": [
+            "[data-testid=\"tab-more\"]",
+            "[data-testid=\"sheet-runtime\"]"
+          ],
+          "expect": "[data-testid=\"runtime-popover\"]",
+          "below": 768
         }
       ]
     },

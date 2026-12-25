@@ -4,7 +4,7 @@
 // $MIFAL_SPEC_SHOTS_DIR through spec-shots.ts.
 import { expect, test, type Page, type Route } from '@playwright/test'
 import { EMPTY, MANY } from '../src/features/lab/fixtures'
-import { rp } from './helpers'
+import { headerReady, navEntry, rp } from './helpers'
 import { shoot } from './spec-shots'
 
 test.describe.configure({ mode: 'serial' }) // the tests merge into one shots index.json
@@ -232,12 +232,13 @@ test('The browser Back button also gives the focus back to the row (R76)', async
 })
 
 test('Clicking Lab opens the Experiment list (R59)', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 860 }) // a width where Lab is always in More, whatever else the header shows
   await withList(page)
   await page.goto(rp('/ideas'))
-  const link = page.locator('a[data-action="open-lab"]:visible')
-  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible() // the header is drawn before we count
-  if (await link.count() === 0) await page.getByRole('button', { name: 'More' }).click() // a narrow header keeps it in More
-  await page.locator('a[data-action="open-lab"]:visible').first().click()
+  // the header mounts again once the toggles and the repo list are in: the logo is the Inbox link only with the Lab on
+  await expect(page.locator('header a[data-action="home"]')).toBeVisible()
+  await headerReady(page)
+  await (await navEntry(page, 'lab')).click()
   await expect(page).toHaveURL(/\/r\/alpha\/lab$/)
   await expect(page.getByTestId('lab-list-pane')).toBeVisible()
 })

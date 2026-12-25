@@ -192,7 +192,8 @@ test.describe('chat dock', () => {
     await page.setViewportSize({ width: 1280, height: 860 })
     await page.goto(rp(`/design/${ISSUE}?step=refine`))
     await expect(page.getByTestId('chat-dock')).toBeVisible()
-    await page.locator('a[data-action="nav"]').first().click()
+    // not the logo, which is also a data-action="nav" link and opens Ideas
+    await page.locator('a.cl-item[data-action="nav"]').filter({ hasText: /open question/i }).click()
     await expect(page).toHaveURL(/step=brief/)
     await expect(page.getByTestId('brief-panel')).toBeVisible()
     await expect(page.getByRole('region', { name: 'Open questions' })).toBeVisible()

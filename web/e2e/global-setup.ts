@@ -54,10 +54,14 @@ export const E2E_FAKE_GITHUB = ALPHA.fakeGithub
  *   board.spec.ts            1-6   (desktop project: 1-3, mobile project: 4-6)
  *   runs specs               7-9
  *   onboarding / settings    10-12
- *   isolation / overview     13-16 (#16 is shown by dependencies.spec.ts: blocked by #12, never moved)
+ *   isolation / overview     13-16 (#16 is put in the Backlog by dependencies.spec.ts: blocked by #12; isolation claims #13 and beta #2)
  *   touch-targets.spec.ts    140 (mobile; a fake run for the run-page audit)
  *   phase5.spec.ts           17-21 (desktop), mobile-review.spec.ts 22 (mobile): titles carry the fake agent's
  *                            markers ([fake:ask], [fake:research], [fake:noop], [fake:risk:high])
+ *   dashboard.spec.ts        151, 152 (added by the spec to alpha and eta)
+ *   dashboard, design-studio and review-card use their own number per retry: base + 1000 x retry (`ownIssue`), so the retry does
+ *   not meet the first try's run or PR (a 409). The agent script below carries 1060 and 1070 for that. The other specs that
+ *   start a run (isolation, touch-targets, overview, ...) still reuse their number on a retry.
  *   design-studio.spec.ts    60    (added to the fake GitHub by the spec itself, not seeded here)
  *   design-publish.spec.ts   62    (added by the spec itself: a design built on the fake agent, then published)
  *   review-card.spec.ts      70    (added by the spec itself: a ticket whose Coder says a criterion does not apply: the "not done" gate parks it)
@@ -292,10 +296,14 @@ responses:
   - match: {issue: 60}
   - match: {issue: 61}
   - match: {issue: 62}
+  - match: {issue: 1060}
   - match: {issue: 19, role: coder, attempt: 1}
     text: "Nothing to change: the config module is already tidy."
     edits: []
   - match: {issue: 70, role: coder}
+    text: "Done.\\n\\nAcceptance criterion 2 doesn't apply to this ticket."
+    edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]
+  - match: {issue: 1070, role: coder}
     text: "Done.\\n\\nAcceptance criterion 2 doesn't apply to this ticket."
     edits: [{path: "MIFAL_FAKE.md", append: "- {ticket} attempt {attempt}\\n"}]
   - match: {role: coder}
