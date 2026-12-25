@@ -793,10 +793,11 @@ def measure_ref(row: LabExperimentRow) -> dict[str, Any] | None:
 def extras(project: Project, engine: Engine, row: LabExperimentRow) -> dict[str, Any]:
     """The fields a Planner Trial adds to its detail (docs/api/1388-lab-trial): the estimate before it runs, progress counts
     (never a measure), and the limit of the measure, always."""
-    from . import lab_estimate
+    from . import lab_before, lab_estimate
 
     jobs = lab_budget.jobs_of(engine, row.id or 0)
-    return {"sides": _sides_for_page(project, row),
+    before = lab_before.before(project, engine, row) if row.state == "draft" and not lab.missing(row) else None
+    return {"sides": _sides_for_page(project, row), "before": before,
         "estimate": lab_estimate.for_row(project, row) if row.state in ("draft", "waiting") else None,
         "progress": progress(row, jobs), "limit_note": measure_of(row).limit_note, "measure": measure_ref(row),
         **ended_facts(engine, row, jobs),

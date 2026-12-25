@@ -789,6 +789,33 @@ def _daily_default(req: AgentRequest) -> _Base:
     return _Base(text="", structured={"report": f"Fake report: work {mid}goes on as planned.", "blockers": "", "next": "Keep going."})
 
 
+def _lab_ask_default(req: AgentRequest) -> _Base:
+    """The answer to a question of the Lab (#1462). Markers in the question steer it: `[fake:missing]`, `[fake:cannot]`,
+    `[fake:bad-draft]` (a draft the rules refuse, also after the repair note) and `[fake:fail]`."""
+    prompt = req.prompt
+    if "[fake:fail]" in prompt:
+        return _Base(text="", error="Fake Lab question failure")
+    draft = {
+        "question": "Does high effort name more of the right files than medium effort?", "background": "Nothing known yet.",
+        "change": {"field": "planner_effort", "a": {"model": "sonnet", "effort": "medium"}, "b": {"model": "sonnet", "effort": "high"}},
+        "main_measure": "file_match", "h1": "High effort names more of the right files.", "h0": "Both efforts name the right files equally often.",
+        "min_difference": 0.1, "tickets": 20, "budget_usd": 40.0,
+        "why": {
+            "blocks": "Effort is the one thing that differs.", "h1": "More thinking should help find files.", "h0": "If effort does nothing, nothing differs.",
+            "min_difference": "Ten points is worth a change.", "tickets": "Twenty tickets give a fair look.", "budget": "Covers both sides on every ticket.",
+        },
+    }
+    if "[fake:cannot]" in prompt:
+        out: dict[str, Any] = {"answer": "cannot_test", "reason": "Whether the code feels nice cannot be counted or repeated."}
+    elif "[fake:missing]" in prompt:
+        out = {"answer": "missing_block", "draft": draft, "missing": {"block": "A block that changes the brain notes", "why": "The Lab cannot switch brain notes on or off for the Planner yet."}}
+    else:
+        if "[fake:bad-draft]" in prompt:
+            draft["tickets"] = 5
+        out = {"answer": "draft", "draft": draft}
+    return _Base(text="", structured=out)
+
+
 def _role_default(req: AgentRequest) -> _Base:
     if req.ticket == "lab-try-box":  # the fixed task of `mifal lab try-box` (lab_try.py): a scripted run of it
         from .. import lab_try
@@ -796,6 +823,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _Base(text=lab_try.FAKE_SUMMARY, tool_calls=lab_try.fake_calls())
     if req.ticket == "daily":
         return _daily_default(req)
+    if req.ticket == "lab-ask":  # a question of `mifal lab ask` (lab_ask.py)
+        return _lab_ask_default(req)
     design = _design_default(req)
     if design is not None:
         return design
