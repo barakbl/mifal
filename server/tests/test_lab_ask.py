@@ -309,6 +309,12 @@ def test_the_instructions_of_an_earlier_experiment_are_not_in_the_prompt(h):
     assert out and "SECRET-OLD-INSTRUCTIONS" not in json.dumps(out) and out[0]["change"]["b"]["instructions"] == f"commit {sha[:7]}"
 
 
+def test_an_earlier_explore_without_a_change_does_not_break_the_question(h):
+    row = LabExperimentRow(repo=REPO, state="waiting", mode="explore", question="why?", main_measure="file_match")
+    out = lab_ask._earlier([row])
+    assert len(out) == 1 and out[0]["change"] is None and out[0]["mode"] == "explore"
+
+
 def test_an_instructions_draft_with_an_unknown_commit_is_refused_with_the_words_of_the_rule(h):
     (h.project.agents_dir / lab_trial.AGENT_FILE).write_text("---\nname: Planner\nrole: planner\n---\nToday's text.\n", encoding="utf-8")
     agent = Scripted(good(change={"field": "planner_instructions", "a": "today", "b": "commit:nothex"}))

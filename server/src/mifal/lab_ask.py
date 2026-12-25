@@ -229,8 +229,10 @@ def _prices(project: Project) -> dict[str, dict[str, float | None]]:
     return {word: {e: lab_estimate.side_estimate(rows, model, e)["usd"] for e in EFFORTS} for word, model in FAMILY_IDS.items()}
 
 
-def _without_hidden(change: dict[str, Any]) -> dict[str, Any]:
+def _without_hidden(change: dict[str, Any] | None) -> dict[str, Any] | None:
     """The change of an earlier experiment without the long texts its sides carry (the instructions): the label stays."""
+    if not isinstance(change, dict):
+        return change  # an Explore has no change
     block = lab_blocks.change(change.get("field"))
     keys = block.hidden if block is not None else ()
     out = dict(change)
