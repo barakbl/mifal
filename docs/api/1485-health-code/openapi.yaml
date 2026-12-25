@@ -1,0 +1,35 @@
+openapi: 3.1.0
+info:
+  title: Health reports where the server code comes from
+  version: '1485'
+paths:
+  /api/health:
+    get:
+      responses:
+        '200':
+          description: The server is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, version]
+                properties:
+                  ok: {type: boolean, const: true}
+                  version: {type: string}
+                  disk_free_gb: {type: [number, 'null']}
+                  loop_lag_max_ms: {type: [number, 'null']}
+                  brain_dir: {type: [string, 'null']}
+                  code_dir:
+                    type: [string, 'null']
+                    description: Folder of the imported mifal package
+                  code_commit:
+                    type: [string, 'null']
+                    description: HEAD of the checkout that holds code_dir; null when it is not a git checkout
+              example:
+                ok: true
+                version: 0.1.0
+                disk_free_gb: 42.0
+                loop_lag_max_ms: 3.0
+                brain_dir: /tmp/brain
+                code_dir: /tmp/tree/server/src/mifal
+                code_commit: e0a6d47c87ea9de2598c75b56506e0828964fb50

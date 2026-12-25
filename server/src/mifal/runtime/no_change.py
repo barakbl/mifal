@@ -1,6 +1,6 @@
 """A Coder round that changed nothing (#1243). Pure: no I/O.
 
-The Coder got blocking findings that the Check step confirmed, committed nothing and declared no stub for them. The code
+The Coder got findings (blocking ones the Check step confirmed, or any raised again on the same code), committed nothing and declared no stub for them. The code
 is the same, so the reviews would say the same: mifal holds the run with a "Nothing changed?" review instead.
 """
 

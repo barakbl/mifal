@@ -92,6 +92,17 @@ def test_runtime_disabled_answers_503_but_phase1_works(project, web_dist):
         assert c.get(f"{R}/doctor").status_code == 200
 
 
+def test_health_says_where_the_server_code_comes_from(project, web_dist):
+    """#1485: the harness asks the app it started which code it runs."""
+    import mifal
+    from pathlib import Path
+
+    with app_client(project, web_dist, start_runtime=False) as c:
+        body = c.get("/api/health").json()
+    assert body["code_dir"] == str(Path(mifal.__file__).resolve().parent)
+    assert body["code_commit"] is None or len(body["code_commit"]) == 40
+
+
 def test_env_disables_runtime(project, web_dist, monkeypatch):
     monkeypatch.setenv("MIFAL_RUNTIME", "0")
     with app_client(project, web_dist) as c:
