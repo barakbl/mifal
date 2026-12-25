@@ -1043,3 +1043,41 @@ def test_a_blocking_finding_the_check_does_not_confirm_still_waits_for_ci_before
         await h.rt.stop()
 
     run(main())
+
+
+def _early_ex(statuses: dict[str, str], blocking_for: set[str], arrived_all: bool = True):
+    """A run with a CI step, a join and one reviewer per entry of `statuses` (their status), all after the Coder's step."""
+    from types import SimpleNamespace
+
+    from mifal.schemas import Finding, JoinNode, StepRecord
+
+    ci = StepRecord(id="09-ci", index=9, node_id="ci", node_type="check", node_name="CI", check_kind="ci", status="running")
+    steps = [StepRecord(id="03-coder", index=3, node_id="coder", node_type="agent", node_name="Coder", role="coder", status="succeeded")]
+    for i, (node, status) in enumerate(statuses.items()):
+        steps.append(StepRecord(id=f"0{i + 4}-{node}", index=4 + i, node_id=node, node_type="agent", node_name=node, role="reviewer", status=status))
+    steps.append(ci)
+    edge = lambda src, tgt, out="pass": SimpleNamespace(source=src, target=tgt, outcome=out)  # noqa: E731
+    join = JoinNode(id="join", type="join", name="Join", position={"x": 0, "y": 0})
+    graph = SimpleNamespace(
+        out={"ci": [edge("ci", "join")]}, into={"join": [edge(n, "join") for n in [*statuses, "ci"]]}, nodes={"join": join},
+    )
+    arrived = [s.id for s in steps if s.role == "reviewer"] if arrived_all else []
+    record = SimpleNamespace(steps=steps, kind="ticket", joins={"join": SimpleNamespace(arrived=arrived)}, accepted_findings=[])
+    verdicts = {s.id: SimpleNamespace(findings=[Finding(severity="blocking", summary="Broken")] if s.node_id in blocking_for else [])
+                for s in steps if s.status == "succeeded" and s.role == "reviewer"}
+    return SimpleNamespace(record=record, graph=graph, _load_verdict=lambda s: verdicts.get(s.id)), ci
+
+
+def test_a_skipped_reviewer_is_done_and_the_blocking_finding_of_another_still_ends_the_wait_early():
+    ex, ci = _early_ex({"code": "succeeded", "migration": "skipped", "ui": "skipped"}, blocking_for={"code"})
+    reason = ci_node._early_reason(ex, ci)
+    assert reason == "1 blocking finding from 1 reviewer"  # only the reviewer that ran is counted
+
+
+def test_only_skipped_reviewers_or_a_reviewer_not_arrived_keep_the_wait():
+    ex, ci = _early_ex({"code": "skipped", "ui": "skipped"}, blocking_for=set())
+    assert ci_node._early_reason(ex, ci) is None  # nothing blocks
+    ex, ci = _early_ex({"code": "succeeded", "ui": "skipped"}, blocking_for={"code"}, arrived_all=False)
+    assert ci_node._early_reason(ex, ci) is None  # the join has not seen them yet
+    ex, ci = _early_ex({"code": "succeeded", "ui": "running"}, blocking_for={"code"})
+    assert ci_node._early_reason(ex, ci) is None  # one is still working

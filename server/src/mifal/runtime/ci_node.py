@@ -580,7 +580,7 @@ async def _green(
             return outcome
         flakes += recorded
     ci_failures.clear(r)  # #1481: green on the newest version: nothing stays open, and this head's failure is not a "same failure" any more
-    r.ci_signatures.pop(head, None)
+    r.ci_signatures.clear()  # a green run in between: an older red version is no proof that this failure persists
     step.ci_flaky = sorted(flakes)
     step.ci_reran = bool(r.ci_reruns.get(head))
     step.summary = f"CI passed on {head[:7]}" + (" after re-running the failed jobs" if step.ci_reran else "")
@@ -763,9 +763,9 @@ async def _red(
     known = await asyncio.to_thread(flaky.known_flaky, env.engine, ids) if ids else {}
     sig = ci_failures.signature(read)
     # #1481: the same failure on two versions of the PR is a real failure, never flaky and never a runner problem
-    repeated_on = next((h for h, old in r.ci_signatures.items() if h != head and sig and old == sig), None)
+    repeated_on = next((h for h, old in r.ci_signatures.items() if h != head and ci_failures.same_failure(old, sig)), None)
     if sig:
-        r.ci_signatures[head] = sig
+        r.ci_signatures[head] = sig  # a full read replaces what an early end or a timeout kept of this head
         ex._save(step)
     only_flaky = len(known) == len(ids) and repeated_on is None  # also true with no failing test: setup, timeout or runner failure
     step.ci_flaky = sorted(known)
@@ -827,7 +827,9 @@ def _fail(
         why = f"CI failed on {short}: {listing}"
         if repeated_on is not None:
             why += f". The same failure as on {repeated_on[:7]}: it is not flaky and not a runner problem, so CI was not re-run"
-        if not ids and read is not None:
+        if read is not None and read.unreadable_jobs:  # a failed job that names no test, next to jobs that do (#1481)
+            why += ". " + ci_failures.unreadable_text(read)
+        elif not ids and read is not None:
             tail = ci_failures.tail_lines(read.error) or read.scan.excerpt
             why += f". No failing test could be read from the log of {names or 'the failed jobs'}" + (f". Last lines:\n{tail}" if tail else ": the log is empty")
         if read is not None:  # #1481: kept on the run until a later version is seen passing; the Coder's brief lists them
@@ -870,6 +872,8 @@ async def _timeout_text(
         found += [CiOpenFailure(head=head, test=t, command=ci_failures.command_for(t), checks=list(note.checks) if note else [])
                   for t in ids if t not in have]
         ci_failures.record(r, found, replace=False)
+        if sig := ci_failures.signature(read):
+            r.ci_signatures.setdefault(head, sig)
     before = list(dict.fromkeys([*(note.checks if note else []), *red]))
     why = f"CI did not finish on {short} within {minutes} minutes: {done} of {len(sel)} done"
     if before:
@@ -903,11 +907,15 @@ def _early_reason(ex: "RunExecutor", step: StepRecord) -> str | None:
         return None
     last_coder = max((s.index for s in r.steps if s.role == "coder"), default=0)
     blocking = 0
+    ran = 0
     for src in sources:
         latest = max((s for s in r.steps if s.node_id == src), key=lambda s: s.index, default=None)
-        if latest is None or latest.role != "reviewer" or latest.status != "succeeded" or latest.index <= last_coder \
-                or latest.id not in arrived:
+        if latest is None or latest.role != "reviewer" or latest.status not in ("succeeded", "skipped") \
+                or latest.index <= last_coder or latest.id not in arrived:
             return None
+        if latest.status == "skipped":
+            continue  # not needed, no changes under its paths, or an approval kept from an earlier round: no verdict
+        ran += 1
         verdict = ex._load_verdict(latest)
         if verdict is None:
             return None
@@ -917,7 +925,7 @@ def _early_reason(ex: "RunExecutor", step: StepRecord) -> str | None:
         )
     if blocking == 0:
         return None
-    return f"{blocking} blocking finding{'s' if blocking != 1 else ''} from {len(sources)} reviewer{'s' if len(sources) != 1 else ''}"
+    return f"{blocking} blocking finding{'s' if blocking != 1 else ''} from {ran} reviewer{'s' if ran != 1 else ''}"
 
 
 async def _end_early(
@@ -930,6 +938,8 @@ async def _end_early(
         read = await _read(ex, head, failed_before)
         flaky_now = await asyncio.to_thread(flaky.known_flaky, ex.env.engine, list(read.failed_now)) if read.failed_now else {}
         ci_failures.record(r, ci_failures.entries(head, read, {t: "known flaky test" for t in flaky_now}), replace=False)
+        if sig := ci_failures.signature(read):
+            r.ci_signatures.setdefault(head, sig)  # so the next version with this failure is "the same failure"
     done, total = step.ci_checks[:2] if len(step.ci_checks) >= 2 else (0, len(sel))
     step.ci_early = True
     step.ci_heads = list(dict.fromkeys(step.ci_heads or [head]))

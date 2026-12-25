@@ -33,6 +33,16 @@ TAIL_CAP = 500
 def command_for(test_id: str) -> str:
     """The command that runs just this failing browser test on this machine, or "" when the id is not one of ours or holds
     a character outside the safe set. Phone audit cases name the page, size and theme; the iPhone sizes run in WebKit."""
+    if test_id.startswith("STALE "):  # the case names its page, size and theme: the same command as a failing case
+        return command_for(test_id[len("STALE "):].strip())
+    low = test_id.lower()
+    crashed = re.match(r"^rules test failed:?\s+page view crashed outside the rules:\s*(/\S*)", test_id, re.I)
+    if crashed:  # the reporter prints only the page's route: no size or engine to narrow it to
+        route = crashed.group(1)
+        if not _ROUTE.match(route):
+            return ""
+        return (f"{_WEB}PHONE_AUDIT_ROUTES='{route}' npx playwright test --project=phone-audit "
+                "--project=phone-audit-webkit")
     parts = [p.strip() for p in test_id.split(" | ")]
     if test_id.startswith("/") and len(parts) == 4:
         route, size, theme, _rule = parts
@@ -41,7 +51,7 @@ def command_for(test_id: str) -> str:
         project = "phone-audit-webkit" if size.startswith("iphone") else "phone-audit"
         return (f"{_WEB}PHONE_AUDIT_ROUTES='{route}' PHONE_AUDIT_SIZES={size} PHONE_AUDIT_THEMES={theme} "
                 f"npx playwright test --project={project}")
-    if test_id.lower().startswith("rules test failed"):
+    if low.startswith("rules test failed"):
         return f"{_WEB}npx playwright test --project=phone-audit-webkit-rules"
     m = re.match(r"^\[([\w-]+)\] (\S+):(\d+) › ", test_id)
     if m and _NAME.match(m.group(1)) and _FILE.match(m.group(2)) and _LINE.match(m.group(3)):
@@ -60,17 +70,39 @@ def failed_jobs(read: merge_ci.ReportRead) -> list[str]:
     return [j.strip() for j in read.scan.job.split(",") if j.strip()]
 
 
+_GENERIC_ERROR = re.compile(r"^##\[error\]\s*Process completed with exit code")
+
+
 def signature(read: merge_ci.ReportRead) -> list[str]:
     """What a red run looks like: the failing test ids; with none, the failed job names (not `test`, which holds the
-    server shards) and the `##[error]` lines with the digits masked. [] when nothing can tell two red runs apart."""
+    server shards), the `##[error]` lines with the digits masked (not the generic exit-code line) and the last log lines
+    with digits masked. [] when nothing can tell two red runs apart."""
     if read.failed_now:
         return sorted(read.failed_now)
     log_text = junit.strip_log(read.error or "")
     if not log_text.strip():
         return []
     jobs = [j for j in failed_jobs(read) if j != "test"]
-    errors = sorted({_DIGITS.sub("#", ln.strip())[:200] for ln in log_text.splitlines() if ln.lstrip().startswith("##[error]")})
+    lines = [ln.strip() for ln in log_text.splitlines() if ln.strip() and not ln.startswith(junit.JOB_MARK)]
+    errors = sorted({_DIGITS.sub("#", ln)[:200] for ln in lines if ln.startswith("##[error]") and not _GENERIC_ERROR.match(ln)})
+    if not errors:  # only the generic line: the last lines of the log tell two failures apart
+        errors = [_DIGITS.sub("#", ln)[:200] for ln in lines[-3:] if not _GENERIC_ERROR.match(ln)]
+    if not errors:
+        return []
     return [f"job: {j}" for j in sorted(jobs)] + [f"error: {e}" for e in errors]
+
+
+def same_failure(old: list[str], new: list[str]) -> bool:
+    """`new` is the failure `old` saw: equal, or `old` (a partial read) is a non-empty subset of `new`."""
+    return bool(old) and bool(new) and set(old) <= set(new)
+
+
+def unreadable_text(read: merge_ci.ReportRead) -> str:
+    """One sentence per failed job that names no test (not the aggregate jobs), with its last lines; "" when none."""
+    return "; ".join(
+        f"No failing test could be read from the log of {job}" + (f". Last lines:\n{tail}" if tail else ": the log is empty")
+        for job, tail in read.unreadable_jobs.items()
+    )
 
 
 def entries(head: str, read: merge_ci.ReportRead, note: dict[str, str] | None = None) -> list[CiOpenFailure]:
@@ -80,6 +112,11 @@ def entries(head: str, read: merge_ci.ReportRead, note: dict[str, str] | None = 
         CiOpenFailure(head=head, test=t, message=str(read.excerpts.get(t, ""))[:1200], command=command_for(t), checks=jobs,
                       note=(note or {}).get(t, ""))
         for t in read.failed_now
+    ]
+    out += [
+        CiOpenFailure(head=head, test=f"failed job: {job}", checks=[job],
+                      message="no failing test could be read from the log. " + (f"Last lines:\n{tail}" if tail else "The log is empty."))
+        for job, tail in read.unreadable_jobs.items()
     ]
     if not out and jobs:
         tail = tail_lines(read.error) or read.scan.excerpt
@@ -146,6 +183,9 @@ async def refresh(ex: "RunExecutor", *, final: bool = False) -> None:
         if any(c.state == "failure" for c in checks):
             read = await merge_ci.read_report(gh, head)
             record(r, entries(head, read), replace=False)
+            sig = signature(read)
+            if sig:
+                r.ci_signatures.setdefault(head, sig)
         if final:
             r.ci_refreshed.append(head)
         ex._save()

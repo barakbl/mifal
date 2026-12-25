@@ -41,18 +41,61 @@ def test_stale_and_rules_lines_and_generic_playwright_failures_are_read():
         "  2) [phone-audit-webkit] › e2e/phone-audit.spec.ts:90:7 › every page ──────\n"
     )
     found = junit.parse_browser(log)
-    assert "[chromium] e2e/board.spec.ts:12 › the board opens ──────" in found
+    assert "[chromium] e2e/board.spec.ts:12 › the board opens" in found
     assert any(i.startswith("STALE /x") for i in found)
     assert any(i.startswith("RULES TEST FAILED") for i in found)
-    assert "[phone-audit-webkit] e2e/phone-audit.spec.ts:90 › every page ──────" in found  # no phone line says more: keep it
+    assert "[phone-audit-webkit] e2e/phone-audit.spec.ts:90 › every page" in found  # no phone line says more: keep it
     with_lines = junit.parse_browser(log + f"  {LINE}\n")
     assert ID in with_lines and not any("phone-audit.spec.ts" in i for i in with_lines)  # the cases are the better ids
 
 
 def test_a_test_that_passed_on_a_retry_is_not_a_failure():
-    log = "  1) [chromium] › e2e/a.spec.ts:3:1 › fails for real ──\n\n  1 failed\n  1 flaky\n  2) [chromium] › e2e/b.spec.ts:4:1 › flaked ──\n"
-    found = junit.parse_browser(log)
-    assert list(found) == ["[chromium] e2e/a.spec.ts:3 › fails for real ──"]
+    # Playwright's order: the numbered detail blocks (failed, then flaky), then the summary that lists the flaky ones
+    log = (
+        "  1) [chromium] › e2e/a.spec.ts:3:1 › fails for real ──\n\n  2) [chromium] › e2e/b.spec.ts:4:1 › flaked ──\n\n"
+        "  1 failed\n    [chromium] › e2e/a.spec.ts:3:1 › fails for real\n  1 flaky\n    [chromium] › e2e/b.spec.ts:4:1 › flaked\n  5 passed (1m)\n"
+    )
+    assert list(junit.parse_browser(log)) == ["[chromium] e2e/a.spec.ts:3 › fails for real"]
+    # a second job's log after a first job whose summary says "flaky": its failures still count
+    second = "  1) [chromium] › e2e/c.spec.ts:9:1 › other ──\n  1 failed\n"
+    assert "[chromium] e2e/c.spec.ts:9 › other" in junit.parse_browser(log + second)
+
+
+def test_a_crashed_page_view_and_a_stale_case_get_a_command_for_their_page():
+    crashed = ci_failures.command_for("RULES TEST FAILED page view crashed outside the rules: /r/:repo/w/:workflow")
+    assert "PHONE_AUDIT_ROUTES='/r/:repo/w/:workflow'" in crashed and "--project=phone-audit-webkit" in crashed
+    assert "rules" not in crashed.split("npx")[1]
+    assert ci_failures.command_for("RULES TEST FAILED page view crashed outside the rules: /a';ls;'") == ""
+    assert ci_failures.command_for("RULES TEST FAILED phone-audit-rules.spec.ts: fold") == "cd web && npx playwright test --project=phone-audit-webkit-rules"
+    assert ci_failures.command_for("STALE " + ID) == ci_failures.command_for(ID) != ""
+
+
+def test_a_failed_job_that_names_nothing_is_listed_next_to_a_job_that_names_a_test():
+    from mifal import merge_ci
+    from mifal.github.gh import JOB_MARK
+
+    assert JOB_MARK == junit.JOB_MARK
+    log = f"{JOB_MARK} phone-audit-run (webkit 1)\n{LINE}\n{JOB_MARK} phone-audit-run (webkit 2)\nsetup died\nno space left\n{JOB_MARK} phone-audit\nx\n"
+    bad = junit.unreadable_jobs(log)
+    assert list(bad) == ["phone-audit-run (webkit 2)"] and "no space left" in bad["phone-audit-run (webkit 2)"]
+    read = merge_ci.ReportRead(merge_ci.CiScan(job="phone-audit-run (webkit 1), phone-audit-run (webkit 2), phone-audit"),
+                               failed_now={ID: 1}, unreadable_jobs=bad)
+    found = ci_failures.entries("h" * 8, read)
+    assert [f.test for f in found] == [ID, "failed job: phone-audit-run (webkit 2)"]
+    assert "no space left" in ci_failures.unreadable_text(read)
+
+
+def test_two_runner_failures_with_only_the_exit_code_line_are_not_the_same_failure():
+    from mifal import merge_ci
+
+    def read(err: str):
+        return merge_ci.ReportRead(merge_ci.CiScan(job="lint"), error=err)
+
+    a = ci_failures.signature(read("runner lost\n##[error]Process completed with exit code 1."))
+    b = ci_failures.signature(read("disk full\n##[error]Process completed with exit code 2."))
+    assert a and b and not ci_failures.same_failure(a, b)
+    assert ci_failures.same_failure(a, ci_failures.signature(read("runner lost\n##[error]Process completed with exit code 9.")))
+    assert ci_failures.same_failure(["x"], ["x", "y"]) and not ci_failures.same_failure([], ["x"])
 
 
 def test_the_command_runs_just_that_page_size_theme_and_engine():
@@ -82,8 +125,8 @@ def read_of(**kw) -> merge_ci.ReportRead:
 
 def test_a_signature_names_the_tests_else_the_jobs_and_the_error_lines_without_digits_and_an_empty_log_has_none():
     assert ci_failures.signature(read_of(failed_now={"b": 1, "a": 1})) == ["a", "b"]
-    one = read_of(job="test, phone-audit", error="2026-12-25T10:00:01Z ##[error]Process completed with exit code 137 after 61s\n")
-    two = read_of(job="phone-audit, test", error="2026-12-25T11:30:59Z ##[error]Process completed with exit code 137 after 74s\n")
+    one = read_of(job="test, phone-audit", error="2026-12-25T10:00:01Z ##[error]The job exceeded 61 minutes: exit code 137\n")
+    two = read_of(job="phone-audit, test", error="2026-12-25T11:30:59Z ##[error]The job exceeded 74 minutes: exit code 137\n")
     assert ci_failures.signature(one) == ci_failures.signature(two)
     assert ci_failures.signature(one)[0] == "job: phone-audit"
     assert ci_failures.signature(read_of(job="test", error="  \n")) == []
@@ -139,7 +182,7 @@ class _Gh:
 def _ex(gh: _Gh, early: bool = True):
     step = StepRecord(id="09-ci", index=9, node_id="ci", node_type="check", node_name="GitHub CI", check_kind="ci",
                       status="skipped", ci_early=early, ci_heads=["headabc1"])
-    rec = RunRecord.model_construct(ci_open=[], steps=[step], ci_refreshed=[], ticket="1", seq=1)
+    rec = RunRecord.model_construct(ci_open=[], ci_signatures={}, steps=[step], ci_refreshed=[], ticket="1", seq=1)
     saved: list[int] = []
     return SimpleNamespace(record=rec, env=SimpleNamespace(ports=SimpleNamespace(github=gh)), _save=lambda *a: saved.append(1)), saved
 
@@ -150,6 +193,7 @@ def test_a_failure_that_comes_in_after_an_early_end_is_added_and_read_once_for_g
     ex, _ = _ex(gh)
     asyncio.run(ci_failures.refresh(ex))  # when the Coder starts: not final, CI may still be running
     assert [f.test for f in ex.record.ci_open] == [ID] and ex.record.ci_refreshed == []
+    assert ex.record.ci_signatures == {"headabc1": [ID]}  # the next version failing the same way is "the same failure"
     asyncio.run(ci_failures.refresh(ex, final=True))  # right before the push
     assert [f.test for f in ex.record.ci_open] == [ID] and ex.record.ci_refreshed == ["headabc1"]
     listed = gh.listed

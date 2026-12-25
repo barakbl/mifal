@@ -116,6 +116,7 @@ class ReportRead:
     retried: dict[str, str] = field(default_factory=dict)  # test id -> failure text of its retried attempt
     unreadable: bool = False  # GitHub could not be read (set by callers that catch the error)
     error: str = ""  # the tail of the failed jobs' log: the guard looks for a full disk or a timeout in it (#880)
+    unreadable_jobs: dict[str, str] = field(default_factory=dict)  # failed job -> last log lines, when no test can be read from it (#1481)
 
 
 async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None = None) -> ReportRead:
@@ -162,6 +163,7 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
         # only), the log adds the tests of jobs it does not cover: a failing vitest job has no JUnit (#849)
         log_text = await asyncio.to_thread(hub.failed_job_log, scan.run_id)
         out.error = (log_text or "")[-ERROR_TAIL:]
+        out.unreadable_jobs = junit.unreadable_jobs(log_text or "")
         ids = junit.parse_log(log_text)
         browser = junit.parse_browser(log_text)  # phone audit and Playwright failures: failed tests too, never "no test failed"
         ids += [i for i in browser if i not in ids]

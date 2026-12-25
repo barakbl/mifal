@@ -121,6 +121,25 @@ def is_browser_id(test_id: str) -> bool:
     )
 
 
+_PW_COUNT = re.compile(r"^[ \t]*\d+[ \t]+(?:flaky|failed|passed|skipped|did not run|interrupted)\b")
+_PW_LISTED = re.compile(r"^[ \t]*\[([\w-]+)\][ \t]+›[ \t]+(\S+\.spec\.[mc]?[jt]sx?):(\d+):\d+[ \t]+›[ \t]+(.+?)[ \t]*$")
+
+
+def _pw_flaky_ids(text: str) -> set[tuple[str, str, str, str]]:
+    """The tests Playwright's summary lists under `N flaky` (they failed, then passed on a retry): the numbered detail
+    blocks come before that summary, so they are found by the summary, line by line, up to the next count line."""
+    out: set[tuple[str, str, str, str]] = set()
+    inside = False
+    for ln in text.splitlines():
+        if _PW_FLAKY.match(ln):
+            inside = True
+        elif _PW_COUNT.match(ln):
+            inside = False
+        elif inside and (m := _PW_LISTED.match(ln)):
+            out.add((m.group(1), m.group(2), m.group(3), m.group(4)))
+    return out
+
+
 def parse_browser(text: str) -> dict[str, str]:
     """The failing browser tests in a job log, id -> message (the longest one when a line is printed twice, as the run job
     and the `phone-audit` job both do): phone audit cases, `STALE` and rules-test lines, and Playwright line-reporter
@@ -140,14 +159,45 @@ def parse_browser(text: str) -> dict[str, str]:
         add(m.group(1), "a known failure no longer happens: remove it from phone-audit-known.json")
     for m in _RULES_LINE.finditer(text):
         add(m.group(1), m.group(1))
-    flaky_at = _PW_FLAKY.search(text)
+    flaky_ids = _pw_flaky_ids(text)
     for m in _PW_HEADER.finditer(text):
         project, file, line, title = m.groups()
-        if flaky_at is not None and m.start() > flaky_at.start():
+        title = title.rstrip(" ─")  # the header is underlined with box characters
+        if (project, file, line, title) in flaky_ids:
             continue
         if file.endswith(PHONE_SPEC) and any(i.startswith("/") for i in out):
             continue
         add(f"[{project}] {file}:{line} › {title}", title)
+    return out
+
+
+JOB_MARK = "##[mifal-job]"  # `GhHub.failed_job_log` puts it before each failed job's log
+AGGREGATE_JOBS = ("test", "phone-audit")  # jobs that only collect their parts: they name nothing of their own
+
+
+def split_jobs(text: str) -> dict[str, str]:
+    """A joined failed-job log by job: name -> its log. {} when the log has no job markers (a fake or an old log)."""
+    out: dict[str, str] = {}
+    name = None
+    for ln in text.splitlines():
+        if ln.startswith(JOB_MARK):
+            name = ln[len(JOB_MARK):].strip() or "?"
+            out.setdefault(name, "")
+        elif name is not None:
+            out[name] += ln + "\n"
+    return out
+
+
+def unreadable_jobs(text: str) -> dict[str, str]:
+    """The failed jobs of a joined log from which no failing test can be read, job -> the last lines of its log. The
+    aggregate jobs (`test`, `phone-audit`) are left out: their parts are listed."""
+    out: dict[str, str] = {}
+    for name, body in split_jobs(text).items():
+        if name in AGGREGATE_JOBS or parse_log(body) or parse_browser(body):
+            continue
+        lines = [ln.rstrip() for ln in strip_log(body).splitlines() if ln.strip()]
+        tail = "\n".join(lines[-6:])
+        out[name] = tail if len(tail) <= 500 else "…" + tail[-499:]
     return out
 
 
