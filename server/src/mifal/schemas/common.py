@@ -35,6 +35,10 @@ class Health(BaseModel):
     loop_lag_max_ms: float | None = None
     #: the brain vault this service uses: the CLI and the mifal-brain hooks follow it (#715)
     brain_dir: str | None = None
+    #: the folder of the imported `mifal` package and HEAD of the checkout that holds it (null: not a git checkout); the
+    #: review shots and the design check ask the app they started which code it runs (#1485)
+    code_dir: str | None = None
+    code_commit: str | None = None
 
 
 #: phase 5: `waiting` = parked at a User review node (no slot, no executor; answer → queued again)

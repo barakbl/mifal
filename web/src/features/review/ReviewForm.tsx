@@ -236,7 +236,7 @@ function NoChange({ review, choice, onChoose, disabled }: { review: StepReview; 
   return (
     <div className="space-y-4" data-testid="review-no-change">
       <section aria-labelledby="review-no-change-headline" className="space-y-1.5">
-        <h3 id="review-no-change-headline" className="text-sm font-medium">The Coder changed nothing for these findings, and the check confirmed them</h3>
+        <h3 id="review-no-change-headline" className="text-sm font-medium">The Coder changed nothing for these findings (confirmed, or raised again on the same code)</h3>
         <ul className="list-disc space-y-1 rounded-lg border bg-card py-2.5 pr-3 pl-7 text-sm" data-testid="review-reasons">
           {(review.reasons ?? []).map((r, i) => <li key={i}>{r}</li>)}
         </ul>
