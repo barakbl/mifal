@@ -66,6 +66,8 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "756b3db2f9fd7a0fff81534a3b333ae75e1a6f84809c00af16d62490c67bbd3f",  # #827: the Coder tip
         "756e0c8ecf6af2c7d045c744f9e9d1bfa13434ec0e379b4a1931b870e16b5f5f",  # #1061: a design ticket's plan states its layout
         "cc2bd30b6983bb0e1c5cf8a96bfbb81ed3e875ca70f1a0bf5c421b76a4c1ce45",  # #1308: the Coder tip is applied when the setting is on
+        "f9b5848e10c2804d6fdbd92185e5646f2914db26ff628e241e20e3012f5e59fc",  # #1474: questions have one shape
+        "4f09fd1727202f860711c6062edfb57d5c23b54e2df014b633846f8fe4eeff0e",  # #1474: the same text with the 5.5 ids
     }),
     "agent-coder.md": frozenset({
         "f8ae92b50d58b3bd841331a3b065b23a591543307545bb5eed0f95ebfefb883d",  # #624: commits the fragment
@@ -140,7 +142,7 @@ _SEED_UPDATE_NOTES = {
     "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain; it may also write one fact check, which the owner approves before it runs without network; an own action names its note, and a ticket draft has a title, the problem, the runs and what done means; a look also writes three plain texts for the owner: in short, what you get and the risk",
     "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
     "agent-designer.md": "the designer follows rules for a foldable iPhone: centred text, menus inside the screen, safe areas and no overlap between 768 and 1100 px",
-    "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
+    "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, a design ticket's plan states its layout, and a question for the owner has one shape: where we are, what, why it matters, the answers with what you get and the catch, and the pick last",
     "agent-coder.md": "the Coder commits the API contract, knows what makes a test flaky and does not check a short number as missing from a whole dump",
     "agent-reviewer.md": "the reviewer checks feature toggles, the API contract, undeclared placeholders and what makes a test flaky",
     "agent-spec.md": "the Spec review checks the API contract and the plan's layout, and reads a design's shots as .webp or .png, reads the built shots of its run, says what the list left out, and answers the ticket's surface as a requirement",

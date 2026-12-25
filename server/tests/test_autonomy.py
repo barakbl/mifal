@@ -11,7 +11,7 @@ from engine_stubs import Harness
 from test_api_integration import live  # noqa: F401  (fixture)
 from test_merge_manager import seed
 
-from mifal import autonomy, autonomy_plan, triage
+from mifal import autonomy, autonomy_plan, ticket_questions, triage
 from mifal.runtime.roles import normalize_planner, planner_schema, render_review_md
 from mifal.schemas import AnswerReviewRequest, Decision, PlannerOutput, PlannerQuestion, Risk, StepReview
 
@@ -289,7 +289,7 @@ def test_structured_questions_round_trip_with_the_answer(tmp_path):
         q = step.review.question_items[0]
         assert q.recommended == "sse" and [o.label for o in q.options] == ["SSE", "WebSocket"]
         md = (h.paths.step_dir(str(n), 1, step.id) / "output.md").read_text()
-        assert "(recommended)" in md
+        assert "mifal would pick: SSE, because" in md and "(recommended)" not in md  # #1474: the pick comes last
         await h.rt.answer_review(n, AnswerReviewRequest(answers=["ws"]))  # an option id
         await h.run_to_idle()
         rec = h.record(n)
@@ -332,3 +332,125 @@ def test_the_brief_names_the_level(tmp_path, level):
         await h.rt.stop()
 
     run(main())
+
+
+# ---- #1474: a decision that becomes a question is written in the shape of a question ----------------------------
+
+
+def asked(**kw: Any) -> dict[str, Any]:
+    return {
+        "where_we_are": "The page shows a list.", "what": "The list can be empty. The ticket does not say what to show.",
+        "why_matters": "Owners see this page every day.", "question": "What should the page show for an empty list?",
+        "options": [
+            {"id": "empty", "label": "An empty state", "you_get": "a calm page.", "catch": "a mistake is not pointed out."},
+            {"id": "error", "label": "An error", "you_get": "a clear sign.", "catch": "an empty list is not always wrong."},
+        ],
+        "recommended": "empty", "recommended_why": "it is the least surprising.", "reversible": False, "change_note": "the page is public.",
+        **kw,
+    }
+
+
+def test_a_decision_with_ask_becomes_that_question_and_never_its_title():
+    d = dec("d2", kind="product", ask=PlannerQuestion.model_validate(asked()))
+    q = autonomy_plan.question_for(d)
+    assert q.id == "d2" and q.question == "What should the page show for an empty list?" and q.about == "Title d2"
+    assert q.where_we_are and q.options[0].you_get and q.recommended == "empty" and q.reversible is True  # the decision's own value
+    bare = autonomy_plan.question_for(dec("d3", kind="product", ask=PlannerQuestion(question="Title d3")))
+    assert bare.question == 'Which choice should the plan make for "Title d3"?' and bare.question != "Title d3"
+    assert autonomy_plan.question_for(dec("d4")).question == 'Which choice should the plan make for "Title d4"?'
+
+
+@pytest.mark.parametrize("level", [1, 2])
+def test_normalize_planner_asks_the_written_question_at_levels_1_and_2(level):
+    decisions = [dec("d1", kind="product", ask=PlannerQuestion.model_validate(asked())), dec("d2", kind="product")]
+    fixed, _ = normalize_planner(plan(decisions=decisions), ["code", "ask"], 3, autonomy=level)
+    assert fixed.next == "ask" and [q.id for q in fixed.questions] == ["d1", "d2"]
+    assert fixed.questions[0].question == "What should the page show for an empty list?"
+    assert fixed.questions[1].question == 'Which choice should the plan make for "Title d2"?'
+    assert all(q.question != d.title for q, d in zip(fixed.questions, decisions))
+
+
+@pytest.mark.parametrize("level", [1, 2])
+def test_next_ask_with_no_questions_asks_the_decisions_written_in_ask(level):
+    """A Planner that follows the rules (`next=ask`, the questions only in each decision's `ask`) is still asked."""
+    decisions = [dec("d1", kind="product", ask=PlannerQuestion.model_validate(asked())), dec("d2", kind="product"), dec("d3", risk="low")]
+    out = plan(next="ask", questions=[], decisions=decisions)
+    fixed, note = normalize_planner(out, ["code", "ask"], 3, autonomy=level)
+    assert fixed.next == "ask" and note is not None and "go to the owner" in note
+    expected = ["d1", "d2"] if level == 2 else ["d1", "d2", "d3"]
+    assert [q.id for q in fixed.questions] == expected
+    assert fixed.questions[0].question == "What should the page show for an empty list?"
+    done, _ = normalize_planner(out, ["code", "ask"], 3, autonomy=level, answered=frozenset({"d1", "d2", "d3"}))
+    assert done.next == "code" and done.questions == []  # nothing pending: the old downgrade stays
+    later, _ = normalize_planner(out, ["code", "ask"], 3, autonomy=level, asked_before=True)
+    assert later.next == "code" and later.questions == []
+    no_ask, _ = normalize_planner(out, ["code"], 3, autonomy=level)
+    assert no_ask.next == "code"
+
+
+@pytest.mark.parametrize("nxt", ["ask", "code"])
+@pytest.mark.parametrize("level", [1, 2])
+def test_ticket_questions_do_not_hide_the_decision_questions(level, nxt):
+    """The brief puts the ticket's open question in `questions`; the decisions' questions are asked next to it, once."""
+    open_q = ticket_questions.TicketQuestion("tq1", "Which format?", "open")
+    mine = PlannerQuestion(id="tq1", question="Which format should the export have?")
+    decisions = [
+        dec("d1", kind="product", ask=PlannerQuestion.model_validate(asked())), dec("d2", kind="product"),
+        dec("d3", kind="product", question="Which format?"),  # the ticket's question again: not asked twice
+    ]
+    out = plan(next=nxt, questions=[mine] if nxt == "ask" else [], decisions=decisions)
+    fixed, _ = normalize_planner(out, ["code", "ask"], 3, autonomy=level, ticket_open=[open_q])
+    assert fixed.next == "ask" and [q.id for q in fixed.questions] == ["tq1", "d1", "d2"]
+    assert fixed.questions[0].question == ("Which format should the export have?" if nxt == "ask" else "Which format?")
+    assert fixed.questions[1].question == "What should the page show for an empty list?"
+    later, _ = normalize_planner(out, ["code", "ask"], 3, autonomy=level, asked_before=True, ticket_open=[open_q])
+    assert [q.id for q in later.questions] == ["tq1"]  # the ticket's own question is still asked
+
+
+@pytest.mark.parametrize("level", [1, 2])
+def test_a_free_question_of_the_planner_keeps_company_with_the_decisions_that_wrote_an_ask(level):
+    own = PlannerQuestion(id="q1", question="Which transport?")
+    decisions = [dec("d1", kind="product", ask=PlannerQuestion.model_validate(asked())), dec("d2", kind="product")]
+    fixed, _ = normalize_planner(plan(next="ask", questions=[own], decisions=decisions), ["code", "ask"], 3, autonomy=level)
+    assert fixed.next == "ask" and [q.id for q in fixed.questions] == ["q1", "d1"]  # d2 wrote no ask: as before
+
+
+def test_a_question_at_level_3_keeps_its_reason_in_the_decision():
+    out = plan(next="ask", questions=[PlannerQuestion.model_validate({**asked(), "id": "q1"})], decisions=[])
+    fixed, _ = normalize_planner(out, ["code", "ask"], 3, autonomy=3)
+    assert fixed.questions == [] and fixed.decisions[0].reason == "it is the least surprising." and fixed.decisions[0].reversible is False
+
+
+@pytest.mark.parametrize("level", [1, 2])
+def test_a_run_at_level_1_and_2_asks_the_full_shape_and_does_not_store_ask(tmp_path, level):
+    from mifal import question_shape
+
+    async def main():
+        h = Harness(tmp_path, autonomy=level)
+        await h.rt.start()
+        n = h.issue("Do a small thing")  # the fake Planner writes the question of d1 and d2
+        await h.run_to_idle()
+        step = questions_step(h, n)
+        assert step is not None
+        items = step.review.question_items
+        assert [q.id for q in items] == (["d2"] if level == 2 else ["d1", "d2"])
+        for q in items:
+            assert question_shape.problems(q) == [] and q.question.endswith("?") and q.about
+            assert q.question not in (q.about, "Behaviour when the input is empty")
+        planner = next(s for s in h.record(n).steps if s.role == "planner")
+        folder = h.paths.step_dir(str(n), 1, planner.id)
+        assert all("ask" not in d for d in __import__("json").loads((folder / "decisions.json").read_text()))
+        assert all("ask" not in d for d in __import__("json").loads((folder / "planner.json").read_text())["decisions"])
+        assert not any(resumed for resumed, _ in h.agents.limits_seen)  # a full question needs no repair
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_planner_schema_takes_ask_on_a_decision_only_when_it_can_ask():
+    def has_ask(options: list[str]) -> bool:
+        return "ask" in planner_schema(options, 3)["properties"]["decisions"]["items"]["properties"]
+
+    assert has_ask(["code", "ask"]) and not has_ask(["code"])
+    ask = planner_schema(["code", "ask"], 3)["properties"]["decisions"]["items"]["properties"]["ask"]["properties"]
+    assert "id" not in ask and "reversible" not in ask and "you_get" in ask["options"]["items"]["properties"]
