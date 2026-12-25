@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Risk = Literal["low", "medium", "high"]
+_Risk = Literal["low", "medium", "high"]
 
 
 class LiveVersion(BaseModel):
@@ -31,7 +31,7 @@ class WaitingTicket(BaseModel):
     seq: int
     workflow: str | None = None
     sha: str
-    risk: Risk = "low"
+    risk: _Risk = "low"
     wait_for: str = "approval"
 
 
@@ -79,7 +79,7 @@ class DeployMergedView(BaseModel):
     target: TargetCommit | None = None
     relation: Literal["newer", "contained", "diverged", "unknown"] = "unknown"
     needs_yes: bool = False
-    risk: Risk = "low"
+    risk: _Risk = "low"
     tickets: list[WaitingTicket] = Field(default_factory=list)
     other_commits: int = 0
     lost: list[CommitRef] = Field(default_factory=list)

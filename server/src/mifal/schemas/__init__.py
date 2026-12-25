@@ -1108,3 +1108,15 @@ from .step_time import StepTimeFacts as StepTimeFacts
 from .step_time import StepTimeRequest as StepTimeRequest
 from .step_time import StepTimeRunState as StepTimeRunState
 from .step_time import StepTimeView as StepTimeView
+from .deploy_group import Blocked as Blocked
+from .deploy_group import CommitRef as CommitRef
+from .deploy_group import DeployMergedDecided as DeployMergedDecided
+from .deploy_group import DeployMergedDecision as DeployMergedDecision
+from .deploy_group import DeployMergedRequest as DeployMergedRequest
+from .deploy_group import DeployMergedStarted as DeployMergedStarted
+from .deploy_group import DeployMergedView as DeployMergedView
+from .deploy_group import FailedDeploy as FailedDeploy
+from .deploy_group import LiveVersion as LiveVersion
+from .deploy_group import RunningDeploy as RunningDeploy
+from .deploy_group import TargetCommit as TargetCommit
+from .deploy_group import WaitingTicket as WaitingTicket
