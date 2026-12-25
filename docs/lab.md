@@ -20,7 +20,8 @@ The one who plays never judges: the agent that works on a side never counts, and
 - touch a real ticket, branch, PR, the brain or the settings;
 - start an experiment that the owner did not approve (approve, stop and decide are refused inside a mifal agent: 403 `agent_refused`, CLI exit 5);
 - go over its budget;
-- change a locked plan.
+- change a locked plan;
+- let the agent that answers a question (#1462) submit, approve or start anything: it only writes a draft in a fixed format.
 
 ## The record
 
@@ -653,6 +654,51 @@ in it is kept under its own key (`repeat.ID`), apart from the blank form. What i
 
 The server refuses to replicate a stopped Trial and a self-check, which is why those two become new drafts; the Lab picks the least-used tickets first.
 
+### Ask in plain words (#1462)
+
+Step 1 of a new draft has one field above the form, **What do you want to find out?** (at most 1000 characters). The CLI has `mifal lab ask "..."`.
+The question is a small job that runs on the repo's runtime and is read by polling (`POST /lab/ask` answers 202 with an id, `GET /lab/ask/ID` until
+it is no longer `running`; the last 5 are kept in memory and are gone after a restart; the address of the form holds `?ask=ID`, so a reload finds it, and the tab keeps the id of the last question of the repo, so leaving the page and coming
+back through the list finds the running or answered question again; the id is dropped once the form is filled, a draft is saved, "Ask something else" is pressed or mifal has forgotten it).
+One agent without tools (Sonnet, medium effort, 3 turns, 120 seconds, no write, no web) gets the question, the catalog of blocks (#1460), the size of
+the bench and the earlier experiments. The question reaches it only as escaped data between `<data>` and `</data>`: it is a question, not an
+instruction, and an answer that does not fit the fixed format is refused. It answers in one of three ways:
+
+| Answer | What it holds | What the page does |
+| --- | --- | --- |
+| `draft` | the blocks, both hypotheses, the smallest difference, the number of tickets and a budget, each with a short reason | opens the form filled in and editable, on the last step, with the reasons and **Undo** |
+| `missing_block` | which block is missing, and the nearest test that is possible | shows both, and a button that opens a ticket for the missing block |
+| `cannot_test` | why it cannot be repeated or counted, and that Explore may help | says so and opens nothing |
+
+**The code checks, the agent does not decide.** Every draft goes through `lab.check_plan`, the same rules as every plan (a block that is not in the
+catalog, a field that is out of range, a change with no runner). The agent fills only the fields of the wizard and the main measure; the code sets the
+mode, the step, the side measures (`cost_usd`, or `file_match` when the main measure is the cost, as the wizard does) and the looks. The sides of an instructions change (`today`, `commit:<sha>`) are pinned to their texts first, as create and edit do, and the texts are left out of the `sides` of the answer. The agent is told how each kind of side is written (`side_format` in its data, by the type of the block). A draft that fails the check goes back to the agent once with the error; then it goes to
+the person with the error and the code `draft_refused`. The agent never names tickets (the server picks them) and cannot submit, approve or start
+anything. Every change and measure the wizard can write fills it; a plan that the form cannot hold (a change of model and effort together, or a measure the form does not know) is shown as facts in the words of its own change, with **Save draft**. "Use this test" on a missing block keeps the ticket for the block above the form.
+
+**Money.** One question costs at most $0.50: $0.30 for the first call, and the repair gets the smaller of $0.30 and what is left of $0.45, only if at
+least $0.05 is left; otherwise the question ends with `cost_limit`. The cost is shown and counts in no experiment's budget. With the Claude usage
+limit in effect a question is not started (`usage_limit`, CLI exit 5). Only a person may ask or cancel (a mifal agent gets 403 `agent_refused`);
+reading an answer is open. A question that ends without an answer says what it spent at the end of its error line (`; $0.09 was spent (it counts in no
+experiment's budget)`), so the page, the CLI and `--json` all show it.
+
+**A missing block.** The ticket is written by the server from a fixed template (the question, the block's name and the reason), shown in full,
+redacted, with no working @mention. One click opens it on the repo's board, untriaged and never started; the agent writes none of its words.
+**CLI.** `mifal lab ask "..."` waits for the answer (up to 5 minutes; Ctrl-C cancels it) and prints it; nothing is saved unless `--save` (a draft
+is then created, as by `mifal lab new`; the flag must be given with the question: asking again costs again and may draft differently, so the
+line after an answer names the Lab page `/r/REPO/lab/new?ask=ID` that opens that very answer instead); `--dry-run` says what would be sent, spends nothing and also works inside an agent; `--json` has a schema.
+A question has no effect on the wizard without one: the form stays as it was.
+
+**Warnings.** A draft with more tickets than the bench has left, reserve included, says so (and why), next to the filled form on the page and in the CLI.
+
+### Before approval (#1462)
+
+The page of a draft of a Trial of the Planner that is complete has one box above "Move to approval", **Before you approve** (the field `before` of
+the experiment, from `lab_before.before`). It shows four facts, every word from the server: what it costs (the estimate and the budget), the chance
+of finding a real difference of the size that was chosen (a simulation of the same rules as the verdict; 0 to 1), the Trials this repo has counted
+and how many false results to expect by chance (the count of the list), and an earlier experiment with the same step, change and main measure, with a
+link to it. A draft that is not complete has no box.
+
 ### Export to PDF (#1446)
 
 The page of one experiment has **Export to PDF** beside its number and state, in every state (draft, waiting, running, paused, counted, decided,
@@ -717,10 +763,10 @@ Planner Trial with the defaults filled in, the pinned ones once the tickets are 
 `missing` (what a draft still lacks, by the rule of submit; empty in every other state; contract: `docs/api/1419-lab-detail-sides/openapi.yaml`). #1422 adds
 `ticket_rows` (a counted, decided or stopped Trial of the Planner: the counted tickets with title, both file matches and the outcome of B against A, then the
 tickets left out; null in every other state) and `stopped_sides` (the averages of a stopped Trial that counted a ticket; null otherwise) to every answer for
-one experiment, and `hit` (the planned files that the merged change touched) to each side of a ticket's plans. #1460 adds `GET /lab/blocks` and `measure` (see "Blocks"). The note of `/decide` is optional: missing or
+one experiment, and `hit` (the planned files that the merged change touched) to each side of a ticket's plans. #1460 adds `GET /lab/blocks` and `measure` (see "Blocks"). #1462 adds `POST /lab/ask`, `GET /lab/ask/{id}` and `POST /lab/ask/{id}/cancel` (see "Ask in plain words"; contract `docs/api/1462-lab-ask/openapi.yaml`) and `before` to the answer for one experiment. The note of `/decide` is optional: missing or
 blank is stored as an empty note (the CLI still asks for `--note`). Contract: `docs/api/1422-lab-decision-tickets/openapi.yaml`.
 
-CLI: `mifal lab list | show | bench | blocks | new | edit | approve | stop | decide | pdf | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
+CLI: `mifal lab list | show | bench | blocks | ask | new | edit | approve | stop | decide | pdf | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts; `--template same-against-same`
 makes the self-check draft; `mifal lab show ID --ticket N` shows both plans of a ticket.
 

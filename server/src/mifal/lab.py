@@ -335,6 +335,11 @@ def _rows(engine: Engine, repo: str) -> list[LabExperimentRow]:
         return list(s.exec(select(LabExperimentRow).where(LabExperimentRow.repo == repo).order_by(col(LabExperimentRow.id))).all())
 
 
+def repo_rows(engine: Engine, repo: str) -> list[LabExperimentRow]:
+    """Every experiment of the repo, oldest first (#1462: what an agent is told of the earlier ones)."""
+    return _rows(engine, repo)
+
+
 def replication_of(engine: Engine, row: LabExperimentRow, rows: list[LabExperimentRow] | None = None) -> str | None:
     """`not_repeated`, `confirmed` or `not_confirmed` for a counted or decided Trial; computed on read, never stored. `rows` are
     the repo's rows when the caller has read them already."""
@@ -419,6 +424,53 @@ _EXPLORE_REQUIRED = ("question", "background", "budget_usd")
 def missing(row: LabExperimentRow) -> list[str]:
     required = _TRIAL_REQUIRED if row.mode == "trial" else _EXPLORE_REQUIRED
     return [f for f in required if _get_field(row, f) in (None, "", [])]
+
+
+def check_plan(repo: str, body: Any) -> LabExperimentRow:
+    """#1462: the rules of `create` and `submit` on a plan that is saved nowhere. Returns a row that is never added to a session; a
+    broken rule is a 422 `LabError` (a missing runner a 409). The agent's draft goes through this before anybody sees it."""
+    values = clean(body)
+    values.setdefault("mode", "trial")
+    if values["mode"] != "trial":
+        raise _bad("only a Trial can be drafted from a question", "an Explore is written by hand: mifal lab new --template")
+    _cross_check(values)
+    row = LabExperimentRow(repo=repo, created=_now(), updated=_now())
+    _apply(row, values)
+    gaps = [f for f in ("step", *_TRIAL_REQUIRED) if _get_field(row, f) in (None, "", [])]
+    if gaps:
+        raise _bad(f"the plan lacks {', '.join(gaps)}", "fill in those fields")
+    runner = RUNNERS.get((row.mode, row.step))
+    if runner is None:
+        raise refusal(409, f"no runner exists yet for a {row.mode} on the {row.step} step", "only the Planner step can be replayed so far, as a Trial")
+    check = getattr(runner, "check", None)
+    if check is not None:
+        check(row)
+    if not _get_field(row, "looks"):
+        row.looks_json = json.dumps([x for x in LOOKS if x <= (row.tickets or 0)])
+    return row
+
+
+def same_blocks(engine: Engine, repo: str, row: LabExperimentRow) -> LabExperimentRow | None:
+    """#1462: the newest other experiment of the repo with the same step, the same field of the change and the same main measure.
+    Drafts and self-checks are left out; one that has a verdict comes first."""
+    change = _get_field(row, "change")
+    if not change:
+        return None
+    found = []
+    for r in _rows(engine, repo):
+        other = _get_field(r, "change")
+        if r.id == row.id or r.state == "draft" or r.self_check or r.mode != "trial" or r.step != row.step or r.main_measure != row.main_measure:
+            continue
+        if other and other.get("field") == change.get("field"):
+            found.append(r)
+    if not found:
+        return None
+    return max(found, key=lambda r: (r.verdict is not None, r.id or 0))
+
+
+def counts_of(engine: Engine, repo: str) -> dict[str, Any]:
+    """#1462: the Trials this repo counted and the false results to expect (`count`)."""
+    return count(_rows(engine, repo))
 
 
 def _require_complete(row: LabExperimentRow) -> None:

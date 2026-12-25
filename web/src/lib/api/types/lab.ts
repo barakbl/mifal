@@ -171,6 +171,51 @@ export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 're
   stopped_sides: LabStoppedSides | null
   /** #1461: a stopped Trial of cost, minutes or turns: the file match of both sides (a result carries its own) */
   file_match_check?: LabFileMatchCheck | null
+  /** #1462: a complete draft: what it costs, the chance of finding the difference, the Trials so far and an earlier experiment with the same blocks; null otherwise */
+  before?: LabBefore | null
+}
+
+/** #1462: what the owner sees in one place before a draft goes to approval. Every word comes from the server. */
+export interface LabBefore {
+  estimate: LabEstimate | null
+  budget_usd: number | null
+  /** 0 to 1, or null with the reason in `power_text` */
+  power: number | null
+  power_text: string
+  count: LabCount
+  trials_text: string
+  earlier: { id: number; state: string; verdict: string | null; question: string; text: string } | null
+}
+
+export type LabWhyKey = 'blocks' | 'h1' | 'h0' | 'min_difference' | 'tickets' | 'budget'
+
+/** #1462: the answer of the Lab to a question in plain words (docs/api/1462-lab-ask). */
+export interface LabAskResult {
+  answer: 'draft' | 'missing_block' | 'cannot_test'
+  /** the checked plan, every field of `POST /lab/experiments`; null for `cannot_test` */
+  plan: Record<string, unknown> | null
+  sides: LabSides | null
+  why: Partial<Record<LabWhyKey, string>>
+  before: LabBefore | null
+  warnings: string[]
+  missing: { block: string; why: string } | null
+  ticket: { title: string; body: string } | null
+  reason: string
+  explore_note: string
+}
+
+export interface LabAsk {
+  id: string
+  state: 'running' | 'done' | 'failed' | 'cancelled'
+  question: string
+  started: string
+  finished: string | null
+  cost_usd: number
+  max_usd: number
+  result: LabAskResult | null
+  code: 'agent_failed' | 'draft_refused' | 'cost_limit' | 'usage_limit' | 'cancelled' | null
+  /** the `error: ... next: ...` line of a question that did not end with an answer */
+  error: string
 }
 
 /** The answer of a decision: the experiment as it is now, and any warnings. */

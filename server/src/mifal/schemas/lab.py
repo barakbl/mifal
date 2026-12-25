@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .lab_ask import LabBefore
 from .lab_trial import LabEstimate, LabFileMatchCheck, LabMeasureRef, LabProgress, LabSides, LabStoppedSides, LabTicketRow
 
 
@@ -120,6 +121,8 @@ class LabExperimentDetail(LabExperiment):
     stopped_sides: LabStoppedSides | None = None
     #: #1460: the unit and the direction of the main measure of a Trial of the Planner; null for another experiment and for a measure the catalog does not know
     measure: LabMeasureRef | None = None
+    #: #1462: a complete draft of a Trial of the Planner: what it costs, the chance of finding the difference, the Trials counted so far and an earlier experiment with the same blocks; null otherwise
+    before: LabBefore | None = None
     #: #1461: a stopped Trial of cost, minutes or turns: the file match of both sides next to it (a result carries its own)
     file_match_check: LabFileMatchCheck | None = None
 
