@@ -16,6 +16,6 @@ def test_e2e_tickets_are_written_by_the_viewer():
     assert viewer, "e2e-config.ts must export VIEWER"
     setup = (E2E / "global-setup.ts").read_text()
     helpers = (E2E / "helpers.ts").read_text()
-    assert "author: VIEWER" in setup and f"viewer_login: VIEWER" in setup
+    assert "author: VIEWER" in setup and "viewer_login: VIEWER" in setup
     assert "author = VIEWER" in helpers
     assert "author: 'octocat'" not in helpers and "'octocat', 'dana'" not in setup
