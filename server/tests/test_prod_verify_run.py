@@ -405,7 +405,7 @@ def test_the_hub_sends_verify_events_to_every_allowed_chat(live, prod, monkeypat
         wait_for_sync(lambda: len(sent) == 2)
         assert sorted(c for c, _ in sent) == ["111", "222"]
         assert all(r.text.startswith("🛑 Approve deploy?") and r.buttons for _, r in sent)
-        run = verify_run(live, 522)
+        verify_run(live, 522)
         assert deploy_all(live).status_code == 202
         finished(live, 522)
         wait_for_sync(lambda: len(sent) == 2 + 2 * 3)  # deploy started, deploy finished, passed: to both chats
