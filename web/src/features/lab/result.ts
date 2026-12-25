@@ -149,3 +149,14 @@ export function stoppedRunSummary(rows: LabTicketRow[], spent: number | null | u
 
 /** "B better", "Equal", "B worse": B against A, by the server's outcome. */
 export const OUTCOME_WORDS = { better: 'B better', equal: 'Equal', worse: 'B worse' } as const
+
+/** The scale fits the result (owner, 25 December 2026): the same on both sides of 0, at least 18 points, then the next round 10, at most 100. */
+const MIN_SPAN = 18
+const MAX_SPAN = 100
+
+export function spanFor(values: Array<number | null | undefined>): number {
+  let far = 0
+  for (const v of values) if (typeof v === 'number' && Number.isFinite(v)) far = Math.max(far, Math.abs(v) * 100)
+  far = Math.round(far * 1e6) / 1e6 // 0.3 is 30 points, not 30.000000000000004
+  return far <= MIN_SPAN ? MIN_SPAN : Math.min(MAX_SPAN, Math.ceil(far / 10) * 10)
+}
