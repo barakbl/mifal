@@ -76,6 +76,9 @@ def _trusted(d: dict[str, Any]) -> bool:
     return association is None or str(association).upper() in TRUSTED_ASSOCIATIONS
 
 
+JOB_MARK = "##[mifal-job]"  # = runtime.junit.JOB_MARK; a line before each failed job's log in `failed_job_log`
+
+
 class GhCliGitHub:
     """`ports.GitHub` over the GitHub REST API (`github/transport.py`). `repo` is `owner/name`."""
 
@@ -523,7 +526,8 @@ class GhCliGitHub:
         for job in (raw or {}).get("jobs") or []:
             if job.get("conclusion") in ("failure", "timed_out", "cancelled"):
                 try:
-                    logs.append(self._run_raw(self._repo_path(f"actions/jobs/{job['id']}/logs")).decode("utf-8", "replace")[-2_000_000:])  # the tail has the failures
+                    text = self._run_raw(self._repo_path(f"actions/jobs/{job['id']}/logs")).decode("utf-8", "replace")[-2_000_000:]  # the tail has the failures
+                    logs.append(f"{JOB_MARK} {job.get('name') or job['id']}\n{text}")  # #1481: lets the CI step read each job on its own
                 except _NotFound:
                     continue  # the log expired or the job never started
         return "\n".join(logs)

@@ -789,3 +789,78 @@ def test_no_opus_button_when_the_preset_is_not_stronger(env, ctx):
     env.push()
     msg = _manager_message(env)
     assert not any("Opus" in b["text"] for b in env.buttons(msg))
+
+
+# ---- #1474: a question with the new shape ---------------------------------------------------------------------
+
+
+def _shaped(qid="a", question="What should count when a side runs out of turns?", **kw):
+    from test_question_shape import full
+
+    return full(id=qid, question=question, **kw)
+
+
+def test_a_full_question_is_one_message_with_the_parts_in_order_and_no_star_on_answers(env, ctx):
+    _options_question(ctx, [_shaped()])
+    env.push()
+    (msg,) = env.fake.sent(ALLOWED)
+    text = msg["text"]
+    order = ["Where we are:", "What:", "Why it matters:", "What should count", "- Count it as a result", "You get:", "The catch:", "Easy to change later", "mifal would pick:"]
+    at = [text.index(x) for x in order]
+    assert at == sorted(at) and len(text) <= 3000
+    assert [b["text"] for b in env.buttons(msg)] == ["Count it as a result", "Leave the ticket out, as today", "✅ Accept all recommended", "✍️ Answer"]
+    assert "Sent" in env.tap(env.data_of(msg, "Leave the ticket")).text
+    assert ctx.runtime.index.load("5", 1).steps[0].review.answers == ["Leave the ticket out, as today"]
+
+
+def test_an_old_question_keeps_its_text_and_its_stars(env, ctx):
+    _options_question(ctx, [_q("a", "Which db?", ["SQLite", "Postgres"], recommended="a1")])
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert "1. Which db?" in msg["text"] and "Where we are" not in msg["text"]
+    assert [b["text"] for b in env.buttons(msg)] == ["SQLite", "⭐ Postgres", "⭐ Accept all recommended", "✍️ Answer"]
+
+
+def test_several_questions_over_the_limit_drop_where_we_are_first_and_never_an_answer(env, ctx):
+    pad = {"what": "w" * 200, "where_we_are": "Where I am. " + "x" * 100, "why_matters": "y" * 120, "recommended_why": "z" * 100}
+    _options_question(ctx, [_shaped(f"q{i}", f"Question number {i}?", **pad) for i in range(1, 5)])
+    env.push()
+    (msg,) = env.fake.sent(ALLOWED)  # one message
+    text = msg["text"]
+    assert len(text) <= 3000
+    assert "Where we are:" not in text and text.count("You get:") == 8 and text.count("The catch:") == 8
+    assert "What:" in text and "more question" not in text
+    assert "Accept all recommended" in " ".join(b["text"] for b in env.buttons(msg))
+
+
+def test_questions_that_still_do_not_fit_are_cut_whole_and_accept_all_is_not_offered(env, ctx):
+    big = {"what": "w" * 200, "why_matters": "y" * 120, "recommended_why": "z" * 140, "change_note": "c" * 100}
+    long_opts = [
+        {"id": f"o{i}", "label": "L" * 60, "you_get": "g" * 90, "catch": "c" * 90} for i in range(4)
+    ]
+    qs = [_shaped(f"q{i}", f"Question number {i}?", options=long_opts, recommended="o0", **big) for i in range(1, 8)]
+    _options_question(ctx, qs)
+    env.push()
+    (msg,) = env.fake.sent(ALLOWED)
+    text = msg["text"]
+    shown = text.count("You get:") // 4
+    assert len(text) <= 3000 and 0 < shown < 7
+    assert f"{7 - shown} more question" in text and "open the run in mifal" in text
+    assert text.count("The catch:") == shown * 4  # whole questions: every shown one keeps all its answers
+    assert [b["text"] for b in env.buttons(msg)] == ["✍️ Answer"]  # nobody accepts what was not shown
+
+
+def test_a_manager_item_with_questions_shows_them_first_and_cuts_the_managers_text(env, ctx):
+    from mifal.chat.notify import MANAGER_TEXT_MAX, build_message
+    from mifal.schemas import AttentionItem, AttentionOption
+
+    item = AttentionItem(
+        id="m1", kind="manager", repo=ctx.id, repo_name="proj", issue_number=5, title="Add search", run_seq=1,
+        summary="The manager says: " + "long " * 400, action="manager_apply", link="/r/test", problem_key="k",
+        options=[AttentionOption(index=0, label="Answer for me", action="answer", recommended=True)], questions=[_shaped()],
+    )
+    reply = build_message(env.hub, item)
+    assert len(reply.text) <= 3000
+    assert reply.text.index("Where we are:") < reply.text.index("mifal would pick:") < reply.text.index("The manager says:")
+    assert len(reply.text) - reply.text.index("The manager says:") <= MANAGER_TEXT_MAX + 50  # (the options line comes with it)
+    assert [b.label for row in reply.buttons for b in row][0] == "⭐ Answer for me"  # the manager's own buttons stay

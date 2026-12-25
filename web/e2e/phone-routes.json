@@ -369,13 +369,27 @@
     },
     {
       "pattern": "/r/:repo/runs/:ticket/:seq",
-      "url": "/r/alpha/runs/70/1",
+      "url": "/r/alpha/runs/75/1",
+      "also": [
+        {
+          "label": "a finished run with every step kind",
+          "url": "/r/alpha/runs/70/1",
+          "expect": "[data-testid=\"run-header\"]"
+        }
+      ],
       "area": "run",
       "tabBar": true,
       "featureDirs": [
         "web/src/features/runs/"
       ],
       "opens": [
+        {
+          "label": "Answer the question with four answers (#1474)",
+          "click": [
+            "[data-testid=\"run-answer\"]"
+          ],
+          "expect": "[data-testid=\"review-panel\"]"
+        },
         {
           "label": "Cancel the run",
           "click": [

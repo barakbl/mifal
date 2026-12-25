@@ -524,7 +524,11 @@ QUARANTINE_CHECK = "quarantine"  # a check of an older CI layout (the quarantine
 STABILITY_CHECK = "stability"  # the changed tests run repeatedly (ci.yml, docs/flaky-tests.md): a warning, never a gate
 PHONE_AUDIT_CHECK = "phone-audit"  # the phone audit of web PRs (ci.yml, docs/phone-audit.md): required since #1376; `test` needs it. A PR without web changes skips it
 # the audit runs in two parallel jobs (one per engine); `phone-audit` gathers them (ci.yml)
-PHONE_AUDIT_RUN_CHECKS = ("phone-audit-run (chromium)", "phone-audit-run (webkit)")
+# (#1481: WebKit runs in 3 parts; `(webkit)` stays for the heads that ran before the split)
+PHONE_AUDIT_RUN_CHECKS = (
+    "phone-audit-run (chromium)", "phone-audit-run (webkit)",
+    "phone-audit-run (webkit 1)", "phone-audit-run (webkit 2)", "phone-audit-run (webkit 3)",
+)
 OPTIONAL_CHECKS = frozenset({QUARANTINE_CHECK, STABILITY_CHECK})
 
 
@@ -834,7 +838,8 @@ def ci_passed_on(project: Project, engine: Engine, number: int, run_seq: int, he
         log.warning("merge: could not read the CI step of #%s run %s: %s", number, run_seq, exc)
         return False
     last = max(steps, key=lambda x: x.index, default=None)
-    return last is not None and last.outcome == "pass" and head in last.ci_heads
+    # #1481: a step that ended early did not wait for CI: its pass is not a green CI
+    return last is not None and last.outcome == "pass" and not last.ci_early and head in last.ci_heads
 
 
 def _rerunning_after_ci(
