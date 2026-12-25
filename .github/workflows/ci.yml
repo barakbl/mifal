@@ -298,19 +298,25 @@ jobs:
   phone-audit-run:
     # Every router page in light and dark (docs/phone-audit.md): sideways scroll, 44 px targets, clipped text, the tab bar,
     # console errors and, on the iPhone sizes, off-center text, overlap, popups outside the screen and the safe area.
-    # Two engines in parallel jobs, so the wait stays what it was: Chromium (360, 390, 768 px) and WebKit, Safari's engine
-    # (the iPhone Duo sizes 466, 951 and 669 px). Each uploads `phone-audit-<engine>`; the job `phone-audit` below gathers them.
-    # Required (#1376): a failed run fails `phone-audit`, which `test` needs. No `continue-on-error` here.
-    name: phone-audit-run (${{ matrix.engine }})
+    # Four parallel jobs (#1481): Chromium (360, 390, 768 px) and WebKit, Safari's engine (the iPhone Duo sizes 466, 951 and
+    # 669 px), which is the slowest check, in 3 parts (`--shard=i/3` splits its tests, no test is in two parts). Each part
+    # uploads `phone-audit-<artifact>`; the job `phone-audit` below gathers them. Required (#1376): a failed run fails
+    # `phone-audit`, which `test` needs. No `continue-on-error` here.
+    name: phone-audit-run (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
-    # WebKit took 17 minutes with 2 workers and the dialogs behind each page's buttons add to it: the limit is 40 for both engines
-    timeout-minutes: 40
+    # a WebKit part should end within 15 minutes; the limit leaves room for a slow runner (Chromium took 13 minutes whole)
+    timeout-minutes: ${{ matrix.limit }}
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        include:
+          - {name: chromium, engine: chromium, artifact: chromium, port: 8892, limit: 40, projects: "--project=phone-audit", shard: ""}
+          # the rules' self-test and the fold test run with the WebKit audit; their failures go into report.json
+          - {name: webkit 1, engine: webkit, artifact: webkit-1, port: 8894, limit: 20, projects: "--project=phone-audit-webkit --project=phone-audit-webkit-rules", shard: "--shard=1/3"}
+          - {name: webkit 2, engine: webkit, artifact: webkit-2, port: 8896, limit: 20, projects: "--project=phone-audit-webkit --project=phone-audit-webkit-rules", shard: "--shard=2/3"}
+          - {name: webkit 3, engine: webkit, artifact: webkit-3, port: 8898, limit: 20, projects: "--project=phone-audit-webkit --project=phone-audit-webkit-rules", shard: "--shard=3/3"}
     permissions:
       contents: read
     steps:
@@ -334,28 +340,25 @@ jobs:
         run: npx playwright install --with-deps ${{ matrix.engine }}
         working-directory: web
       - name: Run the phone audit
-        run: |
-          projects="--project=phone-audit"
-          # the rules' self-test and the fold test run with the WebKit audit; their failures go into report.json
-          if [ "${{ matrix.engine }}" = "webkit" ]; then projects="--project=phone-audit-webkit --project=phone-audit-webkit-rules"; fi
-          npx playwright test $projects --reporter=line,./e2e/phone-audit-reporter.ts
+        run: npx playwright test ${{ matrix.projects }} ${{ matrix.shard }} --reporter=line,./e2e/phone-audit-reporter.ts
         working-directory: web
         env:
-          # its own ports and folder per engine, so a self-hosted runner never collides with a local e2e run on 8790 (e2e-config.ts)
-          PHONE_AUDIT_PORT: ${{ matrix.engine == 'webkit' && '8894' || '8892' }}
-          PHONE_AUDIT_ROOT: ${{ runner.temp }}/phone-e2e-${{ matrix.engine }}
+          # its own ports (the toggles server takes the next one) and folder per part, so a self-hosted runner never collides
+          # with another part or a local e2e run on 8790 (e2e-config.ts)
+          PHONE_AUDIT_PORT: ${{ matrix.port }}
+          PHONE_AUDIT_ROOT: ${{ runner.temp }}/phone-e2e-${{ matrix.artifact }}
       - name: Upload the contact sheet
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: phone-audit-${{ matrix.engine }}
+          name: phone-audit-${{ matrix.artifact }}
           path: web/e2e/__phone__/
           if-no-files-found: ignore
           overwrite: true
 
   phone-audit:
-    # One check named `phone-audit` (the Spec review reads this name): fails when either engine's run failed, was cancelled
-    # or left no report, and writes the single PR comment from both reports. Required (#1376): `test` needs it, and the merge
+    # One check named `phone-audit` (the Spec review reads this name): fails when a part's run failed, was cancelled or left
+    # no report, and writes the single PR comment from all the reports. Required (#1376): `test` needs it, and the merge
     # manager waits for it. Without a web change it is skipped, which `test` accepts.
     name: phone-audit
     needs: [changes, phone-audit-run]
@@ -365,14 +368,30 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    env:
+      # the reports of the parts, comma-separated per engine: a missing one is named and fails the check (phone_audit_comment.py)
+      REPORTS: chromium=phone-audit-reports/phone-audit-chromium/report.json webkit=phone-audit-reports/phone-audit-webkit-1/report.json,phone-audit-reports/phone-audit-webkit-2/report.json,phone-audit-reports/phone-audit-webkit-3/report.json
     steps:
       - uses: actions/checkout@v4
-      - name: Download both reports
+      - name: Download the reports of every part
         uses: actions/download-artifact@v4
         with:
           pattern: phone-audit-*
           path: phone-audit-reports
         continue-on-error: true
+      - name: Merge the reports
+        if: always()
+        run: |
+          mkdir -p phone-audit-merged
+          python3 scripts/phone_audit_comment.py --merge phone-audit-merged/report.json $REPORTS
+      - name: Upload the merged report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-audit-report
+          path: phone-audit-merged/
+          if-no-files-found: ignore
+          overwrite: true
       - name: Comment on the PR
         # A fork's token is read-only, so the step is skipped there.
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
@@ -382,7 +401,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 scripts/phone_audit_comment.py "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts" "$HEAD_SHA" chromium=phone-audit-reports/phone-audit-chromium/report.json webkit=phone-audit-reports/phone-audit-webkit/report.json > phone-audit-comment.md
+          python3 scripts/phone_audit_comment.py "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts" "$HEAD_SHA" $REPORTS > phone-audit-comment.md
           # One marked comment per PR, edited on each push (not a new one each time).
           if [ -s phone-audit-comment.md ]; then
             id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --jq '[.[] | select(.body | startswith("<!-- mifal:phone-audit -->"))] | last | .id // empty')
@@ -392,15 +411,15 @@ jobs:
               gh pr comment "$PR" --body-file phone-audit-comment.md
             fi
           fi
-      - name: Fail when an engine failed or left no report
-        run: python3 scripts/phone_audit_comment.py --check chromium=phone-audit-reports/phone-audit-chromium/report.json webkit=phone-audit-reports/phone-audit-webkit/report.json
-      - name: Fail when an engine job did not succeed
+      - name: Fail when a part failed or left no report
+        run: python3 scripts/phone_audit_comment.py --check $REPORTS
+      - name: Fail when a part job did not succeed
         if: always()
         env:
           RUN_RESULT: ${{ needs.phone-audit-run.result }}
         run: |
           echo "phone-audit-run: $RUN_RESULT"
-          [ "$RUN_RESULT" = "success" ] || { echo "an engine job of the phone audit did not succeed ($RUN_RESULT)"; exit 1; }
+          [ "$RUN_RESULT" = "success" ] || { echo "a part of the phone audit did not succeed ($RUN_RESULT)"; exit 1; }
 
   web:
     name: web (${{ matrix.shard }})

@@ -90,7 +90,7 @@ async def gate(h: Harness, monkeypatch, tmp_path: Path, *, states=("success",), 
     written: list = []
     monkeypatch.setattr(ci_node, "_write", lambda ex, step, result: written.append(result))
     events: list[tuple[str, str]] = []
-    record = SimpleNamespace(ticket="5", seq=1, ci_reruns={}, worktree="wt", base_branch="main", base_sha=BASE, stability_rounds=rounds)
+    record = SimpleNamespace(ticket="5", seq=1, ci_reruns={}, ci_open=[], ci_signatures={}, worktree="wt", base_branch="main", base_sha=BASE, stability_rounds=rounds)
     ex = SimpleNamespace(record=record, env=env, _event=lambda kind, msg, **k: events.append((kind, msg)), _save=lambda *a, **k: None,
                          _fail_coder=lambda node_id: (SimpleNamespace(id="coder"), None) if coder else None,
                          _node_change={}, _uncounted_fail=None)

@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any
 from .. import flaky, flaky_guard, stability
 from .. import merge_ci
 from .. import merge_manager as mm
-from ..schemas import CheckNode, CheckRunResult, PrRef, RunRecord, StepRecord
-from . import ci_triggers
+from ..schemas import CheckNode, CheckRunResult, CiOpenFailure, CiRerunNote, JoinNode, PrRef, RunRecord, StepRecord
+from . import ci_failures, ci_triggers, finding_merge, junit
 from .deliver import DeliverEnv, RunFailure, _call, _retry, _transient, note_replaced, open_pr, push_branch
 from .ports import GhCheck, GitError, GitHubError, GitHubRateLimited, is_transient
 from .commit_msg import FINAL_DETAIL, branch_commit_message
@@ -85,6 +85,7 @@ async def run(ex: "RunExecutor", step: StepRecord) -> str:
 
     # ---- push, and open the PR as a draft --------------------------------------------------------
     moved = False
+    await ci_failures.refresh(ex, final=True)  # #1481: failures of an early-ended CI step that came in while the Coder worked
     async with env.git("pushing a run"):
         sha = await _call(git.commit_all, worktree, branch_commit_message(r.issue.number, r.issue.title, FINAL_DETAIL))
         if sha:
@@ -481,6 +482,8 @@ async def _wait(
         settled = sel and all(c.state != "pending" for c in sel)
         if settled and settle is not None and _snapshot(sel) == settle[0] and _clock() - settle[1] < _RERUN_SETTLE_S:
             settled = False  # the re-run has not shown up in the checks yet
+        if not settled and sel and (early := _early_reason(ex, step)) is not None:
+            return await _end_early(ex, step, head, sel, failed_before, early)
         if settled:
             settle = None
             if all(c.state == "success" for c in sel):
@@ -497,7 +500,8 @@ async def _wait(
                     step.failure_category = "environment"
                     why += _no_ci_reasons(pr, checks, r.base_branch, uncovered) or ": the repo has no CI that runs on pull requests"
             else:
-                why = f"CI did not finish on {short} within {minutes} minutes: {done} of {len(sel)} done"
+                why, ids, excerpts = await _timeout_text(ex, step, head, sel, done, minutes, failed_before)
+                return _fail(ex, step, why, head, ids, excerpts)
             return _fail(ex, step, why, head, [], {})
         await _sleep(mm._WAIT_INTERVAL_S)
 
@@ -575,6 +579,8 @@ async def _green(
         if outcome is not None:
             return outcome
         flakes += recorded
+    ci_failures.clear(r)  # #1481: green on the newest version: nothing stays open, and this head's failure is not a "same failure" any more
+    r.ci_signatures.pop(head, None)
     step.ci_flaky = sorted(flakes)
     step.ci_reran = bool(r.ci_reruns.get(head))
     step.summary = f"CI passed on {head[:7]}" + (" after re-running the failed jobs" if step.ci_reran else "")
@@ -755,7 +761,13 @@ async def _red(
     unread[0] = 0
     ids = list(read.failed_now)
     known = await asyncio.to_thread(flaky.known_flaky, env.engine, ids) if ids else {}
-    only_flaky = len(known) == len(ids)  # also true with no failing test: setup, timeout or runner failure
+    sig = ci_failures.signature(read)
+    # #1481: the same failure on two versions of the PR is a real failure, never flaky and never a runner problem
+    repeated_on = next((h for h, old in r.ci_signatures.items() if h != head and sig and old == sig), None)
+    if sig:
+        r.ci_signatures[head] = sig
+        ex._save(step)
+    only_flaky = len(known) == len(ids) and repeated_on is None  # also true with no failing test: setup, timeout or runner failure
     step.ci_flaky = sorted(known)
     run_id = read.scan.run_id
     already_red = head in r.ci_red_heads  # #520: judged red before and the Coder left the head as it was
@@ -783,38 +795,150 @@ async def _red(
         r.ci_reruns[head] = r.ci_reruns.get(head, 0) + 1
         failed_before.update(read.failed_now)
         step.ci_reran = True
+        jobs = ci_failures.failed_jobs(read)
         if already_red:
             why = "the Coder changed nothing since the last failure"
+        elif ids:
+            why = "the known flaky tests " + ", ".join(sorted(known))
         else:
-            why = "the known flaky tests " + ", ".join(sorted(known)) if ids else "no test failed (setup, timeout or runner)"
-        ex._event("info", f"Re-running the failed jobs of {head[:7]}: {why}", step=step.id)
+            why = f"no failing test could be read from {', '.join(jobs) or 'the failed jobs'}"
+        r.ci_rerun_notes[head] = CiRerunNote(why=why, checks=jobs, tests=ids)
+        tail = ci_failures.tail_lines(read.error) or read.scan.excerpt if not ids and not already_red else ""
+        ex._event("info", f"Re-running the failed jobs of {head[:7]}: {why}" + (f". Last lines of the log:\n{tail}" if tail else ""), step=step.id)
         ex._save(step)
         return "wait"
-    return _fail(ex, step, None, head, ids, read.excerpts, read)
+    return _fail(ex, step, None, head, ids, read.excerpts, read, repeated_on)
 
 
 def _fail(
     ex: "RunExecutor", step: StepRecord, why: str | None, head: str, ids: list[str], excerpts: dict[str, str],
-    read: merge_ci.ReportRead | None = None,
+    read: merge_ci.ReportRead | None = None, repeated_on: str | None = None,
 ) -> str:
     short = head[:7]
+    r = ex.record
+    tail = ""
     if why is None:  # a red run
-        if head not in ex.record.ci_red_heads:
-            ex.record.ci_red_heads.append(head)
+        if head not in r.ci_red_heads:
+            r.ci_red_heads.append(head)
         names = read.scan.job if read is not None else ""
-        listing = ", ".join(ids) if ids else (f"failed jobs: {names}" if names else "no failing test could be read")
+        # a browser failure names its page, size and theme in the id; its message says what went wrong (#1481)
+        shown = [f"{t}: {excerpts[t]}" if junit.is_browser_id(t) and excerpts.get(t) else t for t in ids]
+        listing = ", ".join(shown) if ids else (f"failed jobs: {names}" if names else "no failing test could be read")
         why = f"CI failed on {short}: {listing}"
+        if repeated_on is not None:
+            why += f". The same failure as on {repeated_on[:7]}: it is not flaky and not a runner problem, so CI was not re-run"
+        if not ids and read is not None:
+            tail = ci_failures.tail_lines(read.error) or read.scan.excerpt
+            why += f". No failing test could be read from the log of {names or 'the failed jobs'}" + (f". Last lines:\n{tail}" if tail else ": the log is empty")
+        if read is not None:  # #1481: kept on the run until a later version is seen passing; the Coder's brief lists them
+            ci_failures.record(r, ci_failures.entries(head, read, {t: "known flaky test" for t in step.ci_flaky}), replace=True)
     step.summary = why
     details: dict[str, Any] = {
         "head": head, "reran": step.ci_reran, "known_flaky": step.ci_flaky,
-        "failing": [{"test": t, "message": excerpts.get(t, "")} for t in ids],
+        "failing": [{"test": t, "message": excerpts.get(t, ""), "command": ci_failures.command_for(t)} for t in ids],
     }
     if read is not None:
-        details.update(run_url=read.scan.run_url, failed_jobs=read.scan.job, excerpt=read.scan.excerpt)
+        details.update(run_url=read.scan.run_url, failed_jobs=read.scan.job, excerpt=read.scan.excerpt or tail)
+        if repeated_on is not None:
+            details["same_failure_as"] = repeated_on
     result = CheckRunResult(status="fail", summary=why, details=details, failed_tests=ids or None)
     _write(ex, step, result)
     ex._event("error", why, step=step.id)
     return "fail"
+
+
+async def _timeout_text(
+    ex: "RunExecutor", step: StepRecord, head: str, sel: list[GhCheck], done: int, minutes: int, failed_before: dict[str, int],
+) -> tuple[str, list[str], dict[str, str]]:
+    """#1481: the wait ran out. Say which checks failed before (now or before a re-run), which are still running and why a
+    re-run was started; keep the failures on the run so the Coder is told. Returns (summary, failing test ids, their text)."""
+    r = ex.record
+    short = head[:7]
+    note = r.ci_rerun_notes.get(head)
+    red = [c.name for c in sel if c.state == "failure"]
+    running = [c.name for c in sel if c.state == "pending"]
+    ids = list(dict.fromkeys([*(note.tests if note else []), *failed_before]))
+    excerpts: dict[str, str] = {}
+    if red or note is not None:
+        read = await _read(ex, head, failed_before)  # a failed read is a warning only: the wait has run out anyway
+        for t in read.failed_now:
+            if t not in ids:
+                ids.append(t)
+        excerpts = dict(read.excerpts)
+        found = ci_failures.entries(head, read)
+        have = {f.test for f in found}
+        found += [CiOpenFailure(head=head, test=t, command=ci_failures.command_for(t), checks=list(note.checks) if note else [])
+                  for t in ids if t not in have]
+        ci_failures.record(r, found, replace=False)
+    before = list(dict.fromkeys([*(note.checks if note else []), *red]))
+    why = f"CI did not finish on {short} within {minutes} minutes: {done} of {len(sel)} done"
+    if before:
+        why += f". Failed before: {', '.join(before)}"
+    if running:
+        why += f". Still running: {', '.join(running)}"
+    if note is not None:
+        why += f". The failed jobs were re-run once ({note.why})"
+    if ids:
+        why += f". Failing tests: {', '.join(ids)}"
+    return why, ids, excerpts
+
+
+def _early_reason(ex: "RunExecutor", step: StepRecord) -> str | None:
+    """#1481: why this step need not wait for CI: every reviewer of the round is done and one finding blocks, so the Coder
+    has work already. None when it must wait (nothing blocks, a reviewer is still working, or the join already ran)."""
+    r, g = ex.record, ex.graph
+    if g is None or r.kind == "review":
+        return None
+    by_id = {s.id: s for s in r.steps}
+    if any(by_id[p].node_type == "join" for p in step.parents if p in by_id):
+        return None  # queued by the join after an early end: this time CI is waited for
+    joins = [e.target for e in g.out.get(step.node_id, []) if e.outcome == "pass" and isinstance(g.nodes.get(e.target), JoinNode)]
+    if not joins:
+        return None
+    join_id = joins[0]
+    state = r.joins.get(join_id)
+    arrived = set(state.arrived) if state is not None else set()
+    sources = {e.source for e in g.into.get(join_id, [])} - {step.node_id}
+    if not sources:
+        return None
+    last_coder = max((s.index for s in r.steps if s.role == "coder"), default=0)
+    blocking = 0
+    for src in sources:
+        latest = max((s for s in r.steps if s.node_id == src), key=lambda s: s.index, default=None)
+        if latest is None or latest.role != "reviewer" or latest.status != "succeeded" or latest.index <= last_coder \
+                or latest.id not in arrived:
+            return None
+        verdict = ex._load_verdict(latest)
+        if verdict is None:
+            return None
+        blocking += sum(
+            1 for f in verdict.findings
+            if f.severity == "blocking" and not any(finding_merge.same_accepted(f, a) for a in r.accepted_findings)
+        )
+    if blocking == 0:
+        return None
+    return f"{blocking} blocking finding{'s' if blocking != 1 else ''} from {len(sources)} reviewer{'s' if len(sources) != 1 else ''}"
+
+
+async def _end_early(
+    ex: "RunExecutor", step: StepRecord, head: str, sel: list[GhCheck], failed_before: dict[str, int], reason: str,
+) -> str:
+    """#1481: end the step as skipped, with a pass for the join, so the Coder starts now. A check that is already red goes
+    to the run's open failures (the Coder's brief); no re-run, nothing is cancelled."""
+    r = ex.record
+    if any(c.state == "failure" for c in sel):
+        read = await _read(ex, head, failed_before)
+        flaky_now = await asyncio.to_thread(flaky.known_flaky, ex.env.engine, list(read.failed_now)) if read.failed_now else {}
+        ci_failures.record(r, ci_failures.entries(head, read, {t: "known flaky test" for t in flaky_now}), replace=False)
+    done, total = step.ci_checks[:2] if len(step.ci_checks) >= 2 else (0, len(sel))
+    step.ci_early = True
+    step.ci_heads = list(dict.fromkeys(step.ci_heads or [head]))
+    step.summary = f"Not waited for: the reviews already ask for changes ({reason}). CI on {head[:7]} had {done} of {total} checks done"
+    ex._event("info", step.summary, step=step.id)
+    ex._skipped.add(step.id)
+    ex._save(step)
+    _write(ex, step, CheckRunResult(status="pass", summary=step.summary, details={"head": head, "early": True}))
+    return "pass"
 
 
 def _write(ex: "RunExecutor", step: StepRecord, result: CheckRunResult) -> None:

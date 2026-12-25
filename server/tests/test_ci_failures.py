@@ -1,0 +1,168 @@
+"""#1481: browser failures read from a job log, the command that runs one here, and what stays open for the Coder."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+from mifal import merge_ci
+from mifal.runtime import ci_failures, junit
+from mifal.runtime.ports import GhCheck
+from mifal.schemas import CiOpenFailure, RunRecord, StepRecord
+
+LINE = (
+    'Error: /r/:repo/w/:workflow | iphone-open | dark | open-failed: [Run sheet of a card with a run] nothing matching '
+    '[data-testid="run-sheet"] opened: locator.waitFor: Timeout 5000ms exceeded.'
+)
+ID = "/r/:repo/w/:workflow | iphone-open | dark | open-failed"
+
+
+def test_the_line_of_the_real_case_is_a_failed_test_with_page_size_theme_rule_and_message():
+    log = f"2026-12-25T10:46:36.7910832Z   {LINE}\n2026-12-25T10:46:36.7910832Z   1 failed\n"
+    found = junit.parse_browser(log)
+    assert list(found) == [ID]
+    assert found[ID].startswith("[Run sheet of a card with a run] nothing matching")
+    assert found[ID].endswith("Timeout 5000ms exceeded.")
+    assert junit.is_browser_id(ID)
+
+
+def test_a_line_printed_twice_keeps_the_longer_message_and_an_engine_prefix_is_allowed():
+    short = "/a | 390 | light | tab-bar: hidden"
+    longer = "webkit: /a | 390 | light | tab-bar: hidden behind the keyboard by 12 px"
+    found = junit.parse_browser(f"{short}\n{longer}\n")
+    assert found == {"/a | 390 | light | tab-bar": "hidden behind the keyboard by 12 px"}
+
+
+def test_stale_and_rules_lines_and_generic_playwright_failures_are_read():
+    log = (
+        "  STALE /x | 360 | dark | overflow no longer fails: remove it\n"
+        "  RULES TEST FAILED phone-audit-selftest.spec.ts: the rule sees a clipped label\n"
+        "  1) [chromium] › e2e/board.spec.ts:12:5 › the board opens ──────\n"
+        "  2) [phone-audit-webkit] › e2e/phone-audit.spec.ts:90:7 › every page ──────\n"
+    )
+    found = junit.parse_browser(log)
+    assert "[chromium] e2e/board.spec.ts:12 › the board opens ──────" in found
+    assert any(i.startswith("STALE /x") for i in found)
+    assert any(i.startswith("RULES TEST FAILED") for i in found)
+    assert "[phone-audit-webkit] e2e/phone-audit.spec.ts:90 › every page ──────" in found  # no phone line says more: keep it
+    with_lines = junit.parse_browser(log + f"  {LINE}\n")
+    assert ID in with_lines and not any("phone-audit.spec.ts" in i for i in with_lines)  # the cases are the better ids
+
+
+def test_a_test_that_passed_on_a_retry_is_not_a_failure():
+    log = "  1) [chromium] › e2e/a.spec.ts:3:1 › fails for real ──\n\n  1 failed\n  1 flaky\n  2) [chromium] › e2e/b.spec.ts:4:1 › flaked ──\n"
+    found = junit.parse_browser(log)
+    assert list(found) == ["[chromium] e2e/a.spec.ts:3 › fails for real ──"]
+
+
+def test_the_command_runs_just_that_page_size_theme_and_engine():
+    assert ci_failures.command_for(ID) == (
+        "cd web && PHONE_AUDIT_ROUTES='/r/:repo/w/:workflow' PHONE_AUDIT_SIZES=iphone-open PHONE_AUDIT_THEMES=dark "
+        "npx playwright test --project=phone-audit-webkit"
+    )
+    assert "--project=phone-audit" in ci_failures.command_for("/a | 390 | light | overflow")
+    assert "webkit" not in ci_failures.command_for("/a | 390 | light | overflow")
+    assert ci_failures.command_for("[chromium] e2e/b.spec.ts:4 › t") == "cd web && npx playwright test e2e/b.spec.ts:4 --project=chromium"
+
+
+def test_a_hostile_id_gives_no_command():
+    for bad in (
+        "/a';rm -rf ~;' | 390 | light | overflow", "/a | 39 0$(id) | light | overflow", "/a | 390 | purple | overflow",
+        "[chromium] ../../x.spec.ts:4 › t", "[chro mium] e2e/b.spec.ts:4 › t", "[chromium] e2e/b.spec.ts;ls:4 › t",
+    ):
+        assert ci_failures.command_for(bad) == "", bad
+
+
+def read_of(**kw) -> merge_ci.ReportRead:
+    r = merge_ci.ReportRead(merge_ci.CiScan(job=kw.pop("job", "")))
+    for k, v in kw.items():
+        setattr(r, k, v)
+    return r
+
+
+def test_a_signature_names_the_tests_else_the_jobs_and_the_error_lines_without_digits_and_an_empty_log_has_none():
+    assert ci_failures.signature(read_of(failed_now={"b": 1, "a": 1})) == ["a", "b"]
+    one = read_of(job="test, phone-audit", error="2026-12-25T10:00:01Z ##[error]Process completed with exit code 137 after 61s\n")
+    two = read_of(job="phone-audit, test", error="2026-12-25T11:30:59Z ##[error]Process completed with exit code 137 after 74s\n")
+    assert ci_failures.signature(one) == ci_failures.signature(two)
+    assert ci_failures.signature(one)[0] == "job: phone-audit"
+    assert ci_failures.signature(read_of(job="test", error="  \n")) == []
+
+
+def test_nothing_readable_gives_one_entry_with_the_last_lines_of_the_log():
+    log = "\n".join(f"line {i}" for i in range(20)) + "\n##[error]Process completed with exit code 1.\n"
+    (entry,) = ci_failures.entries("abcdef1234", read_of(job="phone-audit", error=log))
+    assert entry.test == "failed jobs: phone-audit" and "no failing test could be read" in entry.message
+    assert "Process completed with exit code 1" in entry.message and "line 0\n" not in entry.message
+
+
+def test_the_brief_section_lists_test_message_command_and_the_head_and_says_when_it_is_an_older_one():
+    r = RunRecord.model_construct(ci_open=[], steps=[])
+    assert ci_failures.render(r) == ""
+    r.ci_open = [CiOpenFailure(head="aaaaaaa1", test=ID, message="open-failed: x", command=ci_failures.command_for(ID), checks=["phone-audit-run (webkit 2)"])]
+    text = ci_failures.render(r)
+    assert text.startswith("## CI failures") and f"`{ID}`" in text and "open-failed: x" in text
+    assert "failed on `aaaaaaa`" in text and "phone-audit-run (webkit 2)" in text and "PHONE_AUDIT_SIZES=iphone-open" in text
+    assert "older version" not in text
+    r.steps = [StepRecord(id="09-ci", index=9, node_id="ci", node_type="check", node_name="GitHub CI", check_kind="ci", ci_heads=["bbbbbbb2"])]
+    assert "on an older version, not yet seen passing on the new one" in ci_failures.render(r)
+    ci_failures.clear(r)
+    assert ci_failures.render(r) == ""
+
+
+def test_a_complete_verdict_replaces_the_open_failures_and_a_partial_one_adds_new_ones():
+    r = RunRecord.model_construct(ci_open=[])
+    a = CiOpenFailure(head="h1", test="a")
+    b = CiOpenFailure(head="h1", test="b")
+    ci_failures.record(r, [a], replace=False)
+    ci_failures.record(r, [a, b], replace=False)
+    assert [f.test for f in r.ci_open] == ["a", "b"]
+    ci_failures.record(r, [b], replace=True)
+    assert [f.test for f in r.ci_open] == ["b"]
+
+
+class _Gh:
+    def __init__(self, checks: list[GhCheck], log: str) -> None:
+        self.checks, self.log, self.listed = checks, log, 0
+
+    def list_checks(self, head: str) -> list[GhCheck]:
+        self.listed += 1
+        return self.checks
+
+    def run_report(self, run_id: int, name: str):
+        return None
+
+    def failed_job_log(self, run_id: int) -> str:
+        return self.log
+
+
+def _ex(gh: _Gh, early: bool = True):
+    step = StepRecord(id="09-ci", index=9, node_id="ci", node_type="check", node_name="GitHub CI", check_kind="ci",
+                      status="skipped", ci_early=early, ci_heads=["headabc1"])
+    rec = RunRecord.model_construct(ci_open=[], steps=[step], ci_refreshed=[], ticket="1", seq=1)
+    saved: list[int] = []
+    return SimpleNamespace(record=rec, env=SimpleNamespace(ports=SimpleNamespace(github=gh)), _save=lambda *a: saved.append(1)), saved
+
+
+def test_a_failure_that_comes_in_after_an_early_end_is_added_and_read_once_for_good_before_the_push():
+    url = "https://github.com/acme/widgets/actions/runs/77/job/1"
+    gh = _Gh([GhCheck(name="phone-audit-run (webkit 2)", state="failure", url=url)], f"2026-12-25T10:00:00Z {LINE}\n")
+    ex, _ = _ex(gh)
+    asyncio.run(ci_failures.refresh(ex))  # when the Coder starts: not final, CI may still be running
+    assert [f.test for f in ex.record.ci_open] == [ID] and ex.record.ci_refreshed == []
+    asyncio.run(ci_failures.refresh(ex, final=True))  # right before the push
+    assert [f.test for f in ex.record.ci_open] == [ID] and ex.record.ci_refreshed == ["headabc1"]
+    listed = gh.listed
+    asyncio.run(ci_failures.refresh(ex, final=True))
+    assert gh.listed == listed  # read once
+
+
+def test_a_step_that_waited_is_never_refreshed_and_a_broken_github_never_raises():
+    gh = _Gh([], "")
+    ex, _ = _ex(gh, early=False)
+    asyncio.run(ci_failures.refresh(ex))
+    assert gh.listed == 0
+    ex, _ = _ex(gh)
+    gh.list_checks = lambda head: (_ for _ in ()).throw(RuntimeError("boom"))  # type: ignore[method-assign]
+    asyncio.run(ci_failures.refresh(ex, final=True))
+    assert ex.record.ci_open == []

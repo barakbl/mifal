@@ -96,6 +96,61 @@ def parse_log(text: str) -> list[str]:
     return list(seen)
 
 
+# A phone audit failure line (web/e2e/phone-audit-reporter.ts, phone-audit.spec.ts): `<route> | <size> | <theme> | <rule>: <message>`,
+# after `Error: ` (a thrown error) and, in some reporters, an engine prefix. The route starts with `/`.
+_PHONE_LINE = re.compile(
+    r"^[ \t]*(?:Error:[ \t]*)?(?:[\w-]+:[ \t]*)?(/\S*)[ \t]+\|[ \t]+([\w.-]+)[ \t]+\|[ \t]+(light|dark)[ \t]+\|[ \t]+([\w-]+):[ \t]*(.*?)[ \t]*$",
+    re.M,
+)
+_STALE_LINE = re.compile(r"^[ \t]*(STALE[ \t]+.+?)[ \t]*$", re.M)
+_RULES_LINE = re.compile(r"^[ \t]*((?:RULES TEST FAILED|rules test failed:?)[ \t]+.+?)[ \t]*$", re.M | re.I)
+# a Playwright line-reporter failure header: `  1) [webkit] › e2e/x.spec.ts:12:5 › title`
+_PW_HEADER = re.compile(r"^[ \t]*\d+\)[ \t]+\[([\w-]+)\][ \t]+›[ \t]+(\S+\.spec\.[mc]?[jt]sx?):(\d+):\d+[ \t]+›[ \t]+(.+?)[ \t]*$", re.M)
+_PW_FLAKY = re.compile(r"^[ \t]*\d+[ \t]+flaky\b", re.M)
+_PW_ID = re.compile(r"^\[([\w-]+)\] (\S+\.spec\.[mc]?[jt]sx?):(\d+) › ")
+PHONE_SPEC = "phone-audit.spec.ts"
+
+
+def is_browser_id(test_id: str) -> bool:
+    """An id `parse_browser` made: a phone audit case (`/route | size | theme | rule`), a STALE or rules-test line, or a
+    Playwright test (`[project] file.spec.ts:L > title`)."""
+    return (
+        test_id.startswith(("/", "STALE ", "RULES TEST FAILED "))
+        or test_id.lower().startswith("rules test failed")
+        or _PW_ID.match(test_id) is not None
+    )
+
+
+def parse_browser(text: str) -> dict[str, str]:
+    """The failing browser tests in a job log, id -> message (the longest one when a line is printed twice, as the run job
+    and the `phone-audit` job both do): phone audit cases, `STALE` and rules-test lines, and Playwright line-reporter
+    failures (`[project] › file.spec.ts:L:C › title`). A test that passed on a retry is listed under `flaky` and is skipped.
+    The phone audit's own spec is left out when phone lines exist: its cases are the better ids."""
+    text = strip_log(text)
+    out: dict[str, str] = {}
+
+    def add(tid: str, msg: str) -> None:
+        if len(msg) >= len(out.get(tid, "")):
+            out[tid] = msg
+
+    for m in _PHONE_LINE.finditer(text):
+        route, size, theme, rule, msg = m.groups()
+        add(f"{route} | {size} | {theme} | {rule}", msg)
+    for m in _STALE_LINE.finditer(text):
+        add(m.group(1), "a known failure no longer happens: remove it from phone-audit-known.json")
+    for m in _RULES_LINE.finditer(text):
+        add(m.group(1), m.group(1))
+    flaky_at = _PW_FLAKY.search(text)
+    for m in _PW_HEADER.finditer(text):
+        project, file, line, title = m.groups()
+        if flaky_at is not None and m.start() > flaky_at.start():
+            continue
+        if file.endswith(PHONE_SPEC) and any(i.startswith("/") for i in out):
+            continue
+        add(f"[{project}] {file}:{line} › {title}", title)
+    return out
+
+
 def file_of(test_id: str) -> str:
     """The file part of a test id: `tests/test_x.py::t` -> `tests/test_x.py`; a vitest id `a/b.test.ts > c` -> `a/b.test.ts`."""
     return re.split(r"::|\s+>\s+", test_id, maxsplit=1)[0].strip()
