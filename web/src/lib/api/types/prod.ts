@@ -294,8 +294,6 @@ export interface MergedFailed {
   rollback_to: string | null
   toggle: string | null
   suggested_fix: number | null
-  rolled_back: boolean
-  fix_ticket: number | null
 }
 
 export interface DeployMergedView {

@@ -58,6 +58,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/DeployMergedStarted'}
               example: {id: 18-2-20261225T100000Z, sha: 2222222222222222222222222222222222222222, tickets: [14, 18]}
+          x-note: 'When another mifal process owns the runtime the request is handed over: the answer is 202 with id "" and the same sha and tickets.'
         '403':
           description: The call came from inside a mifal agent.
           content:
@@ -235,8 +236,6 @@ components:
         rollback_to: {type: [string, 'null']}
         toggle: {type: [string, 'null']}
         suggested_fix: {type: [integer, 'null'], description: The ticket with the highest risk.}
-        rolled_back: {type: boolean}
-        fix_ticket: {type: [integer, 'null']}
     DeployMergedView:
       type: object
       required: [state, configured, paused, expect, live, relation, needs_yes, tickets, other_commits, lost, next]

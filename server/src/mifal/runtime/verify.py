@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .deploy_group import deployed_by_a_leader
 from .states import is_in_flight
 from .. import prod_verify, sandbox, toggles_setup
 from ..prod import AlreadyLive, LiveUnknown, ProdBusy, ProdError, ProdService
@@ -435,8 +436,7 @@ class VerifyExecutor:
             if earlier.kind != "verify" or earlier.seq >= r.seq:
                 continue
             old = self.env.index.load(earlier.ticket, earlier.seq)
-            if old.verify is not None and old.verify.sha == info.sha and any(
-                    s.node_id == DEPLOY and s.status == "succeeded" for s in old.steps):
+            if old.verify is not None and old.verify.sha == info.sha and deployed_by_a_leader(self.env.index, old):
                 return True
         return False
 

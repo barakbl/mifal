@@ -65,8 +65,6 @@ class FailedDeploy(BaseModel):
     rollback_to: str | None = None
     toggle: str | None = None
     suggested_fix: int | None = None
-    rolled_back: bool = False
-    fix_ticket: int | None = None
 
 
 class DeployMergedView(BaseModel):

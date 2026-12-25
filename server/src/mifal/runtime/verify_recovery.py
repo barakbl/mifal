@@ -554,6 +554,7 @@ class VerifyRecovery:
         self._audit(record, "manual", f"Roll back now: requested by a person (to {target})", action="rollback")
         try:
             if await self._rollback(record, target):
+                self.rt.deploy_group.reopen_after_rollback(info.sha, target, int(record.ticket))
                 await self._revert(record)
         finally:
             if info.recovery in BUSY:  # nothing set an outcome (a crash): back to what it was
@@ -574,10 +575,19 @@ class VerifyRecovery:
             if not await self._rollback(leader, target):
                 return
             self.rt.deploy_group.reopen_rolled_back(tickets, int(pick.ticket) if pick is not None else None)
+            if pick is not None and (pick.ticket, pick.seq) == (leader.ticket, leader.seq):
+                pick = leader  # one object carries every write (the revert data must not be overwritten)
             if pick is not None and pick.verify is not None:
                 pick.verify.rolled_back_to = target
-                if await self._revert(pick):
-                    await self._start_fix(pick, source=leader)
+                if pick is not leader:
+                    self.mark_busy(pick, "rolling_back")  # the button waits while its revert PR is open
+                try:
+                    if await self._revert(pick):
+                        await self._start_fix(pick, source=leader)
+                finally:
+                    if pick is not leader and pick.verify.recovery in BUSY:
+                        pick.verify.recovery = None
+                        self._save(pick)
         finally:
             if info.recovery in BUSY:
                 info.recovery = previous

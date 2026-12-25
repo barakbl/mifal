@@ -76,7 +76,7 @@ describe('DeployMerged', () => {
   it('a failed deploy offers the choices and preselects the ticket with the highest risk', async () => {
     m.getDeployMerged.mockResolvedValue(view({
       state: 'failed', tickets: [],
-      failed: { id: '18-1', sha: '2'.repeat(40), release: '', tickets: [14, 18], error: 'The smoke tests failed', link: '', rollback_to: 'r1', toggle: null, suggested_fix: 18, rolled_back: false, fix_ticket: null },
+      failed: { id: '18-1', sha: '2'.repeat(40), release: '', tickets: [14, 18], error: 'The smoke tests failed', link: '', rollback_to: 'r1', toggle: null, suggested_fix: 18 },
     }))
     m.decideDeployMerged.mockResolvedValue({})
     vi.spyOn(window, 'confirm').mockReturnValue(true)

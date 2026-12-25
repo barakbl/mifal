@@ -697,6 +697,25 @@ def _settle(ctx: RepoContext) -> None:
         log.info("the runtime stopped before the waiting deploys were settled")
 
 
+def _reopen_rolled_back(ctx: RepoContext, rolled_sha: str, target_release: str) -> None:
+    """After a rollback from the Deploy page the tickets of the rolled-back range wait again. On the runtime's loop."""
+    runtime = ctx.runtime
+    loop = getattr(runtime, "_loop", None)
+    if runtime is None or loop is None:
+        return
+
+    def go() -> None:
+        try:
+            runtime.deploy_group.reopen_after_rollback(rolled_sha, target_release, None)
+        except Exception:  # noqa: BLE001 - the rollback itself worked; the log tells what failed
+            log.exception("could not reopen the tickets after a rollback")
+
+    try:
+        loop.call_soon_threadsafe(go)
+    except RuntimeError:
+        log.info("the runtime stopped before the rolled-back tickets were reopened")
+
+
 def mark_deployed(ctx: RepoContext, sha: str, exclude: list[str] | None = None, confirm: str = "") -> DeployedCommit:
     """Record a listed commit as deployed without deploying it (no deploy command, job, smoke or sandbox run), for
     projects that need no real deploy or a deploy made by hand. Blocking."""
@@ -950,4 +969,5 @@ async def rollback(ctx: RepoContext, job_id: str, confirm: str) -> DeployJob:
     job.rolled_back = True
     _save(project, job)
     _append(project, job, f"Rolled back to {entry.release}: {result.summary}")
+    _reopen_rolled_back(ctx, job.sha, entry.release)
     return get_job(project, job_id) or job

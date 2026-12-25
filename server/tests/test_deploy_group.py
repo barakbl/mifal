@@ -681,3 +681,52 @@ def test_one_approval_message_per_repo_is_edited_when_the_list_changes(live, pro
         assert len(sent) == 1 and edits[0][0] == "m1" and "#1901, #1902" in edits[0][1]
     finally:
         hub.chat._running.clear()
+
+
+def test_rolling_back_a_single_ticket_keeps_its_revert_data(live, prod, monkeypatch):
+    from test_prod_verify_run import seed
+
+    ctx = ctx_of(live)
+    git = ctx.runtime.ports.git
+    monkeypatch.setattr(git, "fetch", lambda branch: None)
+    monkeypatch.setattr(git, "create_branch_worktree", lambda path, branch, base: None)
+    monkeypatch.setattr(git, "revert_commit", lambda worktree, sha: True)
+    monkeypatch.setattr(git, "push", lambda worktree, branch, force=True: None)
+    monkeypatch.setattr(git, "remove_worktree", lambda path, delete_branch=None: None)
+    set_mode(live, "ask")
+    for n in (1301, 1302):
+        seed(live, n, "low")
+    merged(live, 1301)
+    parked(live, 1301)
+    assert press(live).status_code == 202 and finished(live, 1301).status == "succeeded"
+    break_smoke_test(live)
+    merged(live, 1302)
+    parked(live, 1302)
+    assert press(live).status_code == 202 and finished(live, 1302).status == "failed"
+    body = view(live)
+    (root_of(live) / "smoke" / "api.yaml").unlink()
+    decision = {"deploy": body["failed"]["id"], "action": "rollback", "fix_ticket": 1302, "confirm": True}
+    assert live.post(f"{R}/deploy/merged/decision", json=decision).status_code == 202
+    wait_for_sync(lambda: [r for r in ctx.runtime.index.list(ticket="1302") if r.kind == "feedback"], 60)
+    saved = ctx.runtime.index.load("1302", finished(live, 1302).seq)
+    assert saved.verify is not None
+    assert saved.verify.recovery == "rolled_back" and saved.verify.revert_pr
+    assert any(s.node_id == "rollback" for s in saved.steps) and any(s.node_id == "revert" for s in saved.steps)
+
+
+def test_a_retry_that_passes_replaces_the_failed_deploy(live, prod):
+    break_smoke_test(live)
+    set_mode(live, "ask")
+    merged(live, 1311)
+    parked(live, 1311)
+    assert press(live).status_code == 202
+    first = finished(live, 1311)
+    assert first.status == "failed" and view(live)["failed"] is not None
+    (root_of(live) / "smoke" / "api.yaml").unlink()  # the smoke test is fixed
+    rt = ctx_of(live).runtime
+    retry = live.post(f"{R}/runs/1311/{first.seq}/retry-verify", json={"confirm": True})
+    assert retry.status_code == 200, retry.text
+    again_seq = retry.json()["seq"]
+    wait_for_sync(lambda: view(live) and rt.index.load("1311", again_seq).status in ("succeeded", "failed"))  # a read settles
+    assert rt.index.load("1311", again_seq).status == "succeeded"
+    assert view(live)["failed"] is None

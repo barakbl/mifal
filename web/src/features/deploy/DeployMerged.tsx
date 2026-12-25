@@ -199,6 +199,11 @@ export function DeployMerged({ className }: { className?: string }) {
         </>
       )}
       {view.state === 'failed' && view.failed && <Failed view={view} />}
+      {view.state === 'failed' && view.tickets.length > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid="deploy-merged-waiting-after-failed">
+          {view.tickets.length} {view.tickets.length === 1 ? 'ticket waits' : 'tickets wait'} for the next deploy: {list(view.tickets.map((t) => t.number))}. Decide about the failed deploy first.
+        </p>
+      )}
     </section>
   )
 }

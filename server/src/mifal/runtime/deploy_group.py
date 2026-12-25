@@ -22,7 +22,7 @@ from ..schemas.deploy_group import (
     WaitingTicket,
 )
 from ..vcs.git import GitCli, GitError
-from .states import is_finished
+from .states import is_finished, is_succeeded_or_failed
 from .runindex import append_event, end_wait, now_iso, run_duration_ms, save_record
 
 if TYPE_CHECKING:
@@ -43,6 +43,26 @@ class GroupError(Exception):
 
 def deploy_id_of(record: RunRecord) -> str:
     return f"{record.ticket}-{record.seq}"
+
+
+def deployed_by_a_leader(index, old: RunRecord) -> bool:
+    """`old` (a verify run) put its commit live: its own deploy step succeeded, or it is a member of a group whose
+    leader's did. A leader that was kept, rolled back or toggled off does not count (its smoke test is not owed)."""
+    def ok(r: RunRecord) -> bool:
+        return any(s.node_id == "deploy" and s.status == "succeeded" for s in r.steps)
+
+    if ok(old):
+        return True
+    info = old.verify
+    if info is None or not info.deploy_id or info.deploy_id == deploy_id_of(old):
+        return False
+    ticket, _, seq = info.deploy_id.partition("-")
+    try:
+        leader = index.load(ticket, int(seq))
+    except (LookupError, ValueError, OSError):
+        return False
+    lv = leader.verify
+    return (lv is not None and lv.decision != "keep" and lv.recovery not in ("rolled_back", "toggled_off") and ok(leader))
 
 
 def _is_running(record: RunRecord) -> bool:
@@ -194,7 +214,7 @@ class DeployGroup:
             old = self.rt.index.load(earlier.ticket, earlier.seq)
             if (old.verify is not None and old.verify.sha == info.sha and old.status == "failed"
                     and old.verify.decision != "keep" and old.verify.recovery not in ("rolled_back", "toggled_off")
-                    and any(s.node_id == "deploy" and s.status == "succeeded" for s in old.steps)):
+                    and deployed_by_a_leader(self.rt.index, old)):
                 return True
         return False
 
@@ -383,7 +403,12 @@ class DeployGroup:
             info = record.verify
             if info is None or record.status != "failed" or not info.deploy_id or info.deploy_id != deploy_id_of(record):
                 continue
+            if (record.error is not None and record.error.reason == "sandbox_failed") or not any(
+                    s.node_id == "deploy" for s in record.steps):
+                continue  # nothing was deployed: the sandbox "Fix run" path owns this failure
             if info.decision or info.recovery:
+                return None
+            if self._retried_ok(record):
                 return None
             svc = ProdService(self.rt.project, self.rt.engine)
             if history is None:
@@ -401,6 +426,18 @@ class DeployGroup:
                 link=f"/runs/{record.ticket}/{record.seq}", toggle=info.toggle, suggested_fix=self._suggested_fix(tickets),
                 rollback_to=last_verified_release(svc, self.rt.index, info.release))
         return None
+
+    def _retried_ok(self, failed: RunRecord) -> bool:
+        """A later verify run of the same commit passed its smoke test: the failure is replaced."""
+        assert failed.verify is not None
+        for summary in self.rt.index.list(limit=200):
+            if summary.kind != "verify" or summary.created_at <= failed.created_at:
+                continue
+            later = self.rt.index.load(summary.ticket, summary.seq)
+            if (later.verify is not None and later.verify.sha == failed.verify.sha and later.status == "succeeded"
+                    and any(s.node_id == "smoke" and s.status == "succeeded" for s in later.steps)):
+                return True
+        return False
 
     def _suggested_fix(self, tickets: list[int]) -> int | None:
         best: tuple[int, int] | None = None
@@ -552,6 +589,28 @@ class DeployGroup:
             again.verify.awaiting_approval, again.verify.wait_for, again.verify.approved_at = True, "rolled_back", None
             again.status, again.waiting_since = "waiting", now_iso()
             self._save(again, "Was live and was rolled back: waits for a person to deploy it again")
+
+    def reopen_after_rollback(self, rolled_sha: str, target_release: str | None, keep: int | None) -> list[int]:
+        """After any rollback (card, run page, Telegram, Deploy page): the finished tickets whose commit was in the
+        rolled-back range (in `rolled_sha`, not in the restored release) wait again. Returns their numbers."""
+        git = self._git()
+        target_sha = next((e.sha for e in ProdService(self.rt.project, self.rt.engine).history(200)
+                           if e.release == target_release and e.sha), None)
+        if target_sha is None:
+            return []
+        picked: list[int] = []
+        for number in sorted({int(r.ticket) for r in self.rt.index.list(limit=1000) if r.kind == "verify" and r.ticket.isdigit()}):
+            rec = self.latest_verify(number)
+            if rec is None or rec.verify is None or not is_succeeded_or_failed(rec.status) or number == keep:
+                continue
+            sha = rec.verify.sha
+            try:
+                if (sha == rolled_sha or git.is_ancestor(sha, rolled_sha)) and not (sha == target_sha or git.is_ancestor(sha, target_sha)):
+                    picked.append(number)
+            except GitError:
+                continue
+        self.reopen_rolled_back(picked, keep)
+        return picked
 
     async def decide(self, deploy: str, action: str, fix_ticket: int | None, confirm: bool) -> None:
         self.settle_if_owner()
