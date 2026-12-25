@@ -11,7 +11,7 @@ import json
 import re
 import threading
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import Engine, update
 from sqlmodel import Session, col, select
@@ -93,8 +93,15 @@ change:
   field: planner_model
   a: {{model: sonnet, effort: high}}
   b: {{model: opus, effort: high}}
+  # the other changes take these sides:
+  #   planner_brain_notes:  a: true (the saved prompt as it was)   b: false (the same prompt without the section "Brain briefing")
+  #   planner_instructions: a: today (the agent file now)   b: "commit:abc1234" (the agent file at that commit)
+  #                         or {{file: instructions.md}}, read by the CLI (a relative path is relative to this file)
+  #   planner_turns:        a: 20   b: 40 (the most turns the Planner may take, 1 to 500)
 step: planner          # what is replayed
 main_measure: file_match   # one main measure; the side measures explain and never decide. The measures: {_template_options(measures)}
+# or one number divided by another, for example main_measure: cost_usd/hits (cost per right file). The numbers: {", ".join(n.id for n in lab_blocks.numbers())}.
+# One must be better when lower and the other when higher. A ticket where the lower number is 0 has no value and is left out.
 side_measures: [cost_usd]
 min_difference: 0.1    # the smallest difference worth having, in the unit of the main measure (optional)
 tickets: 20            # 10 to 60
@@ -424,7 +431,7 @@ def _require_complete(row: LabExperimentRow) -> None:
 # -- writers -----------------------------------------------------------------------------------------------------
 
 
-def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
+def create(engine: Engine, repo: str, body: Any, who: str, pin: Callable[[Any], Any] | None = None) -> LabExperimentRow:
     """A new draft, or (with `replicates`) a draft with the plan of a counted Trial. A partial draft is saved; given values
     are checked at once."""
     if isinstance(body, dict) and "replicates" in body:
@@ -432,6 +439,7 @@ def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
     if isinstance(body, dict) and "template" in body:
         return _from_template(engine, repo, body, who)
     values = clean(body)
+    _pin(values, pin)
     values.setdefault("mode", "trial")
     _cross_check(values)
     _check_source(engine, repo, values.get("source"))
@@ -444,6 +452,12 @@ def create(engine: Engine, repo: str, body: Any, who: str) -> LabExperimentRow:
         s.commit()
         s.refresh(row)
     return row
+
+
+def _pin(values: dict[str, Any], pin: Callable[[Any], Any] | None) -> None:
+    """Store the texts a side names in the change (`lab_instructions.pin`), so the locked plan holds them."""
+    if pin is not None and values.get("change"):
+        values["change"] = pin(values["change"])
 
 
 def _from_template(engine: Engine, repo: str, body: dict[str, Any], who: str) -> LabExperimentRow:
@@ -533,7 +547,7 @@ def _replicate(engine: Engine, repo: str, body: dict[str, Any], who: str) -> Lab
     return row
 
 
-def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str) -> LabExperimentRow:
+def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str, pin: Callable[[Any], Any] | None = None) -> LabExperimentRow:
     """Change a draft. A replication can only change its budget. Once submitted, no plan field can change."""
     row = get_row(engine, experiment_id, repo)
     if row.state != "draft":
@@ -554,6 +568,7 @@ def edit(engine: Engine, repo: str, experiment_id: int, body: Any, who: str) -> 
             "model": side.get("model", "sonnet"), "effort": side.get("effort", "high"), "tickets": row.tickets, "budget_usd": row.budget_usd})
     else:
         values = clean(body)
+        _pin(values, pin)
     merged = {**plan_of(row), **values}
     _cross_check(merged)
     _check_source(engine, repo, values.get("source"))

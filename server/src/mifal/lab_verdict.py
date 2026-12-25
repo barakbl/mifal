@@ -247,13 +247,15 @@ def _unit_text(unit: str) -> str:
 
 def judge(
     pairs: Sequence[tuple[Any, Any, Any]], *, tickets: int, looks: Sequence[int] | None = (), min_difference: float | None = None,
-    seed: Any = 0, lower_is_better: bool = False, unit: str = "fraction",
+    seed: Any = 0, lower_is_better: bool = False, unit: str = "fraction", short: bool = False,
 ) -> Result:
     """Go on or stop, and the verdict. `pairs` is `(ticket, a, b)` per ticket in run order. With `lower_is_better` the side with the
     smaller number is the better one: the counts, the test and the verdict follow that, while `mean_difference`, `low` and `high`
     stay B minus A in the measure's own sign (`low <= high`). `unit` ends the numbers of the reason (nothing for a fraction).
 
     A test is only made when the number of pairs equals a planned look (or `tickets`); in between it says go on.
+    With `short` (#1461: the Trial ended with fewer pairs than planned, because tickets had no value) the test is made at any
+    count, as the final one with the last limit of the plan, and it never says "the next look is at N".
     Bad input raises ValueError with a plain message."""
     if isinstance(tickets, bool) or not isinstance(tickets, int) or tickets < 1:
         raise _bad(f"tickets must be a whole number of at least 1: {tickets!r}")
@@ -287,10 +289,10 @@ def judge(
     counts = dict(n=n, b_better=sum(d > 0 for d in diffs), a_better=sum(d < 0 for d in diffs), equal=sum(d == 0 for d in diffs))
     mean, low, high = _range(diffs)
     own = _own_sign if lower_is_better else _same_sign
-    if n not in points:
+    if n not in points and not short:
         nxt = next(x for x in points if x > n)
         return Result(False, "not_proven", None, f"{n} of {tickets} tickets counted; the next look is at {nxt}, so no test yet.", **counts, mean_difference=own(mean, low, high)[0], low=None, high=None, p=None, limit=None, stopped_early=False)
-    index = points.index(n)
+    index = points.index(n) if n in points else len(points) - 1
     limits = LIMITS[len(points)]
     limit = limits[index]
     final = index == len(points) - 1

@@ -22,12 +22,12 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from . import lab, lab_bench, lab_blocks, lab_budget, lab_copy, lab_match, lab_verdict
+from . import lab, lab_bench, lab_blocks, lab_brain, lab_budget, lab_copy, lab_match, lab_verdict
 from .agents import AgentMeta, load_agent_meta
 from .config import Project
 from .db import IssueRow, LabExperimentRow, LabJobRow
@@ -36,7 +36,7 @@ from .model_override import EFFORTS, FAMILY_IDS
 from .repo_base import base_branch_of
 from .runtime.brief import planner_system_prompt, time_limit_text
 from .runtime.closed_doors import ClosedDoors
-from .runtime.executor import PROMPT_SEPARATOR, _parse_planner, load_allowed_env, redactor_for
+from .runtime.executor import PROMPT_SEPARATOR, _parse_planner, load_allowed_env, read_plan_file, redactor_for
 from .runtime.paths import PROMPT_MD, RuntimePaths
 from .runtime.ports import AgentRequest
 from .runtime.roles import denied_tools_for, planner_schema, resolve_effort, step_limits, tools_for
@@ -84,7 +84,7 @@ def _side(block: lab_blocks.Change, value: Any, name: str) -> dict[str, Any]:
     own = tuple(k for k in block.names if k not in ("model", "effort"))
     try:
         if isinstance(value, dict):
-            extra = sorted(set(value) - {"model", "effort", *own})
+            extra = sorted(set(value) - {"model", "effort", *own, *block.hidden})
             if extra:
                 raise _bad(f"change.{name} has unknown settings: {', '.join(extra)}", "a Planner side has a model and an effort")
             parts = {k: block.parse(v, name)[k] if k in own else v for k, v in value.items()}
@@ -98,7 +98,7 @@ def _side(block: lab_blocks.Change, value: Any, name: str) -> dict[str, Any]:
     if effort is not None and effort not in EFFORTS:
         raise _bad(f"change.{name}.effort must be one of {', '.join(EFFORTS)}", "use low, medium, high, xhigh or max")
     side: dict[str, Any] = {"model": _model_id(model.strip(), name) if model is not None else None, "effort": effort}
-    side.update({k: parts.get(k) for k in own})
+    side.update({k: parts.get(k) for k in (*own, *block.hidden)})
     return side
 
 
@@ -129,6 +129,12 @@ def sides_of(change: Any, *, equal_allowed: bool = False) -> dict[str, dict[str,
             raise _bad(f"the {setting} is not part of the change {field}: both sides give it, or neither", f"give the {setting} on both sides or on none")
         if setting not in named and a[setting] != b[setting]:
             raise _bad(f"the {setting} must be equal on both sides: it is not the change", f"use the field that names the {setting}")
+    if "text" in block.hidden:  # the instructions: each side holds its text, and the two texts differ
+        for name, side in (("a", a), ("b", b)):
+            if not isinstance(side.get("text"), str) or not side["text"].strip():
+                raise _bad(f"side {name} of {field} has no text", "give the text of the instructions, or today, or commit:<sha>")
+        if not equal_allowed and a["text"] == b["text"]:
+            raise _bad("the two sides have the same instructions text", "give two texts that differ")
     if not equal_allowed and a == b:
         raise _bad("the two sides of the change are equal", "give side a and side b different values")
     if not equal_allowed and not any(a[s] != b[s] for s in named):
@@ -210,15 +216,43 @@ def _order(entry: dict[str, Any]) -> tuple[str, str]:
 def pairs_of(row: LabExperimentRow, jobs: list[LabJobRow]) -> list[tuple[int, float, float]]:
     """`(ticket, a, b)` of every ticket with both sides measured, in the order of the list. Needed by the looks and the verdict."""
     facts = _facts(jobs)
-    value = measure_of(row).value
+    measure = measure_of(row)
     out = []
     for e in _entries(row):
         t = int(e["ticket"])
         a, b = facts.get((t, "a")), facts.get((t, "b"))
         if e.get("left_out") or a is None or b is None or a.result is None or b.result is None:
             continue
-        out.append((t, value(a.result), value(b.result)))
+        va, vb = _value_of(measure, a.result), _value_of(measure, b.result)
+        if va is None or vb is None:  # no value (a zero divisor): the ticket stays out of the pairs, `no_value` says why
+            continue
+        out.append((t, va, vb))
     return out
+
+
+def no_value(row: LabExperimentRow, jobs: list[LabJobRow]) -> list[dict[str, Any]]:
+    """The tickets with both sides finished whose measure has no value, each with the reason (#1461). Not a technical error: no
+    reserve takes the place of such a ticket, and it does not count toward the 1 in 5."""
+    facts = _facts(jobs)
+    measure = measure_of(row)
+    out = []
+    for e in _entries(row):
+        t = int(e["ticket"])
+        a, b = facts.get((t, "a")), facts.get((t, "b"))
+        if e.get("left_out") or a is None or b is None or a.result is None or b.result is None:
+            continue
+        gone = [s for s, f in (("a", a), ("b", b)) if _value_of(measure, f.result or {}) is None]
+        if gone:
+            out.append({"ticket": t, "reason": _no_value_reason(measure, row, gone)})
+    return out
+
+
+def _no_value_reason(measure: lab_blocks.Measure, row: LabExperimentRow, sides: list[str]) -> str:
+    bottom = lab_blocks.number(str(row.main_measure).split("/")[1]) if "/" in str(row.main_measure) else None
+    who = " and ".join(f"side {s.upper()}" for s in sides)
+    if bottom is not None:
+        return f"{measure.name.lower()} has no value: {who} has 0 {bottom.name.lower()}"
+    return f"{measure.name.lower()} has no value: {who} did not store it"
 
 
 def _tickets_left_out(row: LabExperimentRow) -> list[dict[str, Any]]:
@@ -286,9 +320,13 @@ class PlannerTrial:
     def check(self, row: LabExperimentRow) -> None:
         """Can this plan be run? A 422 `LabError` says why. Called when the plan is submitted and when it is approved."""
         sides_of(lab.plan_of(row)["change"], equal_allowed=bool(row.self_check))
-        ids = [m.id for m in lab_blocks.measures(STEP)]
-        if row.main_measure not in ids:
-            raise _bad(f"the Planner Trial measures {' or '.join(ids)}, not {row.main_measure!r}", f"set main_measure: {ids[0]}")
+        found = lab_blocks.measure(row.main_measure)
+        if found is None or found.step != STEP:
+            ids = [m.id for m in lab_blocks.measures(STEP)]
+            raise _bad(
+                f"the Planner Trial measures {' or '.join(ids)}, or one number divided by another, not {row.main_measure!r}",
+                f"set main_measure: {ids[0]}, or <number>/<number> with one number that is better when lower and one when higher, for example cost_usd/hits",
+            )
 
     def start(self, engine: Engine, row: LabExperimentRow) -> None:
         self.check(row)
@@ -302,7 +340,10 @@ class PlannerTrial:
         base = await asyncio.to_thread(base_branch_of, project, rt.ports.github)
         try:
             await asyncio.to_thread(
-                lab_bench.pick_for, rt.engine, project, base, row.id or 0, None, reserve=(row.tickets or 0) // 5, planner=pinned,
+                lambda: lab_bench.pick_for(
+                    rt.engine, project, base, row.id or 0, None, reserve=(row.tickets or 0) // 5, planner=pinned,
+                    usable=self._usable(project, row),
+                ),
             )
         except lab.LabError as exc:
             if lab.ticket_entries(lab.get_row(rt.engine, row.id or 0)):  # picked meanwhile
@@ -310,6 +351,22 @@ class PlannerTrial:
             if exc.status == 409:
                 raise LabStop(exc.message.removeprefix("error: ")) from exc
             raise
+
+    @staticmethod
+    def _usable(project: Project, row: LabExperimentRow) -> Callable[[lab_bench.PoolEntry], str | None] | None:
+        """For the brain-notes change a ticket is used only when the notes can be cut out of its saved prompt for sure."""
+        if block_of((lab.plan_of(row)["change"] or {}).get("field")).id != "planner_brain_notes":
+            return None
+        paths = RuntimePaths(project)
+
+        def usable(entry: lab_bench.PoolEntry) -> str | None:
+            try:
+                saved = (paths.step_dir(str(entry.ticket), entry.run, entry.step_id) / PROMPT_MD).read_text(encoding="utf-8")
+            except OSError:
+                return lab_brain.UNSURE
+            return lab_brain.cut(user_prompt(saved))[1]
+
+        return usable
 
     def _pin(self, project: Project, row: LabExperimentRow) -> dict[str, Any]:
         """The Planner as it is today, kept in the experiment: a change of settings during the Trial cannot make the sides unequal."""
@@ -370,12 +427,13 @@ class PlannerTrial:
             raise LabStop(f"ticket {ticket} was left out ({reason}) and no reserve ticket is left to take its place")
 
     @staticmethod
-    def _judge(row: LabExperimentRow, pairs: list[tuple[int, float, float]]) -> lab_verdict.Result:
+    def _judge(row: LabExperimentRow, pairs: list[tuple[int, float, float]], short: bool = False) -> lab_verdict.Result:
         plan = lab.plan_of(row)
         measure = measure_of(row)
         return lab_verdict.judge(
             pairs, tickets=row.tickets or len(pairs), looks=plan["looks"] or [], min_difference=row.min_difference,
             seed=lab.ticket_seed(row) or 0, lower_is_better=measure.lower_is_better, unit=measure.unit,
+            short=short,
         )
 
     # -- one side ---------------------------------------------------------------------------------------------------
@@ -402,6 +460,7 @@ class PlannerTrial:
             raise RuntimeError(f"the facts of ticket {ticket} were not stored with the pick")
         entry = lab_bench.PoolEntry.from_dict(found["bench"])
         settings = pinned["sides"][side]
+        block = block_of((lab.plan_of(row)["change"] or {}).get("field"))
         paths = RuntimePaths(rt.project)
         saved = await asyncio.to_thread(self._read, paths.step_dir(str(ticket), entry.run, entry.step_id) / PROMPT_MD)
         trace_dir = paths.root / TRACE_DIR / str(job.experiment_id) / job.key.replace(":", "-")
@@ -413,6 +472,8 @@ class PlannerTrial:
             )
             options, max_research = _options(saved)
             plan_path = copy.step / "plan.md"
+            if block.id == "planner_instructions":  # the side's own text, stored with the plan, in place of today's agent file
+                settings = {**settings, "system_prompt": planner_system_prompt(rt.project, settings["text"], pinned["agent_file"])}
             system = planner_system_prompt(rt.project, pinned["body"], pinned["agent_file"])
             req = AgentRequest(
                 step_dir=trace_dir, cwd=copy.repo, role="planner", agent_file=pinned["agent_file"], node_name="Planner",
@@ -422,9 +483,10 @@ class PlannerTrial:
                 disallowed_tools=denied_tools_for("planner"), web=None, closed_doors=ClosedDoors(copy.repo, plan_path),
                 ticket=str(ticket), attempt=attempt,
             )
-            req = block_of((lab.plan_of(row)["change"] or {}).get("field")).apply(req, settings)
+            req = block.apply(req, settings)
             await asyncio.to_thread(trace_dir.mkdir, parents=True, exist_ok=True)
-            await asyncio.to_thread(redactor.write_text, trace_dir / PROMPT_MD, system + PROMPT_SEPARATOR + prompt)
+            # what this side really got (the change may be in the system prompt or in the prompt)
+            await asyncio.to_thread(redactor.write_text, trace_dir / PROMPT_MD, req.system_prompt + PROMPT_SEPARATOR + req.prompt)
             writer = TraceWriter(trace_dir, redactor)
             watch = _Watch(writer)
             started.called = True
@@ -436,25 +498,33 @@ class PlannerTrial:
             self._book(ctx, result, watch)
             if result.status == "usage_limited":
                 raise LabUsageLimited(result.limit_until)
-            if result.status != "ok":
+            # d1: in a turn-limit experiment, a side that runs out of turns is a result, not a technical error
+            ran_out = block.id == "planner_turns" and result.status == "limit" and result.limit == "agent_turns"
+            if result.status != "ok" and not ran_out:
                 why = result.error or (f"the agent hit the {result.limit} limit" if result.limit else f"the agent ended with {result.status}")
                 raise RuntimeError(why)
             parsed = _parse_planner(result.structured, plan_path)
-            if parsed is None:
+            if parsed is None and not ran_out:
                 raise RuntimeError("the Planner gave no valid plan")
             universe = await asyncio.to_thread(self._tree, copy.repo)
-            plan_md = redactor.text(parsed.plan_md)
+            if parsed is not None:
+                plan_md = redactor.text(parsed.plan_md)
+            else:  # out of turns with no plan: no files, and whatever the Planner wrote in plan.md
+                plan_md = redactor.text(await asyncio.to_thread(read_plan_file, plan_path))
         match = lab_match.file_match(
-            parsed.files or [], entry.merged_files, entry.renames, universe, prefixes=[str(copy.repo), str(copy.step)],
+            (parsed.files if parsed is not None else None) or [], entry.merged_files, entry.renames, universe, prefixes=[str(copy.repo), str(copy.step)],
         )
         cost = float(result.cost_usd or 0.0)
         out = {
             "ticket": ticket, "side": side, "try": attempt, "model": settings["model"], "effort": settings["effort"],
-            "plan_md": plan_md, "files": list(match.planned), "plan_files": [f for f in parsed.files or [] if isinstance(f, str)],
+            "plan_md": plan_md, "files": list(match.planned), "plan_files": [f for f in (parsed.files if parsed is not None else None) or [] if isinstance(f, str)],
             "file_match": match.file_match, "recall": match.recall, "precision": match.precision, "hit": list(match.hit),
             "cost_usd": cost, "minutes": round(minutes, 3), "turns": result.num_turns,
-            "questions": len(parsed.questions) if parsed.next == "ask" else 0, "refused_calls": result.refused_calls,
+            "questions": len(parsed.questions) if parsed is not None and parsed.next == "ask" else 0,
+            "refused_calls": result.refused_calls,
         }
+        if ran_out:
+            out["hit_turn_limit"] = True
         return JobResult(out, cost, result.billing or ctx.billing)
 
     @staticmethod
@@ -486,10 +556,13 @@ class PlannerTrial:
 
     async def finish(self, engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) -> tuple[str, dict[str, Any]]:
         pairs = pairs_of(row, jobs)
+        gone = no_value(row, jobs)
         if not pairs:
-            return "not_proven", {"verdict": "not_proven", "reason": "no ticket had both sides measured", "n": 0, "limit_note": measure_of(row).limit_note,
-                                  "left_out": _tickets_left_out(row), "rows": []}
-        res = await asyncio.to_thread(self._judge, row, pairs)
+            reason = "no ticket had a value for both sides" if gone else "no ticket had both sides measured"
+            return "not_proven", {"verdict": "not_proven", "reason": reason, "n": 0, "limit_note": measure_of(row).limit_note,
+                                  "left_out": [*_tickets_left_out(row), *gone], "rows": []}
+        # tickets without a value are left out: the test is the final one on the tickets that gave a value
+        res = await asyncio.to_thread(self._judge, row, pairs, bool(gone))
         return res.verdict, self._result(row, jobs, pairs, res)
 
     def _result(
@@ -514,12 +587,55 @@ class PlannerTrial:
                 "text": f"better on {res.b_better}, worse on {res.a_better}, equal on {res.equal} of {res.n}",
             },
             "mean_difference": res.mean_difference, "low": res.low, "high": res.high, "p": res.p, "limit": res.limit,
-            "sides": per_side, "left_out": _tickets_left_out(row), "rows": rows, "self_check": row.self_check or None,
+            "sides": per_side, "left_out": [*_tickets_left_out(row), *no_value(row, jobs)], "rows": rows, "self_check": row.self_check or None,
             "limit_note": measure_of(row).limit_note,
         }
+        check = file_match_check(row, jobs)
+        if check is not None:
+            out["file_match_check"] = check
         if measure_of(row).lower_is_better:  # the sign of `mean_difference` no longer says which side is ahead: say it (a stored result of file match has no key)
             out["leans"] = res.leans
         return out
+
+
+def _shown(row: LabExperimentRow, side: dict[str, Any]) -> dict[str, Any]:
+    """A side as the page shows it: without the settings that only travel with it (the text of instructions, which `mifal lab show
+    --instructions` prints)."""
+    block = lab_blocks.change((lab.plan_of(row)["change"] or {}).get("field"))
+    hidden = block.hidden if block is not None else ()
+    return {k: v for k, v in side.items() if k not in hidden}
+
+
+def file_match_check(row: LabExperimentRow, jobs: list[LabJobRow]) -> dict[str, Any] | None:
+    """A cheap bad plan must not look like a win (#1461): for a measure of cost, minutes or turns (or one divided by another), the
+    mean file match of both sides over every ticket with both sides finished, and a sentence when the cheaper side was worse at it.
+    None for any other measure."""
+    parts = str(row.main_measure).split("/")
+    cheap = next((p for p in parts if p in CHEAP), None)
+    if cheap is None or lab_blocks.measure(row.main_measure) is None:
+        return None
+    facts = _facts(jobs)
+    done = {int(e["ticket"]) for e in _entries(row) if not e.get("left_out")}
+    both = [(facts[(t, "a")].result or {}, facts[(t, "b")].result or {}) for t in sorted(done)
+            if facts.get((t, "a")) is not None and facts.get((t, "b")) is not None
+            and facts[(t, "a")].result is not None and facts[(t, "b")].result is not None]
+    if not both:
+        return None
+    n = len(both)
+
+    def mean(side: int, key: str) -> float:
+        return sum(float(pair[side].get(key) or 0.0) for pair in both) / n
+
+    a, b = round(mean(0, "file_match"), 6), round(mean(1, "file_match"), 6)
+    ca, cb = mean(0, cheap), mean(1, cheap)
+    cheaper = "a" if ca < cb else "b" if cb < ca else None
+    worse = (cheaper == "a" and a < b) or (cheaper == "b" and b < a)
+    text = (f"The cheaper side ({cheaper.upper()}) was worse at naming the right files." if worse and cheaper else None)
+    return {"a": a, "b": b, "cheaper": cheaper, "text": text}
+
+
+#: the numbers that say what a plan cost: a measure that is one of them, or divided by one, comes with the file match of both sides
+CHEAP = ("cost_usd", "minutes", "turns")
 
 
 def _per_side(row: LabExperimentRow, jobs: list[LabJobRow], pairs: list[tuple[int, float, float]]) -> dict[str, Any]:
@@ -534,7 +650,7 @@ def _per_side(row: LabExperimentRow, jobs: list[LabJobRow], pairs: list[tuple[in
         done = [f.result for f in mine if f.result is not None and f.ticket in counted]
         n = len(done) or 1
         per_side[s] = {
-            **(sides.get(s) or {}), "tickets": len(done),
+            **_shown(row, sides.get(s) or {}), "tickets": len(done),
             "cost_usd": round(sum(f.cost_usd for f in mine), 6),  # failed tries and left-out tickets included
             "mean_cost_usd": round(sum(float(r.get("cost_usd") or 0.0) for r in done) / n, 6),
             "minutes": round(sum(float(r.get("minutes") or 0.0) for r in done), 3),
@@ -639,10 +755,14 @@ def ended_facts(engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) ->
     lower = measure_of(row).lower_is_better
     counted = {t: (a, b) for t, a, b in pairs}
     left = [(int(e["ticket"]), str(e["left_out"])) for e in _entries(row) if e.get("left_out")]
+    left += [(g["ticket"], g["reason"]) for g in no_value(row, jobs)]
     titles = _titles(engine, [*counted, *(t for t, _why in left)])
     rows = [{"ticket": t, "title": titles.get(t, ""), "a": a, "b": b, "outcome": _outcome(a, b, lower), "left_out": None} for t, (a, b) in counted.items()]
     rows += [{"ticket": t, "title": titles.get(t, ""), "a": None, "b": None, "outcome": None, "left_out": why} for t, why in left]
-    return {"ticket_rows": rows, "stopped_sides": _per_side(row, jobs, pairs) if row.state == "stopped" and pairs else None}
+    return {
+        "ticket_rows": rows, "stopped_sides": _per_side(row, jobs, pairs) if row.state == "stopped" and pairs else None,
+        "file_match_check": file_match_check(row, jobs) if row.state == "stopped" else None,
+    }
 
 
 def _sides_for_page(project: Project, row: LabExperimentRow) -> dict[str, Any] | None:
@@ -650,12 +770,12 @@ def _sides_for_page(project: Project, row: LabExperimentRow) -> dict[str, Any] |
     defaults. None for a change that is missing or cannot be run."""
     pinned = ((lab.ticket_list(row).get("planner") or {}).get("sides")) if row.ticket_list_json not in ("", "[]") else None
     if pinned:
-        return pinned
+        return {k: _shown(row, v) if isinstance(v, dict) else v for k, v in pinned.items()}
     try:
         sides = sides_of((lab.plan_of(row) or {}).get("change"), equal_allowed=True)
     except lab.LabError:
         return None
-    return resolve(sides, load_agent_meta(project, AGENT_FILE), project)
+    return {k: _shown(row, v) for k, v in resolve(sides, load_agent_meta(project, AGENT_FILE), project).items()}
 
 
 def measure_ref(row: LabExperimentRow) -> dict[str, Any] | None:

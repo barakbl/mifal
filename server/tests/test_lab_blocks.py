@@ -157,7 +157,7 @@ def test_an_unknown_change_or_measure_is_refused_with_the_ones_that_exist(tmp_pa
     j = lab.create(h.engine, REPO, {**_body(), "main_measure": "speed"}, "owner").id
     with pytest.raises(lab.LabError) as err:
         bad_change.check(lab.get_row(h.engine, j))
-    assert err.value.status == 422 and "file_match or right_files or plan_minutes" in err.value.message and "not 'speed'" in err.value.message
+    assert err.value.status == 422 and "file_match or right_files or cost_usd or minutes or turns or plan_minutes" in err.value.message and "not 'speed'" in err.value.message
 
 
 def _body() -> dict[str, Any]:
@@ -206,7 +206,9 @@ def test_the_catalog_lists_todays_blocks():
     cat = lab_blocks.catalog()
     LabBlocks.model_validate(cat)
     assert [s["id"] for s in cat["steps"]] == ["planner"]
-    assert [c["id"] for c in cat["changes"]] == ["planner_model", "planner_effort", "planner_model_effort"]
+    assert [c["id"] for c in cat["changes"]] == [
+        "planner_model", "planner_effort", "planner_model_effort", "planner_brain_notes", "planner_instructions", "planner_turns",
+    ]
     by = {c["id"]: c for c in cat["changes"]}
     assert [v["value"] for v in by["planner_effort"]["values"]] == ["low", "medium", "high", "xhigh", "max"]
     assert [v["label"] for v in by["planner_effort"]["values"]] == ["Low effort", "Medium effort", "High effort", "Extra high effort", "Max effort"]
@@ -214,11 +216,17 @@ def test_the_catalog_lists_todays_blocks():
     assert {v["value"] for v in by["planner_model"]["values"]} >= {SONNET, OPUS}
     assert [v["label"] for v in by["planner_model"]["values"] if v["value"] == SONNET] == ["Sonnet 5.6"]
     assert by["planner_model_effort"]["combines"] == ["planner_model", "planner_effort"] and by["planner_model_effort"]["values"] == []
-    assert all(c["type"] == "choice" for c in cat["changes"])
+    assert {c["id"]: c["type"] for c in cat["changes"]} == {
+        "planner_model": "choice", "planner_effort": "choice", "planner_model_effort": "choice", "planner_brain_notes": "on_off",
+        "planner_instructions": "text", "planner_turns": "number",
+    }
     ms = {m["id"]: m for m in cat["measures"]}
-    assert set(ms) == {"file_match", "right_files"}
-    for m in ms.values():
+    assert set(ms) == {"file_match", "right_files", "cost_usd", "minutes", "turns"}
+    for m in (ms["file_match"], ms["right_files"]):
         assert (m["unit"], m["direction"], m["spread"], m["limit_note"]) == ("fraction", "higher", 0.29, lab_trial.LIMIT_NOTE)
+    for name, unit in (("cost_usd", "USD"), ("minutes", "minutes"), ("turns", "turns")):
+        assert (ms[name]["unit"], ms[name]["direction"], ms[name]["spread"]) == (unit, "lower", None)
+    assert [n["id"] for n in cat["numbers"]] == ["cost_usd", "minutes", "turns", "file_match", "recall", "precision", "hits"]
 
 
 def test_a_block_added_in_a_test_shows_in_the_catalog(made_up):

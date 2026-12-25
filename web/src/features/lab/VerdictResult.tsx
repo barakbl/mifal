@@ -1,4 +1,4 @@
-import type { LabExperimentDetail, LabResult } from '@/lib/api/types'
+import type { LabExperimentDetail, LabFileMatchCheck, LabResult } from '@/lib/api/types'
 import { sideName } from './lib'
 import { RangeChart } from './RangeChart'
 import { countsParts, measureView, minutes, money, percent, resultWords, valueText } from './result'
@@ -45,6 +45,17 @@ export function SideTable({ e, sides }: { e: LabExperimentDetail; sides: { a?: S
   )
 }
 
+/** The file match of both sides next to a verdict about cost, minutes or turns (#1461), with a sentence when the cheaper side was worse at it: a cheap bad plan must not look like a win. */
+export function FileMatchCheck({ check }: { check: LabFileMatchCheck | null | undefined }) {
+  if (!check) return null
+  return (
+    <div data-testid="file-match-check" className="grid gap-1">
+      <p>File match: A <b>{percent(check.a)}</b>, B <b>{percent(check.b)}</b>.</p>
+      {check.text ? <p role="note" data-testid="file-match-warning" className="font-medium">{check.text} A cheap bad plan is no win.</p> : null}
+    </div>
+  )
+}
+
 /** The open Verdict step of an ended experiment: the verdict, its reason, the chart, the counts, the table and the limit of the measure.
  *  What follows (the decision, the ticket rows) is the timeline's. */
 export function VerdictResult({ e, r }: { e: LabExperimentDetail; r: LabResult }) {
@@ -58,6 +69,7 @@ export function VerdictResult({ e, r }: { e: LabExperimentDetail; r: LabResult }
         <p data-testid="verdict-name" className="text-[28px] leading-tight font-semibold">{words.title}</p>
         <p data-testid="verdict-reason" className="text-lg">{words.reason}</p>
         <p data-testid="verdict-meaning" className="text-muted-foreground">{words.meaning}</p>
+        <FileMatchCheck check={r.file_match_check} />
       </div>
       <RangeChart result={r} minDifference={e.min_difference} selfCheck={selfCheck} measure={e.measure} />
       {counts ? (

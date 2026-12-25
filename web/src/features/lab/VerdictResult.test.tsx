@@ -34,3 +34,27 @@ describe('the verdict of a measure where lower is better (#1460)', () => {
     expect(within(screen.getByTestId('side-table')).queryByRole('row', { name: /Planning time/ })).toBeNull()
   })
 })
+
+describe('the file match next to a verdict about cost (#1461)', () => {
+  const cost = { id: 'cost_usd', name: 'Cost', unit: 'USD', direction: 'lower' } as const
+  const base = labEnded('clear', { id: 9 })
+
+  it('always shows the file match of both sides, with a sentence when the cheaper side was worse', () => {
+    const e = labEnded('clear', { id: 9, measure: cost, result: { ...base.result!, file_match_check: { a: 0.61, b: 0.42, cheaper: 'b', text: 'The cheaper side (B) was worse at naming the right files.' } } })
+    render(<VerdictResult e={e} r={e.result!} />)
+    expect(screen.getByTestId('file-match-check')).toHaveTextContent('File match: A 61 %, B 42 %.')
+    expect(screen.getByTestId('file-match-warning')).toHaveTextContent('The cheaper side (B) was worse at naming the right files. A cheap bad plan is no win.')
+  })
+
+  it('shows the numbers without a warning when the cheaper side was not worse', () => {
+    const e = labEnded('clear', { id: 9, measure: cost, result: { ...base.result!, file_match_check: { a: 0.5, b: 0.6, cheaper: 'b', text: null } } })
+    render(<VerdictResult e={e} r={e.result!} />)
+    expect(screen.getByTestId('file-match-check')).toHaveTextContent('File match: A 50 %, B 60 %.')
+    expect(screen.queryByTestId('file-match-warning')).toBeNull()
+  })
+
+  it('shows nothing for a measure that is file match', () => {
+    render(<VerdictResult e={base} r={base.result!} />)
+    expect(screen.queryByTestId('file-match-check')).toBeNull()
+  })
+})

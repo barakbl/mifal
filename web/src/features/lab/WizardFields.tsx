@@ -53,6 +53,35 @@ export function SelectField({ name, label, value, onChange, options, error }: {
   )
 }
 
+export function TextField({ name, label, value, onChange, hint, error, placeholder }: {
+  name: string; label: string; value: string; onChange: (v: string) => void; hint?: string; error?: string; placeholder?: string
+}) {
+  return (
+    <Field name={name} label={label} hint={hint} error={error}>
+      {(aria) => <input {...aria} name={name} type="text" autoComplete="off" spellCheck={false} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />}
+    </Field>
+  )
+}
+
+/** A text file read in the browser: the server never reads a path, it gets the text and the name (#1461). */
+export function FileField({ name, label, fileName, onFile, error }: {
+  name: string; label: string; fileName: string; onFile: (text: string, name: string) => void; error?: string
+}) {
+  return (
+    <Field name={name} label={label} hint={fileName ? `Chosen: ${fileName}` : 'A text file with the instructions, at most 32 KB.'} error={error}>
+      {(aria) => (
+        <input
+          {...aria} name={name} type="file" accept=".md,.txt,text/*"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) void file.text().then((text) => onFile(text, file.name))
+          }}
+        />
+      )}
+    </Field>
+  )
+}
+
 export function NumberField({ name, label, value, onChange, hint, error, before, after, disabled }: {
   name: string; label: string; value: string; onChange: (v: string) => void; hint?: string; error?: string; before?: string; after?: string; disabled?: boolean
 }) {

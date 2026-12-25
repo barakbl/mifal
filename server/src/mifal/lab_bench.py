@@ -24,7 +24,7 @@ import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import Engine
 
@@ -431,6 +431,10 @@ def _shares(sizes: dict[tuple[str, str], int], n: int) -> dict[tuple[str, str], 
     return base
 
 
+#: why a ticket does not fit an experiment (`pick_for(usable=...)`), as the message says it
+SKIPPED = {"no_notes": "had no brain notes in the saved prompt", "unsure": "had a brain section whose end could not be found for sure"}
+
+
 def pick(
     entries: list[PoolEntry], n: int, seed: int, uses: dict[int, dict[str, int]] | None = None,
     exclude: set[int] | frozenset[int] = frozenset(),
@@ -492,23 +496,39 @@ def pick_reserve(
 
 def pick_for(
     engine: Engine, project: Project, base_branch: str, experiment_id: int, seed: int | None = None, *, reserve: int = 0,
-    planner: dict[str, Any] | None = None,
+    planner: dict[str, Any] | None = None, usable: Callable[[PoolEntry], str | None] | None = None,
 ) -> list[PoolEntry]:
     """Pick the tickets of a running experiment and store them with the seed. The only writer: no route or command takes a
     seed or a ticket. Under the Lab's lock, so two replications cannot pick the same ticket.
 
     With `reserve`, that many more tickets are drawn and stored apart (they are not used until a ticket is left out). The
     stored facts of every ticket (`bench`) and the side that runs first (`first`) go with them, and `planner` (what the Planner
-    Trial pinned) is kept as given. The return value is the picks only."""
+    Trial pinned) is kept as given. The return value is the picks only. `usable(entry)` returns why a ticket cannot be used by
+    this experiment (None when it can): such tickets leave the pool before the picks and the reserve (#1461)."""
     with lab._LOCK:
         row = lab.get_row(engine, experiment_id)
         if not row.tickets:
             raise lab.refusal(422, f"experiment {experiment_id} has no number of tickets", "set tickets in the plan")
         pool = build_pool(project, base_branch)
+        entries, skipped = pool.entries, Counter[str]()
+        if usable is not None:
+            entries = []
+            for e in pool.entries:
+                why = usable(e)
+                if why is None:
+                    entries.append(e)
+                else:
+                    skipped[why] += 1
         used = seed if seed is not None else secrets.randbelow(2**31)
         uses, exclude = lab.ticket_uses(engine, row.repo), lab.excluded_tickets(engine, row)
-        chosen = pick(pool.entries, row.tickets, used, uses, exclude)
-        spare = pick_reserve(pool.entries, chosen, reserve, used, exclude)
+        try:
+            chosen = pick(entries, row.tickets, used, uses, exclude)
+        except lab.LabError as exc:
+            if not skipped or exc.status != 409:
+                raise
+            why = ", ".join(f"{n} {SKIPPED.get(k, k)}" for k, n in skipped.items())
+            raise lab.refusal(409, f"{exc.message.removeprefix('error: ').split(' next: ')[0].rstrip('.')} ({why})", "lower tickets in a new version of the plan, or wait for more finished tickets") from exc
+        spare = pick_reserve(entries, chosen, reserve, used, exclude)
         extra = {e.ticket: {"bench": e.as_dict(), "first": first_side(used, e.ticket)} for e in [*chosen, *spare]}
         lab.set_tickets(
             engine, experiment_id, [e.ticket for e in chosen], seed=used, runs={e.ticket: e.run for e in chosen},

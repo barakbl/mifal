@@ -147,7 +147,7 @@ describe('the wizard', () => {
     await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
     await clickNext(u)
     expect(m.getLabBlocks).toHaveBeenCalledWith('widgets')
-    expect(screen.getAllByRole('radio').filter((r) => r.getAttribute('name') === 'field').map((r) => r.closest('label')?.textContent)).toEqual(['The effort', 'The model'])
+    expect(screen.getAllByRole('radio').filter((r) => r.getAttribute('name') === 'field').map((r) => r.closest('label')?.textContent)).toEqual(['The effort', 'The model', 'The brain notes', 'The instructions', 'The turn limit'])
     const labels = (name: string) => within(screen.getByLabelText(name)).getAllByRole('option').map((o) => o.textContent)
     expect(labels('A, as it is now')).toEqual(['Low effort', 'Medium effort', 'High effort', 'Extra high effort', 'Max effort'])
     expect(labels('Model on both sides')).toEqual(['Sonnet 5.6', 'Sonnet 5.5', 'Opus 5.6', 'Opus 5.5', 'Haiku 5.5'])
@@ -636,5 +636,107 @@ describe('Repeat on other tickets (#1422, R62)', () => {
     await screen.findByRole('heading', { name: 'New experiment' })
     expect(screen.queryByText('What you typed before is still here.')).toBeNull()
     expect(screen.getByLabelText('Your question')).toHaveValue('')
+  })
+})
+
+describe('the Planner blocks of #1461, from the wizard to the request', () => {
+  /** Question, the kind of change, its sides (`sides`), what is expected and counted (`expect`), then the size, and save. Returns the body sent. */
+  async function save(kind: string, sides: (u: ReturnType<typeof user>) => Promise<void>, expectStep: (u: ReturnType<typeof user>) => Promise<void> = async () => {}) {
+    const u = user()
+    m.createLabExperiment.mockResolvedValue(labDetail({ id: 70, state: 'draft', replicates: null }))
+    m.getLabExperiment.mockResolvedValue(labDetail({ id: 70, state: 'draft', replicates: null }))
+    page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does it help?')
+    await clickNext(u)
+    await u.click(await screen.findByRole('radio', { name: kind }))
+    await sides(u)
+    await clickNext(u)
+    await u.type(await screen.findByLabelText('What do you expect?'), 'It helps.')
+    await expectStep(u)
+    await clickNext(u)
+    await u.type(await screen.findByLabelText('Number of tickets'), '20')
+    await u.type(screen.getByLabelText('Most it may spend'), '15')
+    await u.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() => expect(m.createLabExperiment).toHaveBeenCalledTimes(1))
+    return m.createLabExperiment.mock.calls[0][1] as Record<string, unknown>
+  }
+
+  it('brain notes: A with, B without', async () => {
+    const body = await save('The brain notes', async () => { expect(screen.getByTestId('brain-sides')).toHaveTextContent('without the section') })
+    expect(body).toMatchObject({ change: { field: 'planner_brain_notes', a: true, b: false }, main_measure: 'file_match', min_difference: 0.05 })
+  })
+
+  it('turn limit: two numbers, and a bad one is refused on the step', async () => {
+    const u = user()
+    page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does it help?')
+    await clickNext(u)
+    await u.click(await screen.findByRole('radio', { name: 'The turn limit' }))
+    await u.clear(screen.getByLabelText('B, most turns'))
+    await u.type(screen.getByLabelText('B, most turns'), '900')
+    await clickNext(u)
+    expect(screen.getByLabelText('B, most turns')).toHaveAccessibleDescription(/from 1 to 500/)
+    expect(stepOf()).toBe('Step 2 of 4')
+  })
+
+  it('turn limit: the numbers go in the request', async () => {
+    const body = await save('The turn limit', async (u) => {
+      await u.clear(screen.getByLabelText('A, most turns'))
+      await u.type(screen.getByLabelText('A, most turns'), '10')
+    })
+    expect(body).toMatchObject({ change: { field: 'planner_turns', a: 10, b: 40 } })
+  })
+
+  it('instructions: today against a commit, and a file read in the browser', async () => {
+    const commit = await save('The instructions', async (u) => {
+      await u.type(await screen.findByLabelText('Commit of B'), 'abc1234')
+    })
+    expect(commit.change).toEqual({ field: 'planner_instructions', a: 'today', b: 'commit:abc1234' })
+    m.createLabExperiment.mockReset()
+    window.sessionStorage.clear()
+    dropKept(keptKey('widgets', null))
+  })
+
+  it('instructions: a chosen file goes as its text and name', async () => {
+    const body = await save('The instructions', async (u) => {
+      await u.selectOptions(screen.getByLabelText('B, the change'), 'file')
+      const file = new File(['You plan well.'], 'v2.md', { type: 'text/markdown' })
+      await u.upload(screen.getByLabelText('File of B'), file)
+      await screen.findByText('Chosen: v2.md')
+    })
+    expect(body.change).toEqual({ field: 'planner_instructions', a: 'today', b: { text: 'You plan well.', name: 'v2.md' } })
+  })
+
+  it('cost per right file: the measure, its unit and the side measure that is not repeated', async () => {
+    const body = await save('The turn limit', async () => {}, async (u) => {
+      await u.selectOptions(screen.getByLabelText('What is counted'), 'ratio')
+      expect(screen.getByLabelText('Divide')).toHaveValue('cost_usd')
+      expect(within(screen.getByLabelText('By')).getAllByRole('option').map((o) => o.textContent)).toEqual(['File match', 'Recall', 'Precision', 'Right files'])
+      await u.selectOptions(screen.getByLabelText('By'), 'hits')
+      expect(screen.getByTestId('file-match-note')).toHaveTextContent('File match of both sides is shown next to the verdict')
+      expect(screen.getByLabelText('What if the change does nothing?')).toHaveValue('Both sides come out the same on this measure. Any difference is chance.')
+    })
+    expect(body).toMatchObject({ main_measure: 'cost_usd/hits', min_difference: 0.1, side_measures: ['cost_usd'] })
+  })
+
+  it('cost: asked in dollars, never repeated as a side measure', async () => {
+    const body = await save('The brain notes', async () => {}, async (u) => {
+      await u.selectOptions(screen.getByLabelText('What is counted'), 'cost_usd')
+      expect(screen.getByLabelText('Smallest difference worth having')).toHaveValue('0.1')
+      expect(screen.getByText('dollars')).toBeInTheDocument()
+    })
+    expect(body).toMatchObject({ main_measure: 'cost_usd', min_difference: 0.1, side_measures: ['file_match'] })
+  })
+
+  it('opens a draft of each new change with its sides and its measure', async () => {
+    m.getLabExperiment.mockResolvedValue(labDetail({
+      id: 90, state: 'draft', replicates: null, change: { field: 'planner_turns', a: 12, b: 30 }, main_measure: 'minutes', min_difference: 2, missing: [], tickets: 20, budget_usd: 15,
+    }))
+    const u = user()
+    page('/new?edit=90')
+    await screen.findByRole('heading', { name: 'Edit the draft of experiment 90' })
+    expect(await screen.findByTestId('wizard-summary-sides')).toHaveTextContent('A at most 12 turns, B at most 30 turns')
+    await u.click(screen.getByRole('button', { name: 'Change: Two sides' }))
+    expect(await screen.findByLabelText('A, most turns')).toHaveValue('12')
   })
 })

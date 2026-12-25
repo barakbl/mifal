@@ -17,6 +17,31 @@ def _signed(v: Any, unit: str = "") -> str:
     return "-" if v is None else f"{float(v):+.2f}{unit}"
 
 
+#: the settings of a side that only travel with it (the text of instructions): `mifal lab show ID --instructions` prints them
+HIDDEN = ("source", "ref", "text")
+
+
+def instructions_of(data: dict[str, Any]) -> dict[str, Any] | None:
+    """`{a: {label, source, text}, b: {...}}` of an experiment that changes the Planner's instructions, else None."""
+    change = data.get("change")
+    if not isinstance(change, dict) or change.get("field") != "planner_instructions":
+        return None
+    out: dict[str, Any] = {}
+    for name in ("a", "b"):
+        side = change.get(name) if isinstance(change.get(name), dict) else {}
+        out[name] = {"label": str(side.get("instructions") or ""), "source": str(side.get("source") or ""), "text": str(side.get("text") or "")}
+    return out
+
+
+def format_instructions(texts: dict[str, Any], *, color: bool) -> list[str]:
+    lines: list[str] = []
+    for name in ("a", "b"):
+        side = texts[name]
+        lines.append(style(f"side {name.upper()}: {clean(side['label'])} ({clean(side['source'])})", bold=True, color=color))
+        lines += ["", *side["text"].splitlines(), ""]
+    return lines
+
+
 def side_text(side: Any) -> str:
     """One side of the change in words: `opus, high effort` for `{model: opus, effort: high}`; a setting of the change's own
     (#1460) follows as `key value`, and a bare number or on/off is shown as it is."""
@@ -24,7 +49,7 @@ def side_text(side: Any) -> str:
         parts = [str(side["model"])] if side.get("model") else []
         if side.get("effort"):
             parts.append(f"{side['effort']} effort")
-        parts += [f"{k.replace('_', ' ')} {v}" for k, v in side.items() if k not in ("model", "effort") and v is not None]
+        parts += [f"{k.replace('_', ' ')} {v}" for k, v in side.items() if k not in ("model", "effort", *HIDDEN) and v is not None]
         return ", ".join(parts) or "default"
     return str(side)
 
@@ -85,14 +110,27 @@ def trial_lines(e: dict[str, Any], *, color: bool) -> list[str]:
         lines.append(f"  main measure: {clean(measure.get('name') or measure['id'])} in {clean(measure.get('unit') or '')}, {'lower' if _lower(measure) else 'higher'} is better")
     if isinstance(result, dict):
         lines += _result_lines(result, color=color, measure=measure, sides=e.get("sides"))
+    elif e.get("state") == "stopped":
+        lines += _file_match_lines(e.get("file_match_check"))
     if e.get("limit_note"):
         lines.append(f"  limit: {clean(e['limit_note'])}")
+    return lines
+
+
+def _file_match_lines(check: Any) -> list[str]:
+    """The file match of both sides, always next to the verdict of a cost, time or turns measure, with a sentence when the cheaper side was worse."""
+    if not isinstance(check, dict):
+        return []
+    lines = [f"  file match: side A {_num(check.get('a'))}, side B {_num(check.get('b'))}"]
+    if check.get("text"):
+        lines.append(f"  watch out: {clean(check['text'])} A cheap bad plan is no win.")
     return lines
 
 
 def _result_lines(r: dict[str, Any], *, color: bool, measure: dict[str, Any] | None = None, sides: Any = None) -> list[str]:
     unit = _unit(measure)
     lines = [f"  verdict: {style(str(r.get('verdict')), bold=True, color=color)}: {clean(r.get('reason') or '')}"]
+    lines += _file_match_lines(r.get("file_match_check"))
     counts = r.get("counts") or {}
     if counts.get("text"):
         how = ": the side with the smaller number is the better one" if _lower(measure) else ""

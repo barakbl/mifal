@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Request, Response
 
-from .. import lab, lab_bench, lab_blocks, lab_budget, lab_pdf, lab_trial
+from .. import lab, lab_bench, lab_blocks, lab_budget, lab_instructions, lab_pdf, lab_trial
 from ..repo_base import base_branch_of
 from ..schemas import LabBench, LabBlocks, LabDecided, LabExperimentDetail, LabList, LabTicketPlans
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -73,7 +73,7 @@ def list_(request: Request, repo: str, state: str | None = None) -> dict[str, An
 def create(request: Request, repo: str, body: Body_ = None) -> dict[str, Any]:
     _gate(request)
     try:
-        return _detail(request, lab.create(ctx_of(request).engine, repo, body, _who(request)))
+        return _detail(request, lab.create(ctx_of(request).engine, repo, body, _who(request), lab_instructions.pinned(ctx_of(request).project)))
     except lab.LabError as exc:
         raise _refused(exc) from exc
 
@@ -135,7 +135,7 @@ def ticket_plans(request: Request, repo: str, experiment_id: int, ticket: int) -
 def edit(request: Request, repo: str, experiment_id: int, body: Body_ = None) -> dict[str, Any]:
     _gate(request)
     try:
-        return _detail(request, lab.edit(ctx_of(request).engine, repo, experiment_id, body, _who(request)))
+        return _detail(request, lab.edit(ctx_of(request).engine, repo, experiment_id, body, _who(request), lab_instructions.pinned(ctx_of(request).project)))
     except lab.LabError as exc:
         raise _refused(exc) from exc
 

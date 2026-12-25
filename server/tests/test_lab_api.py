@@ -502,3 +502,27 @@ def test_a_running_trial_shows_no_result_and_no_ticket_plan_in_the_list_or_the_d
         assert body["result"] is None and body["verdict"] is None
         assert not _keys(body) & {"plan_md", "file_match", "files", "mean_difference", "merged_files", "recall", "precision"}
     assert client.get(f"{L}/{i}/tickets/1").status_code == 409
+
+
+# -- the Planner blocks of #1461 --------------------------------------------------------------------------------------------
+
+
+def test_the_catalog_lists_the_new_changes_the_measures_and_the_numbers(client, on):
+    cat = client.get(f"{R}/lab/blocks").json()
+    assert {"planner_brain_notes", "planner_instructions", "planner_turns"} <= {c["id"] for c in cat["changes"]}
+    assert {"cost_usd", "minutes", "turns"} <= {m["id"] for m in cat["measures"]}
+    assert {"id": "hits", "name": "Right files", "unit": "files", "direction": "higher"} in cat["numbers"]
+
+
+def test_the_server_stores_the_text_of_each_instruction_side_and_never_reads_a_path(client, on):
+    agent_file = ctx_of(client).project.agents_dir / "agent-planner.md"
+    agent_file.write_text("---\nname: Planner\nrole: planner\n---\nToday's instructions.\n", encoding="utf-8")
+    made = make(client, change={"field": "planner_instructions", "a": "today", "b": {"text": "Other instructions.", "name": "v2.md"}}, main_measure="cost_usd/hits", side_measures=[])
+    a, b = made["change"]["a"], made["change"]["b"]
+    assert a == {"instructions": a["instructions"], "source": "today", "ref": "", "text": "Today's instructions."} and a["instructions"].startswith("today (")
+    assert (b["source"], b["ref"], b["text"]) == ("file", "v2.md", "Other instructions.") and made["main_measure"] == "cost_usd/hits"
+    again = client.patch(f"{L}/{made['id']}", json={"question": "Do the new instructions help?"})
+    assert again.status_code == 200 and again.json()["change"] == made["change"]
+    refused = client.post(L, json=trial(change={"field": "planner_instructions", "a": "today", "b": {"file": "/etc/hosts"}}))
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "error: the server does not read a file path. next: send the text and its name: {text, name}; the CLI and the page read the file"

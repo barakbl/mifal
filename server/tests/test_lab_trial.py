@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from engine_stubs import Harness, wait_for
-from lab_helpers import REPO, approved, commit, git, prompt_text, write_run
+from lab_helpers import REPO, approved, commit, git, prompt_text, prompt_with_notes, write_run
 from sqlmodel import Session, select
 from timing import StillClock
 
@@ -59,9 +59,10 @@ def run(coro):
 class World:
     """The repo of a Harness with old tickets: each is a start commit, one merged PR and a run record with a Planner step."""
 
-    def __init__(self, h: Harness) -> None:
+    def __init__(self, h: Harness, prompt: Any = None) -> None:
         self.h = h
         self.merged: dict[int, list[str]] = {}
+        self.prompt = prompt or prompt_text  # the saved Planner prompt of a ticket, from its start commit
 
     def ticket(self, n: int, files: dict[str, str | None] | None = None, plan_files: list[str] | None = None) -> None:
         files = files or {f"server/t{n}.py": "x\n"}
@@ -69,7 +70,7 @@ class World:
         commit(self.h.root, files, f"Do it (#{1000 + n})")
         runtime = f"{self.h.root}/.mifal/runtime/{n}"
         saved = (  # what the executor saved: the old system prompt, the separator, then the brief with the old paths and limit
-            "The old Planner body.\n\n## Runtime rules\n\n- an old rule\n\n---\n\n" + prompt_text(start)
+            "The old Planner body.\n\n## Runtime rules\n\n- an old rule\n\n---\n\n" + self.prompt(start)
             + f"\n## Where\n\nWork in {runtime}/worktree and write the plan to {runtime}/runs/1/steps/02-planner/plan.md.\n\n"
             + "## Time limit\n\nThis step has 5 minutes.\n"
         )
@@ -158,10 +159,10 @@ def _entry(kind: str):
     return TraceEntry(seq=0, ts="", kind=kind, tool="Read", input={"file_path": "a"})
 
 
-def make(tmp_path: Path, monkeypatch, tickets: int = 40) -> tuple[Harness, World, Scripted]:
+def make(tmp_path: Path, monkeypatch, tickets: int = 40, prompt: Any = None) -> tuple[Harness, World, Scripted]:
     h = Harness(tmp_path, loops=("lab",), defaults={})
     h.rt.lab_clock = lambda: NOON
-    world = World(h)
+    world = World(h, prompt)
     world.tickets(tickets)
     agent = Scripted(world)
     h.ports.agents = agent  # type: ignore[assignment]
@@ -300,10 +301,17 @@ def test_the_two_requests_differ_only_in_the_effort_when_that_is_the_change(tmp_
 
 
 #: sides for each change of the catalog; a block without an entry here fails the test below, so a new change must say how it is tried
+def _text_side(label: str, text: str) -> dict[str, str]:
+    return {"instructions": label, "source": "file", "ref": label, "text": text}
+
+
 SAMPLE_SIDES: dict[str, tuple[Any, Any]] = {
     "planner_model": ("sonnet", "opus"),
     "planner_effort": ("medium", "high"),
     "planner_model_effort": ({"model": "sonnet", "effort": "medium"}, {"model": "opus", "effort": "high"}),
+    "planner_brain_notes": (True, False),
+    "planner_instructions": (_text_side("v1", "You are the Planner, version one."), _text_side("v2", "You plan, version two.")),
+    "planner_turns": (20, 40),
 }
 
 
@@ -312,7 +320,7 @@ def test_every_change_of_the_catalog_makes_the_two_requests_differ_in_what_it_to
     assert block.id in SAMPLE_SIDES, f"add sample sides of {block.id} to SAMPLE_SIDES"
 
     async def main():
-        h, world, agent = make(tmp_path, monkeypatch, tickets=12)
+        h, world, agent = make(tmp_path, monkeypatch, tickets=12, prompt=prompt_with_notes)
         a, b = SAMPLE_SIDES[block.id]
         trial(h, change={"field": block.id, "a": a, "b": b})
         await h.rt.start()

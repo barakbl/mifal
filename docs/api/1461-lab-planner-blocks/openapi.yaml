@@ -1,0 +1,127 @@
+openapi: 3.1.0
+info:
+  title: Lab Planner blocks (#1461)
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/lab/blocks:
+    get:
+      summary: The catalog; gains the Planner blocks and `numbers` (additive)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [steps, changes, measures, numbers]
+                properties:
+                  steps: {type: array, items: {type: object}}
+                  changes: {type: array, items: {type: object}}
+                  measures: {type: array, items: {type: object}}
+                  numbers:
+                    type: array
+                    items: {$ref: '#/components/schemas/LabNumber'}
+              example:
+                steps:
+                  - {id: planner, name: The Planner, sentence: The Planner step of an old ticket is replayed.}
+                changes:
+                  - {id: planner_turns, step: planner, name: The turn limit, sentence: How many turns the Planner may take., type: number, values: [], open: false, combines: []}
+                measures:
+                  - {id: cost_usd, step: planner, name: Cost, sentence: What a plan cost., unit: USD, direction: lower, spread: null, limit_note: Cost does not say whether the plan is good.}
+                numbers:
+                  - {id: hits, name: Right files, unit: files, direction: higher}
+  /api/repos/{repo}/lab/experiments:
+    post:
+      summary: A draft; `change` accepts the new fields and `main_measure` a ratio (additive)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LabPlanInput'}
+            example:
+              step: planner
+              change: {field: planner_instructions, a: today, b: 'commit:abc1234'}
+              main_measure: cost_usd/hits
+      responses:
+        '201':
+          description: The experiment detail, as today. Instruction sides are stored as {instructions, source, ref, text}.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+              example:
+                id: 7
+                state: draft
+                main_measure: cost_usd/hits
+                change:
+                  field: planner_instructions
+                  a: {instructions: today (1a2b3c4d), source: today, ref: '', text: You are the Planner.}
+                  b: {instructions: commit abc1234, source: commit, ref: abc1234, text: You plan.}
+        '422':
+          description: A bad side, an empty or too long text, an unknown commit, or a file path
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the server does not read a file path. next: send the text and its name'}
+  /api/repos/{repo}/lab/experiments/{experiment_id}:
+    get:
+      summary: One experiment; a result may carry file_match_check (additive)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: experiment_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The experiment detail, as today. `result.file_match_check` follows LabFileMatchCheck; `result.left_out` also lists tickets with no value.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+              example:
+                id: 7
+                result:
+                  file_match_check: {a: 0.61, b: 0.42, cheaper: b, text: The cheaper side (B) was worse at naming the right files.}
+                  left_out:
+                    - {ticket: 12, reason: 'cost per right file has no value: side B has 0 right files'}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    LabNumber:
+      type: object
+      required: [id, name, unit, direction]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        unit: {type: string}
+        direction: {type: string, enum: [higher, lower]}
+    LabSideInput:
+      description: on/off for planner_brain_notes; a number for planner_turns; `today`, `commit:<sha>`, {commit} or {text, name} for planner_instructions
+      oneOf:
+        - {type: boolean}
+        - {type: integer, minimum: 1, maximum: 500}
+        - {type: string}
+        - {type: object, additionalProperties: true}
+    LabPlanInput:
+      type: object
+      additionalProperties: true
+      properties:
+        change:
+          type: object
+          properties:
+            field: {type: string}
+            a: {$ref: '#/components/schemas/LabSideInput'}
+            b: {$ref: '#/components/schemas/LabSideInput'}
+        main_measure: {type: string, description: 'a measure id, or <number>/<number>'}
+    LabFileMatchCheck:
+      type: object
+      required: [a, b, cheaper, text]
+      properties:
+        a: {type: number}
+        b: {type: number}
+        cheaper: {type: [string, 'null'], enum: [a, b, null]}
+        text: {type: [string, 'null']}
