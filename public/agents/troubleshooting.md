@@ -152,6 +152,12 @@ Symptom: `fact_check_isolation` is `warn`: "fact checks cannot run isolated". A 
 Cause: fact check scripts run with no network and no access to the home folder, and writes only in their own copy. That needs `sandbox-exec` (macOS, part of the system) or `bwrap` (Linux, the package `bubblewrap`), and it must be able to start (not inside another sandbox, user namespaces allowed). There is no way to run a script without it.
 Fix: on Linux install it (`sudo apt-get install -y bubblewrap`, needs a person), then run `mifal doctor` again. On macOS run mifal outside another sandbox.
 
+## owner_key
+
+Symptom: `owner_key` is `warn`: the owner key is turned off, its file is missing, or other users can read it. Or a command or the web page answers "only the owner can do this" (401).
+Cause: every action that decides (start a ticket, approve, answer, merge, change a rule) needs a session opened with the owner key in `<mifal home>/owner.key`. `MIFAL_OWNER_KEY=off` turns the check off for test environments. A command that runs with another `--home` than `mifal serve` signs with the wrong key. Inside a mifal agent these actions are refused on purpose.
+Fix: unset `MIFAL_OWNER_KEY` and restart `mifal serve`; `chmod 600 <home>/owner.key`; run the command with the home of the running server. For a browser run `mifal open` (needs a person: they open the link). Never read, print or copy `owner.key`.
+
 ## brain_vault
 
 Symptom: `brain_vault` ("one brain vault") is `error`: a second brain vault holds notes the live vault lacks, or `MIFAL_BRAIN_DIR` (the environment, or `env` in `~/.claude/settings.json`) names another folder than the vault of the running service. Claude Code and `mifal brain search` then read an old vault.

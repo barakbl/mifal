@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi import Path as PathParam
 
 from .. import triage
+from ..runtime.engine import MoveRefused
 from ..schemas import (
     BulkApplyRequest, BulkApplyResult, CloseRequest, RepoLabels, TriageList, TriageRequest, TriageResult, UndoBatchRequest, UndoBatchResult,
 )
@@ -40,7 +41,10 @@ async def list_repo(
 # the fixed paths come before `/{number}`
 @router.post("/apply")
 async def apply(body: BulkApplyRequest, request: Request) -> BulkApplyResult:
-    return await triage.apply_suggestions(_runtime(request), body.numbers, body.autonomy, body.ready)
+    try:
+        return await triage.apply_suggestions(_runtime(request), body.numbers, body.autonomy, body.ready, body.ok_texts)
+    except MoveRefused as exc:  # another author's ticket needs the owner's OK first (409 author_confirm)
+        raise ApiError(409, str(exc), exc.code, code=exc.code, **exc.extra) from exc
 
 
 @router.get("/labels")
@@ -65,9 +69,12 @@ async def triage_ticket(number: NumberParam, body: TriageRequest, request: Reque
     try:
         return await triage.triage_one(
             _runtime(request), number, body.board, body.priority, body.labels, autonomy=body.autonomy, ready=body.ready,
+            ok_texts=body.ok_texts,
         )
     except triage.TriageError as exc:
         raise _refused(exc) from exc
+    except MoveRefused as exc:  # another author's ticket needs the owner's OK first (409 author_confirm)
+        raise ApiError(409, str(exc), exc.code, code=exc.code, **exc.extra) from exc
 
 
 @router.post("/{number}/undo")

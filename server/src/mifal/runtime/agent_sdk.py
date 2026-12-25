@@ -84,6 +84,8 @@ _PROD_REACH_RE = re.compile(
     re.IGNORECASE,
 )
 _PROD_DENIAL = ".mifal/prod/ and .mifal/sandbox/ are private to the operator; agents cannot read or write them."
+_OWNER_KEY_RE = re.compile(r"owner\.key", re.IGNORECASE)
+_OWNER_KEY_DENIAL = "owner.key is the owner's key of mifal (docs/security.md); agents cannot read, write or print it."
 _AUTH_HINT_RE = re.compile(r"authenticat|api key|\blog ?in\b|unauthorized|credentials", re.IGNORECASE)
 
 CLI_MISSING_MESSAGE = (
@@ -222,6 +224,8 @@ def path_denial(
         resolved = (p if p.is_absolute() else root / p).resolve()
         if _is_prod_path(resolved):
             return f"{tool_name} path {raw!r}: {_PROD_DENIAL}"
+        if resolved.name.lower() == "owner.key":
+            return f"{tool_name} path {raw!r}: {_OWNER_KEY_DENIAL}"
         if allowed is not None:
             if resolved == allowed and tool_name in (*_PLAN_WRITE_TOOLS, "Read"):
                 continue
@@ -649,6 +653,8 @@ def bash_check(
     if reason:
         return reason, None
     scrubbed = strip_quoted_heredocs(command)
+    if _OWNER_KEY_RE.search(command):
+        return _OWNER_KEY_DENIAL, None
     if cwd is not None:  # the agent's own worktree lives under .mifal/: `cd <cwd>` is fine, so it reads as "."
         for form in sorted({str(cwd), str(cwd.resolve())}, key=len, reverse=True):
             scrubbed = scrubbed.replace(form, ".")

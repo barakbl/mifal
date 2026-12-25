@@ -1,4 +1,5 @@
 import { ClockIcon, ExternalLinkIcon, GitBranchIcon, TriangleAlertIcon, XCircleIcon } from 'lucide-react'
+import { AuthorNote } from '@/features/owner/AuthorNote'
 import { Link } from 'react-router'
 import type { TriageTicket } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format-run'
@@ -49,6 +50,7 @@ export function TriageRow({ ticket, repoName, selected, onToggle, onClose, error
           ) : <span>#{ticket.number}</span>}
           <span className="inline-flex items-center gap-1 tabular-nums"><ClockIcon className="size-3 shrink-0" aria-hidden />{formatRelative(ticket.arrived_at, now)}</span>
         </p>
+        <AuthorNote writtenBy={ticket.written_by} className="mt-0.5" />
         {error && (
           <p role="alert" data-testid="close-row-error" className="relative z-10 mt-1 flex items-start gap-1.5 break-words text-xs text-status-fail-text">
             <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden /><span>{error}</span>

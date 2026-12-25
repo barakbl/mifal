@@ -42,6 +42,8 @@ os.environ["MIFAL_CLAUDE_DIR"] = _scratch("mifal-test-claude-")
 os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 os.environ["MIFAL_BRAIN_DIR"] = _scratch("mifal-test-brain-")
+# No owner key in the tests that are not about it (docs/security.md); the owner-key tests turn it on with `owner_key_on`.
+os.environ["MIFAL_OWNER_KEY"] = "off"
 
 import pytest
 import repo_template

@@ -1,4 +1,5 @@
 import { Hint } from '@/components/hint'
+import { AuthorNote } from '@/features/owner/AuthorNote'
 import { memo, useState, type CSSProperties, type HTMLAttributes, type Ref } from 'react'
 import { Link } from 'react-router'
 import { repoPath, useOptionalRepoId } from '@/lib/repo'
@@ -501,6 +502,8 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
           </span>
         )}
 
+        <AuthorNote writtenBy={card.written_by} className="text-[11px]" />
+        {card.awaiting_ok && <p data-testid="awaiting-ok" className="text-[11px] font-medium text-status-warn-text">Waiting for your OK: move it to Ready here to read it and start it</p>}
         <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
           <Avatar login={card.author} />
           <span className="min-w-0 flex-1 truncate">{card.author ?? 'unknown'}</span>

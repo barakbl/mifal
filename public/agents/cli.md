@@ -16,6 +16,7 @@ commands:
   completion           Print the tab-completion script for a shell (zsh or fish); docs/cli.md has the install steps.
   tui                  Open the full-screen app: board, triage and merged tickets (needs `mifal serve` running).
   help                 Print the agent help of a command, or of every command with --all.
+  open                 Connect your browser to mifal as the owner.
   repo add             Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore).
   repo list            List registered repos.
   repo remove          Unregister a repo (its files, including .mifal/, are left untouched).
@@ -273,6 +274,24 @@ output: text; --markdown: Markdown; --json: {schema, path, help} or, with --all,
 exit: 0 ok, 2 bad usage, 4 no such command
 changes: nothing (read-only)
 example: mifal help --all --markdown
+```
+
+## mifal open
+
+```text
+mifal open [--print] [--dry-run] [--url URL] [--home PATH] [--json]
+Connect your browser to mifal as the owner.
+options:
+  --print          Only print the link; do not open the browser.
+  --dry-run        Print what it would do and change nothing.
+  --url      str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: the link; --json: {schema, url, expires_at}
+exit: 0 ok, 3 mifal serve not reachable, 5 refused (inside a mifal agent, or the owner key is not accepted)
+changes: the server: makes a one-time code (5 minutes, one use); opens your browser at the link
+needs: mifal serve running; not inside a mifal agent
+example: mifal open --print
 ```
 
 ## mifal repo add

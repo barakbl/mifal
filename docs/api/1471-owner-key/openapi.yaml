@@ -1,0 +1,293 @@
+openapi: 3.1.0
+info:
+  title: Owner key
+  version: '1'
+  description: >-
+    Only the owner can pass a gate. Every writing route on the OWNER list (server/src/mifal/api/gates.py) needs one of the
+    security schemes below and answers 401 without it: reason owner_key_needed (no proof) or owner_key_wrong (a bad proof).
+    A call with the header X-Mifal-Agent answers 403 agent_refused. Reading needs no key. A Tailscale login also counts when
+    the request came through mifal's own tailscale serve entry and did not start on this computer.
+    Moving another author's ticket to Ready answers 409 author_confirm once; the caller repeats it with ok_texts.
+security: []
+paths:
+  /api/owner:
+    get:
+      summary: Whether this caller is connected as the owner
+      responses:
+        '200':
+          description: The state of this caller
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerState'}
+              examples:
+                connected:
+                  value: {state: connected, via: browser, local_url: 'http://127.0.0.1:4995'}
+                notConnected:
+                  value: {state: not_connected, via: null, local_url: 'http://127.0.0.1:4995'}
+                keyOff:
+                  value: {state: 'off', via: null, local_url: 'http://127.0.0.1:4995'}
+  /api/owner/codes:
+    post:
+      summary: Make a one-time code that connects a browser (used by mifal open)
+      description: The code works once, for 5 minutes, and only at the address (Host) this request was sent to.
+      security:
+        - ownerSignature: []
+        - ownerCookie: []
+      responses:
+        '201':
+          description: The code and the link that carries it after the hash sign
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerCode'}
+              example:
+                code: q7Yd2mXo4KpR9sTb
+                url: 'http://127.0.0.1:4995/connect#q7Yd2mXo4KpR9sTb'
+                expires_at: '2026-12-25T15:05:00Z'
+        '401': {$ref: '#/components/responses/OwnerNeeded'}
+        '403': {$ref: '#/components/responses/AgentRefused'}
+  /api/owner/connect:
+    post:
+      summary: Connect this browser with a one-time code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: {type: string, minLength: 1, maxLength: 200}
+            example: {code: q7Yd2mXo4KpR9sTb}
+      responses:
+        '200':
+          description: Connected. The session cookie is set (HttpOnly, SameSite=Strict, path /api).
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+              example: mifal_owner_1a2b3c4d=v1.1798210000.c2lnbmF0dXJl; HttpOnly; SameSite=Strict; Path=/api; Max-Age=34560000
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerState'}
+              example: {state: connected, via: browser, local_url: 'http://127.0.0.1:4995'}
+        '403':
+          description: The link was made for another address, or this is the tailnet address
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                wrongHost:
+                  value: {detail: 'error: this link was made for another address. next: open the link that mifal open printed', reason: owner_code_wrong_host}
+                tailnet:
+                  value: {detail: 'error: a browser connects at the local address. next: open http://127.0.0.1:4995', reason: use_local_address}
+        '410':
+          description: The code was used already, is too old or is unknown
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: this link was used already or is too old. next: run mifal open again', reason: owner_code_invalid}
+        '422':
+          description: No code was sent
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'code: Field required'}
+  /api/repos/{repo}/issues/{number}/move:
+    post:
+      summary: Move a ticket. A move to Ready of another author's ticket asks once.
+      security:
+        - ownerSignature: []
+        - ownerCookie: []
+      parameters:
+        - {$ref: '#/components/parameters/Repo'}
+        - {$ref: '#/components/parameters/Number'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: {type: string, enum: [backlog, ready, merge, triage]}
+                workflow: {type: [string, 'null']}
+                before: {type: [integer, 'null']}
+                expect: {type: [object, 'null']}
+                confirm_replace: {type: boolean, default: false}
+                keep_pr: {type: boolean, default: false}
+                hold_sub_tickets: {type: boolean, default: false}
+                ok_texts: {$ref: '#/components/schemas/OkTexts'}
+            example:
+              to: ready
+              workflow: dev
+              ok_texts: {'12': 3f9a1c0b7d2e4f58}
+      responses:
+        '200':
+          description: The board after the move (unchanged)
+          content:
+            application/json:
+              schema: {type: object}
+              example: {}
+        '401': {$ref: '#/components/responses/OwnerNeeded'}
+        '403': {$ref: '#/components/responses/AgentRefused'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/AuthorConfirm'}
+  /api/repos/{repo}/triage/{number}:
+    post:
+      summary: Triage a ticket. With ready, another author's ticket asks once, before anything changes.
+      security:
+        - ownerSignature: []
+        - ownerCookie: []
+      parameters:
+        - {$ref: '#/components/parameters/Repo'}
+        - {$ref: '#/components/parameters/Number'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [board]
+              properties:
+                board: {type: string, minLength: 1, maxLength: 100}
+                priority: {type: string, enum: [low, normal, high], default: normal}
+                labels: {type: array, maxItems: 20, items: {type: string}}
+                autonomy: {type: [integer, 'null'], enum: [1, 2, 3, null]}
+                ready: {type: boolean, default: false}
+                ok_texts: {$ref: '#/components/schemas/OkTexts'}
+            example: {board: dev, priority: normal, labels: [], ready: true, ok_texts: {'12': 3f9a1c0b7d2e4f58}}
+      responses:
+        '200':
+          description: The triage result (unchanged)
+          content:
+            application/json:
+              schema: {type: object}
+              example: {}
+        '401': {$ref: '#/components/responses/OwnerNeeded'}
+        '403': {$ref: '#/components/responses/AgentRefused'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/AuthorConfirm'}
+  /api/repos/{repo}/triage/apply:
+    post:
+      summary: Apply the suggestion of each ticket. With ready, other authors' tickets are asked about in one question, before anything changes.
+      security:
+        - ownerSignature: []
+        - ownerCookie: []
+      parameters:
+        - {$ref: '#/components/parameters/Repo'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [numbers]
+              properties:
+                numbers: {type: array, minItems: 1, maxItems: 200, items: {type: integer}}
+                autonomy: {type: [integer, 'null'], enum: [1, 2, 3, null]}
+                ready: {type: boolean, default: false}
+                ok_texts: {$ref: '#/components/schemas/OkTexts'}
+            example: {numbers: [12, 14], ready: true, ok_texts: {'12': 3f9a1c0b7d2e4f58}}
+      responses:
+        '200':
+          description: The bulk result (unchanged)
+          content:
+            application/json:
+              schema: {type: object}
+              example: {}
+        '401': {$ref: '#/components/responses/OwnerNeeded'}
+        '403': {$ref: '#/components/responses/AgentRefused'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/AuthorConfirm'}
+components:
+  securitySchemes:
+    ownerCookie:
+      type: apiKey
+      in: cookie
+      name: mifal_owner_<key id>
+      description: Set by POST /api/owner/connect. Counts only with an Origin equal to the Host.
+    ownerSignature:
+      type: apiKey
+      in: header
+      name: X-Mifal-Signature
+      description: >-
+        v1.<unix time>.<nonce>.<hex HMAC-SHA256 with the owner key over method, path with query, time, nonce and the SHA-256
+        of the body>. Valid for 60 seconds; a nonce counts once. The key itself is never sent.
+  parameters:
+    Repo: {name: repo, in: path, required: true, schema: {type: string}, example: demo}
+    Number: {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 12}
+  responses:
+    OwnerNeeded:
+      description: No owner proof, or a wrong one
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          examples:
+            needed:
+              value: {detail: 'error: only the owner can do this. next: reload this page and connect this browser, or run mifal open', reason: owner_key_needed}
+            wrong:
+              value: {detail: 'error: this owner session is not valid any more. next: reload this page and connect this browser, or run mifal open', reason: owner_key_wrong}
+    AgentRefused:
+      description: The call comes from a mifal agent
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {detail: 'error: a mifal agent may not do this. next: ask the person to do it', reason: agent_refused}
+    NotFound:
+      description: No such repo, workflow or ticket
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {detail: 'repo ''demo'' not found'}
+    AuthorConfirm:
+      description: Another author wrote the ticket and its current text has no OK yet (author_confirm). The other 409 reasons of the route stay as they are, without tickets.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AuthorConfirm'}
+          example:
+            detail: 'Written by @octocat, not you. Read it, then confirm to start it.'
+            reason: author_confirm
+            tickets:
+              - {number: 12, title: Add a dark theme, author: octocat, bot: false, text_sha: 3f9a1c0b7d2e4f58, excerpt: 'The page is too bright at night.'}
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    OwnerState:
+      type: object
+      required: [state, via, local_url]
+      properties:
+        state: {type: string, enum: [connected, not_connected, 'off'], description: 'off: MIFAL_OWNER_KEY=off, every caller passes and the UI shows a warning'}
+        via: {type: [string, 'null'], enum: [browser, tailscale, cli, null]}
+        local_url: {type: string, description: Where a browser on this computer connects}
+    OwnerCode:
+      type: object
+      required: [code, url, expires_at]
+      properties:
+        code: {type: string}
+        url: {type: string}
+        expires_at: {type: string}
+    OkTexts:
+      type: object
+      description: Ticket number to the text_sha that the person was shown. A text that changed since is asked again.
+      additionalProperties: {type: string}
+    AuthorConfirm:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+        tickets:
+          type: array
+          items:
+            type: object
+            required: [number, title, author, bot, text_sha, excerpt]
+            properties:
+              number: {type: integer}
+              title: {type: string}
+              author: {type: string}
+              bot: {type: boolean}
+              text_sha: {type: string}
+              excerpt: {type: string, description: The start of the body as plain text}

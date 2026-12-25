@@ -15,6 +15,7 @@ export const REVIEW_KIND_LABEL: Record<ReviewKind, string> = {
   not_done: 'Not done?',
   screenshots: 'Screenshots?',
   no_change: 'Nothing changed?',
+  text_changed: 'Ticket text changed',
   web_access: 'Web access',
   more_time: 'More time',
 }
@@ -55,6 +56,17 @@ export const NO_CHANGE_CHOICES = [
   { value: 'ticket_changed', label: 'The ticket changed', hint: 'You edited the ticket. The reviews run again and read the new text.' },
   { value: 'stop', label: 'Stop', hint: 'The run ends as failed with the findings left. Send back works on it.' },
 ] as const
+
+/** The answers of a "ticket text changed" review (#1471): only the owner, in mifal, answers it. */
+export const TEXT_CHANGED_CHOICES = [
+  { value: 'new', label: 'Go on with the new text', hint: 'The next steps read the text as it is now, and are told what changed.' },
+  { value: 'old', label: 'Go on with the old text', hint: 'The next steps read the text you said OK to. This change is not asked about again.' },
+  { value: 'stop', label: 'Stop', hint: 'The run ends.' },
+] as const
+
+export function textChangedLabel(value: string | undefined): string | null {
+  return TEXT_CHANGED_CHOICES.find((c) => c.value === value)?.label ?? null
+}
 
 export function noChangeLabel(value: string | undefined): string | null {
   return NO_CHANGE_CHOICES.find((c) => c.value === value)?.label ?? null
@@ -147,7 +159,7 @@ export function canSkip(kind: ReviewKind, items: { id: string }[] | undefined): 
 export function hasContent(kind: ReviewKind, draft: ReviewDraft, items?: { id: string }[]): boolean {
   if (canSkip(kind, items)) return true
   if (kind === 'environment' || kind === 'web_access') return true // an empty answer means "retry"; web access: the choices are the answer
-  if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done' || kind === 'screenshots' || kind === 'no_change') return !!draft.answers[0]?.trim() // one of the three choices
+  if (kind === 'ticket_changed' || kind === 'overlap' || kind === 'not_done' || kind === 'screenshots' || kind === 'no_change' || kind === 'text_changed') return !!draft.answers[0]?.trim() // one of the three choices
   return draft.note.trim() !== '' || (kind === 'questions' && draft.answers.some((a) => a.trim() !== ''))
 }
 

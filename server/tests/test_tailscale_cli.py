@@ -43,7 +43,7 @@ def patch(monkeypatch, fake):
     monkeypatch.setattr(cli.service, "write_server_file", lambda *a, **k: None)
     monkeypatch.setattr(cli.service, "clear_server_file", lambda *a, **k: None)
     monkeypatch.setattr(cli.service, "raise_open_file_limit", lambda: None)
-    for env in (tailscale.NAME_ENV, tailscale.LOGINS_ENV):
+    for env in (tailscale.NAME_ENV, tailscale.LOGINS_ENV, tailscale.IPS_ENV):
         monkeypatch.delenv(env, raising=False)
     monkeypatch.delenv("MIFAL_BIND_HOST", raising=False)
     return started
@@ -55,7 +55,11 @@ def test_ui_tailscale_serves_and_saves_the_setting(monkeypatch):
     res = runner.invoke(cli.app, ["serve", "--tailscale"])
     assert res.exit_code == 0, res.output
     assert "https://mac.t.ts.net:8443" in res.output
-    assert ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:4995"] in fake.calls
+    from mifal import owner_key
+    from mifal.home import home_dir
+
+    secret = owner_key.load_or_create(home_dir())[1]  # the target carries the secret path (docs/security.md)
+    assert ["tailscale", "serve", "--bg", "--https=8443", f"http://127.0.0.1:4995/_ts/{secret}"] in fake.calls
     assert started and started[0]["host"] == "127.0.0.1"
     assert load_global_settings(open_home()).tailscale_serve is True
     import os

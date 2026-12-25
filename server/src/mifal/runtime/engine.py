@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import challenges, disk, features, lab, lab_trial, ticket_questions
+from .. import challenges, disk, features, lab, lab_trial, ticket_ok, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -926,6 +926,23 @@ class Runtime:
         base = self.index.latest_for_issue(number)
         return base is not None and base.pr is not None and base.pr.state in ("merged", "closed")
 
+    def _pin_text(self, kind: RunKind, issue: GhIssueDetail | None, resume: RunRecord | None) -> GhIssueDetail | None:
+        """Every run reads the title and body the owner said OK to, never the live text of another author's ticket
+        (docs/security.md). The safety net: a new issue run for another author's ticket that has no OK is refused."""
+        if issue is None:
+            return None
+        viewer = ticket_ok.cached_viewer(self)
+        if not ticket_ok.is_other_author(issue.author, viewer):
+            return issue
+        if ticket_ok.get(self.engine, issue.number) is None:
+            if kind == "issue" and resume is None:
+                raise MoveRefused(
+                    "author_confirm", f"Written by @{issue.author}, not you. Read it, then confirm to start it.",
+                    tickets=[ticket_ok.facts(issue, viewer)],
+                )
+            return issue
+        return ticket_ok.pinned(self.engine, issue)
+
     def create_run(
         self, kind: RunKind, ticket: str, issue: GhIssueDetail | None = None, *, workflow_id: str | None = None,
         feedback: FeedbackRef | None = None, reset: bool = False, replace_ok: bool = False,
@@ -939,6 +956,7 @@ class Runtime:
         ValueError("nothing to resume")."""
         if kind == "issue" and resume is None and ticket.isdigit() and umbrella_mod.is_umbrella_issue(self, int(ticket)):
             raise ValueError(f"#{ticket} is an umbrella: it never runs, its sub-tickets do")
+        issue = self._pin_text(kind, issue, resume)
         seq = self.paths.next_seq(ticket)
         version: int | None = None
         graph: WorkflowGraph | None = None
@@ -3121,6 +3139,7 @@ class Runtime:
             owner = self._owner_of(number)
             if owner is not None and owner != workflow_id:
                 raise IssueClaimedElsewhere(owner)
+            await self.author_gate(await self._start_numbers(gh, number), req.ok_texts)  # before any change on GitHub or here
             if meta.type == net_intake.NET_WORKFLOW_TYPE:  # a move onto the Safety net board starts the net (#697)
                 try:
                     await net_intake.start_for_issue(self, gh, number)
@@ -3157,6 +3176,39 @@ class Runtime:
                 )
         self.bus.board()
         return workflow_id
+
+    async def _start_numbers(self, gh: Any, number: int) -> list[int]:
+        """The tickets a move to Ready starts: the ticket, or the open sub-tickets of an umbrella."""
+        if not umbrella_mod.is_umbrella_issue(self, number):
+            return [number]
+        subs = await asyncio.to_thread(gh.list_sub_issues, number)
+        return [sub.number for sub in subs if sub.state == "open"]
+
+    async def author_gate(self, numbers: list[int], ok_texts: dict[str, str] | None = None) -> None:
+        """Another author's ticket needs the owner's OK for its current text before it starts (docs/security.md). Raises
+        `MoveRefused("author_confirm", tickets=[...])` for the tickets that have none; the caller repeats with `ok_texts`
+        (ticket number -> the `text_sha` it was shown). A text that changed since is asked again. Stores the OK of the
+        rest. Nothing on GitHub or in the board changes here. The owner's own tickets are not asked."""
+        gh = self.ports.github
+        if gh is None or not numbers:
+            return
+        viewer = await asyncio.to_thread(ticket_ok.cached_viewer, self)
+        ask: list[Any] = []
+        accept: list[Any] = []
+        for n in numbers:
+            issue = await asyncio.to_thread(gh.get_issue, n)
+            if not ticket_ok.needs_ok(self.engine, issue, viewer):
+                continue
+            shown = (ok_texts or {}).get(str(n))
+            (accept if shown == ticket_ok.text_sha(issue.title, issue.body) else ask).append(issue)
+        if ask:
+            raise MoveRefused(
+                "author_confirm", "Written by " + ", ".join(f"@{i.author}" for i in ask) + ", not you. Read it, then confirm to start it.",
+                tickets=[ticket_ok.facts(i, viewer) for i in ask],
+            )
+        for issue in accept:
+            ticket_ok.store(self.engine, issue)
+            log.info("#%s: the owner said OK to the text written by @%s", issue.number, issue.author)
 
     async def _move_in_merge_line(self, number: int, req: MoveIssueRequest) -> str | None:
         """`to: merge`: a reorder inside the merge line (docs/merge-stage.md). Raises `MoveRefused` (`in_turn`,
@@ -3374,6 +3426,8 @@ class Runtime:
         record, step = self._waiting_run(number, only_step)
         answers = [a.strip() for a in req.answers]
         note = req.note.strip()
+        if step.review.kind == "text_changed" and source != "ui":  # only the owner, in mifal, decides which text a run reads
+            raise PermissionError("only the owner in mifal decides which text of the ticket the run reads")
         if step.review.kind == "more_time":  # #1405: only a person in mifal gives a step more time
             if source != "ui":
                 raise PermissionError("only a person gives a step more time")

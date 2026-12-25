@@ -19,7 +19,7 @@ from typing import Any
 from sqlmodel import Session, col, select
 
 from .models import HAIKU as _M_HAIKU
-from . import regression
+from . import regression, ticket_ok
 from .runtime import states
 from .db import IssueRow, TriageRow
 from .runtime.ports import AgentRequest, AgentResult, GhIssue, TraceEntry
@@ -563,6 +563,7 @@ def list_tickets(
     items: list[TriageTicket] = []
     recent: list[RecentTriage] = []
     waiting = 0
+    viewer = ticket_ok.cached_viewer(rt)
     with Session(rt.engine) as s:
         issues = {i.number: i for i in s.exec(select(IssueRow)).all()}
         rows = s.exec(select(TriageRow).order_by(TriageRow.arrived_at, TriageRow.number)).all()  # type: ignore[arg-type]
@@ -578,6 +579,7 @@ def list_tickets(
                     continue
                 items.append(TriageTicket(
                     repo=repo, number=row.number, title=issue.title, url=issue.url, author=issue.author,
+                    written_by=ticket_ok.written_by_model(issue.author, viewer),
                     labels=[x for x in json.loads(issue.labels_json) if not x.startswith("mifal:")],
                     arrived_at=_aware(row.arrived_at), suggestion=_suggestion_of(row),
                 ))
@@ -628,7 +630,7 @@ def _result(row: TriageRow, now: datetime) -> TriageResult:
 
 async def triage_one(
     rt: Any, number: int, board: str, priority: str, labels: list[str], *, batch: str | None = None,
-    autonomy: int | None = None, ready: bool = False,
+    autonomy: int | None = None, ready: bool = False, ok_texts: dict[str, str] | None = None,
 ) -> TriageResult:
     """Assign `board`, `priority` and `labels` to an untriaged ticket (the claim label and the labels go to GitHub,
     the ticket lands in the board's Backlog; no run starts). A GitHub failure leaves the ticket untriaged. With `ready`
@@ -652,6 +654,8 @@ async def triage_one(
         raise TriageError(422, f"{board!r} is not an active board", "bad_board")
     if run_decides(rt, number, arrived_at):
         raise TriageError(409, f"#{number} already has a run", "moved_on")
+    if ready:  # another author's ticket asks the owner first, before anything changes (docs/security.md)
+        await rt.author_gate([number], ok_texts)
     added = [x for x in labels if x not in had]
     try:
         if added:
@@ -692,7 +696,7 @@ async def triage_one(
     rt.bus.triage()
     if ready:
         try:
-            await rt.move_issue(number, MoveIssueRequest(to="ready", workflow=board))
+            await rt.move_issue(number, MoveIssueRequest(to="ready", workflow=board, ok_texts=ok_texts or {}))
         except Exception as exc:  # noqa: BLE001 - the triage stands; the caller is told the move failed
             log.warning("triage: #%s is triaged but could not move to Ready: %s", number, exc)
             with Session(rt.engine) as s:  # still in Backlog: undo works as for a plain save
@@ -757,11 +761,17 @@ async def close_one(
     return result
 
 
-async def apply_suggestions(rt: Any, numbers: list[int], autonomy: int | None = None, ready: bool = False) -> BulkApplyResult:
+async def apply_suggestions(
+    rt: Any, numbers: list[int], autonomy: int | None = None, ready: bool = False, ok_texts: dict[str, str] | None = None,
+) -> BulkApplyResult:
     """Triage each ticket onto its stored suggestion (priority normal, no labels), as one batch. A ticket without a
     suggestion, or one that is refused, is skipped with its reason. `autonomy` (issue #623) sets one level on every
     ticket; without it each ticket gets the level its suggestion carries."""
     out = BulkApplyResult(batch=uuid.uuid4().hex[:12])
+    if ready:  # one question for every ticket of another author, before any ticket changes
+        with Session(rt.engine) as s:
+            todo = [n for n in dict.fromkeys(numbers) if (r := s.get(TriageRow, n)) is not None and r.state == "untriaged" and _suggestion_of(r) is not None]
+        await rt.author_gate(todo, ok_texts)
     for number in dict.fromkeys(numbers):
         with Session(rt.engine) as s:
             row = s.get(TriageRow, number)
@@ -774,7 +784,7 @@ async def apply_suggestions(rt: Any, numbers: list[int], autonomy: int | None = 
             out.skipped.append(TriageSkipped(number=number, reason="no suggestion"))
         else:
             try:
-                await triage_one(rt, number, suggestion.board, "normal", [], batch=out.batch, autonomy=autonomy if autonomy is not None else suggestion.autonomy, ready=ready)
+                await triage_one(rt, number, suggestion.board, "normal", [], batch=out.batch, autonomy=autonomy if autonomy is not None else suggestion.autonomy, ready=ready, ok_texts=ok_texts)
                 out.applied.append(number)
             except TriageError as exc:
                 out.skipped.append(TriageSkipped(number=number, reason=exc.detail))

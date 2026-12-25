@@ -15,7 +15,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from .runtime.states import is_active, is_executing, is_failed_or_cancelled, is_live, needs_run_record, is_failed_ticket, ticket_state
-from . import flaky, merge_summary
+from . import flaky, merge_summary, ticket_ok
 from . import sandbox as sandbox_mod
 from .config import Project
 from .db import IssueRow, RunRow
@@ -661,6 +661,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     if version is None:
         raise WorkflowInactive(workflow_id)
     status = runtime.status()
+    viewer = ticket_ok.cached_viewer(runtime)
+    confirmed = ticket_ok.confirmed_numbers(engine)
     graph = version.graph
     from . import prod_verify
 
@@ -862,6 +864,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 state=issue.state,  # type: ignore[arg-type]
                 labels=labels,
                 author=issue.author,
+                written_by=ticket_ok.written_by_model(issue.author, viewer),
+                awaiting_ok=column_id == "ready" and row is None and issue.number not in confirmed and ticket_ok.is_other_author(issue.author, viewer),
                 assignees=json.loads(issue.assignees_json),
                 created_at=issue.created_at,
                 updated_at=issue.updated_at,

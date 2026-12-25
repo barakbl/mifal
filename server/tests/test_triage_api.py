@@ -25,6 +25,9 @@ class TriageStub(StubRuntime):
         self.engine = args[1]
         self.triage_clock = lambda: NOW
 
+    async def author_gate(self, numbers: list[int], ok_texts: dict[str, str] | None = None) -> None:
+        pass  # every ticket here is the owner's own
+
     async def claim_issue(self, number: int, workflow_id: str) -> None:
         await super().claim_issue(number, workflow_id)
         self._set(number, workflow_id)

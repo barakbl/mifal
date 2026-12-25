@@ -651,6 +651,13 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "**ticket_changed** (you edited the ticket; the reviews run again and read the new text) or **stop** (the "
             "run ends as failed with the findings left). Reply with one of these words."
         )
+    elif review.kind == "text_changed":
+        parts.append("The title or the description of this ticket (written by somebody else) changed after the owner said OK to it:")
+        parts.append(review.change_md or "_The change could not be shown._")
+        parts.append(
+            "Only the owner decides, in mifal: **new** (go on with the new text), **old** (go on with the text that was "
+            "confirmed) or **stop** (the run ends)."
+        )
     elif review.kind == "web_access":
         parts.append("The agent stopped because it needs to read these hosts:")
     elif review.kind == "questions":

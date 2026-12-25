@@ -363,6 +363,7 @@ _REVIEW_PHRASE: dict[str, str] = {
     "verify": "check the result",
     "approval": "approve or reject",
     "ticket_changed": "the ticket changed; decide how to go on",
+    "text_changed": "the text of another author's ticket changed after your OK; go on with the new text, the old text, or stop",
     "overlap": "this ticket overlaps another; decide how to go on",
     "studio": "review the design",
     "net": "review the safety net",

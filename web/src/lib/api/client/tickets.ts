@@ -36,6 +36,7 @@ import type {
   UpdateIssueRequest,
   WebAnswerRequest,
 } from '../types'
+import { withAuthorConfirm } from './author'
 import { HttpError, enc, r, req } from './http'
 
 export const ticketsApi = {
@@ -53,7 +54,10 @@ export const ticketsApi = {
   grillQuestions: (repo: string, body: GrillQuestionsRequest) => req<GrillQuestionsResponse>('POST', r(repo, '/grill/questions'), body),
   grillResearch: (repo: string, body: GrillResearchRequest) => req<GrillResearchResponse>('POST', r(repo, '/grill/research'), body),
   grillFinish: (repo: string, body: GrillFinishRequest) => req<GrillFinishResponse>('POST', r(repo, '/grill/finish'), body),
-  moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
+  moveIssue: (repo: string, n: number, body: MoveIssueRequest) => {
+    const send = (b: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), b)
+    return body.to === 'ready' ? withAuthorConfirm(body, send) : send(body) // another author's ticket asks once
+  },
   /** a ticket's own level (null = the board default) and the level that applies */
   getIssueAutonomy: (repo: string, n: number) => req<IssueAutonomy>('GET', r(repo, `/issues/${n}/autonomy`)),
   setIssueAutonomy: (repo: string, n: number, level: Autonomy | null) =>

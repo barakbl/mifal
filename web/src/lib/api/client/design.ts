@@ -42,7 +42,7 @@ import type {
   StudioJob,
   StudioState,
 } from '../types'
-import { HttpError, enc, r, req } from './http'
+import { HttpError, enc, ownerFetch, r, req } from './http'
 
 export const designApi = {
   /** the design acceptance of a design umbrella: its state, flows, findings and screenshot files */
@@ -55,7 +55,7 @@ export const designApi = {
   refreshDesignProfile: (repo: string) => req<DesignProfileState>('POST', r(repo, '/design/profile/refresh')),
   /** The image goes as the raw request body (no multipart): 415 not an image, 413 over 5 MB, 409 eight already */
   uploadProfileScreenshot: async (repo: string, file: File): Promise<ProfileScreenshot> => {
-    const res = await fetch(r(repo, `/design/profile/screenshots?name=${enc(file.name)}`), {
+    const res = await ownerFetch(r(repo, `/design/profile/screenshots?name=${enc(file.name)}`), {
       method: 'POST', headers: { 'Content-Type': file.type }, body: file,
     })
     if (!res.ok) {
@@ -93,7 +93,7 @@ export const designApi = {
     req<{ ids: string[] }>('DELETE', r(repo, `/issues/${n}/design/published/${enc(option)}/${enc(version)}`)),
   /** the ZIP of a version: the file and the name the server gave it */
   downloadDemoZip: async (repo: string, n: number, option: string, version: string): Promise<{ blob: Blob; name: string }> => {
-    const res = await fetch(r(repo, `/issues/${n}/design/publish`), {
+    const res = await ownerFetch(r(repo, `/issues/${n}/design/publish`), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ option, version, mode: 'zip' }),
     })
     if (!res.ok) {

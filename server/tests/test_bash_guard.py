@@ -142,3 +142,12 @@ def test_no_worktree_known_judges_the_text() -> None:
 def test_a_climb_out_of_the_worktree_says_so_not_that_prod_is_private(tree: Path) -> None:
     got = deny("ls ../../../../..", tree, "server/src/mifal")
     assert got is not None and got.startswith("This path leaves your worktree.") and "private to the operator" not in got
+
+
+def test_the_owner_key_is_closed_to_the_shell_and_the_file_tools(tmp_path: Path) -> None:
+    from mifal.runtime.agent_sdk import path_denial
+
+    got, _ = bash_check("cat ~/.mifal/owner.key", tmp_path)
+    assert got is not None and "owner.key" in got
+    denied = path_denial("Read", {"file_path": str(tmp_path / "owner.key")}, tmp_path)
+    assert denied is not None and "owner.key" in denied

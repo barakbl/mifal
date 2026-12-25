@@ -246,6 +246,9 @@ other comment and review as it reads them, so on a public repo a stranger's comm
 Issues are taken only from `auto_take_authors` (multiple nodes) or when moved to Ready by hand, so a stranger's issue
 does nothing until someone with access moves it. A payload without `author_association` (not github.com) is kept.
 
+From #1471 the move to Ready of another author's ticket also asks the owner once and stores the text that was confirmed; the start
+label on GitHub alone does not start it (`docs/security.md`, "Who wrote the ticket").
+
 ## After merge: the Prod verify node
 
 The editor has an **After merge** section below the End node with one `prod_verify` node (`suites`, `wait_s`, `on_failure`).

@@ -87,6 +87,10 @@ def test_the_root_help_explains_json():
 class FakeBoardClient:
     repo = "o-r"
 
+    def post_global(self, path: str, body: Any = None) -> Any:
+        assert path == "/api/owner/codes"
+        return {"code": "abc", "url": "http://127.0.0.1:4995/connect#abc", "expires_at": "2026-12-25T15:05:00Z"}
+
     def get(self, path: str) -> Any:
         if path == "/workflows":
             return [{"meta": {"id": "default", "active_version": 1}, "counts": {"ready": 1}}]
@@ -252,6 +256,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
     subprocess.run(["git", "remote", "add", "origin", "https://github.com/acme/proj.git"], cwd=root, capture_output=True)  # `brain remember` names the repo
     return [
         (["version"], {"version": cli.__version__}),
+        (["open", "--print"], {"url": "http://127.0.0.1:4995/connect#abc"}),
         (["report", "time"], {"tickets": []}),
         (["service", "install"], {"ok": True, "lines": ["installed"]}),
         (["service", "uninstall", "--yes"], {"ok": True}),

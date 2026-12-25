@@ -14,6 +14,7 @@ from sqlmodel import Session, select
 
 from . import origin
 from .states import is_active, is_failed_or_cancelled
+from .. import ticket_ok
 from ..config import Project
 from ..db import FollowUp, HandledReview, IssueRow, utcnow
 from ..schemas import AnswerReviewRequest, FeedbackRef, MoveIssueRequest, WorkflowMeta, WorkflowVersion
@@ -585,7 +586,9 @@ class Syncer:
                 comments = GhIssueDetail.model_validate_json(path.read_text(encoding="utf-8")).comments
             except (OSError, ValueError):
                 pass
-            atomic_write(path, project_redactor(self.rt.project).text(GhIssueDetail(**issue.model_dump(), comments=comments).model_dump_json(indent=1)))
+            detail = GhIssueDetail(**issue.model_dump(), comments=comments)
+            detail = ticket_ok.pinned(self.rt.engine, detail)  # another author's text stays the OK'd one
+            atomic_write(path, project_redactor(self.rt.project).text(detail.model_dump_json(indent=1)))
 
     async def _queue_ready(
         self, gh: GitHub, issues: list[GhIssue], active: dict[str, tuple[WorkflowMeta, WorkflowVersion]]
@@ -652,10 +655,28 @@ class Syncer:
             if await self._start_run(gh, issue.number, workflow_id, latest):
                 free -= 1
 
+    async def _author_ok(self, detail: GhIssueDetail) -> bool:
+        """The start label of another author's ticket does not start it by itself (docs/security.md): it waits for the
+        owner's OK in mifal (the card says so). Authors in `auto_take_authors` start as before, and their text is stored
+        now. The owner's own tickets are not asked."""
+        viewer = await asyncio.to_thread(ticket_ok.cached_viewer, self.rt)
+        if not ticket_ok.is_other_author(detail.author, viewer):
+            return True
+        if await asyncio.to_thread(ticket_ok.get, self.rt.engine, detail.number) is not None:
+            return True  # an OK exists: the run reads that text, and a change asks the owner (`text_changed`)
+        allowed = list(load_settings(self.rt.project).auto_take_authors)
+        if allowed and may_auto_take(detail.author, allowed):
+            await asyncio.to_thread(ticket_ok.store, self.rt.engine, detail, f"auto_take:{detail.author}")
+            return True
+        log.info("#%s was written by @%s: it waits for the owner's OK", detail.number, detail.author)
+        return False
+
     async def _start_run(self, gh: GitHub, number: int, workflow_id: str, latest: object) -> bool:
         from .engine import WorkflowInactive
 
         detail = await asyncio.to_thread(gh.get_issue, number)
+        if not await self._author_ok(detail):
+            return False
         reset = latest is not None and is_failed_or_cancelled(getattr(latest, "status", None))
         if latest is not None and getattr(latest, "status", None) == "succeeded":
             log.info("#%s: its last run succeeded; the new run continues on the branch (sync never resets it)", number)

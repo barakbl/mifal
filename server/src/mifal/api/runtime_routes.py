@@ -44,6 +44,7 @@ from ..runtime.engine import (
     TimeNotAllowed,
     WorkflowInactive,
 )
+from .. import ticket_ok
 from ..workflows import WorkflowNotFound
 from ..runtime.paths import (
     AGENTS_DIR,
@@ -326,6 +327,8 @@ async def get_issue(number: IssueParam, request: Request) -> IssueDetail:
         cached = _issue_from_cache(_engine(request), number)
         detail.blocked_by = cached.blocked_by if cached else []
     _fill_umbrella(detail, runtime, _engine(request), _project(request))
+    viewer = await asyncio.to_thread(ticket_ok.cached_viewer, runtime)
+    detail.written_by = ticket_ok.written_by_model(detail.author, viewer)
     detail.merge_summary = _issue_merge_summary(_engine(request), number)
     return detail
 

@@ -18,7 +18,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any, TextIO
 
-from . import cli_json
+from . import cli_json, owner_key
 from .runtime.states import is_cancelled_or_interrupted, is_finished
 
 #: at most one `--trace` line this often (seconds)
@@ -91,9 +91,10 @@ def resolve_repo(repos: list[tuple[str, str]], cwd: Path, explicit: str | None =
 
 
 class Client:
-    def __init__(self, base_url: str, repo: str) -> None:
+    def __init__(self, base_url: str, repo: str, home: Path | None = None) -> None:
         self.base = base_url.rstrip("/")
         self.repo = repo
+        self.home = home  # whose owner key signs the writing calls (default: $MIFAL_HOME or ~/.mifal)
 
     def _url(self, path: str) -> str:
         return f"{self.base}/api/repos/{urllib.parse.quote(self.repo)}{path}"
@@ -105,6 +106,10 @@ class Client:
         """GET a path outside the repo prefix, e.g. `/api/time-report?last=5`."""
         return self._send("GET", f"{self.base}{path}", None)
 
+    def post_global(self, path: str, body: Any = None) -> Any:
+        """POST a path outside the repo prefix, e.g. `/api/owner/codes`."""
+        return self._send("POST", f"{self.base}{path}", body)
+
     def _open(self, method: str, url: str, body: Any, accept: str, timeout: float) -> bytes:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
@@ -113,6 +118,7 @@ class Client:
             req.add_header("X-Mifal-Agent", "1")  # the server refuses the owner-only routes of the Challenger
         if data is not None:
             req.add_header("Content-Type", "application/json")
+        self._sign(req, method, url, data)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return resp.read()
@@ -120,6 +126,18 @@ class Client:
             raise _api_error(exc) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise ServerUnreachable(str(getattr(exc, "reason", exc)), self.base) from exc
+
+    def _sign(self, req: urllib.request.Request, method: str, url: str, data: bytes | None) -> None:
+        """Prove that this is the owner on a writing call: sign it with the key of this home (the key itself is never
+        sent). Inside a mifal agent the key is never read: the call goes without a proof and the server refuses it."""
+        if method.upper() in ("GET", "HEAD", "OPTIONS") or os.environ.get("MIFAL_AGENT") == "1":
+            return
+        key = owner_key.read_key(owner_key.home_path(self.home))
+        if key is None:
+            return
+        parts = urllib.parse.urlsplit(url)
+        target = urllib.parse.unquote(parts.path) + (f"?{parts.query}" if parts.query else "")
+        req.add_header(owner_key.SIGNATURE_HEADER, owner_key.sign_request(key, method, target, data or b""))
 
     def _send(self, method: str, url: str, body: Any) -> Any:
         raw = self._open(method, url, body, "application/json", REQUEST_TIMEOUT_S)
@@ -249,6 +267,10 @@ def review_lines(step: dict[str, Any], indent: str = "  ") -> list[str]:
         if review.get("coder_says"):
             lines.append(f"{indent}the Coder says: {_one_line(review['coder_says'], 400)}")
         lines.append(f"{indent}answers: accept (needs --note), again, ticket_changed, stop")
+    if kind == "text_changed":  # #1471: the ticket of another author changed after the owner's OK
+        if review.get("change_md"):
+            lines.append(f"{indent}what changed: {_one_line(review['change_md'], 400)}")
+        lines.append(f"{indent}answers: new, old, stop (only the owner, in mifal; refused inside a mifal agent)")
     for i, q in enumerate(review.get("questions") or [], 1):
         lines.append(f"{indent}{i}. {_one_line(q, 400)}")
     return lines
