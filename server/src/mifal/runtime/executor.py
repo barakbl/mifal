@@ -1648,7 +1648,8 @@ class RunExecutor(StepTimeMixin):
         confirmed = self._confirmed_groups(coder)
         if repeated:
             return repeated + [g for g in confirmed if not any(g is r for r in repeated)]
-        if self._earlier_no_change_round(coder) is None:
+        prior = self._earlier_no_change_round(coder)
+        if prior is None or self._round_join(prior) is None:  # no earlier round, or it answered a failed check, not a review
             return [] if self._only_picture_findings(confirmed) else confirmed  # a first answer to pictures: re-review
         if confirmed:
             return confirmed  # the second round on the same commit: ask, whatever the words of the finding

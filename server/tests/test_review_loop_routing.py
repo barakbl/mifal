@@ -380,6 +380,24 @@ def test_a_reworded_picture_finding_in_the_second_round_still_goes_to_the_owner_
     run(main())
 
 
+def test_an_earlier_no_change_round_that_answered_a_failed_check_is_not_a_second_round_on_findings():
+    """#1485: the Coder said "nothing to change" to a flaky check, then a first UI finding arrives: re-review, no question."""
+    from types import SimpleNamespace
+
+    from mifal.runtime.executor import RunExecutor
+
+    group = SimpleNamespace(finding=SimpleNamespace(severity="should_fix", summary="x", file=None, line=None))
+    prior = SimpleNamespace(id="check-round")
+    me = SimpleNamespace(
+        _repeated_groups=lambda c: [],
+        _confirmed_groups=lambda c: [group],
+        _earlier_no_change_round=lambda c: prior,
+        _round_join=lambda c: None if c is prior else object(),  # the earlier round answered a check, not a join
+        _only_picture_findings=lambda gs: True,
+    )
+    assert RunExecutor._no_change_findings(me, SimpleNamespace(id="now")) == []
+
+
 def test_an_accepted_should_fix_finding_is_marked_not_confirmed_so_the_join_no_longer_counts_it():
     """#1485: "accept" in the Nothing changed? question covers should-fix findings too, or the owner is asked again."""
     from types import SimpleNamespace
