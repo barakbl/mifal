@@ -1,7 +1,7 @@
 // The rules of the "New experiment" wizard (#1423): steps, checks, summaries, request bodies, a draft read back into the form and the
 // text kept while the owner is away. Pure: Wizard.tsx only renders. The limits are those of server/src/mifal/lab.py (limits.json).
 import { friendlyModel, OPUS, SONNET } from '@/lib/models'
-import type { LabBlocks, LabExperimentDetail } from '@/lib/api/types'
+import type { LabBlocks, LabExperimentDetail, LabSides, LabWhyKey } from '@/lib/api/types'
 import { effortName } from './lib'
 import limits from './limits.json'
 
@@ -90,6 +90,27 @@ export interface WizardForm {
   /** the step the owner is on, and the furthest one reached */
   at: number
   max: number
+  /** #1462: the reasons mifal gave for the parts it filled in from a question; a reason goes when its field is edited. Never sent. */
+  why?: Partial<Record<LabWhyKey, string>>
+}
+
+/** The step each reason is shown on, and the fields whose edit removes it. */
+export const WHY_STEP: Record<LabWhyKey, StepId> = { blocks: 'sides', h1: 'expect', h0: 'expect', min_difference: 'expect', tickets: 'size', budget: 'size' }
+const WHY_OF_FIELD: Partial<Record<keyof WizardForm, LabWhyKey>> = {
+  field: 'blocks', model: 'blocks', effort: 'blocks', a: 'blocks', b: 'blocks', h1: 'h1', h0: 'h0', min_difference: 'min_difference', tickets: 'tickets', budget_usd: 'budget',
+}
+
+/** `patch` is an edit by the owner: the reasons of the fields it touches go. */
+export function withoutWhy(f: WizardForm, patch: Partial<WizardForm>): Partial<WizardForm> {
+  if (!f.why) return patch
+  const gone = new Set(Object.keys(patch).map((k) => WHY_OF_FIELD[k as keyof WizardForm]).filter(Boolean))
+  if (gone.size === 0) return patch
+  return { ...patch, why: Object.fromEntries(Object.entries(f.why).filter(([k]) => !gone.has(k as LabWhyKey))) }
+}
+
+/** The reasons that are still there for one step, in the order of the form. */
+export function whyOf(f: WizardForm, step: StepId): { key: LabWhyKey; text: string }[] {
+  return (Object.keys(WHY_STEP) as LabWhyKey[]).filter((k) => WHY_STEP[k] === step && f.why?.[k]).map((k) => ({ key: k, text: f.why![k]! }))
 }
 
 export function blank(): WizardForm {
@@ -355,7 +376,9 @@ function readNewChange(f: WizardForm, c: NonNullable<LabExperimentDetail['change
  * form has one for both sides. A replication is read as far as it goes: only its budget can change. `bare` skips the sides, for a
  * repeat that asks only the budget and never shows them.
  */
-export function fromDraft(d: LabExperimentDetail, ended = false, bare = false): WizardForm | null {
+export type PlanLike = Pick<LabExperimentDetail, 'mode' | 'replicates' | 'self_check' | 'tickets' | 'budget_usd' | 'question' | 'background' | 'h1' | 'h0' | 'main_measure' | 'min_difference' | 'change' | 'sides' | 'missing'>
+
+export function fromDraft(d: PlanLike, ended = false, bare = false): WizardForm | null {
   if (d.mode !== 'trial') return null
   const f = blank()
   const self = !!d.self_check
@@ -398,6 +421,27 @@ export function fromDraft(d: LabExperimentDetail, ended = false, bare = false): 
   f.at = gap < 0 ? all.length - 1 : gap
   f.max = f.at
   return f
+}
+
+// -- A plan drafted from a question (#1462) ------------------------------------------------------------------------------------
+
+/**
+ * The form for the plan mifal drafted from a question, opened on its last step with the reasons. Null when the form cannot hold the plan
+ * without changing it: model and effort together, a measure the form does not know, sides that differ in more than the change, or a value
+ * the form refuses (`firstBad`). `fromDraft` decides what the form can read. Such a plan is shown as facts and saved as it is.
+ */
+export function formOfAnswer(plan: Record<string, unknown>, sides: LabSides | null, why: Partial<Record<LabWhyKey, string>>): WizardForm | null {
+  const change = plan.change as LabExperimentDetail['change']
+  if (!change) return null
+  const like = {
+    mode: 'trial', replicates: null, self_check: '', main_measure: String(plan.main_measure), missing: [], sides, change,
+    tickets: plan.tickets as number | null, budget_usd: plan.budget_usd as number | null, question: String(plan.question ?? ''), background: String(plan.background ?? ''),
+    h1: String(plan.h1 ?? ''), h0: String(plan.h0 ?? ''), min_difference: (plan.min_difference as number | null | undefined) ?? null,
+  } satisfies PlanLike
+  const f = fromDraft(like)
+  if (!f || firstBad(f)) return null
+  const last = stepsOf(f).length - 1
+  return { ...f, at: last, max: last, why }
 }
 
 // -- Repeat on other tickets (#1422) ----------------------------------------------------------------------------------------------
@@ -492,6 +536,42 @@ export function dropKept(key: string): void {
   memory.delete(key)
   try {
     window.sessionStorage.removeItem(key)
+  } catch {
+    // storage is closed: nothing was kept there
+  }
+}
+
+// -- the question in plain words that was asked last (#1462) -------------------------------------------------------------------------
+// The question's id is in the address (`?ask=ID`), and "New experiment" in the list links without it, so the tab keeps the last id for a repo:
+// leaving the page and coming back finds the running (or paid) answer again.
+const askMemory = new Map<string, string>()
+export const askKey = (repo: string): string => `mifal.lab.ask.${repo}`
+
+/** The id of the last question asked in this repo in this tab, or null. */
+export function readAskId(repo: string): string | null {
+  const key = askKey(repo)
+  let raw: string | null = askMemory.get(key) ?? null
+  try {
+    raw = window.sessionStorage.getItem(key) ?? raw
+  } catch {
+    // storage is closed: the copy in memory stands
+  }
+  return raw && /^[A-Za-z0-9_-]{1,64}$/.test(raw) ? raw : null
+}
+
+export function writeAskId(repo: string, id: string): void {
+  askMemory.set(askKey(repo), id)
+  try {
+    window.sessionStorage.setItem(askKey(repo), id)
+  } catch {
+    // storage is closed or full: it is kept in memory for this page
+  }
+}
+
+export function dropAskId(repo: string): void {
+  askMemory.delete(askKey(repo))
+  try {
+    window.sessionStorage.removeItem(askKey(repo))
   } catch {
     // storage is closed: nothing was kept there
   }

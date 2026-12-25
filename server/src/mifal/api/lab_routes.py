@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Depends, Request, Response
 
 from .. import lab, lab_bench, lab_blocks, lab_budget, lab_instructions, lab_pdf, lab_trial
 from ..repo_base import base_branch_of
-from ..schemas import LabBench, LabBlocks, LabDecided, LabExperimentDetail, LabList, LabTicketPlans
+from ..schemas import LabAsk, LabBench, LabBlocks, LabDecided, LabExperimentDetail, LabList, LabTicketPlans
 from .deps import ApiError, ctx_of, resolve_ctx
 from .fact_check_routes import from_agent
 from .manager_routes import person_of
@@ -226,3 +226,47 @@ def blocks(request: Request, repo: str) -> dict[str, Any]:
     """#1460: the catalog of what can be replayed, changed and counted (`lab_blocks`). The wizard, the CLI and an agent read it."""
     _gate(request)
     return lab_blocks.catalog()
+
+
+def _asks(request: Request) -> Any:
+    runtime = ctx_of(request).runtime
+    if runtime is None:
+        raise ApiError(503, "error: the runtime is off, so nothing can be asked. next: turn the runtime on in Settings, or run mifal serve", "runtime_off")
+    return runtime.lab_asks
+
+
+@bench_router.post("/ask", response_model=LabAsk, status_code=202)
+async def ask(request: Request, repo: str, body: Body_ = None) -> dict[str, Any]:
+    """#1462: ask the Lab in plain words. Starts one question (an agent without tools drafts a Trial) and answers 202 with its id; poll
+    `GET /lab/ask/{id}`. It spends money that counts in no budget, so only a person may ask. Nothing is saved, submitted or approved."""
+    await asyncio.to_thread(_gate, request)
+    _owner_only(request)
+    _only_keys(body, ("question",))
+    question = body.get("question") if isinstance(body, dict) else None
+    if not isinstance(question, str):
+        raise ApiError(422, "error: question must be text. next: send {\"question\": \"do brain notes help the Planner?\"}", "lab_refused")
+    try:
+        return _asks(request).start(repo, question)
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@bench_router.get("/ask/{ask_id}", response_model=LabAsk)
+async def ask_read(request: Request, repo: str, ask_id: str) -> dict[str, Any]:
+    """#1462: one question: `running`, then `done` (with its answer), `failed` or `cancelled`. Reading is open to agents."""
+    await asyncio.to_thread(_gate, request)
+    try:
+        return _asks(request).get(ask_id)
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+
+
+@bench_router.post("/ask/{ask_id}/cancel", response_model=LabAsk)
+async def ask_cancel(request: Request, repo: str, ask_id: str) -> dict[str, Any]:
+    """#1462: stop a running question now. Part of its cost may be spent already. A question that ended stays as it is."""
+    await asyncio.to_thread(_gate, request)
+    _owner_only(request)
+    try:
+        return _asks(request).cancel(ask_id)
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
