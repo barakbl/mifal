@@ -141,3 +141,48 @@ def test_the_ticket_questions_come_first_and_the_cap_does_not_trim_them():
     own = [PlannerQuestion(id=f"q{i}", question=f"Own {i}?") for i in range(1, 6)]
     fixed, _ = normalize_planner(plan(next="ask", questions=own), ["code", "ask"], 3, autonomy=2, ticket_open=many)
     assert [q.id for q in fixed.questions] == [t.id for t in many]
+
+
+def shaped_question(question: str, qid: str = "q2") -> PlannerQuestion:
+    return PlannerQuestion.model_validate({
+        "id": qid, "where_we_are": "A search page is being made fast.", "what": "The ticket does not say which format the export has.",
+        "why_matters": "Other tools read the export.", "question": question,
+        "options": [
+            {"id": "json", "label": "JSON", "you_get": "easy to read by tools.", "catch": "long for people."},
+            {"id": "yaml", "label": "YAML", "you_get": "easy to read by people.", "catch": "tools read it less well."},
+        ],
+        "recommended": "json", "recommended_why": "tools read it.", "reversible": True, "change_note": "only new exports.",
+    })
+
+
+def test_the_planners_shape_is_copied_and_its_wording_used_when_it_is_a_question():
+    (open_q,) = [t for t in tq.parse(BODY) if t.pending]
+    mine = shaped_question("Which format should the export have?", qid="tq3")
+    (q,) = tq.ask_items([open_q], [mine])
+    assert q.id == "tq3" and q.question == "Which format should the export have?" and q.about == "Which format?"
+    assert q.where_we_are == mine.where_we_are and q.options[0].you_get == "easy to read by tools." and q.recommended_why == "tools read it."
+    assert q.reversible is True and q.change_note == "only new exports."
+
+
+def test_the_tickets_text_is_used_when_the_planners_wording_is_not_a_question():
+    (open_q,) = [t for t in tq.parse(BODY) if t.pending]
+    (q,) = tq.ask_items([open_q], [shaped_question("Which format", qid="tq3")])
+    assert q.question == "Which format?" and q.about == "Which format?" and q.where_we_are
+    (plain,) = tq.ask_items([open_q], [])
+    assert (plain.question, plain.about, plain.options) == ("Which format?", "Which format?", [])
+
+
+def test_a_reply_is_still_found_after_the_wording_changed():
+    asked_q = shaped_question("Which format should the export have?", qid="tq3").model_copy(update={"about": "Which format?"})
+    rv = StepReview(
+        kind="questions", questions=[asked_q.question], question_items=[asked_q], answers=["JSON"],
+        answered_at="2026-12-19T10:00:00Z", answer_source="ui",
+    )
+    renamed = rv.model_copy(update={"question_items": [asked_q.model_copy(update={"id": "q9"})]})  # not even the id matches
+    c = tq.resolve(tq.parse(BODY), [renamed])[2]
+    assert (c.asked, c.answer) == ("owner", "JSON")
+    own = Decision(id="d1", title="Behaviour when empty", choice="x")
+    item = shaped_question("What should it show when empty?", qid="d1").model_copy(update={"about": "Behaviour when empty"})
+    rv2 = rv.model_copy(update={"question_items": [item.model_copy(update={"id": "q7"})], "questions": [item.question]})
+    (settled,) = tq.settle([own], [], [rv2], now="2026-12-19T10:00:00Z")
+    assert settled.settled_by == "owner"

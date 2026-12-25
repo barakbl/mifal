@@ -210,7 +210,7 @@ def test_a_note_reaches_a_live_run_and_a_run_that_has_not_started_and_undo_takes
         # b answers its question: its next prompt carries the note, the one after does not
         await h.rt.answer_review(b, AnswerReviewRequest(answers=["ISO", "UTC"]))
         await wait_for(lambda: h.record(b).status == "succeeded")
-        b_prompts = [r.prompt for r in spy.requests if r.ticket == str(b) and r.role in ("planner", "coder")]
+        b_prompts = [r.prompt for r in spy.requests if r.ticket == str(b) and r.role in ("planner", "coder") and not r.resume_session]  # (#1474: not the repair of the questions, which resumes the Planner's session)
         assert "Fake: a sibling changed a shared file." in b_prompts[1]  # the re-plan
         assert all("Fake: a sibling changed a shared file." not in p for p in b_prompts[2:])
         assert inspector.pending_notes(h.paths, h.record(b)) == {}

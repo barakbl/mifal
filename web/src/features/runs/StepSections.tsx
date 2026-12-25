@@ -7,6 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MarkdownPreview } from '@/features/editor/inspector/MarkdownPreview'
 import { ReviewAnswers, ReviewForm } from '@/features/review/ReviewForm'
 import { recommendedOption } from '@/features/review/QuestionOptions'
+import { isShaped, QuestionCard } from '@/features/review/QuestionText'
 import { RiskBadge } from '@/features/review/RiskBadge'
 import { RISK_LABEL, RISK_STYLE } from '@/features/review/lib'
 import type { CoderTip, ModelChange, Decision, DecisionChange, PlannerOutput, ResearchAgentRecord, ResearchFinding, ResearchItem, StepDetail, StepRecord, PlannerBoostRecord, TipEffortRecord, TipModelRecord } from '@/lib/api/types'
@@ -31,6 +32,13 @@ function QuestionList({ questions }: { questions: PlannerOutput['questions'] }) 
         const text = typeof q === 'string' ? q : q.question
         const options = typeof q === 'string' ? [] : q.options
         const rec = typeof q === 'string' ? null : recommendedOption(q)
+        if (typeof q !== 'string' && isShaped(q)) { // #1474: the same parts in the same order everywhere
+          return (
+            <li key={i} className="rounded-lg border bg-card px-3 py-2.5 text-sm" data-testid={`planner-question-${i}`}>
+              <QuestionCard item={q} number={i + 1} />
+            </li>
+          )
+        }
         return (
           <li key={i} className="flex gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
             <span className="mt-px font-mono text-xs text-muted-foreground tabular-nums">{i + 1}.</span>

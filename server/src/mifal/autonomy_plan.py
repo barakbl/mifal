@@ -3,6 +3,8 @@ decisions and questions that `normalize_planner` applies. No I/O (see `autonomy.
 
 from __future__ import annotations
 
+import re
+
 from .schemas import Decision, PlannerQuestion, QuestionOption
 
 #: what each level tells the Planner (the brief adds the field shapes)
@@ -14,12 +16,18 @@ RULES: dict[int, str] = {
     ),
     2: (
         "Autonomy 2, ask when it matters: choose `ask` only for the `product` decisions the ticket leaves open and for "
-        "decisions that are `high` risk or not reversible. Decide the rest yourself and record them in `decisions`."
+        "decisions that are `high` risk or not reversible. Decide the rest yourself and record them in `decisions`. "
+        "Write the question of each decision you want answered in that decision's `ask` and set `next` to `ask` with "
+        "`questions` empty (mifal asks them from the decisions), in the shape of a question "
+        "(where we are, what, why it matters, 2 to 4 answers with what you get and the catch, the pick with its "
+        "reason). When you cannot say why a question matters to the owner, decide it yourself and list it in the plan."
     ),
     1: (
         "Autonomy 1, ask me everything: put every decision of the plan to the owner before the Coder starts. List them "
-        "in `decisions` and choose `ask`, with one question per decision (its options are the choice and the "
-        "alternatives, the recommended one is your choice)."
+        "in `decisions` and set `next` to `ask` with `questions` empty: the question of each decision is written in "
+        "that decision's `ask`, in the shape of a question (where we are, what, why it matters, 2 to 4 answers with what you get and the catch, "
+        "the pick with its reason; the options are the choice and the alternatives, the pick is your choice). "
+        "When you cannot say why a question matters to the owner, decide it yourself and list it in the plan."
     ),
 }
 
@@ -40,9 +48,25 @@ def options_of(d: Decision) -> list[QuestionOption]:
     return [QuestionOption(id=f"o{i}", label=label) for i, label in enumerate(labels, 1)]
 
 
+def _plain(text: str) -> str:
+    return re.sub(r"[^\w]+", " ", text.lower()).strip()
+
+
 def question_for(d: Decision) -> PlannerQuestion:
+    """The question asked about a decision (autonomy 1 and 2). The Planner writes it in `d.ask`, in the shape of a
+    question; without a usable one it is a plain sentence built from the title. The bare title is never the question."""
+    ask = d.ask
+    if ask is not None and ask.question.strip() and _plain(ask.question) != _plain(d.title):
+        opts = list(ask.options) if len(ask.options) >= 2 else options_of(d)
+        rec = ask.recommended if any(ask.recommended in (o.id, o.label) for o in opts) else opts[0].id
+        return ask.model_copy(update={
+            "id": d.id, "options": opts, "recommended": rec, "about": d.title or d.choice, "reversible": d.reversible,
+        })
     opts = options_of(d)
-    return PlannerQuestion(id=d.id, question=d.title or d.choice, options=opts, recommended=opts[0].id)
+    return PlannerQuestion(
+        id=d.id, question=f'Which choice should the plan make for "{(d.title or d.choice).strip()}"?', options=opts,
+        recommended=opts[0].id, about=d.title or d.choice, reversible=d.reversible,
+    )
 
 
 def decision_for(q: PlannerQuestion, index: int) -> Decision:
@@ -53,7 +77,8 @@ def decision_for(q: PlannerQuestion, index: int) -> Decision:
     return Decision(
         id=q.id or f"q{index}", title=q.question, choice=choice,
         alternatives=[o.label for o in opts if o is not pick][:3], risk="medium", kind="product",
-        reason="A question the Planner would have asked; decided at autonomy 3.",
+        reason=q.recommended_why.strip() or "A question the Planner would have asked; decided at autonomy 3.",
+        reversible=True if q.reversible is None else q.reversible,
     )
 
 

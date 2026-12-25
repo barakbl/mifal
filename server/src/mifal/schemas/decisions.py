@@ -9,6 +9,43 @@ from pydantic import BaseModel, Field, model_validator
 from .common import RiskLevel
 
 
+class QuestionOption(BaseModel):
+    """One answer the Planner offers to a question (issue #622)."""
+
+    id: str = ""
+    label: str = ""
+    description: str = ""  # an old question: one line that says what the answer means
+    #: #1474: what the answer gives and what it costs; empty in an old question
+    you_get: str = ""
+    catch: str = ""
+
+
+MIN_OPTIONS, MAX_OPTIONS = 2, 4
+
+
+class PlannerQuestion(BaseModel):
+    """A question of the Planner for the owner (issue #622): 2 to 4 options and a recommended one; free text is
+    always allowed too. An old plain-string question loads with `options=[]` and renders as free text."""
+
+    id: str = ""
+    question: str = ""
+    options: list[QuestionOption] = Field(default_factory=list)
+    recommended: str | None = None  # an option id (or label)
+    #: #1474: the shape of a question (docs/autonomy.md "Questions with options"); all empty in an old question
+    where_we_are: str = ""
+    what: str = ""
+    why_matters: str = ""
+    recommended_why: str = ""
+    reversible: bool | None = None  # None = not known
+    change_note: str = ""
+    about: str = ""  # set by mifal: the decision's title or the ticket's own words; matches a reply, never shown as the question
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_string(cls, v: object) -> object:
+        return {"question": v} if isinstance(v, str) else v
+
+
 class Decision(BaseModel):
     """One decision of the plan. The Coder implements it as fixed; a departure goes in its handoff."""
 
@@ -29,6 +66,8 @@ class Decision(BaseModel):
     settled_at: str | None = None
     constraint: str = ""  # coder_decides: the owner's constraint
     note: str = ""  # e.g. "this workflow cannot ask"
+    #: #1474: the question to ask about this decision (autonomy 1 and 2). Read from the Planner's answer, never stored or served
+    ask: PlannerQuestion | None = Field(default=None, exclude=True)
 
 
 class DecisionChange(BaseModel):
@@ -39,27 +78,3 @@ class DecisionChange(BaseModel):
     why: str = ""
 
 
-class QuestionOption(BaseModel):
-    """One answer the Planner offers to a question (issue #622)."""
-
-    id: str = ""
-    label: str = ""
-    description: str = ""
-
-
-MIN_OPTIONS, MAX_OPTIONS = 2, 4
-
-
-class PlannerQuestion(BaseModel):
-    """A question of the Planner for the owner (issue #622): 2 to 4 options and a recommended one; free text is
-    always allowed too. An old plain-string question loads with `options=[]` and renders as free text."""
-
-    id: str = ""
-    question: str = ""
-    options: list[QuestionOption] = Field(default_factory=list)
-    recommended: str | None = None  # an option id (or label)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_string(cls, v: object) -> object:
-        return {"question": v} if isinstance(v, str) else v
