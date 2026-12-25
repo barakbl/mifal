@@ -4,14 +4,15 @@
 // to the attention list by the test: the manager is off for the shared e2e repo (turning it on would turn every other
 // spec's failed run into a manager item), and its agent answer needs a paid run outside fake mode.
 import { expect, test } from '@playwright/test'
-import { addFakeIssue, api, noHorizontalScroll } from './helpers'
+import { addFakeIssue, api, noHorizontalScroll, ownIssue } from './helpers'
 
-const ISSUE = 70 // belongs to this spec (see the ownership list in global-setup.ts)
+const BASE_ISSUE = 70 // belongs to this spec (see the ownership list in global-setup.ts); a retry uses 1070
 
 interface Summary { seq: number; status: string }
 
-test('the review card on a parked run: open at 360 px, switch to Opus on a desktop, send back', async ({ page, request }) => {
+test('the review card on a parked run: open at 360 px, switch to Opus on a desktop, send back', async ({ page, request }, testInfo) => {
   test.setTimeout(150_000)
+  const ISSUE = ownIssue(BASE_ISSUE, testInfo)
   addFakeIssue(ISSUE, 'Fix the export dates', ['bug'])
   // the issue is synced from the fake GitHub on the next poll, and the repo may still be reopening at the start
   await expect.poll(async () => (await request.post(`${api()}/issues/${ISSUE}/move`, { data: { to: 'ready', workflow: 'default' } })).status(), { timeout: 30_000 }).toBeLessThan(300)

@@ -1,7 +1,7 @@
 // The app's frame fits its content (#222): the desktop header is one row that never wraps or overlaps from 1024 px up,
 // and the phone tab bar has five readable tabs. jsdom has no layout, so the width assertions live here.
 import { expect, test, type Page } from '@playwright/test'
-import { rp, wp } from './helpers'
+import { headerReady, rp, wp } from './helpers'
 
 const WIDTHS = [1024, 1280, 1440, 1728]
 const PAGES: [string, string][] = [
@@ -73,6 +73,7 @@ test.describe('desktop header', () => {
   test('the More menu opens by keyboard, moves, and returns focus on Escape; every destination is two actions away', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(rp('/knowledge'))
+    await headerReady(page) // the header mounts again when the page has loaded, which would close a menu opened before
     const more = page.getByTestId('nav-more')
     await more.focus()
     await page.keyboard.press('Enter')
@@ -90,10 +91,12 @@ test.describe('desktop header', () => {
   test('at 1024px the last primary links move into More instead of wrapping', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 900 })
     await page.goto(rp('/logs'))
+    await headerReady(page)
     await expect(page.getByTestId('nav-more')).toBeVisible()
     const shown = await page.locator('header nav > a').count()
     expect(shown).toBeGreaterThanOrEqual(1)
     await page.getByTestId('nav-more').click()
+    await expect(page.getByTestId('more-menu')).toBeVisible() // count() does not wait: the menu mounts a moment after the click
     // whatever is not shown as a link is in the menu
     for (const id of ['inbox', 'board', 'dashboard', 'knowledge', 'followups', 'ideas']) {
       const inBar = await page.locator(`header nav > a[data-testid="nav-${id}"]`).count()
@@ -138,7 +141,7 @@ test.describe('phone tab bar', () => {
     await page.goto(rp('/knowledge'))
     await page.getByTestId('tab-more').click()
     await expect(page.getByTestId('more-sheet')).toBeVisible()
-    for (const id of ['knowledge', 'followups', 'ideas', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']) {
+    for (const id of ['runtime', 'knowledge', 'followups', 'ideas', 'workflows', 'logs', 'settings', 'toggles', 'skills', 'global-settings']) {
       const item = page.getByTestId(`sheet-${id}`)
       await expect(item).toBeVisible()
       expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44)

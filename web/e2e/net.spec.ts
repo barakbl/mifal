@@ -144,7 +144,7 @@ test.describe('safety net', () => {
       await stubNets(page, [], net())
       await page.goto(rp(url))
       await expect(page.getByTestId(ready)).toBeVisible()
-      await page.locator('a[data-action="nav"]').click()
+      await page.getByTestId('net-nav').locator('a[data-action="nav"]').click()
       await expect(page).toHaveURL(/\/r\/alpha\/net\/gauges$/)
       await expect(page.locator('[data-screen="coverage-gauges-page"]')).toBeVisible()
     })
@@ -156,7 +156,7 @@ test.describe('safety net', () => {
     await stubLoop(page, loop({ stop: { state: 'building_harness', reason: 'Waiting for the harness ticket #701.' }, children: [child({ issue: 701, kind: 'harness', round: 0 })] }))
     await page.goto(rp('/net/700'))
     await expect(page.getByTestId('net-state-building_harness')).toContainText('harness ticket #701')
-    await expect(page.locator('a[data-action="nav"]')).toBeVisible()
+    await expect(page.getByTestId('net-nav').locator('a[data-action="nav"]')).toBeVisible()
     await shoot(page, 'R8', 'net-page', 'building-harness', async () => { await expect(page.getByTestId('net-children')).toBeVisible() })
   })
 
@@ -240,7 +240,7 @@ test.describe('safety net', () => {
     await page.getByTestId('filter-status-weak').click()
     await expect(page.locator('[data-testid^="surface-cell-"][data-status="covered"]')).toHaveCount(0)
     await page.getByTestId('filter-status-all').click()
-    await expect(page.locator('a[data-action="nav"]')).toBeVisible()
+    await expect(page.getByTestId('net-nav').locator('a[data-action="nav"]')).toBeVisible()
     await shoot(page, 'R14', 'surface-map', 'many-items', async () => { await expect(page.getByTestId('surface-map')).toBeVisible() })
   })
 
@@ -351,6 +351,7 @@ test.describe('safety net', () => {
     }
     await page.setViewportSize({ width: 1280, height: 860 })
     await page.getByTestId('dead-reject-d1').click()
+    await page.getByTestId('dead-decision-ok').click() // a decision that cannot be undone asks first
     await expect(page.getByTestId('dead-status-d1')).toContainText('Reopened as a gap')
   })
 

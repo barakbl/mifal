@@ -3,16 +3,17 @@
 // resized in the same test, so one issue and one workflow serve both): no sideways scroll, 44 px touch targets, the
 // "no compare on a phone" note and the overflow menu. Issue 60 belongs to this spec.
 import { expect, test, type Page } from '@playwright/test'
-import { addFakeIssue, api, createWorkflow, noHorizontalScroll, rp, setActive } from './helpers'
+import { addFakeIssue, api, createWorkflow, noHorizontalScroll, ownIssue, rp, setActive } from './helpers'
 
-const ISSUE = 60
+const BASE_ISSUE = 60 // a retry uses 1060 (see ownIssue)
 const BRIEF = '# Gadget list\n<!-- has-ui: true -->\n\n## Goals\n- Find a gadget fast\n\n## Screens\n- **Main screen**: the list\n  - Empty\n  - Error\n\n## Constraints\n- Works on mobile\n\n## Open questions\n- Who may edit a gadget?\n'
 
 test.describe('design studio', () => {
   test.skip(({ isMobile }) => isMobile, 'one run on the desktop project; it resizes to 360 px itself')
 
-  test('brief → options → versions → pin → chat → review → finish, then the phone checks', async ({ page, request }) => {
+  test('brief → options → versions → pin → chat → review → finish, then the phone checks', async ({ page, request }, testInfo) => {
     test.setTimeout(240_000)
+    const ISSUE = ownIssue(BASE_ISSUE, testInfo)
     addFakeIssue(ISSUE, 'Design the gadget list', ['enhancement'])
     const wf = await createWorkflow(request, 'template', 'design', 'alpha', 'design')
     await setActive(request, wf, 1)
@@ -59,12 +60,12 @@ test.describe('design studio', () => {
     await page.getByTestId('apply-changes').click()
     await expect(page.getByTestId('focus-version').locator('option')).toHaveCount(2, { timeout: 90_000 })
     await expect(page.getByTestId('focus-version')).toHaveValue('v2')
-    await page.goto(rp(`/design/${ISSUE}`))
+    await page.goto(rp(`/design/${ISSUE}?step=refine`))
     await expect(page.getByTestId('changes-panel')).toContainText('Make this heading bigger')
     await expect(page.getByTestId('version-select').locator('option')).toHaveCount(2, { timeout: 90_000 })
     await expect(page.getByTestId('version-select')).toHaveValue('v2')
     await page.getByTestId('version-select').selectOption('v1')
-    await expect(page.getByTestId('restore-version')).toBeVisible()
+    await expect(page.getByTestId('versions-card').getByTestId('restore-v1')).toBeVisible() // an older version offers Restore in the versions card
     await page.getByTestId('version-select').selectOption('v2')
 
     // review: its findings join the changes list, and every one is decided there (no separate review panel)
@@ -72,8 +73,9 @@ test.describe('design studio', () => {
     await expect(page.getByTestId('review-round')).toContainText('new', { timeout: 120_000 })
     await expect(page.getByTestId('review-running')).toBeHidden()
     let n = 0
-    while ((await page.locator('[data-testid^="approve-"]').count()) > 0) {
-      const approve = page.locator('[data-testid^="approve-"]').first()
+    const changes = page.getByTestId('changes-panel')
+    while ((await changes.locator('[data-testid^="approve-"]').count()) > 0) {
+      const approve = changes.locator('[data-testid^="approve-"]').first()
       const id = (await approve.getAttribute('data-testid'))!.replace('approve-', '')
       // Approving would need "Apply changes" and a new review before the gate opens; rejecting every finding opens it
       n++
@@ -84,42 +86,40 @@ test.describe('design studio', () => {
     }
     expect(n).toBeGreaterThan(0)
 
-    // approve the screen (#612): the dialog shows every state's thumbnails first; an approved screen is frozen, and no
-    // fresh review is needed for the gate afterwards
-    await expect(page.getByTestId('screens-list')).toBeVisible()
-    const row = page.getByTestId('screen-row').first()
-    await expect(row).toHaveAttribute('data-status', /not reviewed|has open items/)
-    await row.getByTestId('screen-approve').click()
-    const approveDialog = page.getByTestId('approve-dialog')
-    await expect(approveDialog.getByTestId('approve-state')).toHaveCount(2) // Empty and Error
-    await expect(approveDialog.getByRole('img')).toHaveCount(4) // each at 360 px and desktop
-    await approveDialog.getByTestId('approve-confirm').click()
-    await expect(row).toHaveAttribute('data-status', 'approved', { timeout: 30_000 })
-    await expect(page.getByTestId('screens-count')).toContainText('1 of 1 approved')
-    await expect(row.getByTestId('screen-reopen')).toBeVisible()
+    // approve the screen on the Approve step: an approved screen is frozen, and no fresh review is needed for the gate afterwards
+    await page.goto(rp(`/design/${ISSUE}?step=approve`))
+    await expect(page.getByTestId('approve-grid')).toBeVisible()
+    const row = page.getByTestId('approve-card').first()
+    await expect(row.getByTestId('card-name')).toContainText('Main screen')
+    await row.getByTestId('card-approve').click()
+    await expect(row).toHaveAttribute('data-kind', 'approved', { timeout: 30_000 })
+    await expect(page.getByTestId('approve-count')).toContainText('1 of 1 screens approved')
+    await expect(row.getByTestId('card-reopen')).toBeVisible()
 
-    // the phone half, on the same page
+    // the phone half: the Refine step at 360 px
     await page.setViewportSize({ width: 360, height: 740 })
-    await page.getByTestId('view-demo').click()
+    await page.goto(rp(`/design/${ISSUE}?step=refine`))
     await expect(page.getByTestId('budget-chip')).toBeVisible()
     await expect(page.getByTestId('no-compare-note')).toBeVisible()
     await expect(page.getByTestId('compare-toggle')).toBeHidden()
     expect(await noHorizontalScroll(page)).toBe(true)
-    await expectTouchSized(page, ['more-actions', 'view-demo', 'view-shots', 'version-select', 'open-focus'])
+    await expectTouchSized(page, ['more-actions', 'version-select', 'open-focus'])
     await page.getByTestId('more-actions').click()
     await expect(page.getByTestId('close-design-menu')).toBeVisible()
     await expect(page.getByTestId('raise-budget-menu')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('close-design-menu')).toBeHidden()
 
-    // the brief's open question blocks Finish until it is answered (or left to the coder)
+    // the brief's open question blocks Finish until it is answered (or left to the designer): answered on the Brief step
+    await page.goto(rp(`/design/${ISSUE}?step=brief`))
     await expect(page.getByTestId('open-questions')).toBeVisible()
     await expect(page.getByTestId('finish-design')).toBeEnabled() // never greyed out: its popup lists what is missing
-    await expectTouchSized(page, ['question-answer-0', 'question-coder-label-0', 'question-save-0'])
-    await page.getByTestId('question-coder-0').check()
+    await expectTouchSized(page, ['question-answer-0', 'question-coder-0', 'question-save-0'])
+    await page.getByTestId('question-coder-0').click() // "the designer decides" saves at once
+    await expect(page.getByTestId('question-0')).toHaveAttribute('data-mode', 'designer')
     await page.getByTestId('question-constraint-0').fill('Only the owner edits')
-    await page.getByTestId('question-save-0').click()
-    await expect(page.getByTestId('question-done-0')).toBeVisible()
+    await page.getByTestId('question-constraint-save-0').click()
+    await expect(page.getByTestId('question-constraint-save-0')).toBeDisabled() // saved: the field equals the stored constraint
 
     // finish at 360 px: the footer is pinned, then the docs PR and the ticket
     await expect(page.getByTestId('finish-design')).toBeEnabled({ timeout: 30_000 })

@@ -6,6 +6,8 @@ import { useDismiss } from '@/components/ui/use-dismiss'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { EllipsisIcon, SearchIcon } from 'lucide-react'
 import { useCommandStore } from '@/app/commands'
+import { RuntimeSheetRow } from '@/components/runtime-pill'
+import { useCurrentRepo, useOptionalRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 /**
@@ -19,6 +21,9 @@ export function MoreSheet({ items, pathname, tabClass, activeClass }: { items: N
   const dismissed = useDismiss({ open, onOpenChange: (o: boolean) => setOpen(o) })
   const dot = useMoreDot(items)
   const active = items.some((i) => isNavActive(i, pathname))
+  // the runtime row is for a repo whose folder is there (as the header's pill); /dashboard?repo= has no repo in the path
+  const repo = useOptionalRepoId()
+  const showRuntime = useCurrentRepo()?.state === 'ok' && repo != null
   return (
     <Sheet open={dismissed.open} onOpenChange={dismissed.onOpenChange}>
       <SheetTrigger
@@ -53,6 +58,7 @@ export function MoreSheet({ items, pathname, tabClass, activeClass }: { items: N
             <SearchIcon className="size-5 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 truncate">Search</span>
           </button>
+          {showRuntime && <RuntimeSheetRow onNavigate={() => setOpen(false)} />}
           {moreSections(items).map((section, i) => (
             <div key={section.group ?? 'main'} role="group" aria-label={section.label ?? undefined} className={cn(i > 0 && 'mt-1 border-t pt-1')}>
               {section.label && <p className="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">{section.label}</p>}

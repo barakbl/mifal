@@ -93,6 +93,40 @@ export async function claimToBacklog(request: APIRequestContext, n: number, work
   expect(res.status(), await res.text()).toBeLessThan(300)
 }
 
+/**
+ * Put a ticket on a workflow's board when it is not there yet (an unclaimed ticket shows only on Triage, #522), and wait
+ * until the board lists it. A ticket that is already on the board (any column) is left alone. The ticket may not be
+ * synced yet, so the claim is retried until the server knows it.
+ */
+export async function ensureInBacklog(request: APIRequestContext, n: number, repo = 'alpha', workflow = 'default') {
+  const onBoard = async () => {
+    const res = await request.get(`${api(repo)}/workflows/${workflow}/board`)
+    if (res.status() !== 200) return false
+    return ((await res.json()) as { cards: { number: number }[] }).cards.some((c) => c.number === n)
+  }
+  if (await onBoard()) return
+  await expect
+    .poll(async () => (await request.post(`${api(repo)}/issues/${n}/move`, { data: { to: 'backlog', workflow } })).status(), { timeout: 30_000 })
+    .toBeLessThan(300)
+  await expect.poll(onBoard, { timeout: 30_000 }).toBe(true)
+}
+
+/**
+ * A ticket number of its own for each try of a test: Playwright retries a failed test, and a retry that meets the
+ * first try's run or PR gets a 409 that hides the first error. The seeded number on the first try, +1000 per retry.
+ */
+export function ownIssue(base: number, testInfo: { retry: number }): number {
+  return base + 1000 * testInfo.retry
+}
+
+/**
+ * Wait until the desktop header has its final form. The page draws a header while it loads and mounts it again when the
+ * repo list has arrived; a menu opened in between closes. The runtime pill only shows in the final one.
+ */
+export async function headerReady(page: Page) {
+  await expect(page.getByTestId('runtime-pill')).toBeVisible()
+}
+
 /** A header destination: in the bar when it fits, else in the More menu (opened here). */
 export async function navEntry(page: Page, id: string) {
   const inBar = page.getByTestId(`nav-${id}`)

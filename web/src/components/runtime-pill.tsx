@@ -4,6 +4,7 @@ import {
   RefreshCwIcon, SettingsIcon, TriangleAlertIcon, WorkflowIcon, type LucideIcon,
 } from 'lucide-react'
 import { Link, useNavigate } from 'react-router'
+import { ChevronDownIcon } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Hint } from '@/components/hint'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -71,6 +72,12 @@ function Row({ icon: Icon, label, children }: { icon: LucideIcon; label: string;
   )
 }
 
+/** Where a repo that needs setup is sent: the workflows page when only a workflow is missing, else the repo settings. */
+export function setupPath(repo: string, status: RuntimeStatus): string {
+  const onlyWorkflow = status.needs_setup.length > 0 && status.needs_setup.every((n) => n === 'no_active_workflow')
+  return repoPath(repo, onlyWorkflow ? '/workflows' : '/settings')
+}
+
 const STATE_TITLE: Record<RuntimeStatus['state'], string> = {
   running: 'Running', paused: 'Paused', external: 'External engine', stopped: 'Stopped',
 }
@@ -101,7 +108,7 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
         {status.active_workflows.length > 0 ? (
           <span className="flex flex-wrap gap-x-3 gap-y-1">
             {status.active_workflows.map((w) => (
-              <Link key={w} to={workflowBoardPath(repo, w)} onClick={onNavigate} className="inline-flex items-center gap-1 font-mono font-medium underline-offset-4 hover:underline">
+              <Link key={w} to={workflowBoardPath(repo, w)} onClick={onNavigate} className="touch-target-inline inline-flex items-center gap-1 font-mono font-medium underline-offset-4 hover:underline">
                 {w}
               </Link>
             ))}
@@ -144,11 +151,12 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
         </p>
       )}
       <div className="mt-1 grid grid-cols-2 gap-1.5">
-        <Button variant="outline" data-testid="runtime-sync" disabled={sync.isPending} onClick={() => sync.mutate()}>
+        <Button variant="outline" className="max-md:h-11" data-testid="runtime-sync" disabled={sync.isPending} onClick={() => sync.mutate()}>
           {sync.isPending ? <LoaderCircleIcon className="animate-spin" /> : <RefreshCwIcon />} Sync now
         </Button>
         <Button
           variant="outline"
+          className="max-md:h-11"
           data-testid="runtime-toggle"
           disabled={pause.isPending || external || status.state === 'stopped'}
           onClick={() => pause.mutate(!paused)}
@@ -156,7 +164,7 @@ function PillBody({ status, onNavigate }: { status: RuntimeStatus; onNavigate: (
           {paused ? <PlayIcon /> : <PauseIcon />} {paused ? 'Resume' : 'Pause'}
         </Button>
       </div>
-      <Link to={repoPath(repo, '/settings')} onClick={onNavigate} className={cn(buttonVariants({ variant: 'ghost' }), 'justify-start text-muted-foreground')}>
+      <Link to={repoPath(repo, '/settings')} onClick={onNavigate} className={cn(buttonVariants({ variant: 'ghost' }), 'justify-start text-muted-foreground max-md:h-11')}>
         <SettingsIcon /> Runtime settings
       </Link>
     </div>
@@ -181,7 +189,6 @@ export function RuntimePill({ className }: { className?: string }) {
   }
   const m = pillModel(data)
   const Icon = KIND_ICON[m.kind]
-  const setupOnlyWorkflow = data.needs_setup.length > 0 && data.needs_setup.every((n) => n === 'no_active_workflow')
   const pulse = m.kind === 'running'
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -195,7 +202,7 @@ export function RuntimePill({ className }: { className?: string }) {
             ? (e) => {
                 // Setup needs attention: go straight to the place that fixes it.
                 e.preventDefault()
-                navigate(repoPath(repo, setupOnlyWorkflow ? '/workflows' : '/settings'))
+                navigate(setupPath(repo, data))
               }
             : undefined
         }
@@ -228,5 +235,59 @@ export function RuntimePill({ className }: { className?: string }) {
         </PopoverContent>
       )}
     </Popover>
+  )
+}
+
+/**
+ * The phone's runtime state, in the More sheet (the header hides the pill below md). A row with the state; a tap opens
+ * the pill's details below it, inside the sheet. "Setup needed" is a link to the place that fixes it.
+ */
+export function RuntimeSheetRow({ onNavigate }: { onNavigate: () => void }) {
+  const repo = useRepoId()
+  const { data, isPending, isError } = useRuntime()
+  const [open, setOpen] = useState(false)
+  const row = 'flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium outline-none transition-colors active:bg-muted focus-visible:bg-muted'
+  if (isPending) return <Skeleton className="my-0.5 h-11 w-full rounded-lg" aria-label="Loading runtime status" data-testid="sheet-runtime" />
+  if (isError || !data) {
+    return (
+      <div data-testid="sheet-runtime" className={cn(row, 'text-muted-foreground')}>
+        <span aria-hidden className="size-2.5 rounded-full bg-muted-foreground/40" />
+        <span className="min-w-0 flex-1 truncate">Runtime</span>
+        <span className="text-xs">Offline</span>
+      </div>
+    )
+  }
+  const m = pillModel(data)
+  const Icon = KIND_ICON[m.kind]
+  const dot = Icon ? <Icon className="size-4 shrink-0" aria-hidden /> : <span aria-hidden className={cn('size-2.5 shrink-0 rounded-full', m.dot)} />
+  if (m.kind === 'setup') {
+    return (
+      <Link to={setupPath(repo, data)} onClick={onNavigate} data-testid="sheet-runtime" data-state-kind={m.kind} className={cn(row, 'text-foreground/80')}>
+        <span className="min-w-0 flex-1 truncate">Runtime</span>
+        <span className="flex items-center gap-2 text-xs text-status-fail-text">{dot}{m.label}</span>
+      </Link>
+    )
+  }
+  return (
+    <div>
+      <button
+        type="button"
+        data-testid="sheet-runtime"
+        data-state-kind={m.kind}
+        aria-expanded={open}
+        aria-controls="sheet-runtime-details"
+        onClick={() => setOpen((o) => !o)}
+        className={cn(row, 'text-foreground/80')}
+      >
+        <span className="min-w-0 flex-1 truncate">Runtime</span>
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">{dot}{m.short}</span>
+        <ChevronDownIcon className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')} aria-hidden />
+      </button>
+      {open && (
+        <div id="sheet-runtime-details" className="mx-1 mb-1 rounded-lg border bg-muted/30 p-3">
+          <PillBody status={data} onNavigate={onNavigate} />
+        </div>
+      )}
+    </div>
   )
 }

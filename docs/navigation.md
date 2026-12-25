@@ -30,6 +30,7 @@ Five equal tabs, no scrolling, each at least 44 px tall, above the safe-area ins
 - In a repo: **Inbox, Triage, Board, Dashboard, More**. The Inbox tab carries the same count as the header, Triage the untriaged count. The current page's tab, or More, is highlighted.
 - **More** opens a bottom sheet: Repos, Daily, Knowledge (with its pending badge), Follow-ups, Workflows, Logs, Manager, Deploy, Repo settings, then Toggles, Skills and Global settings (`tabBarNav` in `app-nav.tsx` is the truth). Choosing an item closes
   the sheet; Esc closes it and focus returns to the tab.
+- **The Runtime row** sits right under Search in the sheet, in a repo whose folder is there (as the header's pill). The header has no pill on a phone, so this is where a phone sees the state and pauses the engine: the label "Runtime", the state's dot and short text (`2 active`, `Idle`, `Paused`) and a chevron. A tap opens the pill's details (Sync now, Pause / Resume, the active workflows) below the row, inside the sheet; Sync now, Pause and Resume leave the sheet open, a link closes it. "Setup needed" is a link to Workflows or Repo settings (the same rule as the pill); a failed request says "Offline" and does not open. The code is `RuntimeSheetRow` in `runtime-pill.tsx`, so the pill and the row always say the same.
 - Outside a repo: Inbox, Repos, Triage, Dashboard and More. The sheet holds "Back to <last repo>" (when there is a last repo),
   Toggles, Skills and Global settings.
 

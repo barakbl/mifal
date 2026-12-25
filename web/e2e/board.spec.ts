@@ -293,13 +293,18 @@ test.describe('board (mobile)', () => {
     await expect.poll(async () => c.getAttribute('data-column'), { timeout: 20_000 }).not.toBe('backlog')
   })
 
-  test('runtime pill is reachable and touch sized', async ({ page }) => {
-    // Known red: the header hides the pill on phones since the Ideas page (#1143). The night issue reports it until
-    // a product call decides where phones see the engine state (a spec follow-up, not an app bug fixed here).
+  test('runtime state is reachable from the More sheet and touch sized', async ({ page }) => {
+    // the header hides the pill on a phone (#1143): the More sheet has a Runtime row with the same details
     await page.goto(wp())
-    const b = (await page.getByTestId('runtime-pill').boundingBox())!
-    expect(b.height).toBeGreaterThanOrEqual(44)
-    await page.getByTestId('runtime-pill').tap()
+    await page.getByTestId('tab-more').tap()
+    const row = page.getByTestId('sheet-runtime')
+    await expect(row).toBeVisible()
+    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    await row.tap()
     await expect(page.getByTestId('runtime-popover')).toBeVisible()
+    // Pause is only looked at: the runtime is shared by every spec
+    const toggle = page.getByTestId('runtime-toggle')
+    await expect(toggle).toBeVisible()
+    expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   })
 })
