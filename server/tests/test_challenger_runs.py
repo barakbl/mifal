@@ -469,3 +469,23 @@ def test_a_pass_that_opens_nothing_still_gives_back_the_place_of_a_queued_note(p
     cr.weekly(paths, engine, CLOCK, home)  # no run, no draft
     with Session(engine) as s:
         assert s.exec(select(ChallengeRow)).one().state == "new"
+
+
+def test_a_run_like_1356_fixed_in_other_files_opens_no_r5_case(paths, engine, home):
+    from mifal.runtime.paths import DIFF_PATCH, VERDICT_JSON
+
+    steps = [step(1, "reviewer", "Code review"), step(2, "coder", "Coder"), step(3, "reviewer", "Code review")]
+    rec = record(ticket="1356", steps=steps)
+    for sid, body in (("01-code-review", [{"severity": "should_fix", "summary": "Cap is not applied", "file": "a.py"},
+                                          {"severity": "should_fix", "summary": "Docs are stale", "file": "x.md"}]),
+                      ("03-code-review", [])):
+        d = paths.step_dir("1356", 1, sid)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / VERDICT_JSON).write_text(json.dumps({"verdict": "approve", "summary": "s", "findings": body}))
+    d = paths.step_dir("1356", 1, "02-coder")
+    d.mkdir(parents=True, exist_ok=True)
+    (d / DIFF_PATCH).write_text("diff --git a/other.py b/other.py\n")
+    card = seed(paths, engine, rec)
+    assert card["review"]["serious_findings"]["Code review"]["fixed"] == 2
+    after(paths, engine, home, card)
+    assert cases(engine, "R5") == []

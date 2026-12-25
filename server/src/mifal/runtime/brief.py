@@ -26,7 +26,7 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .depth import is_test_path, matches_paths
-from .finding_outcomes import normalise
+from .finding_outcomes import normalise, review_order
 from .in_flight import InFlight, overlap_line, render as render_in_flight
 from .paths import OUTPUT_MD, RESULT_JSON, VERDICT_JSON, RuntimePaths
 from .ports import GhIssueDetail, GhReviewComment, WorktreeState
@@ -1991,9 +1991,10 @@ def build_brief(ctx: BriefContext) -> Brief:
     previous = (
         "## Your previous review\n\nThis is a re-review. In your last round you reported these findings. Check "
         "whether each one was fixed, report only what remains or what the new changes broke, and do not invent "
-        "new should-fix items for code you already reviewed:\n\n"
-        + "\n".join(_finding_line(i, f) for i, f in enumerate(
-            sorted(ctx.previous_findings, key=lambda f: _SEVERITY_ORDER[f.severity]), 1))
+        "new should-fix items for code you already reviewed. If a finding you report is one of these still "
+        "remaining, set its `repeats` to that number:\n\n"
+        + "\n".join(_finding_line(i, ctx.previous_findings[j]) for i, j in enumerate(
+            review_order(f.severity for f in ctx.previous_findings), 1))
         if ctx.role == "reviewer" and ctx.previous_findings else ""
     )
     brain = brain_section(

@@ -26,7 +26,7 @@ from .paths import BRAIN_JSON, DECISIONS_JSON, RuntimePaths
 log = logging.getLogger("mifal.scorecard")
 
 #: bump it when the builder or a rule changes: every stored card is rebuilt on its next read
-VERSION = 1
+VERSION = 2
 #: where the rework started: the first rule that matches wins (docs/challenger.md mirrors this order)
 ORIGIN_RULES = ("ticket", "limit", "environment", "review_false_alarm", "plan", "code")
 UNKNOWN = "unknown"
@@ -34,7 +34,7 @@ BACKFILL_DAYS = 30
 BACKFILL_CAP = 500
 BACKFILL_KEY = "scorecard_backfill_done"
 SERIOUS = ("blocking", "should_fix")
-OUTCOMES = ("fixed", "not_confirmed", "raised_again", "open_at_delivery", "not_reached")
+OUTCOMES = ("fixed", "not_confirmed", "raised_again", "withdrawn", "open_at_delivery", "not_reached")
 SETTLED_BY = ("owner", "coder_decides", "skipped", "manager")
 _TICKET_RERUNS = ("ticket_changed", "overlap_drop")
 _OWNER_ACTIONS = ("retry", "resume", "send_back")

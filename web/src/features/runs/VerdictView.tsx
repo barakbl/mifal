@@ -58,8 +58,9 @@ export function VerdictChip({ verdict, className }: { verdict: 'approve' | 'requ
 }
 
 export const OUTCOME: Record<FindingOutcome, { label: string; title: string; cls: string }> = {
-  fixed: { label: 'Fixed', title: 'The fix round changed this file and the reviewer did not raise it again', cls: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
+  fixed: { label: 'Fixed', title: 'Code changed after this round and the reviewer did not report it again', cls: 'bg-status-ok/12 text-status-ok-text ring-status-ok/25' },
   raised_again: { label: 'Raised again', title: 'The same reviewer raised it again in the next round', cls: 'bg-status-fail/10 text-status-fail-text ring-status-fail/25' },
+  withdrawn: { label: 'Withdrawn', title: 'The reviewer did not report it again and nothing was changed', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
   open_at_delivery: { label: 'Open at delivery', title: 'The run delivered with this finding still open', cls: 'bg-status-warn/15 text-status-warn-text ring-status-warn/30' },
   not_reached: { label: 'Not reached', title: 'The run ended before a fix round', cls: 'bg-muted text-muted-foreground ring-foreground/10' },
   follow_up: { label: 'Follow-up', title: 'Saved as a follow-up', cls: 'bg-muted text-muted-foreground ring-foreground/10' },

@@ -254,3 +254,106 @@ def test_a_ticket_that_closes_stays_accepted(client):
     assert _outcome(client, f) == "ticket"
     assert fo.follow_up_state("closed", None) == "closed"
     assert fo.follow_up_state("closed", 12) == "ticket"
+
+
+def _outcomes(tmp_path, steps, status="succeeded"):
+    rec, paths = make_run(tmp_path, status, steps)
+    return {(r["round"], r["summary"]): r["outcome"] for r in compute(rec, paths)}, rec, paths
+
+
+def test_fixed_in_another_file_and_in_the_same_file(tmp_path):
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("blocking", "Parser drops input", "a.py"), _f("should_fix", "Config is ignored", "b.py")]),
+        ("02-c", "coder", "Coder", [{"file": "a.py"}, {"file": "z.py"}]),
+        ("03-r", "reviewer", "Code review", []),
+    ])
+    assert by[(1, "Parser drops input")] == "fixed"
+    assert by[(1, "Config is ignored")] == "fixed"  # the Coder changed other files only
+
+
+def test_repeated_by_number_counts_the_severity_order(tmp_path):
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("nice_to_have", "Rename it", "c.py"), _f("should_fix", "Retry is unbounded", "a.py"),
+                                              _f("blocking", "Crash on empty input", "b.py")]),
+        ("02-c", "coder", "Coder", [{"file": "z.py"}]),
+        ("03-r", "reviewer", "Code review", [{**_f("blocking", "Something else entirely", "q.py"), "repeats": 1}]),
+        ("04-r", "reviewer", "Code review", []),
+    ])
+    # "Your previous review" lists blocking first: number 1 is the crash, 2 the retry
+    assert by[(1, "Crash on empty input")] == "raised_again"
+    assert by[(1, "Retry is unbounded")] == "fixed"
+
+
+def test_an_invalid_repeats_number_is_ignored(tmp_path):
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("blocking", "Parser drops input", "a.py")]),
+        ("02-c", "coder", "Coder", [{"file": "z.py"}]),
+        ("03-r", "reviewer", "Code review", [{**_f("blocking", "Other thing", "q.py"), "repeats": 7}]),
+    ])
+    assert by[(1, "Parser drops input")] == "fixed"
+
+
+def test_still_not_fixed_without_a_number_is_a_repeat(tmp_path):
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("should_fix", "The retry loop in http.py is unbounded", "a.py")]),
+        ("02-c", "coder", "Coder", [{"file": "z.py"}]),
+        ("03-r", "reviewer", "Code review", [_f("should_fix", "Still not fixed: the retry loop in http.py is unbounded", "a.py")]),
+    ])
+    assert by[(1, "The retry loop in http.py is unbounded")] == "raised_again"
+
+
+def test_an_opening_with_unrelated_wording_is_raised_again(tmp_path):
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("should_fix", "The retry loop is unbounded", "a.py")]),
+        ("02-c", "coder", "Coder", [{"file": "a.py"}]),
+        ("03-r", "reviewer", "Code review", [_f("should_fix", "Not fixed: guard missing around the lock", "a.py")]),
+    ])
+    assert by[(1, "The retry loop is unbounded")] == "raised_again"
+
+
+def test_a_different_spec_requirement_is_not_a_repeat(tmp_path):
+    tpl = "[%s] Cannot verify. Name the evidence that would show it is met."
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Spec review", [{**_f("should_fix", tpl % "R3"), "file": None}]),
+        ("02-c", "coder", "Coder", [{"file": "z.py"}]),
+        ("03-r", "reviewer", "Spec review", [{**_f("should_fix", tpl % "R5"), "file": None}]),
+    ])
+    assert by[(1, tpl % "R3")] == "fixed"
+
+
+def test_dropped_without_a_change_is_withdrawn(tmp_path):
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("should_fix", "Naming is odd", "a.py")]),
+        ("02-r", "reviewer", "Code review", []),
+    ])
+    assert by[(1, "Naming is odd")] == "withdrawn"
+
+
+def test_raised_in_the_last_round_is_open_at_delivery(tmp_path):
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("should_fix", "Naming is odd", "a.py")]),
+    ])
+    assert by[(1, "Naming is odd")] == "open_at_delivery"
+
+
+def test_a_finding_without_a_file_is_fixed_when_code_changed(tmp_path):
+    by, *_ = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("blocking", "Docs are missing", "")]),
+        ("02-c", "coder", "Coder", [{"file": "z.py"}]),
+        ("03-r", "reviewer", "Code review", []),
+    ])
+    assert by[(1, "Docs are missing")] == "fixed"
+
+
+def test_run_1356_two_findings_fixed_in_other_files_then_approved(tmp_path):
+    by, rec, paths = _outcomes(tmp_path, [
+        ("01-r", "reviewer", "Code review", [_f("should_fix", "Cap is not applied", "server/a.py"),
+                                              _f("should_fix", "Docs say the old thing", "docs/x.md")]),
+        ("02-c", "coder", "Coder", [{"file": "server/b.py"}]),
+        ("03-r", "reviewer", "Code review", [_f("should_fix", "Cap is still not applied in the new path", "server/b.py")]),
+        ("04-c", "coder", "Coder", [{"file": "server/c.py"}]),
+        ("05-r", "reviewer", "Code review", []),
+    ])
+    assert by[(1, "Cap is not applied")] == "fixed"
+    assert by[(1, "Docs say the old thing")] == "fixed"
+    assert not [v for k, v in by.items() if v == "open_at_delivery"]
