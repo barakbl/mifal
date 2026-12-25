@@ -147,7 +147,37 @@ function Cannot({ ask, r, onClear }: { ask: LabAsk; r: LabAskResult; onClear: ()
   )
 }
 
-const sideWords = (s: { model: string | null; effort: string | null } | undefined) => (s ? [s.model ? friendlyModel(s.model) : '', s.effort ? effortName(s.effort) : ''].filter(Boolean).join(', ') : '')
+const modelEffort = (s: { model: string | null; effort: string | null } | undefined) => (s ? [s.model ? friendlyModel(s.model) : '', s.effort ? effortName(s.effort) : ''].filter(Boolean).join(', ') : '')
+
+/** One side of the change in words: the setting that differs (notes, turns, instructions), else the model and the effort. */
+function sideWords(plan: Record<string, unknown>, which: 'a' | 'b', side: { model: string | null; effort: string | null } | undefined): string {
+  const change = (plan.change ?? {}) as { field?: string; a?: unknown; b?: unknown }
+  const v = change[which]
+  switch (change.field) {
+    case 'planner_brain_notes': return v === true ? 'with the brain notes' : v === false ? 'without the brain notes' : ''
+    case 'planner_turns': return typeof v === 'number' ? `at most ${v} turns` : ''
+    case 'planner_instructions': {
+      const o = (typeof v === 'object' && v !== null ? v : {}) as { source?: string; ref?: string; name?: string }
+      return o.source === 'today' ? "today's instructions" : o.source === 'commit' ? `the instructions of commit ${String(o.ref ?? '').slice(0, 10)}` : `the instructions in ${o.name || 'a given text'}`
+    }
+    default: return modelEffort(side)
+  }
+}
+
+const FRACTIONS = ['file_match', 'right_files', 'recall', 'precision']
+const UNIT_WORDS: Record<string, string> = { cost_usd: 'dollars', minutes: 'minutes', turns: 'turns' }
+
+/** The smallest difference in the unit of the main measure: points for a fraction, else the unit of the measure. */
+function minWords(plan: Record<string, unknown>): string {
+  const min = Number(plan.min_difference)
+  if (!plan.min_difference || Number.isNaN(min)) return 'none chosen'
+  const measure = String(plan.main_measure ?? '')
+  if (FRACTIONS.includes(measure)) return `${Number((min * 100).toFixed(2))} points`
+  if (measure === 'cost_usd') return formatCost(min)
+  const [top, bottom] = measure.split('/')
+  if (bottom) return `${min} ${UNIT_WORDS[top] ?? top} per ${bottom === 'hits' ? 'right file' : bottom.replace(/_/g, ' ')}`
+  return `${min} ${UNIT_WORDS[measure] ?? measure}`
+}
 
 /** The plan as facts, with the reason for each part (a plan the form cannot hold, and the nearest test of a missing block). */
 function PlanList({ r }: { r: LabAskResult }) {
@@ -155,10 +185,10 @@ function PlanList({ r }: { r: LabAskResult }) {
   const change = (plan.change ?? {}) as { field?: string }
   const rows: [string, string, string | undefined][] = [
     ['The question', String(plan.question ?? ''), undefined],
-    ['The one change', `${String(change.field ?? '').replace(/_/g, ' ')}: A ${sideWords(r.sides?.a)}. B ${sideWords(r.sides?.b)}.`, r.why.blocks],
+    ['The one change', `${String(change.field ?? '').replace(/_/g, ' ')}: A ${sideWords(plan, 'a', r.sides?.a)}. B ${sideWords(plan, 'b', r.sides?.b)}.`, r.why.blocks],
     ['What you expect', String(plan.h1 ?? ''), r.why.h1],
     ['If the change does nothing', String(plan.h0 ?? ''), r.why.h0],
-    ['Smallest difference worth having', plan.min_difference ? `${Number((Number(plan.min_difference) * 100).toFixed(2))} points` : 'none chosen', r.why.min_difference],
+    ['Smallest difference worth having', minWords(plan), r.why.min_difference],
     ['Tickets', String(plan.tickets ?? ''), r.why.tickets],
     ['Most it may spend', formatCost(plan.budget_usd as number), r.why.budget],
   ]
@@ -231,7 +261,7 @@ function readOpened(key: string): Opened | null {
 }
 
 /** The ticket for a missing block, in full. One click opens it untriaged: it never starts a run, and once it exists there is no button to make it twice. */
-function MissingTicket({ repo, askId, ticket }: { repo: string; askId: string; ticket: { title: string; body: string } }) {
+export function MissingTicket({ repo, askId, ticket }: { repo: string; askId: string; ticket: { title: string; body: string } }) {
   const key = ticketKey(repo, askId)
   const [opened, setOpened] = useState<Opened | null>(() => readOpened(key))
   const create = useCreateIssue({ inlineNotPlaced: true })

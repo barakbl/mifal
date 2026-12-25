@@ -14,7 +14,7 @@ from engine_stubs import Harness, wait_for
 from lab_helpers import REPO
 from sqlmodel import Session, select
 
-from mifal import lab, lab_ask, lab_blocks
+from mifal import lab, lab_ask, lab_blocks, lab_trial
 from mifal.db import LabEventRow, LabExperimentRow, LabSpendRow
 from mifal.runtime.ports import AgentResult
 from mifal.runtime.usage_limit import clock_text
@@ -245,6 +245,57 @@ def test_an_answer_that_ended_with_the_schema_failure_counts_as_a_wrong_format_a
 def test_a_text_that_is_too_long_is_a_wrong_format(h):
     a = run(ask(h, Scripted(good(background="x" * 5000))))
     assert a["code"] == "draft_refused" and "draft.background is 5000 characters" in a["error"]
+
+
+# -- every block of the catalog can be drafted ---------------------------------------------------------------------------------
+
+
+def test_a_draft_with_cost_as_the_main_measure_is_checked_and_its_side_measure_is_file_match(h):
+    a = run(ask(h, Scripted(good(main_measure="cost_usd", min_difference=0.5))))
+    assert a["state"] == "done" and a["result"]["plan"]["main_measure"] == "cost_usd" and a["result"]["plan"]["side_measures"] == ["file_match"]
+
+
+def test_a_turn_limit_draft_keeps_whole_numbers_whole_and_passes(h):
+    change = {"field": "planner_turns", "a": 20, "b": 40}
+    agent = Scripted(good(change=change))
+    a = run(ask(h, agent))
+    assert a["state"] == "done" and len(agent.requests) == 1
+    assert a["result"]["plan"]["change"]["a"] == 20 and isinstance(a["result"]["plan"]["change"]["a"], int)
+    assert a["result"]["sides"]["a"]["max_turns"] == 20 and a["result"]["sides"]["b"]["max_turns"] == 40
+    assert lab_ask.read_answer(good(change=change)).draft.change.a == 20
+    assert isinstance(lab_ask.read_answer(good(change=change)).draft.change.a, int)
+
+
+def test_a_brain_notes_draft_passes_with_true_and_false(h):
+    a = run(ask(h, Scripted(good(change={"field": "planner_brain_notes", "a": True, "b": False}))))
+    assert a["state"] == "done" and a["result"]["sides"]["a"]["brain_notes"] is True and a["result"]["sides"]["b"]["brain_notes"] is False
+
+
+def test_an_instructions_draft_is_pinned_before_it_is_checked_and_its_text_is_not_shown_in_the_sides(h):
+    (h.project.agents_dir / lab_trial.AGENT_FILE).write_text("---\nname: Planner\nrole: planner\n---\nToday's text.\n", encoding="utf-8")
+    change = {"field": "planner_instructions", "a": "today", "b": {"text": "A newer way to plan.", "name": "v2.md"}}
+    a = run(ask(h, Scripted(good(change=change))))
+    assert a["state"] == "done", a["error"]
+    r = a["result"]
+    assert r["plan"]["change"]["a"]["text"] == "Today's text." and r["plan"]["change"]["b"]["text"] == "A newer way to plan."
+    assert all("text" not in side for side in r["sides"].values())
+
+
+def test_an_instructions_draft_with_an_unknown_commit_is_refused_with_the_words_of_the_rule(h):
+    (h.project.agents_dir / lab_trial.AGENT_FILE).write_text("---\nname: Planner\nrole: planner\n---\nToday's text.\n", encoding="utf-8")
+    agent = Scripted(good(change={"field": "planner_instructions", "a": "today", "b": "commit:nothex"}))
+    a = run(ask(h, agent))
+    assert a["code"] == "draft_refused" and "names a commit that is not one" in a["error"] and len(agent.requests) == 2
+
+
+def test_the_prompt_tells_the_agent_how_each_kind_of_side_is_written(h):
+    agent = Scripted(good())
+    run(ask(h, agent))
+    data = json.loads(agent.requests[0].prompt.split(lab_ask.DATA_OPEN, 1)[1].split(lab_ask.DATA_CLOSE, 1)[0])
+    assert set(data["side_format"]) == set(lab_blocks.CHANGES)
+    assert "commit:<sha>" in data["side_format"]["planner_instructions"] and "whole number" in data["side_format"]["planner_turns"]
+    assert "true" in data["side_format"]["planner_brain_notes"]
+    assert "Both sides name the model and the effort" not in lab_ask.SYSTEM
 
 
 # -- the cost limit -----------------------------------------------------------------------------------------------------------

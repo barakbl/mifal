@@ -7,7 +7,7 @@ import { HttpError } from '@/lib/api/client'
 import type { LabExperimentDetail } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { formatCost } from '@/lib/format-run'
-import { AskPanel } from './AskPanel'
+import { AskPanel, MissingTicket } from './AskPanel'
 import { BackToList, PANE, PANE_TITLE } from './ExperimentPane'
 import { ErrorBox } from './ErrorBox'
 import { useAsk, useCancelAsk, useLabBlocks, useSaveDraft, useStartAsk } from './hooks'
@@ -63,6 +63,7 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   const cancelAsk = useCancelAsk(repo)
   const savePlan = useSaveDraft(repo, key, null)
   const [typed, setTyped] = useState('')
+  const [keptTicket, setKeptTicket] = useState<{ askId: string; title: string; body: string; block: string } | null>(null) // the ticket of a missing block stays reachable after "Use this test"
   const [filled, setFilled] = useState<{ cost: number; warnings: string[]; undo: WizardForm | null } | null>(null) // the form mifal filled in, and what was there before
   const applied = useRef<string | null>(null)
   const ask: LabAsk | undefined = askId ? askQuery.data : undefined
@@ -301,6 +302,12 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
           {filled.undo ? <Button id="undo-ask" type="button" variant="outline" onClick={undoFill} disabled={saving} className={BTN}>Undo</Button> : null}
         </div>
       ) : null}
+      {keptTicket ? (
+        <div data-testid="ask-kept-ticket" className="mb-3 grid gap-2">
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">The block {keptTicket.block} is still missing. The ticket for it stays here while you use the nearest test.</p>
+          <MissingTicket repo={repo} askId={keptTicket.askId} ticket={{ title: keptTicket.title, body: keptTicket.body }} />
+        </div>
+      ) : null}
       <Timeline testId="wizard-steps">
         {(budgetOnly && (!repeat || repeat.bare) ? [last] : all.map((_, i) => i)).map((i) => {
           const id = all[i]
@@ -332,7 +339,11 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
                     repo={repo} ask={ask} gone={gone} busy={askBusy} loadError={askBusy && askQuery.isError ? askQuery.error : null}
                     question={typed} onQuestion={setTyped} onAsk={startQuestion} starting={startAsk.isPending} startError={startAsk.isError ? startAsk.error : null}
                     onCancel={() => askId && cancelAsk.mutate(askId)} cancelling={cancelAsk.isPending} onClear={() => { startAsk.reset(); dropAskId(repo); askParam(null) }}
-                    onUse={() => fromAsk && ask && answered && fill(fromAsk, ask.cost_usd, answered.warnings)} facts={!!answered && !fromAsk}
+                    onUse={() => {
+                      if (!fromAsk || !ask || !answered) return
+                      if (answered.answer === 'missing_block' && answered.ticket) setKeptTicket({ askId: ask.id, ...answered.ticket, block: answered.missing?.block ?? '' })
+                      fill(fromAsk, ask.cost_usd, answered.warnings)
+                    }} facts={!!answered && !fromAsk}
                     onSavePlan={savePlanAsIs} savingPlan={savePlan.isPending} savePlanError={savePlan.isError ? savePlan.error : null}
                   />
                 </div>

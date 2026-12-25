@@ -349,4 +349,35 @@ describe('asking in plain words (#1462)', () => {
     await waitFor(() => expect(stepOf()).toBe('Step 4 of 4'))
     expect(screen.getByLabelText('Number of tickets')).toHaveValue('20')
   })
+  it('a brain-notes plan the form cannot show is told in its own words, not as two equal sides', async () => {
+    const u = user()
+    const answer = labAsk('unholdable')
+    answer.result!.plan = { ...answer.result!.plan!, main_measure: 'taste', change: { field: 'planner_brain_notes', a: true, b: false } }
+    page()
+    await ask(u, labAsk('running'), answer)
+    const plan = await screen.findByTestId('ask-plan')
+    expect(plan).toHaveTextContent('A with the brain notes. B without the brain notes.')
+  })
+
+  it('the smallest difference of a cost plan is in dollars and of a turn limit in turns, never in points', async () => {
+    const u = user()
+    const answer = labAsk('unholdable')
+    answer.result!.plan = { ...answer.result!.plan!, main_measure: 'taste', min_difference: 0.5, change: { field: 'planner_turns', a: 20, b: 40 } }
+    page()
+    await ask(u, labAsk('running'), answer)
+    const plan = await screen.findByTestId('ask-plan')
+    expect(plan).toHaveTextContent('A at most 20 turns. B at most 40 turns.')
+    expect(plan).toHaveTextContent('0.5 taste')
+    expect(plan).not.toHaveTextContent('50 points')
+  })
+
+  it('the ticket of a missing block stays reachable after "Use this test"', async () => {
+    const u = user()
+    page()
+    await ask(u, labAsk('missing'))
+    await u.click(await screen.findByRole('button', { name: 'Use this test' }))
+    const kept = await screen.findByTestId('ask-kept-ticket')
+    expect(kept).toHaveTextContent('Lab block: Brain notes on or off')
+    expect(within(kept).getByRole('button', { name: 'Open a ticket for the missing block' })).toBeEnabled()
+  })
 })

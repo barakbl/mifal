@@ -245,11 +245,25 @@ describe('a plan drafted from a question (#1462)', () => {
   it.each([
     ['a change of model and effort together', { change: { field: 'planner_model_effort', a: { model: 'x', effort: 'low' }, b: { model: 'y', effort: 'high' } } }],
     ['a change the form does not know', { change: { field: 'planner_temperature', a: 'cold', b: 'warm' } }],
-    ['a measure the form does not write', { main_measure: 'cost_usd' }],
+    ['a measure the form does not write', { main_measure: 'taste' }],
     ['a smallest difference the form refuses (under one point)', { min_difference: 0.004 }],
     ['more tickets than the form takes', { tickets: 61 }],
   ])('is null for %s', (_name, over) => {
     expect(formOfAnswer({ ...answer().plan!, ...over }, answer().sides, answer().why)).toBeNull()
+  })
+
+  it.each([
+    ['brain notes', { change: { field: 'planner_brain_notes', a: true, b: false } }, { field: 'brain', a: 'on', b: 'off' }],
+    ['a turn limit', { change: { field: 'planner_turns', a: 20, b: 40 } }, { field: 'turns', a: '20', b: '40' }],
+    ['instructions', { change: { field: 'planner_instructions', a: { source: 'today', text: 'x' }, b: { source: 'commit', ref: 'abc1234', text: 'y' } } }, { field: 'instructions', a: 'today', b: 'commit', b_commit: 'abc1234' }],
+    ['a cost measure', { main_measure: 'cost_usd', min_difference: 0.5 }, { measure: 'cost_usd', min_difference: '0.5' }],
+    ['a ratio measure', { main_measure: 'cost_usd/hits', min_difference: 0.1 }, { measure: '__ratio__' }],
+  ])('fills the form for %s', (_name, over, expected: Record<string, string>) => {
+    const f = formOfAnswer({ ...answer().plan!, ...over }, answer().sides, answer().why)
+    expect(f).not.toBeNull()
+    if (expected.measure === '__ratio__') expect(f).toMatchObject({ top: 'cost_usd', bottom: 'hits' })
+    else expect(f).toMatchObject(expected)
+    expect(f).toMatchObject({ at: 3, max: 3 })
   })
 
   it('is null when the sides differ in more than the change, or are unknown', () => {

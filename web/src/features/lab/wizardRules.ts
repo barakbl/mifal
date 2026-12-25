@@ -425,17 +425,14 @@ export function fromDraft(d: PlanLike, ended = false, bare = false): WizardForm 
 
 // -- A plan drafted from a question (#1462) ------------------------------------------------------------------------------------
 
-const FORM_CHANGES = ['planner_effort', 'planner_model']
-const FORM_MEASURES = ['file_match', 'right_files']
-
 /**
  * The form for the plan mifal drafted from a question, opened on its last step with the reasons. Null when the form cannot hold the plan
- * without changing it: another change (model and effort together), a measure other than file match, sides that differ in more than the
- * change, or a value the form refuses (`firstBad`). Such a plan is shown as facts and saved as it is.
+ * without changing it: model and effort together, a measure the form does not know, sides that differ in more than the change, or a value
+ * the form refuses (`firstBad`). `fromDraft` decides what the form can read. Such a plan is shown as facts and saved as it is.
  */
 export function formOfAnswer(plan: Record<string, unknown>, sides: LabSides | null, why: Partial<Record<LabWhyKey, string>>): WizardForm | null {
   const change = plan.change as LabExperimentDetail['change']
-  if (!change || !FORM_CHANGES.includes(String(change.field)) || !FORM_MEASURES.includes(String(plan.main_measure)) || !sides) return null
+  if (!change) return null
   const like = {
     mode: 'trial', replicates: null, self_check: '', main_measure: String(plan.main_measure), missing: [], sides, change,
     tickets: plan.tickets as number | null, budget_usd: plan.budget_usd as number | null, question: String(plan.question ?? ''), background: String(plan.background ?? ''),

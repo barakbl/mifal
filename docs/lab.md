@@ -672,9 +672,9 @@ instruction, and an answer that does not fit the fixed format is refused. It ans
 
 **The code checks, the agent does not decide.** Every draft goes through `lab.check_plan`, the same rules as every plan (a block that is not in the
 catalog, a field that is out of range, a change with no runner). The agent fills only the fields of the wizard and the main measure; the code sets the
-mode, the step, the side measures (`cost_usd`) and the looks. A draft that fails the check goes back to the agent once with the error; then it goes to
+mode, the step, the side measures (`cost_usd`, or `file_match` when the main measure is the cost, as the wizard does) and the looks. The sides of an instructions change (`today`, `commit:<sha>`) are pinned to their texts first, as create and edit do, and the texts are left out of the `sides` of the answer. The agent is told how each kind of side is written (`side_format` in its data, by the type of the block). A draft that fails the check goes back to the agent once with the error; then it goes to
 the person with the error and the code `draft_refused`. The agent never names tickets (the server picks them) and cannot submit, approve or start
-anything. A plan that the form cannot hold (a change of model and effort together) is shown as facts, with **Save draft**.
+anything. Every change and measure the wizard can write fills it; a plan that the form cannot hold (a change of model and effort together, or a measure the form does not know) is shown as facts in the words of its own change, with **Save draft**. "Use this test" on a missing block keeps the ticket for the block above the form.
 
 **Money.** One question costs at most $0.50: $0.30 for the first call, and the repair gets the smaller of $0.30 and what is left of $0.45, only if at
 least $0.05 is left; otherwise the question ends with `cost_limit`. The cost is shown and counts in no experiment's budget. With the Claude usage
