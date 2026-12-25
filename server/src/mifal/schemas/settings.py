@@ -321,6 +321,21 @@ class LabSettings(BaseModel):
         parse_lab_hours(v)
         return v
 
+    #: the folder `mifal lab pdf` writes to; empty = `.mifal/experiments` in the repo's folder; a relative path counts from the repo's folder
+    pdf_dir: str = ""
+
+    @field_validator("pdf_dir", mode="before")
+    @classmethod
+    def _pdf_dir(cls, v):
+        if not isinstance(v, str):
+            raise ValueError("error: lab.pdf_dir is not a path. next: give a folder path, or leave it empty")
+        v = v.strip()
+        if "\x00" in v:
+            raise ValueError("error: lab.pdf_dir has a NUL character. next: give a plain folder path, or leave it empty")
+        if len(v) > 1000:
+            raise ValueError("error: lab.pdf_dir is too long. next: give a shorter path, or leave it empty")
+        return v
+
 
 class GlobalSettings(BaseModel):
     """Global defaults (`settings.global_settings` in ~/.mifal/mifal.db)."""

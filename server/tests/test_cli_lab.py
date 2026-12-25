@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import Any
 
 import pytest
 import yaml
-from cli_helpers import runner
+from cli_helpers import add_repo, make_git_repo, runner, sh
 
 from mifal import cli, features, lab
 from mifal import issue_client as ic
@@ -538,14 +539,193 @@ def folder(tmp_path, monkeypatch):
     return work
 
 
-def test_pdf_writes_experiment_n_in_the_current_folder_and_prints_the_path(fake, folder):
+@pytest.fixture
+def repo_dir(folder, tmp_path):
+    """The registered repo `o-r` (its .gitignore does not ignore .mifal/ after the first commit below)."""
+    root = make_git_repo(tmp_path / "o-r", origin=True)
+    sh("git", "rm", "-q", "--cached", ".gitignore", cwd=root)
+    (root / ".gitignore").unlink()
+    sh("git", "commit", "-qm", "no ignore", cwd=root)
+    add_repo(root, "o-r")
+    return root
+
+
+def exp_dir(repo_dir):
+    return repo_dir / ".mifal" / "experiments"
+
+
+def untracked(root) -> str:
+    return subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=root, check=True, capture_output=True, text=True).stdout
+
+
+def test_pdf_writes_into_mifal_experiments_of_the_repo_and_prints_the_path(fake, repo_dir):
+    before = untracked(repo_dir)
     out = runner.invoke(app, ["lab", "pdf", "3"])
     assert out.exit_code == 0, out.stderr
-    target = (folder / "experiment-3.pdf").resolve()
+    target = exp_dir(repo_dir) / "experiment-3.pdf"
     assert out.stdout.strip() == str(target)
     assert target.read_bytes() == b"%PDF-1.4 fake"
     assert fake.calls == [("GET", "/lab/experiments/3/pdf", cli.LAB_PDF_WAIT_S)]
-    assert [p.name for p in folder.iterdir()] == ["experiment-3.pdf"]  # no temp file is left
+    assert sorted(p.name for p in exp_dir(repo_dir).iterdir()) == [".gitignore", "experiment-3.pdf"]  # no temp file is left
+    assert (exp_dir(repo_dir) / ".gitignore").read_text() == "*\n"
+    assert untracked(repo_dir) == before  # git does not see the PDF, in a repo that does not ignore .mifal
+
+
+def test_pdf_default_is_the_same_from_a_subfolder_the_root_and_outside_with_repo(fake, repo_dir, monkeypatch):
+    (repo_dir / "sub").mkdir()
+    for cwd, extra in ((repo_dir, []), (repo_dir / "sub", []), (repo_dir.parent, ["--repo", "o-r"])):
+        monkeypatch.chdir(cwd)
+        out = runner.invoke(app, ["lab", "pdf", "3", "--force", *extra])
+        assert out.exit_code == 0, (cwd, out.stderr)
+        assert out.stdout.strip() == str(exp_dir(repo_dir) / "experiment-3.pdf")
+    assert not (repo_dir / "sub" / "experiment-3.pdf").exists() and not (repo_dir / "experiment-3.pdf").exists()
+
+
+def test_pdf_an_existing_gitignore_in_the_default_folder_is_kept(fake, repo_dir):
+    exp_dir(repo_dir).mkdir(parents=True)
+    (exp_dir(repo_dir) / ".gitignore").write_text("mine\n")
+    assert runner.invoke(app, ["lab", "pdf", "3"]).exit_code == 0
+    assert (exp_dir(repo_dir) / ".gitignore").read_text() == "mine\n"
+
+
+def test_pdf_repo_folder_not_on_this_machine_is_exit_4_naming_dir_and_writes_nothing(fake, folder):
+    out = runner.invoke(app, ["lab", "pdf", "3"])  # no repo o-r in this home
+    assert out.exit_code == 4 and out.stderr.strip().startswith("error: ") and "next: pass --dir" in out.stderr
+    assert fake.calls == [] and list(folder.iterdir()) == []
+    assert runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder / "d")]).exit_code == 0
+
+
+def test_pdf_dir_existing_missing_and_relative(fake, folder):
+    (folder / "have").mkdir()
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder / "have")])
+    assert out.exit_code == 0 and out.stdout.strip() == str(folder / "have" / "experiment-3.pdf")
+    assert [p.name for p in (folder / "have").iterdir()] == ["experiment-3.pdf"]  # no .gitignore: the person chose the place
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder / "a" / "b")])
+    assert out.exit_code == 0 and (folder / "a" / "b" / "experiment-3.pdf").read_bytes() == b"%PDF-1.4 fake"
+    out = runner.invoke(app, ["lab", "pdf", "4", "--dir", "rel/x"])
+    assert out.exit_code == 0 and (folder / "rel" / "x" / "experiment-4.pdf").is_file()
+    assert runner.invoke(app, ["lab", "pdf", "4", "--dir", "rel/x"]).exit_code == 5  # exists, no --force
+    assert runner.invoke(app, ["lab", "pdf", "4", "--dir", "rel/x", "--force"]).exit_code == 0
+
+
+def test_pdf_dir_that_is_a_file_is_bad_usage(fake, folder):
+    (folder / "f").write_text("x")
+    for d in (folder / "f", folder / "f" / "sub"):
+        out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(d)])
+        assert out.exit_code == 2 and " next: " in out.stderr, d
+    assert fake.calls == []
+
+
+def test_pdf_dir_without_write_permission_is_a_write_failure(fake, folder):
+    import os
+
+    if os.geteuid() == 0:
+        pytest.skip("root can write anywhere")
+    ro = folder / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(ro)])
+        out2 = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(ro / "new")])
+    finally:
+        ro.chmod(0o700)
+    for o in (out, out2):
+        assert o.exit_code == 1 and o.stderr.strip().startswith("error: cannot write") and "next: choose another folder with --dir" in o.stderr
+
+
+def test_pdf_dir_with_output_is_bad_usage(fake, folder):
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--output", str(folder / "x.pdf")])
+    assert out.exit_code == 2 and " next: " in out.stderr and fake.calls == []
+
+
+def set_pdf_dir(value: str) -> None:
+    from mifal.home import Home, home_dir, load_global_settings, save_global_settings
+
+    h = Home(home_dir())
+    g = load_global_settings(h)
+    g.lab.pdf_dir = value
+    save_global_settings(h, g)
+
+
+def test_pdf_setting_relative_counts_from_the_repo_and_absolute_is_used_as_is(fake, repo_dir, tmp_path):
+    set_pdf_dir("docs/experiments")
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == 0 and out.stdout.strip() == str(repo_dir / "docs" / "experiments" / "experiment-3.pdf")
+    assert not (repo_dir / "docs" / "experiments" / ".gitignore").exists() and not exp_dir(repo_dir).exists()
+    set_pdf_dir(str(tmp_path / "abs"))
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == 0 and (tmp_path / "abs" / "experiment-3.pdf").is_file()
+
+
+def test_pdf_dir_and_output_win_over_the_setting(fake, repo_dir, tmp_path):
+    set_pdf_dir("docs/experiments")
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(tmp_path / "d")])
+    assert out.stdout.strip() == str(tmp_path / "d" / "experiment-3.pdf")
+    out = runner.invoke(app, ["lab", "pdf", "3", "--output", str(tmp_path / "o.pdf")])
+    assert out.stdout.strip() == str(tmp_path / "o.pdf")
+    assert not (repo_dir / "docs").exists()
+
+
+def test_pdf_setting_that_points_into_a_file_names_the_setting(fake, repo_dir):
+    set_pdf_dir("README.md")
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == 2 and "next: fix lab.pdf_dir on the Settings page, or pass --dir FOLDER" in out.stderr
+
+
+class Viewer:
+    """A stand-in viewer: a script that records the file it is given."""
+
+    def __init__(self, tmp_path, monkeypatch, code: int = 0):
+        import stat
+
+        self.log = tmp_path / "viewer.log"
+        script = tmp_path / "viewer.sh"
+        script.write_text(f'#!/bin/sh\necho "$1" >> "{self.log}"\nexit {code}\n')
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+        from mifal import cli_lab_pdf
+
+        monkeypatch.setattr(cli_lab_pdf, "viewer_command", lambda: [str(script)])
+
+    def opened(self) -> list[str]:
+        return self.log.read_text().split() if self.log.exists() else []
+
+
+def test_open_opens_the_written_path(fake, folder, tmp_path, monkeypatch):
+    v = Viewer(tmp_path, monkeypatch)
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--open"])
+    assert out.exit_code == 0, out.stderr
+    assert v.opened() == [str(folder / "experiment-3.pdf")] and out.stdout.strip() == str(folder / "experiment-3.pdf")
+
+
+def test_open_opens_nothing_on_an_error_or_a_dry_run_or_inside_an_agent(fake, folder, tmp_path, monkeypatch, on):
+    v = Viewer(tmp_path, monkeypatch)
+    fake.error = ic.ApiError(503, "error: Chromium is not installed. next: install it", "chromium_missing")
+    assert runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--open"]).exit_code == 1
+    fake.error = None
+    assert runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--open", "--dry-run"]).exit_code == 0
+    (folder / "experiment-3.pdf").write_bytes(b"old")
+    assert runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--open"]).exit_code == 5
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    out = runner.invoke(app, ["lab", "pdf", "4", "--dir", str(folder), "--open"])
+    assert out.exit_code == 0 and "warning: --open does nothing inside a mifal agent" in out.stderr
+    assert v.opened() == []
+
+
+def test_open_with_no_viewer_warns_and_still_succeeds(fake, folder, monkeypatch):
+    from mifal import cli_lab_pdf
+
+    monkeypatch.setattr(cli_lab_pdf, "viewer_command", lambda: None)
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--open"])
+    assert out.exit_code == 0 and out.stderr.startswith("warning: no viewer") and (folder / "experiment-3.pdf").is_file()
+    doc = json.loads(runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--open", "--force", "--json"]).stdout)
+    assert doc["ok"] is True and doc["path"] == str(folder / "experiment-3.pdf") and doc["warnings"][0].startswith("no viewer")
+    assert "warnings" not in json.loads(runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--force", "--json"]).stdout)
+
+
+def test_open_with_a_failing_viewer_warns(fake, folder, tmp_path, monkeypatch):
+    Viewer(tmp_path, monkeypatch, code=3)
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--open"])
+    assert out.exit_code == 0 and "warning: the viewer" in out.stderr and "failed with exit code 3" in out.stderr
 
 
 def test_pdf_waits_longer_than_both_server_limits_together():
@@ -560,14 +740,16 @@ def test_pdf_output_names_the_file(fake, folder):
     assert (folder / "mine.pdf").read_bytes() == b"%PDF-1.4 fake"
 
 
-def test_pdf_refuses_a_file_that_exists_before_it_asks_the_server_and_force_replaces_it(fake, folder):
-    (folder / "experiment-3.pdf").write_bytes(b"old")
+def test_pdf_refuses_a_file_that_exists_before_it_asks_the_server_and_force_replaces_it(fake, repo_dir):
+    exp_dir(repo_dir).mkdir(parents=True)
+    f = exp_dir(repo_dir) / "experiment-3.pdf"
+    f.write_bytes(b"old")
     out = runner.invoke(app, ["lab", "pdf", "3"])
     assert out.exit_code == 5
-    assert out.stderr.strip() == f"error: {(folder / 'experiment-3.pdf').resolve()} exists. next: add --force or choose --output"
-    assert (folder / "experiment-3.pdf").read_bytes() == b"old" and fake.calls == []
+    assert out.stderr.strip() == f"error: {f} exists. next: add --force or choose --output"
+    assert f.read_bytes() == b"old" and fake.calls == []
     assert runner.invoke(app, ["lab", "pdf", "3", "--force"]).exit_code == 0
-    assert (folder / "experiment-3.pdf").read_bytes() == b"%PDF-1.4 fake"
+    assert f.read_bytes() == b"%PDF-1.4 fake"
 
 
 def test_pdf_does_not_replace_a_file_that_appears_while_the_server_works(fake, folder):
@@ -576,7 +758,7 @@ def test_pdf_does_not_replace_a_file_that_appears_while_the_server_works(fake, f
         return b"%PDF-1.4 fake"
 
     fake.get_bytes = appears  # type: ignore[method-assign]
-    out = runner.invoke(app, ["lab", "pdf", "3"])
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder)])
     assert out.exit_code == 5 and "next: add --force or choose --output" in out.stderr
     assert (folder / "experiment-3.pdf").read_bytes() == b"new owner"
     assert [p.name for p in folder.iterdir()] == ["experiment-3.pdf"]
@@ -590,18 +772,20 @@ def test_pdf_a_folder_or_a_missing_folder_is_bad_usage(fake, folder):
     assert fake.calls == []
 
 
-def test_pdf_json_has_the_path_and_the_size(fake, folder):
+def test_pdf_json_has_the_path_and_the_size(fake, repo_dir):
     out = runner.invoke(app, ["lab", "pdf", "3", "--json"])
     assert out.exit_code == 0, out.stderr
     doc = json.loads(out.stdout)
-    assert doc == {"schema": 1, "ok": True, "id": 3, "path": str((folder / "experiment-3.pdf").resolve()), "bytes": 13}
+    assert doc == {"schema": 1, "ok": True, "id": 3, "path": str(exp_dir(repo_dir) / "experiment-3.pdf"), "bytes": 13}
 
 
-def test_pdf_dry_run_says_what_it_would_write_and_asks_no_server(fake, folder, on):
+def test_pdf_dry_run_says_what_it_would_write_and_asks_no_server(fake, repo_dir, folder, on):
     out = runner.invoke(app, ["lab", "pdf", "3", "--dry-run"])
     assert out.exit_code == 0, out.stderr
-    assert f"would write experiment #3 as a PDF to {(folder / 'experiment-3.pdf').resolve()}" in out.stdout
-    assert fake.calls == [] and list(folder.iterdir()) == []
+    assert f"would write experiment #3 as a PDF to {exp_dir(repo_dir) / 'experiment-3.pdf'}" in out.stdout
+    assert fake.calls == [] and list(folder.iterdir()) == [] and not exp_dir(repo_dir).exists()
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dry-run", "--dir", "new/x"])
+    assert str(folder / "new" / "x" / "experiment-3.pdf") in out.stdout and not (folder / "new").exists()
     doc = json.loads(runner.invoke(app, ["lab", "pdf", "3", "--dry-run", "--json"]).stdout)
     assert doc["dry_run"] is True and len(doc["would"]) == 1
 
@@ -613,7 +797,7 @@ def test_pdf_dry_run_with_the_toggle_off_is_refused(fake, folder):
 
 def test_pdf_dry_run_still_refuses_a_file_that_exists(fake, folder, on):
     (folder / "experiment-3.pdf").write_bytes(b"old")
-    assert runner.invoke(app, ["lab", "pdf", "3", "--dry-run"]).exit_code == 5
+    assert runner.invoke(app, ["lab", "pdf", "3", "--dry-run", "--dir", str(folder)]).exit_code == 5
 
 
 @pytest.mark.parametrize("status,detail,reason,code", [
@@ -628,23 +812,23 @@ def test_pdf_dry_run_still_refuses_a_file_that_exists(fake, folder, on):
 ])
 def test_pdf_each_error_is_one_line_with_its_exit_code_and_writes_nothing(fake, folder, status, detail, reason, code):
     fake.error = ic.ApiError(status, detail, reason)
-    out = runner.invoke(app, ["lab", "pdf", "3"])
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder / "new")])
     assert out.exit_code == code, out.stderr
     assert out.stderr.strip().startswith("error: ") and " next: " in out.stderr and len(out.stderr.strip().splitlines()) == 1
     if reason != "feature_off":
         assert out.stderr.strip() == detail
-    assert list(folder.iterdir()) == []
+    assert list(folder.iterdir()) == []  # not even the folder
 
 
 def test_pdf_an_answer_that_is_not_a_pdf_is_a_failure(fake, folder):
     fake.pdf = b"<html>"
-    out = runner.invoke(app, ["lab", "pdf", "3"])
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder / "new")])
     assert out.exit_code == 1 and "did not send a PDF" in out.stderr and list(folder.iterdir()) == []
 
 
 def test_pdf_json_error_has_the_reason_as_its_code(fake, folder):
     fake.error = ic.ApiError(503, "error: Chromium is not installed. next: install it", "chromium_missing")
-    out = runner.invoke(app, ["lab", "pdf", "3", "--json"])
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(folder), "--json"])
     assert out.exit_code == 1
     assert json.loads(out.stdout)["error"]["code"] == "chromium_missing"
 

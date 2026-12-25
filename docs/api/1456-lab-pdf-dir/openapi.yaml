@@ -1,0 +1,68 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab, the default folder of the PDF
+  version: '1456'
+  description: >-
+    Only an addition: lab.pdf_dir in the global settings. PUT takes the whole object, as before; a field that is left out goes back to its default.
+paths:
+  /api/settings:
+    get:
+      summary: The global settings; lab.pdf_dir is new
+      responses:
+        '200':
+          description: The global settings (only lab is listed here; the other fields do not change)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GlobalSettings'}
+              example:
+                lab: {hours: '', pdf_dir: ''}
+    put:
+      summary: Save the global settings (the whole object)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GlobalSettings'}
+            example:
+              lab: {hours: '23:00-07:00', pdf_dir: docs/experiments}
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GlobalSettings'}
+              example:
+                lab: {hours: '23:00-07:00', pdf_dir: docs/experiments}
+        '409':
+          description: Two comparisons at once (as before)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail: {type: string}
+              example: {detail: 'error: only one comparison can run at a time. next: turn one of them off'}
+        '422':
+          description: A value that is not valid, such as a pdf_dir longer than 1000 characters
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail: {}
+              example: {detail: [{loc: [body, lab, pdf_dir], msg: 'error: lab.pdf_dir is too long. next: give a shorter path, or leave it empty'}]}
+components:
+  schemas:
+    LabSettings:
+      type: object
+      properties:
+        hours: {type: string, default: ''}
+        pdf_dir:
+          description: The folder mifal lab pdf writes to; empty means .mifal/experiments in the repo's folder; a relative path counts from the repo's folder
+          type: string
+          maxLength: 1000
+          default: ''
+    GlobalSettings:
+      type: object
+      properties:
+        lab: {$ref: '#/components/schemas/LabSettings'}

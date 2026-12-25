@@ -163,6 +163,7 @@ export function toGlobalForm(g: GlobalSettings): FormValues {
     pause_deploys: g.pause_deploys ? 'on' : 'off',
     node_name: g.node_name ?? '',
     auto_take_authors: (g.auto_take_authors ?? []).join(', '),
+    lab_pdf_dir: g.lab?.pdf_dir ?? '',
     ...toManagerForm(g.manager, 'global'),
     ...toChallengerForm(g.challenger),
   }
@@ -215,7 +216,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
     manager: managerFromGlobalForm(v, base.manager),
     challenger: challengerFromForm(v, base.challenger),
-    lab: base.lab, // no field on the page yet: a save must keep the hours (the server keeps the whole body)
+    lab: { hours: base.lab?.hours ?? '', pdf_dir: v.lab_pdf_dir.trim() }, // the hours have no field on the page: a save keeps them (the server keeps the whole body)
   }
 }
 

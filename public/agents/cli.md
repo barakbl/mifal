@@ -1313,23 +1313,25 @@ example: mifal lab edit 3 --submit
 ## mifal lab pdf
 
 ```text
-mifal lab pdf ID [-o PATH] [--force] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+mifal lab pdf ID [-o PATH] [--dir PATH] [--open] [--force] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
 Write one experiment as a PDF: the page of the Lab as it is now, light, with every stage open.
 args:
   ID  int, required  Experiment id (see `mifal lab list`).
 options:
-  -o, --output  path  The file to write (default: experiment-<ID>.pdf in the current folder).
+  -o, --output  path  The file to write (wins over --dir and the setting).
+  --dir         path  The folder to write experiment-<ID>.pdf into (created when missing; a relative path counts from the current folder). Default: .mifal/experiments in the repo's folder, or the setting lab.pdf_dir. Files outside .mifal can be committed.
+  --open              Open the PDF in the computer's viewer after it is written.
   --force             Replace the file when it exists.
   --dry-run           Print what it would do and change nothing.
   --json              Print the raw JSON instead of formatted text.
   -r, --repo    str   Repo id (default: the registered repo containing the current directory).
   --url         str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home        path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: one text line: the path; --json: {schema, ok, id, path, bytes}; --dry-run: what would be written, and asks no server
-exit: 0 ok, 1 failed (Chromium missing, the page could not be printed, the PDF took longer than 60 seconds, the file could not be written), 2 bad usage (the output is a folder, or its folder is missing), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the file exists and there is no --force, another PDF is still being made, or the Lab is off)
-changes: a file on this machine (the server stores nothing and calls no model): the page of one experiment as an A4 PDF, always light, all five stages open, the same file as the button "Export to PDF" on the page; without --output it writes experiment-<N>.pdf in the current folder; a file that exists is not replaced without --force
-needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On, Chromium installed (python -m playwright install chromium) and the web UI built
-example: mifal lab pdf 3 --output ~/Desktop/experiment-3.pdf
+output: one text line: the path; --json: {schema, ok, id, path, bytes, warnings[] (only when --open could not open it)}; --dry-run: what would be written, and asks no server, creates no folder
+exit: 0 ok (a warning from --open does not change it), 1 failed (Chromium missing, the page could not be printed, the PDF took longer than 60 seconds, the file or folder could not be written), 2 bad usage (--output with --dir, the output is a folder, its folder is missing, or the --dir folder is a file), 3 mifal serve not reachable, 4 no such repo or experiment, or the repo's folder is not on this machine (pass --dir), 5 refused (the file exists and there is no --force, another PDF is still being made, or the Lab is off)
+changes: a file on this machine (the server stores nothing and calls no model): the page of one experiment as an A4 PDF, always light, all five stages open, the same file as the button "Export to PDF" on the page; without an option it writes experiment-<N>.pdf into .mifal/experiments in the folder of the experiment's repo (mifal creates it with a .gitignore of *, so git never sees it); --dir FOLDER writes there instead (created when missing, no .gitignore), the setting lab.pdf_dir is the default folder (a relative path counts from the repo's folder), --output FILE names the file; the order is --output, --dir, the setting, the default; a file that exists is not replaced without --force; --open opens the file in the computer's viewer
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On, Chromium installed (python -m playwright install chromium) and the web UI built; without --dir or --output the repo's folder on this machine
+example: mifal lab pdf 3 --dir ~/Desktop --open
 ```
 
 ## mifal lab approve
