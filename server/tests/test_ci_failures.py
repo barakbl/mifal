@@ -53,7 +53,7 @@ def test_a_test_that_passed_on_a_retry_is_not_a_failure():
     # Playwright's order: the numbered detail blocks (failed, then flaky), then the summary that lists the flaky ones
     log = (
         "  1) [chromium] › e2e/a.spec.ts:3:1 › fails for real ──\n\n  2) [chromium] › e2e/b.spec.ts:4:1 › flaked ──\n\n"
-        "  1 failed\n    [chromium] › e2e/a.spec.ts:3:1 › fails for real\n  1 flaky\n    [chromium] › e2e/b.spec.ts:4:1 › flaked\n  5 passed (1m)\n"
+        "  1 failed\n    [chromium] › e2e/a.spec.ts:3:1 › fails for real ────\n  1 flaky\n    [chromium] › e2e/b.spec.ts:4:1 › flaked ────\n  5 passed (1m)\n"
     )
     assert list(junit.parse_browser(log)) == ["[chromium] e2e/a.spec.ts:3 › fails for real"]
     # a second job's log after a first job whose summary says "flaky": its failures still count
@@ -210,3 +210,18 @@ def test_a_step_that_waited_is_never_refreshed_and_a_broken_github_never_raises(
     gh.list_checks = lambda head: (_ for _ in ()).throw(RuntimeError("boom"))  # type: ignore[method-assign]
     asyncio.run(ci_failures.refresh(ex, final=True))
     assert ex.record.ci_open == []
+
+
+def test_the_cleanup_after_the_failed_step_does_not_make_two_failures_look_alike():
+    cleanup = "##[group]Post job cleanup.\nPost job cleanup.\nCleaning up orphan processes\n"
+
+    def read(err: str):
+        return merge_ci.ReportRead(merge_ci.CiScan(job="lint"), error=err)
+
+    a = read("##[mifal-job] lint\nruntime lost\n##[error]Process completed with exit code 1.\n" + cleanup)
+    b = read("##[mifal-job] lint\ndisk full\n##[error]Process completed with exit code 1.\n" + cleanup)
+    assert not ci_failures.same_failure(ci_failures.signature(a), ci_failures.signature(b))
+    assert ci_failures.same_failure(ci_failures.signature(a), ci_failures.signature(read(a.error.replace("1.", "7."))))
+    assert "orphan" not in ci_failures.tail_lines(a.error) and "runtime lost" in ci_failures.tail_lines(a.error)
+    # no failed-step line: the log ends before the cleanup
+    assert "orphan" not in junit.failed_step_text("boom\n" + cleanup)

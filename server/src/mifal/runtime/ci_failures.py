@@ -61,7 +61,7 @@ def command_for(test_id: str) -> str:
 
 def tail_lines(text: str) -> str:
     """The last lines of a log, for a failure that names no test."""
-    lines = [ln.rstrip() for ln in junit.strip_log(text).splitlines() if ln.strip()]
+    lines = [ln.rstrip() for ln in junit.failed_step_text(text).splitlines() if ln.strip() and not ln.startswith(junit.JOB_MARK)]
     out = "\n".join(lines[-TAIL_LINES:])
     return out if len(out) <= TAIL_CAP else "…" + out[-(TAIL_CAP - 1):]
 
@@ -79,7 +79,7 @@ def signature(read: merge_ci.ReportRead) -> list[str]:
     with digits masked. [] when nothing can tell two red runs apart."""
     if read.failed_now:
         return sorted(read.failed_now)
-    log_text = junit.strip_log(read.error or "")
+    log_text = junit.failed_step_text(read.error or "")
     if not log_text.strip():
         return []
     jobs = [j for j in failed_jobs(read) if j != "test"]

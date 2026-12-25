@@ -655,21 +655,22 @@ def test_the_phone_audit_is_required_a_failure_fails_test_and_a_skip_does_not():
 
 
 def test_the_webkit_audit_runs_in_three_parallel_parts_with_their_own_ports_and_a_limit_that_leaves_room():
-    """#1481: Chromium and three WebKit parts, `--shard=i/3`, one report per part, one required `phone-audit` check."""
+    """#1481: Chromium and three WebKit parts, one iPhone size per part (`PHONE_AUDIT_SIZES`), one report per part, one required `phone-audit` check."""
     wf = ci_workflow()
     run, audit = wf["jobs"]["phone-audit-run"], wf["jobs"]["phone-audit"]
     parts = run["strategy"]["matrix"]["include"]
     assert [p["name"] for p in parts] == ["chromium", "webkit 1", "webkit 2", "webkit 3"]
     assert run["name"] == "phone-audit-run (${{ matrix.name }})" and run["strategy"]["fail-fast"] is False
     webkit = [p for p in parts if p["engine"] == "webkit"]
-    assert [p["shard"] for p in webkit] == ["--shard=1/3", "--shard=2/3", "--shard=3/3"]
+    assert [p["sizes"] for p in webkit] == ["iphone-closed", "iphone-open", "iphone-open-portrait"]
+    assert [("rules" in p["projects"]) for p in webkit] == [True, False, False]  # the rules' tests run once
     assert all(p["limit"] <= 20 for p in webkit) and run["timeout-minutes"] == "${{ matrix.limit }}"
     ports = [int(p["port"]) for p in parts]
     assert len(set(ports)) == 4 and 8790 not in ports
     assert all(abs(a - b) >= 2 for a in ports for b in ports if a != b)  # the toggles server takes the next port
     assert len({p["artifact"] for p in parts}) == 4
     step = next(s for s in run["steps"] if s.get("name") == "Run the phone audit")
-    assert "${{ matrix.shard }}" in step["run"] and step["env"]["PHONE_AUDIT_PORT"] == "${{ matrix.port }}"
+    assert "--shard" not in step["run"] and step["env"]["PHONE_AUDIT_SIZES"] == "${{ matrix.sizes }}" and step["env"]["PHONE_AUDIT_PORT"] == "${{ matrix.port }}"
     assert "${{ matrix.artifact }}" in step["env"]["PHONE_AUDIT_ROOT"]
     # the one job `phone-audit` reads every part's report, merges them and uploads the merged one
     env = audit["env"]["REPORTS"]

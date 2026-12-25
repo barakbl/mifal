@@ -97,9 +97,7 @@ Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `ur
 ## CI
 
 The audit runs in four parallel jobs (a matrix, `fail-fast: false`): `phone-audit-run (chromium)` and WebKit in three parts, `phone-audit-run (webkit 1)`,
-`(webkit 2)` and `(webkit 3)` (#1481). WebKit is the slowest check (25 to 35 minutes as one job), so its tests are split with Playwright's `--shard=i/3`: every test is in
-exactly one part, and `web/src/phone-audit-shards.test.ts` lists the tests of the unsharded run and of each shard in `ci.yml` and fails when the parts together are not
-exactly that list. Each part should end within 15 minutes and has a limit of 20 (Chromium keeps 40; it takes about 13). Each part uploads its folder as the artifact
+`(webkit 2)` and `(webkit 3)` (#1481). WebKit is the slowest check (25 to 35 minutes as one job), so it is split by size, one iPhone size per part (`PHONE_AUDIT_SIZES`: `iphone-closed`, `iphone-open`, `iphone-open-portrait`; the rules' self-test and the fold test run with part 1). Playwright's `--shard` is not used: it cuts the spec into chunks of its listed tests and would leave a part with no audit test, so no report. `web/src/phone-audit-shards.test.ts` lists the tests of an unsplit WebKit run and of each part in `ci.yml` and fails when the parts together are not exactly that list, or a part holds no audit test. Each part should end within 15 minutes and has a limit of 20 (Chromium keeps 40; it takes about 13). Each part uploads its folder as the artifact
 `phone-audit-<chromium|webkit-1|webkit-2|webkit-3>`. The job **`phone-audit`** (the name the Spec review reads, one required check as before) downloads them all,
 merges the reports into one (`phone-audit-report`, `phone_audit_comment.py --merge`), comments on the PR with the new failures of every part and the artifact link
 (one comment marked `<!-- mifal:phone-audit -->`, edited on each push; a missing report is said in it, by name: "webkit part 2") and fails when a run failed or

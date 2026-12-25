@@ -136,7 +136,7 @@ def _pw_flaky_ids(text: str) -> set[tuple[str, str, str, str]]:
         elif _PW_COUNT.match(ln):
             inside = False
         elif inside and (m := _PW_LISTED.match(ln)):
-            out.add((m.group(1), m.group(2), m.group(3), m.group(4)))
+            out.add((m.group(1), m.group(2), m.group(3), m.group(4).rstrip(" ─")))  # the listing is padded like the header
     return out
 
 
@@ -188,6 +188,30 @@ def split_jobs(text: str) -> dict[str, str]:
     return out
 
 
+_STEP_FAILED = re.compile(r"^##\[error\]\s*Process completed with exit code")
+
+
+def _cut_body(body: str) -> str:
+    """One job's log up to the end of the failed step: through its `##[error]Process completed with exit code` line, or
+    before `Post job cleanup.` when there is none. The always() steps and the cleanup after it say nothing of the failure."""
+    lines = strip_log(body).splitlines()
+    for i, ln in enumerate(lines):
+        if _STEP_FAILED.match(ln.strip()):
+            return "\n".join(lines[: i + 1])
+    for i, ln in enumerate(lines):
+        if ln.strip().startswith("Post job cleanup"):
+            return "\n".join(lines[:i])
+    return "\n".join(lines)
+
+
+def failed_step_text(text: str) -> str:
+    """A joined failed-job log cut, job by job (the whole text when it has no job markers), at the end of its failed step."""
+    jobs = split_jobs(text)
+    if not jobs:
+        return _cut_body(text)
+    return "\n".join(f"{JOB_MARK} {name}\n{_cut_body(body)}" for name, body in jobs.items())
+
+
 def unreadable_jobs(text: str) -> dict[str, str]:
     """The failed jobs of a joined log from which no failing test can be read, job -> the last lines of its log. The
     aggregate jobs (`test`, `phone-audit`) are left out: their parts are listed."""
@@ -195,7 +219,7 @@ def unreadable_jobs(text: str) -> dict[str, str]:
     for name, body in split_jobs(text).items():
         if name in AGGREGATE_JOBS or parse_log(body) or parse_browser(body):
             continue
-        lines = [ln.rstrip() for ln in strip_log(body).splitlines() if ln.strip()]
+        lines = [ln.rstrip() for ln in _cut_body(body).splitlines() if ln.strip()]
         tail = "\n".join(lines[-6:])
         out[name] = tail if len(tail) <= 500 else "…" + tail[-499:]
     return out
