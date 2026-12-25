@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { featuresOn } from '@/test/features'
 import { api, HttpError, qk } from '@/lib/api/client'
-import { EMPTY, labDecided, labDetail, labEnded, labResult, labStopped, labTicketPlans, MANY } from './fixtures'
+import { EMPTY, labBefore, labDecided, labDetail, labEnded, labResult, labStopped, labTicketPlans, MANY } from './fixtures'
 import LabPage from './LabPage'
 import { saveBlob } from '@/lib/save-blob'
 
@@ -275,6 +275,30 @@ describe('LabPage', () => {
       expect(m.submitLabExperiment).toHaveBeenCalledWith('widgets', 68)
       expect(await screen.findByTestId('lab-notice')).toHaveTextContent('Moved to approval. Nothing is spent until you sign.')
       expect(await screen.findByTestId('lab-review')).toBeInTheDocument()
+    })
+
+    it('a complete draft shows what the owner should know before approval, in one box above "Move to approval" (#1462)', async () => {
+      const before = labBefore()
+      await open(68, { state: 'draft', replicates: null, budget_usd: 20, before })
+      const box = screen.getByTestId('lab-before')
+      expect(within(box).getByRole('heading', { name: 'Before you send it for approval' })).toBeInTheDocument()
+      expect(screen.getByTestId('before-cost')).toHaveTextContent('About $19.92 and 3.5 hours. It may spend at most $26.00.')
+      expect(screen.getByTestId('before-power')).toHaveTextContent(before.power_text)
+      expect(screen.getByTestId('before-trials')).toHaveTextContent(before.trials_text)
+      expect(screen.getByTestId('before-earlier')).toHaveTextContent('Experiment #65 tested the same blocks and ended with a clear difference.')
+      expect(within(screen.getByTestId('before-earlier')).getByRole('link', { name: 'Open experiment 65' })).toHaveAttribute('href', '/r/widgets/lab/65')
+      expect(box.compareDocumentPosition(screen.getByRole('button', { name: 'Move to approval' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('says so when no earlier experiment has the same blocks, and shows no box for a draft without the facts', async () => {
+      await open(68, { state: 'draft', replicates: null, before: labBefore({ earlier: null, power: null, power_text: 'Not known: no smallest difference was chosen.' }) })
+      expect(screen.getByTestId('before-earlier')).toHaveTextContent('No earlier experiment has the same blocks.')
+      expect(screen.getByTestId('before-power')).toHaveTextContent('Not known: no smallest difference was chosen.')
+    })
+
+    it('a draft with gaps shows no facts before approval', async () => {
+      await open(68, { state: 'draft', change: null, sides: null, estimate: null, tickets: null, looks: [], missing: ['change'], before: null })
+      expect(screen.queryByTestId('lab-before')).toBeNull()
     })
 
     it('a draft with gaps names them and offers only "Finish the draft"', async () => {
