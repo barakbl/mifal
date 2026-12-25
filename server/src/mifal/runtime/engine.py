@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import challenges, disk, features, lab, lab_trial, ticket_questions
+from .. import challenges, deploy_manager, disk, features, lab, lab_trial, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -568,7 +568,7 @@ class Runtime:
                 self.daily.interrupt_leftovers()  # a daily the last server left open is over
                 self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
                 try:  # what is live is finished, a half-finished group is repaired (docs/prod.md)
-                    await asyncio.to_thread(self.deploy_group.repair)
+                    self.deploy_group.repair()  # on the loop: it writes runs and events
                 except Exception:  # noqa: BLE001 - never stops the start
                     log.exception("could not settle the waiting deploys at start")
                 if not self._loops_on:
@@ -1577,7 +1577,10 @@ class Runtime:
     def _busy_line(self) -> int | None:
         """A deploy or smoke test that runs stops new merges, whoever merged last (docs/merge-stage.md)."""
         runs = self._line_runs(-1)
-        return int(runs[0].ticket) if runs else None
+        if runs:
+            return int(runs[0].ticket)
+        job = deploy_manager.latest_job(self.project)  # a Deploy page deploy or smoke test holds the line too
+        return 0 if job is not None and job.state == "running" else None  # 0: no issue holds it
 
     def peek_line_holder(self, base: str) -> int | None:
         """`line_holder` for a read (the board): the same answer, and it writes nothing. A turn held for Prod verify

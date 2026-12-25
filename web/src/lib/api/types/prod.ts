@@ -312,6 +312,8 @@ export interface DeployMergedView {
   tickets: MergedTicket[]
   other_commits: number
   lost: MergedCommitRef[]
+  /** waiting tickets whose sandbox test failed or is on hold but whose commit is inside the target: they ship too */
+  held?: MergedTicket[]
   blocked: { reason: 'paused' | 'busy' | 'revert_open'; text: string } | null
   running: MergedRunning | null
   next: number[]

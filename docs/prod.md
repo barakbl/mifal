@@ -151,8 +151,18 @@ The `/api/dashboard` runs and the run page show verify runs with a rocket icon a
 
 ## When verify fails
 
-A failed verify run first makes prod safe, then fixes the change once. The code is `server/src/mifal/runtime/verify_recovery.py`
-and it runs while the failed verify run is still open, so the merge line holds until prod is safe.
+**A failed deploy or smoke test is decided by a person, never by mifal** (also in Auto mode). Every ticket of the deploy shows
+the failure. The Deploy page (and the column) offer **Roll back**, **Toggle off** and **Keep it live**, and the person picks the
+ticket the fix belongs to (highest risk first). Rolling back puts prod on the last verified release, the other tickets of the
+deploy wait again ("Was live and was rolled back", never deployed by themselves), and only the picked ticket gets a revert PR
+on main and the fix run. With no ticket picked nothing is reverted. Until somebody decides, an automatic deploy stops and asks
+(it also asks before it ships a waiting ticket of an Ask board or a rolled-back ticket). A later deploy that worked replaces an
+undecided failure. If the newest waiting commit still contains a reverted ticket but not its revert, the button ships the revert
+commit instead, and waits while the revert PR is open.
+
+The rest of this section describes the machinery behind those actions (the decision rule, the rollback, the revert PR and the
+fix run). It starts by itself only for a failed **sandbox** test where the person chose "Fix run" (nothing was deployed then).
+The code is `server/src/mifal/runtime/verify_recovery.py`.
 
 **Decision rule.**
 

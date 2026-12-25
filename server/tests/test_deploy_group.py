@@ -361,3 +361,323 @@ def test_dm_asks_again_when_the_list_changed(live, prod, monkeypatch):
     again = live.portal.call(hub.chat.controller.handle, IncomingMessage("telegram", "c1", "111", "", callback=button.data))
     assert "list changed" in again.text and calls(prod) == []
     assert any(b.data.startswith("dm:test:") and b.data != button.data for row in again.buttons for b in row)
+
+
+# -- the review of the first build: smoke tests that are still running, retries, rollbacks, automatic deploys ---------------
+
+
+def latest(live, number: int):
+    runs = verify_runs(live, number)
+    return ctx_of(live).runtime.index.load(str(number), max(runs, key=lambda r: r.seq).seq)
+
+
+def break_smoke_test(live) -> None:
+    root = root_of(live)
+    (root / "smoke").mkdir(exist_ok=True)
+    (root / "smoke" / "api.yaml").write_text(yaml.safe_dump([{"name": "broken", "path": "/api/broken", "status": 200}]))
+
+
+def test_reading_the_list_during_a_smoke_test_does_not_finish_the_members(live, prod, monkeypatch):
+    from mifal.runtime import verify as verify_mod
+
+    gate, entered = threading.Event(), threading.Event()
+    real = verify_mod.run_smoke
+
+    def slow(*args, **kwargs):
+        entered.set()
+        assert gate.wait(30)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(verify_mod, "run_smoke", slow)
+    break_smoke_test(live)
+    set_mode(live, "ask")
+    [merged(live, n) for n in (1101, 1102, 1103)]
+    for n in (1101, 1102, 1103):
+        parked(live, n)
+    assert press(live).status_code == 202
+    assert entered.wait(30)  # deploy.sh returned: the release log says the commit is live, the smoke test still runs
+    for _ in range(3):  # the column polls every few seconds
+        assert view(live)["state"] == "running"
+    assert [verify_run(live, n).status for n in (1101, 1102)] == ["waiting", "waiting"]
+    gate.set()
+    runs = [finished(live, n) for n in (1101, 1102, 1103)]
+    assert [r.status for r in runs] == ["failed"] * 3  # the smoke test failed: every ticket shows it
+    assert len(calls(prod)) == 1
+
+
+def test_a_retry_after_a_failed_smoke_test_still_goes_through_the_smoke_test(live, prod):
+    break_smoke_test(live)
+    set_mode(live, "ask")
+    merged(live, 1111)
+    parked(live, 1111)
+    assert press(live).status_code == 202
+    first = finished(live, 1111)
+    assert first.status == "failed" and len(calls(prod)) == 1
+    rt = ctx_of(live).runtime
+    retry = live.post(f"{R}/runs/1111/{first.seq}/retry-verify", json={"confirm": True})
+    assert retry.status_code == 200, retry.text
+    again_seq = retry.json()["seq"]
+    for _ in range(3):  # reading the list must not turn the retry into a verified run
+        view(live)
+    wait_for_sync(lambda: rt.index.load("1111", again_seq).status in ("succeeded", "failed"))
+    again = rt.index.load("1111", again_seq)
+    assert again.status == "failed" and [(s.node_id, s.status) for s in again.steps][-1] == ("smoke", "failed")
+    assert len(calls(prod)) == 1  # nothing was deployed again
+
+
+def test_after_a_rollback_the_other_tickets_wait_again_and_only_the_picked_one_is_reverted(live, prod, monkeypatch):
+    import asyncio
+
+    from prod_helpers import calls as script_calls
+    from test_prod_verify_run import seed
+
+    ctx = ctx_of(live)
+    git = ctx.runtime.ports.git
+    done: list[str] = []
+    monkeypatch.setattr(git, "fetch", lambda branch: done.append(f"fetch {branch}"))
+    monkeypatch.setattr(git, "create_branch_worktree", lambda path, branch, base: done.append(f"worktree {branch}"))
+    monkeypatch.setattr(git, "revert_commit", lambda worktree, sha: done.append(f"revert {sha}") or True)
+    monkeypatch.setattr(git, "push", lambda worktree, branch, force=True: done.append(f"push {branch}"))
+    monkeypatch.setattr(git, "remove_worktree", lambda path, delete_branch=None: done.append("remove"))
+    set_mode(live, "ask")
+    for n in (1201, 1202, 1203, 1204):
+        seed(live, n, "low")
+    good = merged(live, 1201)
+    parked(live, 1201)
+    assert press(live).status_code == 202 and finished(live, 1201).status == "succeeded"
+    break_smoke_test(live)
+    shas = {n: merged(live, n) for n in (1202, 1203, 1204)}
+    for n in shas:
+        parked(live, n)
+    assert press(live).status_code == 202
+    assert [finished(live, n).status for n in shas] == ["failed"] * 3
+    body = view(live)
+    assert body["failed"]["rollback_to"] and body["failed"]["tickets"] == [1202, 1203, 1204]
+
+    (root_of(live) / "smoke" / "api.yaml").unlink()  # the rollback is what heals prod: the base smoke passes
+    decision = {"deploy": body["failed"]["id"], "action": "rollback", "fix_ticket": 1203, "confirm": True}
+    assert live.post(f"{R}/deploy/merged/decision", json=decision).status_code == 202
+    wait_for_sync(lambda: [r for r in ctx.runtime.index.list(ticket="1203") if r.kind == "feedback"], 60)
+    wait_for_sync(lambda: view(live)["failed"] is None and [t["number"] for t in view(live)["tickets"]] == [1202, 1204])
+    assert done.count(f"revert {shas[1203]}") == 1 and not any(f"revert {shas[n]}" in done for n in (1202, 1204))
+    assert not [r for n in (1202, 1204) for r in ctx.runtime.index.list(ticket=str(n)) if r.kind == "feedback"]  # no fix run
+    body = view(live)
+    assert {t["wait_for"] for t in body["tickets"]} == {"rolled_back"}
+    n_calls = len(script_calls(prod))
+    for _ in range(3):
+        view(live)
+    assert [c.split()[0] for c in script_calls(prod)].count("deploy") == 2 and len(script_calls(prod)) == n_calls
+    assert good in script_calls(prod)[0]
+    # an automatic deploy that would ship a rolled-back ticket asks first (d8)
+    set_mode(live, "auto")
+    shas[1205] = merged(live, 1205)
+    wait_for_sync(lambda: [t["number"] for t in view(live)["tickets"]] == [1202, 1204, 1205])
+    assert len(script_calls(prod)) == n_calls
+    asyncio.run(asyncio.sleep(0))
+
+
+def test_a_failed_deploy_stays_next_to_new_tickets_and_a_later_deploy_replaces_it(live, prod):
+    break_smoke_test(live)
+    set_mode(live, "ask")
+    merged(live, 1301)
+    parked(live, 1301)
+    assert press(live).status_code == 202 and finished(live, 1301).status == "failed"
+    merged(live, 1302)
+    parked(live, 1302)
+    body = view(live)
+    assert body["state"] == "waiting" and [t["number"] for t in body["tickets"]] == [1302]
+    assert body["failed"] is not None and body["failed"]["tickets"] == [1301]  # next to the waiting list, not instead
+    (root_of(live) / "smoke" / "api.yaml").unlink()
+    assert press(live).status_code == 202 and finished(live, 1302).status == "succeeded"
+    assert view(live)["failed"] is None  # a later deploy that worked replaced it
+
+
+def test_an_automatic_deploy_asks_before_it_ships_a_waiting_ask_ticket(live, prod):
+    set_mode(live, "ask")
+    merged(live, 1401)
+    parked(live, 1401)
+    set_mode(live, "auto")
+    newest = merged(live, 1402)
+    run = parked(live, 1402)
+    assert run.verify.mode == "auto" and calls(prod) == []  # nothing went live by itself
+    assert [t["number"] for t in view(live)["tickets"]] == [1401, 1402]
+    assert press(live).status_code == 202
+    assert finished(live, 1401).status == "succeeded" and finished(live, 1402).status == "succeeded"
+    assert calls(prod) == [f"deploy {newest}"]
+
+
+def test_an_automatic_deploy_stops_after_a_failed_deploy_nobody_decided_about(live, prod):
+    break_smoke_test(live)
+    set_mode(live, "auto")
+    merged(live, 1501)
+    run = finished(live, 1501)
+    assert run.status == "failed" and run.verify.recovery is None and run.verify.fix_seq is None  # nothing by itself
+    assert run.verify.deploy_id == f"1501-{run.seq}"
+    assert view(live)["failed"]["id"] == run.verify.deploy_id  # the failed panel of the Deploy page has it
+    (root_of(live) / "smoke" / "api.yaml").unlink()
+    newest = merged(live, 1502)
+    parked(live, 1502)
+    assert len(calls(prod)) == 1  # the next merge did not ship the same broken change by itself
+    assert press(live).status_code == 202 and finished(live, 1502).status == "succeeded"
+    assert calls(prod)[-1] == f"deploy {newest}"
+
+
+def test_the_button_works_when_another_process_owns_the_runtime(live, prod, monkeypatch):
+    from mifal.runtime.requests import take_requests
+
+    rt = ctx_of(live).runtime
+    monkeypatch.setattr(rt, "_external", object())
+    assert live.portal.call(rt.deploy_merged, "abc", "yes") is None
+    (req,) = take_requests(rt.paths)
+    assert req.action == "deploy_merged" and req.payload == {"expect": "abc", "confirm": "yes"}
+
+
+def test_the_deploy_page_needs_the_typed_yes_when_the_live_version_is_unknown(live, prod):
+    set_mode(live, "ask")
+    assert live.get(f"{R}/deploy").status_code == 200
+    sha = merged(live, 1601)
+    parked(live, 1601)
+    ProdService(ctx_of(live).project)._record("deploy", ProdResult(status="ok", release="rmystery"), sha=None)
+    refused = live.post(f"{R}/deploy/deploy", json={"sha": sha, "confirm": ""})
+    assert refused.status_code == 422 and refused.json()["reason"] == "confirm" and calls(prod) == []
+    job = live.post(f"{R}/deploy/deploy", json={"sha": sha, "confirm": "yes"})
+    assert job.status_code == 202, job.text
+    assert wait_job(live, job.json()["id"])["state"] == "passed" and calls(prod) == [f"deploy {sha}"]
+
+
+def test_the_deploy_page_never_deploys_a_commit_the_live_one_contains(live, prod):
+    set_mode(live, "ask")
+    assert live.get(f"{R}/deploy").status_code == 200
+    old = merged(live, 1611)
+    new = merged(live, 1612)
+    parked(live, 1611), parked(live, 1612)
+    log_live(live, new)
+    with pytest.raises(dm.DeployError) as refused:  # the page lists only newer commits; the guard holds anyway
+        dm._live_check(ctx_of(live), old, "yes")  # a typed yes never lets it through
+    assert refused.value.status == 409 and refused.value.reason == "already_live" and calls(prod) == []
+    assert dm._live_check(ctx_of(live), merged(live, 1613), "") is None
+
+
+def test_the_guard_counts_a_commit_marked_as_deployed(live, prod):
+    import asyncio
+
+    from mifal.prod import AlreadyLive
+
+    set_mode(live, "ask")
+    assert live.get(f"{R}/deploy").status_code == 200
+    old = merged(live, 1621)
+    new = merged(live, 1622)
+    parked(live, 1621), parked(live, 1622)
+    marked = live.post(f"{R}/deploy/mark", json={"sha": new, "confirm": "yes"})
+    assert marked.status_code in (200, 201, 202), marked.text
+    ctx = ctx_of(live)
+    with pytest.raises(AlreadyLive):
+        asyncio.run(ProdService(ctx.project, ctx.engine).deploy(old))
+    assert calls(prod) == []
+
+
+def test_a_running_deploy_page_job_holds_the_merge_line(live, prod, monkeypatch):
+    from mifal.schemas import DeployJob
+
+    rt = ctx_of(live).runtime
+    assert rt._busy_line() is None
+    job = DeployJob(id="j1", kind="deploy", state="running", sha="a" * 40, started_at="2026-12-25T10:00:00Z")
+    monkeypatch.setattr(dm, "latest_job", lambda project: job)
+    assert rt._busy_line() == 0  # no issue holds it, the deploy does
+    monkeypatch.setattr(dm, "latest_job", lambda project: job.model_copy(update={"state": "passed"}))
+    assert rt._busy_line() is None
+
+
+def test_a_ticket_with_a_failed_sandbox_inside_the_target_is_named_and_needs_a_yes(live, prod):
+    from mifal.schemas import SandboxStage
+
+    set_mode(live, "ask")
+    merged(live, 1701)
+    held = parked(live, 1701)
+    held.verify.sandbox = SandboxStage(name="stage", hold="smoke_failed")
+    held.verify.awaiting_approval = False
+    rt = ctx_of(live).runtime
+    from mifal.runtime.runindex import save_record
+
+    save_record(rt.paths, held)
+    rt.index.upsert(held)
+    merged(live, 1702)
+    parked(live, 1702)
+    body = view(live)
+    assert [t["number"] for t in body["tickets"]] == [1702] and [t["number"] for t in body["held"]] == [1701]
+    assert body["needs_yes"] is True
+    assert press(live).status_code == 422 and calls(prod) == []
+
+
+def test_the_revert_of_a_rolled_back_ticket_ships_instead_of_the_commit_that_still_contains_it(live, prod):
+    root = root_of(live)
+    set_mode(live, "ask")
+    broken = merged(live, 1801)
+    parked(live, 1801)
+    after = merged(live, 1802)
+    parked(live, 1802)
+    rt = ctx_of(live).runtime
+    run = latest(live, 1801)  # 1801 was rolled back, its revert PR is not merged yet
+    run.verify.revert_pr, run.verify.recovery, run.verify.awaiting_approval = 9, "revert_failed", False
+    run.status = "failed"
+    from mifal.runtime.runindex import save_record
+
+    save_record(rt.paths, run)
+    rt.index.upsert(run)
+    assert view(live)["blocked"]["reason"] == "revert_open"
+    assert live.post(f"{R}/deploy/merged", json={"expect": view(live)["expect"]}).json()["reason"] == "revert_open"
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", f'Revert "change 1801 (#1801)"\n\nThis reverts commit {broken}.'],
+                   cwd=root, check=True)  # what `git revert` writes (the real revert would conflict with the next commits)
+    revert_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", revert_sha], cwd=root, check=True)
+    body = view(live)
+    assert body["target"]["sha"] == revert_sha and body["target"]["is_revert"] is True and body["blocked"] is None
+    assert after != revert_sha
+    assert press(live).status_code == 202
+    assert finished(live, 1802).status == "succeeded" and calls(prod) == [f"deploy {revert_sha}"]
+
+
+def test_one_approval_message_per_repo_is_edited_when_the_list_changes(live, prod, monkeypatch):
+    import asyncio
+
+    from mifal.chat.base import ChatService
+
+    sent: list[str] = []
+    edits: list[tuple[str, str]] = []
+
+    class Recorder(ChatService):
+        name = "telegram"
+
+        async def start(self, handler) -> None: ...
+        async def stop(self) -> None: ...
+        async def send(self, chat_id: str, text: str) -> None: ...
+
+        async def send_notification(self, chat_id: str, reply) -> str | None:
+            if reply.text.startswith("🛑"):
+                sent.append(reply.text)
+                return "m1"
+            return None
+
+        async def edit_message(self, chat_id: str, message_id: str, reply) -> bool:
+            edits.append((message_id, reply.text))
+            return True
+
+    monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", "111")
+    hub = live.app.state.hub
+
+    async def arm() -> None:
+        hub.chat._loop = asyncio.get_running_loop()
+        hub.chat._running["telegram"] = Recorder()
+
+    live.portal.call(arm)
+    try:
+        set_mode(live, "ask")
+        merged(live, 1901)
+        parked(live, 1901)
+        wait_for_sync(lambda: len(sent) == 1)
+        merged(live, 1902)
+        parked(live, 1902)
+        wait_for_sync(lambda: len(edits) == 1)
+        assert len(sent) == 1 and edits[0][0] == "m1" and "#1901, #1902" in edits[0][1]
+    finally:
+        hub.chat._running.clear()

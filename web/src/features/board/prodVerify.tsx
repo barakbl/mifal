@@ -233,7 +233,7 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="inline-flex items-center gap-1 rounded-full bg-node-prod/12 px-1.5 py-px text-[11px] font-medium text-foreground ring-1 ring-node-prod/25 ring-inset">
           <RocketIcon className="size-3" aria-hidden />
-          {sandboxText ?? (v.wait_for === 'group' ? 'Goes live with a deploy' : v.awaiting_approval ? 'Waiting for the next deploy' : cancelled ? 'Verify cancelled' : failed ? 'Verify failed' : v.status === 'succeeded' ? 'Verified' : v.status === 'queued' && v.phase === 'deploy' ? 'Queued to deploy' : v.phase === 'deploy' ? 'Deploying' : 'Verifying')}
+          {sandboxText ?? (v.wait_for === 'rolled_back' ? 'Was live and was rolled back' : v.wait_for === 'live_unknown' ? 'Live version unknown' : v.wait_for === 'group' ? 'Goes live with a deploy' : v.awaiting_approval ? 'Waiting for the next deploy' : cancelled ? 'Verify cancelled' : failed ? 'Verify failed' : v.status === 'succeeded' ? 'Verified' : v.status === 'queued' && v.phase === 'deploy' ? 'Queued to deploy' : v.phase === 'deploy' ? 'Deploying' : 'Verifying')}
         </span>
         {v.release && <span className="font-mono text-foreground/80" data-testid={`verify-release-${card.number}`}>{v.release}</span>}
         {v.url && (

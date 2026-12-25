@@ -166,6 +166,7 @@ class VerifyExecutor:
             raise _Held()
         await self._sandbox()
         self._defer_to_newer()
+        self._lead_auto()
         await self._deploy()
         if self._already_live:  # a newer (or the same) commit is live: nothing was deployed, nothing to smoke-test
             await self._finish("succeeded")
@@ -227,6 +228,29 @@ class VerifyExecutor:
         self._event("info", f"A newer commit (#{newer.ticket}) deploys for everything merged: this one goes live with it")
         self._save()
         raise _Parked()
+
+    def _lead_auto(self) -> None:
+        """Auto mode, this run deploys for everything merged: it is the leader of the deploy (so a failure shows on the
+        Deploy page and a person decides). It first parks for a person when it would ship what nobody asked about: a
+        waiting ticket of an Ask board, a rolled-back ticket, or after a failed deploy nobody decided about (docs/prod.md)."""
+        r, info = self.record, self.info
+        group = getattr(self.env, "group", None)
+        if info.mode != "auto" or group is None or self._done(DEPLOY) is not None:
+            return
+        if not info.approved_at and not info.deploy_id:
+            why = group.auto_blocker(r)
+            if why:
+                info.awaiting_approval, info.wait_for = True, ""
+                r.status, r.waiting_since = "waiting", now_iso()
+                self._event("info", f"Waiting for the approval to deploy: {why}")
+                self._save()
+                self._notify("approval")
+                raise _Parked()
+        if not info.deploy_id or info.deploy_id == f"{r.ticket}-{r.seq}":
+            info.deploy_id, info.leader = f"{r.ticket}-{r.seq}", int(r.ticket)
+            members = [int(m.ticket) for m in group.members_of(r)]
+            info.deploy_tickets = sorted({int(r.ticket), *members, *info.deploy_tickets})
+            self._save()
 
     def _pick_sandbox(self) -> str:
         return sandbox.get_default(self.env.project, self.env.engine, self.record.workflow_id)
@@ -353,7 +377,7 @@ class VerifyExecutor:
         if done is not None:
             return
         step = self._begin(DEPLOY)
-        svc = ProdService(self.env.project)
+        svc = ProdService(self.env.project, self.env.engine)
         prior = next(
             (e for e in svc.history(200) if e.action == "deploy" and e.result == "ok" and e.sha == info.sha
              and e.ticket == r.ticket and e.run == r.seq),
@@ -491,7 +515,7 @@ class VerifyExecutor:
                 r.error.step = min((s.id for s in r.steps if s.status == "cancelled"), default=None)
         # a deploy started with Deploy all merged is never rolled back, reverted or fixed by itself: the person chooses
         # (docs/prod.md, "Always true"); a run of an automatic board still follows the failure policy
-        by_button = bool(self.info.deploy_id)
+        by_button = failure is None or not _recovers(failure)
         if status == "failed" and self.env.recover is not None and failure is not None and not by_button:
             # prod is made safe and the fix run starts while the run is still open: the train holds until then
             self._save()
@@ -508,6 +532,12 @@ class VerifyExecutor:
             self._notify("passed")
         elif status == "failed" and (self.env.recover is None or failure is None or by_button):
             self._notify("failed")
+
+
+def _recovers(failure: RunFailure) -> bool:
+    """Only a sandbox failure (nothing was deployed: the person picked "Fix run") goes to the failure policy by itself;
+    a failed deploy or smoke test is decided by a person on the Deploy page (docs/prod.md). A test seam."""
+    return failure.reason == "sandbox_failed"
 
 
 class _Parked(Exception):

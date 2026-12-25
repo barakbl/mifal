@@ -94,4 +94,14 @@ describe('DeployMerged', () => {
     await waitFor(() => expect(m.getDeployMerged).toHaveBeenCalled())
     expect(container.querySelector('[data-testid="deploy-merged"]')).toBeNull()
   })
+
+  it('a failed deploy shows next to the tickets that wait, with the rolled-back note', async () => {
+    const failed = { id: '9-2', sha: '3'.repeat(40), release: 'r3', tickets: [9], error: 'The smoke tests failed', link: '/runs/9/2', rollback_to: 'r1', toggle: null, suggested_fix: 9, rolled_back: false, fix_ticket: null }
+    m.getDeployMerged.mockResolvedValue(view({ failed, tickets: [{ ...ticket(14), wait_for: 'rolled_back' as const }, ticket(15)] }))
+    open()
+    expect(await screen.findByTestId('deploy-merged-error')).toHaveTextContent('The smoke tests failed')
+    expect(screen.getByTestId('deploy-merged-button')).toBeEnabled()
+    expect(screen.getByTestId('deploy-merged-title')).toHaveTextContent('#14, #15')
+    expect(screen.getByTestId('deploy-merged-notes')).toHaveTextContent('#14: Was live and was rolled back')
+  })
 })

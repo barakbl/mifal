@@ -54,6 +54,7 @@ export function RunVerify({ record }: { record: RunRecord }) {
       )}
       {awaiting && (
         <span className="text-muted-foreground" data-testid="run-verify-awaiting">
+          {v.wait_for === 'rolled_back' ? 'Was live and was rolled back. ' : v.wait_for === 'live_unknown' ? 'The live version is unknown. ' : ''}
           Goes live with the next deploy.{' '}
           <Link to={repoPath(repo, '/deploy')} data-testid="run-verify-deploy-link" className="text-brand underline-offset-2 hover:underline max-md:inline-block max-md:py-1.5">
             Open the Deploy all merged button

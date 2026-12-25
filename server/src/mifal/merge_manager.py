@@ -1012,7 +1012,7 @@ def line_view(engine: Engine, runtime: Any) -> dict[int, dict[str, Any]]:
     for base, numbers in by_base.items():
         peek = getattr(runtime, "peek_line_holder", None) or getattr(runtime, "line_holder", None)  # a read never releases
         holder = peek(base) if peek is not None else None
-        if holder is not None:  # in turn: the stage runs, or the merged PR is still being verified
+        if holder:  # in turn (0: a Deploy page deploy holds the line, no issue does): the stage runs, or the merged PR is still being verified
             numbers = [holder, *[n for n in numbers if n != holder]]
         for i, n in enumerate(numbers):
             out[n] = {"pos": i + 1, "after": numbers[i - 1] if i else None, "base": base}

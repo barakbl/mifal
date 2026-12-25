@@ -59,6 +59,8 @@ class RecordingClient:
             return {"columns": [{"id": "ready", "kind": "ready", "title": "Ready"}], "cards": [{"number": 3, "title": "Fix it", "column": "ready"}]}
         if path == "/triage":
             return {"items": [{"number": 7, "title": "Crash"}], "recent": []}
+        if path == "/deploy/merged":
+            return {"tickets": [{"number": 14}], "expect": "abc", "target": {"sha": "2" * 40}, "live": {"known": True, "release": "abc1234"}}
         raise AssertionError(path)
 
     def get_global(self, path: str) -> Any:
@@ -118,6 +120,7 @@ ASKING = {
     "issue close": ["issue", "close", "12"],
     "issue accept-design": ["issue", "accept-design", "12", "--reason", "fine"],
     "triage undo": ["triage", "undo", "7"],
+    "deploy merged": ["deploy", "merged"],
 }
 
 

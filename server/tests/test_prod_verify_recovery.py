@@ -53,6 +53,11 @@ def policy(live, merge_on, prod, svc, monkeypatch):
     monkeypatch.setattr(git, "push", lambda worktree, branch, force=True: done.append(f"push {branch} {force}"))
     monkeypatch.setattr(git, "remove_worktree", lambda path, delete_branch=None: done.append(f"remove {delete_branch}"))
     set_mode(live, "auto")
+    # a failed deploy is decided by a person now (test_deploy_group.py): these tests drive the machinery the failure
+    # policy still has (rollback, revert PR, fix run), so they switch it on for the failure of an automatic run
+    from mifal.runtime import verify as verify_mod
+
+    monkeypatch.setattr(verify_mod, "_recovers", lambda failure: True)
     return done
 
 

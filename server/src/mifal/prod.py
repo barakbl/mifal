@@ -133,8 +133,10 @@ def _json_objects(stdout: str) -> list[Any]:
 
 
 class ProdService:
-    def __init__(self, project: Project) -> None:
+    def __init__(self, project: Project, engine: Any = None) -> None:
         self.project = project
+        #: the repo's database: with it "live" also counts a commit a person marked as deployed (live_version.read)
+        self.engine = engine
 
     # -- setup -------------------------------------------------------------------------------
 
@@ -278,7 +280,7 @@ class ProdService:
         from . import live_version
         from .vcs.git import GitCli
 
-        live = live_version.read(self.project)
+        live = live_version.read(self.project, self.engine)
         if live.sha is None:
             if live.known or not live.release:
                 return  # nothing was ever deployed through mifal: the first deploy goes

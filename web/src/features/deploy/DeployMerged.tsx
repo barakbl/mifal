@@ -7,12 +7,16 @@ import { toast } from 'sonner'
 import { TypedYesConfirm } from '@/components/confirm-sheet'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api/client'
-import type { DeployMergedView, MergedAction, MergedRisk } from '@/lib/api/types'
+import type { DeployMergedView, MergedAction, MergedRisk, MergedTicket } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : '')
 const list = (numbers: number[]) => numbers.map((n) => `#${n}`).join(', ')
+const WAIT_NOTE: Partial<Record<MergedTicket['wait_for'], string>> = {
+  rolled_back: 'Was live and was rolled back',
+  live_unknown: 'Live version unknown',
+}
 
 const RISK_TONE: Record<MergedRisk, string> = {
   low: 'bg-status-ok/12 text-foreground ring-status-ok/25',
@@ -68,11 +72,24 @@ function Waiting({ view }: { view: DeployMergedView }) {
         </Fact>
         {view.other_commits > 0 && <Fact label="Also in it">{view.other_commits} other commit{view.other_commits === 1 ? '' : 's'}</Fact>}
       </dl>
+      {view.tickets.some((t) => WAIT_NOTE[t.wait_for]) && (
+        <ul className="flex flex-col gap-0.5 text-xs text-foreground/80" data-testid="deploy-merged-notes">
+          {view.tickets.filter((t) => WAIT_NOTE[t.wait_for]).map((t) => (
+            <li key={t.number}>#{t.number}: {WAIT_NOTE[t.wait_for]}</li>
+          ))}
+        </ul>
+      )}
+      {(view.held?.length ?? 0) > 0 && (
+        <p className="flex items-start gap-1.5 text-xs text-status-warn-text" data-testid="deploy-merged-held">
+          <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden />
+          <span>Also goes live, its sandbox test did not pass: {list(view.held!.map((t) => t.number))}. You type yes to deploy it.</span>
+        </p>
+      )}
       {view.needs_yes && (
         <p className="flex items-start gap-1.5 text-xs text-status-warn-text" data-testid="deploy-merged-unknown">
           <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden />
           <span>
-            {view.relation === 'diverged' ? 'The live version is on another line of history than the new one.' : 'mifal cannot tell what is live.'} Check both before you deploy.
+            {view.relation === 'diverged' ? 'The live version is on another line of history than the new one.' : view.relation === 'unknown' ? 'mifal cannot tell what is live.' : 'Check what goes live with it.'} Check both before you deploy.
           </span>
         </p>
       )}
@@ -87,7 +104,7 @@ function Waiting({ view }: { view: DeployMergedView }) {
       </Button>
       <TypedYesConfirm
         open={askYes}
-        title="Deploy without knowing what is live?"
+        title={view.relation === 'newer' ? 'Deploy tickets whose sandbox test did not pass?' : 'Deploy without knowing what is live?'}
         description={
           <span data-testid="deploy-merged-compare">
             Live: <code className="font-mono">{view.live.sha ? short(view.live.sha) : 'unknown'}</code>. New: <code className="font-mono">{short(view.target?.sha)}</code>.
@@ -164,6 +181,7 @@ export function DeployMerged({ className }: { className?: string }) {
       data-state={view.state}
       className={cn('flex min-w-0 flex-col gap-2 rounded-xl border border-node-prod/30 bg-node-prod/8 p-3', className)}
     >
+      {view.failed && view.state !== 'failed' && <Failed view={view} />}
       {view.state === 'waiting' && <Waiting view={view} />}
       {view.state === 'running' && view.running && (
         <>

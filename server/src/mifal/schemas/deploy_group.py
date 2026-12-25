@@ -83,6 +83,8 @@ class DeployMergedView(BaseModel):
     tickets: list[WaitingTicket] = Field(default_factory=list)
     other_commits: int = 0
     lost: list[CommitRef] = Field(default_factory=list)
+    #: waiting tickets whose sandbox test failed or is on hold but whose commit is inside the target: they ship too
+    held: list[WaitingTicket] = Field(default_factory=list)
     blocked: Blocked | None = None
     running: RunningDeploy | None = None
     next: list[int] = Field(default_factory=list)

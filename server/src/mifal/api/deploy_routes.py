@@ -125,6 +125,7 @@ def _refuse_agent(agent: str | None, what: str) -> None:
 async def get_merged(request: Request) -> DeployMergedView:
     """What the Deploy all merged button would ship. It never runs deploy.sh."""
     group, _ = _group(request)
+    group.settle_if_owner()  # on the loop: it writes runs and events
     return await asyncio.to_thread(group.view)
 
 

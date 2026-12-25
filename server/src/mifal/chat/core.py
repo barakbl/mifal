@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from fastapi import HTTPException
 from sqlmodel import Session
@@ -126,6 +126,16 @@ def verify_reply(hub: Hub, repo_id: str, event: str, record: RunRecord) -> Reply
                 for code, (_, label, _) in VERIFY_ACTIONS.items() if code != "to" or (info is not None and info.toggle)]
         buttons = _rows(*[[b] for b in acts if len(b.data.encode()) <= 64])
     return Reply("\n".join(lines), buttons)
+
+
+def approval_list_reply(repo_id: str, view: Any, fallback: Reply) -> Reply:
+    """The one message of a repo that waits for a deploy: the list of merged tickets and one button (it is edited when
+    the list changes)."""
+    numbers = ", ".join(f"#{t.number}" for t in view.tickets)
+    lines = ["🛑 Deploy all merged?", f"{len(view.tickets)} merged ticket{'s' if len(view.tickets) != 1 else ''} wait: {numbers}",
+             f"Live now: {view.live.release or 'unknown'} · highest risk: {view.risk}",
+             "Nothing is deployed until you press the button."]
+    return Reply("\n".join(lines), fallback.buttons)
 
 
 def _rows(*rows: list[Button]) -> tuple[tuple[Button, ...], ...]:
@@ -688,6 +698,7 @@ class ChatController:
         if ctx.runtime is None:
             return self._exit("Deploys are not available from here.")
         group = ctx.runtime.deploy_group  # type: ignore[attr-defined]
+        group.settle_if_owner()
         view = await asyncio.to_thread(group.view)
         if not view.tickets:
             text = "🚀 Deploy all merged\n\nNothing waits for a deploy." if view.state != "running" else \

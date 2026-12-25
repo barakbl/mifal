@@ -614,6 +614,29 @@ def _check_can_start(ctx: RepoContext, kind: str, sha: str, confirm: str = "",
     return chosen, commits[found[0]:]
 
 
+def _live_check(ctx: RepoContext, sha: str, confirm: str) -> str | None:
+    """Never older over newer (docs/prod.md): a commit the live one contains is refused, also with a typed yes. When the
+    live version is unknown or on another line of history, the typed yes is carried into the deploy as `confirm_live`."""
+    from . import live_version
+
+    live = live_version.read(ctx.project, ctx.engine)
+    if live.sha is None:
+        if not live.release:
+            return None  # nothing was ever deployed through mifal: the first deploy goes
+        if confirm.strip().lower() != "yes":
+            raise DeployError(422, f'mifal cannot tell what is live ({live.reason}): type "yes" to deploy anyway', "confirm")
+        return "unknown"
+    relation = live_version.compare(GitCli(ctx.project.root), live.sha, sha)
+    if relation == "contained":
+        raise DeployError(409, f"{sha[:7]} is already live (commit {live.sha[:7]}): nothing to deploy; use Rollback to go back", "already_live")
+    if relation == "newer":
+        return None
+    if confirm.strip().lower() != "yes":
+        why = "is on another line of history than" if relation == "diverged" else "cannot be compared with"
+        raise DeployError(422, f'{sha[:7]} {why} the live commit {live.sha[:7]}: type "yes" to deploy anyway', "confirm")
+    return live.sha
+
+
 def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, exclude: list[str] | None = None,
           confirm: str = "", sandbox_name: str = "") -> DeployJob:
     """Start a `verify` or `deploy` of a listed commit in a background thread. Blocking until it is started.
@@ -621,6 +644,7 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, e
     is still what ships). A verify runs in `sandbox_name`, else in the default sandbox."""
     project = ctx.project
     chosen, in_range = _check_can_start(ctx, kind, sha, confirm, sandbox_name)
+    confirm_live = _live_check(ctx, chosen.sha, confirm) if kind == "deploy" else None
     chosen_sandbox = (sandbox_name or sandbox.get_default(project, ctx.engine)) if kind == "verify" else ""
     full = chosen.sha
     off = [c.sha for c in in_range if any(c.sha.startswith(e) or e.startswith(c.sha) for e in exclude or [])]
@@ -636,7 +660,7 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, e
         _job_dir(project, job.id).mkdir(parents=True)
         _save(project, job)
         target = _verify_job if kind == "verify" else _deploy_job
-        args = (project, job, notify) if kind == "verify" else (project, job, notify, ctx.engine, plan)
+        args = (project, job, notify) if kind == "verify" else (project, job, notify, ctx.engine, plan, confirm_live)
         def run_job() -> None:
             try:
                 target(*args)
@@ -851,13 +875,13 @@ def _record_deployment(engine: Engine, job: DeployJob, plan: _Plan) -> None:
 
 
 def _deploy_job(project: Project, job: DeployJob, notify: Notify | None, engine: Engine | None = None,
-                plan: _Plan | None = None) -> None:
+                plan: _Plan | None = None, confirm_live: str | None = None) -> None:
     git = GitCli(project.root)
-    svc = ProdService(project)
+    svc = ProdService(project, engine)
     try:
         _append(project, job, f"Deploying {job.sha[:7]} with deploy.sh")
         try:
-            entry, result = asyncio.run(svc.deploy(job.sha))
+            entry, result = asyncio.run(svc.deploy(job.sha, confirm_live=confirm_live))
         except ProdError as exc:
             _append(project, job, str(exc))
             _finish(project, job, "failed", f"The deploy could not start: {exc}")

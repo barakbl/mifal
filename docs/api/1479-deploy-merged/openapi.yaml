@@ -53,7 +53,7 @@ paths:
             example: {expect: 4f1c09ab77de, confirm: ''}
       responses:
         '202':
-          description: The deploy started.
+          description: The deploy started. When another mifal process owns the runtime the request is queued for it and id is empty.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DeployMergedStarted'}
@@ -65,7 +65,7 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
               example: {detail: 'error: a mifal agent cannot deploy. next: ask the person', reason: agent_refused}
         '409':
-          description: 'Not started. reason: changed (the list or the live version is not the one the person saw), busy, paused, nothing_waiting or revert_open.'
+          description: 'Not started. reason: changed (the list or the live version is not the one the person saw), busy, paused, nothing_waiting, revert_open or no_runtime (this repo has no running runtime).'
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -108,7 +108,7 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
               example: {detail: no such failed deploy, reason: not_found}
         '409':
-          description: 'Not applicable: decided already, no release to go back to, no toggle, or another production action runs (busy).'
+          description: 'Not applicable: decided already, no release to go back to, no toggle, another production action runs (busy), or another mifal process owns the runtime (no_runtime).'
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -255,6 +255,7 @@ components:
         tickets: {type: array, items: {$ref: '#/components/schemas/WaitingTicket'}}
         other_commits: {type: integer, description: Commits in the range that belong to no waiting ticket.}
         lost: {type: array, items: {$ref: '#/components/schemas/CommitRef'}, description: Live commits the target does not contain.}
+        held: {type: array, items: {$ref: '#/components/schemas/WaitingTicket'}, description: Waiting tickets whose sandbox test failed or is on hold but whose commit is inside the target. They ship too, so needs_yes is true.}
         blocked:
           oneOf: [{$ref: '#/components/schemas/Blocked'}, {type: 'null'}]
         running:

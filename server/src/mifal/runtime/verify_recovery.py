@@ -427,7 +427,8 @@ class VerifyRecovery:
                 out.append(r)
         return out
 
-    async def _start_fix(self, record: RunRecord) -> None:
+    async def _start_fix(self, record: RunRecord, source: RunRecord | None = None) -> None:
+        """`source`: the run whose failure the Coder is told about (a group's leader when the fix belongs to a member)."""
         info = record.verify
         assert info is not None
         gh = self.rt.ports.github
@@ -436,7 +437,7 @@ class VerifyRecovery:
             self._notify("second_failure", record)
             return
         number = int(record.ticket)
-        bundle = await self._failure_bundle(record)
+        bundle = await self._failure_bundle(source or record)
         self.paths.run_dir(record.ticket, record.seq).joinpath(FAILURE_FILE).write_text(
             json.dumps(bundle, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         feedback = FeedbackRef(
@@ -558,6 +559,29 @@ class VerifyRecovery:
             if info.recovery in BUSY:  # nothing set an outcome (a crash): back to what it was
                 info.recovery = previous
             self._save(record)
+
+    async def rollback_group(self, leader: RunRecord, pick: RunRecord | None, tickets: list[int]) -> None:
+        """A person rolled back a failed Deploy all merged. Prod goes back to the last verified release; the tickets of
+        the deploy wait again; only the ticket the person picked is reverted on main and gets the fix run (none picked:
+        nothing is reverted). Never fixes by itself otherwise."""
+        target = self.check_rollback(leader, started=True)
+        info = leader.verify
+        assert info is not None
+        previous = None if info.recovery in BUSY else info.recovery
+        info.manual = True  # the leader's own policy never starts a fix run
+        self._audit(leader, "manual", f"Roll back: requested by a person (to {target})", action="rollback")
+        try:
+            if not await self._rollback(leader, target):
+                return
+            self.rt.deploy_group.reopen_rolled_back(tickets, int(pick.ticket) if pick is not None else None)
+            if pick is not None and pick.verify is not None:
+                pick.verify.rolled_back_to = target
+                if await self._revert(pick):
+                    await self._start_fix(pick, source=leader)
+        finally:
+            if info.recovery in BUSY:
+                info.recovery = previous
+            self._save(leader)
 
     async def toggle_off_now(self, record: RunRecord) -> None:
         self.check_toggle_off(record, started=True)

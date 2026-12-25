@@ -170,15 +170,13 @@ def test_a_smoke_failure_ends_the_task_failed(live, prod, svc):
     run = finished(live, 502)
     assert run.status == "failed" and run.error.reason == "verify_failed" and "smoke" in run.error.message.lower()
     assert [(s.node_id, s.status) for s in run.steps] == [("deploy", "succeeded"), ("smoke", "failed")]
-    # deployed, then failed; nothing was verified before, so there is no release to roll back to: the failure policy
-    # (tests/test_prod_verify_recovery.py) notes it and starts the one automatic fix run
-    assert len(calls(prod)) == 1 and run.verify.recovery == "no_target" and run.verify.fix_seq is not None
-    # the fix run is the task's run now; whether it still waits in Ready or the engine already started it is a race
-    card = board_card(live, 502)
-    assert card["run"]["seq"] == run.verify.fix_seq
-    assert card["column"] not in ("done", "verified", "deploying", "verifying")
-    wait_for_sync(lambda: [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"])
-    assert [e for e, _ in seen][-3:] == ["failed", "no_rollback", "fix_started"]
+    # deployed, then failed: nothing is rolled back, reverted or fixed by itself, a person decides on the Deploy page
+    # (docs/prod.md); the failed deploy is theirs to decide about, so it carries the deploy id
+    assert len(calls(prod)) == 1 and run.verify.recovery is None and run.verify.fix_seq is None
+    assert run.verify.deploy_id == f"502-{run.seq}" and run.verify.deploy_tickets == [502]
+    wait_for_sync(lambda: [e for e, _ in seen][-1:] == ["failed"])
+    assert [e for e, _ in seen][-1:] == ["failed"]
+    assert live.get(f"{R}/deploy/merged").json()["failed"]["id"] == f"502-{run.seq}"
 
 
 def test_a_failed_deploy_fails_the_run_before_the_smoke_tests(live, prod, svc):
@@ -388,7 +386,9 @@ def test_the_hub_sends_verify_events_to_every_allowed_chat(live, prod, monkeypat
             sent.append((chat_id, reply))
 
         async def send_notification(self, chat_id: str, reply) -> str | None:
-            return None  # attention pushes (#241) are not what this test is about
+            if reply.text.startswith("🛑"):  # the one approval message of the repo; attention pushes (#241) are not our business
+                sent.append((chat_id, reply))
+            return None
 
     monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", "111,222")
     hub = live.app.state.hub
@@ -404,7 +404,7 @@ def test_the_hub_sends_verify_events_to_every_allowed_chat(live, prod, monkeypat
         merge(live, 522)
         wait_for_sync(lambda: len(sent) == 2)
         assert sorted(c for c, _ in sent) == ["111", "222"]
-        assert all(r.text.startswith("🛑 Approve deploy?") and r.buttons for _, r in sent)
+        assert all(r.text.startswith("🛑 Deploy all merged?") and r.buttons for _, r in sent)
         verify_run(live, 522)
         assert deploy_all(live).status_code == 202
         finished(live, 522)
