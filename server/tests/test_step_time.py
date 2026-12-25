@@ -672,3 +672,22 @@ def test_a_json_view_of_the_state_is_stable():
     state = StepTime(base_s=7200, limit_s=10800, extensions=1, extra_s=3600)
     assert st.limit_text(state) == "2 h + 1 h"
     assert json.loads(state.model_dump_json())["extensions"] == 1
+
+
+def test_reading_the_worktree_does_not_refresh_the_index(tmp_path):
+    """#1468: the watch runs beside the CI step's git writes; a refresh of the index would take `index.lock` and fail them."""
+    import os
+    import subprocess
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e.x", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q")
+    (tmp_path / "f.txt").write_text("x\n")
+    git("add", "f.txt")
+    git("commit", "-q", "-m", "one")
+    os.utime(tmp_path / "f.txt", (1_000_000, 1_000_000))  # the index now holds stale stat data: a plain `git status` rewrites it
+    before = (tmp_path / ".git" / "index").read_bytes()
+    snap = st.git_snapshot(tmp_path)
+    assert snap.head and snap.count == 0
+    assert (tmp_path / ".git" / "index").read_bytes() == before

@@ -112,8 +112,9 @@ def git_snapshot(worktree: Path) -> Snapshot:
             ["git", "rev-parse", "HEAD"], cwd=worktree, capture_output=True, text=True, timeout=20, check=False,
         ).stdout.strip()
         out = subprocess.run(  # noqa: S603
-            ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"], cwd=worktree, capture_output=True,
-            timeout=20, check=False,
+            # The watch runs beside the CI step's git writes (merge, reset, commit): it must not take `index.lock`.
+            ["git", "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+            cwd=worktree, capture_output=True, timeout=20, check=False,
         ).stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError) as exc:
         log.info("could not read the worktree for the time check: %s", exc)
