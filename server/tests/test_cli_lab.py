@@ -657,6 +657,18 @@ def test_pdf_setting_relative_counts_from_the_repo_and_absolute_is_used_as_is(fa
     assert out.exit_code == 0 and (tmp_path / "abs" / "experiment-3.pdf").is_file()
 
 
+def test_pdf_setting_naming_the_default_folder_gets_its_gitignore(fake, repo_dir):
+    before = untracked(repo_dir)
+    set_pdf_dir(".mifal/./experiments/")
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == 0, out.stderr
+    assert (exp_dir(repo_dir) / ".gitignore").read_text() == "*\n"
+    assert untracked(repo_dir) == before
+    set_pdf_dir(".mifal/other")  # any other folder under .mifal gets none
+    assert runner.invoke(app, ["lab", "pdf", "3"]).exit_code == 0
+    assert not (repo_dir / ".mifal" / "other" / ".gitignore").exists()
+
+
 def test_pdf_dir_and_output_win_over_the_setting(fake, repo_dir, tmp_path):
     set_pdf_dir("docs/experiments")
     out = runner.invoke(app, ["lab", "pdf", "3", "--dir", str(tmp_path / "d")])

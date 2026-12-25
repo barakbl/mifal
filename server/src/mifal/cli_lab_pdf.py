@@ -67,7 +67,10 @@ def plan(number: int, output: Path | None, dir_: Path | None, force: bool, repo:
         if setting:
             from_setting = True
             folder = _expand(setting)
-            t = Target((folder if folder.is_absolute() else repo / folder).absolute() / name, folder_given=True)
+            chosen = (folder if folder.is_absolute() else repo / folder).absolute()
+            # the setting names mifal's own folder (the field's placeholder): it gets the same .gitignore
+            own = os.path.normpath(chosen) == os.path.normpath(repo.absolute() / ".mifal" / "experiments")
+            t = Target(chosen / name, folder_given=True, default_folder=own)
         else:
             t = Target(repo.absolute() / ".mifal" / "experiments" / name, default_folder=True)
     target = t.path
