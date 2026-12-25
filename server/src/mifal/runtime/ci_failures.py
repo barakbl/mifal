@@ -66,6 +66,13 @@ def tail_lines(text: str) -> str:
     return out if len(out) <= TAIL_CAP else "…" + out[-(TAIL_CAP - 1):]
 
 
+def log_tail(read: merge_ci.ReportRead) -> str:
+    """The last lines of what failed: the per-job tails when jobs are unreadable, else the cut log of the failed steps."""
+    if read.unreadable_jobs:
+        return "\n".join(read.unreadable_jobs.values())
+    return tail_lines(read.step_tail or read.error)
+
+
 def failed_jobs(read: merge_ci.ReportRead) -> list[str]:
     return [j.strip() for j in read.scan.job.split(",") if j.strip()]
 
@@ -79,7 +86,16 @@ def signature(read: merge_ci.ReportRead) -> list[str]:
     with digits masked. [] when nothing can tell two red runs apart."""
     if read.failed_now:
         return sorted(read.failed_now)
-    log_text = junit.failed_step_text(read.error or "")
+    if read.unreadable_jobs:  # each job's own tail, keyed by its name: the aggregate `test` job and cleanup noise stay out
+        out: list[str] = []
+        for job in sorted(read.unreadable_jobs):
+            tail = [ln.strip() for ln in read.unreadable_jobs[job].splitlines() if ln.strip()]
+            tail = [ln for ln in tail if not _GENERIC_ERROR.match(ln)]
+            errs = sorted({_DIGITS.sub("#", ln)[:200] for ln in tail if ln.startswith("##[error]")}) or [
+                _DIGITS.sub("#", ln)[:200] for ln in tail[-3:]]
+            out += [f"job: {job}"] + [f"error[{job}]: {e}" for e in errs]
+        return out if any(x.startswith("error[") for x in out) else []
+    log_text = junit.failed_step_text(read.step_tail or read.error or "")
     if not log_text.strip():
         return []
     jobs = [j for j in failed_jobs(read) if j != "test"]
@@ -119,7 +135,7 @@ def entries(head: str, read: merge_ci.ReportRead, note: dict[str, str] | None = 
         for job, tail in read.unreadable_jobs.items()
     ]
     if not out and jobs:
-        tail = tail_lines(read.error) or read.scan.excerpt
+        tail = log_tail(read) or read.scan.excerpt
         out.append(CiOpenFailure(
             head=head, test=f"failed jobs: {', '.join(jobs)}", checks=jobs,
             message="no failing test could be read from the log. " + (f"Last lines:\n{tail}" if tail else "The log is empty."),

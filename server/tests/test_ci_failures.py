@@ -225,3 +225,23 @@ def test_the_cleanup_after_the_failed_step_does_not_make_two_failures_look_alike
     assert "orphan" not in ci_failures.tail_lines(a.error) and "runtime lost" in ci_failures.tail_lines(a.error)
     # no failed-step line: the log ends before the cleanup
     assert "orphan" not in junit.failed_step_text("boom\n" + cleanup)
+
+
+def test_two_different_errors_differ_through_read_report_with_long_cleanup_and_a_trailing_test_job():
+    cleanup = "Post job cleanup.\n" + "Cleaning up orphan processes\n" * 400
+
+    def read(err: str):
+        log = (f"##[mifal-job] lint\n{err}\n##[error]Process completed with exit code 1.\n{cleanup}"
+               "##[mifal-job] test\nGate: failed\n##[error]Process completed with exit code 1.\n")
+        url = "https://github.com/acme/widgets/actions/runs/5/job/1"
+        checks = [GhCheck(name="lint", state="failure", url=url), GhCheck(name="test", state="failure", url=url)]
+        gh = SimpleNamespace(list_checks=lambda head: checks, run_report=lambda run_id, name: None,
+                             failed_job_log=lambda run_id: log)
+        return asyncio.run(merge_ci.read_report(gh, "abc1234"))
+
+    a, b = read("runtime lost"), read("disk full")
+    assert len(a.error) <= merge_ci.ERROR_TAIL and "runtime lost" not in a.error  # the old window misses the failure
+    assert "lint" in a.unreadable_jobs and "test" not in a.unreadable_jobs
+    assert not ci_failures.same_failure(ci_failures.signature(a), ci_failures.signature(b))
+    assert ci_failures.same_failure(ci_failures.signature(a), ci_failures.signature(read("runtime lost")))
+    assert "runtime lost" in ci_failures.log_tail(a)

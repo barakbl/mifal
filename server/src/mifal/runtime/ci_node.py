@@ -803,7 +803,7 @@ async def _red(
         else:
             why = f"no failing test could be read from {', '.join(jobs) or 'the failed jobs'}"
         r.ci_rerun_notes[head] = CiRerunNote(why=why, checks=jobs, tests=ids)
-        tail = ci_failures.tail_lines(read.error) or read.scan.excerpt if not ids and not already_red else ""
+        tail = ci_failures.log_tail(read) or read.scan.excerpt if not ids and not already_red else ""
         ex._event("info", f"Re-running the failed jobs of {head[:7]}: {why}" + (f". Last lines of the log:\n{tail}" if tail else ""), step=step.id)
         ex._save(step)
         return "wait"
@@ -830,7 +830,7 @@ def _fail(
         if read is not None and read.unreadable_jobs:  # a failed job that names no test, next to jobs that do (#1481)
             why += ". " + ci_failures.unreadable_text(read)
         elif not ids and read is not None:
-            tail = ci_failures.tail_lines(read.error) or read.scan.excerpt
+            tail = ci_failures.log_tail(read) or read.scan.excerpt
             why += f". No failing test could be read from the log of {names or 'the failed jobs'}" + (f". Last lines:\n{tail}" if tail else ": the log is empty")
         if read is not None:  # #1481: kept on the run until a later version is seen passing; the Coder's brief lists them
             ci_failures.record(r, ci_failures.entries(head, read, {t: "known flaky test" for t in step.ci_flaky}), replace=True)
