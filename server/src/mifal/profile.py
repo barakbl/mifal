@@ -792,6 +792,20 @@ def _without_folders(command: str, gone: set[str]) -> str:
     return " && ".join(seg if cwd == "." else f"(cd {shlex.quote(cwd)} && {seg})" for cwd, seg in segs if cwd not in gone)
 
 
+#: the script offered for an edited check no part has any more: it must still print a result, or the check runner fails the step
+_NO_PART_SCRIPT = (
+    "#!/usr/bin/env bash\n# no part has this check any more\n"
+    "echo '{\"status\":\"pass\",\"summary\":\"skipped: no part has this check\",\"details\":{\"skipped\":true}}'\n"
+)
+
+
+def _join_rows(rows: "list[PartCommand]") -> str:
+    """One command line for the rows, each run in its own folder (`(cd go && go vet ./...) && uvx ruff check server`)."""
+    from . import parts as parts_mod
+
+    return " && ".join(r.command if (d := parts_mod.run_dir(r)) == "." else f"(cd {shlex.quote(d)} && {r.command})" for r in rows)
+
+
 def _regenerate_parts(project: Project, prof: RepoProfile, rows: "list[PartCommand] | None" = None) -> list[str]:
     """The lint and typecheck scripts for `rows` (default: the parts of the checkout, planned from the profile's commands).
     A script the explorer wrote is replaced, an edited one is kept and the new text offered. A part that is gone leaves
@@ -829,12 +843,12 @@ def _regenerate_parts(project: Project, prof: RepoProfile, rows: "list[PartComma
                 del prof.commands[kind]
                 notes.append(f"{cmd.check_path}: no part has a {kind} check any more, removed")
             else:
-                queue_check_update(project, prof, kind, cmd.check_path, old, "#!/usr/bin/env bash\n# no part has this check any more\n")
+                queue_check_update(project, prof, kind, cmd.check_path, old, _NO_PART_SCRIPT)
                 notes.append(f"{cmd.check_path}: edited by hand, kept; no part has this check any more")
             continue
         command = _without_folders(cmd.command, gone)
         if not command.strip():  # every segment ran in a folder that is gone: the parts that are left name the command
-            command = " && ".join(r.command for r in mine)
+            command = _join_rows(mine)
         if command != cmd.command:
             prof.commands[kind] = cmd.model_copy(update={"command": command})
         if not parts_mod.needs_parts_script(rows, kind) and command == cmd.command and not gone:
@@ -864,7 +878,7 @@ def _new_kind_command(project: Project, prof: RepoProfile, kind: str, mine: "lis
     while (project.checks_dir / rel).exists():
         rel = f"{slug}-{kind}-{n}.sh"
         n += 1
-    command = " && ".join(r.command for r in mine)
+    command = _join_rows(mine)
     write_check_script(project, rel, check_script(kind, command, repo, mine))
     cmd = VerifiedCommand(kind=kind, command=command, status="unverified", check_path=rel, confidence="medium",
                           note="Per part: " + ", ".join(r.part for r in mine))  # type: ignore[arg-type]

@@ -598,17 +598,20 @@ class MergeStage:
         merged: list[tuple[str, int, str]] = []
         ci_only = load_settings(self.project).merge_tests == "ci"
         self.rebase_context = None
+        checks_fixed = False  # the Coder changed code to make a check of the new parts pass (a clean rebase)
         try:
+            # A clean rebase onto a moved base can still not build: two branches that are fine alone declare the same name.
+            parts_only = rounds == 0 and old_base != new_base and bool(await self._new_part_checks(base))
             if ci_only:  # the full suite runs in GitHub after the push; red CI goes back to the Coder (merge_ci)
-                if rounds > 0:
-                    await self._cheap_checks(pr, base, rounds, n)
+                if rounds > 0 or parts_only:
+                    checks_fixed = await self._cheap_checks(pr, base, rounds, n, parts_only=rounds == 0)
                 self._step(f"Tests{suffix}", "skipped", TESTS_IN_CI)
                 if old_base != new_base:
                     merged = await self._merged_since(old_base, new_base)
                 self.rebase_context = {"merged": merged, "old_base": old_base, "new_base": new_base, "base": base}
             else:
-                if rounds > 0:  # the Coder wrote code: lint, typecheck and the duplicate guard before the tests
-                    await self._cheap_checks(pr, base, rounds, n)
+                if rounds > 0 or parts_only:  # the Coder wrote code: lint, typecheck and the duplicate guard before the tests
+                    checks_fixed = await self._cheap_checks(pr, base, rounds, n, parts_only=rounds == 0)
                 try:
                     await self._run_targeted_tests(base, suffix)
                 except StageFailed as failure:
@@ -633,9 +636,9 @@ class MergeStage:
         self.own_heads.add(new_head)
         await asyncio.to_thread(mm.record_verified_sha, self.project, self.engine, self.req.number, self.req.run_seq,
                                 new_head)  # the rebased head passed the targeted tests: verify it again
-        if fixed is not None or rounds > 0:  # the Coder wrote part of this head: score the diff of the new head again
+        if fixed is not None or rounds > 0 or checks_fixed:  # the Coder wrote part of this head: score the diff of the new head again
             await self._rescore_diff(base, new_head)
-        if mark_held and rounds == 0 and fixed is None:  # the person reviewed these commits; replaying them only moves them onto the base
+        if mark_held and rounds == 0 and fixed is None and not checks_fixed:  # the person reviewed these commits; replaying them only moves them onto the base
             merge_store.move_mark(self.engine, self.req.number, pr.number, self.req.run_seq, new_head)
         elif mark_held:  # the Coder wrote part of this head: a person has not seen it
             merge_store.clear_mark(self.engine, self.req.number)
@@ -861,24 +864,54 @@ class MergeStage:
 
     # ---- cheap checks after the Coder wrote code (#929) ---------------------------------------
 
-    async def _cheap_checks(self, pr: GhPr, base: str, rounds: int, n: int) -> None:
+    async def _new_part_checks(self, base: str) -> list[tuple[str, list[Any]]]:
+        """The lint and typecheck rows of the rebased tree that the profile's commands do not reach (#1488), for the files this
+        branch changes. Reads files only; nothing is run."""
+        git, wt = self.git, self.worktree
+        assert git is not None
+        try:
+            names = await self._git(git.changed_files, wt, f"origin/{base}")
+        except StageFailed as exc:
+            log.warning("merge: could not list the changed files for the new-part checks: %s", exc.message)
+            return []
+        profile = repo_profile.load_profile(self.project)
+        return await asyncio.to_thread(merge_parts.planned, self.project, wt, names, profile)
+
+    @contextlib.asynccontextmanager
+    async def _base_tree(self, base: str) -> AsyncIterator[Path]:
+        """A throwaway checkout of `origin/<base>` (the git lock is held only to add and to remove it)."""
+        from .runtime import part_trial
+
+        dest = self.dir / "base-tree"
+        cm = part_trial.throwaway_worktree(self.worktree, dest, f"origin/{base}")
+        async with self.rt.git(f"base checkout for the checks of #{self.req.number}"):
+            tree = await asyncio.to_thread(cm.__enter__)
+        try:
+            yield tree
+        finally:
+            async with self.rt.git(f"removing the base checkout of #{self.req.number}"):
+                await asyncio.to_thread(cm.__exit__, None, None, None)
+
+    async def _cheap_checks(self, pr: GhPr, base: str, rounds: int, n: int, parts_only: bool = False) -> bool:
         """Lint, typecheck and a duplicate-definition guard on the result of a conflict resolution, before the tests and
         before anything is pushed. A failure goes back to the Coder for up to MAX_CHECK_FIX_ROUNDS rounds; still red:
-        the stage fails (category `conflict`) and nothing is pushed."""
+        the stage fails (category `conflict`) and nothing is pushed. `parts_only` (a clean rebase): only the checks of the parts
+        the profile's commands do not reach. True when the Coder changed code."""
         git, wt = self.git, self.worktree
         assert git is not None
         fixed = False
         for attempt in range(MAX_CHECK_FIX_ROUNDS + 1):
-            self._step(CHECKS_STEP, "running", "Lint, typecheck and duplicate definitions." if attempt == 0 else
+            self._step(CHECKS_STEP, "running", ("Lint and typecheck of the parts the profile does not cover." if parts_only
+                                                   else "Lint, typecheck and duplicate definitions.") if attempt == 0 else
                        f"Again after fix round {attempt}.")
-            failure, ran = await self._run_cheap_checks(base)
+            failure, ran = await self._run_cheap_checks(base, parts_only)
             if failure is None:
                 self._step(CHECKS_STEP, "succeeded", ran)
                 break
             if attempt == MAX_CHECK_FIX_ROUNDS:
                 self._step(CHECKS_STEP, "failed", _cap(failure, 300))
-                raise StageFailed("conflict", f"The conflict fix leaves a local check red after {MAX_CHECK_FIX_ROUNDS} "
-                                              f"fix rounds, nothing was pushed:\n{_cap(failure, 1200)}", output=failure)
+                raise StageFailed("conflict", f"The {'rebase leaves' if parts_only else 'conflict fix leaves'} a local check red after "
+                                              f"{MAX_CHECK_FIX_ROUNDS} fix rounds, nothing was pushed:\n{_cap(failure, 1200)}", output=failure)
             self._step(CHECKS_STEP, "running", f"Red: {_cap(failure.splitlines()[0], 160)}; the Coder fixes it.")
             files = await self._git(git.changed_files, wt, f"origin/{base}")
             await self._resolve(files, base, rounds + attempt + 1, n, fix=failure)
@@ -888,8 +921,9 @@ class MergeStage:
             if self.rebuilding:
                 await self._squash(pr, base, await self._git(git.rev_parse, "HEAD", wt))
             self._record_own(await self._git(git.rev_parse, "HEAD", wt))
+        return fixed
 
-    async def _run_cheap_checks(self, base: str) -> tuple[str | None, str]:
+    async def _run_cheap_checks(self, base: str, parts_only: bool = False) -> tuple[str | None, str]:
         """(failure text or None, what ran) for the changed files against `origin/<base>`."""
         git, wt = self.git, self.worktree
         assert git is not None
@@ -907,13 +941,13 @@ class MergeStage:
             old = await asyncio.to_thread(git.show_file, ref, name)
             if old is not None:
                 before[name] = old
-        dupes = dup_guard.find_duplicates(texts, before)
+        dupes = [] if parts_only else dup_guard.find_duplicates(texts, before)
         if dupes:
             return "Duplicate definitions after the conflict resolution:\n" + "\n".join(f"- {d}" for d in dupes[:20]), ""
         profile = repo_profile.load_profile(self.project)
         commands = [(kind, profile.commands[kind]) for kind in ("lint", "typecheck")
                     if profile is not None and profile.commands.get(kind) is not None
-                    and profile.commands[kind].status == "pass"]  # one that is red or unverified on the base blocks nothing here
+                    and profile.commands[kind].status == "pass" and not parts_only]  # one that is red or unverified on the base blocks nothing here
         extras = await asyncio.to_thread(merge_parts.planned, self.project, wt, names, profile)  # #1488: parts the profile lacks
         if not commands and not extras:
             return None, "Passed: duplicate guard (no lint or typecheck command in the repo profile)."
@@ -924,7 +958,7 @@ class MergeStage:
         allowed = load_allowed_env(self.project)
         env = {**allowed, **check_env(allowed, check_slots=settings.max_concurrent_checks),
                "MIFAL_PROJECT": str(self.project.root), "MIFAL_WORKTREE": str(wt)}
-        ran = ["duplicate guard"]
+        ran = [] if parts_only else ["duplicate guard"]
         async with check_slot(slots_dir(self.project.home), settings.max_concurrent_checks, lambda: None,
                               lambda _w: None, None):
             for kind, command in commands:
@@ -939,7 +973,8 @@ class MergeStage:
                     return f"`{_cap(command.command, 160)}` ({kind}) exited with {result.exit_code}:\n{tail}", ""
                 ran.append(kind)
             for kind, rows in extras:
-                failure, _timed_out = await merge_parts.run(self.project, wt, names, kind, rows, env, settings.limits.check_timeout_s)
+                failure, _timed_out = await merge_parts.run(
+                    self.project, wt, names, kind, rows, env, settings.limits.check_timeout_s, lambda: self._base_tree(base))
                 if failure is not None:
                     return failure, ""
                 ran.append(f"{kind} of the new parts")

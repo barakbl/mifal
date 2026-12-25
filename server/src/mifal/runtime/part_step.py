@@ -61,7 +61,10 @@ class PartsCtx:
     command: str  # the repo-wide command of this kind in the profile ("" = none)
     repo: str
     rendered: bool = False  # the check script was rendered for the tree's rows: it reaches all of them
-    script_parts: list[PartCommand] | None = None  # the rows a per-part script of the profile covers
+    script_parts: "list[PartCommand] | set[tuple[str, str]] | None" = None  # what a per-part script covers
+    #: the test command the step really runs, for "Tests passed (server/, go/)": a narrowed or mapped run names only what it ran
+    #: (`MIFAL_TEST_CMD`); selected tests without a command name nothing; None = no label can be told
+    labels_cmd: str | None = None
 
 
 def _changed(check_env: dict[str, str]) -> list[str] | None:
@@ -74,9 +77,11 @@ def _changed(check_env: dict[str, str]) -> list[str] | None:
         return None
 
 
-async def context(ex: "Executor", kind: str | None, step_dir: Path, check_env: dict[str, str]) -> PartsCtx | None:
+async def context(
+    ex: "Executor", kind: str | None, step_dir: Path, check_env: dict[str, str], changed: list[str] | None = None,
+) -> PartsCtx | None:
     """The comparison of the tree with the profile, or None (not a lint, typecheck or test step; no profile with parts; any
-    error). Reads files only."""
+    error). Reads files only. `changed`: the changed files when `check_env` carries no listing."""
     if kind not in PART_KINDS:
         return None
     try:
@@ -88,8 +93,12 @@ async def context(ex: "Executor", kind: str | None, step_dir: Path, check_env: d
         from ..explorer import repo_name
 
         cmd = prof.commands.get(kind)  # type: ignore[arg-type]
-        return PartsCtx(kind, rows, prof, _changed(check_env), step_dir, cmd.command if cmd is not None else "",
-                        repo_name(ex.env.project))
+        command = cmd.command if cmd is not None else ""
+        narrowed = check_env.get("MIFAL_TEST_CMD") or ""
+        labels_cmd = narrowed if narrowed else (None if check_env.get("MIFAL_SELECTED_TESTS") else command)
+        got = _changed(check_env)
+        return PartsCtx(kind, rows, prof, got if got is not None else changed, step_dir, command, repo_name(ex.env.project),
+                        labels_cmd=labels_cmd)
     except Exception as exc:  # noqa: BLE001 - the step runs as before
         log.warning("parts of %s: %s", ex.record.ticket, exc)
         return None
@@ -104,13 +113,16 @@ def render_script(ctx: PartsCtx, script: Path) -> Path:
         text = script.read_text(encoding="utf-8", errors="replace")
         if "MIFAL_PARTS_TABLE" not in text:
             return script
-        ctx.script_parts = ctx.prof.parts
-        from ..check_parts import is_generated
+        from ..check_parts import is_generated, script_covers
         from ..explorer import check_script
 
         mine_old, mine_new = (parts_mod.rows_for_kind(r, ctx.kind) for r in (ctx.prof.parts, ctx.rows))
         if not is_generated(text):
+            # an edited script covers what its own table lists, not what the profile lists (the profile learns parts the
+            # script never will); unreadable: only what the repo-wide command reaches
+            ctx.script_parts = script_covers(text)
             return script
+        ctx.script_parts = ctx.prof.parts
         if part_checks.same_rows(mine_old, mine_new):
             ctx.rendered = True
             return script
@@ -258,8 +270,11 @@ async def run_extras(ex: "Executor", ctx: PartsCtx | None, check_env: dict[str, 
 
 
 def _main_labels(ctx: PartsCtx) -> list[str]:
-    """The parts the repo-wide test command runs the tests of (it runs the whole suite, whatever changed)."""
-    got = part_checks.reached(ctx.rows, "test", ctx.command)
+    """The parts the test command that really ran covers: the repo-wide one runs the whole suite, whatever changed; a narrowed or
+    mapped run names only the parts of its own command."""
+    if not ctx.labels_cmd:
+        return []
+    got = part_checks.reached(ctx.rows, "test", ctx.labels_cmd)
     if not got:
         return []
     out: list[str] = []
@@ -298,8 +313,12 @@ def finish(ctx: PartsCtx | None, result: CheckRunResult | None, extra: Extra | N
         if extra.status == "fail":
             summary = extra.summary if main_skipped or result.status == "pass" else f"{summary} · {extra.summary}"
         elif ctx.kind == "test" and result.status == "pass":
-            labels = ([] if main_skipped else _main_labels(ctx)) + [x for x in extra.ran]
-            summary = f"{TESTS_PASSED} ({', '.join(labels)})" if len(labels) > 1 or main_skipped else summary
+            main = [] if main_skipped else _main_labels(ctx)
+            labels = main + [x for x in extra.ran]
+            if main or main_skipped:
+                summary = f"{TESTS_PASSED} ({', '.join(labels)})" if len(labels) > 1 or main_skipped else summary
+            elif extra.ran:  # a narrowed run: its own parts are not named, the extra ones are
+                summary = f"{summary} · also ran the tests of {', '.join(extra.ran)}"
         elif main_skipped:
             summary = extra.summary
         else:
@@ -322,6 +341,23 @@ def finish(ctx: PartsCtx | None, result: CheckRunResult | None, extra: Extra | N
     if groups:
         details["not_checked"] = groups
     return result.model_copy(update={"status": status, "summary": summary, "details": details})
+
+
+async def ci_note(ex: "Executor", step_dir: Path) -> str:
+    """`not checked: go/ (Go), 38 files` for a test step whose tests run in CI (`tests_in: ci`): nothing is run here, but the
+    code of a part the profile has no tests for is still named. "" when there is nothing to say (never raises)."""
+    try:
+        git, base = ex.env.ports.git, ex.record.base_sha
+        if git is None or not base:
+            return ""
+        changed = list(await asyncio.to_thread(git.worktree_changes, ex.worktree, base))
+        ctx = await context(ex, "test", step_dir, {}, changed)
+        return _not_checked(ctx, None)[0] if ctx is not None else ""
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the step says what it said before
+        log.warning("not-checked text of %s: %s", ex.record.ticket, exc)
+        return ""
 
 
 async def without_script(

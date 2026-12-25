@@ -246,6 +246,25 @@ def is_generated(text: str) -> bool:
     return bool(m) and m.group(0)[len(CHECKSUM_PREFIX):].strip() == _checksum(text)
 
 
+_TABLE_RE = re.compile(r"MIFAL_PARTS_TABLE=\"\$\(cat <<'JSON'\n(.*?)\nJSON\n\)\"", re.DOTALL)
+
+
+def script_covers(text: str) -> set[tuple[str, str]] | None:
+    """The (part, language) pairs the per-part script `text` runs a command for, read from the table embedded in it (an edited
+    script covers what its own table says, not what the profile lists). None when the text has no readable table."""
+    m = _TABLE_RE.search(text)
+    if m is None:
+        return None
+    try:
+        parts = json.loads(m.group(1)).get("parts")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(parts, list):
+        return None
+    return {(str(p.get("part")), str(p.get("language"))) for p in parts
+            if isinstance(p, dict) and p.get("source") != "none" and str(p.get("command") or "").strip()}
+
+
 def parts_check_script(
     kind: str, repo: str, rows: list[PartCommand], *, env: str, pass_summary: str, fail_summary: str, shlex_quote,
 ) -> str:

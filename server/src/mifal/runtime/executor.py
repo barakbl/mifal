@@ -4681,6 +4681,8 @@ class RunExecutor(StepTimeMixin):
             guard = await self._guard_plan()  # #849: but the fast repo-wide guard tests run here, before the PR
             if guard is None:
                 step.summary = TESTS_IN_CI_SUMMARY
+                if (unchecked := await part_step.ci_note(self, self.paths.step_dir(r.ticket, r.seq, step.id))):
+                    step.summary = f"{step.summary} · {unchecked}"  # #1488: code that CI may not test either is still named
                 self._skipped.add(step.id)
                 self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
                 return "pass"
@@ -4717,7 +4719,8 @@ class RunExecutor(StepTimeMixin):
             check_env["MIFAL_TEST_CMD"] = guard[0]
             self._local_plans.pop(step.id, None)
         plan = self._local_plans.get(step.id)
-        pctx = await part_step.context(self, kind, step_dir, check_env)  # #1488: the parts of this ticket's own tree
+        # #1488: the parts of this ticket's own tree (not for the guard run: its tests are CI's, only the text is added)
+        pctx = await part_step.context(self, kind, step_dir, check_env) if guard is None else None
         if plan is not None and plan.mode == "none":
             step.summary = plan.note
             if (parts_outcome := await self._parts_without_script(step, kind, step_dir, plan.note, check_env, pctx)) is not None:
@@ -4791,6 +4794,8 @@ class RunExecutor(StepTimeMixin):
         if guard is not None:
             took = (datetime.now(timezone.utc) - started).total_seconds()
             note = guard_tests.summary(guard[1], took)
+            if (unchecked := await part_step.ci_note(self, step_dir)):
+                note = f"{note} · {unchecked}"
             step.summary = note if result.status == "pass" else f"{step.summary} · {note}"
             if result.status == "fail":
                 step.failure_category = "code"  # a rule the change breaks: no baseline, no flake rerun, the Coder fixes it

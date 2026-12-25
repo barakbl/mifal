@@ -278,15 +278,19 @@ only: no command, no model) in three places, all through `part_checks.py`:
   `typecheck` scripts as the `check-parts` migration does: a generated script is replaced, an edited one is **kept** and the
   new text is offered (the same Inbox item as above); a script with no part left is removed (the old text stays in
   `.history/`) and so do the removed folders in the command string. `profile.parts_sha` is the base commit last compared.
-- **In the merge stage.** The local checks after a conflict resolution run the generated Lint and Typecheck script for the
-  parts of the merged tree that the profile's commands and known parts do not reach (`merge_parts.py`), so two branches that
-  are fine alone and declare the same name fail the checks after the merge instead of getting in.
+- **In the merge stage.** After a rebase onto a moved base (a clean one too, not only after a conflict fix) the stage runs the
+  generated Lint and Typecheck script for the parts of the merged tree that the profile's **commands** do not reach
+  (`merge_parts.py`; a part only listed in `profile.parts` is not covered by that). Two branches that are fine alone and declare
+  the same name fail the checks after the merge instead of getting in. A part that is red on the base too does not block.
+- **An edited script.** What a hand-edited per-part script covers is what the table inside it lists, not what the profile
+  lists: a part the profile learned later gets its generated script next to the edited one.
 
 **Tests of a new part.** A part with a usual test command (Go `go test ./...`, Rust `cargo test`, a `test` script in
 `package.json`) gets it tried once in a throwaway detached worktree (`runtime/part_trial.py`; for JavaScript with a lockfile
 and an ignored `node_modules`, a frozen-lockfile install first). Exit 0 with tests run (not only `[no test files]`) marks the
 row `extra`: **Run tests** then runs it when files of that part change, next to the repo's own test command, and a passing
-step names what it tested: `Tests passed (server/, go/)`. A trial that fails keeps the row at `none` with a note that starts
+step names what it tested: `Tests passed (server/, go/)` (a narrowed run names only the parts of the command it ran). With
+`tests_in: ci` the summary keeps `Tests run in CI` and adds the `not checked: ...` text. A trial that fails keeps the row at `none` with a note that starts
 with `tried` and the reason (`tried `go test ./...`: exits with 1: ...`), and the coverage notice names the part and the
 reason; it is not tried again until the next explore. In the ticket that brings the part, a command that runs tests that
 **fail** (`--- FAIL:`, `test result: FAILED`) fails Run tests; any other failure is a note, not a failed ticket.

@@ -17,14 +17,15 @@ from sqlmodel import Session
 from test_parts import WEB_CMDS, make_repo
 from test_phase6_profile import step_dir
 
-from mifal import part_checks, parts as parts_mod, profile
+from mifal import check_parts, part_checks, parts as parts_mod, profile
 from mifal.config import Project, load_project
 from mifal.db import make_engine
 from mifal.explorer import check_script, materialize
 from mifal.initialize import seed_repo
 from mifal.runtime import part_step, part_trial
 from mifal.runtime.checks_runner import ScriptCheckRunner
-from mifal.schemas import CheckRunResult, DetectedCommand, ExplorerOutput, PartCommand, RepoProfile
+from mifal.schemas import CheckRunResult, DetectedCommand, ExplorerOutput, PartCommand, RepoProfile, RepoSettings
+from mifal.settings import save_repo_settings
 
 GO_MOD = "module example.com/tool\n\ngo 1.22\n"
 GO_MAIN = "package main\n\nfunc main() {}\n"
@@ -146,8 +147,10 @@ def test_usual_test_commands(tmp_path):
 # -- the summary: documents only, unchecked code only, both ----------------------------------------------------------
 
 
-def ctx_of(tmp_path: Path, rows: list[PartCommand], kind: str, changed: list[str], command: str = "") -> part_step.PartsCtx:
-    return part_step.PartsCtx(kind, rows, RepoProfile(status="unverified", parts=rows), changed, tmp_path, command, "widgets")
+def ctx_of(tmp_path: Path, rows: list[PartCommand], kind: str, changed: list[str], command: str = "",
+           labels_cmd: str | None = "same") -> part_step.PartsCtx:
+    return part_step.PartsCtx(kind, rows, RepoProfile(status="unverified", parts=rows), changed, tmp_path, command, "widgets",
+                              labels_cmd=command if labels_cmd == "same" else labels_cmd)
 
 
 def skipped(summary: str) -> CheckRunResult:
@@ -195,6 +198,22 @@ def test_a_passing_test_step_names_the_parts_it_tested(tmp_path):
     assert got is not None and got.summary == "Tests passed"  # one part: nothing to name
 
 
+def test_a_narrowed_test_step_names_only_the_parts_of_the_command_it_ran(tmp_path):
+    rows = parts_mod.plan_coverage(make_repo(tmp_path / "r"), WEB_CMDS)
+    ok = CheckRunResult(status="pass", summary="Tests passed", details={})
+    # a web-only change: MIFAL_TEST_CMD runs the web tests only, so "server/" must not be named
+    narrowed = ctx_of(tmp_path, rows, "test", ["web/src/a.ts"], WEB_CMDS["test"].command, labels_cmd="cd web && npm test -- a.test.ts")
+    assert part_step._main_labels(narrowed) == ["web/"]
+    assert part_step.finish(narrowed, ok, None).summary == "Tests passed"
+    # selected tests with no command of their own: no part can be named
+    mapped = ctx_of(tmp_path, rows, "test", ["server/app.py"], WEB_CMDS["test"].command, labels_cmd=None)
+    assert part_step._main_labels(mapped) == [] and part_step.finish(mapped, ok, None).summary == "Tests passed"
+    # an extra part that ran is still named next to the narrowed run
+    extra = part_step.Extra(ran=["go/"], tested={("go", "Go")})
+    got = part_step.finish(mapped, ok, extra)
+    assert got.summary == "Tests passed · also ran the tests of go/", got.summary
+
+
 # -- the profile follows the parts -------------------------------------------------------------------------------------------
 
 
@@ -229,6 +248,23 @@ def test_an_edited_script_is_kept_and_the_new_text_is_offered(proj, engine, tmp_
     assert "go vet ./..." in path.read_text()
 
 
+def test_an_edited_script_still_does_not_cover_a_part_the_profile_learns_later(proj, engine, tmp_path):
+    explored(proj, engine, tmp_path)
+    path = proj.checks_dir / profile.load_profile(proj).commands["lint"].check_path
+    path.write_text(path.read_text() + "\necho 'my own line' >&2\n")
+    add_go(proj.root)
+    profile.sync_parts(proj, proj.root, sha="abc")  # delivery: the profile now lists go, the kept script does not
+    prof = profile.load_profile(proj)
+    assert any(r.part == "go" and r.kind == "lint" for r in prof.parts)
+    rows = part_checks.refresh_rows(prof.parts, proj.root, {})
+    ctx = part_step.PartsCtx("lint", rows, prof, ["go/main.go"], tmp_path, prof.commands["lint"].command, "widgets")
+    assert part_step.render_script(ctx, path) == path  # kept as it is
+    todo = part_checks.uncovered(ctx.rows, "lint", ctx.command, ctx.changed, script_parts=ctx.script_parts)
+    assert [r.part for r in todo] == ["go"]
+    # a script mifal wrote covers what the profile lists
+    assert "go" in {p for p, _ in check_parts.script_covers(check_script("lint", prof.commands["lint"].command, "widgets", rows))}
+
+
 def test_removing_a_part_removes_its_checks(proj, engine, tmp_path):
     explored(proj, engine, tmp_path)
     add_go(proj.root)
@@ -260,6 +296,31 @@ def test_the_command_and_script_lose_the_folder_of_a_removed_part(proj, engine, 
     profile.sync_parts(proj, proj.root, sha="two")
     assert "go vet" not in path.read_text() and "uvx ruff" in path.read_text()
     assert "go" not in profile.load_profile(proj).commands["lint"].command.split()
+
+
+def test_a_rebuilt_command_keeps_the_folder_each_part_runs_in(proj, engine, tmp_path):
+    path = go_only_repo(proj, engine, tmp_path)
+    add_go(proj.root, folder="tools")
+    profile.sync_parts(proj, proj.root, sha="one")
+    shutil.rmtree(proj.root / "go")
+    profile.sync_parts(proj, proj.root, sha="two")
+    command = profile.load_profile(proj).commands["lint"].command
+    assert command == "(cd tools && go vet ./...)", command
+    assert "go vet" in path.read_text()
+
+
+def test_the_offered_script_for_an_edited_kind_with_no_part_left_prints_a_result(proj, engine, tmp_path):
+    path = go_only_repo(proj, engine, tmp_path)
+    path.write_text(path.read_text() + "\necho 'mine' >&2\n")
+    shutil.rmtree(proj.root / "go")
+    (proj.root / "docs" / "a.md").write_text("# a\n")
+    profile.sync_parts(proj, proj.root, sha="two")
+    [update] = profile.load_profile(proj).pending_check_updates
+    offered = tmp_path / "offered.sh"
+    offered.write_text((proj.root / update.new_text_path).read_text())
+    done = subprocess.run(["bash", str(offered)], capture_output=True, text=True, timeout=30)
+    got = json.loads(done.stdout)
+    assert got["status"] == "pass" and got["details"]["skipped"] is True
 
 
 def test_a_kind_with_no_part_left_loses_its_script_and_command(proj, engine, tmp_path):
@@ -349,7 +410,7 @@ def coder_adds(files: dict[str, str]) -> dict:
     return {"match": {"role": "coder"}, "edits": [{"path": p, "content": c} for p, c in files.items()]}
 
 
-def ticket_with_go(tmp_path: Path, monkeypatch, *, go_mode: str = "ok", files: dict[str, str] | None = None):
+def ticket_with_go(tmp_path: Path, monkeypatch, *, go_mode: str = "ok", files: dict[str, str] | None = None, tests_in: str = "local"):
     monkeypatch.setenv("PATH", f"{stub_tools(tmp_path / 'bin', go_mode)}{os.pathsep}{os.environ['PATH']}")
     out = ExplorerOutput(summary_md="# widgets", reviewers=["code"], commands={
         "test": DetectedCommand(command="(cd server && python3 -c pass)", confidence="high"),
@@ -366,6 +427,9 @@ def ticket_with_go(tmp_path: Path, monkeypatch, *, go_mode: str = "ok", files: d
         materialize(h.project, out, h.engine, step_dir(tmp_path))
         before = profile.load_profile(h.project)
         assert before is not None and not any(r.part == "go" for r in before.parts)
+        if tests_in != "local":
+            save_repo_settings(h.project, RepoSettings(tests_in=tests_in))
+            h.rt = h.make_runtime()
         await h.rt.start()
         n = h.issue()
         await h.run_to_idle(90)
@@ -386,6 +450,14 @@ def test_the_ticket_that_brings_go_is_linted_typechecked_and_tested_as_go(tmp_pa
     assert tests.summary == "Tests passed (server/, go/)", tests.summary
     parts = read_result(h, rec, tests)["details"]["parts"]
     assert [(p["part"], p["status"]) for p in parts] == [("go", "pass")]
+
+
+def test_under_tests_in_ci_the_summary_still_names_the_code_no_check_looked_at(tmp_path, monkeypatch):
+    h, rec, steps = ticket_with_go(tmp_path, monkeypatch, tests_in="ci")
+    assert rec.status == "succeeded", rec.error
+    tests = steps["Run tests"]
+    assert tests.summary.startswith("Tests run in CI"), tests.summary
+    assert "not checked: go/ (Go), 2 files" in tests.summary and "docs only" not in tests.summary
 
 
 def read_result(h: Harness, rec, step) -> dict:

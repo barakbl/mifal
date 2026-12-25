@@ -143,14 +143,17 @@ def reached(rows: list[PartCommand], kind: str, command: str) -> set[tuple[str, 
 
 
 def uncovered(
-    rows: list[PartCommand], kind: str, command: str, changed: list[str] | None, *, script_parts: list[PartCommand] | None = None,
+    rows: list[PartCommand], kind: str, command: str, changed: list[str] | None, *, script_parts: "list[PartCommand] | set[tuple[str, str]] | None" = None,
 ) -> list[PartCommand]:
     """The rows of `kind` that have a command, whose files changed (all of them when the diff is unknown) and that neither the
-    repo-wide `command` nor the per-part script (its rows `script_parts`) reaches."""
+    repo-wide `command` nor the per-part script reaches (`script_parts`: its rows, or the (part, language) pairs its table names)."""
     covered = reached(rows, kind, command)
     if covered is None:
         return []
-    covered = covered | {_key(r) for r in (script_parts or []) if r.kind == kind and r.source != "none" and r.command.strip()}
+    if isinstance(script_parts, set):
+        covered = covered | script_parts
+    else:
+        covered = covered | {_key(r) for r in (script_parts or []) if r.kind == kind and r.source != "none" and r.command.strip()}
     out: list[PartCommand] = []
     for r in rows:
         if r.kind != kind or r.source == "none" or not r.command.strip() or _key(r) in covered:
