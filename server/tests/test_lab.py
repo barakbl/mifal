@@ -602,3 +602,55 @@ def test_the_wizard_limits_file_is_the_one_of_the_server():
 
     limits = json.loads((Path(__file__).resolve().parents[2] / "web" / "src" / "features" / "lab" / "limits.json").read_text())
     assert limits == {"tickets_min": lab.TICKETS_MIN, "tickets_max": lab.TICKETS_MAX, "budget_max_usd": lab.BUDGET_MAX_USD, "looks": list(lab.LOOKS)}
+
+
+# -- #1462: a plan checked without being saved, and the earlier experiment with the same blocks ----------------------------------
+
+
+def test_check_plan_agrees_with_create_and_submit_and_saves_nothing(engine, runner):
+    row = lab.check_plan(REPO, body())
+    assert row.id is None and row.mode == "trial" and json.loads(row.looks_json) == [10, 20]
+    assert lab.repo_rows(engine, REPO) == []
+    i = draft(engine)  # the same plan goes through create and submit
+    lab.submit(engine, REPO, i, "owner")
+    for bad in (
+        {"tickets": 5}, {"question": "no question mark"}, {"main_measure": "file_match", "side_measures": ["file_match"]},
+        {"looks": [10, 20, 30], "tickets": 20}, {"budget_usd": 0}, {"change": None}, {"h1": ""}, {"mode": "explore"},
+    ):
+        with pytest.raises(lab.LabError) as e:
+            lab.check_plan(REPO, body(**bad))
+        assert e.value.status in (409, 422) and e.value.message.startswith("error: ") and " next: " in e.value.message
+
+
+def test_check_plan_names_what_the_plan_lacks_and_wants_a_runner(engine, runner, monkeypatch):
+    with pytest.raises(lab.LabError, match="lacks h0"):
+        lab.check_plan(REPO, {k: v for k, v in body().items() if k != "h0"})
+    monkeypatch.delitem(lab.RUNNERS, ("trial", "planner"))
+    with pytest.raises(lab.LabError) as e:
+        lab.check_plan(REPO, body())
+    assert e.value.status == 409 and "no runner" in e.value.message
+
+
+def test_check_plan_fills_the_looks_like_submit_does(engine, runner):
+    plan = {k: v for k, v in body(tickets=30).items() if k != "looks"}
+    assert json.loads(lab.check_plan(REPO, plan).looks_json) == [10, 20, 30]
+
+
+def test_the_newest_other_experiment_with_the_same_blocks_is_found_and_one_with_a_verdict_first(engine, runner):
+    same = lab.check_plan(REPO, body())
+    assert lab.same_blocks(engine, REPO, same) is None
+    drafts_only = draft(engine)
+    assert lab.same_blocks(engine, REPO, same) is None  # a draft is not an experiment that was run
+    one, two = at(engine, "counted"), at(engine, "counted")
+    assert lab.same_blocks(engine, REPO, same).id == two  # both have a verdict: the newest
+    with Session(engine) as s:
+        s.get(LabExperimentRow, two).verdict = None
+        s.commit()
+    assert lab.same_blocks(engine, REPO, same).id == one  # the one with a verdict comes first
+    other_change = lab.check_plan(REPO, body(change={"field": "planner_effort", "a": "low", "b": "high"}))
+    assert lab.same_blocks(engine, REPO, other_change) is None and drafts_only
+
+
+def test_self_checks_do_not_count_as_an_earlier_experiment(engine, runner):
+    lab.create(engine, REPO, {"template": "same-against-same"}, "owner")
+    assert lab.same_blocks(engine, REPO, lab.check_plan(REPO, body())) is None

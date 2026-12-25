@@ -1,20 +1,23 @@
 import { LoaderCircleIcon } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type Ref } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { HttpError } from '@/lib/api/client'
 import type { LabExperimentDetail } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
+import { formatCost } from '@/lib/format-run'
+import { AskPanel, MissingTicket } from './AskPanel'
 import { BackToList, PANE, PANE_TITLE } from './ExperimentPane'
 import { ErrorBox } from './ErrorBox'
-import { useLabBlocks, useSaveDraft } from './hooks'
+import { useAsk, useCancelAsk, useLabBlocks, useSaveDraft, useStartAsk } from './hooks'
 import { StepShell, Timeline } from './Timeline'
 import {
-  BUDGET_HINT, blank, check, choicesOf, dropKept, firstBad, fromDraft, keptKey, minUnit, RATIO, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, withMeasure, writeKept,
+  BUDGET_HINT, blank, check, choicesOf, dropAskId, dropKept, firstBad, formOfAnswer, fromDraft, keptKey, minUnit, RATIO, readAskId, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, whyOf, withMeasure, withoutWhy, writeAskId, writeKept,
   type Choices, type Repeat, type StepId, type WizardForm,
 } from './wizardRules'
 import { FileField, NumberField, RadioCards, SelectField, TextAreaField, TextField } from './WizardFields'
+import type { LabAsk } from '@/lib/api/types'
 
 const BTN = 'h-9 px-3 max-md:h-11 pointer-coarse:h-11'
 const NOTICE = 'mt-4 flex items-center justify-between gap-3 rounded-lg border bg-muted/50 p-3 text-sm'
@@ -49,6 +52,31 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   const undoRef = useRef<HTMLButtonElement>(null)
   const save = useSaveDraft(repo, key, edit)
   const saving = save.isPending
+
+  // -- a question in plain words (#1462) -------------------------------------------------------------------------------------------
+  // "New experiment" in the list has no `?ask=`: the tab keeps the id of the last question, so leaving the page does not lose a running or paid answer
+  const mayAsk = edit === null && !repeat && !draft
+  const [back] = useState(() => (mayAsk && !params.get('ask') && !params.get('step') ? readAskId(repo) : null))
+  const askId = params.get('ask')
+  const askQuery = useAsk(repo, askId)
+  const startAsk = useStartAsk(repo)
+  const cancelAsk = useCancelAsk(repo)
+  const savePlan = useSaveDraft(repo, key, null)
+  const [typed, setTyped] = useState('')
+  const [keptTicket, setKeptTicket] = useState<{ askId: string; title: string; body: string; block: string } | null>(null) // the ticket of a missing block stays reachable after "Use this test"
+  const [filled, setFilled] = useState<{ cost: number; warnings: string[]; undo: WizardForm | null } | null>(null) // the form mifal filled in, and what was there before
+  const applied = useRef<string | null>(null)
+  const ask: LabAsk | undefined = askId ? askQuery.data : undefined
+  const gone = askId !== null && askQuery.error instanceof HttpError && askQuery.error.status === 404
+  const askBusy = askId !== null && !gone && (!ask || ask.state === 'running')
+  const answered = ask?.state === 'done' ? ask.result : null
+  const fromAsk = useMemo(() => (answered?.plan ? formOfAnswer(answered.plan, answered.sides, answered.why) : null), [answered])
+  const askParam = (id: string | null) => {
+    const p = new URLSearchParams(params)
+    if (id) p.set('ask', id)
+    else p.delete('ask')
+    void navigate({ search: `?${p}` }, { replace: true, state: location.state })
+  }
   const blocks = useLabBlocks(repo) // what the sides step offers: read from the catalog, never kept in this file (#1460)
   const choices = blocks.data ? choicesOf(blocks.data) : null
 
@@ -59,19 +87,19 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   const at = budgetOnly ? last : target ?? urlAt ?? Math.min(form.at, last)
   const depth = (location.state as { wiz?: number } | null)?.wiz ?? 0
 
-  const search = (step: number) => {
-    const p = new URLSearchParams(params)
+  const search = (step: number, base: URLSearchParams = params) => {
+    const p = new URLSearchParams(base)
     p.set('step', String(step + 1))
     return `?${p}`
   }
-  /** Replace the entry with step 1 and push one entry per step up to `to`, so Back goes step by step. */
-  async function rebuild(to: number) {
+  /** Replace the entry with step 1 and push one entry per step up to `to`, so Back goes step by step. `base` is the address' parameters. */
+  async function rebuild(to: number, base: URLSearchParams = params) {
     if (budgetOnly) return // one screen: no entries to build
     moving.current = true
     setTarget(to)
     try {
-      await navigate({ search: search(0) }, { replace: true, state: { wiz: 0 } })
-      for (let i = 1; i <= to; i++) await navigate({ search: search(i) }, { state: { wiz: i } })
+      await navigate({ search: search(0, base) }, { replace: true, state: { wiz: 0 } })
+      for (let i = 1; i <= to; i++) await navigate({ search: search(i, base) }, { state: { wiz: i } })
     } finally {
       moving.current = false
       setTarget(null)
@@ -82,7 +110,9 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   useEffect(() => {
     if (arrived.current || asked) return
     arrived.current = true
-    void rebuild(Math.min(start.form.at, stepsOf(start.form).length - 1))
+    const base = new URLSearchParams(params)
+    if (back) base.set('ask', back)
+    void rebuild(params.get('ask') || back ? 0 : Math.min(start.form.at, stepsOf(start.form).length - 1), base) // a question in the address: stay on the first step, where it is shown
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
   }, [])
 
@@ -115,10 +145,65 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   }, [focusId, at, errors])
   useEffect(() => { if (cleared) undoRef.current?.focus() }, [cleared])
 
+  /** Put the plan mifal drafted in the form, open its last step with the earlier ones folded, and take `ask` out of the address first, because `search()` copies every parameter. */
+  function fill(next: WizardForm, cost: number, warnings: string[]) {
+    const undo = { ...form, at }
+    dirty.current = true
+    arrived.current = true
+    setCleared(null)
+    setRestored(false)
+    setErrors(null)
+    setForm(next)
+    setFilled({ cost, warnings, undo })
+    dropAskId(repo) // the answer is in the form now: a fresh form later does not fill itself again
+    const base = new URLSearchParams(params)
+    base.delete('ask')
+    void rebuild(next.at, base)
+  }
+  useEffect(() => {
+    if (!ask || !answered || answered.answer !== 'draft' || !fromAsk || applied.current === ask.id) return
+    applied.current = ask.id
+    fill(fromAsk, ask.cost_usd, answered.warnings)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each question that answered with a draft
+  }, [ask, answered, fromAsk])
+  function undoFill() {
+    const back = filled?.undo
+    if (!back) return
+    setFilled(null)
+    setForm(back)
+    dirty.current = true
+    void rebuild(Math.min(back.at, stepsOf(back).length - 1))
+  }
+  function startQuestion() {
+    startAsk.mutate(typed.trim(), { onSuccess: (a) => { writeAskId(repo, a.id); askParam(a.id) } })
+  }
+  function savePlanAsIs() {
+    if (!answered?.plan) return
+    savePlan.mutate(answered.plan, {
+      onSuccess: (d) => {
+        dropAskId(repo)
+        toast('Draft saved. Nothing was spent.')
+        void navigate(repoPath(repo, `/lab/${d.id}`))
+      },
+    })
+  }
+  useEffect(() => {
+    if (askId && mayAsk) writeAskId(repo, askId) // an address with a question (a reload, a shared link) keeps it for the next visit
+  }, [askId, mayAsk, repo])
+  useEffect(() => {
+    if (gone) dropAskId(repo) // mifal forgot it: an old id must not come back
+  }, [gone, repo])
+  useEffect(() => {
+    if (ask && (ask.state === 'failed' || ask.state === 'cancelled') && typed === '') setTyped(ask.question) // the question stays in the field
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the question ends without an answer
+  }, [ask?.state])
+  const showAsk = edit === null && !repeat && !draft && form.kind === 'planner'
+
   function update(patch: Partial<WizardForm>) {
     setCleared(null) // the first edit of the fresh form: Undo can no longer replace what was typed. No re-render of the fields: they keep their keys.
     dirty.current = true
-    setForm((f) => ({ ...f, ...patch }))
+    setFilled((c) => (c && c.undo ? { ...c, undo: null } : c)) // after an edit, Undo could no longer bring back what was typed before
+    setForm((f) => ({ ...f, ...withoutWhy(f, patch) }))
   }
   function fail(step: number, list: Record<string, string>) {
     setErrors({ step, list })
@@ -208,6 +293,21 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
           <Button id="undo-clear" ref={undoRef} type="button" variant="outline" onClick={undo} disabled={saving} className={BTN}>Undo</Button>
         </div>
       ) : null}
+      {filled ? (
+        <div role="status" id="ask-filled" data-testid="ask-filled" className={NOTICE}>
+          <div className="grid gap-1">
+            <span>mifal filled in the form from your question. Check it before you save. The question cost {formatCost(filled.cost)}; it counts in no experiment's budget.</span>
+            {filled.warnings.map((w) => <span key={w} data-testid="ask-filled-warning" className="[overflow-wrap:anywhere]">{w}</span>)}
+          </div>
+          {filled.undo ? <Button id="undo-ask" type="button" variant="outline" onClick={undoFill} disabled={saving} className={BTN}>Undo</Button> : null}
+        </div>
+      ) : null}
+      {keptTicket ? (
+        <div data-testid="ask-kept-ticket" className="mb-3 grid gap-2">
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">The block {keptTicket.block} is still missing. The ticket for it stays here while you use the nearest test.</p>
+          <MissingTicket repo={repo} askId={keptTicket.askId} ticket={{ title: keptTicket.title, body: keptTicket.body }} />
+        </div>
+      ) : null}
       <Timeline testId="wizard-steps">
         {(budgetOnly && (!repeat || repeat.bare) ? [last] : all.map((_, i) => i)).map((i) => {
           const id = all[i]
@@ -218,6 +318,7 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
                   <div className="min-w-0">
                     <h3 className="text-base leading-6 font-semibold">{TITLES[id]}</h3>
                     <p data-testid={`wizard-summary-${id}`} className="text-base text-muted-foreground [overflow-wrap:anywhere]">{summary(id, form)}</p>
+                    {whyOf(form, id).map((w) => <p key={w.key} data-testid={`wizard-why-${w.key}`} className="text-sm text-muted-foreground [overflow-wrap:anywhere]">Why: {w.text}</p>)}
                   </div>
                   {readOnlySteps ? null : <Button id={`change-${id}`} type="button" variant="outline" aria-label={`Change: ${TITLES[id]}`} onClick={() => goTo(i)} disabled={saving} className={BTN}>Change</Button>}
                 </div>
@@ -232,7 +333,22 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
           return (
             <StepShell key={id} id={id} kind="current">
               <h3 id="form-step" tabIndex={-1} className="scroll-mt-20 text-base leading-6 font-semibold outline-none">{TITLES[id]}</h3>
-              <form id="wizard" noValidate onSubmit={submit} className="mt-3 grid gap-4">
+              {i === 0 && showAsk ? (
+                <div className="mt-3" data-testid="ask-panel">
+                  <AskPanel
+                    repo={repo} ask={ask} gone={gone} busy={askBusy} loadError={askBusy && askQuery.isError ? askQuery.error : null}
+                    question={typed} onQuestion={setTyped} onAsk={startQuestion} starting={startAsk.isPending} startError={startAsk.isError ? startAsk.error : null}
+                    onCancel={() => askId && cancelAsk.mutate(askId)} cancelling={cancelAsk.isPending} onClear={() => { startAsk.reset(); dropAskId(repo); askParam(null) }}
+                    onUse={() => {
+                      if (!fromAsk || !ask || !answered) return
+                      if (answered.answer === 'missing_block' && answered.ticket) setKeptTicket({ askId: ask.id, ...answered.ticket, block: answered.missing?.block ?? '' })
+                      fill(fromAsk, ask.cost_usd, answered.warnings)
+                    }} facts={!!answered && !fromAsk}
+                    onSavePlan={savePlanAsIs} savingPlan={savePlan.isPending} savePlanError={savePlan.isError ? savePlan.error : null}
+                  />
+                </div>
+              ) : null}
+              {i === 0 && showAsk && (askBusy || (answered && !(answered.answer === 'draft' && fromAsk))) ? null : <form id="wizard" noValidate onSubmit={submit} className="mt-3 grid gap-4">
                 {problems ? (
                   <p id="form-problem" role="alert" className="rounded-lg border border-destructive p-4">{problems === 1 ? 'One answer needs a change.' : `${problems} answers need a change.`}</p>
                 ) : save.isError && at === last ? (
@@ -242,14 +358,14 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
                     message={save.error.message}
                   />
                 ) : null}
-                <StepFields id={id} form={form} update={update} errors={shown} choices={choices} blocksError={blocks.isError ? blocks.error : null} onRetry={() => void blocks.refetch()} retrying={blocks.isFetching} edit={edit !== null || repeat !== null} saving={saving} repeats={budgetOnly ? draft?.replicates ?? repeat?.replicates ?? null : null} />
+                <StepFields id={id} form={form} update={update} errors={shown} choices={choices} blocksError={blocks.isError ? blocks.error : null} onRetry={() => void blocks.refetch()} retrying={blocks.isFetching} edit={edit !== null || repeat !== null} saving={saving} repeats={budgetOnly ? draft?.replicates ?? repeat?.replicates ?? null : null} why={whyOf(form, id)} />
                 <div className="flex flex-wrap gap-2">
                   <Button id={i === last ? 'save-draft' : 'next-step'} type="submit" disabled={saving || (id === 'sides' && !choices)} className={BTN}>
                     {saving ? <><LoaderCircleIcon aria-hidden className="animate-spin" />Saving draft</> : save.isError && i === last ? 'Try again' : i === last ? 'Save draft' : 'Next'}
                   </Button>
                   {i > 0 && !budgetOnly ? <Button id="previous-step" type="button" variant="outline" onClick={() => goTo(i - 1)} disabled={saving} className={BTN}>Back</Button> : null}
                 </div>
-              </form>
+              </form>}
             </StepShell>
           )
         })}
@@ -258,7 +374,13 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   )
 }
 
-function StepFields({ id, form, update, errors, edit, saving, repeats, choices, blocksError, onRetry, retrying }: {
+/** A reason mifal gave for a part it filled in from a question (#1462); it goes when the owner edits that part. */
+function Why({ text, name }: { text?: string; name: string }) {
+  return text ? <p data-testid={`wizard-why-${name}`} className="-mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]">Why: {text}</p> : null
+}
+
+function StepFields({ id, form, update, errors, edit, saving, repeats, choices, blocksError, onRetry, retrying, why }: {
+  why: { key: string; text: string }[]
   id: StepId; form: WizardForm; update: (p: Partial<WizardForm>) => void; errors: Record<string, string>; edit: boolean; saving: boolean
   /** the models, the efforts and the kinds of difference of the catalog; null while it is read or when it could not be */
   choices: Choices | null; blocksError: Error | null; onRetry: () => void; retrying: boolean
@@ -266,6 +388,7 @@ function StepFields({ id, form, update, errors, edit, saving, repeats, choices, 
   repeats: number | null
 }) {
   const self = form.kind === 'self_check'
+  const reason = (k: string) => why.find((w) => w.key === k)?.text
   if (id === 'kind') {
     return (
       <>
@@ -363,6 +486,7 @@ function StepFields({ id, form, update, errors, edit, saving, repeats, choices, 
         {form.field === 'model'
           ? <SelectField name="effort" label="Effort on both sides" value={form.effort} onChange={(v) => update({ effort: v })} options={choices.efforts} />
           : <SelectField name="model" label="Model on both sides" value={form.model} onChange={(v) => update({ model: v })} options={choices.models} />}
+        <Why name="blocks" text={reason('blocks')} />
       </>
     )
   }
@@ -370,12 +494,15 @@ function StepFields({ id, form, update, errors, edit, saving, repeats, choices, 
     return (
       <>
         <TextAreaField name="h1" label="What do you expect?" rows={2} value={form.h1} onChange={(v) => update({ h1: v })} hint="Written down first, so the result cannot change your mind about it." error={errors.h1} />
+        <Why name="h1" text={reason('h1')} />
         <TextAreaField name="h0" label="What if the change does nothing?" rows={2} value={form.h0} onChange={(v) => update({ h0: v })} error={errors.h0} />
+        <Why name="h0" text={reason('h0')} />
         <MeasureFields form={form} update={update} choices={choices} error={errors.bottom} />
         <NumberField
           name="min_difference" label="Smallest difference worth having" after={minUnit(form)} value={form.min_difference} onChange={(v) => update({ min_difference: v })} error={errors.min_difference}
           hint={form.measure === 'file_match' ? 'In file match: how well the files named in the plan fit the files that were merged.' : 'In the unit of the measure. Lower is better for cost, minutes and turns.'}
         />
+        <Why name="min_difference" text={reason('min_difference')} />
       </>
     )
   }
@@ -386,6 +513,8 @@ function StepFields({ id, form, update, errors, edit, saving, repeats, choices, 
         {repeats !== null ? null : <NumberField name="tickets" label="Number of tickets" value={form.tickets} onChange={(v) => update({ tickets: v })} error={errors.tickets} hint={TICKETS_HINT} disabled={saving} />}
         <NumberField name="budget_usd" label="Most it may spend" before="$" value={form.budget_usd} onChange={(v) => update({ budget_usd: v })} error={errors.budget_usd} hint={BUDGET_HINT} disabled={saving} />
       </div>
+      <Why name="tickets" text={reason('tickets')} />
+      <Why name="budget" text={reason('budget')} />
       <p className="text-sm text-muted-foreground">The draft shows an estimate in dollars and hours. Saving it spends nothing.</p>
     </>
   )

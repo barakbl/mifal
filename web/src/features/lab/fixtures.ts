@@ -1,6 +1,6 @@
 // Lab list data for tests, the phone audit and the spec screenshots (#1418). It mirrors the design's many-items state: two that wait
 // for you, one running, two drafts and 64 ended, with the chance sentence the server writes for 63 counted Trials.
-import type { LabBlocks, LabCount, LabExperimentDetail, LabList, LabListItem, LabResult, LabTicketPlans, LabTicketRow, LabTicketSide, LabVerdict } from '@/lib/api/types'
+import type { LabAsk, LabAskResult, LabBefore, LabBlocks, LabCount, LabExperimentDetail, LabList, LabListItem, LabResult, LabTicketPlans, LabTicketRow, LabTicketSide, LabVerdict } from '@/lib/api/types'
 
 const day = (d: number) => `2026-12-${String(d).padStart(2, '0')}T09:30:00+00:00`
 
@@ -250,5 +250,60 @@ export function labBlocks(over: Partial<LabBlocks> = {}): LabBlocks {
       { id: 'hits', name: 'Right files', unit: 'files', direction: 'higher' },
     ],
     ...over,
+  }
+}
+
+// -- Ask in plain words (#1462) -----------------------------------------------------------------------------------------------
+
+/** What the owner sees before a draft goes to approval: the server's words and numbers, as it would send them. */
+export function labBefore(over: Partial<LabBefore> = {}): LabBefore {
+  return {
+    estimate: PLAN.estimate, budget_usd: 26, power: 0.62,
+    power_text: 'If B is really better by 0.05, this plan finds it in about 62 of 100 Trials. In the rest it says "not proven" or "leaning".',
+    count: COUNT_63, trials_text: CHANCE_63,
+    earlier: { id: 65, state: 'counted', verdict: 'clear', question: 'Does Sonnet 5.6 name the right files more often than Haiku 5.5?', text: 'Experiment #65 tested the same blocks and ended with a clear difference.' },
+    ...over,
+  }
+}
+
+const ASK_PLAN = {
+  mode: 'trial', source: 'owner', step: 'planner', question: 'Do brain notes help the Planner name the right files?', background: 'Nothing known yet.',
+  h1: 'With high effort the Planner names more of the right files than with medium effort.', h0: 'Both efforts name the right files equally often.',
+  other_explanations: '', background_refs: [], side_measures: ['cost_usd'], change: { field: 'planner_effort', a: { model: 'claude-opus-5-6', effort: 'medium' }, b: { model: 'claude-opus-5-6', effort: 'high' } },
+  main_measure: 'file_match', min_difference: 0.05, tickets: 20, looks: [10, 20], budget_usd: 24,
+}
+const ASK_WHY = {
+  blocks: 'Effort is the nearest thing the Lab can change today.', h1: 'More thinking should find more files.', h0: 'If effort does nothing, nothing differs.',
+  min_difference: 'Five points is worth a change.', tickets: 'Twenty tickets give a fair look.', budget: 'It covers both sides on every ticket.',
+}
+
+/** One question to the Lab (docs/api/1462-lab-ask), in the state and with the answer the test names. */
+export function labAsk(kind: 'running' | 'draft' | 'missing' | 'cannot' | 'failed' | 'cancelled' | 'unholdable', over: Partial<LabAsk> = {}): LabAsk {
+  const base: LabAsk = {
+    id: 'a1b2c3', state: 'done', question: 'Do brain notes help the Planner?', started: '2026-12-25T10:00:00+00:00', finished: '2026-12-25T10:01:00+00:00', cost_usd: 0.04, max_usd: 0.5,
+    result: null, code: null, error: '',
+  }
+  const answer = (r: Partial<LabAskResult>): LabAskResult => ({
+    answer: 'draft', plan: ASK_PLAN, sides: ASK_PLAN.change as unknown as LabAskResult['sides'], why: ASK_WHY, before: labBefore(), warnings: [], missing: null, ticket: null, reason: '', explore_note: '', ...r,
+  })
+  switch (kind) {
+    case 'running': return { ...base, state: 'running', finished: null, cost_usd: 0, ...over }
+    case 'draft': return { ...base, result: answer({}), ...over }
+    case 'unholdable': return { ...base, result: answer({ plan: { ...ASK_PLAN, change: { field: 'planner_model_effort', a: { model: 'claude-sonnet-5-5', effort: 'medium' }, b: { model: 'claude-opus-5-6', effort: 'high' } } }, sides: { a: { model: 'claude-sonnet-5-5', effort: 'medium' }, b: { model: 'claude-opus-5-6', effort: 'high' } } }), ...over }
+    case 'missing': return {
+      ...base,
+      result: answer({
+        answer: 'missing_block', missing: { block: 'Brain notes on or off', why: 'The Lab cannot yet switch the brain notes on or off for the Planner, so the two sides could not differ in just that.' },
+        ticket: { title: 'Lab block: Brain notes on or off', body: 'The Lab could not test a question with today\'s blocks.\n\n**Question:** Do brain notes help the Planner?\n\n**Missing block:** Brain notes on or off\n\n**Why it is needed:** The two sides must differ in only the brain notes.' },
+      }),
+      ...over,
+    }
+    case 'cannot': return {
+      ...base, question: 'Is the code nicer to read?',
+      result: answer({ answer: 'cannot_test', plan: null, sides: null, why: {}, before: null, reason: 'Whether the code is nice to read is a matter of taste: it cannot be counted or repeated.', explore_note: 'An Explore may help: an agent would work freely on old tickets and hand over drafts. It cannot run yet, so there is nothing to start.' }),
+      ...over,
+    }
+    case 'failed': return { ...base, state: 'failed', result: null, code: 'draft_refused', cost_usd: 0.09, error: 'error: the agent\'s draft was refused twice: tickets must be a whole number from 10 to 60; $0.09 was spent (it counts in no experiment\'s budget). next: ask again in other words, or write the plan by hand: mifal lab new --template', ...over }
+    case 'cancelled': return { ...base, state: 'cancelled', result: null, code: 'cancelled', cost_usd: 0.02, error: 'error: the question was cancelled. next: ask again when you are ready', ...over }
   }
 }

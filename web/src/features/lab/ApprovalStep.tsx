@@ -5,6 +5,7 @@ import { formatCost } from '@/lib/format-run'
 import type { LabExperimentDetail, LabListItem } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { formatLabDate, comparisonLine, estimateLine, missingWords, startLine } from './lib'
+import { BeforeApproval } from './BeforeApproval'
 import { Hypotheses, Known, Numbers, TheChange } from './PlanFacts'
 import { ScreenOnly, usePrint } from './print'
 
@@ -19,6 +20,7 @@ export function DraftApproval({ repo, e, onMove, pending, error }: { repo: strin
       {gaps.length === 0 ? (
         <>
           <p className="text-muted-foreground">A draft spends nothing. You see the cost once more before you sign.</p>
+          {e.before ? <BeforeApproval repo={repo} before={e.before} /> : null}
           <ScreenOnly>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button id="ask-approval" type="button" onClick={onMove} disabled={pending} className={BTN}>Move to approval</Button>

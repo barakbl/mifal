@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { friendlyModel, OPUS, SONNET } from '@/lib/models'
-import { labDetail, labEnded } from './fixtures'
+import { labAsk, labDetail, labEnded } from './fixtures'
 import {
-  blank, BUDGET_ERROR, BUDGET_HINT, check, dropKept, firstBad, fromDraft, keptKey, readKept, repeatOf, sidesFor, stepsOf, summary, TICKETS_ERROR, TICKETS_HINT, toBody, withMeasure, writeKept,
+  blank, BUDGET_ERROR, BUDGET_HINT, check, dropKept, firstBad, formOfAnswer, fromDraft, keptKey, readKept, repeatOf, sidesFor, stepsOf, summary, TICKETS_ERROR, TICKETS_HINT, toBody, whyOf, withMeasure, withoutWhy, writeKept,
   type WizardForm,
 } from './wizardRules'
 
@@ -217,6 +217,79 @@ describe('Repeat on other tickets (#1422)', () => {
     expect(keptKey('widgets', null, 65)).toBe('mifal.lab.form.widgets.repeat.65')
     expect(keptKey('widgets', null, 65)).not.toBe(keptKey('widgets', null))
     expect(keptKey('widgets', 68)).toBe('mifal.lab.form.widgets.edit.68')
+  })
+})
+
+
+describe('a plan drafted from a question (#1462)', () => {
+  const answer = () => labAsk('draft').result!
+  const form = () => formOfAnswer(answer().plan!, answer().sides, answer().why)!
+
+  it('fills every field of the form, opens the last step and keeps the reasons', () => {
+    const f = form()
+    expect(f).toMatchObject({
+      kind: 'planner', field: 'effort', model: 'claude-opus-5-6', a: 'medium', b: 'high', min_difference: '5', tickets: '20', budget_usd: '24', at: 3, max: 3,
+      question: 'Do brain notes help the Planner name the right files?',
+    })
+    expect(f.why?.tickets).toBe('Twenty tickets give a fair look.')
+    expect(firstBad(f)).toBeNull()
+  })
+
+  it('writes the same plan the form writes: the reasons are never sent', () => {
+    const body = toBody(form())
+    expect(body).toMatchObject({ mode: 'trial', main_measure: 'file_match', side_measures: ['cost_usd'], looks: [10, 20], min_difference: 0.05, tickets: 20, budget_usd: 24 })
+    expect(JSON.stringify(body)).not.toContain('Twenty tickets')
+    expect(body).not.toHaveProperty('why')
+  })
+
+  it.each([
+    ['a change of model and effort together', { change: { field: 'planner_model_effort', a: { model: 'x', effort: 'low' }, b: { model: 'y', effort: 'high' } } }],
+    ['a change the form does not know', { change: { field: 'planner_temperature', a: 'cold', b: 'warm' } }],
+    ['a measure the form does not write', { main_measure: 'taste' }],
+    ['a smallest difference the form refuses (under one point)', { min_difference: 0.004 }],
+    ['more tickets than the form takes', { tickets: 61 }],
+  ])('is null for %s', (_name, over) => {
+    expect(formOfAnswer({ ...answer().plan!, ...over }, answer().sides, answer().why)).toBeNull()
+  })
+
+  it.each([
+    ['brain notes', { change: { field: 'planner_brain_notes', a: true, b: false } }, { field: 'brain', a: 'on', b: 'off' }],
+    ['a turn limit', { change: { field: 'planner_turns', a: 20, b: 40 } }, { field: 'turns', a: '20', b: '40' }],
+    ['instructions', { change: { field: 'planner_instructions', a: { source: 'today', text: 'x' }, b: { source: 'commit', ref: 'abc1234', text: 'y' } } }, { field: 'instructions', a: 'today', b: 'commit', b_commit: 'abc1234' }],
+    ['a cost measure', { main_measure: 'cost_usd', min_difference: 0.5 }, { measure: 'cost_usd', min_difference: '0.5' }],
+    ['a ratio measure', { main_measure: 'cost_usd/hits', min_difference: 0.1 }, { measure: '__ratio__' }],
+  ])('fills the form for %s', (_name, over, expected: Record<string, string>) => {
+    const f = formOfAnswer({ ...answer().plan!, ...over }, answer().sides, answer().why)
+    expect(f).not.toBeNull()
+    if (expected.measure === '__ratio__') expect(f).toMatchObject({ top: 'cost_usd', bottom: 'hits' })
+    else expect(f).toMatchObject(expected)
+    expect(f).toMatchObject({ at: 3, max: 3 })
+  })
+
+  it('is null when the sides differ in more than the change, or are unknown', () => {
+    const plan = answer().plan!
+    expect(formOfAnswer(plan, null, {})).toBeNull()
+    expect(formOfAnswer(plan, { a: { model: 'sonnet', effort: 'medium' }, b: { model: 'opus', effort: 'high' } }, {})).toBeNull()
+  })
+
+  it('a reason goes when its field is edited, and only then', () => {
+    const f = form()
+    expect(whyOf(f, 'size').map((w) => w.key)).toEqual(['tickets', 'budget'])
+    const edited = { ...f, ...withoutWhy(f, { tickets: '30' }) }
+    expect(whyOf(edited, 'size').map((w) => w.key)).toEqual(['budget'])
+    expect(whyOf({ ...f, ...withoutWhy(f, { b: 'low' }) }, 'sides')).toEqual([])
+    expect(withoutWhy(blank(), { tickets: '30' })).toEqual({ tickets: '30' })
+  })
+
+  it('a form kept with reasons, or without them, is read back', () => {
+    const key = keptKey('widgets', null)
+    writeKept(key, form())
+    expect(readKept(key)?.why?.tickets).toBe('Twenty tickets give a fair look.')
+    const { why: _why, ...bare } = form()
+    void _why
+    writeKept(key, bare)
+    expect(readKept(key)).not.toBeNull()
+    dropKept(key)
   })
 })
 

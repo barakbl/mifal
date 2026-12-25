@@ -2,7 +2,7 @@
 // Alpha issues 70-89 belong to the audit (see the ownership list in global-setup.ts). Every step is best effort and
 // reports what it could not seed: a missing seed makes a page emptier, it does not fail the audit.
 import { type APIRequestContext, type Page } from '@playwright/test'
-import { labBlocks, labDecided, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
+import { labAsk, labBefore, labBlocks, labDecided, labDetail, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
 import { addFakeIssues, api, readFakeGithub, type NewFakeIssue } from './helpers'
 
 export interface Seeded { dailyId: string | null; notes: string[] }
@@ -115,6 +115,16 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       const id = Number(new URL(route.request().url()).pathname.split('/').pop())
       const base = { id, question: row(id).question, updated: row(id).updated }
       await route.fulfill({ json: id === 63 ? labStopped(base) : id === 64 ? labDecided('leaning', 'new_experiment', 'Promising, but not enough. Try it on tickets we have not used yet.', base) : labEnded('clear', { ...base, state: 'counted' }) })
+    })
+    // #1462: a draft with the facts before approval, and the questions of the "ask in plain words" panel in each of its states
+    await page.route((u) => u.pathname === '/api/repos/alpha/lab/experiments/68', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      await route.fulfill({ json: labDetail({ id: 68, state: 'draft', replicates: null, question: row(68).question, updated: row(68).updated, budget_usd: 20, before: labBefore() }) })
+    })
+    const asks = { run1: labAsk('running', { id: 'run1' }), miss1: labAsk('missing', { id: 'miss1' }), cant1: labAsk('cannot', { id: 'cant1' }), fail1: labAsk('failed', { id: 'fail1' }), plan1: labAsk('unholdable', { id: 'plan1' }) }
+    await page.route((u) => /^\/api\/repos\/alpha\/lab\/ask\/\w+$/.test(u.pathname), async (route) => {
+      const found = asks[new URL(route.request().url()).pathname.split('/').pop() as keyof typeof asks]
+      await route.fulfill(found ? { json: found } : { status: 404, json: { detail: 'error: no question. next: ask it again' } })
     })
     await page.route((u) => /^\/api\/repos\/alpha\/lab\/experiments\/\d+\/tickets\/\d+$/.test(u.pathname), async (route) => {
       await route.fulfill({ json: labTicketPlans(Number(new URL(route.request().url()).pathname.split('/').pop())) })
