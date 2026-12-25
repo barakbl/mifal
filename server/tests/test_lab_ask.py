@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import subprocess
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -14,7 +15,7 @@ from engine_stubs import Harness, wait_for
 from lab_helpers import REPO
 from sqlmodel import Session, select
 
-from mifal import lab, lab_ask, lab_blocks, lab_trial
+from mifal import lab, lab_ask, lab_blocks, lab_instructions, lab_trial
 from mifal.db import LabEventRow, LabExperimentRow, LabSpendRow
 from mifal.runtime.ports import AgentResult
 from mifal.runtime.usage_limit import clock_text
@@ -271,14 +272,41 @@ def test_a_brain_notes_draft_passes_with_true_and_false(h):
     assert a["state"] == "done" and a["result"]["sides"]["a"]["brain_notes"] is True and a["result"]["sides"]["b"]["brain_notes"] is False
 
 
+def _commit_agent(h, text: str) -> str:
+    """Commit the Planner's instructions in the harness repo and return the commit's sha."""
+    root = str(h.project.root)
+    (h.project.agents_dir / lab_trial.AGENT_FILE).write_text(f"---\nname: Planner\nrole: planner\n---\n{text}\n", encoding="utf-8")
+    for cmd in (["init", "-q"], ["add", "-f", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x"]):
+        subprocess.run(["git", "-C", root, *cmd], check=True, capture_output=True)
+    return subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+
 def test_an_instructions_draft_is_pinned_before_it_is_checked_and_its_text_is_not_shown_in_the_sides(h):
+    sha = _commit_agent(h, "Older text.")
     (h.project.agents_dir / lab_trial.AGENT_FILE).write_text("---\nname: Planner\nrole: planner\n---\nToday's text.\n", encoding="utf-8")
-    change = {"field": "planner_instructions", "a": "today", "b": {"text": "A newer way to plan.", "name": "v2.md"}}
+    change = {"field": "planner_instructions", "a": "today", "b": f"commit:{sha}"}
     a = run(ask(h, Scripted(good(change=change))))
     assert a["state"] == "done", a["error"]
     r = a["result"]
-    assert r["plan"]["change"]["a"]["text"] == "Today's text." and r["plan"]["change"]["b"]["text"] == "A newer way to plan."
+    assert r["plan"]["change"]["a"]["text"] == "Today's text." and r["plan"]["change"]["b"]["text"] == "Older text."
     assert all("text" not in side for side in r["sides"].values())
+
+
+def test_an_instructions_draft_with_a_text_written_by_the_agent_is_refused(h):
+    (h.project.agents_dir / lab_trial.AGENT_FILE).write_text("---\nname: Planner\nrole: planner\n---\nToday's text.\n", encoding="utf-8")
+    change = {"field": "planner_instructions", "a": "today", "b": {"text": "A newer way to plan.", "name": "v2.md"}}
+    agent = Scripted(good(change=change))
+    a = run(ask(h, agent))
+    assert a["code"] == "draft_refused" and "today" in a["error"] and "commit:<sha>" in a["error"] and len(agent.requests) == 2
+
+
+def test_the_instructions_of_an_earlier_experiment_are_not_in_the_prompt(h):
+    sha = _commit_agent(h, "SECRET-OLD-INSTRUCTIONS")
+    change = lab_instructions.pin(h.project, {"field": "planner_instructions", "a": "today", "b": f"commit:{sha}"})
+    row = LabExperimentRow(repo=REPO, state="done", question="old", main_measure="file_match", change_json=json.dumps(change))
+    rows = [row]
+    out = lab_ask._earlier(rows)
+    assert out and "SECRET-OLD-INSTRUCTIONS" not in json.dumps(out) and out[0]["change"]["b"]["instructions"] == f"commit {sha[:7]}"
 
 
 def test_an_instructions_draft_with_an_unknown_commit_is_refused_with_the_words_of_the_rule(h):
@@ -294,7 +322,7 @@ def test_the_prompt_tells_the_agent_how_each_kind_of_side_is_written(h):
     data = json.loads(agent.requests[0].prompt.split(lab_ask.DATA_OPEN, 1)[1].split(lab_ask.DATA_CLOSE, 1)[0])
     assert set(data["side_format"]) == set(lab_blocks.CHANGES)
     assert "commit:<sha>" in data["side_format"]["planner_instructions"] and "whole number" in data["side_format"]["planner_turns"]
-    assert "true" in data["side_format"]["planner_brain_notes"]
+    assert "a is true (with the brain notes)" in data["side_format"]["planner_brain_notes"] and "b is false" in data["side_format"]["planner_brain_notes"]
     assert "Both sides name the model and the effort" not in lab_ask.SYSTEM
 
 

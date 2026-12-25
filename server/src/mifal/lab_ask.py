@@ -62,7 +62,7 @@ EXPLORE_LATER = "An Explore may help with a question like this: an agent would w
 SIDE_FORMAT = {
     "choice": "the value, or an object with the model and the effort the change names, for example {\"model\": \"sonnet\", \"effort\": \"high\"}; "
               "a combined change needs both on each side",
-    "on_off": "true (with the brain notes) or false (without)",
+    "on_off": "a is true (with the brain notes) and b is false (without), in this order",
     "number": "a whole number, for example 20",
     "text": "\"today\" (the instructions as they are now) or \"commit:<sha>\" (the instructions of that commit); the other side must differ",
 }
@@ -229,12 +229,23 @@ def _prices(project: Project) -> dict[str, dict[str, float | None]]:
     return {word: {e: lab_estimate.side_estimate(rows, model, e)["usd"] for e in EFFORTS} for word, model in FAMILY_IDS.items()}
 
 
+def _without_hidden(change: dict[str, Any]) -> dict[str, Any]:
+    """The change of an earlier experiment without the long texts its sides carry (the instructions): the label stays."""
+    block = lab_blocks.change(change.get("field"))
+    keys = block.hidden if block is not None else ()
+    out = dict(change)
+    for side in ("a", "b"):
+        if isinstance(out.get(side), dict):
+            out[side] = {k: v for k, v in out[side].items() if k not in keys}
+    return out
+
+
 def _earlier(rows: list[LabExperimentRow]) -> list[dict[str, Any]]:
     out = []
     for r in reversed([r for r in rows if r.state != "draft"][-EARLIER_MAX:]):
         res = json.loads(r.result_json or "null") or {}
         out.append({
-            "id": r.id, "question": r.question, "change": lab.plan_of(r)["change"], "main_measure": r.main_measure, "mode": r.mode,
+            "id": r.id, "question": r.question, "change": _without_hidden(lab.plan_of(r)["change"]), "main_measure": r.main_measure, "mode": r.mode,
             "state": r.state, "verdict": r.verdict, "mean_difference": res.get("mean_difference") if isinstance(res, dict) else None,
         })
     return out
@@ -512,6 +523,8 @@ class Asks:
             assert out.missing is not None
             _check_missing(out.missing.block)
         body = plan_body(out.draft)
+        if body["change"]["field"] == "planner_instructions" and not all(isinstance(body["change"][k], str) for k in ("a", "b")):
+            raise Problem("the sides of planner_instructions must be \"today\" or \"commit:<sha>\", not a text")
         try:  # the instructions of a side ("today", "commit:<sha>") become stored texts first, as create and edit do
             body["change"] = lab_instructions.pin(project, body["change"])
             row = lab.check_plan(ask.repo, body)
