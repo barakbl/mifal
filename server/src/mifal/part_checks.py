@@ -216,6 +216,14 @@ def unchecked(changed: list[str] | None, rows: list[PartCommand], kind: str) -> 
     return [Unchecked(k, v) for k, v in counts.items()]
 
 
+NOT_CHECKED_PREFIX = "not checked:"
+
+
+def says_not_checked(summary: str | None) -> bool:
+    """Whether a step summary carries the `not checked: ...` text (a skipped step with it is still shown to people and reviewers)."""
+    return NOT_CHECKED_PREFIX in (summary or "")
+
+
 def unchecked_text(groups: list[Unchecked], reasons: Mapping[str, str] | None = None) -> str:
     """`not checked: go/ (Go), 38 files` (several parts are joined with `; `); a part with a reason in `reasons` gets `: reason`."""
     if not groups:
@@ -224,10 +232,10 @@ def unchecked_text(groups: list[Unchecked], reasons: Mapping[str, str] | None = 
     for g in groups:
         why = (reasons or {}).get(g.label, "")
         bits.append(f"{g.label}, {g.files} file{'s' if g.files != 1 else ''}" + (f": {why}" if why else ""))
-    return "not checked: " + "; ".join(bits)
+    return f"{NOT_CHECKED_PREFIX} " + "; ".join(bits)
 
 
 __all__ = [
     "DOC_EXTS", "LOOSE_DIR", "Unchecked", "all_documents", "is_document", "part_files", "refresh_rows", "same_rows",
-    "TRIED", "unchecked", "unchecked_text", "uncovered", "untried_test_rows", "reached",
+    "TRIED", "NOT_CHECKED_PREFIX", "says_not_checked", "unchecked", "unchecked_text", "uncovered", "untried_test_rows", "reached",
 ]

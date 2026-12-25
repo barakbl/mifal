@@ -458,6 +458,33 @@ def test_under_tests_in_ci_the_summary_still_names_the_code_no_check_looked_at(t
     tests = steps["Run tests"]
     assert tests.summary.startswith("Tests run in CI"), tests.summary
     assert "not checked: go/ (Go), 2 files" in tests.summary and "docs only" not in tests.summary
+    # the step ends as skipped, yet the text reaches the PR text and the next reviewers' brief (#1488)
+    from types import SimpleNamespace
+
+    from mifal.runtime import brief
+    from mifal.runtime.deliver import pr_body
+
+    assert tests.status == "skipped"
+    body = pr_body(SimpleNamespace(paths=h.paths), rec)  # type: ignore[arg-type]
+    row = next(line for line in body.splitlines() if line.startswith("| Run tests |"))
+    assert "| skipped |" in row and "not checked: go/ (Go), 2 files" in row
+    after = max(s.index for s in rec.steps) + 1
+    ctx = SimpleNamespace(run=rec, role="reviewer", step=SimpleNamespace(index=after), run_dir=h.paths.run_dir(rec.ticket, rec.seq))
+    entries = [full for full, _short in brief._progress(ctx)]  # type: ignore[arg-type]
+    mine = next(e for e in entries if "Run tests" in e.splitlines()[0])
+    assert "not checked: go/ (Go), 2 files" in mine and "**skipped**" in mine
+
+
+def test_a_skipped_check_without_the_text_stays_out_of_the_pr_checks_table(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mifal.runtime.deliver import pr_body
+
+    h, rec, steps = ticket_with_go(tmp_path, monkeypatch, tests_in="ci")
+    tests = steps["Run tests"]
+    tests.summary = "Tests run in CI"
+    body = pr_body(SimpleNamespace(paths=h.paths), rec)  # type: ignore[arg-type]
+    assert not any(line.startswith("| Run tests | skipped") for line in body.splitlines())
 
 
 def read_result(h: Harness, rec, step) -> dict:

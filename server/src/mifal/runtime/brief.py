@@ -10,6 +10,7 @@ from typing import Any
 
 from .. import autonomy_plan, claude_memory, question_shape, ticket_questions
 from ..config import Project
+from ..part_checks import says_not_checked
 from ..schemas.context import PromptSection
 from ..schemas import (
     MAX_PLANNER_QUESTIONS,
@@ -1480,7 +1481,7 @@ def _reviewer_entry(ctx: BriefContext, step: StepRecord, head: str, short: str) 
         if planned is not None:
             lines += [overlap_line(o) for o in planned.overlaps]
     elif step.node_type == "check":
-        lines = [f"Status: **{step.outcome or step.status}** — {step.summary or ''}".rstrip(" —")]
+        lines = [f"Status: **{'skipped' if step.status == 'skipped' else step.outcome or step.status}** — {step.summary or ''}".rstrip(" —")]
     link = next((p for p in (VERDICT_JSON, RESULT_JSON, OUTPUT_MD) if (step_dir / p).is_file()), None)
     if link is not None:
         lines.append(f"Full output: `{step_dir / link}`")
@@ -1700,6 +1701,8 @@ def _progress(ctx: BriefContext) -> list[tuple[str, str]]:
     latest: dict[str, StepRecord] = {}
     for s in sorted(ctx.run.steps, key=lambda s: s.index):
         finished = s.status == "succeeded" or (s.status == "failed" and s.outcome is not None and s.error is None)
+        if s.node_type == "check" and s.status == "skipped" and says_not_checked(s.summary):
+            finished = True  # #1488: a skipped check that left code unchecked is still told to the next step
         if s.node_type == "review" and s.review is not None and s.review.answered_at:
             finished = True  # answered; the executor may not have closed the step yet
         kinds = ("agent", "check", "review") if ctx.role == "planner" else ("agent", "check", "research", "review")
