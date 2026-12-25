@@ -660,3 +660,17 @@ def test_author_ok_item_while_the_start_label_waits_and_gone_with_the_ok(client,
 def test_no_author_ok_item_without_the_start_label(client, ctx):
     issue(ctx, 8, author="mallory", title="Add search")
     assert items(client, "author_ok") == []
+
+
+def test_author_ok_item_for_another_authors_sub_ticket_of_a_tracking_umbrella(client, ctx):
+    issue(ctx, 20, author=None)
+    issue(ctx, 21, author="mallory", claim=None, title="Part")
+    with Session(ctx.engine) as s:
+        for number, fields in ((20, {"umbrella": True, "tracking": True}), (21, {"parent": 20})):
+            row = s.get(IssueRow, number)
+            for k, v in fields.items():
+                setattr(row, k, v)
+            s.add(row)
+        s.commit()
+    got = [i for i in items(client, "author_ok") if i["issue_number"] == 21]
+    assert len(got) == 1 and got[0]["workflow"] == "default"

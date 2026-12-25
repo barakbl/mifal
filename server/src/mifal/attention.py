@@ -279,7 +279,19 @@ def _author_ok_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     with Session(ctx.engine) as s:
         issues = list(s.exec(select(IssueRow).where(IssueRow.state == "open")))
     out: list[AttentionItem] = []
+    by_number = {i.number: i for i in issues}
     for issue in issues:
+        parent = by_number.get(issue.parent) if issue.parent else None
+        if issue.workflow_id is None and parent is not None and parent.workflow_id is not None:
+            # a sub-ticket that the start label of a tracking umbrella left waiting: it has no label and no workflow
+            if rt.index.latest_for_issue(issue.number) is None and ticket_ok.waiting_sub(issue, parent, viewer, confirmed):
+                out.append(AttentionItem(
+                    id=_id("author_ok", ctx.id, issue.number), kind="author_ok", repo=ctx.id, repo_name=name,
+                    workflow=parent.workflow_id, issue_number=issue.number, title=issue.title, since=None,
+                    summary=f"#{issue.number} is waiting for your OK: another author wrote it",
+                    action="open_board", link=repo_link(ctx.id, f"/w/{parent.workflow_id}"),
+                ))
+            continue
         wf = issue.workflow_id
         if wf is None:
             continue

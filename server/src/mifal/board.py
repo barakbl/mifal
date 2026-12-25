@@ -682,6 +682,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         issues = list(session.exec(select(IssueRow)).all())
         run_rows = list(session.exec(select(RunRow).where(col(RunRow.issue_number).is_not(None))).all())
 
+    by_number = {i.number: i for i in issues}
     final_pr: dict[int, int] = {}  # integrated umbrella in `merging` -> its final PR: that review run joins the merge line
     if load_settings(project).umbrellas:
         from .runtime import integration
@@ -865,7 +866,10 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 labels=labels,
                 author=issue.author,
                 written_by=ticket_ok.written_by_model(issue.author, viewer),
-                awaiting_ok=column_id == "ready" and row is None and ticket_ok.awaiting(issue, viewer, confirmed, [i for i in issues if i.parent == issue.number] if is_umbrella else []),
+                awaiting_ok=row is None and (
+                    (column_id == "ready" and ticket_ok.awaiting(issue, viewer, confirmed, [i for i in issues if i.parent == issue.number] if is_umbrella else []))
+                    or (column_id == "backlog" and ticket_ok.waiting_sub(issue, by_number.get(issue.parent) if issue.parent else None, viewer, confirmed))
+                ),
                 assignees=json.loads(issue.assignees_json),
                 created_at=issue.created_at,
                 updated_at=issue.updated_at,

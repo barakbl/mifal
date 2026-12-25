@@ -28,6 +28,8 @@ def test_the_start_label_queues_the_owners_sub_tickets_and_leaves_another_author
         await h.rt.sync_now()
         assert h.rt.index.latest_for_issue(mine) is not None  # the owner's own sub-ticket is queued
         assert h.rt.index.latest_for_issue(theirs) is None and ticket_ok.get(h.engine, theirs) is None
+        card = next(c for c in board_mod.build_board(h.project, h.engine, h.rt, "default").cards if c.number == theirs)
+        assert card.awaiting_ok is True and card.column == "backlog"  # "Send to Ready" asks for the OK
         await h.rt.stop()
 
     asyncio.run(main())

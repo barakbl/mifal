@@ -131,6 +131,41 @@ paths:
         '403': {$ref: '#/components/responses/AgentRefused'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/AuthorConfirm'}
+  /api/repos/{repo}/issues/{number}/retry:
+    post:
+      summary: Retry a ticket's run. A from-scratch retry of another author's ticket asks once, before anything starts.
+      security:
+        - ownerSignature: []
+        - ownerCookie: []
+      parameters:
+        - {$ref: '#/components/parameters/Repo'}
+        - {$ref: '#/components/parameters/Number'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode: {type: string, enum: [scratch, resume]}
+                from_seq: {type: [integer, 'null'], minimum: 1}
+                workflow: {type: [string, 'null']}
+                expect: {type: [object, 'null']}
+                confirm_replace: {type: boolean, default: false}
+                ok_texts: {$ref: '#/components/schemas/OkTexts'}
+            example: {mode: scratch, ok_texts: {'12': 3f9a1c0b7d2e4f58}}
+      responses:
+        '200':
+          description: The new run (unchanged)
+          content:
+            application/json:
+              schema: {type: object}
+              example: {}
+        '401': {$ref: '#/components/responses/OwnerNeeded'}
+        '403': {$ref: '#/components/responses/AgentRefused'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/AuthorConfirm'}
   /api/repos/{repo}/triage/{number}:
     post:
       summary: Triage a ticket. With ready, another author's ticket asks once, before anything changes.

@@ -133,6 +133,15 @@ def awaiting(issue: Any, viewer: str | None, confirmed: set[int], siblings: list
     return issue.number not in confirmed and is_other_author(issue.author, viewer)
 
 
+def waiting_sub(issue: Any, parent: Any, viewer: str | None, confirmed: set[int]) -> bool:
+    """An open sub-ticket of a tracking umbrella that has no run, whose author is another and that has no OK: the start
+    label of the umbrella left it waiting (it has no label of its own). It is asked about with "Send to Ready"."""
+    return (
+        parent is not None and bool(getattr(parent, "umbrella", False)) and bool(getattr(parent, "tracking", False))
+        and issue.state == "open" and issue.number not in confirmed and is_other_author(issue.author, viewer)
+    )
+
+
 def changed(engine: Engine, issue: Any, viewer: str | None) -> TicketOkRow | None:
     """The stored row when another author's live text differs from the OK'd text (and that change was not refused)."""
     if not is_other_author(issue.author, viewer):
