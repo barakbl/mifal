@@ -160,9 +160,28 @@ class LabBlockMeasure(LabMeasureRef):
     limit_note: str
 
 
+class LabNumber(BaseModel):
+    """A number the Trial stores for each side, which a measure can divide by another (#1461)."""
+
+    id: str
+    name: str
+    unit: str
+    direction: Literal["higher", "lower"]
+
+
+class LabFileMatchCheck(BaseModel):
+    """#1461: the mean file match of both sides next to a verdict about cost, minutes or turns; `text` says when the cheaper side was worse."""
+
+    a: float
+    b: float
+    cheaper: Literal["a", "b"] | None = None
+    text: str | None = None
+
+
 class LabBlocks(BaseModel):
     """The catalog of what can be replayed, changed and counted: `GET /api/repos/{repo}/lab/blocks`."""
 
     steps: list[LabBlockStep]
     changes: list[LabBlockChange]
     measures: list[LabBlockMeasure]
+    numbers: list[LabNumber]

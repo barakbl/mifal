@@ -154,6 +154,26 @@ def prompt_text(start: str, *, real_diff: tuple[str, ...] = (), brain: bool = Tr
     return "\n".join(lines)
 
 
+def prompt_with_notes(start: str, *, role: str = "planner", own_headings: bool = True, search: bool = False, pack: bool = True) -> str:
+    """A saved Planner prompt with a real brain section (the one `brief.brain_section` writes, in the form of a pack or of a hub and
+    a menu), between the worktree section and `## Your step` as `build_brief` puts it. The note has `##` and `###` headings of its own."""
+    from mifal import brain_pack
+    from mifal.runtime.brief import brain_section
+
+    body = "A note that must stay.\n"
+    if own_headings:
+        body += "\n## Your step\n\nA heading named like a real section.\n\n### Time limit\n\nAnd another one.\n"
+    nid = "repos/x/conventions/a-note"
+    if pack:
+        section = brain_section(
+            role=role, hub="", menu="", vault="/v", repo="x/r", search=search,
+            pack=brain_pack.Pack(core="Core of the repo.", notes=[(nid, f"# A note\n\n{body}")]),
+        )
+    else:
+        section = brain_section(role=role, hub=f"The hub.\n\n{body}", menu=f"- [[{nid}]] a note about decisions\n  /decisions/x.md", vault="/v", repo="x/r", search=search)
+    return prompt_text(start, brain=False) + "\n" + section + "\n\n## Your step\n\n- Node: **Planner** (attempt 1)\n- Role: planner\n"
+
+
 def write_run(
     proj: Project, ticket: int, seq: int = 1, *, base_sha: str, start: str | None = None, pr: int | None = None,
     status: str = "succeeded", kind: str = "issue", plan_files: list[str] | None = ("server/a.py",), prompt: str | None = "",

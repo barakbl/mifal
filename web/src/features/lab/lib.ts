@@ -169,6 +169,19 @@ export function sideName(change: LabChange | null, sides: LabSides | null, which
     case 'planner_effort': return effortName(side.effort)
     case 'planner_model': return model
     case 'planner_model_effort': return side.model || side.effort ? [model, lower(effortName(side.effort))].filter(Boolean).join(', ') : ''
+    case 'planner_brain_notes': {
+      const on = sides?.[which].brain_notes ?? change[which]
+      return on === true ? 'With the brain notes' : on === false ? 'Without the brain notes' : ''
+    }
+    case 'planner_instructions': {
+      const raw = change[which]
+      const label = sides?.[which].instructions ?? (raw && typeof raw === 'object' ? (raw as { instructions?: unknown }).instructions : null)
+      return typeof label === 'string' ? `Instructions: ${label}` : ''
+    }
+    case 'planner_turns': {
+      const n = sides?.[which].max_turns ?? change[which]
+      return typeof n === 'number' ? `At most ${n} turns` : ''
+    }
     default: return ownSetting(change, sides?.[which], which)
   }
 }
@@ -187,6 +200,10 @@ export function sameOnBothLine(change: LabChange | null, sides: LabSides | null)
   if (sides && change?.field !== 'planner_model_effort') {
     if (change?.field === 'planner_effort' && sides.a.model && sides.a.model === sides.b.model) held.push(friendlyModel(sides.a.model))
     if (change?.field === 'planner_model' && sides.a.effort && sides.a.effort === sides.b.effort) held.push(lower(effortName(sides.a.effort)))
+    if (change?.field === 'planner_brain_notes' || change?.field === 'planner_instructions' || change?.field === 'planner_turns') {
+      if (sides.a.model && sides.a.model === sides.b.model) held.push(friendlyModel(sides.a.model))
+      if (sides.a.effort && sides.a.effort === sides.b.effort) held.push(lower(effortName(sides.a.effort)))
+    }
   }
   return `The same on both sides: ${['the Planner', ...held, 'the tickets and the code they start from'].join(', ')}.`
 }

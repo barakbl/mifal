@@ -1086,6 +1086,8 @@ from .lab import LabListItem as LabListItem
 from .lab_trial import LabBlockChange as LabBlockChange
 from .lab_trial import LabBlockMeasure as LabBlockMeasure
 from .lab_trial import LabBlocks as LabBlocks
+from .lab_trial import LabFileMatchCheck as LabFileMatchCheck
+from .lab_trial import LabNumber as LabNumber
 from .lab_trial import LabBlockStep as LabBlockStep
 from .lab_trial import LabBlockValue as LabBlockValue
 from .lab_trial import LabEstimate as LabEstimate

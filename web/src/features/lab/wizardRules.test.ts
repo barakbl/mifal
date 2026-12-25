@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { friendlyModel, OPUS, SONNET } from '@/lib/models'
 import { labDetail, labEnded } from './fixtures'
 import {
-  blank, BUDGET_ERROR, BUDGET_HINT, check, dropKept, firstBad, fromDraft, keptKey, readKept, repeatOf, sidesFor, stepsOf, summary, TICKETS_ERROR, TICKETS_HINT, toBody, writeKept,
+  blank, BUDGET_ERROR, BUDGET_HINT, check, dropKept, firstBad, fromDraft, keptKey, readKept, repeatOf, sidesFor, stepsOf, summary, TICKETS_ERROR, TICKETS_HINT, toBody, withMeasure, writeKept,
   type WizardForm,
 } from './wizardRules'
 
@@ -217,5 +217,72 @@ describe('Repeat on other tickets (#1422)', () => {
     expect(keptKey('widgets', null, 65)).toBe('mifal.lab.form.widgets.repeat.65')
     expect(keptKey('widgets', null, 65)).not.toBe(keptKey('widgets', null))
     expect(keptKey('widgets', 68)).toBe('mifal.lab.form.widgets.edit.68')
+  })
+})
+
+describe('the Planner blocks of #1461', () => {
+  const body = (over: Partial<WizardForm>) => toBody(filled(over))
+
+  it('writes the brain notes as on against off, the turn limit as numbers and the instructions as today, a commit or a text', () => {
+    expect(body({ field: 'brain', ...sidesFor('brain') }).change).toEqual({ field: 'planner_brain_notes', a: true, b: false })
+    expect(body({ field: 'turns', ...sidesFor('turns'), a: '12', b: '30' }).change).toEqual({ field: 'planner_turns', a: 12, b: 30 })
+    const f = { field: 'instructions' as const, a: 'today', b: 'commit', b_commit: ' ABC1234 ' }
+    expect(body(f).change).toEqual({ field: 'planner_instructions', a: 'today', b: 'commit:abc1234' })
+    const file = { field: 'instructions' as const, a: 'file', a_text: 'Plan well.', a_name: 'v2.md', b: 'today' }
+    expect(body(file).change).toEqual({ field: 'planner_instructions', a: { text: 'Plan well.', name: 'v2.md' }, b: 'today' })
+  })
+
+  it('checks the sides of each new change', () => {
+    expect(check('sides', filled({ field: 'turns', a: '0', b: '501' }))).toEqual({ a: 'Enter a whole number from 1 to 500.', b: 'Enter a whole number from 1 to 500.' })
+    expect(check('sides', filled({ field: 'turns', a: '20', b: '20' })).b).toMatch(/the same/)
+    expect(check('sides', filled({ field: 'instructions', a: 'today', b: 'commit', b_commit: 'xyz' })).b_commit).toMatch(/Enter a commit/)
+    expect(check('sides', filled({ field: 'instructions', a: 'today', b: 'file' })).b_file).toMatch(/Choose a file/)
+    expect(check('sides', filled({ field: 'instructions', a: 'today', b: 'today' })).b).toMatch(/the same/)
+    expect(check('sides', filled({ field: 'brain', ...sidesFor('brain') }))).toEqual({})
+  })
+
+  it('sends a measure of cost, minutes or turns in its own unit and never repeats it as a side measure', () => {
+    const cost = body({ measure: 'cost_usd', min_difference: '0.25' })
+    expect(cost).toMatchObject({ main_measure: 'cost_usd', min_difference: 0.25, side_measures: ['file_match'] })
+    expect(body({ measure: 'minutes', min_difference: '2' })).toMatchObject({ main_measure: 'minutes', min_difference: 2, side_measures: ['cost_usd'] })
+    expect(body({ measure: 'ratio', top: 'cost_usd', bottom: 'hits', min_difference: '0.1' })).toMatchObject({ main_measure: 'cost_usd/hits', min_difference: 0.1 })
+    expect(check('expect', filled({ h1: 'x', measure: 'cost_usd', min_difference: '0' })).min_difference).toMatch(/above 0/)
+    expect(check('expect', filled({ h1: 'x', measure: 'ratio', top: 'cost_usd', bottom: 'cost_usd' })).bottom).toMatch(/two different/)
+  })
+
+  it('moves the text of the null hypothesis and the smallest difference with the measure while they are the default', () => {
+    const f = filled({ min_difference: '5' })
+    const patch = withMeasure(f, { measure: 'cost_usd' })
+    expect(patch.h0).toMatch(/cost the same/)
+    expect(patch.min_difference).toBe('0.1')
+    expect(withMeasure({ ...f, h0: 'My own words.', min_difference: '7' }, { measure: 'turns' })).toEqual({ measure: 'turns' })
+  })
+
+  it('reads the new changes and the measure back from a draft, and keeps the plan the form cannot show out', () => {
+    const turns = fromDraft(labDetail({ id: 80, state: 'draft', replicates: null, change: { field: 'planner_turns', a: 20, b: 40 }, main_measure: 'minutes', min_difference: 2 }))!
+    expect(turns).toMatchObject({ field: 'turns', a: '20', b: '40', measure: 'minutes', min_difference: '2' })
+    const brain = fromDraft(labDetail({ id: 81, state: 'draft', replicates: null, change: { field: 'planner_brain_notes', a: true, b: false }, main_measure: 'cost_usd/hits' }))!
+    expect(brain).toMatchObject({ field: 'brain', a: 'on', b: 'off', measure: 'ratio', top: 'cost_usd', bottom: 'hits' })
+    const ins = fromDraft(labDetail({
+      id: 82, state: 'draft', replicates: null,
+      change: { field: 'planner_instructions', a: { source: 'today', ref: '', text: 'x', instructions: 'today (1)' }, b: { source: 'commit', ref: 'abc1234', text: 'y', instructions: 'commit abc1234' } },
+    }))!
+    expect(ins).toMatchObject({ field: 'instructions', a: 'today', b: 'commit', b_commit: 'abc1234' })
+    expect(fromDraft(labDetail({ id: 83, state: 'draft', replicates: null, change: { field: 'planner_brain_notes', a: false, b: true } }))).toBeNull()
+  })
+
+  it('summarises the new sides in words', () => {
+    expect(summary('sides', filled({ field: 'brain', ...sidesFor('brain') }))).toMatch(/A with the brain notes, B without them/)
+    expect(summary('sides', filled({ field: 'turns', a: '10', b: '30' }))).toBe('A at most 10 turns, B at most 30 turns')
+    expect(summary('sides', filled({ field: 'instructions', a: 'today', b: 'commit', b_commit: 'abc1234def' }))).toBe("A today's instructions, B the instructions of commit abc1234")
+  })
+
+  it('reads a form kept before the new fields as a form with their defaults', () => {
+    const key = keptKey('widgets', null)
+    const old: Record<string, unknown> = { ...filled() }
+    for (const k of ['a_commit', 'b_commit', 'a_text', 'b_text', 'a_name', 'b_name', 'measure', 'top', 'bottom']) delete old[k]
+    window.sessionStorage.setItem(key, JSON.stringify(old))
+    expect(readKept(key)).toMatchObject({ measure: 'file_match', top: 'cost_usd', bottom: 'hits', a_commit: '' })
+    dropKept(key)
   })
 })

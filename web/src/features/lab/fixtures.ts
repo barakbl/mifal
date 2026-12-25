@@ -200,6 +200,8 @@ const FILE_MATCH_NOTE =
   'File match only says whether the plan named the right files. It does not say whether the code that followed was good. ' +
   'The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it.'
 
+const COST_NOTE = 'Cost, time and turns do not say whether the plan is good. A cheap plan that names the wrong files is no win: read file match next to it.'
+
 /** The catalog of Lab blocks as the server gives it today (`GET /lab/blocks`, docs/api/1460-lab-blocks): the models and the efforts the wizard offers. */
 export function labBlocks(over: Partial<LabBlocks> = {}): LabBlocks {
   return {
@@ -224,10 +226,28 @@ export function labBlocks(over: Partial<LabBlocks> = {}): LabBlocks {
         id: 'planner_model_effort', step: 'planner', name: 'The model and the effort', sentence: 'Both at once: which model the Planner uses and how hard it thinks.',
         type: 'choice', open: false, combines: ['planner_model', 'planner_effort'], values: [],
       },
+      {
+        id: 'planner_brain_notes', step: 'planner', name: 'The brain notes', sentence: 'With or without the section "Brain briefing" in the Planner\'s prompt.',
+        type: 'on_off', open: false, combines: [], values: [],
+      },
+      {
+        id: 'planner_instructions', step: 'planner', name: 'The instructions', sentence: 'Which text the Planner\'s instructions have: today\'s, an older one, or a file.',
+        type: 'text', open: false, combines: [], values: [],
+      },
+      { id: 'planner_turns', step: 'planner', name: 'The turn limit', sentence: 'How many turns the Planner may take.', type: 'number', open: false, combines: [], values: [] },
     ],
     measures: [
       { id: 'file_match', step: 'planner', name: 'File match', sentence: 'How well the plan names the files the merged change touched.', unit: 'fraction', direction: 'higher', spread: 0.29, limit_note: FILE_MATCH_NOTE },
       { id: 'right_files', step: 'planner', name: 'Right files', sentence: 'The same number as file match, under its older name.', unit: 'fraction', direction: 'higher', spread: 0.29, limit_note: FILE_MATCH_NOTE },
+      { id: 'cost_usd', step: 'planner', name: 'Cost', sentence: 'What a plan cost.', unit: 'USD', direction: 'lower', spread: null, limit_note: COST_NOTE },
+      { id: 'minutes', step: 'planner', name: 'Minutes', sentence: 'How long a plan took.', unit: 'minutes', direction: 'lower', spread: null, limit_note: COST_NOTE },
+      { id: 'turns', step: 'planner', name: 'Turns', sentence: 'How many turns a plan took.', unit: 'turns', direction: 'lower', spread: null, limit_note: COST_NOTE },
+    ],
+    numbers: [
+      { id: 'cost_usd', name: 'Cost', unit: 'USD', direction: 'lower' }, { id: 'minutes', name: 'Minutes', unit: 'minutes', direction: 'lower' },
+      { id: 'turns', name: 'Turns', unit: 'turns', direction: 'lower' }, { id: 'file_match', name: 'File match', unit: 'fraction', direction: 'higher' },
+      { id: 'recall', name: 'Recall', unit: 'fraction', direction: 'higher' }, { id: 'precision', name: 'Precision', unit: 'fraction', direction: 'higher' },
+      { id: 'hits', name: 'Right files', unit: 'files', direction: 'higher' },
     ],
     ...over,
   }
