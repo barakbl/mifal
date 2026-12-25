@@ -66,6 +66,42 @@ def test_format_status_every_review_kind(kind):
     assert ("  env needed: TOKEN" in lines) == (kind == "environment")
 
 
+QUESTION = {
+    "id": "q1", "where_we_are": "The Lab gets a new test.", "what": "A side can run out of turns. Today that is an error.",
+    "why_matters": "Without those tickets a bad limit looks good.", "question": "What should count when a side runs out of turns?",
+    "options": [
+        {"id": "count", "label": "Count it as a result", "you_get": "an honest test.", "catch": "one unlucky run counts."},
+        {"id": "leave", "label": "Leave the ticket out", "you_get": "only finished plans.", "catch": "a low limit looks better."},
+    ],
+    "recommended": "count", "recommended_why": "it is what the test should find.", "reversible": True, "change_note": "only new tests.",
+}
+
+
+def test_format_status_prints_a_full_question_in_order_and_an_old_one_as_a_line():
+    old = {"id": "q2", "question": "Keep API?", "options": [{"id": "y", "label": "Yes", "description": "As is."}], "recommended": "y"}
+    rv = review(questions=[QUESTION["question"], "Keep API?"], question_items=[QUESTION, old])
+    lines = ic.format_status(run("waiting", waiting_step="03-ask", steps=[step("03-ask", "Ask", "waiting", review=rv)]))
+    at = [lines.index(x) for x in (
+        "  1. Where we are: The Lab gets a new test.",
+        "     What: A side can run out of turns. Today that is an error.",
+        "     Why it matters: Without those tickets a bad limit looks good.",
+        "     What should count when a side runs out of turns?",
+        "     - Count it as a result",
+        "       You get: an honest test.",
+        "       The catch: one unlucky run counts.",
+        "     Easy to change later: only new tests.",
+        "     mifal would pick: Count it as a result, because it is what the test should find.",
+    )]
+    assert at == sorted(at)
+    assert lines[-1] == "  2. Keep API?"  # an old question is one line, as before
+
+
+def test_a_question_without_the_new_fields_prints_as_before():
+    rv = review(question_items=[{"id": "q1", "question": "Which db?", "options": []}, {"id": "q2", "question": "Keep API?", "options": []}])
+    lines = ic.format_status(run("waiting", waiting_step="03-ask", steps=[step("03-ask", "Ask", "waiting", review=rv)]))
+    assert lines[-2:] == ["  1. Which db?", "  2. Keep API?"]
+
+
 def test_format_status_failed_with_pr_and_error():
     lines = ic.format_status(run(
         "failed", pr={"number": 5, "url": "https://x/pr/5"}, error={"reason": "step_error", "message": "boom"},
@@ -369,6 +405,10 @@ def test_status_works_for_agents_and_prints_json(server, repo_root, monkeypatch)
     assert res.exit_code == 0 and "  1. Which db?" in res.output
     res = invoke(server, "status", "12", "--json")
     assert json.loads(res.output)["record"]["status"] == "waiting"
+    shaped = review(question_items=[QUESTION])
+    server.runs[1] = run("waiting", waiting_step="02-ask", steps=[step("02-ask", "Ask", "waiting", review=shaped)])
+    item = json.loads(invoke(server, "status", "12", "--json").output)["record"]["steps"][0]["review"]["question_items"][0]
+    assert item["where_we_are"] and item["options"][0]["you_get"] and item["recommended_why"]  # --json carries every part
 
 
 def test_status_no_run(server, repo_root):
