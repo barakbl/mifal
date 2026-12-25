@@ -1572,7 +1572,7 @@ class RunExecutor(StepTimeMixin):
             return None
         return parent
 
-    def _no_change_findings(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
+    def _confirmed_groups(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
         """The blocking findings of the round's join that the Check step confirmed, that are about the code, and that
         no open stub of this run declared for their requirement."""
         join = self._round_join(coder)
@@ -1588,6 +1588,55 @@ class RunExecutor(StepTimeMixin):
                 continue
             out.append(g)
         return out
+
+    def _repeated_groups(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
+        """#1485: the findings of this round's join (blocking or should-fix, not about the plan) that an earlier join also
+        had, when the Coder committed nothing in that round and nothing was committed by any step since: the same
+        finding on an unchanged commit. Confirmed or not, a second answer of "nothing to change" goes to the owner."""
+        join = self._round_join(coder)
+        if join is None:
+            return []
+        earlier = [
+            s for s in self.record.steps
+            if s.index < coder.index and s.node_id == coder.node_id and s.role == "coder" and s.node_type == "agent"
+            and s.status == "succeeded" and not s.commit
+        ]
+        if not earlier:
+            return []
+        prior = max(earlier, key=lambda s: s.index)
+        if any(s.commit and prior.index < s.index < coder.index for s in self.record.steps):
+            return []
+        before = self._round_join(prior)
+        if before is None:
+            return []
+        old = [g.finding for g in self._join_groups(before) if finding_merge.is_active(g)]
+        out = []
+        for g in self._join_groups(join):
+            f = g.finding
+            if f.severity not in ("blocking", "should_fix") or spec_review.is_plan_finding(f) or not finding_merge.is_active(g):
+                continue
+            if any(finding_merge.same_problem(f, o) for o in old):
+                out.append(g)
+        return out
+
+    def _only_picture_findings(self, groups: list[finding_merge.MergedFinding]) -> bool:
+        """Every one of these findings comes from UI or UX reviewers only: they judge pictures, which may be the wrong ones."""
+        by_id = {s.id: s for s in self.record.steps}
+        return bool(groups) and all(
+            g.members and all((src := by_id.get(sid)) is not None and phone_audit_mod.is_ui_reviewer(src.agent) for sid, _ in g.members)
+            for g in groups
+        )
+
+    def _no_change_findings(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
+        """What a Coder round without a commit is asked about (#1243, #1485). The same finding on an unchanged commit, raised
+        again after the Coder's earlier "nothing to change", always asks. A first answer to findings that only picture
+        reviewers raised asks nothing: the reviews run again with the answer in the brief and check it. Otherwise the
+        blocking findings the Check step confirmed."""
+        repeated = self._repeated_groups(coder)
+        confirmed = self._confirmed_groups(coder)
+        if repeated:
+            return repeated + [g for g in confirmed if not any(g is r for r in repeated)]
+        return [] if self._only_picture_findings(confirmed) else confirmed
 
     async def _held_for_no_change(self, acts: list[Activation]) -> list[Activation]:
         """A Coder round that changed nothing after blocking findings the Check step confirmed, and declared no stub for
@@ -2453,6 +2502,32 @@ class RunExecutor(StepTimeMixin):
             return []
         v = self._load_verdict(max(earlier, key=lambda s: s.index))
         return list(v.findings) if v else []
+
+    def _unchanged_coder(self, step: StepRecord) -> StepRecord | None:
+        """#1485: the Coder round between this reviewer's previous round and now, when it committed nothing (it answered the
+        findings with "the picture is wrong, the code is right" or the like); None when there is none."""
+        mine = [s for s in self.record.steps if s.node_id == step.node_id and s.index < step.index and s.status == "succeeded"]
+        if not mine:
+            return None
+        since = max(s.index for s in mine)
+        coders = [
+            s for s in self.record.steps
+            if s.role == "coder" and s.node_type == "agent" and since < s.index < step.index and s.status == "succeeded"
+        ]
+        if not coders:
+            return None
+        latest = max(coders, key=lambda s: s.index)
+        return None if any(c.commit for c in coders) else latest
+
+    def _coder_answer(self, step: StepRecord) -> str:
+        """What the Coder said in a round that committed nothing, for the re-review's brief (redacted, capped)."""
+        coder = self._unchanged_coder(step)
+        if coder is None:
+            return ""
+        said = coder.summary or ""
+        if coder.handoff is not None:
+            said = " ".join(x for x in [said, *coder.handoff.deviations, *coder.handoff.unsure] if x)
+        return project_redactor(self.env.project).text(said)[:1500]
 
     # ---- step: agents ----------------------------------------------------------------------
 
@@ -3416,15 +3491,17 @@ class RunExecutor(StepTimeMixin):
                     log.warning("could not read the diff for the review brief: %s", exc)
             return snap.stat, snap.patch
 
-    async def _ensure_phone_shots(self, review_diff: str) -> None:
+    async def _ensure_phone_shots(self, review_diff: str, step: StepRecord | None = None) -> None:
         """#750: before/after phone shots of the routes the diff touches, for the UI and UX reviewers' brief. Never fails the step."""
         shooter = self.env.ports.phone_shooter
         if shooter is None:
             return
         s = self.env.settings
+        unchanged = self._unchanged_coder(step) if step is not None else None
         await phone_shots.ensure_shots(
             shooter=shooter, lock=self._phone_lock, worktree=self.worktree, run_dir=self.run_dir, base_sha=self.record.base_sha,
             diff=review_diff, max_routes=s.phone_audit_max_routes, timeout_s=s.phone_audit_timeout_s, event=self._event,
+            reshoot_for=unchanged.id if unchanged is not None else None,
         )
 
     async def _review_diff(self) -> str:
@@ -3713,7 +3790,7 @@ class RunExecutor(StepTimeMixin):
         plan_path = self.paths.step_dir(r.ticket, r.seq, step.id) / PLAN_MD if planner else None
         review_diff = await self._review_diff() if role == "reviewer" else ""
         if role == "reviewer" and review_diff and phone_audit_mod.is_ui_reviewer(node.agent):
-            await self._ensure_phone_shots(review_diff)
+            await self._ensure_phone_shots(review_diff, step)
         if stat is None and (role == "reviewer" or (role == "coder" and reason)):
             stat = await self._diff_stat()
         branch_stat = stat if stat is not None else (await self._diff_stat() if role in ("planner", "coder") else None)
@@ -3765,6 +3842,7 @@ class RunExecutor(StepTimeMixin):
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
+            coder_answer=self._coder_answer(step) if role == "reviewer" else "",
             failure_notes=failure_notes, branch_stat=branch_stat, worktree_state=worktree_state, stopped=stopped,
             coder_timeout_s=self._coder_timeout_s() if planner else 0,
             test_after_coder=role == "coder" and self._test_check_after(node.id),

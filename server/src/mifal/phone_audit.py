@@ -12,13 +12,13 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
 import tempfile
 import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import tree_env as tree_env_mod
 from .schemas.phone import PhoneRouteShots, PhoneShotPair, PhoneShots, PhoneState
 
 ROUTES_FILE = Path("web") / "e2e" / "phone-routes.json"
@@ -138,6 +138,18 @@ def opened_counts(trace: Path, run_dir: Path) -> tuple[int, int, list[str]]:
     return len(ok), len(refused), refused
 
 
+def code_line(state: PhoneState) -> str:
+    """Which commit the pages and the server of each side come from (#1485); "" when no shot has a commit yet."""
+    def side(name: str, pages: str | None, server: str | None) -> str:
+        if not pages:
+            return ""
+        if server:
+            return f"{name}: pages of `{pages[:10]}`, server code of `{server[:10]}`"
+        return f"{name}: pages of `{pages[:10]}` (server code of the running mifal)"
+    parts = [x for x in (side("Before", state.before_sha, state.before_server_sha), side("After", state.after_sha, state.after_server_sha)) if x]
+    return "The pictures show " + "; ".join(parts) + ".\n\n" if parts else ""
+
+
 def reviewer_section(root: Path, run_dir: Path, diff: str, agent: str | None, role: str) -> str:
     """`## Phone audit` for the UI and UX reviewers: the contact-sheet images of the routes the diff touches, before
     (`<run>/phone-audit/before/`) and after (`.../after/`), at 360 px, 390 px and the open iPhone Duo (951 px), light and dark. "" for any other role
@@ -150,6 +162,7 @@ def reviewer_section(root: Path, run_dir: Path, diff: str, agent: str | None, ro
     names = ", ".join(f"`{r['pattern']}`" for r in touched)
     head = f"## Phone audit\n\nThe change touches these pages: {names}.\n\n"
     state = read_state(run_dir)
+    head += code_line(state)
     audit = run_dir / "phone-audit"
     lines: list[str] = []
     for r in touched:
@@ -234,6 +247,12 @@ class AuditResult:
     error: str = ""
     #: one line for the reader when part of the audit did not run (WebKit missing: the iPhone sizes were skipped)
     warning: str = ""
+    #: HEAD of the tree whose server code ran (set only when the audit made its own environment); "" otherwise
+    server_sha: str = ""
+
+
+#: written by the spec when the started app runs other code than expected (in the `out` folder): the reason for the reader
+CODE_ERROR_FILE = "code-error.txt"
 
 
 def asks_for_iphone(sizes: list[str] | None) -> bool:
@@ -322,17 +341,26 @@ def run_audit(
     if themes:
         env["PHONE_AUDIT_THEMES"] = ",".join(themes)
     scratch: Path | None = None
+    server_sha = ""
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix="mifal-phone-"))
         env.update({
             "PHONE_AUDIT_OUT": str(out), "PHONE_AUDIT_PORT": str(_free_port()), "PHONE_AUDIT_ROOT": str(scratch / "e2e"),
-            # `uv run mifal ...` in the playwright config and the seed: this python, no sync of the lock of another tree
-            "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_NO_SYNC": "1",
         })
+        # `uv run mifal ...` in the playwright config and the seed runs the server code of this tree (#1485): its own
+        # environment in the scratch, never the service's, and a probe before the first picture
+        try:
+            made = tree_env_mod.tree_env(web.parent, scratch, env)
+        except tree_env_mod.TreeEnvError as exc:
+            shutil.rmtree(scratch, ignore_errors=True)
+            return AuditResult(code=1, report=out / "report.json", failures=[], error=f"the app's server code is not the tree's: {exc}")
+        env = made.env
+        tree_env_mod.apply_expect(env, made)
+        server_sha = made.commit if made.code_dir is not None else ""
     report = (out or web / "e2e" / "__phone__") / "report.json"
     # an earlier run's results must never pass for this run's: a run that dies early leaves no report
-    for stale in (report, report.with_name("contact-sheet.html"), report.with_name("areas.md")):
+    for stale in (report, report.with_name("contact-sheet.html"), report.with_name("areas.md"), report.with_name(CODE_ERROR_FILE)):
         stale.unlink(missing_ok=True)
     # each size runs in its own engine: Chromium for 360, 390 and 768, WebKit (Safari's engine) for the iPhone sizes
     projects: list[str] = []
@@ -358,8 +386,15 @@ def run_audit(
     finally:
         if scratch is not None:
             shutil.rmtree(scratch, ignore_errors=True)
+    code_error = report.with_name(CODE_ERROR_FILE)
+    if code_error.is_file():  # the app answered with other code: no shot of it counts
+        error = code_error.read_text(encoding="utf-8", errors="replace").strip()[:500]
+        code_error.unlink(missing_ok=True)
+        server_sha = ""
     failures = failures_of(report, live=bool(url) or out is not None) if report.is_file() else []
-    return AuditResult(code=code, report=report, failures=failures, timed_out=timed_out, error=error, warning=warning)
+    return AuditResult(
+        code=code, report=report, failures=failures, timed_out=timed_out, error=error, warning=warning, server_sha=server_sha,
+    )
 
 
 def open_sheet(report: Path, opener: Callable[[str], object] = webbrowser.open) -> Path:

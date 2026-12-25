@@ -308,6 +308,47 @@ def test_a_coder_round_that_commits_nothing_after_a_confirmed_finding_holds_the_
     run(main())
 
 
+def ui_rules(blocks_always: bool) -> list:
+    return [
+        reviewer("UI review") if blocks_always else reviewer("UI review", attempt=1),
+        coder_rule(CHANGED_NOTHING, attempt=2, edits=[]), coder_rule("Still nothing to change in the code.", attempt=3, edits=[]),
+    ]
+
+
+def test_a_first_no_change_answer_to_a_picture_finding_runs_the_review_again_with_the_answer_in_its_brief(tmp_path):
+    """#1485: the UI reviewer judges pictures, which may be the wrong ones: it is not the owner who is asked first."""
+    async def main():
+        h, spy, n = make(tmp_path, ui_rules(False), "Please fix.")
+        await h.rt.start()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert not any(s.review is not None and s.review.kind == "no_change" for s in rec.steps)
+        first, second = prompts(spy, "UI review")
+        assert "## The Coder's answer" not in first
+        assert "## The Coder's answer" in second and CHANGED_NOTHING in second
+        assert "what you checked" in second
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_same_picture_finding_on_an_unchanged_commit_goes_to_the_owner_not_to_a_third_review(tmp_path):
+    async def main():
+        h, spy, n = make(tmp_path, ui_rules(True), "Please fix.")
+        await h.rt.start()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "waiting", rec.error
+        review = waiting_review(rec).review
+        assert review.kind == "no_change" and any("UI review found a problem" in x for x in review.reasons)
+        assert len(prompts(spy, "UI review")) == 2  # raised twice, never a third time
+        assert "Still nothing to change" in review.coder_says
+        await h.rt.stop()
+
+    run(main())
+
+
 def test_accept_needs_a_reason_and_is_logged_with_the_name_then_the_run_goes_on_to_the_end(tmp_path):
     async def main():
         h, spy, n = nothing_changed(tmp_path, blocks_always=True)

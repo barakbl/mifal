@@ -24,6 +24,11 @@ class PhoneState(BaseModel):
     skipped: list[PhoneSkip] = Field(default_factory=list)
     violations: list[str] = Field(default_factory=list)  # `route | size | theme | rule: detail` of the after shots
     areas: dict[str, str] = Field(default_factory=dict)  # route pattern -> area folder, for every route shot or skipped
+    #: HEAD of the tree whose server code the app ran for each side (None: the shots did not make their own environment)
+    before_server_sha: str | None = None
+    after_server_sha: str | None = None
+    #: Coder steps (without a commit) whose "the picture is wrong" answer got fresh after-shots (once each, #1485)
+    reshot_for: list[str] = Field(default_factory=list)
 
 
 class PhoneShotPair(BaseModel):

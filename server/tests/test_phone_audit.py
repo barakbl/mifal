@@ -234,7 +234,7 @@ def test_run_audit_with_an_out_folder_uses_its_own_port_home_and_limits(tmp_path
     res = phone_audit.run_audit(web, routes=["/r/:repo"], runner=runner, out=out, sizes=["360", "390"], themes=["light"], timeout=60)
     env = seen["env"]
     assert env["PHONE_AUDIT_OUT"] == str(out) and env["PHONE_AUDIT_SIZES"] == "360,390" and env["PHONE_AUDIT_THEMES"] == "light"
-    assert int(env["PHONE_AUDIT_PORT"]) > 0 and env["PHONE_AUDIT_ROOT"] != "" and env["UV_NO_SYNC"] == "1" and seen["timeout"] == 60
+    assert int(env["PHONE_AUDIT_PORT"]) > 0 and env["PHONE_AUDIT_ROOT"] != "" and "UV_NO_SYNC" not in env and "UV_PROJECT_ENVIRONMENT" not in env and seen["timeout"] == 60
     assert res.failures == ["/r/:repo | 360 | light | r: d"] and not res.timed_out  # every violation, not the ratchet's
     assert not Path(env["PHONE_AUDIT_ROOT"]).parent.exists()  # the scratch home is removed
 
@@ -402,3 +402,20 @@ def test_the_webkit_probe_says_no_when_node_is_missing(tmp_path, monkeypatch):
 
     monkeypatch.setattr(phone_audit.subprocess, "run", boom)
     assert phone_audit.webkit_installed(tmp_path) is False
+
+
+def test_the_reviewer_brief_carries_the_coders_answer_only_in_a_re_review_after_a_round_without_a_commit():
+    """#1485: "the picture is wrong, the code is right" reaches the next review, which has to check it."""
+    from types import SimpleNamespace
+
+    from mifal.runtime import brief
+
+    def ctx(**kw):
+        base = {"role": "reviewer", "previous_findings": [object()], "coder_answer": "The picture shows the old server; the code is right."}
+        return SimpleNamespace(**{**base, **kw})
+
+    text = brief._coder_answer_section(ctx())
+    assert text.startswith("## The Coder's answer") and "the code is right" in text and "what you checked" in text
+    assert brief._coder_answer_section(ctx(previous_findings=[])) == ""
+    assert brief._coder_answer_section(ctx(coder_answer="  ")) == ""
+    assert brief._coder_answer_section(ctx(role="coder")) == ""
