@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
 import { api, HttpError, qk } from '@/lib/api/client'
 import type { ChallengeLookRequest, ChallengeTarget } from '@/lib/api/types'
+import { draftOf } from './lib'
 
 /** The API answers 404 `feature_off` while the toggle is off; that is a state of the page, not an error. */
 export const isFeatureOff = (e: unknown): boolean =>
@@ -115,7 +116,9 @@ export function useDismissChallenge(repo: string) {
   })
 }
 
-/** The one click that files a ticket: create the issue, then link it to the card. Nothing calls this on its own. */
+/** The one click that files a ticket: check the card again (#1447), create the issue from the fresh text, then link it to
+ *  the card. A claim that no longer holds stops here with 409 `claim_gone` and nothing is filed. A retry after an issue was
+ *  made only links it. Nothing calls this on its own. */
 export function useCreateTicketFromDraft(repo: string) {
   const qc = useQueryClient()
   const made = useRef(new Map<number, number>()) // card -> issue made but not linked yet: a Retry must not file it twice
@@ -123,14 +126,19 @@ export function useCreateTicketFromDraft(repo: string) {
     mutationFn: async (v: { id: number; title: string; body: string }) => {
       let number = made.current.get(v.id)
       if (number == null) {
-        number = (await api.createIssue(repo, { title: v.title, body: v.body, start: false })).number
+        const fresh = await api.checkChallenge(repo, v.id)
+        const draft = fresh.proposal_kind === 'ticket_draft' ? draftOf(fresh) : v
+        number = (await api.createIssue(repo, { title: draft.title, body: draft.body, start: false })).number
         made.current.set(v.id, number)
       }
       await api.linkChallengeTicket(repo, v.id, number)
       made.current.delete(v.id)
       return { number }
     },
-    onSettled: () => { void qc.invalidateQueries({ queryKey: all(repo) }) },
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: all(repo) })
+      void qc.invalidateQueries({ queryKey: qk.attention }) // a card may have closed itself
+    },
   })
 }
 

@@ -262,13 +262,13 @@ def test_b8_one_case_per_run(engine, paths, vault, home) -> None:
 
 
 def test_b3_one_case_per_run(engine, paths, vault, home) -> None:
-    for i in range(3):
+    for i in range(10):  # B3 needs 10 fix rounds that had the note
         seed_run(paths.root, str(10 + i), at=ago(days=1), coder_had=[OTHER], fix_had=[WARNS], fail_text=ALPHA_FAIL, retry_passes=False)
-    seed_run(paths.root, "13", at=ago(days=1), coder_had=[], fix_had=[], fail_text=UNWARNED_FAIL, retry_passes=True)
+    seed_run(paths.root, "30", at=ago(days=1), coder_had=[], fix_had=[], fail_text=UNWARNED_FAIL, retry_passes=True)
     go(engine, paths, vault, home)
     go(engine, paths, vault, home)
     (card,) = [r for r in rows(engine) if r.kind == "B3"]
-    assert card.action == "queue_rewrite" and case_count(engine, "B3") == 3
+    assert card.action == "queue_rewrite" and case_count(engine, "B3") == 10
 
 
 def test_b1_restated_one_case_per_run_and_a_ticket_draft(engine, paths, brain_dir, home) -> None:
@@ -449,7 +449,7 @@ def test_a_draft_has_a_title_the_problem_the_runs_and_what_done_means() -> None:
     text = proposals.ticket_draft_text(long_title, "It happened 3 times.", ["1/1", "2/1"], "it stops.")
     title, _, rest = text.partition("\n\n")
     assert _draft_title(text) == title and len(title) <= 90 and ". " not in title
-    assert "Problem: It happened 3 times." in rest and "Runs: 1/1, 2/1" in rest and "Done when: it stops." in rest
+    assert "Problem: It happened 3 times." in rest and "Runs:\n- 1/1\n- 2/1" in rest and "Done when: it stops." in rest
 
 
 # ---- D: "Do it" ------------------------------------------------------------------------------------------------------

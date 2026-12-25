@@ -1,0 +1,177 @@
+openapi: 3.1.0
+info:
+  title: Check a Challenger card's claim before the owner acts on it (#1447)
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/challenges/{challenge_id}/check:
+    post:
+      summary: Compute the cases of an unanswered card of a rule again and return the fresh card. A card of a look or about the owner comes back unchanged. The page calls it before it creates the GitHub issue.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: challenge_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The claim still holds. The card, with its corrected claim and proposal when some cases were dropped.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Challenge'}
+              example:
+                id: 25
+                target: run
+                kind: R5
+                subject: Spec review
+                pattern_key: 'R5:Spec review'
+                title: Why was this PR delivered with serious findings open?
+                claim: '10 runs were delivered with 12 serious findings of Spec review still open: 2 blocking, 10 should-fix.'
+                evidence: [{type: run, ref: 12/1, fact: 1 serious finding(s) of Spec review open at delivery}]
+                evidence_level: 1
+                proposal_kind: ticket_draft
+                proposal_text: Close the findings Spec review left open at delivery
+                action: ''
+                action_note: ''
+                trade: ''
+                ugly: Open at delivery may be a finding the owner chose to leave.
+                plain: {summary: Work was delivered with serious review findings still open., gain: Serious problems get fixed., risk: You may have chosen to leave a finding.}
+                cost_estimate: {text: null, stored: null, real_usd: null, summary: null}
+                cost_amount: 4.2
+                cost_unit: USD in this run
+                state: your_call
+                outcome: null
+                linked_ticket: null
+                linked_fact_checks: []
+                linked_note: null
+                followup: null
+                created_at: '2026-12-20T10:00:00+00:00'
+                updated_at: '2026-12-25T10:00:00+00:00'
+                effect: null
+                fact_check: null
+                waiting_since: '2026-12-20T10:00:00+00:00'
+        '404':
+          description: Unknown repo or card, or the Challenger is off (reason feature_off).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: there is no challenge 999. next: mifal challenger list', reason: challenge_refused}
+        '409':
+          description: The claim no longer holds and the card closed itself as not_proven (reason claim_gone), or the card was closed already (reason challenge_refused).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: challenge 25 no longer holds: 9 of its 11 cases are no longer true. The 2 that are left are too few for a card. next: nothing was created; see mifal challenger show 25', reason: claim_gone}
+  /api/repos/{repo}/challenges/{challenge_id}/accept:
+    post:
+      summary: Take the proposal. The cases of a card of a rule are computed again first; when the claim no longer holds nothing is created and the card closes itself as not_proven.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: challenge_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The card, applied. The same fields as before.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Challenge'}
+              example:
+                id: 7
+                target: brain
+                kind: B4
+                subject: repos/acme/web/notes/x
+                pattern_key: B4:repos/acme/web/notes/x
+                title: Does the note "X" mislead?
+                claim: The failure the note warns about happened 3 times in 30 days while the note was in the prompt.
+                evidence: [{type: note, ref: repos/acme/web/notes/x, fact: warns about a failure that still happened with it in the prompt}]
+                evidence_level: 1
+                proposal_kind: own_action
+                proposal_text: Queue repos/acme/web/notes/x for a rewrite.
+                action: queue_rewrite
+                action_note: repos/acme/web/notes/x
+                trade: ''
+                ugly: ''
+                plain: {summary: The note warns about a failure that still happened., gain: Agents get a warning that is true., risk: The failure may have another cause.}
+                cost_estimate: {text: null, stored: null, real_usd: null, summary: null}
+                cost_amount: null
+                cost_unit: ''
+                state: applied
+                outcome: null
+                linked_ticket: null
+                linked_fact_checks: []
+                linked_note: null
+                followup: null
+                created_at: '2026-12-20T10:00:00+00:00'
+                updated_at: '2026-12-25T10:00:00+00:00'
+                effect: null
+                fact_check: null
+                waiting_since: null
+        '404':
+          description: Unknown repo or card, or the Challenger is off (reason feature_off).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: there is no challenge 999. next: mifal challenger list', reason: challenge_refused}
+        '409':
+          description: The claim no longer holds (reason claim_gone, new), or the card is not in your_call or its action was refused (reason challenge_refused, as before).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: challenge 25 no longer holds: 9 of its 11 cases are no longer true. The 2 that are left are too few for a card. next: nothing was created; see mifal challenger show 25', reason: claim_gone}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string, description: 'one line, error: ... next: ...'}
+        reason: {type: string, examples: [claim_gone, challenge_refused, feature_off]}
+    Challenge:
+      type: object
+      required: [id, target, kind, title, plain, state, created_at, updated_at]
+      properties:
+        id: {type: integer}
+        target: {type: string, enum: [brain, run, setup, owner]}
+        kind: {type: string}
+        subject: {type: string}
+        pattern_key: {type: string}
+        title: {type: string}
+        claim: {type: string}
+        evidence:
+          type: array
+          items:
+            type: object
+            required: [type, ref]
+            properties:
+              type: {type: string, enum: [run, step, finding, note]}
+              ref: {type: string}
+              fact: {type: string}
+        evidence_level: {type: integer}
+        proposal_kind: {type: string, enum: [ticket_draft, setting_change, own_action, none]}
+        proposal_text: {type: string}
+        action: {type: string}
+        action_note: {type: string}
+        trade: {type: string}
+        ugly: {type: string}
+        plain:
+          type: object
+          required: [summary, risk]
+          properties:
+            summary: {type: string}
+            gain: {type: string}
+            risk: {type: string}
+        cost_estimate:
+          type: object
+          properties:
+            text: {type: [string, 'null']}
+            stored: {type: [object, 'null']}
+            real_usd: {type: [number, 'null']}
+            summary: {type: [string, 'null']}
+        cost_amount: {type: [number, 'null']}
+        cost_unit: {type: string}
+        state: {type: string, enum: [new, testing, your_call, applied, closed]}
+        outcome: {type: [string, 'null'], enum: [worked, did_not_work, dismissed, not_proven, null]}
+        linked_ticket: {type: [integer, 'null']}
+        linked_fact_checks: {type: array, items: {type: string}}
+        linked_note: {type: [string, 'null']}
+        followup: {type: [object, 'null']}
+        created_at: {type: string}
+        updated_at: {type: string}
+        effect: {type: [object, 'null']}
+        fact_check: {type: [object, 'null']}
+        waiting_since: {type: [string, 'null']}

@@ -313,7 +313,23 @@ def ensure(paths: RuntimePaths, engine: Engine, ticket: str, seq: int) -> Scorec
     record = _load(paths, ticket, seq)
     if record is None or not states.is_finished(record.status):
         return None
-    return _store(engine, ticket, seq, json.dumps(build(paths, engine, record), separators=(",", ":")))
+    return _replace(paths, engine, ticket, seq, json.dumps(build(paths, engine, record), separators=(",", ":")))
+
+
+def _replace(paths: RuntimePaths, engine: Engine, ticket: str, seq: int, data: str) -> ScorecardRow:
+    """`_store`, and when it replaced a card with a **different** one (#1447) the Challenger computes the per-run cases of the
+    run again. A failure there is logged: it never fails the scorecard."""
+    with Session(engine) as s:
+        old = s.exec(select(ScorecardRow.data_json).where(ScorecardRow.ticket == ticket, ScorecardRow.seq == seq)).first()
+    row = _store(engine, ticket, seq, data)
+    if old is not None and old != data:
+        try:
+            from . import challenger_recheck
+
+            challenger_recheck.recheck_run(engine, paths, ticket, seq, datetime.now(timezone.utc), paths.project.home)
+        except Exception:  # noqa: BLE001 - the card is stored; the check runs again on the next change
+            log.warning("the Challenger could not check the cases of %s/%s again", ticket, seq, exc_info=True)
+    return row
 
 
 def _store(engine: Engine, ticket: str, seq: int, data: str) -> ScorecardRow:
@@ -346,7 +362,7 @@ def make(paths: RuntimePaths, engine: Engine, ticket: str, seq: int) -> Scorecar
     record = _load(paths, ticket, seq)
     if record is None or not states.is_finished(record.status):
         return None  # keep what is stored: nothing new can be built
-    return _store(engine, ticket, seq, json.dumps(build(paths, engine, record), separators=(",", ":")))
+    return _replace(paths, engine, ticket, seq, json.dumps(build(paths, engine, record), separators=(",", ":")))
 
 
 def finished_runs(engine: Engine, since: datetime, until: datetime | None = None) -> list[RunRow]:

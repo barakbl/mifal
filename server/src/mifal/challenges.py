@@ -33,6 +33,7 @@ CARD_COST_USD = 10.0  # or one case of this cost
 DROPPED = "dropped_missing_evidence"
 RULE_WAIT_MAX = 3  # cards made by rules that wait in `your_call` per target (#1276); the others stay `new`
 WAITING_TARGETS = ("brain", "run", "setup")  # the owner cards have their own limit (`owner_cards_open_max`)
+MEASURED = ("B5", "B7", "B10")  # one measurement is a card; an open card is updated, no case is added
 COMES_BACK = 1.5  # a dismissed measured card comes back when its share or size is this many times what it was
 
 #: one writer of cards at a time: the count of waiting cards and the move to `your_call` are one step
@@ -74,6 +75,10 @@ class ChallengeError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+class ClaimGone(ChallengeError):
+    """The cases of a rule's card were computed again and its claim no longer holds (#1447): the card closed itself."""
 
 
 def refusal(status: int, what: str, next_: str) -> ChallengeError:
@@ -772,3 +777,139 @@ def attention_cards(engine: Engine) -> list[ChallengeRow]:
     with Session(engine) as s:
         rows = s.exec(select(ChallengeRow).where(ChallengeRow.state != "closed").order_by(col(ChallengeRow.id))).all()
         return [r for r in rows if r.state == "your_call" or r.target == "owner"]
+
+
+# ---- checking a card again (#1447) ---------------------------------------------------------------
+
+
+def _when(at: str) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(at)
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def meets_card_rule(kind: str, cases: list[ChallengeCaseRow]) -> bool:
+    """The card rule on a card's own cases: 3 distinct runs inside any 30 days, or one case of $10 or more. A measured rule
+    (B5, B7, B10) needs one case. Age alone never fails it."""
+    if not cases:
+        return False
+    if kind in MEASURED or any((c.cost_usd or 0) >= CARD_COST_USD for c in cases):
+        return True
+    seen: dict[str, datetime] = {}
+    for c in cases:
+        at = _when(c.at)
+        if at is not None and (c.run_ref not in seen or at < seen[c.run_ref]):
+            seen[c.run_ref] = at
+    times = sorted(seen.values())
+    span = timedelta(days=CARD_DAYS)
+    return any(times[i + CARD_CASES - 1] - times[i] <= span for i in range(len(times) - CARD_CASES + 1))
+
+
+def _recheckable(s: Session, row: ChallengeRow) -> bool:
+    if row.state not in ("new", "testing", "your_call") or row.target == "owner":
+        return False
+    events = s.exec(select(ChallengeEventRow).where(ChallengeEventRow.challenge_id == row.id)).all()
+    if row.source == "":
+        if not any(e.kind == "opened" and e.who == "rule" for e in events):
+            return False
+    elif row.source != "rule":
+        return False
+    for e in events:
+        if e.to_state == "applied":
+            return False  # a card sent back was accepted once
+        if e.kind == "look" and json.loads(e.data_json or "{}").get("second"):
+            return False
+    return s.exec(select(ChallengeCaseRow.id).where(ChallengeCaseRow.challenge_id == row.id)).first() is not None
+
+
+def recheckable(engine: Engine, row: ChallengeRow) -> bool:
+    """A card the Challenger may compute again: unanswered, made by a rule, never accepted, never rewritten by a second look."""
+    with Session(engine) as s:
+        return _recheckable(s, row)
+
+
+@dataclass
+class Settled:
+    """`status`: `closed` (the card closed as not_proven), `trimmed` (cases dropped, the claim holds) or `same`."""
+
+    status: str
+    why: str = ""
+    dropped: int = 0
+
+
+def _evidence_keys(cases: list[ChallengeCaseRow]) -> set[tuple[Any, Any]]:
+    return {(e.get("type"), e.get("ref")) for c in cases for e in json.loads(c.evidence_json or "[]")}
+
+
+def _sentence(gone: int, total: int, left: int, why: str) -> str:
+    if left == 0:
+        return f"None of its {total} cases is true any more: {why}."
+    return f"{gone} of its {total} cases are no longer true: {why}. The {left} that are left are too few for a card."
+
+
+def settle_cases(
+    engine: Engine, challenge_id: int, gone: dict[int, str], now: datetime, fresh: dict[int, ChallengeDraft] | None = None,
+) -> Settled:
+    """Apply what a check found (`gone`: case id -> why it is no longer true). A gone case leaves `challenge_cases` and is kept
+    whole in a `case_dropped` event. When the cases that are left no longer meet the card rule the card closes as `not_proven`
+    with one plain sentence (its true cases are loose again and may count for a new card); else its evidence loses what only
+    the gone cases carried, and its claim (and for R6 and B1 its ticket text) is taken from `fresh`, the draft that still holds
+    its newest remaining case. Nothing gone, nothing written."""
+    if not gone:
+        return Settled("same")
+    with _LOCK, Session(engine) as s:
+        row = _get(s, challenge_id)
+        if not _recheckable(s, row):
+            return Settled("same")
+        cases = list(s.exec(select(ChallengeCaseRow).where(ChallengeCaseRow.challenge_id == challenge_id)
+                            .order_by(col(ChallengeCaseRow.id))).all())
+        dropped = [c for c in cases if c.id in gone]
+        if not dropped:
+            return Settled("same")
+        left = [c for c in cases if c.id not in gone]
+        looked = {
+            int(json.loads(e.data_json or "{}").get("case", 0)) for e in s.exec(select(ChallengeEventRow).where(
+                ChallengeEventRow.challenge_id == challenge_id, ChallengeEventRow.kind == "case_added",
+                ChallengeEventRow.who != "rule")).all()
+        }
+        own = [c for c in left if c.id not in looked]
+        for c in dropped:
+            _event(s, challenge_id, now, "case_dropped", "rule", gone[c.id or 0], data={
+                "case": c.id, "run": c.run_ref, "cost_usd": c.cost_usd, "at": c.at,
+                "evidence": json.loads(c.evidence_json or "[]"),
+            })
+            s.delete(c)
+        s.flush()
+        if meets_card_rule(row.kind, own):
+            keep = _evidence_keys(left)
+            lost = _evidence_keys(dropped) - keep
+            old = json.loads(row.evidence_json or "[]")
+            row.evidence_json = json.dumps([e for e in old if (e.get("type"), e.get("ref")) not in lost], ensure_ascii=False)
+            newest = next((fresh[c.id] for c in reversed(own) if fresh and c.id in fresh), None)
+            if newest is not None:
+                if newest.claim:
+                    row.claim = newest.claim
+                if row.kind in ("R6", "B1") and row.proposal_kind == "ticket_draft" and newest.proposal_text:
+                    row.proposal_text = newest.proposal_text
+            row.updated_at = _iso(now)
+            s.add(row)
+            s.commit()
+            return Settled("trimmed", dropped=len(dropped))
+        why = _sentence(len(dropped), len(cases), len(own), gone[dropped[0].id or 0])
+        for c in own:
+            c.challenge_id = None
+            s.add(c)
+        _move(s, row, "closed", now, "rule", why, "not_proven")
+        s.commit()
+        return Settled("closed", why, len(dropped))
+
+
+def closing_sentence(engine: Engine, challenge_id: int) -> str:
+    """The reason the card closed itself (the `why` of its newest state event)."""
+    with Session(engine) as s:
+        e = s.exec(select(ChallengeEventRow).where(
+            ChallengeEventRow.challenge_id == challenge_id, ChallengeEventRow.kind == "state",
+        ).order_by(col(ChallengeEventRow.id).desc())).first()
+        return e.why if e is not None else ""
