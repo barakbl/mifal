@@ -16,6 +16,7 @@ import typer
 
 from .runtime.states import is_stopped
 from . import __version__, cli_json, merge_defaults, cli_safe, self_update, service, tailscale as ts_mod
+from . import cli_lab_pdf
 from . import shutdown as shutdown_mod
 from .app import BIND_HOST_ENV
 from .config import DEFAULT_PORT
@@ -2569,54 +2570,13 @@ def lab_edit(
 LAB_PDF_WAIT_S = 130
 
 
-def _pdf_target(number: int, output: Path | None, force: bool) -> Path:
-    """Where the PDF goes, checked before the server is asked: a folder or a missing folder is bad usage, a file that exists is refused."""
-    target = (output if output is not None else Path(f"experiment-{number}.pdf")).expanduser().absolute()
-    if target.is_dir():
-        fail(f"{target} is a folder", "pass --output FILE", EXIT_USAGE, code="usage")
-    if not target.parent.is_dir():
-        fail(f"the folder {target.parent} does not exist", "create it or choose another --output", EXIT_USAGE, code="usage")
-    if target.exists() and not force:
-        fail(f"{target} exists", "add --force or choose --output", EXIT_REFUSED, code="file_exists")
-    return target
-
-
-def _write_pdf(target: Path, data: bytes, force: bool) -> None:
-    """Write beside the target, then move into place, so no half PDF is ever left. Without --force the last step does not replace a file
-    that appeared meanwhile."""
-    import os
-    import tempfile
-
-    try:
-        fd, name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
-    except OSError as e:
-        fail(f"cannot write in {target.parent}: {e.strerror or e}", "choose another --output", EXIT_FAILED, code="write_failed")
-    tmp = Path(name)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        if force:
-            os.replace(tmp, target)
-        else:
-            try:
-                os.link(tmp, target)  # fails when the file exists, however late
-            except FileExistsError:
-                fail(f"{target} exists", "add --force or choose --output", EXIT_REFUSED, code="file_exists")
-            except OSError:  # a file system without hard links: the check above is all there is
-                if target.exists():
-                    fail(f"{target} exists", "add --force or choose --output", EXIT_REFUSED, code="file_exists")
-                os.replace(tmp, target)
-    except OSError as e:
-        fail(f"cannot write {target}: {e.strerror or e}", "choose another --output", EXIT_FAILED, code="write_failed")
-    finally:
-        tmp.unlink(missing_ok=True)
-
-
 @lab_app.command("pdf")
-@doc(changes="a file on this machine (the server stores nothing and calls no model): the page of one experiment as an A4 PDF, always light, all five stages open, the same file as the button \"Export to PDF\" on the page; without --output it writes experiment-<N>.pdf in the current folder; a file that exists is not replaced without --force", needs=LAB_NEEDS + ", Chromium installed (python -m playwright install chromium) and the web UI built", output="one text line: the path; --json: {schema, ok, id, path, bytes}; --dry-run: what would be written, and asks no server", example="mifal lab pdf 3 --output ~/Desktop/experiment-3.pdf", exit="0 ok, 1 failed (Chromium missing, the page could not be printed, the PDF took longer than 60 seconds, the file could not be written), 2 bad usage (the output is a folder, or its folder is missing), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the file exists and there is no --force, another PDF is still being made, or the Lab is off)")
+@doc(changes="a file on this machine (the server stores nothing and calls no model): the page of one experiment as an A4 PDF, always light, all five stages open, the same file as the button \"Export to PDF\" on the page; without an option it writes experiment-<N>.pdf into .mifal/experiments in the folder of the experiment's repo (mifal creates it with a .gitignore of *, so git never sees it); --dir FOLDER writes there instead (created when missing, no .gitignore), the setting lab.pdf_dir is the default folder (a relative path counts from the repo's folder), --output FILE names the file; the order is --output, --dir, the setting, the default; a file that exists is not replaced without --force; --open opens the file in the computer's viewer", needs=LAB_NEEDS + ", Chromium installed (python -m playwright install chromium) and the web UI built; without --dir or --output the repo's folder on this machine", output="one text line: the path; --json: {schema, ok, id, path, bytes, warnings[] (only when --open could not open it)}; --dry-run: what would be written, and asks no server, creates no folder", example="mifal lab pdf 3 --dir ~/Desktop --open", exit="0 ok (a warning from --open does not change it), 1 failed (Chromium missing, the page could not be printed, the PDF took longer than 60 seconds, the file or folder could not be written), 2 bad usage (--output with --dir, the output is a folder, its folder is missing, or the --dir folder is a file), 3 mifal serve not reachable, 4 no such repo or experiment, or the repo's folder is not on this machine (pass --dir), 5 refused (the file exists and there is no --force, another PDF is still being made, or the Lab is off)")
 def lab_pdf(
     number: LabArg,
-    output: Annotated[Optional[Path], typer.Option("--output", "-o", help="The file to write (default: experiment-<ID>.pdf in the current folder).")] = None,
+    output: Annotated[Optional[Path], typer.Option("--output", "-o", help="The file to write (wins over --dir and the setting).")] = None,
+    dir: Annotated[Optional[Path], typer.Option("--dir", help="The folder to write experiment-<ID>.pdf into (created when missing; a relative path counts from the current folder). Default: .mifal/experiments in the repo's folder, or the setting lab.pdf_dir. Files outside .mifal can be committed.")] = None,
+    open_: Annotated[bool, typer.Option("--open", help="Open the PDF in the computer's viewer after it is written.")] = False,
     force: Annotated[bool, typer.Option("--force", help="Replace the file when it exists.")] = False,
     dry_run: DryRunOpt = False,
     as_json: JsonOpt = False,
@@ -2625,19 +2585,32 @@ def lab_pdf(
     home: HomeOpt = None,
 ) -> None:
     """Write one experiment as a PDF: the page of the Lab as it is now, light, with every stage open."""
-    target = _pdf_target(number, output, force)
+    if output is not None and dir is not None:
+        fail("--output and --dir cannot be used together", "pass one of them", EXIT_USAGE, code="usage")
     if dry_run:
         _lab_local_gate(home)
-        return dry_run_report([f"write experiment #{number} as a PDF to {target} (GET /lab/experiments/{number}/pdf)"])
-    client = _issue_client(repo, url, home)
+    client = _issue_client(repo, url, home) if output is None and dir is None else None
+    repo_dir, setting = None, ""
+    if client is not None:
+        h = _open_home(home)
+        repo_dir = cli_lab_pdf.repo_folder(h, client.repo)
+        setting = load_global_settings(h).lab.pdf_dir
+    target = cli_lab_pdf.plan(number, output, dir, force, repo_dir, setting)
+    if dry_run:
+        return dry_run_report([f"write experiment #{number} as a PDF to {target.path} (GET /lab/experiments/{number}/pdf)"])
+    if client is None:
+        client = _issue_client(repo, url, home)
     data = _lab(lambda: client.get_bytes(f"/lab/experiments/{number}/pdf", LAB_PDF_WAIT_S))
     if not data.startswith(b"%PDF"):
         fail("the server did not send a PDF", "mifal doctor", EXIT_FAILED, code="pdf_failed")
-    _write_pdf(target, data, force)
+    cli_lab_pdf.write(target, data, force)
+    warnings = [w] if open_ and (w := cli_lab_pdf.open_file(target.path)) else []
     if cli_json.active():
-        cli_json.emit({"ok": True, "id": number, "path": str(target), "bytes": len(data)})
+        cli_json.emit({"ok": True, "id": number, "path": str(target.path), "bytes": len(data), **({"warnings": warnings} if warnings else {})})
         return
-    typer.echo(str(target))
+    typer.echo(str(target.path))
+    for w in warnings:
+        typer.echo(f"warning: {w}", err=True)
 
 
 @lab_app.command("approve")

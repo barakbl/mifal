@@ -74,7 +74,7 @@ export interface GlobalSettings {
   manager: ManagerDefaults
   /** the Challenger's budget and limits (behind the mifal-1204-challenger toggle) */
   challenger: ChallengerSettings
-  lab?: { hours: string } // the Lab's hours (docs/lab.md): local time, HH:MM-HH:MM, '' = always
+  lab?: { hours: string; pdf_dir?: string } // the Lab's hours (docs/lab.md): local time, HH:MM-HH:MM, '' = always
   poll_interval_s: number
   /** cap on concurrently running runs across every repo */
   max_concurrent_total: number

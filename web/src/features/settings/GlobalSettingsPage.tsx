@@ -224,6 +224,11 @@ function DefaultsForm({ data, children }: { data: GlobalSettings; children?: Rea
               placeholder="your-github-login, you@example.com"
               help="With a node name set, this node takes Ready tasks by itself only when their author is listed (GitHub login or email, comma separated), while it has room under the repo's max running. Other tasks are only taken when moved by hand."
             />
+            <TextRow
+              name="lab_pdf_dir" label="Lab PDF folder" testId="settings-lab-pdf-dir" values={values} set={set} errors={errors}
+              placeholder=".mifal/experiments"
+              help="Where mifal lab pdf writes. Empty means .mifal/experiments in the repo's folder, which git never sees; files outside .mifal can be committed. A relative path counts from the repo's folder."
+            />
             <TextRow name="host" label="Host" testId="settings-host" values={values} set={set} errors={errors} help="Address mifal serve listens on. Applies after a restart." />
             <TextRow name="port" label="Port" testId="settings-port" values={values} set={set} errors={errors} help="Port mifal serve listens on. Applies after a restart." />
           </SectionCard>

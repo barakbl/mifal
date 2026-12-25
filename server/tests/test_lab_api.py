@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from datetime import datetime, timezone
 
 import pytest
@@ -242,13 +244,23 @@ def test_the_list_carries_the_money_booked_and_the_tickets_done_of_a_running_tri
 
 def test_the_lab_hours_are_a_global_setting_that_the_whole_body_put_keeps(client):
     got = client.get("/api/settings").json()
-    assert got["lab"] == {"hours": ""}
+    assert got["lab"] == {"hours": "", "pdf_dir": ""}
     saved = client.put("/api/settings", json={**got, "lab": {"hours": "23:00-07:00"}})
-    assert saved.status_code == 200 and saved.json()["lab"] == {"hours": "23:00-07:00"}
+    assert saved.status_code == 200 and saved.json()["lab"] == {"hours": "23:00-07:00", "pdf_dir": ""}
     again = client.get("/api/settings").json()
-    assert again["lab"] == {"hours": "23:00-07:00"}
-    assert client.put("/api/settings", json={**again, "max_concurrent_total": 7}).json()["lab"] == {"hours": "23:00-07:00"}
-    assert client.put("/api/settings", json={**again, "lab": {"hours": ""}}).json()["lab"] == {"hours": ""}
+    assert again["lab"] == {"hours": "23:00-07:00", "pdf_dir": ""}
+    assert client.put("/api/settings", json={**again, "max_concurrent_total": 7}).json()["lab"] == {"hours": "23:00-07:00", "pdf_dir": ""}
+    assert client.put("/api/settings", json={**again, "lab": {"hours": ""}}).json()["lab"] == {"hours": "", "pdf_dir": ""}
+
+
+def test_the_pdf_folder_is_a_global_setting_that_is_trimmed_and_limited(client):
+    got = client.get("/api/settings").json()
+    saved = client.put("/api/settings", json={**got, "lab": {"hours": "23:00-07:00", "pdf_dir": "  docs/experiments "}})
+    assert saved.status_code == 200 and saved.json()["lab"] == {"hours": "23:00-07:00", "pdf_dir": "docs/experiments"}
+    assert client.get("/api/settings").json()["lab"]["pdf_dir"] == "docs/experiments"
+    for bad in ("x" * 1001, "a\x00b", 7):
+        r = client.put("/api/settings", json={**got, "lab": {"pdf_dir": bad}})
+        assert r.status_code == 422 and "error: lab.pdf_dir" in json.dumps(r.json()["detail"]) and "next:" in json.dumps(r.json()["detail"])
 
 
 @pytest.mark.parametrize("bad", ["night", "25:00-07:00", "23:00-23:00", "9:00-17:00", 7])
@@ -257,7 +269,7 @@ def test_hours_that_are_not_a_time_range_are_a_422_in_one_line_form(client, bad)
     r = client.put("/api/settings", json={**got, "lab": {"hours": bad}})
     assert r.status_code == 422
     assert "error: lab.hours" in r.text and "next:" in r.text
-    assert client.get("/api/settings").json()["lab"] == {"hours": ""}
+    assert client.get("/api/settings").json()["lab"] == {"hours": "", "pdf_dir": ""}
 
 
 # -- the Trial of the Planner (#1388) ---------------------------------------------------------------------------------------

@@ -280,7 +280,21 @@ describe('GlobalSettingsPage', () => {
     await userEvent.click(sw)
     await userEvent.click(screen.getByTestId('settings-save'))
     await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
-    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).lab).toEqual({ hours: '23:00-07:00' })
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).lab).toEqual({ hours: '23:00-07:00', pdf_dir: '' })
+  })
+
+  it('saves the Lab PDF folder, trimmed, and keeps the hours (#1456)', async () => {
+    m.getGlobalSettings.mockResolvedValue({ ...global, lab: { hours: '23:00-07:00', pdf_dir: 'docs/old' } })
+    m.saveGlobalSettings.mockImplementation(async (b: GlobalSettings) => b)
+    renderApp(<GlobalSettingsPage />, { path: '/settings', route: '/settings' })
+    const field = await screen.findByTestId('settings-lab-pdf-dir')
+    expect(field).toHaveValue('docs/old')
+    expect(screen.getByText(/files outside \.mifal can be committed/)).toBeInTheDocument()
+    await userEvent.clear(field)
+    await userEvent.type(field, '  docs/experiments ')
+    await userEvent.click(screen.getByTestId('settings-save'))
+    await waitFor(() => expect(m.saveGlobalSettings).toHaveBeenCalled())
+    expect((m.saveGlobalSettings.mock.calls[0][0] as GlobalSettings).lab).toEqual({ hours: '23:00-07:00', pdf_dir: 'docs/experiments' })
   })
 
   it('saves the node name and the auto-take authors, and refuses a bad node name', async () => {

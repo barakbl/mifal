@@ -208,7 +208,8 @@ and when. `mifal lab show` and `mifal lab list` say "does not wait for tickets",
 
 The global setting `lab.hours` says when the Lab may start a job: local time of this machine, `HH:MM-HH:MM`, the start included and
 the end excluded, **may go over midnight** (`23:00-07:00` is the night), empty means always. It is set through `GET` and `PUT
-/api/settings`; the page of settings has no field for it yet, but saving that page keeps the value. `PUT` takes the **whole** object:
+/api/settings`; the page of settings has no field for it yet, but saving that page keeps the value. Next to it sits `lab.pdf_dir`, the default
+folder of `mifal lab pdf` (see "Export to PDF"), which does have a field on the Settings page ("Lab PDF folder"). `PUT` takes the **whole** object:
 read it with `GET`, change `lab.hours`, and send everything back (a body with only `lab` sets every other setting back to its
 default). Anything else than an empty value or two different, real times is refused: `error: lab.hours is not a time range. next: ...`.
 
@@ -577,9 +578,18 @@ and no second layout written by hand, so the PDF cannot drift from the page.
   60 s (then 409 `pdf_busy`), one PDF may take 60 s (504 `pdf_timeout`).
 - **Errors** are `error: ... next: ...` with a `reason`: 404 `feature_off` and `lab_refused` (no such experiment, or one of another repo), 409 `pdf_busy`, 502 `pdf_failed`,
   503 `chromium_missing` (`next:` is the install command), `no_ui` (`next: scripts/build.sh`) and `server_stopping`, 504 `pdf_timeout`. The page shows the server's words and "Try again".
-- **CLI.** `mifal lab pdf N [--output FILE] [--force] [--dry-run] [--json]`. Without `--output` it writes `experiment-N.pdf` in the current folder and prints the path. A file that
-  exists is refused (exit 5, before the server is asked) without `--force`; the file is written beside the target and moved into place. A Lab error of status 500 or more exits 1.
-  `--json` prints `{schema, ok, id, path, bytes}`.
+- **CLI.** `mifal lab pdf N [--output FILE | --dir FOLDER] [--open] [--force] [--dry-run] [--json]`. The CLI writes on this machine; it never stores the PDF on the server.
+  Where the file goes, first match wins: `--output FILE`; `--dir FOLDER` (`experiment-N.pdf` in it; a relative path counts from the current folder; created when missing;
+  mifal puts no `.gitignore` there); the global setting `lab.pdf_dir` (empty by default; a relative path counts from the repo's folder; field "Lab PDF folder" on the
+  Settings page; files outside `.mifal` can be committed); else `.mifal/experiments/experiment-N.pdf` in the folder of the experiment's repo (the registered repo, also with
+  `--repo`, wherever the command runs). mifal creates that default folder with a `.gitignore` of `*` (once; an existing one is kept), so git never sees the PDFs.
+  `--output` with `--dir` is bad usage (exit 2). When the repo's folder is not on this machine (a server at another `--url`) and neither `--output` nor `--dir` is given:
+  exit 4, `next:` names `--dir`, nothing is written. A `--dir` (or setting) folder that is a file is exit 2; a folder that cannot be written is exit 1 `write_failed`. A file that
+  exists is refused in every folder (exit 5, before the server is asked) without `--force`; the file is written beside the target and moved into place. `--dry-run` shows the
+  path and creates no folder and no file. `--open` opens the written file in the computer's viewer (`open`, or `xdg-open` with a display); with no viewer, or inside a mifal
+  agent, it prints `warning: ...` (in `--json`: `warnings`), the file is still written and the exit code is 0. Nothing is opened after an error or with `--dry-run`. A Lab error of
+  status 500 or more exits 1. `--json` prints `{schema, ok, id, path, bytes}` (and `warnings` when `--open` could not open it). The button on the page is not changed: the browser
+  saves the file where it always does. PDFs written earlier stay where they are.
 
 Tests: `server/tests/test_lab_pdf.py` (route, errors, lock, guard), `test_lab_pdf_browser.py` (the real chain, read back with pypdfium2; set `MIFAL_REQUIRE_PDF=1` to fail
 instead of skip) and `web/e2e/lab-pdf.spec.ts`, which runs it in the nightly browser run.
