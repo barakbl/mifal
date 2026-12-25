@@ -25,6 +25,8 @@ log = logging.getLogger(__name__)
 SIDES = ("before", "after")
 OVER_LIMIT = "over the route limit"
 TIME_LIMIT = "time limit"
+#: audit files the base keeps when it has them: its own seed runs against its own server
+BASE_KEEPS = ("phone-seed.ts",)
 
 
 @dataclass
@@ -36,6 +38,8 @@ class AuditOutcome:
     timed_out: bool = False
     violations: list[str] = field(default_factory=list)
     error: str = ""
+    #: HEAD of the tree whose server code the app ran ("" when not known)
+    server_sha: str = ""
 
 
 class PhoneShooter(Protocol):
@@ -65,16 +69,30 @@ class GitPhoneShooter:
         res = phone_audit.run_audit(
             web_dir, routes=patterns, out=out_dir, sizes=list(phone_audit.SHOT_SIZES), themes=list(phone_audit.THEMES), timeout=timeout_s,
         )
-        return AuditOutcome(code=res.code, timed_out=res.timed_out, violations=res.failures, error=res.error or res.warning)
+        return AuditOutcome(code=res.code, timed_out=res.timed_out, violations=res.failures, error=res.error or res.warning,
+            server_sha=res.server_sha if not res.error else "",
+        )
 
     def base_tree(self, repo: Path, sha: str, dest: Path) -> Path:
         if dest.exists():
             self.drop_tree(repo, dest)
         _git(repo, "worktree", "add", "--detach", str(dest), sha)
         web, head_web = dest / "web", repo / "web"
-        # the base may predate the audit: the shots use this checkout's harness (specs, rules, routes, config)
-        shutil.copytree(head_web / "e2e", web / "e2e", dirs_exist_ok=True)
-        shutil.copy2(head_web / "playwright.config.ts", web / "playwright.config.ts")
+        # the base may predate the audit: the shots use this checkout's audit files (`e2e/phone-*`: specs, rules, routes). The
+        # base keeps its own seed, helpers and config (the ticket's seed code must not run against the old server, #1485);
+        # a file the base lacks (or a config without the audit project) comes from this checkout
+        for src in sorted((head_web / "e2e").rglob("*")):
+            if not src.is_file():
+                continue
+            rel = src.relative_to(head_web / "e2e")
+            target = web / "e2e" / rel
+            ours = len(rel.parts) == 1 and rel.name.startswith("phone-") and rel.name not in BASE_KEEPS
+            if ours or not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, target)
+        config = web / "playwright.config.ts"
+        if not config.exists() or "phone-audit" not in config.read_text(encoding="utf-8", errors="replace"):
+            shutil.copy2(head_web / "playwright.config.ts", config)
         nm = head_web / "node_modules"
         if nm.exists() and not (web / "node_modules").exists():
             (web / "node_modules").symlink_to(nm.resolve(), target_is_directory=True)
@@ -110,9 +128,10 @@ def complete(directory: Path, route: dict) -> bool:
 
 
 def _web_changed(worktree: Path, since: str) -> bool:
-    """Files under web/ changed between `since` and HEAD; an unknown commit counts as changed."""
+    """Files that the pictures show changed between `since` and HEAD: the pages (web/), the server code and its lock file
+    (#1485); an unknown commit counts as changed."""
     try:
-        return bool(_git(worktree, "diff", "--name-only", f"{since}..HEAD", "--", "web/"))
+        return bool(_git(worktree, "diff", "--name-only", f"{since}..HEAD", "--", "web/", "server/src/", "server/uv.lock"))
     except (subprocess.CalledProcessError, OSError):
         return True
 
@@ -140,6 +159,8 @@ class ShotsReport:
     after: int = 0
     skipped: int = 0
     ran: bool = False
+    #: why a side could not be shot (the audit's own reason), for the run's warn event
+    reasons: list[str] = field(default_factory=list)
 
     def text(self) -> str:
         return f"Phone shots: before {self.before} route(s), after {self.after}, skipped {self.skipped}"
@@ -166,9 +187,10 @@ def _shoot(
 
 def make_shots(
     *, shooter: PhoneShooter, worktree: Path, run_dir: Path, base_sha: str | None, diff: str, max_routes: int, timeout_s: float,
-    scratch: Path | None = None,
+    scratch: Path | None = None, reshoot_for: str | None = None,
 ) -> ShotsReport:
-    """Blocking (run it in a thread). See the module docstring; each side has its own `timeout_s`."""
+    """Blocking (run it in a thread). See the module docstring; each side has its own `timeout_s`. `reshoot_for` is the id of a
+    Coder step that changed nothing: its answer ("the picture is wrong") gets fresh after-shots, once per step."""
     report = ShotsReport()
     touched = phone_audit.touched_routes(phone_audit.load_routes(worktree), phone_audit.changed_paths(diff))
     if not touched or max_routes <= 0:
@@ -201,11 +223,14 @@ def make_shots(
             else:
                 base_web = shooter.base_tree(worktree, base_sha, tree)
                 try:
-                    done, _ = _shoot(shooter, base_web, audit_dir / "before", todo, timeout_s, state, "before")
+                    done, outcome = _shoot(shooter, base_web, audit_dir / "before", todo, timeout_s, state, "before")
                 finally:
                     shooter.drop_tree(worktree, tree)
                 state.before = [*state.before, *done]
                 state.before_sha = base_sha
+                state.before_server_sha = outcome.server_sha or None
+                if outcome.error and not done:
+                    report.reasons.append(f"before: {outcome.error}")
         except Exception as exc:  # noqa: BLE001 - never a failed step
             log.warning("phone shots (before) failed: %s", exc)
             for p in patterns:
@@ -216,13 +241,18 @@ def make_shots(
     patterns_now = [r["pattern"] for r in selected]
     stale = (
         state.after_sha is None or any(p not in state.after for p in patterns_now if not _skipped_for_good(state, p))
-        or _web_changed(worktree, state.after_sha)
+        or _web_changed(worktree, state.after_sha) or (reshoot_for is not None and reshoot_for not in state.reshot_for)
     )
     if stale and head:
         report.ran = True
         shutil.rmtree(audit_dir / "after", ignore_errors=True)
         done, outcome = _shoot(shooter, web, audit_dir / "after", selected, timeout_s, state, "after")
         state.after, state.after_sha = done, head
+        state.after_server_sha = outcome.server_sha or None
+        if reshoot_for is not None and reshoot_for not in state.reshot_for:
+            state.reshot_for = [*state.reshot_for, reshoot_for]
+        if outcome.error and not done:
+            report.reasons.append(f"after: {outcome.error}")
         state.violations = [v for v in outcome.violations if v.split(" | ", 1)[0] in set(patterns_now)]
     report.before, report.after, report.skipped = len(state.before), len(state.after), len(state.skipped)
     _save(run_dir, state)
@@ -244,7 +274,7 @@ def _lock_changed(worktree: Path, base_sha: str) -> bool:
 
 async def ensure_shots(
     *, shooter: PhoneShooter, lock: asyncio.Lock, worktree: Path, run_dir: Path, base_sha: str | None, diff: str,
-    max_routes: int, timeout_s: float, event: Callable[[str, str], None] | None = None,
+    max_routes: int, timeout_s: float, event: Callable[[str, str], None] | None = None, reshoot_for: str | None = None,
 ) -> ShotsReport:
     """The async entry: one run at a time per run (the UI and UX reviewers ask together); the second waits and then finds
     the shots made. Never raises."""
@@ -252,7 +282,7 @@ async def ensure_shots(
         try:
             report = await asyncio.to_thread(
                 make_shots, shooter=shooter, worktree=worktree, run_dir=run_dir, base_sha=base_sha, diff=diff,
-                max_routes=max_routes, timeout_s=timeout_s,
+                max_routes=max_routes, timeout_s=timeout_s, reshoot_for=reshoot_for,
             )
         except Exception as exc:  # noqa: BLE001 - the review goes on without shots
             log.warning("phone shots failed: %s", exc)
@@ -261,4 +291,6 @@ async def ensure_shots(
             return ShotsReport()
     if event is not None and report.ran:
         event("info", report.text())
+        for reason in report.reasons:
+            event("warn", f"Phone shots not made ({reason})")
     return report

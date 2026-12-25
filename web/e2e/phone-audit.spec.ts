@@ -30,8 +30,33 @@ const SEED_FILE = path.join(PHONE_DIR, 'seed.json')
 
 let seeded: Seeded = { dailyId: null, notes: [] }
 
+/** A run's shots show the server code of one tree (docs/phone-audit.md, "Which code is shown"): ask the started app where its code
+ *  comes from before the first picture. A mismatch is written to `code-error.txt` in the out folder (the reason for the reviewer's
+ *  brief) and fails the run with no shot. An app that does not tell (an older tree) passes: the harness probed its environment. */
+async function checkCode(baseURL: string | undefined) {
+  const want = process.env.PHONE_AUDIT_EXPECT_CODE
+  if (!want || !baseURL) return
+  const ctx = await pwRequest.newContext({ baseURL })
+  try {
+    const health = (await (await ctx.get('/api/health')).json()) as { code_dir?: string | null, code_commit?: string | null }
+    const real = (p: string) => { try { return fs.realpathSync(p) } catch { return p } }
+    const wantCommit = process.env.PHONE_AUDIT_EXPECT_COMMIT
+    const wrongDir = !!health.code_dir && real(health.code_dir) !== real(want)
+    const wrongCommit = !!wantCommit && !!health.code_commit && health.code_commit !== wantCommit
+    if (wrongDir || wrongCommit) {
+      const why = `the started app runs the server code of ${health.code_dir} (${health.code_commit ?? 'no commit'}), not of ${want} (${wantCommit ?? 'no commit'})`
+      const out = process.env.PHONE_AUDIT_OUT
+      if (out) { fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, 'code-error.txt'), why) }
+      throw new Error(why)
+    }
+  } finally {
+    await ctx.dispose()
+  }
+}
+
 test.beforeAll(async ({ baseURL }) => {
   if (LIVE) return
+  await checkCode(baseURL)
   test.setTimeout(480_000) // the seed waits for fake runs: 405 s when every one of its waits runs out
   fs.mkdirSync(PHONE_DIR, { recursive: true })
   // two workers: the first one seeds, the other waits for its seed file (a poll with a deadline, never a fixed sleep)

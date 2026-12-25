@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Iterator
 
 from pydantic import BaseModel
@@ -88,6 +90,17 @@ SkillIdParam = Annotated[str, PathParam(pattern=SKILL_ID_PATTERN)]
 router = APIRouter(prefix="/api")
 
 
+_CODE_DIR = Path(__file__).resolve().parents[1]
+
+
+@lru_cache(maxsize=1)
+def _code_commit() -> str:
+    """HEAD of the checkout that holds this `mifal` package; "" when it is not a git checkout. Read once."""
+    from ..tree_env import head_commit
+
+    return head_commit(_CODE_DIR)
+
+
 @router.get("/health")
 def health(request: Request) -> Health:
     from .. import disk
@@ -100,6 +113,7 @@ def health(request: Request) -> Health:
         brain_dir=str(brain.brain_dir(load_global_settings(get_hub(request).home).brain_dir)),
         disk_free_gb=round(disk.free_gb(home_dir()), 1),
         loop_lag_max_ms=watchdog.max_lag_ms() if watchdog is not None else 0.0,
+        code_dir=str(_CODE_DIR), code_commit=_code_commit() or None,
     )
 
 

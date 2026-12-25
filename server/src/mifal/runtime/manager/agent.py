@@ -354,7 +354,7 @@ def _question_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
         lines += ["", "Why the design screenshots were not taken:", _untrusted(_cut("\n".join(rv.reasons), CUT_BODY))]
     if rv.kind == "no_change":
         lines += [
-            "", "The blocking findings the Coder changed nothing for (the check confirmed them):",
+            "", "The findings the Coder changed nothing for (confirmed by the check, or raised again on the same code):",
             _untrusted(_cut("\n".join(rv.reasons), CUT_BODY)),
             "", "What the Coder says:", _untrusted(_cut(rv.coder_says, CUT_BODY)),
             "", "You may suggest an answer (again, ticket_changed or stop), but never accept the findings for the owner: "

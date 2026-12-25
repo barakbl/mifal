@@ -52,7 +52,7 @@ from .design_shots import PAGE_TIMEOUT_MS, ChromiumMissing, ShotItem, launched_b
 from .runtime.design_wiring import load_map
 from .runtime import design_state as ds
 from .runtime import spec_review
-from . import design_spec_run
+from . import design_spec_run, tree_env
 from .schemas.studio import Flow
 from .workflows import claim_label
 
@@ -849,6 +849,26 @@ def _wait_up(url: str, deadline_s: float) -> bool:
     return False
 
 
+def _wrong_code(url: str, env: dict[str, str]) -> str:
+    """The app answers on `/api/health` with the folder and commit of its code (#1485): "" when they are the expected
+    ones, or when the app does not say (another repo's app, an older tree: the probe of `tree_env` covered it); else the reason."""
+    want, want_commit = env.get("PHONE_AUDIT_EXPECT_CODE"), env.get("PHONE_AUDIT_EXPECT_COMMIT")
+    if not want:
+        return ""
+    base = urllib.parse.urlparse(url)
+    try:
+        with urllib.request.urlopen(f"{base.scheme}://{base.netloc}/api/health", timeout=5) as resp:  # noqa: S310 - the local app
+            health = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001 - not a mifal app: nothing to compare
+        return ""
+    if not isinstance(health, dict) or not health.get("code_dir"):
+        return ""
+    code, commit = str(health["code_dir"]), health.get("code_commit")
+    if Path(code).resolve() != Path(want).resolve() or (want_commit and commit and commit != want_commit):
+        return f"the started app runs the server code of {code} ({commit or 'no commit'}), not of {want} ({want_commit or 'no commit'})"
+    return ""
+
+
 async def _playwright_walker(ctx: Ctx) -> Walk:
     """Start the app on fake data (`acceptance_command`), open each `from` screen at its hash (`#screen=..&state=..`, the
     demo's convention), activate the element, and look for the `to` screen (`[data-screen]`)."""
@@ -859,7 +879,7 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
         return Walk(status="unavailable", note=f"`acceptance_url` ({ctx.url}) is the address of the running mifal; the check does not start")
     scratch = Path(tempfile.mkdtemp(prefix="mifal-design-walk-"))
     try:
-        env = design_spec_run.isolated_env(scratch)
+        env = await asyncio.to_thread(design_spec_run.isolated_env, scratch, tree=Path(ctx.cwd))  # builds a venv, may sync: off the loop
         home = scratch / "home"  # a home of its own: never the registry of the running service
         home.mkdir()
         env["MIFAL_HOME"] = str(home)
@@ -867,6 +887,12 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
     except OSError as exc:
         shutil.rmtree(scratch, ignore_errors=True)
         return Walk(status="unavailable", note=f"no isolated app could be made: {exc}")
+    except tree_env.TreeEnvError as exc:
+        shutil.rmtree(scratch, ignore_errors=True)
+        return Walk(status="unavailable", note=f"the app's server code is not the tree's: {exc}")
+    except BaseException:  # cancelled (timeout) while the environment was built: leave no scratch behind
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise
     try:
         proc = await asyncio.create_subprocess_shell(
             ctx.command, cwd=ctx.cwd, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=log_file, stderr=asyncio.subprocess.STDOUT,
@@ -881,6 +907,9 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
             log_file.flush()
             output = (scratch / "app.log").read_text(encoding="utf-8", errors="replace")
             return Walk(status="unavailable", note=f"the app did not answer at {ctx.url}", tail=design_spec_run.tail(output))
+        wrong = await asyncio.to_thread(_wrong_code, ctx.url, env)
+        if wrong:
+            return Walk(status="unavailable", note=wrong)
         return await _walk_app(ctx)
     finally:
         try:
