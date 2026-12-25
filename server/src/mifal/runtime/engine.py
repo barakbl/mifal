@@ -43,6 +43,7 @@ from ..graph import load_graph_file, validate_for_activation
 from ..logs import repo_context
 from ..schemas import (
     AcceptDesignRequest,
+    StepReview,
     AnswerReviewRequest,
     WebChoice,
     CloseFailedRequest,

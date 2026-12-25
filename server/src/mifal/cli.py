@@ -1451,7 +1451,7 @@ def _print_round(v: dict[str, Any], head: str) -> None:
         return
     lines = [head, *blind_pick.lines_of_view(v)]
     if v["state"] == "compare":
-        lines.append(f"Show the owner these picks (one try to convince, no more), then: mifal issue answer N --final [-a ...] (keep their picks, or give the new ones).")
+        lines.append("Show the owner these picks (one try to convince, no more), then: mifal issue answer N --final [-a ...] (keep their picks, or give the new ones).")
     typer.echo("\n".join(lines))
 
 
