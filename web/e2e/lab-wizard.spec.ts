@@ -3,7 +3,7 @@
 // draft is "saved" without writing or spending anything. Screenshots (the whole page; 360 and desktop, light and dark) go to
 // $MIFAL_SPEC_SHOTS_DIR through spec-shots.ts.
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { labDetail, MANY } from '../src/features/lab/fixtures'
+import { labBlocks, labDetail, MANY } from '../src/features/lab/fixtures'
 import { rp } from './helpers'
 import { shoot } from './spec-shots'
 
@@ -31,6 +31,7 @@ async function withLab(page: Page, onPost: (route: Route) => Promise<void> | voi
   })
   const posts: string[] = []
   page.on('request', (r) => { if (r.method() !== 'GET' && new URL(r.url()).pathname.includes('/lab/')) posts.push(`${r.method()} ${new URL(r.url()).pathname}`) })
+  await page.route('**/api/repos/alpha/lab/blocks', (route) => json(route, labBlocks())) // the catalog the sides step reads its choices from (#1460)
   await page.route(LIST, (route) => (route.request().method() === 'POST' ? onPost(route) : json(route, MANY)))
   await page.route(DETAIL, (route) => json(route, draft(Number(DETAIL.exec(new URL(route.request().url()).pathname)![1]))))
   return posts

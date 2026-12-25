@@ -10,7 +10,7 @@ import pytest
 import yaml
 from cli_helpers import add_repo, make_git_repo, runner, sh
 
-from mifal import cli, features, lab
+from mifal import cli, features, lab, lab_blocks
 from mifal import issue_client as ic
 from mifal.cli import app
 from mifal.home import Home, home_dir
@@ -55,6 +55,8 @@ class Fake:
             raise self.error
         if path == "/lab/bench":
             return BENCH
+        if path == "/lab/blocks":
+            return lab_blocks.catalog()
         if method == "GET" and path.startswith("/lab/experiments?") or path == "/lab/experiments" and method == "GET":
             return {"items": [{**DETAIL, "created": "2026-12-24T09:00:00+00:00"}], "count": COUNT}
         return {**DETAIL, "state": "decided" if path.endswith("/decide") else "waiting", "warnings": ["This result is not confirmed by a replication."] if path.endswith("/decide") else []}
@@ -243,6 +245,24 @@ def test_bench_json_is_the_server_answer(fake):
     assert out.exit_code == 0 and json.loads(out.stdout)["usable"] == 407
 
 
+def test_blocks_prints_the_steps_the_changes_and_the_measures_with_their_limits(fake):
+    out = runner.invoke(app, ["lab", "blocks"])
+    assert out.exit_code == 0, out.stderr
+    assert "planner: The Planner." in out.stdout
+    assert "planner_effort (planner): The effort. How hard the Planner thinks." in out.stdout
+    assert "low (Low effort), medium (Medium effort)" in out.stdout and "other values are accepted too" in out.stdout  # the model is open
+    assert "combines planner_model, planner_effort" in out.stdout
+    assert "file_match (planner): File match." in out.stdout and "Unit: fraction, higher is better, usual spread 0.29." in out.stdout
+    assert "does not say: File match only says whether the plan named the right files." in out.stdout
+    assert fake.calls == [("GET", "/lab/blocks", None)]
+
+
+def test_blocks_json_is_the_server_answer(fake):
+    out = runner.invoke(app, ["lab", "blocks", "--json"])
+    data = json.loads(out.stdout)
+    assert out.exit_code == 0 and data["measures"][0]["direction"] == "higher" and [c["id"] for c in data["changes"]][:1] == ["planner_model"]
+
+
 def test_the_template_is_accepted_by_new_file(fake, on, tmp_path):
     out = runner.invoke(app, ["lab", "new", "--template"])
     assert out.exit_code == 0 and out.stdout == lab.TEMPLATE
@@ -258,7 +278,7 @@ def test_with_the_toggle_off_every_command_says_how_to_turn_it_on(fake, tmp_path
     f = tmp_path / "e.yaml"
     f.write_text("budget_usd: 50\n")
     fake.error = ic.ApiError(404, OFF, "feature_off")
-    for argv in (["list"], ["bench"], ["show", "3"], ["new", "--file", str(f)], ["new", "--replicates", "3"], ["edit", "3", "--submit"], ["edit", "3", "--new-version"],
+    for argv in (["list"], ["bench"], ["blocks"], ["show", "3"], ["new", "--file", str(f)], ["new", "--replicates", "3"], ["edit", "3", "--submit"], ["edit", "3", "--new-version"],
                  ["edit", "3", "--file", str(f)], ["approve", "3"], ["stop", "3", "--reason", "x"], ["decide", "3", "adopted", "--note", "x"],
                  ["approve", "3", "--no-wait"], ["no-wait", "3"], ["no-wait", "3", "--off"], ["no-wait", "3", "--dry-run"], ["approve", "3", "--no-wait", "--dry-run"],
                  ["new", "--template"], ["new", "--file", str(f), "--dry-run"], ["approve", "3", "--dry-run"], ["stop", "3", "--reason", "x", "--dry-run"],

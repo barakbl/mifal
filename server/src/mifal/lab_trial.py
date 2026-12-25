@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
-from . import lab, lab_bench, lab_budget, lab_copy, lab_match, lab_verdict
+from . import lab, lab_bench, lab_blocks, lab_budget, lab_copy, lab_match, lab_verdict
 from .agents import AgentMeta, load_agent_meta
 from .config import Project
 from .db import IssueRow, LabExperimentRow, LabJobRow
@@ -47,15 +47,11 @@ from .settings import load_settings
 log = logging.getLogger(__name__)
 
 AGENT_FILE = "agent-planner.md"
-FIELDS = ("planner_model", "planner_effort", "planner_model_effort")
-MEASURES = ("file_match", "right_files")
+STEP = "planner"
 JOB_MAX_USD = 5.0
 JOB_TIMEOUT_S = 1200
 TRIES = 2  # a side runs once, and once more after a technical error
-LIMIT_NOTE = (
-    "File match only says whether the plan named the right files. It does not say whether the code that followed was good. "
-    "The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it."
-)
+LIMIT_NOTE = lab_blocks.LIMIT_NOTE  # the note of file match; a measure of the catalog has its own
 TRACE_DIR = "_lab"
 _KEY = re.compile(r"t(\d+):([ab]):(\d+)")
 _MODEL = re.compile(MODEL_PATTERN)
@@ -82,41 +78,50 @@ def _model_id(word: str, name: str) -> str:
     raise _bad(f"change.{name} names a model that is not one: {word!r}", "use sonnet, opus, haiku or a model id")
 
 
-def _side(field: str, value: Any, name: str) -> dict[str, str | None]:
-    """One side of the change as `{model, effort}` (the model resolved to an id), None for a setting it does not name."""
-    if isinstance(value, str):
-        if field == "planner_model":
-            parts: dict[str, Any] = {"model": value}
-        elif field == "planner_effort":
-            parts = {"effort": value}
+def _side(block: lab_blocks.Change, value: Any, name: str) -> dict[str, Any]:
+    """One side of the change as `{model, effort, ...}` (the model resolved to an id), None for a setting it does not name. The
+    keys of the block's own settings follow."""
+    own = tuple(k for k in block.names if k not in ("model", "effort"))
+    try:
+        if isinstance(value, dict):
+            extra = sorted(set(value) - {"model", "effort", *own})
+            if extra:
+                raise _bad(f"change.{name} has unknown settings: {', '.join(extra)}", "a Planner side has a model and an effort")
+            parts = {k: block.parse(v, name)[k] if k in own else v for k, v in value.items()}
         else:
-            raise _bad(f"change.{name} must name both the model and the effort", "write it as {model: opus, effort: high}")
-    elif isinstance(value, dict):
-        extra = sorted(set(value) - {"model", "effort"})
-        if extra:
-            raise _bad(f"change.{name} has unknown settings: {', '.join(extra)}", "a Planner side has a model and an effort")
-        parts = dict(value)
-    else:
-        raise _bad(f"change.{name} must be a word or {{model, effort}}", "write it as sonnet, or {model: opus, effort: high}")
+            parts = block.parse(value, name)
+    except lab_blocks.BlockError as exc:
+        raise _bad(exc.what, exc.next) from exc
     model, effort = parts.get("model"), parts.get("effort")
     if model is not None and not (isinstance(model, str) and model.strip()):
         raise _bad(f"change.{name}.model must be a word", "use sonnet, opus, haiku or a model id")
     if effort is not None and effort not in EFFORTS:
         raise _bad(f"change.{name}.effort must be one of {', '.join(EFFORTS)}", "use low, medium, high, xhigh or max")
-    return {"model": _model_id(model.strip(), name) if model is not None else None, "effort": effort}
+    side: dict[str, Any] = {"model": _model_id(model.strip(), name) if model is not None else None, "effort": effort}
+    side.update({k: parts.get(k) for k in own})
+    return side
 
 
-def sides_of(change: Any, *, equal_allowed: bool = False) -> dict[str, dict[str, str | None]]:
+def block_of(field: Any) -> lab_blocks.Change:
+    """The change of the catalog a plan names, for the Planner. A 422 `LabError` that names the ones that exist when it is unknown."""
+    block = lab_blocks.change(field)
+    if block is None or block.step != STEP:
+        ids = [c.id for c in lab_blocks.changes(STEP)]
+        raise _bad(f"the Planner's change must be one of {', '.join(ids)}, not {field!r}", "use one of those fields")
+    return block
+
+
+def sides_of(change: Any, *, equal_allowed: bool = False) -> dict[str, dict[str, Any]]:
     """Check the change of a Planner Trial and return both sides. Raises a 422 `lab.LabError`. A setting the field does not
     name must be equal on both sides; one side may not name a setting the other leaves to the default."""
     if not isinstance(change, dict):
-        raise _bad("a Planner Trial needs a change", "name one change: planner_model, planner_effort or planner_model_effort")
+        ids = ", ".join(c.id for c in lab_blocks.changes(STEP))
+        raise _bad("a Planner Trial needs a change", f"name one change: {ids}")
     field = change.get("field")
-    if field not in FIELDS:
-        raise _bad(f"the Planner's change must be one of {', '.join(FIELDS)}, not {field!r}", "use one of those fields")
-    a, b = _side(field, change.get("a"), "a"), _side(field, change.get("b"), "b")
-    named = {"planner_model": ("model",), "planner_effort": ("effort",), "planner_model_effort": ("model", "effort")}[field]
-    for setting in ("model", "effort"):
+    block = block_of(field)
+    a, b = _side(block, change.get("a"), "a"), _side(block, change.get("b"), "b")
+    named = block.names
+    for setting in dict.fromkeys(("model", "effort", *named)):
         have = (a[setting] is not None, b[setting] is not None)
         if setting in named and have != (True, True):
             raise _bad(f"the change {field} names the {setting} on both sides", f"give the {setting} on side a and side b")
@@ -131,15 +136,22 @@ def sides_of(change: Any, *, equal_allowed: bool = False) -> dict[str, dict[str,
     return {"a": a, "b": b}
 
 
-def resolve(sides: dict[str, dict[str, str | None]], meta: AgentMeta | None, project: Project) -> dict[str, dict[str, str | None]]:
-    """The sides with today's default for a setting they leave out: the agent file's, else the repo's."""
+def resolve(sides: dict[str, dict[str, Any]], meta: AgentMeta | None, project: Project) -> dict[str, dict[str, Any]]:
+    """The sides with today's default for a setting they leave out: the agent file's, else the repo's. The settings of the change's
+    own (a number, a text) stay as they are."""
     settings = load_settings(project)
-    out: dict[str, dict[str, str | None]] = {}
+    out: dict[str, dict[str, Any]] = {}
     for name, side in sides.items():
         model = side["model"] or (meta.model if meta else None) or settings.default_model
         effort = side["effort"] or resolve_effort(None, meta, settings.default_effort, model)
-        out[name] = {"model": model, "effort": effort}
+        out[name] = {**{k: v for k, v in side.items() if k not in ("model", "effort")}, "model": model, "effort": effort}
     return out
+
+
+def measure_of(row: LabExperimentRow) -> lab_blocks.Measure:
+    """The main measure of a stored experiment. `check` refuses an unknown one before the Trial starts; a read path that meets one
+    anyway (a block that left the catalog) reads file match and never raises."""
+    return lab_blocks.measure_or_default(row.main_measure)
 
 
 # -- the facts -------------------------------------------------------------------------------------------------------
@@ -198,13 +210,14 @@ def _order(entry: dict[str, Any]) -> tuple[str, str]:
 def pairs_of(row: LabExperimentRow, jobs: list[LabJobRow]) -> list[tuple[int, float, float]]:
     """`(ticket, a, b)` of every ticket with both sides measured, in the order of the list. Needed by the looks and the verdict."""
     facts = _facts(jobs)
+    value = measure_of(row).value
     out = []
     for e in _entries(row):
         t = int(e["ticket"])
         a, b = facts.get((t, "a")), facts.get((t, "b"))
         if e.get("left_out") or a is None or b is None or a.result is None or b.result is None:
             continue
-        out.append((t, float(a.result["file_match"]), float(b.result["file_match"])))
+        out.append((t, value(a.result), value(b.result)))
     return out
 
 
@@ -273,8 +286,9 @@ class PlannerTrial:
     def check(self, row: LabExperimentRow) -> None:
         """Can this plan be run? A 422 `LabError` says why. Called when the plan is submitted and when it is approved."""
         sides_of(lab.plan_of(row)["change"], equal_allowed=bool(row.self_check))
-        if row.main_measure not in MEASURES:
-            raise _bad(f"the Planner Trial measures {' or '.join(MEASURES)}, not {row.main_measure!r}", "set main_measure: file_match")
+        ids = [m.id for m in lab_blocks.measures(STEP)]
+        if row.main_measure not in ids:
+            raise _bad(f"the Planner Trial measures {' or '.join(ids)}, not {row.main_measure!r}", f"set main_measure: {ids[0]}")
 
     def start(self, engine: Engine, row: LabExperimentRow) -> None:
         self.check(row)
@@ -358,9 +372,10 @@ class PlannerTrial:
     @staticmethod
     def _judge(row: LabExperimentRow, pairs: list[tuple[int, float, float]]) -> lab_verdict.Result:
         plan = lab.plan_of(row)
+        measure = measure_of(row)
         return lab_verdict.judge(
             pairs, tickets=row.tickets or len(pairs), looks=plan["looks"] or [], min_difference=row.min_difference,
-            seed=lab.ticket_seed(row) or 0,
+            seed=lab.ticket_seed(row) or 0, lower_is_better=measure.lower_is_better, unit=measure.unit,
         )
 
     # -- one side ---------------------------------------------------------------------------------------------------
@@ -407,6 +422,7 @@ class PlannerTrial:
                 disallowed_tools=denied_tools_for("planner"), web=None, closed_doors=ClosedDoors(copy.repo, plan_path),
                 ticket=str(ticket), attempt=attempt,
             )
+            req = block_of((lab.plan_of(row)["change"] or {}).get("field")).apply(req, settings)
             await asyncio.to_thread(trace_dir.mkdir, parents=True, exist_ok=True)
             await asyncio.to_thread(redactor.write_text, trace_dir / PROMPT_MD, system + PROMPT_SEPARATOR + prompt)
             writer = TraceWriter(trace_dir, redactor)
@@ -471,7 +487,7 @@ class PlannerTrial:
     async def finish(self, engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) -> tuple[str, dict[str, Any]]:
         pairs = pairs_of(row, jobs)
         if not pairs:
-            return "not_proven", {"verdict": "not_proven", "reason": "no ticket had both sides measured", "n": 0, "limit_note": LIMIT_NOTE,
+            return "not_proven", {"verdict": "not_proven", "reason": "no ticket had both sides measured", "n": 0, "limit_note": measure_of(row).limit_note,
                                   "left_out": _tickets_left_out(row), "rows": []}
         res = await asyncio.to_thread(self._judge, row, pairs)
         return res.verdict, self._result(row, jobs, pairs, res)
@@ -491,7 +507,7 @@ class PlannerTrial:
                 "a_refused_calls": ra.get("refused_calls"), "b_refused_calls": rb.get("refused_calls"),
             })
         per_side = _per_side(row, jobs, pairs)
-        return {
+        out = {
             "verdict": res.verdict, "reason": res.reason, "stopped_early": res.stopped_early, "n": res.n,
             "counts": {
                 "n": res.n, "b_better": res.b_better, "a_better": res.a_better, "equal": res.equal,
@@ -499,8 +515,11 @@ class PlannerTrial:
             },
             "mean_difference": res.mean_difference, "low": res.low, "high": res.high, "p": res.p, "limit": res.limit,
             "sides": per_side, "left_out": _tickets_left_out(row), "rows": rows, "self_check": row.self_check or None,
-            "limit_note": LIMIT_NOTE,
+            "limit_note": measure_of(row).limit_note,
         }
+        if measure_of(row).lower_is_better:  # the sign of `mean_difference` no longer says which side is ahead: say it (a stored result of file match has no key)
+            out["leans"] = res.leans
+        return out
 
 
 def _per_side(row: LabExperimentRow, jobs: list[LabJobRow], pairs: list[tuple[int, float, float]]) -> dict[str, Any]:
@@ -508,6 +527,7 @@ def _per_side(row: LabExperimentRow, jobs: list[LabJobRow], pairs: list[tuple[in
     facts = _facts(jobs)
     sides = (lab.ticket_list(row).get("planner") or {}).get("sides") or {}
     counted = {t for t, _a, _b in pairs}
+    measure = measure_of(row)
     per_side: dict[str, Any] = {}
     for s in ("a", "b"):
         mine = [f for (t, name), f in facts.items() if name == s]
@@ -526,6 +546,8 @@ def _per_side(row: LabExperimentRow, jobs: list[LabJobRow], pairs: list[tuple[in
             "refused_calls": sum(int(r.get("refused_calls") or 0) for r in done),
             "failed_tries": sum(f.failed for f in mine),
         }
+        if measure.value is not lab_blocks.file_match_value:  # the side's average of a measure that is not file match
+            per_side[s]["mean_measure"] = round(sum(measure.value(r) for r in done) / n, 6)
     return per_side
 
 
@@ -564,6 +586,7 @@ def ticket_plans(row: LabExperimentRow, jobs: list[LabJobRow], ticket: int) -> d
     if entry is None:
         raise lab.refusal(404, f"ticket {ticket} is not in experiment {row.id}", f"mifal lab show {row.id}")
     facts = _facts(jobs)
+    measure = measure_of(row)
     sides = (lab.ticket_list(row).get("planner") or {}).get("sides") or {}
     bench = entry.get("bench") or {}
     out: dict[str, Any] = {
@@ -582,6 +605,8 @@ def ticket_plans(row: LabExperimentRow, jobs: list[LabJobRow], ticket: int) -> d
             "turns": (r or {}).get("turns"), "questions": (r or {}).get("questions", 0),
             "refused_calls": (r or {}).get("refused_calls"), "error": "" if r is not None else f.error,
         }
+        if out[s] is not None and r is not None and measure.value is not lab_blocks.file_match_value:
+            out[s]["value"] = _value_of(measure, r)
     return out
 
 
@@ -592,8 +617,16 @@ def _titles(engine: Engine, numbers: list[int]) -> dict[int, str]:
         return {i.number: i.title for i in s.exec(select(IssueRow).where(col(IssueRow.number).in_(numbers))).all()}
 
 
-def _outcome(a: float, b: float) -> str:
-    d = b - a  # the exact comparison `lab_verdict` counts with
+def _value_of(measure: lab_blocks.Measure, result: dict[str, Any]) -> float | None:
+    """What a stored side result says for a measure; None when it lacks it (a read path never raises)."""
+    try:
+        return measure.value(result)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _outcome(a: float, b: float, lower_is_better: bool = False) -> str:
+    d = 0.0 - (b - a) if lower_is_better else b - a  # the exact comparison `lab_verdict` counts with
     return "better" if d > 0 else "worse" if d < 0 else "equal"
 
 
@@ -603,10 +636,11 @@ def ended_facts(engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) ->
     if row.state not in ("counted", "decided", "stopped"):
         return {"ticket_rows": None, "stopped_sides": None}
     pairs = pairs_of(row, jobs)
+    lower = measure_of(row).lower_is_better
     counted = {t: (a, b) for t, a, b in pairs}
     left = [(int(e["ticket"]), str(e["left_out"])) for e in _entries(row) if e.get("left_out")]
     titles = _titles(engine, [*counted, *(t for t, _why in left)])
-    rows = [{"ticket": t, "title": titles.get(t, ""), "a": a, "b": b, "outcome": _outcome(a, b), "left_out": None} for t, (a, b) in counted.items()]
+    rows = [{"ticket": t, "title": titles.get(t, ""), "a": a, "b": b, "outcome": _outcome(a, b, lower), "left_out": None} for t, (a, b) in counted.items()]
     rows += [{"ticket": t, "title": titles.get(t, ""), "a": None, "b": None, "outcome": None, "left_out": why} for t, why in left]
     return {"ticket_rows": rows, "stopped_sides": _per_side(row, jobs, pairs) if row.state == "stopped" and pairs else None}
 
@@ -624,6 +658,12 @@ def _sides_for_page(project: Project, row: LabExperimentRow) -> dict[str, Any] |
     return resolve(sides, load_agent_meta(project, AGENT_FILE), project)
 
 
+def measure_ref(row: LabExperimentRow) -> dict[str, Any] | None:
+    """The unit and the direction of the main measure for the page and the CLI; None when the catalog does not know it."""
+    found = lab_blocks.measure(row.main_measure)
+    return lab_blocks.ref(found) if found is not None else None
+
+
 def extras(project: Project, engine: Engine, row: LabExperimentRow) -> dict[str, Any]:
     """The fields a Planner Trial adds to its detail (docs/api/1388-lab-trial): the estimate before it runs, progress counts
     (never a measure), and the limit of the measure, always."""
@@ -632,5 +672,6 @@ def extras(project: Project, engine: Engine, row: LabExperimentRow) -> dict[str,
     jobs = lab_budget.jobs_of(engine, row.id or 0)
     return {"sides": _sides_for_page(project, row),
         "estimate": lab_estimate.for_row(project, row) if row.state in ("draft", "waiting") else None,
-        "progress": progress(row, jobs), "limit_note": LIMIT_NOTE, **ended_facts(engine, row, jobs),
+        "progress": progress(row, jobs), "limit_note": measure_of(row).limit_note, "measure": measure_ref(row),
+        **ended_facts(engine, row, jobs),
     }

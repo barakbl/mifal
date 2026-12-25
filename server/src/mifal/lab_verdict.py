@@ -1,7 +1,8 @@
 """What a Trial has shown (docs/lab.md, "The verdicts"). Code decides, not an agent.
 
 A pure function: no model, no database, no clock, no numpy. The same input and seed give the same output.
-`judge` takes the pairs of the main measure (ticket, a, b; higher is better) and says go on or stop, and why.
+`judge` takes the pairs of the main measure (ticket, a, b) and says go on or stop, and why. It works with "higher is better"
+inside: a measure where lower is better is turned around there (`lower_is_better`), and what comes out is in the measure's own sign.
 `power` says before approval how likely a real difference is found.
 """
 
@@ -36,8 +37,6 @@ LIMITS: dict[int, tuple[float, ...]] = {
     4: (0.001, 0.005, 0.014, 0.04),
 }
 DEFAULT_LOOKS = (10, 20, 30)
-# The spread (standard deviation of the difference per ticket) of the measures the Lab knows, for `power` in `lab show`.
-SPREADS: dict[str, float] = {"file_match": 0.29, "right_files": 0.29}
 
 VERDICTS = ("clear", "worse", "leaning", "no_difference_seen", "not_proven")
 
@@ -229,12 +228,30 @@ def _hopeless(diffs: Sequence[float], points: list[int], limits: Sequence[float]
     return wins < HOPELESS_SHARE * HOPELESS_RUNS
 
 
+def _same_sign(mean: float, low: float | None, high: float | None) -> tuple[float, float | None, float | None]:
+    return mean, low, high
+
+
+def _own_sign(mean: float, low: float | None, high: float | None) -> tuple[float, float | None, float | None]:
+    """The mean and its range of a measure where lower is better, back in its own sign: the range turns around, so `low <= high`."""
+    return 0.0 - mean, None if high is None else 0.0 - high, None if low is None else 0.0 - low
+
+
 def _fmt(x: float) -> str:
     return f"{x:+.3g}"
 
 
-def judge(pairs: Sequence[tuple[Any, Any, Any]], *, tickets: int, looks: Sequence[int] | None = (), min_difference: float | None = None, seed: Any = 0) -> Result:
-    """Go on or stop, and the verdict. `pairs` is `(ticket, a, b)` per ticket in run order, higher is better.
+def _unit_text(unit: str) -> str:
+    return "" if unit == "fraction" else f" {unit}"
+
+
+def judge(
+    pairs: Sequence[tuple[Any, Any, Any]], *, tickets: int, looks: Sequence[int] | None = (), min_difference: float | None = None,
+    seed: Any = 0, lower_is_better: bool = False, unit: str = "fraction",
+) -> Result:
+    """Go on or stop, and the verdict. `pairs` is `(ticket, a, b)` per ticket in run order. With `lower_is_better` the side with the
+    smaller number is the better one: the counts, the test and the verdict follow that, while `mean_difference`, `low` and `high`
+    stay B minus A in the measure's own sign (`low <= high`). `unit` ends the numbers of the reason (nothing for a fraction).
 
     A test is only made when the number of pairs equals a planned look (or `tickets`); in between it says go on.
     Bad input raises ValueError with a plain message."""
@@ -255,7 +272,7 @@ def judge(pairs: Sequence[tuple[Any, Any, Any]], *, tickets: int, looks: Sequenc
     if len(pairs) > tickets:
         raise _bad(f"{len(pairs)} pairs for a plan of {tickets} tickets")
     seen = set()
-    diffs: list[float] = []
+    diffs: list[float] = []  # B minus A, turned around when lower is better: positive always means B is better
     for item in pairs:
         try:
             ticket, a, b = item
@@ -264,13 +281,15 @@ def judge(pairs: Sequence[tuple[Any, Any, Any]], *, tickets: int, looks: Sequenc
         if ticket in seen:
             raise _bad(f"ticket {ticket!r} appears twice")
         seen.add(ticket)
-        diffs.append(_clean_number(b, f"b of ticket {ticket!r}") - _clean_number(a, f"a of ticket {ticket!r}"))
+        d = _clean_number(b, f"b of ticket {ticket!r}") - _clean_number(a, f"a of ticket {ticket!r}")
+        diffs.append(0.0 - d if lower_is_better else d)
     n = len(diffs)
     counts = dict(n=n, b_better=sum(d > 0 for d in diffs), a_better=sum(d < 0 for d in diffs), equal=sum(d == 0 for d in diffs))
     mean, low, high = _range(diffs)
+    own = _own_sign if lower_is_better else _same_sign
     if n not in points:
         nxt = next(x for x in points if x > n)
-        return Result(False, "not_proven", None, f"{n} of {tickets} tickets counted; the next look is at {nxt}, so no test yet.", **counts, mean_difference=mean, low=None, high=None, p=None, limit=None, stopped_early=False)
+        return Result(False, "not_proven", None, f"{n} of {tickets} tickets counted; the next look is at {nxt}, so no test yet.", **counts, mean_difference=own(mean, low, high)[0], low=None, high=None, p=None, limit=None, stopped_early=False)
     index = points.index(n)
     limits = LIMITS[len(points)]
     limit = limits[index]
@@ -282,17 +301,19 @@ def judge(pairs: Sequence[tuple[Any, Any, Any]], *, tickets: int, looks: Sequenc
     if not stop and mn and _hopeless(diffs, points, limits, index, mn, seed):
         stop, early = True, True
         verdict, leans = classify(p, mean, low, high, mn, limit, True)
-    rng_txt = f"{_fmt(mean)} (90% range {_fmt(low)} to {_fmt(high)})" if low is not None else f"{_fmt(mean)}"
+    shown_mean, shown_low, shown_high = own(mean, low, high)
+    u = _unit_text(unit)
+    rng_txt = f"{_fmt(shown_mean)}{u} (90% range {_fmt(shown_low)} to {_fmt(shown_high)}{u})" if low is not None else f"{_fmt(shown_mean)}{u}"
     head = f"after {n} of {tickets} tickets, B minus A is {rng_txt} and p is {p:.3g} against the limit {limit:g}"
     tail = {
-        "clear": "B is clearly better" + (f" by at least {mn:g}" if mn else ""),
+        "clear": "B is clearly better" + (f" by at least {mn:g}{u}" if mn else ""),
         "worse": "B is worse",
         "leaning": f"it leans towards {'B' if leans == 'b' else 'A'} but is not proven",
-        "no_difference_seen": f"the whole range lies within ±{(mn or 0):g}: no difference worth having",
+        "no_difference_seen": f"the whole range lies within ±{(mn or 0):g}{u}: no difference worth having",
         "not_proven": "not proven" if stop else "not decided yet, go on",
     }[verdict]
     reason = f"{head}: {tail}" + ("; stopped early because a real difference of the smallest size would rarely show as clear in the remaining tickets" if early else "") + "."
-    return Result(stop, verdict, leans, reason, **counts, mean_difference=mean, low=low, high=high, p=p, limit=limit, stopped_early=early)
+    return Result(stop, verdict, leans, reason, **counts, mean_difference=shown_mean, low=shown_low, high=shown_high, p=p, limit=limit, stopped_early=early)
 
 
 def power(tickets: int, min_difference: float, spread: float, looks: Sequence[int] | None = None, seed: Any = 0) -> float:

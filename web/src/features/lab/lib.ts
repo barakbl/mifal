@@ -63,11 +63,13 @@ const PAUSE_LINE: Record<string, string> = {
   no_runner: 'Paused, mifal cannot run this kind of experiment yet',
 }
 
-/** The name of a verdict as the guide gives it. `leaning` reads the sign of the server's `mean_difference`; it never computes one. */
+/** The name of a verdict as the guide gives it. `leaning` reads the server's `leans` (sent when lower is better), else the sign of `mean_difference`; it never computes one. */
 export function verdictName(verdict: LabVerdict, result: LabListItem['result']): string {
   switch (verdict) {
     case 'clear': return 'Clear difference'
     case 'leaning': {
+      if (result?.leans === 'a') return 'Leaning to A'
+      if (result?.leans === 'b') return 'Leaning to B'
       const d = result?.mean_difference
       return typeof d === 'number' && d > 0 ? 'Leaning to B' : typeof d === 'number' && d < 0 ? 'Leaning to A' : 'Leaning'
     }
@@ -149,7 +151,16 @@ function rawSide(change: LabChange, which: 'a' | 'b'): LabSide {
   return change.field === 'planner_effort' ? { model: null, effort: v } : { model: v, effort: null }
 }
 
-/** What differs on one side, by the field that names it: "High effort", a model name, or a model name with its effort. '' without a change. */
+/** The setting of a change this file does not know (#1460), as the server's side holds it or the plan wrote it: "max turns 20", or the bare value. */
+function ownSetting(change: LabChange, side: LabSide | undefined, which: 'a' | 'b'): string {
+  const own = Object.entries(side ?? {}).filter(([k, v]) => k !== 'model' && k !== 'effort' && v !== null && v !== undefined)
+  if (own.length > 0) return own.map(([k, v]) => `${k.replace(/_/g, ' ')} ${String(v)}`).join(', ')
+  const raw = change[which]
+  return typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean' ? String(raw) : ''
+}
+
+/** What differs on one side, by the field that names it: "High effort", a model name, or a model name with its effort. '' without a change.
+ *  A change this file does not know shows its raw value. */
 export function sideName(change: LabChange | null, sides: LabSides | null, which: 'a' | 'b'): string {
   if (!change || !change.field) return ''
   const side = sides?.[which] ?? rawSide(change, which)
@@ -157,7 +168,8 @@ export function sideName(change: LabChange | null, sides: LabSides | null, which
   switch (change.field) {
     case 'planner_effort': return effortName(side.effort)
     case 'planner_model': return model
-    default: return side.model || side.effort ? [model, lower(effortName(side.effort))].filter(Boolean).join(', ') : ''
+    case 'planner_model_effort': return side.model || side.effort ? [model, lower(effortName(side.effort))].filter(Boolean).join(', ') : ''
+    default: return ownSetting(change, sides?.[which], which)
   }
 }
 
@@ -194,9 +206,10 @@ export function looksLine(looks: number[], tickets: number | null): string {
   return `After ${list} ${all[all.length - 1] === 1 ? 'ticket' : 'tickets'}`
 }
 
-/** 0.05 -> "5 points of file match": the fraction x 100, one decimal. '' when none was set. */
-export function minDifferenceLine(min: number | null, measure: string): string {
+/** 0.05 -> "5 points of file match": the fraction x 100, one decimal. A measure with another unit is shown as it is: "0.5 minutes". '' when none was set. */
+export function minDifferenceLine(min: number | null, measure: string, unit = 'fraction'): string {
   if (min == null) return ''
+  if (unit !== 'fraction') return `${Math.round(min * 100) / 100} ${unit}`
   const points = Math.round(min * 100 * 10) / 10
   return `${plural(points, 'point', 'points')} of ${(measure || 'file_match').replace(/_/g, ' ')}`
 }

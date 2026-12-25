@@ -74,3 +74,36 @@ describe('RangeChart scale', () => {
     expect(c.text('max')).toBe('+40')
   })
 })
+
+describe('RangeChart where lower is better (#1460)', () => {
+  const MINUTES = { id: 'plan_minutes', name: 'Planning time', unit: 'minutes', direction: 'lower' } as const
+  function drawMinutes(over: Parameters<typeof labResult>[1], minDifference: number | null = 0.5) {
+    const { container } = render(<RangeChart result={labResult('clear', over)} minDifference={minDifference} selfCheck={false} measure={MINUTES} />)
+    const part = (name: string) => container.querySelector<HTMLElement>(`[data-part="${name}"]`)!
+    return { part, left: (name: string) => parseFloat(part(name).style.left), width: (name: string) => parseFloat(part(name).style.width), container }
+  }
+
+  it('keeps B better on the right: the axis runs from +5 to \u22125 and a B that is 1.5 minutes faster sits right of zero', () => {
+    const c = drawMinutes({ mean_difference: -1.5, low: -2.1, high: -0.9 })
+    expect(c.part('min').textContent).toBe('+5 minutes')
+    expect(c.part('max').textContent).toBe(`${MINUS}5 minutes`)
+    expect(c.left('dot')).toBeCloseTo(65, 5)
+    expect(c.left('bar')).toBeCloseTo(59, 5)
+    expect(c.width('bar')).toBeCloseTo(12, 5)
+    expect(c.left('band')).toBeCloseTo(45, 5)
+    expect(c.width('band')).toBeCloseTo(10, 5)
+    expect(c.container.querySelector('figcaption')!.textContent).toBe(`B is 1.5 minutes lower on average, which is better. The real difference is most likely between ${MINUS}2.1 and ${MINUS}0.9 minutes.`)
+  })
+
+  it('puts a slower B left of zero, on the side of "A better"', () => {
+    const c = drawMinutes({ mean_difference: 1.5, low: 0.9, high: 2.1 })
+    expect(c.left('dot')).toBeCloseTo(35, 5)
+    expect(c.container.querySelector('figcaption')!.textContent).toContain('which is worse')
+  })
+
+  it('stops a range beyond the scale at its end', () => {
+    const c = drawMinutes({ mean_difference: -1.5, low: -30, high: -0.9 }, null)
+    expect(c.part('min').textContent).toBe('+50 minutes')
+    expect(c.container.querySelector('[data-part="band"]')).toBeNull()
+  })
+})

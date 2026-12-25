@@ -581,6 +581,12 @@ def test_a_waiting_experiment_is_a_lab_item_with_its_budget_and_link(client, ctx
     assert got["summary"] == f"Experiment {n} waits for your approval, up to $26.00. Nothing is spent until you sign."
 
 
+def test_a_lab_item_names_the_measure_of_its_experiment(client, ctx, lab_on):
+    _experiment(ctx)
+    [got] = items(client, "lab")
+    assert got["lab"]["measure"] == {"id": "file_match", "name": "File match", "unit": "fraction", "direction": "higher"}
+
+
 def test_a_draft_is_no_lab_item(client, ctx, lab_on):
     _experiment(ctx, state="draft")
     assert items(client, "lab") == []

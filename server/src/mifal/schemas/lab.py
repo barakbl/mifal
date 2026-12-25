@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from .lab_trial import LabEstimate, LabProgress, LabSides, LabStoppedSides, LabTicketRow
+from .lab_trial import LabEstimate, LabMeasureRef, LabProgress, LabSides, LabStoppedSides, LabTicketRow
 
 
 class LabExperiment(BaseModel):
@@ -118,6 +118,8 @@ class LabExperimentDetail(LabExperiment):
     ticket_rows: list[LabTicketRow] | None = None
     #: #1422: the averages of a stopped Trial that counted a ticket; null otherwise
     stopped_sides: LabStoppedSides | None = None
+    #: #1460: the unit and the direction of the main measure of a Trial of the Planner; null for another experiment and for a measure the catalog does not know
+    measure: LabMeasureRef | None = None
 
 
 class LabDecided(LabExperimentDetail):

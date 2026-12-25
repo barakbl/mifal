@@ -329,6 +329,21 @@ describe('InboxPage Lab entries (#1424)', () => {
     expect(row.getByTestId('inbox-action')).toHaveAttribute('href', '/r/widgets/lab/13')
   })
 
+  it('words an ended experiment in the unit and direction of its measure (lower is better)', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([lab({
+      id: 'lab3', action: 'read_verdict', link: '/r/widgets/lab/14',
+      lab: {
+        experiment_id: 14, question: 'Is it faster?', budget_usd: 12, spent_usd: 3, verdict: 'leaning',
+        result: { verdict: 'leaning', n: 5, leans: 'b', mean_difference: -0.4, low: -0.9, high: 0.1 } as never, change: null, min_difference: 0.5,
+        measure: { id: 'plan_minutes', name: 'Planning time', unit: 'minutes', direction: 'lower' },
+      },
+    })]))
+    open()
+    const row = within((await screen.findAllByTestId('inbox-row'))[0])
+    expect(row.getByTestId('inbox-title')).toHaveTextContent('Verdict: leaning to B')
+    expect(row.getByTestId('inbox-summary')).toHaveTextContent('looks better by 0.4 minutes')
+  })
+
   it('makes no Lab request: the entry carries everything', async () => {
     m.getAttention.mockResolvedValue(makeAttention([lab()]))
     open()

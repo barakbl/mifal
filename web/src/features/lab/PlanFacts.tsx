@@ -91,7 +91,7 @@ export function Numbers({ e }: { e: LabExperimentDetail }) {
             label="Smallest difference worth having"
             note={measure && e.min_difference != null ? 'File match is how well the files named in the plan fit the files that were merged. 100 % is a perfect fit.' : null}
           >
-            {e.min_difference != null ? minDifferenceLine(e.min_difference, e.main_measure) : <span className="text-muted-foreground">{e.state === 'draft' ? NOT_YET : 'None was set'}</span>}
+            {e.min_difference != null ? minDifferenceLine(e.min_difference, e.main_measure, e.measure?.unit) : <span className="text-muted-foreground">{e.state === 'draft' ? NOT_YET : 'None was set'}</span>}
           </Fact>
         </>
       ) : null}

@@ -1,6 +1,6 @@
 // Attention list (#238, docs/attention.md): everything that waits for the owner
 import type { AttentionChallenger } from './challenger-screens'
-import type { LabChange, LabResult, LabVerdict } from './lab'
+import type { LabChange, LabMeasureRef, LabResult, LabVerdict } from './lab'
 
 export type AttentionKind =
   | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit' | 'manager' | 'brain_recurring' | 'stub' | 'web_access' | 'umbrella_stuck' | 'design_check' | 'challenge' | 'challenger_action' | 'tip_compare' | 'more_time' | 'lab'
@@ -46,6 +46,8 @@ export interface AttentionLab {
   result: LabResult | null
   change: LabChange | null
   min_difference: number | null
+  /** #1460: the unit and the direction of the main measure; absent or null reads as file match, higher is better */
+  measure?: LabMeasureRef | null
 }
 
 export interface AttentionItem {

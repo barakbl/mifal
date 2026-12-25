@@ -5,14 +5,14 @@ import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { featuresOn } from '@/test/features'
 import { api, HttpError } from '@/lib/api/client'
 import { OPUS, SONNET } from '@/lib/models'
-import { labDetail, labEnded, labStopped, MANY } from './fixtures'
+import { labBlocks, labDetail, labEnded, labStopped, MANY } from './fixtures'
 import LabPage from './LabPage'
 import { blank, dropKept, keptKey } from './wizardRules'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), createLabExperiment: vi.fn(), editLabExperiment: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabBlocks: vi.fn(), getLabExperiment: vi.fn(), createLabExperiment: vi.fn(), editLabExperiment: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -39,6 +39,7 @@ beforeEach(() => {
   m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
   m.getFeatures.mockResolvedValue(featuresOn('mifal-1384-lab'))
   m.getLabExperiments.mockResolvedValue(MANY)
+  m.getLabBlocks.mockResolvedValue(labBlocks())
 })
 
 /** Fill the four steps; the question and the two numbers are the only things the blank form lacks. */
@@ -139,6 +140,64 @@ describe('the wizard', () => {
     expect(b).toHaveAccessibleDescription(/A and B are the same/)
     await waitFor(() => expect(b).toHaveFocus())
   })
+
+  it('offers the choices the catalog of blocks gives: the effort and the model, with their labels (#1460)', async () => {
+    const u = user()
+    page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    await clickNext(u)
+    expect(m.getLabBlocks).toHaveBeenCalledWith('widgets')
+    expect(screen.getAllByRole('radio').filter((r) => r.getAttribute('name') === 'field').map((r) => r.closest('label')?.textContent)).toEqual(['The effort', 'The model'])
+    const labels = (name: string) => within(screen.getByLabelText(name)).getAllByRole('option').map((o) => o.textContent)
+    expect(labels('A, as it is now')).toEqual(['Low effort', 'Medium effort', 'High effort', 'Extra high effort', 'Max effort'])
+    expect(labels('Model on both sides')).toEqual(['Sonnet 5.6', 'Sonnet 5.5', 'Opus 5.6', 'Opus 5.5', 'Haiku 5.5'])
+    await u.click(screen.getByRole('radio', { name: 'The model' }))
+    expect(labels('A, as it is now')).toEqual(['Sonnet 5.6', 'Sonnet 5.5', 'Opus 5.6', 'Opus 5.5', 'Haiku 5.5'])
+    expect(labels('Effort on both sides')).toEqual(['Low effort', 'Medium effort', 'High effort', 'Extra high effort', 'Max effort'])
+  })
+
+  it('shows what it reads from the catalog, not a list of its own (#1460)', async () => {
+    const u = user()
+    m.getLabBlocks.mockResolvedValue(labBlocks({
+      changes: labBlocks().changes.map((c) => (c.id === 'planner_effort' ? { ...c, name: 'How hard', values: [{ value: 'low', label: 'Quick' }, { value: 'max', label: 'Thorough' }] } : c)),
+    }))
+    page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    await clickNext(u)
+    expect(await screen.findByRole('radio', { name: 'How hard' })).toBeInTheDocument()
+    expect(within(screen.getByLabelText('A, as it is now')).getAllByRole('option').map((o) => o.textContent).slice(0, 2)).toEqual(['Quick', 'Thorough'])
+  })
+
+  it('says the choices are loading and keeps Next off until they are here (#1460)', async () => {
+    const u = user()
+    let release: (v: ReturnType<typeof labBlocks>) => void = () => {}
+    m.getLabBlocks.mockReturnValue(new Promise((resolve) => { release = resolve }))
+    page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    await clickNext(u)
+    expect(await screen.findByTestId('wizard-choices-loading')).toHaveTextContent('Loading the choices')
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+    expect(stepOf()).toBe('Step 2 of 4')
+    await act(async () => { release(labBlocks()) })
+    expect(await screen.findByLabelText('A, as it is now')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled()
+  })
+
+  it('says the choices could not be read, and Try again reads them again (#1460)', async () => {
+    const u = user()
+    m.getLabBlocks.mockRejectedValue(new HttpError(500, 'error: blocks are not here')) // the query reads it three times before it gives up
+    page()
+    await u.type(await screen.findByLabelText('Your question'), 'Does low effort plan well?')
+    await clickNext(u)
+    const box = await screen.findByRole('alert', {}, { timeout: 9000 })
+    expect(box).toHaveTextContent('The choices could not be loaded.')
+    expect(box).toHaveTextContent('error: blocks are not here')
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+    m.getLabBlocks.mockResolvedValue(labBlocks())
+    await u.click(within(box).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByLabelText('A, as it is now')).toBeInTheDocument()
+    expect(m.getLabBlocks).toHaveBeenCalledTimes(4)
+  }, 20_000)
 
   it('saves a draft through the API, spends nothing and opens it (R28)', async () => {
     const u = user()

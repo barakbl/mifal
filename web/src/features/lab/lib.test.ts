@@ -84,6 +84,9 @@ describe('verdictName and selfCheckName', () => {
     expect(verdictName('leaning', { mean_difference: 0.045 })).toBe('Leaning to B')
     expect(verdictName('leaning', { mean_difference: -0.02 })).toBe('Leaning to A')
     expect(verdictName('leaning', null)).toBe('Leaning')
+    // lower is better: the server says the side, as a negative difference is B
+    expect(verdictName('leaning', { mean_difference: -0.4, leans: 'b' })).toBe('Leaning to B')
+    expect(verdictName('leaning', { mean_difference: 0.4, leans: 'a' })).toBe('Leaning to A')
   })
 
   it('a self-check passes only with no difference', () => {
@@ -136,6 +139,19 @@ describe('the plan in plain words (#1419)', () => {
     expect(looksLine([12, 24], 24)).toBe('After 12 and 24 tickets')
     expect(looksLine([], 20)).toBe('After 20 tickets')
     expect(looksLine([], null)).toBe('')
+  })
+
+  it('shows the raw value of a change it does not know, from the sides or from the plan (#1460)', () => {
+    const change = { field: 'plan_turns', a: 10, b: 20 }
+    const sides = { a: { model: OPUS, effort: 'high', max_turns: 10 }, b: { model: OPUS, effort: 'high', max_turns: 20 } }
+    expect(sideName(change, sides, 'b')).toBe('max turns 20')
+    expect(sideName(change, null, 'a')).toBe('10')
+    expect(sideName({ field: 'plan_flag', a: true, b: false }, null, 'b')).toBe('false')
+  })
+
+  it('writes the smallest difference in the unit of a measure that is not a fraction', () => {
+    expect(minDifferenceLine(0.5, 'plan_minutes', 'minutes')).toBe('0.5 minutes')
+    expect(minDifferenceLine(0.05, 'file_match', 'fraction')).toBe('5 points of file match')
   })
 
   it('writes the smallest difference in points, one decimal at most', () => {

@@ -1,0 +1,184 @@
+openapi: 3.1.0
+info:
+  title: Lab blocks (#1460)
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/lab/blocks:
+    get:
+      summary: The catalog of what can be replayed, changed and counted
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The catalog
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LabBlocks'}
+              example:
+                steps:
+                  - {id: planner, name: The Planner, sentence: The Planner step of an old ticket is replayed.}
+                changes:
+                  - id: planner_effort
+                    step: planner
+                    name: The effort
+                    sentence: How hard the Planner thinks.
+                    type: choice
+                    values: [{value: medium, label: Medium effort}, {value: high, label: High effort}]
+                    open: false
+                    combines: []
+                measures:
+                  - id: file_match
+                    step: planner
+                    name: File match
+                    sentence: How well the plan names the files the merged change touched.
+                    unit: fraction
+                    direction: higher
+                    spread: 0.29
+                    limit_note: File match only says whether the plan named the right files.
+        '404':
+          description: The Lab is off (reason feature_off) or no such repo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the Lab is off. next: turn on mifal-1384-lab on the Toggles page', reason: feature_off}
+  /api/repos/{repo}/lab/experiments/{experiment_id}:
+    get:
+      summary: One experiment; a Trial of the Planner gains measure (additive)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: experiment_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Only the added part is described
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  measure:
+                    oneOf:
+                      - {$ref: '#/components/schemas/LabMeasureRef'}
+                      - {type: 'null'}
+                  sides:
+                    description: A side is {model, effort} plus the settings the change names (for example max_turns); extra keys are allowed
+                    type: object
+                    additionalProperties: true
+                  result:
+                    description: A result of a measure where lower is better carries leans (a or b), the side a leaning verdict is for; mean_difference, low and high stay in the measure's own sign. The sides of a result gain mean_measure (number or null).
+                    type: [object, 'null']
+                    properties:
+                      leans: {type: [string, 'null'], enum: [a, b, null]}
+                      sides:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            mean_measure: {type: [number, 'null']}
+              example:
+                measure: {id: file_match, name: File match, unit: fraction, direction: higher}
+  /api/repos/{repo}/lab/experiments/{experiment_id}/tickets/{ticket}:
+    get:
+      summary: Both plans of one ticket; each side gains value (additive)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: experiment_id, in: path, required: true, schema: {type: integer}}
+        - {name: ticket, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Only the added part is described
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  a: {$ref: '#/components/schemas/LabTicketSideValue'}
+                  b: {$ref: '#/components/schemas/LabTicketSideValue'}
+  /api/attention:
+    get:
+      summary: The lab entry of an item gains measure (additive)
+      responses:
+        '200':
+          description: Only the added part is described
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        lab:
+                          type: [object, 'null']
+                          properties:
+                            measure:
+                              oneOf:
+                                - {$ref: '#/components/schemas/LabMeasureRef'}
+                                - {type: 'null'}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    LabTicketSideValue:
+      type: [object, 'null']
+      properties:
+        value: {type: [number, 'null'], description: What the main measure says for this side; null for file match, which has file_match}
+    LabMeasureRef:
+      type: object
+      required: [id, name, unit, direction]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        unit: {type: string}
+        direction: {type: string, enum: [higher, lower]}
+    LabBlocks:
+      type: object
+      required: [steps, changes, measures]
+      properties:
+        steps:
+          type: array
+          items:
+            type: object
+            required: [id, name, sentence]
+            properties:
+              id: {type: string}
+              name: {type: string}
+              sentence: {type: string}
+        changes:
+          type: array
+          items:
+            type: object
+            required: [id, step, name, sentence, type, values, open, combines]
+            properties:
+              id: {type: string}
+              step: {type: string}
+              name: {type: string}
+              sentence: {type: string}
+              type: {type: string, enum: [choice, number, text, on_off]}
+              values:
+                type: array
+                items:
+                  type: object
+                  required: [value, label]
+                  properties:
+                    value: {type: string}
+                    label: {type: string}
+              open: {type: boolean}
+              combines: {type: array, items: {type: string}}
+        measures:
+          type: array
+          items:
+            allOf:
+              - {$ref: '#/components/schemas/LabMeasureRef'}
+              - type: object
+                required: [step, sentence, spread, limit_note]
+                properties:
+                  step: {type: string}
+                  sentence: {type: string}
+                  spread: {type: [number, 'null']}
+                  limit_note: {type: string}

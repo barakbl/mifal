@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { labDecided, labDetail, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
+import { labBlocks, labDecided, labDetail, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
 import { rp } from './helpers'
 import { shoot } from './spec-shots'
 
@@ -46,6 +46,7 @@ async function withLab(page: Page) {
     if (r.method() !== 'GET' && p.includes('/lab/')) writes.push(`${r.method()} ${p}`)
     if (p.includes('/tickets/')) plans.push(p)
   })
+  await page.route('**/api/repos/alpha/lab/blocks', (route) => json(route, labBlocks())) // the repeat form reads the catalog too (#1460)
   await page.route(LIST, (route) => json(route, MANY))
   await page.route(DETAIL, (route) => json(route, detailOf(Number(DETAIL.exec(new URL(route.request().url()).pathname)![1]))))
   await page.route(PLANS, (route) => json(route, labTicketPlans(Number(PLANS.exec(new URL(route.request().url()).pathname)![2]))))
