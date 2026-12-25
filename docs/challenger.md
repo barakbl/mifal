@@ -294,9 +294,11 @@ The repo database (`<repo>/.mifal/mifal.db`) holds `challenges` (the record abov
 
 ## Scorecard rules
 
+The scorecard `VERSION` is 2 (#1445: `withdrawn`, new outcome rules); the findings backfill recounts the stored cards once, without opening cards.
+
 A **scorecard** is a small JSON record of one finished run, built by code with no model (`server/src/mifal/runtime/scorecard.py`) from the run's files and the repo DB. It says how much of the run was doing work again and where that started. It is the base of every run challenge. It is never built for a run in flight: a run that parks at a review is not finished.
 
-**Fields.** `result` (status, error reason); `plan` (Planner steps, questions asked and who settled each: `owner`, `coder_decides`, `skipped`, `manager`; Coder departures from the plan); `code` (Coder steps, turns, limits hit, failed checks by target, repairs, flake reruns); `review` (rounds, serious findings, which are blocking and should-fix, by reviewer, each ending `fixed`, `not_confirmed`, `raised_again`, `open_at_delivery` or `not_reached`); `merge` (CI reruns, conflict rounds); `help` (manager actions in the run's time window, inspector notes, owner reruns and send-backs from `started_by`); `money` (cost by role, the brain's bytes per prompt).
+**Fields.** `result` (status, error reason); `plan` (Planner steps, questions asked and who settled each: `owner`, `coder_decides`, `skipped`, `manager`; Coder departures from the plan); `code` (Coder steps, turns, limits hit, failed checks by target, repairs, flake reruns); `review` (rounds, serious findings, which are blocking and should-fix, by reviewer, each ending `fixed`, `not_confirmed`, `raised_again`, `withdrawn` (the reviewer dropped it and nothing changed), `open_at_delivery` (raised in the reviewer's last round) or `not_reached`); `merge` (CI reruns, conflict rounds); `help` (manager actions in the run's time window, inspector notes, owner reruns and send-backs from `started_by`); `money` (cost by role, the brain's bytes per prompt).
 
 **Rework.** Every step beyond the first attempt of its node: a second Planner step, each Coder step after the first, each review round after the first, each check run after the first, and every repair. `rework.share` is the rework cost divided by the run cost (0 when the run cost nothing). For a ticket, every run after its first (`seq` above 1) counts fully as rework (`rework.ticket_prior_runs` says how many came before).
 

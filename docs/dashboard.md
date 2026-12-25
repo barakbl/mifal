@@ -133,7 +133,7 @@ repo's `findings` table (docs/phase2.md "Findings and their outcomes").
 
 - **Sessions**: succeeded review steps. **Cost**: all the reviewer's steps, failed ones included.
 - **Findings**: raised by severity (blocking / should fix / nice to have). A nice-to-have a review loop repeats is one finding.
-- **Accepted**: `fixed` findings plus follow-ups that became a ticket (`ticket`). **Resolution**: accepted / raised.
+- **Accepted**: `fixed` findings plus follow-ups that became a ticket (`ticket`). **Resolution**: accepted / raised. `withdrawn` counts in raised, not in accepted.
 - **Cost / accepted**: the reviewer's cost divided by its accepted findings. With none accepted the API sends `null` and
   the page shows "none accepted". Resolution and "asks for changes" are `null` (shown as "–") with nothing raised, or no rounds.
 - **Asks for changes**: the share of its review rounds (sessions with a verdict) whose verdict was `request_changes`.

@@ -198,7 +198,7 @@ export interface Finding {
   /** how many rounds in a row the reviewer raised it (1 = new) */
   raised?: number
 }
-export type FindingOutcome = 'fixed' | 'raised_again' | 'open_at_delivery' | 'not_reached' | 'follow_up' | 'ticket' | 'closed' | 'duplicate_of' | 'not_confirmed'
+export type FindingOutcome = 'fixed' | 'raised_again' | 'withdrawn' | 'open_at_delivery' | 'not_reached' | 'follow_up' | 'ticket' | 'closed' | 'duplicate_of' | 'not_confirmed'
 export interface VerdictOutput {
   verdict: Verdict
   summary: string

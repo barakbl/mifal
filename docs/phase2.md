@@ -123,12 +123,17 @@ line, `outcome`, `outcome_at`, `follow_up_id`). `runtime/finding_outcomes.py` re
 (`run.json`, each reviewer's `verdict.json`, each Coder step's `diff.patch`); the engine calls it when a reviewer
 step succeeds and again when the run finishes, so repeating it is safe. A round is a succeeded step of a reviewer node;
 the next round is that node's next one. Outcomes are set by code:
-- `fixed`: a Coder step between the two rounds changed the finding's file (a finding with no file counts when a fix round
-  ran) and the same reviewer did not raise it again.
-- `raised_again`: the next round of the same reviewer has a finding with the same file and normalised summary
-  (lowercase, punctuation dropped, whitespace collapsed, first 120 characters).
-- `open_at_delivery`: no later round settled it and the run succeeded (the should-fix items listed on the PR).
-- `not_reached`: no later round settled it and the run failed, was cancelled or interrupted before a fix round.
+- `raised_again`: the next round of the same reviewer repeats it. A finding repeats an earlier one when it names it in
+  the optional `repeats` field (the number in the re-review brief's "Your previous review" list; an out-of-range value
+  is ignored), or has the same file and normalised summary (lowercase, punctuation dropped, whitespace collapsed, first
+  120 characters), or (runs without `repeats`) is about the same file and its text, without an opening such as "Still
+  not fixed:" or "Not fixed:", is close to the earlier one. A finding with such an opening that matches nothing counts
+  as repeating every serious finding of its file: when unsure, `raised_again`, not `fixed`.
+- `fixed`: not repeated, and a Coder step between the two rounds changed any file.
+- `withdrawn`: not repeated and nothing was changed in between: the reviewer dropped it. It counts as raised, but
+  neither as fixed nor as open.
+- `open_at_delivery`: raised in the reviewer's last round and the run succeeded (the should-fix items listed on the PR).
+- `not_reached`: raised in the reviewer's last round and the run failed, was cancelled or interrupted before a fix round.
 - `duplicate_of`: a failed join merged it into another reviewer's finding (the `duplicate_of` column holds
   `step_id:ordinal` of the one kept); `not_confirmed`: the "Check findings" step did not confirm it (issue #252). Both
   only apply to blocking and should-fix findings and override the outcomes above.
@@ -153,7 +158,9 @@ The run page shows the outcome next to each finding of a review step (`GET .../s
 `outcome_at` to the verdict's findings; `verdict.json` itself is not changed). A one-time background job
 (`runtime/findings_backfill.py`, setting `findings_backfill`, no agent calls) fills the table from the run folders that
 exist when the runtime starts; runs with no `run.json` or no verdict files are skipped. The dashboard's Reviewers table
-reads these rows (docs/dashboard.md).
+reads these rows (docs/dashboard.md). The job is versioned (`version` in the setting; 2 since #1445): when the rules
+change it runs once more, recomputes the rows and rebuilds the stored scorecards that exist, and opens no Challenger
+card and sends no message.
 
 **Truncation**: a tool result over 32 KB is written to `blobs/<n>.txt` (redacted) and the trace entry keeps the
 first 2 KB with `truncated: true, blob: "blobs/<n>.txt", bytes: <full size>`.

@@ -7,10 +7,11 @@ function for the run folders that exist, so live and backfilled rows agree and r
 
 Outcomes, per reviewer node and round (a round is a succeeded step of that node; the next round is the node's next one):
 - `nice_to_have`: the state of its follow-up: `follow_up` (pending), `ticket` or `closed`.
-- blocking / should-fix with a next round: the same reviewer raised it again (same file, same normalised summary) ->
-  `raised_again`; else a coder step between the two rounds changed its file -> `fixed` (a finding with no file counts
-  as fixed when a fix round ran).
-- otherwise, once the run ended: `open_at_delivery` (delivered) or `not_reached` (ended before a fix round).
+- blocking / should-fix with a next round of the same reviewer: it is repeated -> `raised_again` (a next finding names
+  it in `repeats`, or has the same file and text, or the same file and a close text once an opening like "Still not
+  fixed:" is removed); else a coder step between the two rounds changed any file -> `fixed`; else the reviewer dropped
+  it: `withdrawn` (neither fixed nor open).
+- no next round, once the run ended: `open_at_delivery` (delivered) or `not_reached` (ended before a fix round).
   A run that is still active leaves the outcome empty."""
 
 from __future__ import annotations
@@ -65,8 +66,70 @@ def changed_files(diff_patch: str) -> set[str]:
     return {_norm_file(m.group(1)) for m in _DIFF_FILE.finditer(diff_patch or "")}
 
 
-def _touches(changed: set[str], file: str) -> bool:
-    return any(c == file or c.endswith("/" + file) or file.endswith("/" + c) for c in changed)
+_SEVERITY_RANK = {"blocking": 0, "should_fix": 1, "nice_to_have": 2}
+_NOT_FIXED_OPENING = re.compile(
+    r"^\W*(?:still\s+(?:not\s+fixed|open|unfixed|not\s+addressed|missing|broken)|not\s+fixed|"
+    r"(?:partly|partially)\s+fixed|unfixed|not\s+addressed|remains?|still)\b(?:\s*\([^)]*\))?\s*[:\-\u2013\u2014]?\s*",
+    re.IGNORECASE,
+)
+
+
+def review_order(severities: Iterable[str]) -> list[int]:
+    """The indexes of a verdict's findings in the order "Your previous review" numbers them (a stable severity sort):
+    number n of that list is `findings[review_order(...)[n - 1]]`."""
+    sev = list(severities)
+    return sorted(range(len(sev)), key=lambda i: _SEVERITY_RANK.get(sev[i], 3))
+
+
+def _strip_opening(summary: str) -> tuple[str, bool]:
+    """The summary without an opening such as "Still not fixed:", and whether it had one."""
+    rest = _NOT_FIXED_OPENING.sub("", summary or "", count=1)
+    return rest, rest != (summary or "")
+
+
+def _text_close(a: str, b: str) -> bool:
+    from . import finding_merge  # imports this module
+
+    ia, ib = finding_merge.item_of(a)[0], finding_merge.item_of(b)[0]
+    if ia and ib and ia != ib:  # two different spec requirements are different problems
+        return False
+    if finding_merge.similar(a, b):
+        return True
+    wa, wb = finding_merge._content_words(a), finding_merge._content_words(b)
+    if wa and wb:
+        shared = len(wa & wb)
+        if (shared >= finding_merge.ACCEPTED_MIN_SHARED
+                and shared / min(len(wa), len(wb)) >= finding_merge.ACCEPTED_OVERLAP
+                and shared / max(len(wa), len(wb)) >= finding_merge.ACCEPTED_OVERLAP_LARGER):
+            return True
+    return bool(ia and ia == ib)
+
+
+def _repeated(findings: list[dict[str, Any]], nxt: list[dict[str, Any]]) -> set[int]:
+    """The indexes of `findings` that a finding of the next round repeats."""
+    order = review_order(str(f.get("severity") or "") for f in findings)
+    hit: set[int] = set()
+    for g in nxt:
+        gfile, gsum = _norm_file(g.get("file")), str(g.get("summary") or "")
+        rep = g.get("repeats")
+        if isinstance(rep, int) and not isinstance(rep, bool) and 1 <= rep <= len(order):
+            hit.add(order[rep - 1])
+            continue
+        gkey = normalise(gsum)
+        gtext, opened = _strip_opening(gsum)
+        matched = False
+        for i, f in enumerate(findings):
+            fsum = str(f.get("summary") or "")
+            if _norm_file(f.get("file")) != gfile:
+                continue
+            if normalise(fsum) == gkey or (_text_close(_strip_opening(fsum)[0], gtext)):
+                hit.add(i)
+                matched = True
+        if opened and not matched:  # "still not fixed" about something we cannot match: unsure means raised again
+            for i, f in enumerate(findings):
+                if _norm_file(f.get("file")) == gfile and str(f.get("severity") or "") != "nice_to_have":
+                    hit.add(i)
+    return hit
 
 
 def _read_text(path: Path) -> str | None:
@@ -106,7 +169,7 @@ def compute(
     steps = sorted(record.steps, key=lambda s: s.index)
     coder_changes: list[tuple[int, set[str]]] = []
     for s in steps:
-        if s.role == "coder" and s.status == "succeeded":
+        if s.role == "coder":
             patch = _read_text(paths.step_dir(record.ticket, record.seq, s.id) / DIFF_PATCH)
             coder_changes.append((s.index, changed_files(patch) if patch else set()))
 
@@ -124,10 +187,8 @@ def compute(
         seen_nice: set[tuple[str, str]] = set()
         for n, (step, findings) in enumerate(node_rounds):
             nxt = node_rounds[n + 1] if n + 1 < len(node_rounds) else None
-            raised_next = (
-                {(_norm_file(f.get("file")), normalise(str(f.get("summary") or ""))) for f in nxt[1]} if nxt else set()
-            )
-            fix_files = [c for idx, c in coder_changes if nxt and step.index < idx < nxt[0].index]
+            repeated = _repeated(findings, nxt[1]) if nxt else set()
+            changed = bool(nxt) and any(c for idx, c in coder_changes if step.index < idx < nxt[0].index)
             for ordinal, f in enumerate(findings):
                 severity = str(f.get("severity") or "")
                 summary = str(f.get("summary") or "").strip()
@@ -141,10 +202,8 @@ def compute(
                     hit = follow_ups.get((step.node_name, summary[:FOLLOW_UP_MAX]))
                     follow_up_id = hit[0] if hit else None
                     outcome = _FOLLOW_UP_OUTCOME.get(hit[1], "follow_up") if hit else "follow_up"
-                elif nxt is not None and key in raised_next:
-                    outcome = "raised_again"
-                elif nxt is not None and fix_files and (not file or any(_touches(c, file) for c in fix_files)):
-                    outcome = "fixed"
+                elif nxt is not None:
+                    outcome = "raised_again" if ordinal in repeated else ("fixed" if changed else "withdrawn")
                 else:
                     outcome = end  # type: ignore[assignment]
                 line = f.get("line")

@@ -104,7 +104,7 @@ def test_a_pass_after_three_review_rounds(paths, engine):
     assert card["rework"]["cost_usd"] == 4.0 and card["rework"]["share"] == round(4 / 7, 4)
     assert card["rework_origin"] == "code"
     findings = card["review"]["serious_findings"]["Code review"]
-    assert findings["total"] == 2 and findings["not_reached"] + findings["open_at_delivery"] + findings["fixed"] + findings["raised_again"] == 2
+    assert findings["total"] == 2 and findings["not_reached"] + findings["open_at_delivery"] + findings["fixed"] + findings["raised_again"] + findings["withdrawn"] == 2
 
 
 def test_a_failure_on_a_limit(paths, engine):

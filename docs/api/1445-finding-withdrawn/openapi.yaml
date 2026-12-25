@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: Finding outcomes, withdrawn and repeats
+  version: 1.0.0
+paths:
+  /api/repos/{repo}/runs/{ticket}/{seq}/steps/{step_id}:
+    get:
+      summary: Step detail; verdict findings may carry repeats and the outcome withdrawn
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: ticket, in: path, required: true, schema: {type: string}}
+        - {name: seq, in: path, required: true, schema: {type: integer}}
+        - {name: step_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The step. The other step fields are unchanged; only the finding fields changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [step]
+                properties:
+                  step: {type: object}
+                  output: {type: [string, 'null']}
+                  result: {type: [object, 'null']}
+                  diff_files: {type: [array, 'null'], items: {type: object}}
+                  trace_lines: {type: integer}
+                  planner: {type: [object, 'null']}
+                  research: {type: [array, 'null'], items: {type: object}}
+                  review: {type: [object, 'null']}
+                  findings_check: {type: [object, 'null']}
+                  verdict:
+                    type: [object, 'null']
+                    properties:
+                      findings:
+                        type: array
+                        items:
+                          type: object
+                          required: [severity, summary]
+                          properties:
+                            severity: {type: string, enum: [blocking, should_fix, nice_to_have]}
+                            summary: {type: string}
+                            repeats:
+                              type: [integer, 'null']
+                              description: Number of the finding in the previous review that this one repeats.
+                            outcome:
+                              type: [string, 'null']
+                              enum: [fixed, raised_again, open_at_delivery, not_reached, follow_up, ticket, closed, duplicate_of, not_confirmed, withdrawn, null]
+              example:
+                step: {id: 05-code-review}
+                verdict:
+                  findings:
+                    - {severity: should_fix, summary: 'Still not fixed: the retry is unbounded', repeats: 1, outcome: withdrawn}

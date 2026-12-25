@@ -45,6 +45,9 @@ class Finding(BaseModel):
     file: str | None = None
     line: int | None = None
     fix: str | None = None
+    #: the number of the finding in "Your previous review" (the re-review brief) that this one repeats; optional so old
+    #: verdicts load
+    repeats: int | None = None
     #: the rank of a `nice_to_have` (optional so old verdicts load): impact, rough effort and a short category word
     impact: FollowUpImpact | None = None
     effort: FollowUpEffort | None = None
@@ -57,7 +60,7 @@ class Finding(BaseModel):
     #: what backs the claim: `path:line`, `cmd → result`, or a `tr:<id>` trace reference
     evidence: list[str] = Field(default_factory=list)
     #: what happened to it (docs/phase2.md "Findings and their outcomes"); set by the step detail API, never stored in
-    #: verdict.json: fixed | raised_again | open_at_delivery | not_reached | follow_up | ticket | closed
+    #: verdict.json: fixed | raised_again | withdrawn | open_at_delivery | not_reached | follow_up | ticket | closed
     outcome: str | None = None
     outcome_at: str | None = None
     #: how many rounds in a row this reviewer raised the problem (1 = new); set by the Coder brief and the step detail

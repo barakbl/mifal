@@ -111,7 +111,7 @@ def _serious_open(card: dict[str, Any]) -> int:
     """Serious findings of the run that were not a false alarm."""
     total = 0
     for slot in (card.get("review", {}).get("serious_findings") or {}).values():
-        total += int(slot.get("total", 0)) - int(slot.get("not_confirmed", 0))
+        total += int(slot.get("total", 0)) - int(slot.get("not_confirmed", 0)) - int(slot.get("withdrawn", 0))
     return total
 
 

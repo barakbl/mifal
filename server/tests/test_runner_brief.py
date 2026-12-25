@@ -486,3 +486,12 @@ def test_the_planner_brief_lists_only_overlapping_tickets_and_leaves_the_api_out
     assert "- #60 " not in small_text and "\n## Current API and conventions\n" not in small_text
     assert "\n## Current API and conventions\n" in big_text
     assert len(small_text) <= 0.75 * len(big_text)
+
+
+def test_a_re_review_brief_numbers_the_previous_findings_by_severity_and_asks_for_repeats(project: Project, tmp_path: Path) -> None:
+    prev = [Finding(severity="nice_to_have", summary="Nice one", file="n.py"),
+            Finding(severity="blocking", summary="Blocking one", file="b.py")]
+    base = make_ctx(project, tmp_path, role="reviewer", review_diff="diff --git a/a b/a\n")
+    brief = build_brief(_as_reviewer(base, "Code review", "You are the **Code reviewer**.", previous_findings=prev))
+    assert "set its `repeats` to that number" in brief.prompt
+    assert brief.prompt.index("1. **blocking**") < brief.prompt.index("2. **nice_to_have**")
