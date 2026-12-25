@@ -1,0 +1,86 @@
+openapi: 3.1.0
+info:
+  title: mifal Lab, one experiment as a PDF
+  version: '1446'
+  description: >-
+    Only an addition to docs/api/1385-lab-experiments. Read-only: nothing is stored and no model is called. The PDF shows the
+    experiment as it is at that moment, always light, with all five stages open. One PDF is made at a time.
+paths:
+  /api/repos/{repo}/lab/experiments/{experiment_id}/pdf:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: mifal}
+      - name: experiment_id
+        in: path
+        required: true
+        description: The example does not exist on purpose, so a check of the examples gets the 404 and starts no browser
+        schema: {type: integer}
+        example: 999999
+    get:
+      summary: The page of one experiment as an A4 PDF, in every state
+      responses:
+        '200':
+          description: The PDF, as a download named experiment-<id>.pdf
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+              example: attachment; filename="experiment-14.pdf"
+            Cache-Control:
+              schema: {type: string}
+              example: no-store
+            X-Content-Type-Options:
+              schema: {type: string}
+              example: nosniff
+          content:
+            application/pdf:
+              schema: {type: string, contentMediaType: application/pdf}
+              example: '%PDF-1.4 (binary)'
+        '404':
+          description: No such experiment in this repo (lab_refused), or the Lab is off (feature_off)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                no_experiment:
+                  value: {detail: 'error: no experiment 999999. next: mifal lab list', reason: lab_refused}
+                off:
+                  value: {detail: 'error: the Lab is off. next: turn on mifal-1384-lab on the Toggles page', reason: feature_off}
+        '409':
+          description: Another PDF was still being made after 60 seconds
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: another PDF is still being made. next: try again in a minute', reason: pdf_busy}
+        '502':
+          description: The page showed an error, or Chromium failed
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the page of experiment 14 could not be printed. next: open the experiment, then try again', reason: pdf_failed}
+        '503':
+          description: Chromium is missing, the web UI is not built, or the server is stopping
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                chromium_missing:
+                  value: {detail: 'error: Chromium is not installed. next: install the browser with `python -m playwright install chromium`', reason: chromium_missing}
+                no_ui:
+                  value: {detail: 'error: the web UI is not built. next: scripts/build.sh', reason: no_ui}
+                server_stopping:
+                  value: {detail: 'error: mifal is stopping. next: try again when it is back', reason: server_stopping}
+        '504':
+          description: The PDF took longer than 60 seconds
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: the PDF was not ready after 60 seconds. next: try again', reason: pdf_timeout}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string, description: 'One line, error: ... next: ...'}
+        reason:
+          type: string
+          enum: [feature_off, lab_refused, pdf_busy, pdf_failed, chromium_missing, no_ui, server_stopping, pdf_timeout]

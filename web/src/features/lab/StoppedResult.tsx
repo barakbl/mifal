@@ -1,5 +1,6 @@
 import type { LabExperimentDetail } from '@/lib/api/types'
 import { RepeatAction } from './DecisionBlock'
+import { ScreenOnly } from './print'
 import { countedRows, leftOutRows } from './result'
 import { SideTable } from './VerdictResult'
 
@@ -46,9 +47,11 @@ export function StoppedResult({ repo, e }: { repo: string; e: LabExperimentDetai
       <SideTable e={e} sides={e.stopped_sides ?? undefined} />
       {e.stopped_sides && limit ? <p data-testid="verdict-limit" className="text-sm text-muted-foreground">{limit}</p> : null}
       {e.mode === 'trial' ? (
-        <section className="grid gap-3 border-t pt-5" data-testid="stopped-repeat">
-          <RepeatAction repo={repo} id={e.id} />
-        </section>
+        <ScreenOnly>
+          <section className="grid gap-3 border-t pt-5" data-testid="stopped-repeat">
+            <RepeatAction repo={repo} id={e.id} />
+          </section>
+        </ScreenOnly>
       ) : null}
     </div>
   )

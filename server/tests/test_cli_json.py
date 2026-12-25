@@ -118,6 +118,10 @@ class FakeBoardClient:
             return {"ideas": [{"id": 4, "title": "Dark mode", "maturity": "spark", "tags": ["ui"]}], "starter_tags": ["ui"]}
         raise AssertionError(path)
 
+    def get_bytes(self, path: str, timeout: float) -> bytes:
+        assert path == "/lab/experiments/3/pdf"
+        return b"%PDF-1.4 fake"
+
     def get_global(self, path: str) -> Any:
         assert path.startswith("/api/time-report")
         return {"tickets": [{"number": 9, "title": "Done", "pr": 12}]}
@@ -314,6 +318,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["lab", "stop", "3", "--reason", "too costly"], {"ok": True, "id": 3}),
         (["lab", "decide", "3", "adopted", "--note", "good"], {"ok": True, "id": 3, "state": "decided", "warnings": ["not confirmed"]}),
         (["lab", "try-box", "--dry-run"], {"dry_run": True}),
+        (["lab", "pdf", "3", "--output", str(root / "experiment-3.pdf")], {"ok": True, "id": 3, "path": str(root / "experiment-3.pdf"), "bytes": 13}),
         (["triage", "list"], {"items": [{"number": 7}]}),
         (["triage", "set", "7", "--board", "default"], {"ok": True, "ticket": 7, "board": "default", "priority": "normal"}),
         (["triage", "apply", "7"], {"ok": True, "applied": [7], "skipped": []}),

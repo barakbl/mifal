@@ -449,3 +449,20 @@
 @media (prefers-reduced-motion: reduce) {
   [data-focus-flash] { animation: none; outline: 2px solid var(--brand); outline-offset: 3px; }
 }
+
+/* The print view of an experiment (`?print=1`, features/lab/print.tsx): the page as the server prints it to an A4 PDF. Colours of
+   backgrounds and the chart are printed; long words wrap; a stage title is not left at the foot of a page; a table row, a ticket row,
+   the chart and a fact are not split over two pages. The review sheet clips its corners, which would cut a page: it breaks instead. */
+html:has([data-print-root]), body:has([data-print-root]) { background: #fff; }
+[data-print-root] {
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+  overflow-wrap: anywhere;
+  /* the margins of the sheet hold the space round the page: no padding of its own at the top and the foot (a foot that spills makes a blank page) */
+  & [data-testid="lab-pane"] { padding-block: 0; }
+  & h3, & h4 { break-after: avoid; }
+  & tr, & li[data-testid="ticket-row"], & [data-testid="verdict-result"] > *, & figure, & dl > div, & [data-testid="lab-review"] > div, & [data-testid^="ticket-plan-"] {
+    break-inside: avoid;
+  }
+  & [data-testid="lab-review"] { overflow: visible; }
+}

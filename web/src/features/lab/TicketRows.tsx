@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { ErrorBox } from './ErrorBox'
 import { useTicketPlans } from './hooks'
 import { sideName } from './lib'
+import { usePrint } from './print'
 import { minutes, OUTCOME_WORDS, percent, rowsLine } from './result'
 
 /** B better: bold. Equal: muted. B worse: bold red (R102). */
@@ -91,10 +92,39 @@ function Plans({ repo, e, row }: { repo: string; e: LabExperimentDetail; row: La
   )
 }
 
+/** What a row says: the ticket and its title, then "Left out" or both sides and the outcome. The button of the page and the print row share it. */
+function RowText({ row }: { row: LabTicketRow }) {
+  return (
+    <span className="min-w-0 flex-1 md:flex md:items-baseline md:gap-6">
+      <span className="block min-w-0 md:flex-1 [overflow-wrap:anywhere]">
+        <span className="tabular-nums text-muted-foreground">#{row.ticket}</span>{row.title ? ` ${row.title}` : ''}
+      </span>
+      {row.left_out || row.outcome === null ? (
+        <span data-testid="ticket-left-out" className="mt-1 block text-muted-foreground md:mt-0 md:w-[15rem] md:shrink-0">Left out</span>
+      ) : (
+        <span className="mt-1 flex gap-4 tabular-nums md:mt-0 md:shrink-0">
+          <span className="md:w-16">A {percent(row.a ?? undefined)}</span>
+          <span className="md:w-16">B {percent(row.b ?? undefined)}</span>
+          <span data-testid="ticket-outcome" data-outcome={row.outcome} className={cn('md:w-20', OUTCOME_CLASS[row.outcome])}>{OUTCOME_WORDS[row.outcome]}</span>
+        </span>
+      )}
+    </span>
+  )
+}
+
 function TicketRow({ repo, e, row }: { repo: string; e: LabExperimentDetail; row: LabTicketRow }) {
+  const print = usePrint()
   const [open, setOpen] = useState(false)
   const panel = useId()
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon
+  if (print) {
+    // the two plans of a ticket stay closed in the PDF; the row is its text
+    return (
+      <li data-testid="ticket-row" data-ticket={row.ticket} data-left-out={row.left_out ? '' : undefined} className="border-b last:border-b-0">
+        <div className="flex w-full items-start gap-3 py-3 text-left"><RowText row={row} /></div>
+      </li>
+    )
+  }
   return (
     <li data-testid="ticket-row" data-ticket={row.ticket} data-left-out={row.left_out ? '' : undefined} className="border-b last:border-b-0">
       <button
@@ -106,20 +136,7 @@ function TicketRow({ repo, e, row }: { repo: string; e: LabExperimentDetail; row
         onClick={() => setOpen((o) => !o)}
         className="flex min-h-11 w-full items-start gap-3 rounded-md py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <span className="min-w-0 flex-1 md:flex md:items-baseline md:gap-6">
-          <span className="block min-w-0 md:flex-1 [overflow-wrap:anywhere]">
-            <span className="tabular-nums text-muted-foreground">#{row.ticket}</span>{row.title ? ` ${row.title}` : ''}
-          </span>
-          {row.left_out || row.outcome === null ? (
-            <span data-testid="ticket-left-out" className="mt-1 block text-muted-foreground md:mt-0 md:w-[15rem] md:shrink-0">Left out</span>
-          ) : (
-            <span className="mt-1 flex gap-4 tabular-nums md:mt-0 md:shrink-0">
-              <span className="md:w-16">A {percent(row.a ?? undefined)}</span>
-              <span className="md:w-16">B {percent(row.b ?? undefined)}</span>
-              <span data-testid="ticket-outcome" data-outcome={row.outcome} className={cn('md:w-20', OUTCOME_CLASS[row.outcome])}>{OUTCOME_WORDS[row.outcome]}</span>
-            </span>
-          )}
-        </span>
+        <RowText row={row} />
         <Chevron aria-hidden className="mt-1 size-4 shrink-0" />
       </button>
       <div id={panel} hidden={!open} className={cn(open && 'pb-4')}>
@@ -131,12 +148,13 @@ function TicketRow({ repo, e, row }: { repo: string; e: LabExperimentDetail; row
 
 /** "Tickets and their plans": one row per ticket of an ended Trial, counted first, then left out; a row opens both plans (R38, R103, R105). */
 export function TicketRows({ repo, e }: { repo: string; e: LabExperimentDetail }) {
+  const print = usePrint()
   const rows = e.ticket_rows ?? []
   if (rows.length === 0) return null
   return (
     <section className="grid gap-2 border-t pt-5" data-testid="verdict-tickets">
       <h4 className="font-semibold">Tickets and their plans</h4>
-      <p className="text-sm text-muted-foreground">{rowsLine(rows)} Open a ticket to compare both plans.</p>
+      <p className="text-sm text-muted-foreground">{rowsLine(rows)}{print ? '' : ' Open a ticket to compare both plans.'}</p>
       <ul className="mt-2 border-t" aria-label="Tickets">
         {rows.map((row) => <TicketRow key={row.ticket} repo={repo} e={e} row={row} />)}
       </ul>

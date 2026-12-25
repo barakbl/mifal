@@ -7,6 +7,7 @@ import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ErrorBox } from './ErrorBox'
 import { DECISION_HINT, DECISIONS, decisionText, decisionTitle, formatLabDate, REPEAT_HINT } from './lib'
+import { usePrint } from './print'
 import { RadioCards, TextAreaField } from './WizardFields'
 
 const BTN = 'h-9 px-3 max-md:h-11 pointer-coarse:h-11'
@@ -39,6 +40,7 @@ export function RepeatLink({ repo, id, busy }: { repo: string; id: number; busy?
 
 /** The Repeat link with its hint under it. */
 export function RepeatAction({ repo, id, hint = REPEAT_HINT, busy }: { repo: string; id: number; hint?: string; busy?: boolean }) {
+  if (usePrint()) return null
   return (
     <div className="grid justify-items-start gap-2">
       <RepeatLink repo={repo} id={id} busy={busy} />
@@ -100,6 +102,7 @@ function writtenOn(e: LabExperimentDetail): string {
  * (no editable choice), a self-check has nothing to decide. All three can repeat the experiment on other tickets.
  */
 export function DecisionBlock({ repo, e, decide }: { repo: string; e: LabExperimentDetail; decide: DecideMoves }) {
+  const print = usePrint()
   if (e.self_check) {
     return (
       <section className="grid gap-3 border-t pt-5" data-testid="self-check-note">
@@ -111,6 +114,7 @@ export function DecisionBlock({ repo, e, decide }: { repo: string; e: LabExperim
   }
   if (e.mode !== 'trial') return null
   if (e.state === 'counted') {
+    if (print) return null // the form to decide is an action: an undecided Trial has nothing to print
     return (
       <section className="grid gap-3 border-t pt-5" data-testid="decision-block" data-decision="open">
         <DecisionForm repo={repo} e={e} decide={decide} />

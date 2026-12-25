@@ -6,6 +6,7 @@ import type { LabExperimentDetail, LabListItem } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { formatLabDate, comparisonLine, estimateLine, missingWords, startLine } from './lib'
 import { Hypotheses, Known, Numbers, TheChange } from './PlanFacts'
+import { ScreenOnly, usePrint } from './print'
 
 const BTN = 'h-9 px-3 max-md:h-11 pointer-coarse:h-11'
 
@@ -18,17 +19,21 @@ export function DraftApproval({ repo, e, onMove, pending, error }: { repo: strin
       {gaps.length === 0 ? (
         <>
           <p className="text-muted-foreground">A draft spends nothing. You see the cost once more before you sign.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button id="ask-approval" type="button" onClick={onMove} disabled={pending} className={BTN}>Move to approval</Button>
-            <Link id="edit-draft" data-action="edit-draft" to={edit} className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-background px-3 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 pointer-coarse:h-11">Edit draft</Link>
-          </div>
+          <ScreenOnly>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button id="ask-approval" type="button" onClick={onMove} disabled={pending} className={BTN}>Move to approval</Button>
+              <Link id="edit-draft" data-action="edit-draft" to={edit} className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-background px-3 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 pointer-coarse:h-11">Edit draft</Link>
+            </div>
+          </ScreenOnly>
         </>
       ) : (
         <>
           <p className="text-muted-foreground">Still missing: {missingWords(gaps)}. A draft spends nothing.</p>
-          <div className="mt-3">
-            <Link id="finish-draft" data-action="edit-draft" to={edit} className="inline-flex h-9 items-center justify-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground outline-none hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 pointer-coarse:h-11">Finish the draft</Link>
-          </div>
+          <ScreenOnly>
+            <div className="mt-3">
+              <Link id="finish-draft" data-action="edit-draft" to={edit} className="inline-flex h-9 items-center justify-center rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground outline-none hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 max-md:h-11 pointer-coarse:h-11">Finish the draft</Link>
+            </div>
+          </ScreenOnly>
         </>
       )}
       {error ? <p role="alert" data-testid="lab-move-error" className="mt-3 font-mono text-xs break-words text-destructive [overflow-wrap:anywhere]">{error}</p> : null}
@@ -48,6 +53,7 @@ export function WaitingApproval({ e, items, onNotNow, onApprove, pending, error 
   pending: boolean
   error: string
 }) {
+  const print = usePrint()
   const [confirming, setConfirming] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const approveRef = useRef<HTMLButtonElement>(null)
@@ -67,7 +73,7 @@ export function WaitingApproval({ e, items, onNotNow, onApprove, pending, error 
   }
   const amount = e.budget_usd == null ? '—' : formatCost(e.budget_usd)
 
-  if (confirming) {
+  if (confirming && !print) {
     const compare = comparisonLine(e)
     const tickets = e.tickets
     const est = e.estimate && e.estimate.usd != null ? ` The estimate is ${estimateLine(e.estimate).replace(/^About /, '')}.` : ''
@@ -111,11 +117,13 @@ export function WaitingApproval({ e, items, onNotNow, onApprove, pending, error 
           <p className="text-2xl font-bold tabular-nums sm:text-3xl" data-testid="lab-max-spend">{amount}</p>
         </div>
         <p className="mt-2 text-sm text-muted-foreground">mifal stops the experiment before it goes over this amount.</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button id="approve" ref={approveRef} type="button" onClick={() => setConfirming(true)} className={BTN}>Approve and sign</Button>
-          <Button id="not-now" type="button" variant="outline" onClick={onNotNow} className={BTN}>Not now</Button>
-        </div>
-        <p className="mt-3 text-sm text-muted-foreground">Not now leaves it waiting for you. Nothing is spent.</p>
+        <ScreenOnly>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button id="approve" ref={approveRef} type="button" onClick={() => setConfirming(true)} className={BTN}>Approve and sign</Button>
+            <Button id="not-now" type="button" variant="outline" onClick={onNotNow} className={BTN}>Not now</Button>
+          </div>
+          <p className="mt-3 text-sm text-muted-foreground">Not now leaves it waiting for you. Nothing is spent.</p>
+        </ScreenOnly>
       </div>
     </div>
   )

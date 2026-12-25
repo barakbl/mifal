@@ -153,6 +153,7 @@ def create_app(
         watchdog.start()
         app.state.watchdog = watchdog
         app.state.stopping = asyncio.Event()
+        app.state.lab_pdf_lock = asyncio.Lock()
         install_server_exit_hook()
         await hub.start()
         try:
@@ -169,6 +170,7 @@ def create_app(
     app.state.hub = hub
     app.state.web_dist = dist
     app.state.stopping = asyncio.Event()
+    app.state.lab_pdf_lock = asyncio.Lock()  # one PDF of the Lab at a time (lab_pdf.py)
 
     app.add_middleware(
         CORSMiddleware,

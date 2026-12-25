@@ -1,6 +1,7 @@
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { usePrint } from './print'
 
 export type StepKind = 'done' | 'current' | 'next'
 
@@ -61,14 +62,20 @@ export function Step({ id, title, kind, date, summary, defaultOpen = false, chil
 function StepBody({ id, title, kind, date, summary, defaultOpen, children }: {
   id: string; title: string; kind: StepKind; date?: string; summary?: ReactNode; defaultOpen: boolean; children?: ReactNode
 }) {
+  const print = usePrint()
   const [open, setOpen] = useState(defaultOpen)
   const panel = useId()
-  const folds = kind !== 'next'
+  const folds = kind !== 'next' && !print
   const showBody = folds ? open : true
   return (
     <StepShell id={id} kind={kind}>
-      <h3 className={cn('text-base leading-6 font-semibold', kind === 'next' && 'text-muted-foreground')}>
-        {folds ? (
+      <h3 className={cn('text-base leading-6 font-semibold', kind === 'next' && 'text-muted-foreground', print && 'flex items-baseline gap-3')}>
+        {print ? (
+          <>
+            <span><span className="sr-only">{WORD[kind]}: </span>{title}</span>
+            {date ? <span className="ml-auto text-sm font-normal text-muted-foreground tabular-nums">{date}</span> : null}
+          </>
+        ) : folds ? (
           <button
             type="button"
             aria-expanded={open}
@@ -84,7 +91,7 @@ function StepBody({ id, title, kind, date, summary, defaultOpen, children }: {
           <><span className="sr-only">{WORD[kind]}: </span>{title}</>
         )}
       </h3>
-      {summary && (!folds || !open) ? <p data-testid={`lab-summary-${id}`} className="text-base text-muted-foreground">{summary}</p> : null}
+      {summary && (kind === 'next' || (!print && !open)) ? <p data-testid={`lab-summary-${id}`} className="text-base text-muted-foreground">{summary}</p> : null}
       {children ? <div id={panel} hidden={!showBody} className={cn(showBody && 'mt-3')}>{children}</div> : null}
     </StepShell>
   )

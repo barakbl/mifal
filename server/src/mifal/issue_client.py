@@ -105,22 +105,29 @@ class Client:
         """GET a path outside the repo prefix, e.g. `/api/time-report?last=5`."""
         return self._send("GET", f"{self.base}{path}", None)
 
-    def _send(self, method: str, url: str, body: Any) -> Any:
+    def _open(self, method: str, url: str, body: Any, accept: str, timeout: float) -> bytes:
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Accept", "application/json")
+        req.add_header("Accept", accept)
         if os.environ.get("MIFAL_AGENT") == "1":
             req.add_header("X-Mifal-Agent", "1")  # the server refuses the owner-only routes of the Challenger
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=REQUEST_TIMEOUT_S) as resp:
-                raw = resp.read()
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
         except urllib.error.HTTPError as exc:
             raise _api_error(exc) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise ServerUnreachable(str(getattr(exc, "reason", exc)), self.base) from exc
+
+    def _send(self, method: str, url: str, body: Any) -> Any:
+        raw = self._open(method, url, body, "application/json", REQUEST_TIMEOUT_S)
         return json.loads(raw) if raw else None
+
+    def get_bytes(self, path: str, timeout: float) -> bytes:
+        """GET a path of the repo and return the body as it is (a file, e.g. a PDF). `timeout` is the wait for the answer, in seconds."""
+        return self._open("GET", self._url(path), None, "application/pdf", timeout)
 
     def get(self, path: str) -> Any:
         return self.request("GET", path)

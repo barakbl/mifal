@@ -555,6 +555,34 @@ in it is kept under its own key (`repeat.ID`), apart from the blank form. What i
 
 The server refuses to replicate a stopped Trial and a self-check, which is why those two become new drafts; the Lab picks the least-used tickets first.
 
+### Export to PDF (#1446)
+
+The page of one experiment has **Export to PDF** beside its number and state, in every state (draft, waiting, running, paused, counted, decided,
+stopped). `mifal lab pdf N` gives the same file. Both call `GET /api/repos/{repo}/lab/experiments/{id}/pdf`; there is one way to make it, on the server,
+and no second layout written by hand, so the PDF cannot drift from the page.
+
+- **How.** The server opens the experiment's own page with `?print=1` (`/r/<repo>/lab/<N>?print=1`) in the Chromium that makes the design shots
+  (`design_shots.py`) and prints it: A4 portrait, 14 mm margins, scale 0.8 (about 860 CSS px, so the desktop layout applies), backgrounds and the chart
+  printed. The print view is the page's own components with a print context (`web/src/features/lab/print.tsx`).
+- **What is in it.** The question, number and state, and all five stages **open** (Question, Plan, Approval, Run, Verdict) with their dates and titles, no fold arrows.
+  Left out: the app's header, the tab bar, the list, "All experiments", every button and form (Approve, Stop, Decide, Repeat, Export), and the sentences
+  that only explain such an action ("Not now leaves it waiting for you", "Open a ticket to compare both plans.", the Repeat hint, the hint under the larger-budget
+  button). What was decided and why stays, as text. The two plans of a ticket stay closed; the table of tickets is in the PDF. Nothing is added that the page
+  does not have (no cover, logo or footer).
+- **Always light.** The server prints in a fresh light browser context, so the PDF is light also when the app or the system is dark, and the open page is not touched.
+- **As it is now.** A running experiment shows its progress so far. Exporting is read-only, starts no model call and stores nothing.
+- **Care.** The server opens only its own socket's address (its port, its bind host, never the request's `Host`), and a guard aborts every other origin and every
+  method but GET and HEAD. It waits for the page's own sign (`data-print-state="ready"`), never a fixed time. One PDF is made at a time: a second request waits up to
+  60 s (then 409 `pdf_busy`), one PDF may take 60 s (504 `pdf_timeout`).
+- **Errors** are `error: ... next: ...` with a `reason`: 404 `feature_off` and `lab_refused` (no such experiment, or one of another repo), 409 `pdf_busy`, 502 `pdf_failed`,
+  503 `chromium_missing` (`next:` is the install command), `no_ui` (`next: scripts/build.sh`) and `server_stopping`, 504 `pdf_timeout`. The page shows the server's words and "Try again".
+- **CLI.** `mifal lab pdf N [--output FILE] [--force] [--dry-run] [--json]`. Without `--output` it writes `experiment-N.pdf` in the current folder and prints the path. A file that
+  exists is refused (exit 5, before the server is asked) without `--force`; the file is written beside the target and moved into place. A Lab error of status 500 or more exits 1.
+  `--json` prints `{schema, ok, id, path, bytes}`.
+
+Tests: `server/tests/test_lab_pdf.py` (route, errors, lock, guard), `test_lab_pdf_browser.py` (the real chain, read back with pypdfium2; set `MIFAL_REQUIRE_PDF=1` to fail
+instead of skip) and `web/e2e/lab-pdf.spec.ts`, which runs it in the nightly browser run.
+
 ### Toggle off
 
 There is no menu entry and the page makes no Lab request. The Lab's address shows one page that says the Lab is turned off and how to
@@ -571,7 +599,7 @@ turn it on: open Toggles, turn on `mifal-1384-lab`, come back. While the toggles
 
 API under `/api/repos/{repo}/lab/experiments` (contract: `docs/api/1385-lab-experiments/openapi.yaml`): `GET` list (`?state=`,
 with the count), `POST` create (a draft, or `{replicates, budget_usd}`), `GET /{id}`, `PATCH /{id}` (a draft; a self-check draft takes `model`, `effort`, `tickets` and `budget_usd`, contract `docs/api/1423-lab-self-check-fields`), `POST /{id}/submit`,
-`/approve`, `/stop`, `/decide`, `/new-version`, and `GET /{id}/tickets/{n}` (#1388: both plans of a ticket, once the Trial has ended). Approve
+`/approve`, `/stop`, `/decide`, `/new-version`, `GET /{id}/pdf` (#1446: the page as an A4 PDF, contract `docs/api/1446-lab-pdf/openapi.yaml`), and `GET /{id}/tickets/{n}` (#1388: both plans of a ticket, once the Trial has ended). Approve
 answers 409 `error: ... next: ...` while no runner exists for the mode and step.
 Each item of the list also carries `spent_usd` (the money booked so far; money held by a running job is not in it) and `progress` (counts only,
 `{tickets, counted, left_out, to_come}`, for a running or paused Trial of the Planner, else null; `to_come` is the tickets that still count and are not done, so a
@@ -585,7 +613,7 @@ tickets left out; null in every other state) and `stopped_sides` (the averages o
 one experiment, and `hit` (the planned files that the merged change touched) to each side of a ticket's plans. The note of `/decide` is optional: missing or
 blank is stored as an empty note (the CLI still asks for `--note`). Contract: `docs/api/1422-lab-decision-tickets/openapi.yaml`.
 
-CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
+CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | pdf | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts; `--template same-against-same`
 makes the self-check draft; `mifal lab show ID --ticket N` shows both plans of a ticket.
 
