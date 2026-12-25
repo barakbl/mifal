@@ -5,21 +5,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api, qk } from '@/lib/api/client'
 import type { PublishCreated } from '@/lib/api/types'
+import { saveBlob } from '@/lib/save-blob'
 import { useRepoId } from '@/lib/repo'
 
 export const PUBLIC_WARNING = "Anything published is public on the repo's site, and stays in git history. Shots can show names, paths or data."
-
-/** Saves the blob as a file through a temporary link. */
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
-}
 
 const CHOICE = 'min-h-11 w-full justify-start gap-2 whitespace-normal text-left'
 

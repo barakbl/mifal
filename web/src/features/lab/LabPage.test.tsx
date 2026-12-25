@@ -6,12 +6,14 @@ import { featuresOn } from '@/test/features'
 import { api, HttpError, qk } from '@/lib/api/client'
 import { EMPTY, labDecided, labDetail, labEnded, labResult, labStopped, labTicketPlans, MANY } from './fixtures'
 import LabPage from './LabPage'
+import { saveBlob } from '@/lib/save-blob'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), submitLabExperiment: vi.fn(), approveLabExperiment: vi.fn(), stopLabExperiment: vi.fn(), decideLabExperiment: vi.fn(), getLabTicketPlans: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), submitLabExperiment: vi.fn(), approveLabExperiment: vi.fn(), stopLabExperiment: vi.fn(), decideLabExperiment: vi.fn(), getLabTicketPlans: vi.fn(), labExperimentPdf: vi.fn() } }
 })
+vi.mock('@/lib/save-blob', () => ({ saveBlob: vi.fn() }))
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 function page(id = '') {
@@ -734,5 +736,80 @@ describe('the decision, the stopped view and the ticket plans (#1422)', () => {
       await u.click(within(box).getByRole('button', { name: 'Try again' }))
       expect(await screen.findByTestId('ticket-plan-b')).toBeInTheDocument()
     }, 12_000)
+  })
+})
+
+describe('LabPage: Export to PDF (#1446)', () => {
+  const STATES: [string, () => ReturnType<typeof labDetail>][] = [
+    ['a draft', () => labDetail({ id: 301, state: 'draft', replicates: null })],
+    ['waiting', () => labDetail({ id: 302 })],
+    ['running', () => labDetail({ id: 303, state: 'running', replicates: null, locked_at: '2026-12-10T10:00:00+00:00', budget: { limit_usd: 26, spent_usd: 1, held_usd: 0, left_usd: 25 }, progress: { tickets: 20, counted: 7, left_out: 1, to_come: 12 } })],
+    ['paused', () => labDetail({ id: 304, state: 'paused', replicates: null, pause_code: 'ticket', pause_reason: 'ticket #12 is running', locked_at: '2026-12-10T10:00:00+00:00', budget: { limit_usd: 26, spent_usd: 1, held_usd: 0, left_usd: 25 } })],
+    ['counted', () => labEnded('clear', { id: 305 })],
+    ['decided', () => labDecided('leaning', 'adopted', 'Worth it.', { id: 306 })],
+    ['stopped', () => labStopped({ id: 307 })],
+  ]
+  it.each(STATES)('has the button beside the number and the state when the experiment is %s', async (_name, make) => {
+    const e = make()
+    m.getLabExperiment.mockResolvedValue(e)
+    page(`/${e.id}`)
+    const button = await screen.findByRole('button', { name: 'Export to PDF' })
+    const row = button.parentElement as HTMLElement
+    expect(row).toHaveTextContent(`Experiment ${e.id}`)
+    expect(row.firstElementChild).toHaveTextContent(`Experiment ${e.id}`)
+    expect(button).toBeEnabled()
+  })
+
+  it('asks the server for this experiment, says it works and cannot be pressed again, then saves the file', async () => {
+    const e = labEnded('clear', { id: 305 })
+    m.getLabExperiment.mockResolvedValue(e)
+    let finish: (v: { blob: Blob; name: string }) => void = () => {}
+    m.labExperimentPdf.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    page('/305')
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'Export to PDF' }))
+    const busy = await screen.findByRole('button', { name: 'Making the PDF' })
+    expect(busy).toBeDisabled()
+    expect(busy).toHaveAttribute('aria-busy', 'true')
+    await u.click(busy)
+    expect(m.labExperimentPdf).toHaveBeenCalledTimes(1)
+    expect(m.labExperimentPdf).toHaveBeenCalledWith('widgets', 305)
+    const blob = new Blob(['%PDF'], { type: 'application/pdf' })
+    finish({ blob, name: 'experiment-305.pdf' })
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(blob, 'experiment-305.pdf'))
+    expect(await screen.findByRole('button', { name: 'Export to PDF' })).toBeEnabled()
+    expect(screen.queryByTestId('lab-error')).toBeNull()
+  })
+
+  it('shows the server\'s words with Try again when the PDF cannot be made, and a second try saves it', async () => {
+    const e = labEnded('clear', { id: 305 })
+    m.getLabExperiment.mockResolvedValue(e)
+    const words = 'error: Chromium is not installed. next: install the browser with `python -m playwright install chromium`'
+    m.labExperimentPdf.mockRejectedValueOnce(new HttpError(503, words, { reason: 'chromium_missing' }))
+    page('/305')
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('button', { name: 'Export to PDF' }))
+    const box = await screen.findByTestId('lab-error')
+    expect(box).toHaveTextContent('The PDF could not be made.')
+    expect(box).toHaveTextContent(words)
+    expect(saveBlob).not.toHaveBeenCalled()
+    const blob = new Blob(['%PDF'])
+    m.labExperimentPdf.mockResolvedValueOnce({ blob, name: 'experiment-305.pdf' })
+    await u.click(within(box).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(blob, 'experiment-305.pdf'))
+    await waitFor(() => expect(screen.queryByTestId('lab-error')).toBeNull())
+  })
+
+  it('has no button when there is no such experiment', async () => {
+    m.getLabExperiment.mockRejectedValue(new HttpError(404, 'error: no experiment 77. next: mifal lab list'))
+    page('/77')
+    expect(await screen.findByText('There is no experiment 77')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Export to PDF/ })).toBeNull()
+  })
+
+  it('has no button on the list and the guide', async () => {
+    page()
+    expect(await screen.findByTestId('lab-chance')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Export to PDF/ })).toBeNull()
   })
 })

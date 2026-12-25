@@ -45,7 +45,7 @@ def test_the_toggle_is_declared_and_off_by_default():
 
 @pytest.mark.parametrize("method,path,body", [
     ("get", "", None), ("post", "", {}), ("get", "/1", None), ("patch", "/1", {}), ("post", "/1/submit", None), ("post", "/1/approve", None), ("post", "/1/no-wait", {"on": True}),
-    ("get", "/1/tickets/5", None), ("post", "/1/stop", {"reason": "x"}), ("post", "/1/decide", {"decision": "adopted", "note": "x"}), ("post", "/1/new-version", None),
+    ("get", "/1/tickets/5", None), ("get", "/1/pdf", None), ("post", "/1/stop", {"reason": "x"}), ("post", "/1/decide", {"decision": "adopted", "note": "x"}), ("post", "/1/new-version", None),
 ])
 def test_with_the_toggle_off_every_route_is_a_404_feature_off(client, method, path, body):
     r = getattr(client, method)(L + path, **({"json": body} if body is not None else {}))

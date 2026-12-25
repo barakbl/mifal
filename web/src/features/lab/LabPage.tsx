@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { useParams } from 'react-router'
+import { useLocation, useParams } from 'react-router'
 import { SiteHeader } from '@/components/site-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isFeatureOff } from '@/features/challenger/hooks'
@@ -12,6 +12,8 @@ import { ExperimentPane } from './ExperimentPane'
 import { useExperiments } from './hooks'
 import { LabOff } from './LabOff'
 import { NewExperimentPane } from './NewExperimentPane'
+import PrintPage from './PrintPage'
+import { isPrintView } from './print'
 import { useLabToggle } from './toggle'
 import { VerdictGuide } from './VerdictGuide'
 
@@ -20,6 +22,11 @@ import { VerdictGuide } from './VerdictGuide'
  * list and the verdict guide), `new` (the wizard's address) or an experiment's number, so the list stays mounted while the pane changes.
  */
 export default function LabPage() {
+  const { pathname, search } = useLocation()
+  return isPrintView(pathname, search) ? <PrintPage /> : <LabScreen />
+}
+
+function LabScreen() {
   const repo = useRepoId()
   const toggle = useLabToggle()
   usePageTitle(['Lab'])

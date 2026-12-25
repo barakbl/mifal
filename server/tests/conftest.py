@@ -173,6 +173,18 @@ def fresh_process_caches() -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_browser_for_lab_pdf(suite_patch: pytest.MonkeyPatch) -> None:
+    """The PDF of an experiment (#1446) opens the page in Chromium. No test starts it by accident: this stand-in answers a tiny PDF.
+    `test_lab_pdf_browser.py` sets `lab_pdf.MAKER` back to None and runs the real chain."""
+    from mifal import lab_pdf
+
+    async def tiny(base: str, repo: str, experiment_id: int, limit_s: float) -> bytes:
+        return b"%PDF-1.4\n%fake\n"
+
+    suite_patch.setattr(lab_pdf, "MAKER", tiny)
+
+
+@pytest.fixture(autouse=True)
 def no_real_process_scan(suite_patch: pytest.MonkeyPatch) -> None:
     """The step and runtime cleanup (#487) looks at the machine's processes; a test never does. Tests of the scan itself
     call `leftovers.read_processes`, and the engine tests that need a table set `leftovers.list_processes`."""

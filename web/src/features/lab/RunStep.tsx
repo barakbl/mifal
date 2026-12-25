@@ -6,6 +6,7 @@ import type { LabExperimentDetail, LabListItem, LabProgress } from '@/lib/api/ty
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { useLargerBudget } from './hooks'
+import { ScreenOnly } from './print'
 import { canRaiseBudget, pauseSentence, SELF_RESOLVING, statusLine } from './lib'
 import { StopBox } from './StopBox'
 
@@ -122,7 +123,7 @@ function PauseBox({ repo, e, items }: { repo: string; e: LabExperimentDetail; it
       <p className="font-semibold">{statusLine(e)}</p>
       <p className="mt-1">{pauseSentence(e)}</p>
       {SELF_RESOLVING.includes(e.pause_code) ? <p className="mt-2 text-sm text-muted-foreground">You do not have to do anything.</p> : null}
-      {canRaiseBudget(e) ? <LargerBudget repo={repo} e={e} items={items} /> : null}
+      {canRaiseBudget(e) ? <ScreenOnly><LargerBudget repo={repo} e={e} items={items} /></ScreenOnly> : null}
     </div>
   )
 }
@@ -161,13 +162,13 @@ export function RunStep({ repo, e, items, onStop, stopping, stopError }: {
         </>
       ) : null}
       <Spend e={e} />
-      <div className="mt-6">
+      <ScreenOnly><div className="mt-6">
         {stopOpen ? (
           <StopBox id={e.id} spent={e.budget ? formatCost(e.budget.spent_usd) : ''} paused={paused} pending={stopping} error={stopError} onStop={onStop} onClose={close} />
         ) : (
           <Button id="stop-experiment" ref={button} type="button" variant="outline" onClick={() => setStopOpen(true)} className={cn(BTN, 'text-destructive hover:text-destructive')}>Stop experiment</Button>
         )}
-      </div>
+      </div></ScreenOnly>
     </div>
   )
 }

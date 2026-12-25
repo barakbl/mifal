@@ -10,8 +10,10 @@ import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
 import { ErrorBox } from './ErrorBox'
 import { ExperimentTimeline } from './ExperimentTimeline'
+import { ExportButton, ExportError, useExportPdf } from './ExportPdf'
 import { useApproveExperiment, useDecideExperiment, useExperiment, useStopExperiment, useSubmitExperiment } from './hooks'
 import { chipOf } from './lib'
+import { usePrint } from './print'
 import { RunningError } from './RunningError'
 import { StateChip } from './StateChip'
 
@@ -55,6 +57,8 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
     const approve = useApproveExperiment(repo, num ?? 0)
     const decide = useDecideExperiment(repo, num ?? 0)
     const stop = useStopExperiment(repo, num ?? 0)
+    const exporting = useExportPdf(repo, num ?? 0)
+    const print = usePrint()
     const navigate = useNavigate()
     const [notice, setNotice] = useState('')
     const title = useRef<HTMLHeadingElement | null>(null)
@@ -83,7 +87,7 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
       const loading = num !== null && !q.isError
       return (
         <div className={PANE} data-testid="lab-pane" aria-busy={loading || undefined}>
-          <BackToList repo={repo} />
+          {print ? null : <BackToList repo={repo} />}
           {loading ? (
             <div aria-label="Loading the experiment" className="mt-2 grid gap-3 md:mt-0">
               <Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-1/3" />
@@ -133,19 +137,23 @@ export const ExperimentPane = forwardRef<HTMLHeadingElement, { repo: string; id:
 
     return (
       <div className={PANE} data-testid="lab-pane" data-experiment={head.id}>
-        <BackToList repo={repo} />
-        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground md:mt-0">
+        {print ? null : <BackToList repo={repo} />}
+        <p className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground', !print && 'mt-2 md:mt-0')}>
           <span className="tabular-nums">Experiment {head.id}</span>
           <StateChip label={chip.label} kind={chip.kind} />
-          {head.replicates != null ? (
+          {print ? (
+            head.replicates != null ? <span>Repeats experiment {head.replicates}</span> : null
+          ) : !notFound && num !== null ? <ExportButton exporting={exporting} /> : null}
+          {!print && head.replicates != null ? (
             <Link data-action="open-experiment" to={repoPath(repo, `/lab/${head.replicates}`)} className="inline-flex items-center text-primary underline underline-offset-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-md:w-full">
               Repeats experiment {head.replicates}
             </Link>
           ) : null}
         </p>
         <h2 ref={setTitle} tabIndex={-1} className={cn(PANE_TITLE, 'mt-3 text-2xl md:mt-3')}>{head.question || `Experiment ${head.id}`}</h2>
-        {notice ? <p role="status" data-testid="lab-notice" className="mt-3 rounded-md bg-muted px-3 py-2 text-sm">{notice}</p> : null}
-        {moved ? <p role="alert" data-testid="lab-moved-error" className="mt-3 font-mono text-xs break-words text-destructive [overflow-wrap:anywhere]">{moved}</p> : null}
+        {print || notFound || num === null ? null : <ExportError exporting={exporting} />}
+        {notice && !print ? <p role="status" data-testid="lab-notice" className="mt-3 rounded-md bg-muted px-3 py-2 text-sm">{notice}</p> : null}
+        {moved && !print ? <p role="alert" data-testid="lab-moved-error" className="mt-3 font-mono text-xs break-words text-destructive [overflow-wrap:anywhere]">{moved}</p> : null}
         {resultFailed ? (
           <ErrorBox
             className="mt-6"

@@ -1,5 +1,5 @@
 import type { LabDecided, LabDecision, LabExperimentDetail, LabList, LabTicketPlans } from '../types'
-import { r, req } from './http'
+import { HttpError, r, req } from './http'
 
 export const labApi = {
   /** The Lab's experiments, newest first, with the count over all of them (404 `feature_off` while the toggle is off). */
@@ -23,6 +23,21 @@ export const labApi = {
     req<LabDecided>('POST', r(repo, `/lab/experiments/${id}/decide`), body),
   /** Both plans of one ticket; only after the experiment has ended (409 before). */
   getLabTicketPlans: (repo: string, id: number, ticket: number) => req<LabTicketPlans>('GET', r(repo, `/lab/experiments/${id}/tickets/${ticket}`)),
+  /** The page of one experiment as an A4 PDF, made by the server (docs/api/1446-lab-pdf). The server's words come back in the error. */
+  labExperimentPdf: async (repo: string, id: number): Promise<{ blob: Blob; name: string }> => {
+    const res = await fetch(r(repo, `/lab/experiments/${id}/pdf`))
+    if (!res.ok) {
+      let msg = res.statusText
+      let body: unknown
+      try {
+        body = await res.json()
+        const j = body as { detail?: unknown }
+        msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail)
+      } catch { /* keep the status text */ }
+      throw new HttpError(res.status, msg, body)
+    }
+    return { blob: await res.blob(), name: `experiment-${id}.pdf` }
+  },
 }
 
 export const labKeys = {

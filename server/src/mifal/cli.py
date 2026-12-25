@@ -20,6 +20,7 @@ from . import shutdown as shutdown_mod
 from .app import BIND_HOST_ENV
 from .config import DEFAULT_PORT
 from .cli_help import (
+    EXIT_FAILED,
     EXIT_INTERRUPTED,
     EXIT_NOT_FOUND,
     EXIT_REFUSED,
@@ -2366,7 +2367,8 @@ def _lab_call(fn):
             fail(*LAB_OFF, EXIT_REFUSED, code="feature_off")
         parsed = parse_error_line(str(e.detail))
         if parsed is not None:
-            code = EXIT_NOT_FOUND if e.status == 404 else EXIT_USAGE if e.status == 422 else EXIT_REFUSED
+            # 500 and above: the server could not do it (a missing browser, a time limit); that is a failure, not a refusal
+            code = EXIT_NOT_FOUND if e.status == 404 else EXIT_USAGE if e.status == 422 else EXIT_FAILED if e.status >= 500 else EXIT_REFUSED
             fail(parsed[0], parsed[1], code, code=e.reason or None)
         raise
 
@@ -2561,6 +2563,81 @@ def lab_edit(
     if submit:
         return _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/submit")), "Submitted")
     _lab_done(_lab(lambda: client.post(f"/lab/experiments/{number}/new-version")), "Created a new version as")
+
+
+#: the CLI waits longer than the server's two limits together (a wait for another PDF, then its own), see lab_pdf.py
+LAB_PDF_WAIT_S = 130
+
+
+def _pdf_target(number: int, output: Path | None, force: bool) -> Path:
+    """Where the PDF goes, checked before the server is asked: a folder or a missing folder is bad usage, a file that exists is refused."""
+    target = (output if output is not None else Path(f"experiment-{number}.pdf")).expanduser().absolute()
+    if target.is_dir():
+        fail(f"{target} is a folder", "pass --output FILE", EXIT_USAGE, code="usage")
+    if not target.parent.is_dir():
+        fail(f"the folder {target.parent} does not exist", "create it or choose another --output", EXIT_USAGE, code="usage")
+    if target.exists() and not force:
+        fail(f"{target} exists", "add --force or choose --output", EXIT_REFUSED, code="file_exists")
+    return target
+
+
+def _write_pdf(target: Path, data: bytes, force: bool) -> None:
+    """Write beside the target, then move into place, so no half PDF is ever left. Without --force the last step does not replace a file
+    that appeared meanwhile."""
+    import os
+    import tempfile
+
+    try:
+        fd, name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    except OSError as e:
+        fail(f"cannot write in {target.parent}: {e.strerror or e}", "choose another --output", EXIT_FAILED, code="write_failed")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        if force:
+            os.replace(tmp, target)
+        else:
+            try:
+                os.link(tmp, target)  # fails when the file exists, however late
+            except FileExistsError:
+                fail(f"{target} exists", "add --force or choose --output", EXIT_REFUSED, code="file_exists")
+            except OSError:  # a file system without hard links: the check above is all there is
+                if target.exists():
+                    fail(f"{target} exists", "add --force or choose --output", EXIT_REFUSED, code="file_exists")
+                os.replace(tmp, target)
+    except OSError as e:
+        fail(f"cannot write {target}: {e.strerror or e}", "choose another --output", EXIT_FAILED, code="write_failed")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@lab_app.command("pdf")
+@doc(changes="a file on this machine (the server stores nothing and calls no model): the page of one experiment as an A4 PDF, always light, all five stages open, the same file as the button \"Export to PDF\" on the page; without --output it writes experiment-<N>.pdf in the current folder; a file that exists is not replaced without --force", needs=LAB_NEEDS + ", Chromium installed (python -m playwright install chromium) and the web UI built", output="one text line: the path; --json: {schema, ok, id, path, bytes}; --dry-run: what would be written, and asks no server", example="mifal lab pdf 3 --output ~/Desktop/experiment-3.pdf", exit="0 ok, 1 failed (Chromium missing, the page could not be printed, the PDF took longer than 60 seconds, the file could not be written), 2 bad usage (the output is a folder, or its folder is missing), 3 mifal serve not reachable, 4 no such repo or experiment, 5 refused (the file exists and there is no --force, another PDF is still being made, or the Lab is off)")
+def lab_pdf(
+    number: LabArg,
+    output: Annotated[Optional[Path], typer.Option("--output", "-o", help="The file to write (default: experiment-<ID>.pdf in the current folder).")] = None,
+    force: Annotated[bool, typer.Option("--force", help="Replace the file when it exists.")] = False,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Write one experiment as a PDF: the page of the Lab as it is now, light, with every stage open."""
+    target = _pdf_target(number, output, force)
+    if dry_run:
+        _lab_local_gate(home)
+        return dry_run_report([f"write experiment #{number} as a PDF to {target} (GET /lab/experiments/{number}/pdf)"])
+    client = _issue_client(repo, url, home)
+    data = _lab(lambda: client.get_bytes(f"/lab/experiments/{number}/pdf", LAB_PDF_WAIT_S))
+    if not data.startswith(b"%PDF"):
+        fail("the server did not send a PDF", "mifal doctor", EXIT_FAILED, code="pdf_failed")
+    _write_pdf(target, data, force)
+    if cli_json.active():
+        cli_json.emit({"ok": True, "id": number, "path": str(target), "bytes": len(data)})
+        return
+    typer.echo(str(target))
 
 
 @lab_app.command("approve")

@@ -43,6 +43,7 @@ class Fake:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, Any]] = []
         self.error: ic.ApiError | None = None
+        self.pdf = b"%PDF-1.4 fake"
 
     def _url(self, path: str) -> str:
         return "http://x/api/repos/o-r" + path
@@ -65,6 +66,12 @@ class Fake:
 
     def request(self, method: str, path: str, body: Any = None) -> Any:
         return self._answer(method, path, body)
+
+    def get_bytes(self, path: str, timeout: float) -> bytes:
+        self.calls.append(("GET", path, timeout))
+        if self.error:
+            raise self.error
+        return self.pdf
 
 
 @pytest.fixture
@@ -518,3 +525,130 @@ def test_new_with_a_template_refuses_what_does_not_go_with_it(fake, on, tmp_path
 def test_new_with_a_template_and_dry_run_posts_nothing(fake, on):
     out = runner.invoke(app, ["lab", "new", "--template", "same-against-same", "--dry-run"])
     assert out.exit_code == 0 and not [c for c in fake.calls if c[0] == "POST"]
+
+
+# -- mifal lab pdf (#1446) ---------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    work = tmp_path / "work"  # the mifal home is beside it, in tmp_path
+    work.mkdir()
+    monkeypatch.chdir(work)
+    return work
+
+
+def test_pdf_writes_experiment_n_in_the_current_folder_and_prints_the_path(fake, folder):
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == 0, out.stderr
+    target = (folder / "experiment-3.pdf").resolve()
+    assert out.stdout.strip() == str(target)
+    assert target.read_bytes() == b"%PDF-1.4 fake"
+    assert fake.calls == [("GET", "/lab/experiments/3/pdf", cli.LAB_PDF_WAIT_S)]
+    assert [p.name for p in folder.iterdir()] == ["experiment-3.pdf"]  # no temp file is left
+
+
+def test_pdf_waits_longer_than_both_server_limits_together():
+    from mifal import lab_pdf
+
+    assert cli.LAB_PDF_WAIT_S > lab_pdf.PDF_LIMIT_S + lab_pdf.QUEUE_LIMIT_S
+
+
+def test_pdf_output_names_the_file(fake, folder):
+    out = runner.invoke(app, ["lab", "pdf", "3", "--output", str(folder / "mine.pdf")])
+    assert out.exit_code == 0 and out.stdout.strip() == str(folder / "mine.pdf")
+    assert (folder / "mine.pdf").read_bytes() == b"%PDF-1.4 fake"
+
+
+def test_pdf_refuses_a_file_that_exists_before_it_asks_the_server_and_force_replaces_it(fake, folder):
+    (folder / "experiment-3.pdf").write_bytes(b"old")
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == 5
+    assert out.stderr.strip() == f"error: {(folder / 'experiment-3.pdf').resolve()} exists. next: add --force or choose --output"
+    assert (folder / "experiment-3.pdf").read_bytes() == b"old" and fake.calls == []
+    assert runner.invoke(app, ["lab", "pdf", "3", "--force"]).exit_code == 0
+    assert (folder / "experiment-3.pdf").read_bytes() == b"%PDF-1.4 fake"
+
+
+def test_pdf_does_not_replace_a_file_that_appears_while_the_server_works(fake, folder):
+    def appears(path: str, timeout: float) -> bytes:
+        (folder / "experiment-3.pdf").write_bytes(b"new owner")
+        return b"%PDF-1.4 fake"
+
+    fake.get_bytes = appears  # type: ignore[method-assign]
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == 5 and "next: add --force or choose --output" in out.stderr
+    assert (folder / "experiment-3.pdf").read_bytes() == b"new owner"
+    assert [p.name for p in folder.iterdir()] == ["experiment-3.pdf"]
+
+
+def test_pdf_a_folder_or_a_missing_folder_is_bad_usage(fake, folder):
+    (folder / "dir").mkdir()
+    assert runner.invoke(app, ["lab", "pdf", "3", "-o", str(folder / "dir")]).exit_code == 2
+    out = runner.invoke(app, ["lab", "pdf", "3", "-o", str(folder / "nope" / "x.pdf")])
+    assert out.exit_code == 2 and "does not exist. next: create it or choose another --output" in out.stderr
+    assert fake.calls == []
+
+
+def test_pdf_json_has_the_path_and_the_size(fake, folder):
+    out = runner.invoke(app, ["lab", "pdf", "3", "--json"])
+    assert out.exit_code == 0, out.stderr
+    doc = json.loads(out.stdout)
+    assert doc == {"schema": 1, "ok": True, "id": 3, "path": str((folder / "experiment-3.pdf").resolve()), "bytes": 13}
+
+
+def test_pdf_dry_run_says_what_it_would_write_and_asks_no_server(fake, folder, on):
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dry-run"])
+    assert out.exit_code == 0, out.stderr
+    assert f"would write experiment #3 as a PDF to {(folder / 'experiment-3.pdf').resolve()}" in out.stdout
+    assert fake.calls == [] and list(folder.iterdir()) == []
+    doc = json.loads(runner.invoke(app, ["lab", "pdf", "3", "--dry-run", "--json"]).stdout)
+    assert doc["dry_run"] is True and len(doc["would"]) == 1
+
+
+def test_pdf_dry_run_with_the_toggle_off_is_refused(fake, folder):
+    out = runner.invoke(app, ["lab", "pdf", "3", "--dry-run"])
+    assert out.exit_code == 5 and OFF in out.stderr
+
+
+def test_pdf_dry_run_still_refuses_a_file_that_exists(fake, folder, on):
+    (folder / "experiment-3.pdf").write_bytes(b"old")
+    assert runner.invoke(app, ["lab", "pdf", "3", "--dry-run"]).exit_code == 5
+
+
+@pytest.mark.parametrize("status,detail,reason,code", [
+    (404, "error: no experiment 9. next: mifal lab list", "lab_refused", 4),
+    (404, OFF, "feature_off", 5),
+    (409, "error: another PDF is still being made. next: try again in a minute", "pdf_busy", 5),
+    (502, "error: the page of experiment 3 could not be printed. next: open the experiment, then try again", "pdf_failed", 1),
+    (503, "error: Chromium is not installed. next: install the browser with `python -m playwright install chromium`", "chromium_missing", 1),
+    (503, "error: the web UI is not built. next: scripts/build.sh", "no_ui", 1),
+    (503, "error: mifal is stopping. next: try again when it is back", "server_stopping", 1),
+    (504, "error: the PDF was not ready after 60 seconds. next: try again", "pdf_timeout", 1),
+])
+def test_pdf_each_error_is_one_line_with_its_exit_code_and_writes_nothing(fake, folder, status, detail, reason, code):
+    fake.error = ic.ApiError(status, detail, reason)
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == code, out.stderr
+    assert out.stderr.strip().startswith("error: ") and " next: " in out.stderr and len(out.stderr.strip().splitlines()) == 1
+    if reason != "feature_off":
+        assert out.stderr.strip() == detail
+    assert list(folder.iterdir()) == []
+
+
+def test_pdf_an_answer_that_is_not_a_pdf_is_a_failure(fake, folder):
+    fake.pdf = b"<html>"
+    out = runner.invoke(app, ["lab", "pdf", "3"])
+    assert out.exit_code == 1 and "did not send a PDF" in out.stderr and list(folder.iterdir()) == []
+
+
+def test_pdf_json_error_has_the_reason_as_its_code(fake, folder):
+    fake.error = ic.ApiError(503, "error: Chromium is not installed. next: install it", "chromium_missing")
+    out = runner.invoke(app, ["lab", "pdf", "3", "--json"])
+    assert out.exit_code == 1
+    assert json.loads(out.stdout)["error"]["code"] == "chromium_missing"
+
+
+def test_a_lab_error_of_500_or_more_exits_1_for_every_lab_command(fake):
+    fake.error = ic.ApiError(500, "error: the store broke. next: mifal doctor", None)
+    assert runner.invoke(app, ["lab", "list"]).exit_code == 1

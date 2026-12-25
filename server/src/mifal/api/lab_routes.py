@@ -3,11 +3,12 @@ Every route answers 404 `reason: feature_off` while the toggle `mifal-1384-lab` 
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, Request
+from fastapi import APIRouter, Body, Depends, Request, Response
 
-from .. import lab, lab_bench, lab_budget, lab_trial
+from .. import lab, lab_bench, lab_budget, lab_pdf, lab_trial
 from ..repo_base import base_branch_of
 from ..schemas import LabBench, LabDecided, LabExperimentDetail, LabList, LabTicketPlans
 from .deps import ApiError, ctx_of, resolve_ctx
@@ -84,6 +85,33 @@ def read(request: Request, repo: str, experiment_id: int) -> dict[str, Any]:
         return _detail(request, lab.get_row(ctx_of(request).engine, experiment_id, repo))
     except lab.LabError as exc:
         raise _refused(exc) from exc
+
+
+@router.get("/{experiment_id}/pdf", response_class=Response, responses={200: {"content": {"application/pdf": {}}}})
+async def pdf(request: Request, repo: str, experiment_id: int) -> Response:
+    """#1446: the page of one experiment as an A4 PDF, always light, every stage open (docs/lab.md "Export to PDF"). Read-only: nothing is
+    stored and no model is called. The server opens its own page in Chromium; one PDF is made at a time."""
+    await asyncio.to_thread(_gate, request)
+    try:
+        await asyncio.to_thread(lab.get_row, ctx_of(request).engine, experiment_id, repo)
+    except lab.LabError as exc:
+        raise _refused(exc) from exc
+    app = request.app
+    try:
+        if app.state.web_dist is None:
+            raise lab_pdf.PdfError(503, "error: the web UI is not built. next: scripts/build.sh", "no_ui")
+        data = await lab_pdf.make_pdf(app, request.scope, repo, experiment_id)
+    except lab_pdf.PdfError as exc:
+        raise ApiError(exc.status, exc.detail, exc.reason) from exc
+    return Response(
+        data,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="experiment-{experiment_id}.pdf"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/{experiment_id}/tickets/{ticket}", response_model=LabTicketPlans)

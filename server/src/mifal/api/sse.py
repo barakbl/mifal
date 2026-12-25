@@ -24,6 +24,11 @@ _server_exiting = threading.Event()
 _wrapped: set[int] = set()
 
 
+def server_exiting() -> bool:
+    """True once the process got SIGINT or SIGTERM (a long wait in a request ends then, as an open stream does)."""
+    return _server_exiting.is_set()
+
+
 def install_server_exit_hook() -> None:
     """Wrap the signal handlers uvicorn installed so they also set `_server_exiting`.
 

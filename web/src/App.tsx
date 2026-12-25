@@ -21,6 +21,7 @@ import { AddRepoDialog } from '@/features/repos/AddRepoDialog'
 import { RelocateRepoDialog } from '@/features/repos/RelocateRepoDialog'
 import BoardPage from '@/features/board/BoardPage'
 import { KnowledgeCommands } from '@/features/knowledge/KnowledgeCommands'
+import { isPrintView } from '@/features/lab/print'
 import { HttpError } from '@/lib/api/client'
 import { useVisualViewport } from '@/hooks/use-visual-viewport'
 import { useServerEvents } from '@/lib/api/events'
@@ -73,7 +74,14 @@ const queryClient = new QueryClient({
   },
 })
 
+/** The print view of an experiment (the PDF) shows the page and nothing around it: no event stream, no signals, no tab bar. */
 function RootLayout() {
+  const { pathname, search } = useLocation()
+  if (isPrintView(pathname, search)) return <Outlet />
+  return <AppShell />
+}
+
+function AppShell() {
   useServerEvents()
   useVisualViewport()
   const { pathname } = useLocation()
