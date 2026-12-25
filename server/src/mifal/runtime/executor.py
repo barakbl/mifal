@@ -35,7 +35,7 @@ from .. import model_override
 from .. import api_inventory, contract_diff, net_check
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
-from .. import ticket_questions
+from .. import question_shape, ticket_questions
 from .. import tip_rules as tip_rules_mod
 from .. import triage as triage_mod
 from ..agents import AgentMeta, load_agent_meta
@@ -222,6 +222,7 @@ from .roles import (
     FINDINGS_CHECK_SCHEMA,
     EXPLORER_TOOLS,
     PLAN_MIN,
+    QUESTIONS_REPAIR_SCHEMA,
     REPAIR_SCHEMA,
     REPAIRER_TOOLS,
     RESEARCH_SCHEMA,
@@ -236,6 +237,7 @@ from .roles import (
     is_write_role,
     merge_findings,
     normalize_planner,
+    parse_questions,
     planner_schema,
     render_research_md,
     render_review_md,
@@ -598,6 +600,7 @@ def _kept_text(kept: list[str]) -> str:
     return f"; kept the lines both sides added in {', '.join(kept[:5])}" if kept else ""
 
 
+QUESTIONS_PROMPT_MD = "prompt-questions.md"  # #1474: the one repair of the Planner's questions
 FOLLOW_UP_PROMPT_MD = "prompt-missing-rows.md"  # #1161: the second Spec ask; `prompt.md` keeps the first
 
 
@@ -3154,6 +3157,7 @@ class RunExecutor(StepTimeMixin):
         disallowed: list[str] | None = None, retry_note: str = REPAIR_NOTE, invalid_message: str | None = None,
         depth: Callable[[int], ReviewDepth] | None = None, brain_shown: BrainShown | None = None,
         caps: tuple[int, int, float] | None = None, follow_up: bool = False, second_ask: bool = True,
+        resume: str | None = None, prompt_file: str | None = None,
     ) -> tuple[AgentResult, Any | None]:
         """Run the agent (with one repair retry when a structured result is required but invalid).
 
@@ -3168,7 +3172,10 @@ class RunExecutor(StepTimeMixin):
 
         `brain_shown` (the brain section of the prompt, if it had one) makes the step write `brain.json`.
 
-        `caps` = (max turns, timeout seconds, budget USD): upper bounds under the run's own limits."""
+        `caps` = (max turns, timeout seconds, budget USD): upper bounds under the run's own limits.
+
+        `resume` (#1474) continues an earlier session of the step and sends `brief.prompt` as it is (the session holds the
+        rest); `prompt_file` names the file the prompt is written to (default: the first prompt, or the follow-up one)."""
         r = self.record
         step_dir = self.paths.step_dir(r.ticket, r.seq, step.id)
         max_turns, timeout_s = step_limits(meta, r.limits)
@@ -3179,7 +3186,7 @@ class RunExecutor(StepTimeMixin):
         if timed is not None:
             timeout_s = timed.limit_s
         brief = with_time_limit(brief, time_limit_text(role, timeout_s, self._stopped_before.get(step.id)))  # #1392
-        if agent is None:  # #1206: the turn limit this step really got (a research sub-agent has its own)
+        if agent is None and resume is None:  # #1206: the turn limit this step really got (a research sub-agent has its own)
             step.max_turns = max_turns
         if agent is not None:
             step_dir = step_dir / agent.dir
@@ -3209,15 +3216,22 @@ class RunExecutor(StepTimeMixin):
         resume_id = r.web_sessions.pop(step.node_id, None) if broker is not None else None  # the step parked on a host
         if resume_id is None and timed is not None and timed.resume_id:  # #1405: after more time or an update
             resume_id = timed.resume_id
+        if resume_id is None:
+            resume_id = resume
         watches: list[TimeWatch] = []
 
+        own_resume = resume  # #1474: the caller's own session (the questions repair)
         sent: list[int] = []  # the characters of the first prompt sent (a retry note is not part of what the step started with)
 
         async def once(note: str, resume: str | None = None) -> AgentResult:
             if self.env.usage_limit is not None and self.env.usage_limit.active():  # #398: no new agent work meanwhile
                 raise self._usage_paused(step, self.env.usage_limit.until)
             prompt = brief.prompt + note
-            if resume and timed is not None and resume == timed.resume_id:  # #1405: the session holds the brief
+            if resume and own_resume is not None and resume == own_resume:  # #1474: the session holds the rest
+                self.redactor.write_text(
+                    step_dir / (prompt_file or FOLLOW_UP_PROMPT_MD), brief.system_prompt + PROMPT_SEPARATOR + prompt,
+                )
+            elif resume and timed is not None and resume == timed.resume_id:  # #1405: the session holds the brief
                 prompt = self._time_resume_prompt(timed)
             elif resume:  # the session already holds the brief: tell it what the owner answered
                 prompt = self._web_resume_prompt()
@@ -3225,7 +3239,7 @@ class RunExecutor(StepTimeMixin):
                 if not sent:
                     sent.append(len(brief.system_prompt) + len(PROMPT_SEPARATOR) + len(brief.prompt))
                 self.redactor.write_text(
-                    step_dir / (FOLLOW_UP_PROMPT_MD if follow_up else PROMPT_MD),
+                    step_dir / (prompt_file or (FOLLOW_UP_PROMPT_MD if follow_up else PROMPT_MD)),
                     brief.system_prompt + PROMPT_SEPARATOR + prompt,
                 )
             # announce the prompt and the live trace before the agent starts, so the run view can follow it
@@ -3265,7 +3279,7 @@ class RunExecutor(StepTimeMixin):
         try:
             start = writer.lines
             result = await once("", resume_id)
-            if resume_id and result.status == "error" and not result.num_turns:  # the session is gone: run the step again
+            if resume_id and resume_id != own_resume and result.status == "error" and not result.num_turns:  # the session is gone: run the step again
                 self._event("info", f"{node_name} could not resume its session; the step runs again", step=step.id)
                 result = await once("" if timed is not None and resume_id == timed.resume_id else self._web_resume_note())
             parked = broker is not None and bool(broker.pending())  # the hold ran out: the step ends, the run waits
@@ -3932,7 +3946,9 @@ class RunExecutor(StepTimeMixin):
             self.redactor.write_text(step_dir / OUTPUT_MD, render_verdict_md(verdict))
             step.summary = _verdict_summary(verdict)
         elif planner:
-            outcome = await self._finish_planner(step, step_dir, result, parsed, options or ["code"], max_research)
+            outcome = await self._finish_planner(
+                step, step_dir, result, parsed, options or ["code"], max_research, brief=brief, role=role, meta=meta,
+            )
         else:
             self.redactor.write_text(step_dir / OUTPUT_MD, result.text)
             step.summary = first_line_summary(result.text)
@@ -4003,7 +4019,8 @@ class RunExecutor(StepTimeMixin):
 
     async def _finish_planner(
         self, step: StepRecord, step_dir: Path, result: AgentResult, parsed: PlannerOutput | None,
-        options: list[str], max_research: int,
+        options: list[str], max_research: int, *, brief: Brief | None = None, role: AgentRole = "planner",
+        meta: AgentMeta | None = None,
     ) -> Outcome:
         """Planner output: plan_md to output.md, the object to planner.json, the risk everywhere, `next` as outcome."""
         if parsed is None:
@@ -4019,6 +4036,8 @@ class RunExecutor(StepTimeMixin):
             )
             if note:
                 self._event("info", f"{step.node_name}: {note}")
+            if plan.next == "ask" and brief is not None:
+                plan = await self._repair_questions(step, plan, result, brief, role, meta)
             plan = apply_override(
                 plan, toggle_mode(self._issue_labels()), explorer.repo_name(self.env.project), self.record.ticket,
                 self._issue.title if self._issue is not None else "",
@@ -4053,6 +4072,40 @@ class RunExecutor(StepTimeMixin):
         await self._apply_labels(lambda held: on_risk(held, plan.risk.level))
         self._note_plan_hosts(step, plan.plan_md)
         return _PLANNER_OUTCOMES[plan.next]
+
+    async def _repair_questions(
+        self, step: StepRecord, plan: PlannerOutput, result: AgentResult, brief: Brief, role: AgentRole, meta: AgentMeta | None,
+    ) -> PlannerOutput:
+        """The one repair of the questions' shape (issue #1474): when a question has a missing or too long part, the
+        Planner's own session is asked once to rewrite them (questions only: it cannot change the plan, the decisions or the
+        contracts). Whatever goes wrong, the first questions are shown: a waiting ticket is better than a failed one."""
+        found = question_shape.bad(plan.questions)
+        if not found:
+            return plan
+        if not result.session_id:
+            self._event("info", f"{step.node_name}: {len(found)} question(s) are not in the right shape; no session to repair them", step=step.id)
+            return plan
+        self._event("info", f"{step.node_name}: {len(found)} question(s) are not in the right shape; asked once to repair them", step=step.id)
+        ask = replace(brief, prompt=question_shape.repair_prompt(plan.questions, found), sections=[], shared_len=0, images=[])
+        try:
+            _, fixed = await self._call_agent(
+                step, brief=ask, role=role, meta=meta, cwd=self.worktree, schema=QUESTIONS_REPAIR_SCHEMA,
+                parse=parse_questions, tools=[], disallowed=denied_tools_for(role), brain_shown=None, follow_up=True,
+                resume=result.session_id, prompt_file=QUESTIONS_PROMPT_MD, caps=(4, 300, float("inf")),
+            )
+        except RunFailure as exc:  # a failed repair keeps the first questions; a pause or a refused host still stops the step
+            if exc.reason not in ("step_error", "invalid_output") and not exc.reason.startswith("limit:"):
+                raise
+            self._event("warning", f"{step.node_name}: the repair of the questions failed: {exc}", step=step.id)
+            return plan
+        if not fixed:
+            self._event("warning", f"{step.node_name}: the repair of the questions was not usable; they are shown as they are", step=step.id)
+            return plan
+        merged = question_shape.merge_repair(plan.questions, fixed)
+        left = question_shape.bad(merged)
+        if left:
+            self._event("warning", f"{step.node_name}: {len(left)} question(s) still are not in the right shape; shown as they are", step=step.id)
+        return plan.model_copy(update={"questions": merged})
 
     def _autonomy(self) -> int:
         """The autonomy level of this ticket for the Planner step now (issue #622): its own, else the board's, else 3.
@@ -4093,7 +4146,7 @@ class RunExecutor(StepTimeMixin):
     def _answered_question_ids(self) -> frozenset[str]:
         """Ids and texts of the questions the owner already answered in this run (autonomy 1 and 2 do not ask them again)."""
         return frozenset(
-            x for rv in self._answered_reviews() for q in rv.question_items for x in (q.id, q.question) if x
+            x for rv in self._answered_reviews() for q in rv.question_items for x in (q.id, q.question, q.about) if x
         )
 
     def _asked_before(self) -> bool:

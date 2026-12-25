@@ -499,7 +499,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines; --json: the server's run detail ({schema, record{ticket,seq,status,steps[],...}}); with --step: the step detail
+output: text lines; a waiting question is printed in one order: Where we are, What, Why it matters, the question, each answer with You get and The catch, Easy or Hard to change later, and last "mifal would pick: ..., because ..." (an older question is one line); --json: the server's run detail ({schema, record{ticket,seq,status,steps[],...}}); with --step: the step detail, whose review.question_items[] carry where_we_are, what, why_matters, options[{id,label,you_get,catch}], recommended, recommended_why, reversible, change_note, about
 exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, issue or run
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo
@@ -519,7 +519,7 @@ options:
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: text lines, one per change of the run; --json: JSON Lines {schema, event: update, ticket, seq, status, at, message}, then {schema, event: end, ticket, seq, status, at}
+output: text lines, one per change of the run; a waiting question is printed in the same order as `issue status`; --json: JSON Lines {schema, event: update, ticket, seq, status, at, message}, then {schema, event: end, ticket, seq, status, at}
 exit: 0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo

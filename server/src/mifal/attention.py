@@ -434,6 +434,7 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
     since: str | None = run.started_at
     kind: Literal["question", "environment"] = "question"
     summary = f"Run {run.seq} waits for your answer"
+    questions: list[Any] = []
     try:
         record = index.load(run.ticket, run.seq)
     except (FileNotFoundError, ValueError):
@@ -444,6 +445,8 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
         step = next((s for s in record.steps if s.id == step_id), None)
         if step is not None:
             review_kind = step.review.kind if step.review is not None else None
+            if review_kind == "questions" and step.review is not None:
+                questions = list(step.review.question_items)  # #1474: the Inbox shows them
             if review_kind in ("web_access", "more_time"):
                 return None
             if step.node_name == "Environment problem" or review_kind == "environment":
@@ -454,7 +457,7 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
                 summary = f'Run {run.seq} waits for you at "{step.node_name}"' + (f": {phrase}" if phrase else "")
     return AttentionItem(
         id=_id(kind, base["repo"], base["issue_number"], run.seq, step_id), kind=kind, since=since, summary=summary,
-        action="answer" if kind == "question" else "fix_environment", link=link, **base,
+        action="answer" if kind == "question" else "fix_environment", link=link, questions=questions, **base,
     )
 
 
@@ -957,7 +960,11 @@ def build_repo(
 
         suggestions, waiting = _manager_items(ctx, name)
         if waiting:
+            asked = {attention_cause_key(i): i.questions for i in out if i.questions and attention_cause_key(i) in waiting}
             out = [i for i in out if attention_cause_key(i) not in waiting]
+            suggestions = [  # #1474: the manager item that replaces a question shows that question
+                i.model_copy(update={"questions": asked[i.problem_key]}) if i.problem_key in asked else i for i in suggestions
+            ]
         out.extend(suggestions)
     except Exception:
         log.exception("attention: could not read the manager's suggestions of repo %s", ctx.id, extra={"repo": ctx.id})

@@ -35,12 +35,12 @@ test('triage at level 1, answer the question with one tap on 360 px, the run goe
   await chip.click()
   await page.getByTestId('column-review').getByTestId(`card-${number}`).getByTestId(`answer-${number}`).click()
 
-  // the questions view: options are buttons (recommended marked), no sideways scroll, one tap answers
+  // the questions view: options are buttons (the pick comes last, #1474), no sideways scroll, one tap answers
   const panel = page.getByTestId('review-panel')
   await expect(panel).toBeVisible()
   const sse = panel.getByTestId('option-0-sse')
   await expect(sse).toBeVisible()
-  await expect(panel.getByTestId('recommended-0')).toBeVisible()
+  await expect(panel.getByTestId('pick-0')).toContainText('mifal would pick: SSE')
   expect((await sse.boundingBox())!.height).toBeGreaterThanOrEqual(44)
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true) // the sheet itself does not scroll sideways
   await sse.click()

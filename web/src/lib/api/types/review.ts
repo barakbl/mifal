@@ -34,9 +34,32 @@ export interface Decision {
   note?: string
 }
 /** #622: one answer a question offers (2 to 4 per question; free text is always allowed too) */
-export interface QuestionOption { id: string; label: string; description: string }
-/** #622: a Planner question; an old plain string loads as a question without options */
-export interface PlannerQuestion { id: string; question: string; options: QuestionOption[]; recommended: string | null }
+export interface QuestionOption {
+  id: string
+  label: string
+  description: string
+  /** #1474: what the answer gives and what it costs; empty or absent in an old question */
+  you_get?: string
+  catch?: string
+}
+/**
+ * #622: a Planner question; an old plain string loads as a question without options. #1474: a new question also has
+ * where_we_are, what, why_matters, recommended_why, reversible and change_note (all absent or empty in an old one);
+ * `about` is mifal's own matching text, never shown as the question.
+ */
+export interface PlannerQuestion {
+  id: string
+  question: string
+  options: QuestionOption[]
+  recommended: string | null
+  where_we_are?: string
+  what?: string
+  why_matters?: string
+  recommended_why?: string
+  reversible?: boolean | null
+  change_note?: string
+  about?: string
+}
 /** #622: 3 decide for me (default), 2 ask when it matters, 1 ask me everything */
 export type Autonomy = 1 | 2 | 3
 export interface AutonomySettings { level: Autonomy }

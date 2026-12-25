@@ -259,7 +259,9 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       data-card-number={overlay ? undefined : card.number}
       data-dragging={dragging || undefined}
       className={cn(
-        'group/card relative rounded-lg border bg-card shadow-[var(--shadow-card)] transition-[box-shadow,border-color,opacity] duration-150 [content-visibility:auto] [contain-intrinsic-size:auto_96px] hover:border-foreground/20 hover:shadow-[var(--shadow-card-hover)] has-[button:focus-visible]:border-ring has-[button:focus-visible]:ring-3 has-[button:focus-visible]:ring-ring/40',
+        'group/card relative rounded-lg border bg-card shadow-[var(--shadow-card)] transition-[box-shadow,border-color,opacity] duration-150 hover:border-foreground/20 hover:shadow-[var(--shadow-card-hover)] has-[button:focus-visible]:border-ring has-[button:focus-visible]:ring-3 has-[button:focus-visible]:ring-ring/40',
+        // a card that waits for the owner is rendered in full: skipped, it would be 96 px tall until its column scrolls into view, then jump and move the cards under a tap
+        !review && '[content-visibility:auto] [contain-intrinsic-size:auto_96px]',
         running && 'border-status-active/30',
         dragging && 'opacity-40',
         overlay && 'rotate-2 cursor-grabbing shadow-xl ring-1 ring-foreground/10 [content-visibility:visible]',

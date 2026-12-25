@@ -56,7 +56,7 @@ Add `--trace` only if the user wants to see what the agent is doing (one tool-ca
 
 Read the review kind from the wait lines, then act:
 
-- **questions**: show the numbered questions to the user and collect their answers, then answer. If the user asked you to answer yourself, answer from the code, and say what you answered. Otherwise confirm the answers with the user first.
+- **questions**: show the numbered questions to the user and collect their answers, then answer. A question prints in one order (Where we are, What, Why it matters, the question, each answer with "You get:" and "The catch:", the change line, and last "mifal would pick: ..., because ..."): show the context and every answer with its catch, and give the pick last as the Planner's advice; answer with an answer's label or the user's own words. If the user asked you to answer yourself, answer from the code, and say what you answered. Otherwise confirm the answers with the user first.
 
   ```
   mifal issue answer <n> --answer "first" --answer "" --answer "third" --note "optional note"

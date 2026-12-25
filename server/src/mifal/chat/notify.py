@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
+from .. import question_shape
 from ..home import home_engine
 from ..runtime import web_access as wa_mod
 from ..runtime.engine import NotWaiting, WorkflowInactive
@@ -122,21 +123,63 @@ def _recommended(q: Any) -> Any:
     return next((o for o in q.options if q.recommended in (o.id, o.label)), None) if q.recommended else None
 
 
-def _question_rows(item: AttentionItem, review: Any) -> tuple[tuple[Button, ...], ...]:
+def _question_rows(item: AttentionItem, review: Any, all_shown: bool = True) -> tuple[tuple[Button, ...], ...]:
     """Issue #623: the Planner's options as buttons (the recommended one starred). One question: a button per option.
-    Several: only "Accept all recommended", and only when every question has a recommendation."""
+    Several: only "Accept all recommended", and only when every question has a recommendation. A question with the new
+    shape (#1474) has no star on its answers (the pick is said last, in the text) and its labels may be 60 characters;
+    "Accept all recommended" is left out when some question was not shown (nobody accepts what they did not read)."""
     items = list(getattr(review, "question_items", None) or [])
     if not items or any(not q.options for q in items):
         return ()
+    shaped = any(question_shape.is_shaped(q) for q in items)
     rows: list[tuple[Button, ...]] = []
     if len(items) == 1:
+        star = lambda o: "" if shaped or _recommended(items[0]) is not o else "⭐ "  # noqa: E731
         rows += [
-            (Button(f"{'⭐ ' if _recommended(items[0]) is o else ''}{_cut(o.label, 40)}", f"i:{item.id}:q{k}"),)
+            (Button(f"{star(o)}{_cut(o.label, question_shape.LABEL_MAX if shaped else 40)}", f"i:{item.id}:q{k}"),)
             for k, o in enumerate(items[0].options)
         ]
-    if all(_recommended(q) is not None for q in items):
-        rows.append((Button("⭐ Accept all recommended", f"i:{item.id}:qa"),))
+    if all_shown and all(_recommended(q) is not None for q in items):
+        rows.append((Button("✅ Accept all recommended" if shaped else "⭐ Accept all recommended", f"i:{item.id}:qa"),))
     return tuple(rows)
+
+
+#: the whole Telegram message stays under this (telegram.py splits at 3,072 and puts the buttons on the last part)
+MESSAGE_BUDGET = 3000
+MANAGER_TEXT_MAX = 900
+
+
+def _question_block(q: Any, number: int, many: bool, skip: tuple[str, ...]) -> str:
+    """One question as text: the parts in order (an old question is its one line)."""
+    body = question_shape.lines(q, skip=skip) if question_shape.is_shaped(q) else [q.question.strip()]
+    if not many:
+        return "\n".join(body)
+    return "\n".join([f"{number}. {body[0]}", *(f"   {x}" for x in body[1:])])
+
+
+def questions_text(items: list[Any], budget: int) -> tuple[str, bool]:
+    """The questions for a Telegram message within `budget` characters, and whether every question is shown (#1474).
+    Over the limit, every question drops, in this order: Where we are, Why it matters, the change line, What. Answers are
+    never dropped or shortened. If it is still too long, as many whole questions as fit, then a line that points to mifal."""
+    many = len(items) > 1
+    skip: tuple[str, ...] = ()
+    blocks: list[str] = []
+    for n in range(len(question_shape.DROP_ORDER) + 1):
+        skip = question_shape.DROP_ORDER[:n]
+        blocks = [_question_block(q, i, many, skip) for i, q in enumerate(items, 1)]
+        text = "\n\n".join(blocks)
+        if len(text) <= budget:
+            return text, True
+    shown: list[str] = []
+    for k, block in enumerate(blocks):
+        more = f"\n\n{len(blocks) - k - 1} more question{'s' if len(blocks) - k - 1 != 1 else ''}: open the run in mifal."
+        if len("\n\n".join([*shown, block]) + more) > budget:
+            break
+        shown.append(block)
+    if not shown:  # one question is longer than the whole message: cut it rather than send nothing
+        return _cut(blocks[0], budget - 60) + f"\n\n{len(blocks)} question(s): open the run in mifal.", False
+    left = len(blocks) - len(shown)
+    return "\n\n".join(shown) + f"\n\n{left} more question{'s' if left != 1 else ''}: open the run in mifal.", False
 
 
 def _web_text(asked: list[Any]) -> str:
@@ -166,7 +209,9 @@ def _web_rows(item: AttentionItem, asked: list[Any]) -> tuple[tuple[Button, ...]
     return tuple(rows)
 
 
-def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None, asked: list[Any] | None = None) -> tuple[tuple[Button, ...], ...]:
+def _buttons(
+    item: AttentionItem, pr_url: str | None, review: Any = None, asked: list[Any] | None = None, all_shown: bool = True,
+) -> tuple[tuple[Button, ...], ...]:
     def b(label: str, act: str) -> Button:
         return Button(label, f"i:{item.id}:{act}")
 
@@ -181,7 +226,7 @@ def _buttons(item: AttentionItem, pr_url: str | None, review: Any = None, asked:
     if item.kind == "web_access":
         return _web_rows(item, asked or [])
     if item.kind == "question":
-        return (*_question_rows(item, review), (b("✍️ Answer", "a"),))
+        return (*_question_rows(item, review, all_shown), (b("✍️ Answer", "a"),))
     if item.kind == "environment":
         return ((b("🔁 Retry", "r"), b("✍️ Answer", "a")),)
     if item.kind == "run_failed":
@@ -237,8 +282,14 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
         step = next((s for s in record.steps if s.id == record.waiting_step), None)
     review = step.review if step is not None else None
     asked = [q for q in record.web_requests if q.status == "open"] if record is not None else []
+    all_shown = True
+    shaped = [q for q in (review.question_items if review is not None and item.kind == "question" else item.questions)
+              if question_shape.is_shaped(q)]
     if item.kind == "question" and review is not None:
-        if review.questions:
+        if shaped:  # #1474: the parts in order, within the length of one message
+            head_len = len("\n".join(lines)) + 4
+            body, all_shown = questions_text(list(review.question_items), MESSAGE_BUDGET - head_len)
+        elif review.questions:
             body = "\n".join(f"{i}. {q}" for i, q in enumerate(review.questions, 1))
         else:
             body = review.instructions or review.change_md or body
@@ -257,14 +308,18 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
               for o in item.options),
             *(["", item.forecast] if item.forecast else []),
         ])
+        if shaped:  # #1474: the questions first, then the manager's text cut short
+            head_len = len("\n".join(lines)) + 4
+            asking, _ = questions_text(list(item.questions), MESSAGE_BUDGET - head_len - MANAGER_TEXT_MAX - 2)
+            body = asking + "\n\n" + _cut(body, MANAGER_TEXT_MAX)
     elif item.kind == "needs_review":
         risk = record.risk.level if record is not None and record.risk is not None else "unknown"
         pr = record.pr if record is not None else None
         pr_url = pr.url if pr is not None else None
         title = record.issue.title if record is not None and record.issue is not None else item.title
         body = f"{item.summary}\n\nPR: {title}\nRisk: {risk}" + (f"\nPR #{pr.number}" if pr is not None else "")
-    lines += ["", _cut(body, 3000)]
-    return Reply(_cut("\n".join(lines), 3500), _buttons(item, pr_url, review, asked))
+    lines += ["", body if shaped else _cut(body, 3000)]
+    return Reply("\n".join(lines) if shaped else _cut("\n".join(lines), 3500), _buttons(item, pr_url, review, asked, all_shown))
 
 
 def summary_reply(items: list[AttentionItem]) -> Reply:

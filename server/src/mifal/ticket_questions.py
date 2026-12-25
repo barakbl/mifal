@@ -63,7 +63,7 @@ def parse(body: str) -> list[TicketQuestion]:
 
 def matches(q: PlannerQuestion, t: TicketQuestion) -> bool:
     """The Planner's question is the ticket's: the same id, or the same words."""
-    return q.id == t.id or norm(q.question) == norm(t.text)
+    return q.id == t.id or norm(q.question) == norm(t.text) or bool(q.about and norm(q.about) == norm(t.text))
 
 
 def reply_for(rv: Any, i: int) -> str:
@@ -78,7 +78,7 @@ def reply_for(rv: Any, i: int) -> str:
 def _find_reply(t: TicketQuestion, reviews: list[Any]) -> tuple[str, Any] | None:
     for rv in reversed(reviews):  # the latest answered round wins
         for i, item in enumerate(rv.question_items):
-            if item.id == t.id or norm(item.question) == norm(t.text):
+            if item.id == t.id or norm(item.question) == norm(t.text) or (item.about and norm(item.about) == norm(t.text)):
                 return reply_for(rv, i), rv
     return None
 
@@ -100,15 +100,20 @@ def resolve(questions: list[TicketQuestion], reviews: list[Any]) -> list[TicketQ
 
 
 def ask_items(pending: list[TicketQuestion], planner_questions: list[PlannerQuestion]) -> list[PlannerQuestion]:
-    """One question per pending ticket question: the Planner's version when it asked it (its options, its
-    recommendation), else the ticket's text with no options (free text is always allowed)."""
+    """One question per pending ticket question: the Planner's version when it asked it (its parts, options,
+    recommendation), else the ticket's text with no options (free text is always allowed). The Planner's wording is
+    used when it is a real question (ends with a question mark); the ticket's text stays in `about` to match the reply
+    (issue #1474)."""
     out: list[PlannerQuestion] = []
     for t in pending:
         mine = next((q for q in planner_questions if matches(q, t)), None)
-        out.append(PlannerQuestion(
-            id=t.id, question=t.text, options=list(mine.options) if mine else [],
-            recommended=mine.recommended if mine else None,
-        ))
+        if mine is None:
+            out.append(PlannerQuestion(id=t.id, question=t.text, about=t.text))
+            continue
+        wording = mine.question.strip()
+        out.append(mine.model_copy(update={
+            "id": t.id, "question": wording if wording.endswith("?") else t.text, "about": t.text,
+        }))
     return out
 
 
@@ -207,7 +212,8 @@ def settle(
 def _own_decision(d: Decision, reviews: list[Any], now: str) -> Decision:
     for rv in reversed(reviews):
         for i, item in enumerate(rv.question_items):
-            if is_ticket_id(item.id) or not (item.id == d.id or (d.title and norm(item.question) == norm(d.title))):
+            same = item.id == d.id or (d.title and norm(item.question) == norm(d.title)) or (d.title and item.about and norm(item.about) == norm(d.title))
+            if is_ticket_id(item.id) or not same:
                 continue
             reply = reply_for(rv, i)
             if reply:

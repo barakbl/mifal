@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal
 from pydantic import BaseModel, Field
 
+from .decisions import PlannerQuestion
 from .model_override import ModelEffort
 
 AttentionKind = Literal[
@@ -131,6 +132,8 @@ class AttentionItem(BaseModel):
     challenger: AttentionChallenger | None = None
     #: `lab` items (#1424)
     lab: AttentionLab | None = None
+    #: #1474: the questions a run waits with (a `question` item, and the `manager` item that replaces it); else empty
+    questions: list[PlannerQuestion] = Field(default_factory=list)
 
 
 class AttentionCounts(BaseModel):

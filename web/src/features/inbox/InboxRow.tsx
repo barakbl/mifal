@@ -8,9 +8,10 @@ import { Hint } from '@/components/hint'
 import { Input } from '@/components/ui/input'
 import { useAutoFocus } from '@/hooks/use-mobile'
 import { api, qk } from '@/lib/api/client'
-import type { AttentionAction, AttentionItem, AttentionKind } from '@/lib/api/types'
+import type { AttentionAction, AttentionItem, AttentionKind, PlannerQuestion } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { cn } from '@/lib/utils'
+import { isShaped, QuestionCard } from '@/features/review/QuestionText'
 import { StepTimeButtons } from '@/features/review/StepTimePanel'
 import { ReviewCard, type SendBackBody } from '@/features/review/card/ReviewCard'
 import { ChallengerRow } from './ChallengerRow'
@@ -319,8 +320,9 @@ function PlainRow({ item, now, state, onRun, onApplied, discussing: openProp, on
     onApplied?.(item, `Sent #${item.issue_number} back to the Coder with ${body.model}, ${body.effort}.`)
   }
   const until = info ? limitUntil(item.summary) : null
+  const asked = (item.questions ?? []).filter((q) => isShaped(q)) // #1474: a question with the new shape is read here, answered on the run page
   return (
-    <li ref={rowRef} tabIndex={-1} data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:p-4', !suggests && !stub && 'sm:flex-row sm:items-center')}>
+    <li ref={rowRef} tabIndex={-1} data-testid="inbox-row" data-kind={item.kind} data-id={item.id} className={cn('flex flex-col gap-3 rounded-xl border bg-card p-3 shadow-[var(--shadow-card)] outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:p-4', !suggests && !stub && asked.length === 0 && 'sm:flex-row sm:items-center')}>
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <Icon aria-hidden className={cn('mt-0.5 size-4 shrink-0', look.cls)} />
         <div className="min-w-0 flex-1">
@@ -340,7 +342,8 @@ function PlainRow({ item, now, state, onRun, onApplied, discussing: openProp, on
           </p>
         </div>
       </div>
-      <div className={cn('flex flex-col gap-1.5', suggests || stub ? 'sm:pl-7' : 'shrink-0 sm:items-end')}>
+      {asked.length > 0 && !done && <AskedQuestions questions={asked} />}
+      <div className={cn('flex flex-col gap-1.5', suggests || stub || asked.length > 0 ? 'sm:pl-7' : 'shrink-0 sm:items-end')}>
         {/* always mounted, so a screen reader announces the text when it appears */}
         <div role="status" aria-live="polite" className="empty:hidden">
           {state?.status === 'done' && (
@@ -384,6 +387,28 @@ function PlainRow({ item, now, state, onRun, onApplied, discussing: openProp, on
         <div className="sm:pl-7"><ManagerChat repo={item.repo} problemKey={item.problem_key} onApplied={(m) => onApplied?.(item, m)} onClose={() => setDiscussing(false)} /></div>
       )}
     </li>
+  )
+}
+
+/** #1474: the first question in full, read-only, at full width; the others are behind "Show N more questions". */
+function AskedQuestions({ questions }: { questions: PlannerQuestion[] }) {
+  const [more, setMore] = useState(false)
+  const rest = questions.slice(1)
+  const moreId = useId()
+  return (
+    <div className="space-y-3 sm:pl-7" data-testid="inbox-questions">
+      <QuestionCard item={questions[0]} testId="inbox-question-0" className="rounded-lg border bg-background/60 p-3" />
+      {rest.length > 0 && !more && (
+        <Button type="button" variant="outline" className="w-full min-h-11 sm:w-auto" data-testid="inbox-questions-more" aria-expanded={false} aria-controls={moreId} onClick={() => setMore(true)}>
+          Show {rest.length} more question{rest.length === 1 ? '' : 's'}
+        </Button>
+      )}
+      {rest.length > 0 && more && (
+        <div id={moreId} className="space-y-3" data-testid="inbox-questions-rest">
+          {rest.map((q, i) => <QuestionCard key={q.id || i} item={q} number={i + 2} testId={`inbox-question-${i + 1}`} className="rounded-lg border bg-background/60 p-3" />)}
+        </div>
+      )}
+    </div>
   )
 }
 

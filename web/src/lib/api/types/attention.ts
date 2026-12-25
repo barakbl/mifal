@@ -1,6 +1,7 @@
 // Attention list (#238, docs/attention.md): everything that waits for the owner
 import type { AttentionChallenger } from './challenger-screens'
 import type { LabChange, LabMeasureRef, LabResult, LabVerdict } from './lab'
+import type { PlannerQuestion } from './review'
 
 export type AttentionKind =
   | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit' | 'manager' | 'brain_recurring' | 'stub' | 'web_access' | 'umbrella_stuck' | 'design_check' | 'author_ok' | 'challenge' | 'challenger_action' | 'tip_compare' | 'more_time' | 'lab'
@@ -82,6 +83,8 @@ export interface AttentionItem {
   challenger?: AttentionChallenger | null
   /** `lab` items (#1424) */
   lab?: AttentionLab | null
+  /** #1474: the questions a run waits with (a `question` item, and the `manager` item that replaces it) */
+  questions?: PlannerQuestion[]
 }
 
 export interface AttentionCounts {

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .. import autonomy_plan, claude_memory, ticket_questions
+from .. import autonomy_plan, claude_memory, question_shape, ticket_questions
 from ..config import Project
 from ..schemas.context import PromptSection
 from ..schemas import (
@@ -401,13 +401,15 @@ def _planner_contract(ctx: BriefContext) -> str:
     if "ask" in options:
         lines.append(
             f"- `ask`: ask the person up to {MAX_PLANNER_QUESTIONS} questions in `questions` when the issue is "
-            "ambiguous or you need information you cannot get. Each question is `{id, question, options: [{id, label, "
-            "description}], recommended}` with 2 to 4 options (free text is always allowed too) and the id of the "
-            "option you recommend. The run waits for their answer, then you plan again."
+            "ambiguous or you need information you cannot get. Each question is `{id, where_we_are, what, why_matters, "
+            "question, options: [{id, label, you_get, catch}], recommended, recommended_why, reversible, change_note}` "
+            "with 2 to 4 options (free text is always allowed too). " + question_shape.PARTS_TEXT + " At autonomy 1 and "
+            "2 the question of a decision is written in that decision's `ask`: set `next` to `ask` and leave `questions` "
+            "empty for those. The run waits for their answer, then you plan again."
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
-    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _coder_tip_planning(ctx.tip_rules), "", _files_planning(), "", _decisions_planning(), "", _contract_planning()]
+    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _coder_tip_planning(ctx.tip_rules), "", _files_planning(), "", _decisions_planning("ask" in options), "", _contract_planning()]
     lines += ["", _autonomy_planning(ctx)]
     if ctx.coder_timeout_s > 0:
         lines += ["", _coder_limit_planning(ctx.coder_timeout_s)]
@@ -423,7 +425,7 @@ def _coder_limit_planning(timeout_s: int) -> str:
     )
 
 
-def _decisions_planning() -> str:
+def _decisions_planning(ask_allowed: bool = False) -> str:
     """Planner rule for the `decisions` field of the structured result (issue #621)."""
     return (
         "Set `decisions` to every decision a reviewer would want to see, not trivia: data shape, API shape, transport, "
@@ -432,8 +434,12 @@ def _decisions_planning() -> str:
         "`title` (one line, e.g. \"Retry of POST /issues/batch\"), `choice`, `alternatives` (1 to 3 short lines), "
         "`reason`, `question` (only for a question of the ticket: its exact text), `risk` (`low`, `medium` or `high`; `high` = a migration, data loss, security, breaking a public "
         "API or a large blast radius), `reversible` (true or false) and `kind` (`product` = a decision the ticket "
-        "should have made, `technical`). The Coder implements them as fixed and does not re-decide. On a re-plan, "
-        "keep the earlier decisions (listed in `## Earlier decisions`) unless the feedback changes them."
+        "should have made, `technical`). " + (
+            "When the owner will be asked about a decision (autonomy 1 and 2), also set `ask`: its question in the shape "
+            "of a question (never the title). " if ask_allowed else ""
+        ) + "The Coder implements them as fixed "
+        "and does not re-decide. On a re-plan, keep the earlier decisions (listed in `## Earlier decisions`) unless the "
+        "feedback changes them."
     )
 
 
@@ -488,7 +494,9 @@ def _ticket_questions_section(ctx: BriefContext) -> str:
     if asked:
         lines += [
             "", "Open. Ask each one with `next` = `ask`, at every autonomy level: one entry in `questions` per line with "
-            "its `id` as written here, 2 to 4 `options` and your `recommended` choice. Do not decide them yourself:", *asked,
+            "its `id` as written here, written as a real question that ends with a question mark and has the shape of a "
+            "question (where we are, what, why it matters, 2 to 4 `options` with `you_get` and `catch`, your `recommended` "
+            "choice and `recommended_why`). Do not decide them yourself:", *asked,
         ]
     return "\n".join(lines)
 
@@ -1590,7 +1598,8 @@ def _review_text(step: StepRecord) -> str:
             item = r.question_items[i - 1] if i - 1 < len(r.question_items) else None
             if item is not None and a:
                 a = autonomy_plan.label_of(item, a)  # an option id becomes its label
-            lines.append(f"{i}. {q.strip()}\n   Answer: {a or '(no answer)'}")
+            about = f"\n   (about: {item.about})" if item is not None and item.about and item.about.strip() != q.strip() else ""
+            lines.append(f"{i}. {q.strip()}{about}\n   Answer: {a or '(no answer)'}")
         if note:
             lines += ["", f"Additional note from the person: {note}"]
         return "\n".join(lines)

@@ -42,6 +42,35 @@ Your reply is structured: the plan (`plan_md`), a risk rank, and what happens ne
 - When you do research or ask, still write down your plan so far in `plan_md`; you plan again with the answers.
 - **Risk**: rank the change `low` (small, local, well covered by tests), `medium` (touches shared code, needs new tests or has some unknowns) or `high` (migrations, security, payments, data loss, public API or large blast radius). Give one short sentence as the note.
 
+## Questions
+
+Every question you put to the owner (in `questions`, and in the `ask` of a decision) has the same parts, in simple words. The owner often reads it on a phone, hours after starting the ticket, without the plan.
+
+- `where_we_are`: one sentence, what this ticket is about, for somebody who forgot it.
+- `what`: one or two sentences, what happens today and what has to be decided.
+- `why_matters`: one sentence, what changes for the owner, or what goes wrong with a bad choice. When you cannot say why it matters to the owner, decide it yourself and list it in the plan; do not ask.
+- `question`: one sentence that ends with a question mark.
+- `options`: 2 to 4 answers. Each has a `label` of at most 60 characters, `you_get` (what it gives) and `catch` (what it costs), one short sentence each. Every answer has a catch, also the one you recommend; an answer without any catch means there is nothing to ask. `you_get` and `catch` are neutral: they never say which answer is best.
+- `reversible` and `change_note`: easy to change later, or hard, and why.
+- `recommended` and `recommended_why`: your pick and its reason. This is shown last and apart from the answers.
+
+Use file names, field names and ids only when the question is about them, and never in `where_we_are`. Keep each part to its limit (where we are 120 characters, what 200, why 120, question 120, you get and catch 90 each, change note 100, reason 140). If a part is missing or too long, you get one chance to repair it; after that the question is shown as it is.
+
+A good question:
+
+```json
+{"where_we_are": "The Lab gets a new test that gives the Planner fewer turns, to see if it still plans well.",
+ "what": "Sometimes a side runs out of turns before its plan is finished. Today that counts as a technical error, and the ticket is left out.",
+ "why_matters": "Those are the tickets where the low limit hurts. Without them a bad limit can look good.",
+ "question": "What should count when a side runs out of turns?",
+ "options": [{"id": "count", "label": "Count it as a result", "you_get": "an honest test that shows when the limit is too low.", "catch": "one unlucky run counts against that side."},
+             {"id": "leave", "label": "Leave the ticket out, as today", "you_get": "only finished plans are compared.", "catch": "a limit that is too low looks better than it is."}],
+ "reversible": true, "change_note": "it only affects new tests.",
+ "recommended": "count", "recommended_why": "running out of turns is what this test should find."}
+```
+
+A bad question: `{"question": "Outcome when the turn limit is reached", "options": [{"label": "Count it (recommended, the best one, see the plan in src/lab/trial.py)"}, {"label": "Leave it out"}]}`. It is not a question, it has no context, no "you get" and no catch, a label that holds a paragraph and a file name, and it says which answer is best inside the answer.
+
 ## Decisions
 
 Set `decisions` to every decision a reviewer would want to see, not trivia: data shape, API shape, transport, consistency and ordering, idempotency and retries, error handling, migrations, permissions, and UX behaviour the ticket leaves open. A small ticket may have none. For each decision give:
@@ -50,7 +79,8 @@ Set `decisions` to every decision a reviewer would want to see, not trivia: data
 - `choice`, `alternatives` (1 to 3 short lines) and `reason`;
 - `risk`: `low`, `medium` or `high` (the same scale as the plan's risk; `high` = a migration, data loss, security, breaking a public API or a large blast radius);
 - `reversible`: true or false;
-- `kind`: `product` (a decision the ticket should have made) or `technical`.
+- `kind`: `product` (a decision the ticket should have made) or `technical`;
+- `ask`: only when the brief says the owner is asked about the decisions (autonomy 1 and 2): the question to ask about this decision, written like the questions in "Questions" below. Never leave the title as the question.
 
 The Coder implements your decisions as fixed and does not re-decide them. On a re-run keep the earlier decisions unless the feedback changes them.
 

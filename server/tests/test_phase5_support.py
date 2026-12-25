@@ -13,6 +13,7 @@ from runner_helpers import Collector, agent_request
 from mifal import agents as agents_mod
 from mifal import graph as graph_mod
 from mifal.config import Project
+from mifal.schemas import PlannerQuestion
 from mifal.runtime import labels, roles
 from mifal.runtime.agent_fake import FakeAgentRunner
 from mifal.runtime.agent_sdk import build_options
@@ -123,6 +124,22 @@ def test_render_research_and_review_md() -> None:
     r = StepReview(kind="questions", questions=["a?", "b?"], instructions="Please answer.")
     assert roles.render_review_md(r, None) == "Please answer.\n\n1. a?\n2. b?\n"
     assert "report" in roles.render_review_md(StepReview(kind="verify"), "report")
+
+
+def test_the_github_text_of_a_full_question_has_the_parts_in_order_and_an_old_one_is_unchanged() -> None:
+    """#1474: the comment on GitHub shows the parts in one order, the pick last; an old question reads as it did."""
+    from test_question_shape import full
+
+    q = full()
+    md = roles.render_review_md(StepReview(kind="questions", questions=[q.question], question_items=[q]), None)
+    order = ["Where we are:", "What:", "Why it matters:", "What should count", "Count it as a result", "You get:", "The catch:", "Easy to change later", "mifal would pick:"]
+    at = [md.index(x) for x in order]
+    assert at == sorted(at) and md.rstrip().endswith("or answer in your own words") and "(recommended)" not in md
+    assert md.index("mifal would pick:") < md.index("or answer in your own words")
+    old = PlannerQuestion.model_validate({"id": "q1", "question": "Which?", "options": [
+        {"id": "a", "label": "A", "description": "First."}, {"id": "b", "label": "B"}], "recommended": "a"})
+    md_old = roles.render_review_md(StepReview(kind="questions", questions=["Which?"], question_items=[old]), None)
+    assert "1. Which?" in md_old and "- **A**: First. (recommended)" in md_old and "Where we are" not in md_old
 
 
 # ---- sdk options ----
