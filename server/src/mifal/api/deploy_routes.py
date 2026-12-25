@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request
 
 from .. import deploy_manager, deployment_agent
 from ..run_chat import RunChatError
+from ..runtime.deploy_group import GroupError
 from ..schemas import (
     DeployAgentRequest, DeployAgentResult, DeployChatRequest, DeployChatResponse, DeployedCommit, DeployJob, DeployManagerView,
     DeployRelease, DeployRollbackRequest, DeployStartRequest,
+)
+from ..schemas.deploy_group import (
+    DeployMergedDecided, DeployMergedDecision, DeployMergedRequest, DeployMergedStarted, DeployMergedView,
 )
 from .deps import ApiError, ctx_of, get_hub, resolve_ctx
 
@@ -100,3 +104,52 @@ async def rollback(body: DeployRollbackRequest, request: Request) -> DeployJob:
         return await deploy_manager.rollback(ctx_of(request), body.job, body.confirm)
     except deploy_manager.DeployError as exc:
         raise _error(exc) from exc
+
+
+# -- Deploy all merged (docs/prod.md) -------------------------------------------------------------
+
+
+def _group(request: Request):  # noqa: ANN202
+    runtime = ctx_of(request).runtime
+    if runtime is None:
+        raise ApiError(409, "the runtime of this repo is not running", "no_runtime")
+    return runtime.deploy_group, runtime
+
+
+def _refuse_agent(agent: str | None, what: str) -> None:
+    if (agent or "").strip() == "1":
+        raise ApiError(403, f"error: a mifal agent cannot {what}. next: ask the person", "agent_refused")
+
+
+@router.get("/merged")
+async def get_merged(request: Request) -> DeployMergedView:
+    """What the Deploy all merged button would ship. It never runs deploy.sh."""
+    group, _ = _group(request)
+    return await asyncio.to_thread(group.view)
+
+
+@router.post("/merged", status_code=202)
+async def deploy_merged(body: DeployMergedRequest, request: Request,
+                        x_mifal_agent: str | None = Header(default=None)) -> DeployMergedStarted:
+    _refuse_agent(x_mifal_agent, "deploy")
+    group, runtime = _group(request)
+    try:
+        started = await runtime.deploy_merged(body.expect, body.confirm)
+    except GroupError as exc:
+        raise ApiError(exc.status, str(exc), exc.reason) from exc
+    if started is None:  # another process owns the runtime: it was asked, the view shows what happens
+        view = await asyncio.to_thread(group.view)
+        return DeployMergedStarted(id="", sha=view.target.sha if view.target else "", tickets=[t.number for t in view.tickets])
+    return started
+
+
+@router.post("/merged/decision", status_code=202)
+async def decide_merged(body: DeployMergedDecision, request: Request,
+                        x_mifal_agent: str | None = Header(default=None)) -> DeployMergedDecided:
+    _refuse_agent(x_mifal_agent, "decide about a deploy")
+    group, _ = _group(request)
+    try:
+        await group.decide(body.deploy, body.action, body.fix_ticket, body.confirm)
+    except GroupError as exc:
+        raise ApiError(exc.status, str(exc), exc.reason) from exc
+    return DeployMergedDecided(deploy=body.deploy, action=body.action, fix_ticket=body.fix_ticket)

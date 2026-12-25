@@ -89,6 +89,8 @@ commands:
   tailscale allow      Let another Tailscale login in (besides the node owner).
   tailscale disallow   Remove a login added with `mifal tailscale allow`.
   merge defaults       Show or set who and what may auto-merge on every new board (a board's own rules win).
+  deploy list          Show the merged tickets that wait for a deploy, what is live and what the next deploy would put live.
+  deploy merged        Deploy all merged tickets once: the newest commit goes live and every waiting ticket with it.
 exit codes (every command):
   0    ok
   1    the command ran and the result is a failure (a check failed, the run failed)
@@ -1713,5 +1715,42 @@ exit: 0 ok, 2 bad usage (unknown --auto value or login)
 changes: local files: the global settings (the merge switch, the default risk levels and trusted authors). A board that saved its own merge rules keeps them. Needs no running server
 needs: nothing; with no flags it only prints
 example: mifal merge defaults  |  mifal merge defaults --on --auto low,medium --author yoav  |  mifal merge defaults --off --dry-run
+```
+
+## mifal deploy list
+
+```text
+mifal deploy list [--json] [-r REPO] [--url URL] [--home PATH]
+Show the merged tickets that wait for a deploy, what is live and what the next deploy would put live.
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: {schema, ok, state[empty|waiting|running|failed], expect, live{known,sha,release}, target{sha}, relation, needs_yes, risk, tickets[{number,title,sha,risk,wait_for}], other_commits, lost[], blocked, running, next[], failed}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo
+changes: nothing: it only reads what the Deploy all merged button would ship
+needs: mifal serve running, the repo set up for prod (.mifal/prod/)
+example: mifal deploy list --json
+```
+
+## mifal deploy merged
+
+```text
+mifal deploy merged [--confirm CONFIRM_] [-y] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Deploy all merged tickets once: the newest commit goes live and every waiting ticket with it.
+options:
+  --confirm   str   Type "yes" when mifal cannot tell what is live (unknown, or another line of history).
+  -y, --yes         Answer yes to the confirmation (needed without a terminal).
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: {schema, ok, id, sha, tickets[]}; --dry-run: what would go live (it only reads, and runs no script)
+exit: 0 ok (the deploy started), 2 bad usage (needs --yes), 3 mifal serve not reachable, 4 no such repo, 5 refused (nothing waits, a deploy runs, deploys are paused, the list changed, the live version is unknown and --confirm yes is missing, or an agent)
+changes: production: runs deploy.sh once for the newest merged commit and smoke-tests once; every waiting ticket goes live with it. It asks for the list it just read, so a list that changed in between is refused (exit 5) and shown again. A person only (refused inside a mifal agent)
+needs: mifal serve running, the repo set up for prod (.mifal/prod/), at least one merged ticket waiting
+example: mifal deploy merged --yes  |  mifal deploy merged --confirm yes --yes  |  mifal deploy merged --dry-run --json
 ```
 

@@ -169,7 +169,6 @@ class RuntimeLike(Protocol):
     async def stack_unstack(self, number: int) -> RunSummary: ...
     async def release_hold(self, number: int) -> RunSummary: ...
     async def stack_cancel(self, number: int) -> list[RunSummary]: ...
-    async def approve_deploy(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def rollback_now(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def toggle_off(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def retry_verify(self, number: int, seq: int | None = None) -> RunSummary: ...
@@ -677,13 +676,9 @@ def list_runs(
 
 @router.post("/runs/{ticket}/{seq}/approve-deploy")
 async def approve_deploy(ticket: TicketParam, seq: SeqParam, request: Request) -> RunSummary:
-    """Ask mode: the verify run waits for this before it deploys (docs/prod.md)."""
-    if not ticket.isdigit():
-        raise HTTPException(404, "only a task's verify run can be approved")
-    try:
-        return await _runtime(request).approve_deploy(int(ticket), seq)
-    except NotWaiting as exc:
-        raise ApiError(409, "This run is not waiting for a deploy approval", "not_waiting") from exc
+    """Gone: a deploy always ships everything merged up to a commit, so it is not approved per ticket (docs/prod.md)."""
+    raise ApiError(
+        410, "Deploys are no longer approved per ticket. Use POST /api/repos/{repo}/deploy/merged.", "replaced")
 
 
 def _decision_run(request: Request, ticket: str, seq: int) -> tuple[Any, int]:

@@ -117,6 +117,7 @@ from .nodes import release_issue
 from .paths import EXPLORE_TICKET, FINDINGS_CHECK_JSON, REVIEW_JSON, RuntimePaths, issue_branch
 from .ports import GhIssueDetail, GitHubRateLimited, Ports
 from .umbrella_run import UmbrellaExecutor
+from .deploy_group import DeployGroup, GroupError  # noqa: F401
 from .verify import VerifyExecutor
 from .verify_recovery import RecoveryRefused, VerifyRecovery
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
@@ -325,6 +326,7 @@ class Runtime:
         self._background: set[asyncio.Task[Any]] = set()
         #: Prod verify failure policy (docs/prod.md): toggle off or roll back, revert PR, one fix run
         self.recovery = VerifyRecovery(self)
+        self.deploy_group = DeployGroup(self)
         #: tunables (tests shorten them)
         self.comment_debounce_s = 5.0
         self.issue_check_s = 60.0  # issue #205: how often a run reads its issue; tests set 0
@@ -565,6 +567,10 @@ class Runtime:
                 self._resumed_at_start = bool(recover_interrupted(self.paths, self.index))
                 self.daily.interrupt_leftovers()  # a daily the last server left open is over
                 self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
+                try:  # what is live is finished, a half-finished group is repaired (docs/prod.md)
+                    await asyncio.to_thread(self.deploy_group.repair)
+                except Exception:  # noqa: BLE001 - never stops the start
+                    log.exception("could not settle the waiting deploys at start")
                 if not self._loops_on:
                     log.info("runtime started without loops (%s) for %s", self.mode, self.project.root)
                     self.bus.runtime()
@@ -1557,20 +1563,34 @@ class Runtime:
 
     # ---- merge stages ------------------------------------------------------------------------
 
+    def _line_runs(self, holder: int) -> list[RunRecord]:
+        """The verify runs that keep the line: a deploy or smoke test that is running, or a deploy waiting to start.
+        A run that waits for a person (an approval, a sandbox question) does not: the next PRs merge and join the group.
+        A deploy that runs holds the line for everyone, whoever merged last."""
+        try:
+            runs = [r for r in prod_verify.open_verify_runs(self.index) if r.status != "waiting"]
+        except Exception:  # noqa: BLE001 - never hold the line on a read that fails
+            log.exception("could not read the verify runs of #%s", holder)
+            return []
+        return sorted(runs, key=lambda r: r.ticket != str(holder))
+
+    def _busy_line(self) -> int | None:
+        """A deploy or smoke test that runs stops new merges, whoever merged last (docs/merge-stage.md)."""
+        runs = self._line_runs(-1)
+        return int(runs[0].ticket) if runs else None
+
     def peek_line_holder(self, base: str) -> int | None:
         """`line_holder` for a read (the board): the same answer, and it writes nothing. A turn held for Prod verify
         whose runs are over reads as free here; the merge manager's `line_holder` is the one that releases it."""
         with self._stages_guard:
             holder = self.line_holders.get(base)
             held = self.verify_turns.get(holder) if holder is not None else None
-        if holder is None or held is None:
+        if holder is None:
+            return self._busy_line()
+        if held is None:
             return holder
-        try:
-            open_runs = [r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(holder)]
-        except Exception:  # noqa: BLE001 - never hold the line on a read that fails
-            log.exception("could not read the verify runs of #%s", holder)
-            open_runs = []
-        return holder if open_runs else None
+        open_runs = self._line_runs(holder)
+        return holder if open_runs else self._busy_line()
 
     def line_holder(self, base: str) -> int | None:
         """The issue whose merge stage holds the turn of the line of `base` (None: nobody; the next card may go). A merged
@@ -1579,13 +1599,11 @@ class Runtime:
         with self._stages_guard:
             holder = self.line_holders.get(base)
             held = self.verify_turns.get(holder) if holder is not None else None
-        if holder is None or held is None:
+        if holder is None:
+            return self._busy_line()
+        if held is None:
             return holder
-        try:
-            open_runs = [r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(holder)]
-        except Exception:  # noqa: BLE001 - never hold the line on a read that fails
-            log.exception("could not read the verify runs of #%s", holder)
-            open_runs = []
+        open_runs = self._line_runs(holder)
         if open_runs:
             return holder
         with self._stages_guard:
@@ -1597,7 +1615,7 @@ class Runtime:
 
         merge_manager.record_turn(self.engine, holder, held[0], time.monotonic() - held[1])
         self.bus.board()
-        return None
+        return self._busy_line()
 
     def hold_turn_for_verify(self, base: str, number: int, pr: int, started: float) -> None:
         """The stage merged the PR and queued its Prod verify run: the turn goes on until that run is over."""
@@ -2018,30 +2036,13 @@ class Runtime:
             self._notify_verify("approval", record)
         return record
 
-    async def approve_deploy(self, number: int, seq: int | None = None) -> RunSummary:
-        """Ask mode: let the parked verify run deploy. `NotWaiting` when the task has no verify run waiting for it."""
-        record = next(
-            (r for r in prod_verify.open_verify_runs(self.index)
-             if r.ticket == str(number) and (seq is None or r.seq == seq) and r.status == "waiting"
-             and r.verify is not None and r.verify.awaiting_approval),
-            None,
-        )
-        if record is None or record.verify is None:
-            raise NotWaiting(number)
+    async def deploy_merged(self, expect: str, confirm: str = "") -> Any:
+        """Deploy all merged: the newest merged commit goes live once, for every waiting ticket (docs/prod.md).
+        `GroupError` when it is refused (409 / 422)."""
         if self._external is not None:
-            write_request(self.paths, "approve_deploy", number=number, payload={"seq": record.seq})
-            return summarize(record.model_copy(update={"status": "queued"}))
-        record.verify.awaiting_approval = False
-        record.verify.approved_at = now_iso()
-        end_wait(record)
-        record.status = "queued"
-        save_record(self.paths, record)
-        append_event(self.paths, record.ticket, record.seq, "info", "Deploy approved")
-        self.index.upsert(record)
-        self.bus.run(record.ticket, record.seq)
-        self.bus.board()
-        self._wake.set()
-        return summarize(record)
+            write_request(self.paths, "deploy_merged", payload={"expect": expect, "confirm": confirm})
+            return None
+        return await self.deploy_group.start(expect, confirm)
 
     # ---- prod verify: the manual actions (docs/prod.md, "When verify fails") ---------------------
 
@@ -2240,6 +2241,11 @@ class Runtime:
         if pending_replan and getattr(executor, "replanned", False):
             self._spawn_side_job(self._start_replan(int(key[0]), key, umbrella))
         umbrella_mod.inspector.watch(self)  # a sub-ticket's run ended or moved on: the inspector may have news
+        if isinstance(executor, VerifyExecutor):  # its members take its result, what is live is finished
+            try:
+                self.deploy_group.on_run_ended(key[0], key[1])
+            except Exception:  # noqa: BLE001 - never breaks the run's end
+                log.exception("could not settle the deploy group after %s/%s", key[0], key[1])
         if integration.integrated_umbrellas(self.engine):  # run as one: the next phase may be due
             self._spawn_side_job(integration.advance_all(self))
         self._score_premortem(key[0])
@@ -2465,9 +2471,14 @@ class Runtime:
             await self.accept_design(req.number, AcceptDesignRequest.model_validate(req.payload or {}))
         elif req.action == "recheck_design" and req.number is not None:
             await self.recheck_design(req.number)
-        elif req.action == "approve_deploy" and req.number is not None:
-            seq = (req.payload or {}).get("seq")
-            await self.approve_deploy(req.number, seq if isinstance(seq, int) else None)
+        elif req.action == "approve_deploy":
+            log.info("dropped an approve_deploy request: deploys are no longer approved per ticket")
+        elif req.action == "deploy_merged":
+            payload = req.payload or {}
+            try:
+                await self.deploy_merged(str(payload.get("expect") or ""), str(payload.get("confirm") or ""))
+            except GroupError as exc:
+                log.info("deploy_merged request refused: %s", exc)
         elif req.action == "sandbox_decision" and req.number is not None:
             seq, action = (req.payload or {}).get("seq"), (req.payload or {}).get("action")
             if isinstance(action, str):
@@ -3097,7 +3108,7 @@ class Runtime:
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
             issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, git_hold=self.git, baseline=self.baseline, reverify=self.maybe_reverify,
-            background=self._background, notify=self._notify_verify,
+            background=self._background, notify=self._notify_verify, group=self.deploy_group,
             recover=self.recovery.on_failure, usage_limit=self.usage_limit,
             flake_tickets=self.open_flake_tickets, base_red=self.report_base_red, checking_runs=self.checking_runs,
             step_clock=self.step_clock, update_waiting=lambda: self.update_waiting,

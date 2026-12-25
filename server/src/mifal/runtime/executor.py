@@ -457,6 +457,8 @@ class ExecEnv:
     reverify: Callable[[bool], Awaitable[Any]] | None = None
     #: work that outlives the run (the retro): owned by the runtime, which cancels it on stop
     background: set[asyncio.Task[Any]] | None = None
+    #: the runtime's `DeployGroup` (Deploy all merged): an automatic verify run asks it for a newer commit to defer to
+    group: Any = None
     #: Prod verify messages (`deploy_started`, `deploy_finished`, `passed`, `failed`, `approval`) for chat and the board
     notify: Callable[[str, RunRecord], None] | None = None
     #: the failure policy of a failed verify run (`VerifyRecovery.on_failure`): prod is made safe, one fix run starts

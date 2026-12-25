@@ -41,6 +41,11 @@ export interface VerifyInfo {
   revert_pr: number | null
   fix_seq: number | null
   manual: boolean
+  /** Deploy all merged: what a parked run waits for, its deploy, and "Live since ..." */
+  wait_for?: string
+  deploy_id?: string
+  deploy_tickets?: number[]
+  live_note?: string
 }
 export interface ProdVerifySettings {
   mode: ProdVerifyMode
@@ -242,3 +247,75 @@ export interface DeployManagerView {
   job: DeployJob | null
   locked: boolean
 }
+
+// Deploy all merged (docs/prod.md): mirrors server/src/mifal/schemas/deploy_group.py
+export type MergedRisk = 'low' | 'medium' | 'high'
+
+export interface MergedTicket {
+  number: number
+  title: string
+  seq: number
+  workflow: string | null
+  sha: string
+  risk: MergedRisk
+  wait_for: 'approval' | 'group' | 'live_unknown' | 'rolled_back'
+}
+
+export interface MergedLive {
+  known: boolean
+  sha: string | null
+  release: string
+  at: string
+  reason: string
+}
+
+export interface MergedCommitRef {
+  sha: string
+  subject: string
+}
+
+export interface MergedRunning {
+  id: string
+  source: 'button' | 'auto' | 'deploy_page'
+  sha: string
+  tickets: number[]
+  step: 'sandbox' | 'deploy' | 'smoke' | 'outcome'
+  started_at: string
+  link: string
+}
+
+export interface MergedFailed {
+  id: string
+  sha: string
+  release: string
+  tickets: number[]
+  error: string
+  link: string
+  rollback_to: string | null
+  toggle: string | null
+  suggested_fix: number | null
+  rolled_back: boolean
+  fix_ticket: number | null
+}
+
+export interface DeployMergedView {
+  state: 'empty' | 'waiting' | 'running' | 'failed'
+  configured: boolean
+  paused: boolean
+  expect: string
+  base: string
+  live: MergedLive
+  target: { sha: string; subject: string; at: string; is_revert: boolean } | null
+  relation: 'newer' | 'contained' | 'diverged' | 'unknown'
+  needs_yes: boolean
+  risk: MergedRisk
+  tickets: MergedTicket[]
+  other_commits: number
+  lost: MergedCommitRef[]
+  blocked: { reason: 'paused' | 'busy' | 'revert_open'; text: string } | null
+  running: MergedRunning | null
+  next: number[]
+  failed: MergedFailed | null
+}
+
+export type MergedAction = 'rollback' | 'toggle_off' | 'keep'

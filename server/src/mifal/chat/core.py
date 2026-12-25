@@ -111,16 +111,16 @@ def verify_reply(hub: Hub, repo_id: str, event: str, record: RunRecord) -> Reply
         elif sb.passed_sha:
             lines.append(f"Sandbox {sb.name}: the smoke tests passed.")
     if event == "approval":
-        lines.append("Ask mode: nothing is deployed until you approve.")
+        lines.append("Ask mode: it goes live with the next deploy of everything merged. Nothing is deployed until you press the button.")
     if info is not None and info.url:
         lines.append(f"Prod: {info.url}")
     settings = load_global_settings(hub.home)
     host = "localhost" if settings.host in ("0.0.0.0", "127.0.0.1", "::") else settings.host
     lines.append(f"Run: http://{host}:{settings.port}/r/{repo_id}/runs/{record.ticket}/{record.seq}")
-    data = f"d:{repo_id}:{record.ticket}:{record.seq}"
+    data = f"dl:{repo_id}"
     buttons = ()
     if event == "approval" and len(data.encode()) <= 64:
-        buttons = _rows([Button("🚀 Approve deploy", data)])
+        buttons = _rows([Button("🚀 Open the deploy list", data)])
     if event in ("failed", "second_failure", "no_rollback", "revert_failed"):
         acts = [Button(label, f"k:{code}:{repo_id}:{record.ticket}:{record.seq}")
                 for code, (_, label, _) in VERIFY_ACTIONS.items() if code != "to" or (info is not None and info.toggle)]
@@ -417,6 +417,8 @@ class ChatController:
             return await self._action(msg, number, args[1])
         if kind == "d" and len(args) == 3:
             return await self._approve_deploy(args[0], args[1], args[2])
+        if kind in ("dl", "dm") and args:
+            return await self._deploy_list(args[0], args[1] if kind == "dm" and len(args) > 1 else None)
         if kind in ("k", "y") and len(args) == 4:
             return await self._verify_action(kind, *args)
         if kind == "g" and not arg:
@@ -672,18 +674,44 @@ class ChatController:
         return self._exit(f"{label}\n\n#{number}: started. You get a message when it is done.")
 
     async def _approve_deploy(self, repo_id: str, ticket: str, seq: str) -> Reply:
-        """The Approve deploy button of a Prod verify approval message (Ask mode)."""
-        from ..runtime.engine import NotWaiting
+        """An old Approve deploy button (one per ticket): it never deploys any more, the new list is one tap away."""
+        return self._exit(
+            "🚀 Deploys are not approved per ticket any more\n\nOpen the new list: one button ships everything merged, "
+            "always the newest version.")
 
-        number, run = _int(ticket), _int(seq)
+    async def _deploy_list(self, repo_id: str, expect: str | None) -> Reply:
+        """The one deploy button of a repo (`dl`: show the list, `dm`: deploy what the list showed). A list that changed
+        since it was shown is shown again and asked again; an unknown live version is never deployed from here."""
+        from ..runtime.deploy_group import GroupError
+
         ctx = self.hub.get(repo_id)
-        if number is None or run is None or ctx.runtime is None:
-            return self._exit("That deploy cannot be approved from here.")
-        try:
-            await ctx.runtime.approve_deploy(number, run)  # type: ignore[attr-defined]
-        except NotWaiting:
-            return self._exit(f"🚀 Deploy of #{number}\n\nNothing to approve: it was approved or cancelled already.")
-        return self._exit(f"🚀 Deploy approved\n\n#{number} is deploying.")
+        if ctx.runtime is None:
+            return self._exit("Deploys are not available from here.")
+        group = ctx.runtime.deploy_group  # type: ignore[attr-defined]
+        view = await asyncio.to_thread(group.view)
+        if not view.tickets:
+            text = "🚀 Deploy all merged\n\nNothing waits for a deploy." if view.state != "running" else \
+                "🚀 Deploy all merged\n\nA deploy is running."
+            return self._exit(text)
+        numbers = ", ".join(f"#{t.number}" for t in view.tickets)
+        lines = [
+            "🚀 Deploy all merged", f"{len(view.tickets)} merged tickets go live: {numbers}",
+            f"Live now: {view.live.release or 'unknown'}" + (f" ({view.live.sha[:7]})" if view.live.sha else ""),
+            f"New: {view.target.sha[:7] if view.target else '?'} · highest risk: {view.risk}",
+        ]
+        if view.needs_yes:
+            lines.append('mifal cannot tell what is live. Open the Deploy page and type "yes" there.')
+            return self._exit("\n".join(lines))
+        if expect is not None and expect == view.expect:
+            try:
+                started = await ctx.runtime.deploy_merged(view.expect, "")  # type: ignore[attr-defined]
+            except GroupError as exc:
+                return self._exit(f"🚀 Deploy all merged\n\nNot started: {exc}")
+            return self._exit(f"🚀 Deploy started\n\n{numbers} go live together." if started else "🚀 Deploy requested.")
+        if expect is not None:
+            lines.insert(1, "The list changed since the message was sent. Check it and press again.")
+        data = f"dm:{repo_id}:{view.expect}"
+        return self._exit("\n".join(lines), [Button("🚀 Deploy all merged", data)] if len(data.encode()) <= 64 else [])
 
     async def _repos_screen(self, msg: IncomingMessage, arg: str) -> Reply:
         repos = self.hub.summaries().repos

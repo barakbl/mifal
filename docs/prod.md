@@ -194,25 +194,57 @@ asks for confirmation (a dialog; a second button in Telegram). A manual action s
 started, verify failed again (needs you), and the urgent "rollback failed". **Audit:** every toggle change, deploy and
 rollback is in the release log (Production tab) and, with a `kind` in the event data, in the verify run's events.
 
-**The merge line holds the turn through Verifying.** Merging is one PR at a time per repo and base branch
-(`docs/merge-stage.md`, "The merge line"). On a board with a Prod verify node the turn of a PR does not end at the merge:
-the merged PR keeps the turn until its verify run is over (queued, running or waiting for approval), so the next PR of
-the line never merges on top of a deploy that is still being checked. The card of the PR in turn shows the step `deploy`
-or `verify` and the others show "In line, #n, after #m" (outcome `train`). Different repos have their own lines and run in
-parallel. Verify runs themselves also never overlap inside a repo. Boards without Prod verify end the turn at the merge.
-The earlier separate hold ("waiting for the train (#N verifying)") is gone: it is this rule.
+**The merge line.** Merging is one PR at a time per repo and base branch (`docs/merge-stage.md`, "The merge line"). Only a
+verify run that is **running or queued** (a deploy, a prod smoke test, a sandbox smoke test) holds the line, also when the
+PR of another ticket merged last; the card of the PR in turn shows the step `deploy` or `verify` and the others show "In line,
+#n, after #m". A verify run that waits for a person (the Ask approval, a sandbox question, an unknown live version) does
+**not** hold the line: the next PRs merge and join the group below. A PR that merges after the button was pressed is part of
+the next deploy, and the Deploy page says so ("Merged after you pressed"). Different repos have their own lines.
 
-**Ask before deploy.** The verify run is created in the waiting state and nothing is deployed. The card, the run page and a
-Telegram message have an **Approve deploy** button (`POST /api/repos/{repo}/runs/{ticket}/{seq}/approve-deploy`; 409 when
-the run is not waiting). `POST …/runs/{ticket}/{seq}/cancel` cancels a waiting or queued verify run.
+**Ask before deploy: one button for everything merged.** A deploy always ships everything up to a commit, so there is no
+button per ticket. Every merged ticket waits in **Deploying** with "Goes live with the next deploy" (card and run page) and a
+link to **Deploy all merged**, one button per repo at the top of the Deploying column and of the Deploy page. It says what it
+does: "3 merged tickets go live: #14, #15, #18", the live version, the new one and the highest risk. It deploys the **newest**
+merged commit once, with one smoke test; every ticket in it gets the same result and the same link, and all their cards go on
+together. The group is derived: the verify runs that wait for a deploy. The run of the newest commit is the **leader** (it runs
+`deploy.sh` and the smoke test); the others are members (`wait_for: group`) and take its result. `GET /deploy/merged` is the
+list (it never runs `deploy.sh`) and carries `expect`, a digest of the list and the live version; `POST /deploy/merged
+{expect, confirm}` starts the deploy and answers 409 `changed` when the list is not the one the person saw (two presses at the
+same time: the second gets 409 `busy`). It is refused inside a mifal agent (header `X-Mifal-Agent: 1` or `MIFAL_AGENT=1` in the
+CLI: `mifal deploy list`, `mifal deploy merged [--confirm yes] [--yes] [--dry-run] [--json]`). The old route
+`POST …/runs/{ticket}/{seq}/approve-deploy` always answers 410 `replaced` and names the new one. **Shipping only a part** stays
+on the Deploy page (pick an older commit of the waiting ones: the rest goes on waiting). `POST …/runs/{ticket}/{seq}/cancel`
+still cancels a verify run, but the card has no button for it: a cancelled ticket's commit goes live with the next deploy anyway.
+
+**Always true, whatever starts a deploy** (the button, the Deploy page, the CLI, an automatic run):
+
+1. *Already live means done.* A waiting ticket whose commit is the live one, or is contained in it, is finished by itself
+   ("Live since 20 Dec, with release abc1234"). This is checked after every deploy that worked (also a Deploy page deploy and
+   "Mark as deployed"), when mifal starts, and before the list is shown.
+2. *Never older over newer.* Under the repo's production lock (a thread lock plus `flock` on
+   `.mifal/runtime/prod/deploy.lock`, so also another process is held back), right before `deploy.sh` runs, the commit is
+   compared with the live one from the release log. A commit the live one contains is **never** deployed, also not with a typed
+   "yes"; going back is only possible with **Rollback**.
+3. *When it can't be known* (the live release has no commit recorded, or the commits are not on one line of history), nothing is
+   deployed by itself: the page shows both commits and what would be lost, and the person types "yes". A repo that never
+   deployed through mifal has no live version to lose, so its first deploy goes.
+4. *Automatic mode* follows the same rules: when several commits wait for an automatic run, only the newest deploys, once, for
+   all; the older runs park as members and finish with it (an older run that still starts finds its commit live and finishes
+   without a second deploy).
+5. *A failed deploy or smoke test* fails every ticket of the deploy with the same error and link. The person chooses on the
+   Deploy page (`POST /deploy/merged/decision {deploy, action: rollback|toggle_off|keep, fix_ticket, confirm}`; the ticket with
+   the highest risk is preselected).
 
 **Pause all deploys.** A global switch in Settings (`pause_deploys` in the global settings). While it is on, a verify run that
 has not deployed yet stays queued (a deploy that is running finishes), every board shows a banner, and clearing the switch
 lets the runs go on at once.
 
 **Telegram.** With the Telegram bot on, every allowed user gets a message for: deploy started, deploy finished, verify
-passed, verify failed, and (Ask mode) the approval request with the **Approve deploy** button. Each has the commit, the
-release, the prod URL and the link to the run page. The button works for allowed users only, like every other action.
+passed, verify failed, and (Ask mode) the approval request with the **Open the deploy list** button (`dl:<repo>`). It shows the
+list and one **Deploy all merged** button (`dm:<repo>:<digest>`); a list that changed since the message was sent is shown again and
+asked again, and an unknown live version is never deployed from Telegram (type "yes" on the Deploy page). Old per-ticket
+buttons (`d:`) answer that deploys are not approved per ticket any more and never deploy. The button works for allowed users
+only, like every other action.
 
 ## API
 
@@ -223,6 +255,7 @@ Under `/api/repos/{repo}/prod`:
 | `GET /prod` | `{prod: "none"\|"configured", problems, setup_steps, url, current, history}` |
 | `GET /prod/history` | The release log, newest first |
 | `GET /prod/smoke`, `POST /prod/smoke/setup`, `POST /prod/smoke/run`, `GET /prod/smoke/runs/{id}` | The Smoke tests card (`docs/smoke.md`, "Getting a suite") |
+| `GET /deploy/merged`, `POST /deploy/merged`, `POST /deploy/merged/decision` | Deploy all merged (above); `docs/api/1479-deploy-merged/openapi.yaml` |
 | `POST /prod/dry-run` `{sha}` | Dry run; `{result, entry}` |
 | `POST /prod/restore` `{release, confirm}` | Restore the DB backup; 422 unless `confirm == release` |
 | `POST /prod/setup/chat` `{messages, settings}` | Wizard turn: `{reply, items, settings, ready}`; nothing is saved; 502 when the agent fails |

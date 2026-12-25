@@ -637,7 +637,13 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, e
         _save(project, job)
         target = _verify_job if kind == "verify" else _deploy_job
         args = (project, job, notify) if kind == "verify" else (project, job, notify, ctx.engine, plan)
-        thread = threading.Thread(target=target, args=args, name=f"mifal-deploy-{job.id}", daemon=True)
+        def run_job() -> None:
+            try:
+                target(*args)
+            finally:
+                _settle(ctx)  # what the job put live is finished (docs/prod.md)
+
+        thread = threading.Thread(target=run_job, name=f"mifal-deploy-{job.id}", daemon=True)
         with _state_lock:
             _threads[key] = thread
         thread.start()
@@ -646,6 +652,25 @@ def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, e
             _running.pop(key, None)
         raise
     return job
+
+
+def _settle(ctx: RepoContext) -> None:
+    """Waiting tickets whose commit is now live are finished. Runs on the runtime's loop: it writes runs and events."""
+    runtime = ctx.runtime
+    loop = getattr(runtime, "_loop", None)
+    if runtime is None or loop is None:
+        return
+
+    def go() -> None:
+        try:
+            runtime.deploy_group.settle()
+        except Exception:  # noqa: BLE001 - a settle that fails is repeated by the next read of the list
+            log.exception("could not settle the waiting deploys")
+
+    try:
+        loop.call_soon_threadsafe(go)
+    except RuntimeError:  # the loop is closed: the runtime is stopping, the next start settles
+        log.info("the runtime stopped before the waiting deploys were settled")
 
 
 def mark_deployed(ctx: RepoContext, sha: str, exclude: list[str] | None = None, confirm: str = "") -> DeployedCommit:
@@ -673,7 +698,9 @@ def mark_deployed(ctx: RepoContext, sha: str, exclude: list[str] | None = None, 
         s.add(row)
         s.commit()
         s.refresh(row)
-        return _deployed(row)
+        deployed = _deployed(row)
+    _settle(ctx)
+    return deployed
 
 
 def wait_idle(project: Project, timeout_s: float = 60.0) -> bool:

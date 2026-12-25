@@ -63,6 +63,19 @@ class VerifyInfo(BaseModel):
     fix_seq: int | None = None  # the automatic fix run (feedback, kind `verify`)
     #: a person asked for this run's outcome to be acted on (Roll back now, Toggle off): no automatic fix follows
     manual: bool = False
+    #: Deploy all merged (docs/prod.md): what a parked run waits for (approval | group | live_unknown | rolled_back)
+    wait_for: str = ""
+    #: the deploy this run is part of (the id of the leader run, `<ticket>-<seq>`), the ticket whose run deploys it, and
+    #: every ticket in it
+    deploy_id: str = ""
+    leader: int | None = None
+    deploy_tickets: list[int] = Field(default_factory=list)
+    #: "Live since 20 Dec, with release abc1234": the run ended because its commit is live
+    live_note: str = ""
+    #: the live commit a person saw and confirmed with "yes" when it could not be compared with the deploy
+    confirm_live: str | None = None
+    #: what the person decided about a failed deploy (rollback | toggle_off | keep); "" while open
+    decision: str = ""
 
 
 class RunRecord(WebRunState, StepTimeRunState, RunOriginFields):

@@ -227,6 +227,10 @@ export interface CardVerify {
   rolled_back_to: string | null
   revert_pr: number | null
   fix_seq: number | null
+  /** Deploy all merged: what a waiting card waits for, the tickets of its deploy, "Live since ..." */
+  wait_for?: string
+  deploy_tickets?: number[]
+  live_note?: string
 }
 
 export interface Board {

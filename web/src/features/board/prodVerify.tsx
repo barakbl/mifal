@@ -1,4 +1,4 @@
-// Prod verify on the board (docs/prod.md): the board's autonomy setting, the Approve deploy action, the paused banner
+// Prod verify on the board (docs/prod.md): the board's autonomy setting, the one Deploy all merged button lives in features/deploy, the paused banner
 // and the release / prod link block of a card after the merge.
 import { Hint } from '@/components/hint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -16,11 +16,10 @@ import { api, qk } from '@/lib/api/client'
 import type { BoardCard, CardVerify, ProdVerifyMode, RunStatus } from '@/lib/api/types'
 import { SandboxHoldPanel, holdTitle } from './SandboxHold'
 import { repoPath, useRepoId } from '@/lib/repo'
-import { cn } from '@/lib/utils'
 
 export const PROD_VERIFY_MODES: { value: ProdVerifyMode; label: string; help: string }[] = [
   { value: 'off', label: 'Off', help: 'Merged tasks are not deployed or verified.' },
-  { value: 'ask', label: 'Ask before deploy', help: 'A person approves each deploy (board, run page or Telegram).' },
+  { value: 'ask', label: 'Ask before deploy', help: 'A person presses one button that deploys everything merged (board, Deploy page or Telegram).' },
   { value: 'auto', label: 'Auto', help: 'Deploy and smoke-test every merge at once.' },
 ]
 
@@ -37,19 +36,6 @@ export function useSetProdVerify(workflow: string) {
     onSuccess: (settings) => qc.setQueryData(qk.prodVerify(repo, workflow), settings),
     onSettled: () => void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, workflow) }),
     onError: (e: Error) => toast.error('Could not save the Prod verify setting', { description: e.message }),
-  })
-}
-
-export function useApproveDeploy(workflow: string | null | undefined) {
-  const repo = useRepoId()
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: ({ ticket, seq }: { ticket: string; seq: number }) => api.approveDeploy(repo, ticket, seq),
-    onSuccess: () => toast.success('Deploy approved'),
-    onError: (e: Error) => toast.error('Could not approve the deploy', { description: e.message }),
-    onSettled: () => {
-      if (workflow) void qc.invalidateQueries({ queryKey: qk.workflowBoard(repo, workflow) })
-    },
   })
 }
 
@@ -233,12 +219,10 @@ export function sandboxStateText(v: CardVerify): string | null {
   return `Starting in sandbox ${sb.name}`
 }
 
-/** Below a card after the merge: where its verify run is, the release, the prod link and Approve deploy. */
+/** Below a card after the merge: where its verify run is, the release, the prod link and what a waiting card waits for. */
 export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow: string | null | undefined }) {
   const v = card.verify
   const repo = useRepoId()
-  const approve = useApproveDeploy(workflow)
-  const cancel = useCancelDeploy(workflow)
   if (!v) return null
   const cancelled = v.status === 'cancelled'
   const sandboxText = sandboxStateText(v)
@@ -249,7 +233,7 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="inline-flex items-center gap-1 rounded-full bg-node-prod/12 px-1.5 py-px text-[11px] font-medium text-foreground ring-1 ring-node-prod/25 ring-inset">
           <RocketIcon className="size-3" aria-hidden />
-          {sandboxText ?? (v.awaiting_approval ? 'Waiting for approval' : cancelled ? 'Verify cancelled' : failed ? 'Verify failed' : v.status === 'succeeded' ? 'Verified' : v.status === 'queued' && v.phase === 'deploy' ? 'Queued to deploy' : v.phase === 'deploy' ? 'Deploying' : 'Verifying')}
+          {sandboxText ?? (v.wait_for === 'group' ? 'Goes live with a deploy' : v.awaiting_approval ? 'Waiting for the next deploy' : cancelled ? 'Verify cancelled' : failed ? 'Verify failed' : v.status === 'succeeded' ? 'Verified' : v.status === 'queued' && v.phase === 'deploy' ? 'Queued to deploy' : v.phase === 'deploy' ? 'Deploying' : 'Verifying')}
         </span>
         {v.release && <span className="font-mono text-foreground/80" data-testid={`verify-release-${card.number}`}>{v.release}</span>}
         {v.url && (
@@ -279,31 +263,15 @@ export function CardVerifyBlock({ card, workflow }: { card: BoardCard; workflow:
         ticket={String(card.number)} seq={v.seq} status={v.status} toggle={v.toggle} recovery={v.recovery}
         workflow={workflow} testPrefix={`card-${card.number}`}
       />
-      {v.awaiting_approval && (
-        <div className="flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          data-testid={`approve-deploy-${card.number}`}
-          disabled={approve.isPending}
-          onClick={() => approve.mutate({ ticket: String(card.number), seq: v.seq })}
-          className={cn('h-8 w-fit max-md:h-11')}
-        >
-          <RocketIcon /> Approve deploy
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          data-testid={`cancel-deploy-${card.number}`}
-          disabled={cancel.isPending}
-          onClick={() => {
-            if (window.confirm('Cancel this deploy? The merged change will not be deployed or verified.')) cancel.mutate({ ticket: String(card.number), seq: v.seq })
-          }}
-          className="h-8 w-fit max-md:h-11"
-        >
-          Cancel deploy
-        </Button>
-        </div>
+      {(v.awaiting_approval || v.wait_for === 'group') && (
+        <span className="break-words text-foreground/80" data-testid={`verify-waits-${card.number}`}>
+          Goes live with the next deploy.{' '}
+          <Link to={repoPath(repo, '/deploy')} className="text-brand underline-offset-2 hover:underline max-md:inline-block max-md:py-1.5">
+            Open the Deploy all merged button
+          </Link>
+        </span>
       )}
+      {v.live_note && <span className="break-words text-foreground/80" data-testid={`verify-live-${card.number}`}>{v.live_note}</span>}
     </div>
   )
 }

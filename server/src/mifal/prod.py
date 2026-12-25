@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import json
 import logging
 import os
 import re
 import signal
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -61,7 +63,35 @@ class ProdBusy(ProdError):
     """Another production action is running for this repo."""
 
 
-_locks: dict[str, asyncio.Lock] = {}
+class AlreadyLive(ProdError):
+    """The commit is the live one or contained in it: deploying it would put an older version over a newer one."""
+
+    def __init__(self, message: str, live_sha: str = "", release: str = "") -> None:
+        super().__init__(message)
+        self.live_sha, self.release = live_sha, release
+
+
+class LiveUnknown(ProdError):
+    """What is live cannot be compared with the commit (unknown, or on another line of history): a person decides."""
+
+    def __init__(self, message: str, live_sha: str | None = None, relation: str = "unknown") -> None:
+        super().__init__(message)
+        self.live_sha, self.relation = live_sha, relation
+
+
+#: one non-blocking lock per repo in this process (threads: the Deploy page deploys from its own thread) plus a
+#: `flock` on a file, so another mifal process (the CLI, an observer) cannot run a second action at the same time
+_tlocks: dict[str, threading.Lock] = {}
+_tlocks_guard = threading.Lock()
+
+
+def _thread_lock(project: Project) -> threading.Lock:
+    with _tlocks_guard:
+        return _tlocks.setdefault(str(project.root), threading.Lock())
+
+
+def lock_path(project: Project) -> Path:
+    return project.mifal_dir / "runtime" / "prod" / "deploy.lock"
 
 
 def prod_dir(project: Project) -> Path:
@@ -129,8 +159,40 @@ class ProdService:
 
     def busy(self) -> bool:
         """A deploy, rollback or restore is running for this repo right now."""
-        lock = _locks.get(str(self.project.root))
-        return lock is not None and lock.locked()
+        if _thread_lock(self.project).locked():
+            return True
+        try:
+            fd = self._flock()
+        except ProdBusy:
+            return True
+        os.close(fd)  # closing the descriptor releases the flock
+        return False
+
+    def _flock(self) -> int:
+        path = lock_path(self.project)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)  # not inherited by the script (close-on-exec)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            raise ProdBusy("another production action is running for this repo") from exc
+        return fd
+
+    @contextlib.contextmanager
+    def _held(self):
+        """The repo's production lock, taken without waiting: `ProdBusy` when something else holds it."""
+        tlock = _thread_lock(self.project)
+        if not tlock.acquire(blocking=False):
+            raise ProdBusy("another production action is running for this repo")
+        fd: int | None = None
+        try:
+            fd = self._flock()
+            yield
+        finally:
+            if fd is not None:
+                os.close(fd)
+            tlock.release()
 
     def redactor(self) -> Redactor:
         return project_redactor(self.project)
@@ -200,14 +262,40 @@ class ProdService:
             return self._failed(f"deploy.sh {args[0]} exited with code {proc.returncode}: {result.summary}", tail)
         return result
 
-    async def _exclusive(self, args: list[str], timeout_s: float | None = None) -> ProdResult:
+    async def _exclusive(self, args: list[str], timeout_s: float | None = None, guard: str | None = None,
+                         confirm_live: str | None = None) -> ProdResult:
+        """Run the script under the repo's lock. `guard`: the commit about to be deployed; under the same lock it is
+        compared with the live one and nothing runs when the live one contains it (or cannot be compared)."""
         if not self.configured():
             raise ProdError("production is not set up for this repo")
-        lock = _locks.setdefault(str(self.project.root), asyncio.Lock())
-        if lock.locked():
-            raise ProdBusy("another production action is running for this repo")
-        async with lock:
+        with self._held():
+            if guard is not None:
+                await asyncio.to_thread(self._guard, guard, confirm_live)
             return await self._run(args, timeout_s)
+
+    def _guard(self, sha: str, confirm_live: str | None) -> None:
+        """Never older over newer: raises `AlreadyLive` / `LiveUnknown`. An empty release log has nothing to compare."""
+        from . import live_version
+        from .vcs.git import GitCli
+
+        live = live_version.read(self.project)
+        if live.sha is None:
+            if live.known or not live.release:
+                return  # nothing was ever deployed through mifal: the first deploy goes
+            if confirm_live == "unknown":
+                return  # the person saw that it is not known and typed "yes"
+            raise LiveUnknown(f"mifal cannot tell what is live ({live.reason})", None, "unknown")
+        relation = live_version.compare(GitCli(self.project.root), live.sha, sha)
+        if relation == "newer":
+            return
+        if relation == "contained":
+            raise AlreadyLive(
+                f"{sha[:7]} is already live (release {live.release or 'unnamed'}, commit {live.sha[:7]}): nothing deployed",
+                live.sha, live.release)
+        if confirm_live and confirm_live == live.sha:
+            return  # the person saw exactly this live version and typed "yes"
+        why = "is on another line of history than" if relation == "diverged" else "cannot be compared with"
+        raise LiveUnknown(f"{sha[:7]} {why} the live commit {live.sha[:7]}: nothing deployed", live.sha, relation)
 
     # -- actions -----------------------------------------------------------------------------
 
@@ -217,11 +305,15 @@ class ProdService:
         return await self._run(["current"], CURRENT_TIMEOUT_S)
 
     async def deploy(self, sha: str, ticket: str | None = None, run: int | None = None, dry_run: bool = False,
-                     sandbox: tuple[str, str] | None = None) -> tuple[ProdRelease, ProdResult]:
-        """`sandbox`: (name, result) of the sandbox the commit went through, written on the release log entry."""
+                     sandbox: tuple[str, str] | None = None,
+                     confirm_live: str | None = None) -> tuple[ProdRelease, ProdResult]:
+        """`sandbox`: (name, result) of the sandbox the commit went through, written on the release log entry.
+        `confirm_live`: the live commit a person saw and confirmed when it could not be compared (never lets a commit
+        the live one contains through). Raises `AlreadyLive` / `LiveUnknown` before the script runs."""
         if not _SHA_RE.match(sha):
             raise ProdError(f"not a commit sha: {sha!r}")
-        result = await self._exclusive(["deploy", sha, *(["--dry-run"] if dry_run else [])])
+        result = await self._exclusive(["deploy", sha, *(["--dry-run"] if dry_run else [])],
+                                       guard=None if dry_run else sha, confirm_live=confirm_live)
         return self._record("dry_run" if dry_run else "deploy", result, sha=sha, ticket=ticket, run=run, sandbox=sandbox), result
 
     async def rollback(self, release: str, ticket: str | None = None, run: int | None = None) -> tuple[ProdRelease, ProdResult]:

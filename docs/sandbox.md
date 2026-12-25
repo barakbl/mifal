@@ -84,7 +84,7 @@ the merged commit in the board's sandbox (the board's choice, else the default),
 1. `sandbox`: `up <merged sha>` on a checkout of the commit, wait until the app answers.
 2. `sandbox_smoke`: `run_smoke` against the sandbox URL with the node's suites (both toggle passes with a feature toggle).
    `toggles_base` is dropped. `sandbox_down` follows in every outcome and the sandbox is released.
-3. Passed: deploy prod (with **Ask before deploy**, the approval is asked now and shows the result), smoke prod, outcome.
+3. Passed: deploy prod (with **Ask before deploy**, the run parks now and shows the result; it goes live with the next **Deploy all merged**, see docs/prod.md; the leader of that deploy is the run of the newest commit, so it is the sandbox of that commit that counts), smoke prod, outcome.
    The release log entry records the sandbox and `sandbox_result` (`passed`, `deployed_anyway` or `without_sandbox`).
 
 A resumed run does not repeat a sandbox smoke that passed for the same commit (`verify.sandbox.passed_sha`).

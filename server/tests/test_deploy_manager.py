@@ -472,11 +472,12 @@ def test_the_last_deployed_commit_follows_prod_when_it_moves_outside_the_screen(
     shas = [commit(root, f"change {i} (#{200 + i})") for i in range(3)]
     project = ctx_of(repo).project
     setup_prod(project, tmp_path / "st")
+    _, first = asyncio.run(ProdService(project).deploy(shas[0]))
     asyncio.run(ProdService(project).deploy(shas[2]))  # a CLI deploy: only the prod history knows
     body = repo.get(f"{R}/deploy").json()
     assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (shas[2], "external")
     assert body["commits"] == []
-    asyncio.run(ProdService(project).deploy(shas[0]))  # prod goes back (a rollback): its commits are pending again
+    asyncio.run(ProdService(project).rollback(first.release))  # prod goes back (a rollback): its commits are pending again
     body = repo.get(f"{R}/deploy").json()
     assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (shas[0], "rollback")
     assert [c["sha"] for c in body["commits"]] == [shas[2], shas[1]]

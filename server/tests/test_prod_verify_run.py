@@ -70,6 +70,13 @@ def set_paused(live, paused: bool) -> None:
     assert r.status_code == 200 and r.json()["pause_deploys"] is paused, r.text
 
 
+def deploy_all(live):
+    """Press Deploy all merged on what the page shows (a typed "yes" when mifal cannot tell what is live: the fake
+    GitHub's merge commits are not real commits)."""
+    view = live.get(f"{R}/deploy/merged").json()
+    return live.post(f"{R}/deploy/merged", json={"expect": view["expect"] or "x", "confirm": "yes" if view["needs_yes"] else ""})
+
+
 def verify_runs(live, number: int):
     return [r for r in ctx_of(live).runtime.index.list(ticket=str(number)) if r.kind == "verify"]
 
@@ -198,38 +205,35 @@ def test_ask_mode_parks_the_run_until_the_deploy_is_approved(live, prod):
     wait_for_sync(lambda: [e for e, _ in seen] == ["approval"])
     assert calls(prod) == [] and [e for e, _ in seen] == ["approval"]
 
-    assert live.post(f"{R}/runs/504/{run.seq}/approve-deploy").status_code == 200
-    assert live.post(f"{R}/runs/504/{run.seq}/approve-deploy").status_code == 409  # only once
+    assert live.post(f"{R}/runs/504/{run.seq}/approve-deploy").status_code == 410  # the old per-ticket route
+    assert deploy_all(live).status_code == 202
+    assert deploy_all(live).status_code == 409  # only once
     run = finished(live, 504)
     assert run.status == "succeeded" and run.verify.approved_at and len(calls(prod)) == 1
     wait_for_sync(lambda: "passed" in [e for e, _ in seen])
     assert [e for e, _ in seen] == ["approval", "deploy_started", "deploy_finished", "passed"]
 
 
-def test_the_train_holds_the_next_pr_until_the_first_is_verified(live, prod):
+def test_the_next_pr_merges_while_the_first_waits_and_joins_the_group(live, prod):
     set_mode(live, "ask")
     seed(live, 511, "low")
-    pr512 = seed(live, 512, "low")
+    seed(live, 512, "low")
 
     out = merge(live)
-    assert out[511] == "merged" and out[512] == "train"  # one merge at a time, even before a verify run exists
+    assert out[511] == "merged"  # one merge at a time, even before a verify run exists
     wait_for_stages(live)
-    run = parked(live, 511)
+    parked(live, 511)
     assert verify_runs(live, 512) == []
-    assert ctx_of(live).runtime.line_holder("main") == 511  # the turn lasts until Verifying ends
+    assert ctx_of(live).runtime.line_holder("main") is None  # a ticket that waits for a person does not hold the line
 
-    assert merge(live, 512) == {512: "train"}
-    card = board_card(live, 512)
-    assert card["merge_state"] == "train" and card["merge_detail"] == "In line, #2, after #511"
-    assert card["merge_step"] == "queued" and card["merge_line_pos"] == 2 and card["merge_line_after"] == 511
-    held = board_card(live, 511)
-    assert held["merge_step"] == "deploy" and held["merge_line_pos"] == 1
-    assert state_of(live, pr512) == "open"
-
-    assert live.post(f"{R}/runs/511/{run.seq}/approve-deploy").status_code == 200
-    assert finished(live, 511).status == "succeeded"
     assert merge(live, 512) == {512: "merged"}
-    assert verify_run(live, 512).status in ("waiting", "queued", "running", "succeeded")
+    parked(live, 512)
+    view = live.get(f"{R}/deploy/merged").json()
+    assert sorted(t["number"] for t in view["tickets"]) == [511, 512] and view["state"] == "waiting"
+
+    assert deploy_all(live).status_code == 202
+    assert finished(live, 511).status == "succeeded" and finished(live, 512).status == "succeeded"
+    assert len(calls(prod)) == 1  # one deploy for both tickets
 
 
 def test_the_train_ignores_a_repo_without_verify(live, prod):
@@ -333,16 +337,21 @@ def test_the_approval_message_has_an_approve_button_that_deploys(live, prod, mon
     assert reply.text.splitlines()[0] == "🛑 Approve deploy?" and "#520" in reply.text
     assert f"/r/test/runs/520/{run.seq}" in reply.text and run.verify.sha[:7] in reply.text
     (button,) = [b for row in reply.buttons for b in row]
-    assert button.label == "🚀 Approve deploy" and button.data == f"d:test:520:{run.seq}"
+    assert button.label == "🚀 Open the deploy list" and button.data == "dl:test"
 
     def tap(data: str, user: str = "111"):
         return live.portal.call(hub.chat.controller.handle, IncomingMessage("telegram", "c1", user, "", callback=data))
 
     assert "Not authorized" in tap(button.data, user="999")  # only allowed people can approve
-    assert calls(prod) == [] and verify_run(live, 520).status == "waiting"
-    assert "Deploy approved" in tap(button.data).text
-    assert finished(live, 520).status == "succeeded"
-    assert "Nothing to approve" in tap(button.data).text  # a second tap is harmless
+    old = tap(f"d:test:520:{run.seq}")  # an old per-ticket button never deploys
+    assert "not approved per ticket" in old.text and calls(prod) == [] and verify_run(live, 520).status == "waiting"
+    listing = tap(button.data)  # the list, with the one button that carries what it showed
+    (deploy,) = [b for row in listing.buttons for b in row if b.data.startswith("dm:test:")]
+    assert "#520" in listing.text and calls(prod) == []
+    assert "list changed" in tap("dm:test:stale").text and calls(prod) == []  # an old list is shown again, not deployed
+    assert "Deploy started" in tap(deploy.data).text
+    assert finished(live, 520).status == "succeeded" and len(calls(prod)) == 1
+    assert "Nothing waits" in tap(button.data).text  # a second tap is harmless
 
 
 def test_the_other_messages_have_links_and_no_button(live, prod):
@@ -397,7 +406,7 @@ def test_the_hub_sends_verify_events_to_every_allowed_chat(live, prod, monkeypat
         assert sorted(c for c, _ in sent) == ["111", "222"]
         assert all(r.text.startswith("🛑 Approve deploy?") and r.buttons for _, r in sent)
         run = verify_run(live, 522)
-        live.post(f"{R}/runs/522/{run.seq}/approve-deploy")
+        assert deploy_all(live).status_code == 202
         finished(live, 522)
         wait_for_sync(lambda: len(sent) == 2 + 2 * 3)  # deploy started, deploy finished, passed: to both chats
         assert [r.text.splitlines()[0] for _, r in sent[2::2]] == ["🚀 Deploy started", "📦 Deploy finished", "✅ Verify passed"]
@@ -413,4 +422,4 @@ def test_the_tasks_own_verify_run_does_not_replace_its_merge_outcome(live, prod)
     assert merge(live, 521) == {521: "merged"}
     wait_for_stages(live)
     assert verify_run(live, 521).status == "waiting"
-    assert ctx_of(live).runtime.line_holder("main") == 521  # its turn lasts until its verify run is over
+    assert ctx_of(live).runtime.line_holder("main") is None  # it waits for a person: the next PR may merge

@@ -1,3 +1,4 @@
+import { DeployMerged } from '@/features/deploy/DeployMerged'
 import { Hint } from '@/components/hint'
 import { useAutoFocus } from '@/hooks/use-mobile'
 import { createContext, memo, useContext, useMemo, useState } from 'react'
@@ -248,6 +249,7 @@ export const BoardColumnView = memo(function BoardColumnView({
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-2 pb-2" data-testid={`list-${column.id}`} data-autoscroll="y">
+        {column.kind === 'deploying' && <DeployMerged className="mb-2" />}
         {cards.length === 0 ? (
           <ColumnEmpty kind={column.kind} filtered={filtered} onClear={onFilter ? () => onFilter({ query: '', labels: [], assignees: [] }) : undefined} />
         ) : (
