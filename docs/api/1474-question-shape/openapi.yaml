@@ -1,0 +1,224 @@
+openapi: 3.1.0
+info:
+  title: Questions with one clear shape
+  version: '1474'
+  description: >-
+    Additive fields only. A Planner question carries its context, each answer says what you get and the catch, and the
+    recommendation has its reason. Attention items of a run that waits with questions carry those questions. A question
+    written before has the new fields empty. The answer call (POST .../review/answer) does not change.
+paths:
+  /api/attention:
+    get:
+      summary: What waits for the owner; an item of a run that waits with questions now carries them
+      parameters:
+        - {name: repo, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: The list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AttentionList'}
+              example:
+                items:
+                  - id: 3f2a9c1b7d4e
+                    kind: question
+                    repo: alpha
+                    repo_name: alpha
+                    workflow: default
+                    issue_number: 12
+                    title: Test a lower turn limit for the Planner
+                    run_seq: 1
+                    since: '2026-12-25T09:00:00+00:00'
+                    summary: "Run 1 waits for you at \"Planner questions\": answer the agent's questions"
+                    action: answer
+                    link: /r/alpha/runs/12/1
+                    questions:
+                      - id: d2
+                        where_we_are: The Lab gets a new test that gives the Planner fewer turns, to see if it still plans well.
+                        what: Sometimes a side runs out of turns before its plan is finished. Today that counts as a technical error, and the ticket is left out.
+                        why_matters: Those are the tickets where the low limit hurts. Without them a bad limit can look good.
+                        question: What should count when a side runs out of turns?
+                        options:
+                          - id: count
+                            label: Count it as a result
+                            description: ''
+                            you_get: an honest test that shows when the limit is too low.
+                            catch: one unlucky run counts against that side.
+                          - id: leave
+                            label: Leave the ticket out, as today
+                            description: ''
+                            you_get: only finished plans are compared.
+                            catch: a limit that is too low looks better than it is.
+                        recommended: count
+                        recommended_why: running out of turns is what this test should find.
+                        reversible: true
+                        change_note: it only affects new tests.
+                        about: Outcome when the turn limit is reached
+                counts: {total: 1, by_kind: {question: 1}, by_repo: {alpha: 1}}
+        '404':
+          description: Unknown repo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: unknown repo}
+  /api/repos/{repo}/runs/{ticket}/{seq}/steps/{step_id}:
+    get:
+      summary: One step of a run; the questions of its review and of its plan have the new fields
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}, example: alpha}
+        - {name: ticket, in: path, required: true, schema: {type: string}, example: '999999'}
+        - {name: seq, in: path, required: true, schema: {type: integer}, example: 1}
+        - {name: step_id, in: path, required: true, schema: {type: string}, example: 03-planner-questions}
+      responses:
+        '200':
+          description: The step
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StepDetail'}
+              examples:
+                full:
+                  summary: A question with the new shape
+                  value:
+                    review:
+                      kind: questions
+                      questions: ['What should count when a side runs out of turns?']
+                      question_items:
+                        - id: d2
+                          where_we_are: The Lab gets a new test that gives the Planner fewer turns, to see if it still plans well.
+                          what: Sometimes a side runs out of turns before its plan is finished. Today that counts as a technical error, and the ticket is left out.
+                          why_matters: Those are the tickets where the low limit hurts. Without them a bad limit can look good.
+                          question: What should count when a side runs out of turns?
+                          options:
+                            - {id: count, label: Count it as a result, description: '', you_get: an honest test that shows when the limit is too low., catch: one unlucky run counts against that side.}
+                            - {id: retry, label: 'Try once more, then count it', description: '', you_get: less bad luck in the result., catch: it costs more and takes longer.}
+                          recommended: count
+                          recommended_why: running out of turns is what this test should find.
+                          reversible: true
+                          change_note: it only affects new tests.
+                          about: Outcome when the turn limit is reached
+                      answers: []
+                      note: ''
+                old:
+                  summary: A question written before this change
+                  value:
+                    review:
+                      kind: questions
+                      questions: ['Which transport?']
+                      question_items:
+                        - id: q1
+                          where_we_are: ''
+                          what: ''
+                          why_matters: ''
+                          question: Which transport?
+                          options:
+                            - {id: sse, label: SSE, description: 'One-way, simple.', you_get: '', catch: ''}
+                            - {id: ws, label: WebSocket, description: Two-way., you_get: '', catch: ''}
+                          recommended: sse
+                          recommended_why: ''
+                          reversible: null
+                          change_note: ''
+                          about: ''
+                      answers: []
+                      note: ''
+        '404':
+          description: No such repo, run or step
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: run not found}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+    QuestionOption:
+      type: object
+      required: [id, label]
+      properties:
+        id: {type: string}
+        label: {type: string, description: At most 60 characters in a new question}
+        description: {type: string, description: Old questions only; empty in a new one}
+        you_get: {type: string, description: What this answer gives; empty in an old question}
+        catch: {type: string, description: What this answer costs; empty in an old question}
+    PlannerQuestion:
+      type: object
+      required: [id, question, options]
+      properties:
+        id: {type: string}
+        where_we_are: {type: string, description: What the ticket is about}
+        what: {type: string, description: What happens today and what has to be decided}
+        why_matters: {type: string, description: What changes for the owner}
+        question: {type: string}
+        options:
+          type: array
+          items: {$ref: '#/components/schemas/QuestionOption'}
+        recommended: {type: [string, 'null'], description: The id or label of the recommended answer}
+        recommended_why: {type: string}
+        reversible: {type: [boolean, 'null'], description: Easy to change later; null when it is not known}
+        change_note: {type: string, description: Why it is easy or hard to change later}
+        about: {type: string, description: Set by mifal. The decision title or the ticket's own words; not shown as the question}
+    StepReview:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        questions:
+          type: array
+          items: {type: string}
+        question_items:
+          type: array
+          items: {$ref: '#/components/schemas/PlannerQuestion'}
+        answers:
+          type: array
+          items: {type: string}
+        note: {type: string}
+    StepDetail:
+      type: object
+      description: Existing response; only the parts that hold questions are listed.
+      properties:
+        review:
+          oneOf:
+            - {$ref: '#/components/schemas/StepReview'}
+            - {type: 'null'}
+        planner:
+          type: [object, 'null']
+          properties:
+            questions:
+              type: array
+              items: {$ref: '#/components/schemas/PlannerQuestion'}
+    AttentionItem:
+      type: object
+      description: Existing item; the questions field is new.
+      required: [id, kind, repo, repo_name, summary, action, link]
+      properties:
+        id: {type: string}
+        kind: {type: string}
+        repo: {type: string}
+        repo_name: {type: string}
+        workflow: {type: [string, 'null']}
+        issue_number: {type: [integer, 'null']}
+        title: {type: string}
+        run_seq: {type: [integer, 'null']}
+        since: {type: [string, 'null']}
+        summary: {type: string}
+        action: {type: string}
+        link: {type: string}
+        questions:
+          type: array
+          description: The questions the run waits with (kind question, and a manager item about it); empty otherwise
+          items: {$ref: '#/components/schemas/PlannerQuestion'}
+    AttentionList:
+      type: object
+      required: [items, counts]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/AttentionItem'}
+        counts:
+          type: object
+          properties:
+            total: {type: integer}
+            by_kind: {type: object, additionalProperties: {type: integer}}
+            by_repo: {type: object, additionalProperties: {type: integer}}

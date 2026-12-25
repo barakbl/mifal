@@ -1370,7 +1370,7 @@ def _status_line(summary: dict[str, Any]) -> str:
 
 
 @issue_app.command("status")
-@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: the server's run detail ({schema, record{ticket,seq,status,steps[],...}}); with --step: the step detail", example="mifal issue status 42", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, issue or run")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; a waiting question is printed in one order: Where we are, What, Why it matters, the question, each answer with You get and The catch, Easy or Hard to change later, and last \"mifal would pick: ..., because ...\" (an older question is one line); --json: the server's run detail ({schema, record{ticket,seq,status,steps[],...}}); with --step: the step detail, whose review.question_items[] carry where_we_are, what, why_matters, options[{id,label,you_get,catch}], recommended, recommended_why, reversible, change_note, about", example="mifal issue status 42", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, issue or run")
 def issue_status(
     number: IssueArg,
     as_json: Annotated[bool, typer.Option("--json", help="Print the raw run detail.")] = False,
@@ -1402,7 +1402,7 @@ def issue_status(
 
 
 @issue_app.command("watch")
-@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines, one per change of the run; --json: JSON Lines {schema, event: update, ticket, seq, status, at, message}, then {schema, event: end, ticket, seq, status, at}", example="mifal issue watch 42 --trace", exit="0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines, one per change of the run; a waiting question is printed in the same order as `issue status`; --json: JSON Lines {schema, event: update, ticket, seq, status, at, message}, then {schema, event: end, ticket, seq, status, at}", example="mifal issue watch 42 --trace", exit="0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)")
 def issue_watch(
     number: IssueArg,
     trace: Annotated[bool, typer.Option("--trace", help="Also print tool-call summaries (at most one line every 2 s).")] = False,

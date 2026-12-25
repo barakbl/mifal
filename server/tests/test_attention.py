@@ -87,6 +87,54 @@ def test_question_item_and_gone_when_answered(client, ctx):
     assert items(client, "question") == []
 
 
+def _shaped_question():
+    from test_question_shape import full
+
+    return full()
+
+
+def test_a_question_item_carries_the_questions_old_and_new(client, ctx):
+    """#1474: the Inbox draws the question from the item: a full one has its parts, an old one has none."""
+    from mifal.schemas import PlannerQuestion
+
+    issue(ctx, 5, title="Add search")
+    old = PlannerQuestion(id="q2", question="Keep API?")
+    st = step(1, "n1", "Review plan", "review", status="waiting", review=StepReview(
+        kind="questions", questions=["What should count when a side runs out of turns?", "Keep API?"],
+        question_items=[_shaped_question(), old],
+    ))
+    run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(30))
+    [item] = items(client, "question")
+    first, second = item["questions"]
+    assert first["where_we_are"] and first["options"][0]["you_get"] and first["options"][0]["catch"] and first["recommended_why"]
+    assert second["question"] == "Keep API?" and second["where_we_are"] == "" and second["options"] == []
+    st2 = step(1, "n1", "Ask", "review", status="waiting", review=StepReview(kind="questions", questions=["Plain?"]))
+    run(ctx, 6, 1, "waiting", steps=[st2], waiting_step=st2.id, waiting_since=ago(3))
+    issue(ctx, 6)
+    assert [i for i in items(client, "question") if i["issue_number"] == 6][0]["questions"] == []
+
+
+def test_a_manager_item_that_replaces_a_question_item_shows_its_questions(client, ctx, monkeypatch):
+    from mifal.runtime.manager.detect import attention_cause_key
+    from mifal.schemas import AttentionItem
+
+    issue(ctx, 5, title="Add search")
+    st = step(1, "n1", "Review plan", "review", status="waiting", review=StepReview(
+        kind="questions", questions=["What should count when a side runs out of turns?"], question_items=[_shaped_question()],
+    ))
+    run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(30))
+    [plain] = items(client, "question")
+    key = attention_cause_key(AttentionItem.model_validate(plain))
+    manager = AttentionItem(
+        id="m1", kind="manager", repo=plain["repo"], repo_name=plain["repo_name"], issue_number=5, run_seq=1,
+        summary="The run waits", action="manager_apply", link=plain["link"], problem_key=key,
+    )
+    monkeypatch.setattr(attention_mod, "_manager_items", lambda c, name: ([manager], {key}))
+    assert items(client, "question") == []  # the manager item replaces it
+    [shown] = items(client, "manager")
+    assert shown["questions"][0]["where_we_are"] and shown["questions"][0]["recommended_why"]
+
+
 def test_environment_item(client, ctx):
     issue(ctx, 6)
     st = review_step("Environment problem", "environment")

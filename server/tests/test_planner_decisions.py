@@ -153,7 +153,7 @@ def test_an_unedited_old_planner_prompt_is_refreshed_and_an_edited_one_is_not(pr
     old = "an older planner seed\n"
     monkeypatch.setitem(OLD_AGENT_SEED_HASHES, "agent-planner.md", frozenset({hashlib.sha256(old.encode()).hexdigest()}))
     path.write_text(old)
-    assert refresh_seed_agents(project) == ["Updated agents/agent-planner.md (the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout; it now runs the newest Sonnet or Opus)"]
+    assert refresh_seed_agents(project) == ["Updated agents/agent-planner.md (the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, a design ticket's plan states its layout, and a question for the owner has one shape: where we are, what, why it matters, the answers with what you get and the catch, and the pick last; it now runs the newest Sonnet or Opus)"]
     assert "## Decisions" in path.read_text()
     assert refresh_seed_agents(project) == []
     path.write_text("my own planner\n")

@@ -18,8 +18,9 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any, TextIO
 
-from . import cli_json
+from . import cli_json, question_shape
 from .runtime.states import is_cancelled_or_interrupted, is_finished
+from .schemas import PlannerQuestion
 
 #: at most one `--trace` line this often (seconds)
 TRACE_INTERVAL_S = 2.0
@@ -249,9 +250,26 @@ def review_lines(step: dict[str, Any], indent: str = "  ") -> list[str]:
         if review.get("coder_says"):
             lines.append(f"{indent}the Coder says: {_one_line(review['coder_says'], 400)}")
         lines.append(f"{indent}answers: accept (needs --note), again, ticket_changed, stop")
+    items = review.get("question_items") or []
     for i, q in enumerate(review.get("questions") or [], 1):
-        lines.append(f"{indent}{i}. {_one_line(q, 400)}")
+        shaped = _shaped_question(items[i - 1]) if i - 1 < len(items) else None
+        if shaped is None:
+            lines.append(f"{indent}{i}. {_one_line(q, 400)}")
+            continue
+        body = question_shape.lines(shaped)  # #1474: the parts in their order, under the number
+        lines.append(f"{indent}{i}. {body[0]}")
+        lines.extend(f"{indent}   {x}" for x in body[1:])
+        lines.append(f"{indent}   (answer with one of the labels, or in your own words)")
     return lines
+
+
+def _shaped_question(item: Any) -> PlannerQuestion | None:
+    """The question of a review's `question_items` entry when it has the new shape, else None (shown as before)."""
+    try:
+        q = PlannerQuestion.model_validate(item)
+    except ValueError:
+        return None
+    return q if question_shape.is_shaped(q) else None
 
 
 def _error_text(err: dict[str, Any] | None) -> str:
