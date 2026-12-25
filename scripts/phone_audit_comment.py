@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """The PR comment of the phone audit job: new failures as `page | size | theme | rule`, and the artifact link.
 
-The audit runs in two engines (Chromium: 360, 390, 768 px; WebKit: the iPhone Duo sizes), each with its own report.
+The audit runs in two engines (Chromium: 360, 390, 768 px; WebKit: the iPhone Duo sizes), each with its own report. An
+engine may run in parts (#1481: WebKit in 3): `webkit=a.json,b.json,c.json`. Each part is a report of its own, named
+"webkit part 2" when it is missing, and all of them go into one comment.
 
 usage:
-  phone_audit_comment.py <artifact-url> [<head-sha>] <engine>=<report.json> ...   print the one comment
-  phone_audit_comment.py --check <engine>=<report.json> ...                       exit 1 when a report is missing or has failures
+  phone_audit_comment.py <artifact-url> [<head-sha>] <engine>=<report.json>[,<report.json>...] ...   print the one comment
+  phone_audit_comment.py --check <engine>=<report.json>[,...] ...                  exit 1 when a report is missing or has failures
+  phone_audit_comment.py --merge OUT.json <engine>=<report.json>[,...] ...         write the one merged report
 
-A missing report is said in the comment (the engine's run did not finish). Prints nothing when no report exists at all."""
+A missing report is said in the comment (the run did not finish). Prints nothing when no report exists at all."""
 
 from __future__ import annotations
 
@@ -19,6 +22,11 @@ MAX_LINES = 40
 # One comment per PR: the CI step finds it by this marker and edits it on each push.
 MARKER = "<!-- mifal:phone-audit -->"
 SIZES_TEXT = {"chromium": "360, 390 and 768 px", "webkit": "the iPhone sizes (466, 951 and 669 px)"}
+
+
+def _engine(key: str) -> str:
+    """`webkit part 2` -> `webkit`."""
+    return key.split(" part ", 1)[0]
 
 
 def _clean(text: object) -> str:
@@ -37,7 +45,7 @@ def comment(reports: dict[str, dict | None], url: str, sha: str = "") -> str:
         stale += [f"{s} [{engine}]" for s in judged.get("stale", [])]
         failures += [f"rules test failed: {t} [{engine}]" for t in (report or {}).get("ruleFailures", [])]
     notes = "".join(f"**No report from {e}:** its run did not finish, see the job log.\n\n" for e in missing)
-    ok_sizes = " and ".join(SIZES_TEXT.get(e, e) for e, r in reports.items() if r is not None)
+    ok_sizes = " and ".join(dict.fromkeys(SIZES_TEXT.get(_engine(e), _engine(e)) for e, r in reports.items() if r is not None))
     if not failures and not stale:
         body = f"Every page passes at {ok_sizes} in light and dark. " if ok_sizes else ""
         return head + notes + body + (f"[Contact sheets (artifacts `phone-audit-<engine>`)]({url})\n" if ok_sizes else "")
@@ -71,15 +79,44 @@ def check(reports: dict[str, dict | None]) -> list[str]:
 
 
 def _parse(pairs: list[str]) -> dict[str, dict | None]:
+    """`engine=path` -> {engine: report}; `engine=a,b,c` -> {"engine part 1": report, ...}: a missing part stays in the dict as None."""
     out: dict[str, dict | None] = {}
     for pair in pairs:
-        engine, _, path = pair.partition("=")
-        out[engine] = read(path)
+        engine, _, paths = pair.partition("=")
+        parts = [p for p in paths.split(",") if p]
+        if len(parts) <= 1:
+            out[engine] = read(parts[0] if parts else "")
+            continue
+        for i, path in enumerate(parts, 1):
+            out[f"{engine} part {i}"] = read(path)
     return out
+
+
+def merge(reports: dict[str, dict | None]) -> dict:
+    """One report from every part: the page results, the judgement, the rules-test failures and the parts that left none."""
+    judged: dict[str, list] = {"failures": [], "known": [], "stale": []}
+    merged: dict = {"parts": {k: r is not None for k, r in reports.items()}, "missing": [k for k, r in reports.items() if r is None],
+                    "results": [], "ruleFailures": [], "judged": judged}
+    for key, r in reports.items():
+        if r is None:
+            continue
+        merged["results"] += r.get("results") or []
+        merged["ruleFailures"] += r.get("ruleFailures") or []
+        for k in judged:
+            judged[k] += (r.get("judged") or {}).get(k, [])
+    return merged
 
 
 def main(argv: list[str]) -> int:
     args = argv[1:]
+    if args and args[0] == "--merge":
+        if len(args) < 3:
+            print(__doc__, file=sys.stderr)
+            return 2
+        out = Path(args[1])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(merge(_parse(args[2:])), indent=1), encoding="utf-8")
+        return 0
     if args and args[0] == "--check":
         problems = check(_parse(args[1:]))
         for p in problems:

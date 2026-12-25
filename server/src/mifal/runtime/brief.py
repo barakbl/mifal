@@ -112,8 +112,12 @@ class BriefContext:
     stopped: Stopped | None = None
     #: #1392 (planner steps): the time limit in seconds of the shortest Coder step of the workflow (0 = no Coder)
     coder_timeout_s: int = 0
+    #: #1481 (coder steps): the rendered `## CI failures` section ("" = nothing open)
+    ci_failures: str = ""
     #: reviewers, second and later rounds: this reviewer's findings from its previous round
     previous_findings: list[Finding] = field(default_factory=list)
+    #: reviewers, re-review after a Coder round that committed nothing: what the Coder said (#1485)
+    coder_answer: str = ""
     #: issue #120 (planner steps): the ticket form's "Behind a toggle" value (auto, yes, no)
     toggle_mode: str = "auto"
     #: issue #180 (planner steps): why this repo's tickets get no toggle yet (its toggle service is not connected)
@@ -1046,6 +1050,20 @@ def _phone_result_section(ctx: BriefContext) -> str:
         "What the audit does not open (dialogs, for example) may still be named as a `nice_to_have`."
     ) if state != "pending" else head + (
         f"The `phone-audit` check of commit {sha[:7]} is still pending{link}. There is no result yet."
+    )
+
+
+def _coder_answer_section(ctx: BriefContext) -> str:
+    """#1485: the Coder answered the findings and changed nothing ("the picture is wrong, the code is right"): the next review
+    reads that answer and checks it, with the new pictures or the code, before it raises the finding again."""
+    if ctx.role != "reviewer" or not ctx.previous_findings or not ctx.coder_answer.strip():
+        return ""
+    return (
+        "## The Coder's answer\n\nThe Coder worked on your findings and committed nothing. It said:\n\n"
+        + ctx.coder_answer.strip()
+        + "\n\nCheck this answer before you raise a finding again: look at the new pictures (if any) or read the code, and say "
+        "in your summary what you checked. If the answer is right, do not report the finding. If it is wrong, say why "
+        "(file and line) in the finding."
     )
 
 
@@ -2058,6 +2076,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("phone_result", "Phone audit result", "runtime", _phone_result_section(ctx)),
             ("design", "Design", "runtime", _design_section(ctx)),
             ("phone", "Phone audit", "runtime", _phone_section(ctx)),
+            ("coder_answer", "The Coder's answer", "runtime", _coder_answer_section(ctx)),
             ("missing_rows", "Missing rows", "runtime", _missing_rows_section(ctx)),
             ("missing_pictures", "Missing pictures", "runtime", _missing_pictures_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),
@@ -2066,6 +2085,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     else:
         tail_t = [
             ("findings", "Findings to fix", "findings", requested),
+            ("ci_failures", "CI failures", "ci", ctx.ci_failures.strip()),
             ("failure_notes", "Notes that match this failure", "brain", failure_notes_section(ctx.failure_notes)),
             ("previous_review", "Your previous review", "findings", previous),
             ("feedback", "Feedback", "runtime", _feedback_section(ctx.feedback)),

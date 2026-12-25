@@ -308,6 +308,116 @@ def test_a_coder_round_that_commits_nothing_after_a_confirmed_finding_holds_the_
     run(main())
 
 
+def ui_rules(blocks_always: bool) -> list:
+    return [
+        reviewer("UI review") if blocks_always else reviewer("UI review", attempt=1),
+        coder_rule(CHANGED_NOTHING, attempt=2, edits=[]), coder_rule("Still nothing to change in the code.", attempt=3, edits=[]),
+    ]
+
+
+def test_a_first_no_change_answer_to_a_picture_finding_runs_the_review_again_with_the_answer_in_its_brief(tmp_path):
+    """#1485: the UI reviewer judges pictures, which may be the wrong ones: it is not the owner who is asked first."""
+    async def main():
+        h, spy, n = make(tmp_path, ui_rules(False), "Please fix.")
+        await h.rt.start()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "succeeded", rec.error
+        assert not any(s.review is not None and s.review.kind == "no_change" for s in rec.steps)
+        first, second = prompts(spy, "UI review")
+        assert "## The Coder's answer" not in first
+        assert "## The Coder's answer" in second and CHANGED_NOTHING in second
+        assert "what you checked" in second
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_the_same_picture_finding_on_an_unchanged_commit_goes_to_the_owner_not_to_a_third_review(tmp_path):
+    async def main():
+        h, spy, n = make(tmp_path, ui_rules(True), "Please fix.")
+        await h.rt.start()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "waiting", rec.error
+        review = waiting_review(rec).review
+        assert review.kind == "no_change" and any("UI review found a problem" in x for x in review.reasons)
+        assert len(prompts(spy, "UI review")) == 2  # raised twice, never a third time
+        assert "Still nothing to change" in review.coder_says
+        await h.rt.stop()
+
+    run(main())
+
+
+def ui_finding_rule(summary: str, severity: str = "blocking", attempt: int | None = None) -> dict[str, Any]:
+    match: dict[str, Any] = {"node": "UI review"}
+    if attempt is not None:
+        match["attempt"] = attempt
+    return {"match": match, "structured": {
+        "verdict": "request_changes", "summary": "UI review says request_changes after reading the whole diff and the pictures",
+        "findings": [{"severity": severity, "summary": summary, "file": "a.py", "line": 3}],
+    }}
+
+
+def test_a_reworded_picture_finding_in_the_second_round_still_goes_to_the_owner_not_to_a_third_review(tmp_path):
+    """#1485: a repeat is not only found by similar words: the second round without a commit asks about what is open."""
+    async def main():
+        rules = [
+            ui_finding_rule("The Undo button overlaps the title at 360 px", attempt=1),
+            ui_finding_rule("Completely different wording: the footer sits under the keyboard"),
+            coder_rule(CHANGED_NOTHING, attempt=2, edits=[]), coder_rule("Still nothing to change in the code.", attempt=3, edits=[]),
+        ]
+        h, spy, n = make(tmp_path, rules, "Please fix.")
+        await h.rt.start()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "waiting", rec.error
+        review = waiting_review(rec).review
+        assert review.kind == "no_change" and any("footer sits under the keyboard" in x for x in review.reasons)
+        assert len(prompts(spy, "UI review")) == 2
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_earlier_no_change_round_that_answered_a_failed_check_is_not_a_second_round_on_findings():
+    """#1485: the Coder said "nothing to change" to a flaky check, then a first UI finding arrives: re-review, no question."""
+    from types import SimpleNamespace
+
+    from mifal.runtime.executor import RunExecutor
+
+    group = SimpleNamespace(finding=SimpleNamespace(severity="should_fix", summary="x", file=None, line=None))
+    prior = SimpleNamespace(id="check-round")
+    me = SimpleNamespace(
+        _repeated_groups=lambda c: [],
+        _confirmed_groups=lambda c: [group],
+        _earlier_no_change_round=lambda c: prior,
+        _round_join=lambda c: None if c is prior else object(),  # the earlier round answered a check, not a join
+        _only_picture_findings=lambda gs: True,
+    )
+    assert RunExecutor._no_change_findings(me, SimpleNamespace(id="now")) == []
+
+
+def test_an_accepted_should_fix_finding_is_marked_not_confirmed_so_the_join_no_longer_counts_it():
+    """#1485: "accept" in the Nothing changed? question covers should-fix findings too, or the owner is asked again."""
+    from types import SimpleNamespace
+
+    from mifal.runtime import finding_merge
+    from mifal.runtime.executor import RunExecutor
+    from mifal.schemas.shots import AcceptedFinding
+
+    text = "The Undo button overlaps the title at 360 px"
+    accepted = AcceptedFinding(by="ui", why="old server", at="2026-12-26T00:00:00Z", file="a.py", line=3, summary=text)
+    groups = [
+        finding_merge.MergedFinding(finding=Finding(severity="should_fix", summary=text, file="a.py", line=3), members=[]),
+        finding_merge.MergedFinding(finding=Finding(severity="nice_to_have", summary=text, file="a.py", line=3), members=[]),
+    ]
+    me = SimpleNamespace(record=SimpleNamespace(accepted_findings=[accepted]))
+    assert RunExecutor._mark_accepted(me, groups) is True
+    assert not finding_merge.is_active(groups[0]) and "Accepted by ui" in groups[0].finding.check.reason
+    assert finding_merge.is_active(groups[1])
+
+
 def test_accept_needs_a_reason_and_is_logged_with_the_name_then_the_run_goes_on_to_the_end(tmp_path):
     async def main():
         h, spy, n = nothing_changed(tmp_path, blocks_always=True)

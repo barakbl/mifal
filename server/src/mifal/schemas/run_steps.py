@@ -234,6 +234,7 @@ class StepRecord(StepOriginFields):
     ci_checks: list[int] = Field(default_factory=list)  # [done, total] checks while it waits
     ci_reran: bool = False
     ci_flaky: list[str] = Field(default_factory=list)
+    ci_early: bool = False  # #1481 `ci` step: ended without the verdict because the reviews already ask for changes
 
 
 class TestChange(BaseModel):
