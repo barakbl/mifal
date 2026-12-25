@@ -176,6 +176,16 @@ into shards.
   page and on the board card. **The merge is never blocked**, and a failed comment or an unreadable report changes
   nothing. A PR under both limits gets neither.
 
+## Check time (#1486)
+
+The merge pass that reads the checks of the base branch's head also stores how long each finished job took (`started_at` to
+`completed_at` of the check run), once per commit, under the settings key `check_times`: the newest 400 commits of the last 30
+days, with the commit time and the seconds of every job. Jobs that took under 10 seconds did not run and are not stored. No
+extra GitHub call, and a failure to store never pauses or fails the merge pass. The board manager compares the median of the
+newest 3 commits with the median of the commits 10 to 18 days old (at least 3) and raises `slow_check` when a job takes at
+least 50 % and 5 minutes longer (docs/manager.md, "Causes, tickets and the watch"). There is no backfill: the comparison starts
+about 10 days after the first record.
+
 ## Test speed (server)
 
 The server suite is slow because of process creation and per-test set-up, not a few slow tests. These switches cut it

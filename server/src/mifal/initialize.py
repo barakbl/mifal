@@ -107,6 +107,7 @@ OLD_AGENT_SEED_HASHES: dict[str, frozenset[str]] = {
         "45b81786df6ea665cb723855901b93974c2ae670ef669a9998fbe83e629c21b4",
         "6b0ba560773107f40846469626c8d2d202ebb2a372ad9900c77e21c549d37d28",  # #1034: good/bad/ugly and a forecast
         "8b5d59cb75ef5de8a62334bf6f512f09f4fee27718f939482e6f8c3ca53c82a0",  # #1186: a held PR is the owner's to mark
+        "43eb596fba356585fcefc3337897a2ab8dc411f9c46d8cb07bb8e9d2f5606c79",  # #1486: a cause card names where the cause lies
     }),
 }
 
@@ -138,7 +139,7 @@ for _name, _hash in _MOVED_TO_56.items():
 
 _SEED_UPDATE_NOTES = {
     "agent-challenger.md": "the Challenger may ask the owner for one web page or more budget, and reads earlier runs of the ticket and the brain; it may also write one fact check, which the owner approves before it runs without network; an own action names its note, and a ticket draft has a title, the problem, the runs and what done means; a look also writes three plain texts for the owner: in short, what you get and the risk",
-    "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits",
+    "agent-manager.md": "the Board Manager names why a run is stuck and argues each option on its merits, and for tickets stuck at the same time says where the cause lies (this ticket, the repo's checks, mifal or unknown)",
     "agent-designer.md": "the designer follows rules for a foldable iPhone: centred text, menus inside the screen, safe areas and no overlap between 768 and 1100 px",
     "agent-planner.md": "the Planner lists its decisions, writes an API contract and suggests the Coder's model and effort, and a design ticket's plan states its layout",
     "agent-coder.md": "the Coder commits the API contract, knows what makes a test flaky and does not check a short number as missing from a whole dump",

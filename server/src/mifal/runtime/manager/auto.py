@@ -56,6 +56,8 @@ async def maybe_auto(rt: Runtime, key: str) -> bool:
     row = store.get_problem(rt.engine, key)
     if row is None or row.state != "waiting_owner" or row.kind == "track_record":  # (its offers are a person's click)
         return False
+    if store.data_of(row).get("cause_card"):  # several tickets, one cause: never changed without the owner's click (d9)
+        return False
     ctx = _ctx(rt)
     try:
         decision = apply._decision(ctx, row)

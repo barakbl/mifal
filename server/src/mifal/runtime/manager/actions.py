@@ -539,6 +539,30 @@ async def _open_ticket(ctx: RepoContext, row: ManagerProblemRow, p: TicketParams
     return Outcome(f"Opened #{issue.number}: {p.title}", {"kind": "close_new", "ticket": issue.number})
 
 
+async def _open_cause_ticket(ctx: RepoContext, row: ManagerProblemRow, p: TicketParams, label: str) -> Outcome:
+    """The cause card's own ticket (docs/manager.md, "Causes, tickets and the watch"): one cause is one ticket."""
+    from . import causes
+
+    if not causes.is_cause_row(row):
+        raise ApplyError(409, "Only a cause card opens a ticket for its cause")
+    cause = causes.get(ctx.engine, row.key)
+    if cause is not None and cause.get("ticket_no"):
+        raise ApplyError(409, f"#{cause['ticket_no']} is open for this cause already: a second case is added to it")
+    issue = await asyncio.to_thread(_github(ctx).create_issue, p.title, p.body, [])
+    triage_mod.mark_mifal_created(ctx.engine, issue.number)
+    causes.set_ticket(ctx.engine, row.key, issue.number)
+    return Outcome(f"Opened #{issue.number}: {p.title}", {"kind": "close_new", "ticket": issue.number, "cause": row.key})
+
+
+async def _undo_open_cause_ticket(ctx: RepoContext, data: dict[str, Any]) -> str:
+    from . import causes
+
+    message = await _undo_open_ticket(ctx, data)
+    if data.get("cause"):
+        causes.set_ticket(ctx.engine, str(data["cause"]), None)
+    return message
+
+
 def _link_relearning(ctx: RepoContext, row: ManagerProblemRow, ticket: int) -> None:
     """An "Agents keep re-learning" ticket is linked to its note, so its merge settles the note (#1218). Best effort."""
     try:
@@ -566,7 +590,7 @@ async def _undo_open_ticket(ctx: RepoContext, data: dict[str, Any]) -> str:
 #: the actions only the track record's items offer: the board manager's agent is never offered them
 #: the actions only the owner's click runs: the board manager's agent is never offered them (a held PR's canned decision
 #: lists `mark_reviewed` itself) and `auto` never applies them
-OWNER_CLICK = ("mark_reviewed",)
+OWNER_CLICK = ("mark_reviewed", "open_cause_ticket")
 TRACK_ONLY = ("demote", "teach_repo", "report_mifal", "keep_review_model", "review_back_to_sonnet", "ask_again_later")
 #: where "Report to mifal" goes
 MIFAL_REPO = "barakbl/mifal"
@@ -958,6 +982,8 @@ _CATALOG = [
        no_undo="the librarian folds the brain entry into its note"),
     _a("report_mifal", TicketParams, "the harness review's own action: open a redacted issue on mifal's public repo. Never "
        "offered to the board manager.", _report_mifal, no_undo="close the issue on GitHub"),
+    _a("open_cause_ticket", TicketParams, "the cause card's own action: open a ticket for the cause, written by code. Only the "
+       "owner's click; never offered to the board manager.", _open_cause_ticket, _undo_open_cause_ticket),
 ]
 
 #: name -> action; it holds exactly `ACTION_NAMES`

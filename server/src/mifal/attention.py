@@ -818,11 +818,11 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
         event = store.get_event(ctx.engine, row.last_decision_id)
         data = store.data_of(event) if event is not None else {}
         options = data.get("options")
-        if row.kind == store.DIGEST_KIND:  # the daily digest: only text, the owner dismisses it
+        if row.kind in store.TEXT_KINDS:  # the daily digest, a finished watch: only text, the owner dismisses it
             keys.add(row.key)
             out.append(AttentionItem(
                 id=_id("manager", row.key, row.last_decision_id), kind="manager", repo=ctx.id, repo_name=name,
-                title="Manager digest", since=row.first_seen, summary=row.summary, action="manager_apply",
+                title="Manager digest" if row.kind == store.DIGEST_KIND else "Cause watch", since=row.first_seen, summary=row.summary, action="manager_apply",
                 link=repo_link(ctx.id, "/manager"), problem_key=row.key,
             ))
             continue
