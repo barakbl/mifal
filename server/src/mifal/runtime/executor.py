@@ -102,6 +102,7 @@ from . import (
     agent_tests,
     brain_impact,
     brain_usage,
+    ci_failures,
     context_report,
     finding_merge,
     finding_outcomes,
@@ -2208,6 +2209,8 @@ class RunExecutor(StepTimeMixin):
                 return
         if not edges:
             raise RunFailure("step_error", f"No edge leaves '{step.node_name}' for outcome '{outcome}'", step.id)
+        if outcome == "pass" and step.node_type == "join" and self._wait_for_ci_after_early(step):
+            return
         if self._soft_fix_applies(step, outcome):
             if r.soft_fix.get(step.node_id, 0) >= 1:  # the one fix round is used up: deliver
                 return await self._traverse_pass_after_retries(step)
@@ -2371,8 +2374,25 @@ class RunExecutor(StepTimeMixin):
         findings = self._join_findings(step)
         return not any(f.severity == "blocking" for f in findings) and any(f.severity == "should_fix" for f in findings)
 
+    def _wait_for_ci_after_early(self, join: StepRecord) -> bool:
+        """#1481: a join that passes although its CI step ended early (the reviews asked for changes, then the findings were
+        not confirmed or the loop ended): CI was never waited for, so it runs again before the pass edges are taken. The
+        reviewers stay arrived, so the join fires again once CI is done."""
+        by_id = {s.id: s for s in self.record.steps}
+        early = next((by_id[p] for p in join.parents if p in by_id and by_id[p].ci_early), None)
+        if early is None:
+            return False
+        state = self.record.joins.setdefault(join.node_id, JoinState())
+        state.arrived = [p for p in join.parents if p != early.id]
+        self._event("info", "The reviews did not need changes after all: waiting for CI before going on", step=join.id)
+        self.record.frontier.append(Activation(node_id=early.node_id, parents=[join.id]))
+        self._save()
+        return True
+
     async def _traverse_pass_after_retries(self, step: StepRecord) -> None:
         assert self.graph is not None
+        if self._wait_for_ci_after_early(step):
+            return
         open_items = sum(1 for f in self._join_findings(step) if f.severity == "should_fix")
         self._event("info", f"Review loop ended; delivering with {open_items} should-fix items open", step=step.id)
         edges = [e for e in self.graph.out[step.node_id] if e.outcome == "pass"]
@@ -3016,6 +3036,13 @@ class RunExecutor(StepTimeMixin):
                 await self.env.flake_tickets(ids)
         except Exception:  # noqa: BLE001
             log.exception("could not record the flaky tests of %s", step.id)
+
+    async def _ci_failures_text(self, role: str) -> str:
+        """#1481: the `## CI failures` section of a Coder's brief: what CI reported and is not yet seen passing."""
+        if role != "coder":
+            return ""
+        await ci_failures.refresh(self)
+        return ci_failures.render(self.record)
 
     def _failing_ids_of(self, step: StepRecord) -> list[str]:
         """The failing test ids a check step's result.json recorded (empty when unknown)."""
@@ -3855,6 +3882,7 @@ class RunExecutor(StepTimeMixin):
             planner_options=options, research_left=research_left, max_research=max_research, plan_path=plan_path,
             autonomy=self._autonomy() if planner else 3, plan_md=self._latest_plan_md() if role == "reviewer" else "",
             review_diff=review_diff, previous_findings=self._previous_findings(step) if role == "reviewer" else [],
+            ci_failures=await self._ci_failures_text(role),
             failure_notes=failure_notes, branch_stat=branch_stat, worktree_state=worktree_state, stopped=stopped,
             coder_timeout_s=self._coder_timeout_s() if planner else 0,
             test_after_coder=role == "coder" and self._test_check_after(node.id),

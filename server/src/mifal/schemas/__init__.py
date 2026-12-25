@@ -631,6 +631,8 @@ from .run_steps import ReviewDepth as ReviewDepth
 from .runs import RunDetail as RunDetail
 from .run_refs import RunError as RunError
 from .runs import RunEvent as RunEvent
+from .runs import CiOpenFailure as CiOpenFailure
+from .runs import CiRerunNote as CiRerunNote
 from .runs import RunRecord as RunRecord
 from .run_refs import RunRef as RunRef
 from .runs import RunSummary as RunSummary

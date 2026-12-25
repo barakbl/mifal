@@ -112,6 +112,8 @@ class BriefContext:
     stopped: Stopped | None = None
     #: #1392 (planner steps): the time limit in seconds of the shortest Coder step of the workflow (0 = no Coder)
     coder_timeout_s: int = 0
+    #: #1481 (coder steps): the rendered `## CI failures` section ("" = nothing open)
+    ci_failures: str = ""
     #: reviewers, second and later rounds: this reviewer's findings from its previous round
     previous_findings: list[Finding] = field(default_factory=list)
     #: issue #120 (planner steps): the ticket form's "Behind a toggle" value (auto, yes, no)
@@ -2068,6 +2070,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     else:
         tail_t = [
             ("findings", "Findings to fix", "findings", requested),
+            ("ci_failures", "CI failures", "ci", ctx.ci_failures.strip()),
             ("failure_notes", "Notes that match this failure", "brain", failure_notes_section(ctx.failure_notes)),
             ("previous_review", "Your previous review", "findings", previous),
             ("feedback", "Feedback", "runtime", _feedback_section(ctx.feedback)),

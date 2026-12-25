@@ -273,7 +273,10 @@ tests step runs only the tests near the change, so CI can find a failure the run
    `pass` (the flakes are recorded, source `pr`; see `flaky-tests.md`). Anything else is `fail`, with the failing tests and
    their messages in the step's result, so the Coder gets them like a failed Run tests ("CI failed on `abc1234`: ...").
 4. A commit that arrives on the PR while it waits, or CI that does not start (or finish) within `wait_max_min`, is `fail`
-   with that reason.
+   with that reason. When the wait runs out, the reason lists the checks that failed before, those still running and why a re-run was started (#1481).
+5. **Browser failures and early start (#1481).** A failed phone audit or Playwright test is read from the job log and counts as a failed test (no "no test failed" re-run);
+   the Coder's brief lists it with the command that runs just it. The same failure on two versions is never called flaky. When all reviewers are done and a finding blocks, the step does not
+   wait for CI: it ends `skipped` with a `pass`, and the Coder starts with the failures CI already has. Details: [ci.md](ci.md#the-runs-ci-step-browser-failures-early-start-1481).
 
 Settings: `wait_max_min` (minutes, default the board's `checks_max_wait_min` rule) and `rerun_flaky` (default on). Outcomes:
 `pass` and `fail`. The step counts toward the run's fix rounds through its `fail` edge (`max_retries`), like Run tests; when
