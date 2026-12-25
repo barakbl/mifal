@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from .. import question_shape
+from .. import blind_pick, question_shape
 from ..home import home_engine
 from ..runtime import web_access as wa_mod
 from ..runtime.engine import NotWaiting, WorkflowInactive
@@ -131,6 +131,14 @@ def _question_rows(item: AttentionItem, review: Any, all_shown: bool = True) -> 
     if not items or any(not q.options for q in items):
         return ()
     shaped = any(question_shape.is_shaped(q) for q in items)
+    rnd = getattr(review, "picks", None)
+    if rnd is not None:  # #1473: answer first: the options in the stored order, no star, no "Accept all recommended"
+        rows = []
+        if rnd.state == "first" and len(items) == 1:
+            rows = [(Button(_cut(o.label, question_shape.LABEL_MAX), f"i:{item.id}:q{k}"),) for k, o in enumerate(items[0].options)]
+            if not rnd.questions[0].not_sure:
+                rows.append((Button("🤔 Not sure, show me", f"i:{item.id}:qn"),))
+        return tuple(rows)
     rows: list[tuple[Button, ...]] = []
     if len(items) == 1:
         star = lambda o: "" if shaped or _recommended(items[0]) is not o else "⭐ "  # noqa: E731
@@ -279,7 +287,7 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
     step = None
     if record is not None:
         step = next((s for s in record.steps if s.id == record.waiting_step), None)
-    review = step.review if step is not None else None
+    review = blind_pick.redact_review(step.review, True) if step is not None else None  # #1473: the owner's own surface
     asked = [q for q in record.web_requests if q.status == "open"] if record is not None else []
     all_shown = True
     shaped = [q for q in (review.question_items if review is not None and item.kind == "question" else item.questions)
@@ -624,7 +632,8 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
         return Reply(HANDLED)
     try:
         if act.startswith("q") and item.kind == "question":
-            return _titled(item, await _answer_by_button(hub, ctx, item, number, act[1:]))
+            done = await _answer_by_button(hub, ctx, item, number, act[1:])
+            return done if isinstance(done, Reply) else _titled(item, done)
         if act in ("wr", "wa", "ws", "wd") and item.kind == "web_access":
             return _titled(item, await _web_answer(hub, ctx, item, number, act))
         if act == "r" and item.kind == "run_failed":
@@ -671,7 +680,53 @@ async def _web_answer(hub: Hub, ctx: Any, item: AttentionItem, number: int, act:
     return {"wr": "Allowed for this run.", "wa": "Always allowed for this repo.", "ws": "Always allowed for this repo.", "wd": "Denied."}[act]
 
 
-async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str) -> str:
+def _picks_reply(item: AttentionItem, review: Any, head: str = "") -> Reply:
+    """#1473: the second message: every voice's pick, mifal's one try, and equal rows "Keep mine" / "Switch" (one per other voice)."""
+    text = "\n".join([*([head] if head else []), "mifal's picks:", *blind_pick.compare_lines(review)])
+    rows = [Button("Keep mine", f"i:{item.id}:qk")]
+    for who, name in blind_pick.switch_targets(review):
+        rows.append(Button(f"Switch to {name}" if len(blind_pick.switch_targets(review)) > 1 else "Switch", f"i:{item.id}:qs{who[0]}"))
+    return Reply(_cut(text, MESSAGE_BUDGET), tuple((b,) for b in rows))
+
+
+async def _answer_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str, record: Any, step: Any) -> str | Reply:
+    """The buttons of a question with an answer round: `<k>` first pick (option k in the shown order), `n` not sure, `r<k>` the
+    reason of "not sure", `k` keep mine, `s<m|a>` switch to mifal or the assistant."""
+    review = blind_pick.redact_review(step.review, True)
+    rnd = review.picks
+    body: dict[str, Any] = {"round": rnd.round}
+    try:
+        if which == "n" or (which.startswith("r") and which[1:].isdigit()):
+            qid = rnd.questions[0].id
+            body.update(question=qid, reason=blind_pick.REASONS[int(which[1:])] if which != "n" and int(which[1:]) < 3 else None)
+            await ctx.runtime.answer_picks(number, "reveal", body, source="telegram")
+            fresh = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
+            q = fresh.question_items[0]
+            text = question_shape.pick_line(q) or "mifal has no pick for this question."
+            rows = [(Button(_cut(o.label, question_shape.LABEL_MAX), f"i:{item.id}:q{k}"),) for k, o in enumerate(q.options)]
+            if which == "n":  # the reason is one optional tap
+                rows += [(Button(blind_pick.reason_text(r), f"i:{item.id}:qr{i}"),) for i, r in enumerate(blind_pick.REASONS)]
+            return Reply(f"{text}\nNow pick your answer.", tuple(rows))
+        if which.isdigit() and len(review.question_items) == 1 and int(which) < len(review.question_items[0].options):
+            o = review.question_items[0].options[int(which)]
+            body["picks"] = [{"question": rnd.questions[0].id, "option": o.id}]
+            await ctx.runtime.answer_picks(number, "first", body, source="telegram")
+        elif which in ("k", "sm", "sa") and rnd.state == "compare":
+            body["picks"] = [{"question": q, "option": o, "text": t} for q, o, t in blind_pick.final_for(review, {"k": None, "sm": "mifal", "sa": "assistant"}[which])]
+            await ctx.runtime.answer_picks(number, "final", body, source="telegram")
+            return "Sent your final answers."
+        else:
+            return "Not done: that option is no longer offered."
+    except blind_pick.PickError as exc:
+        return f"Not done: {exc}"
+    try:
+        after = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
+    except (NotWaiting, LookupError):
+        return "Sent your answers: mifal picked the same."
+    return _picks_reply(item, after)
+
+
+async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str) -> str | Reply:
     """A question button (issue #623): `<k>` is option k of the only question, `a` accepts every recommended option.
     The options are read from the waiting step again, so a stale button never sends a different answer."""
     if ctx.runtime is None or item.run_seq is None:
@@ -681,6 +736,8 @@ async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int
     except Exception:  # noqa: BLE001 - say so rather than guess an answer
         return "Not done: could not read the question."
     step = next((s for s in record.steps if s.id == record.waiting_step), None)
+    if step is not None and step.review is not None and step.review.picks is not None:
+        return await _answer_by_picks(hub, ctx, item, number, which, record, step)
     items = list(step.review.question_items or []) if step is not None and step.review is not None else []
     if not items:
         return "Not done: this question is no longer waiting."

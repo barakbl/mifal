@@ -137,6 +137,45 @@ one-line `description`). Where it comes from:
   recommended" is left out, because nobody should accept what was not shown. A shaped question has no star on its
   answers: the pick is the last line.
 
+## Answer first (issue #1473)
+
+With the repo setting `answer_first` on (Repo settings, **Answer first**; off by default, off = recommended first and marked),
+a question has no trace of mifal's pick until the owner has made a first pick. The options come in one random order, stored
+in the round and the same on every device. A small mark above the questions says so in words: "Your pick first. mifal's
+pick comes after." Where it is stored: `StepReview.picks` (`run.json` and `review.json`), per question the order shown,
+mifal's pick, the assistant's pick, the owner's first and final pick, "not sure" and why, what the owner had seen before each
+pick (`nothing`, `mifal_pick`, or `not_known`), and the times. Code: `blind_pick.py` (one pure module; every surface asks it).
+
+- **"I'm not sure, show me"** shows the recommendation before the answer. It is stored as "not sure", never as agreed or
+  different. One optional tap says what made it hard: I don't understand the question / I understand it, but can't choose /
+  It doesn't matter to me. It can be skipped and never holds up the answer.
+- **After the last first pick, before anything is sent:** all voices the same = the answers go at once and "mifal picked the
+  same" is a note. Somebody differs = one screen: the owner's pick (with "You get"), mifal's pick with its **one** try to
+  convince, the assistant's, and equal buttons (Keep mine / Switch; three when the picks are three). No warning colour, no
+  "are you sure?". The run gets the final picks. A question without a recommendation has no second screen; own words count
+  as their own group and are always "different".
+- **mifal's try** is the Planner's `recommended_why` plus the stored catch of the owner's answer, word for word, written with
+  the question. No model is started. The Planner marks each fact of the reason in `recommended_facts` `{claim, part, quote}`;
+  a fact that is not in the part it names is a problem of the question's shape: one repair, then `recommended_why` is
+  left out (the pick stays).
+- **The assistant** is a third voice. `mifal issue pick N -a ... --why ...` locks its pick before the owner's answer
+  (`--catch OPTION=text` locks the catch of each other answer). A locked pick cannot be changed or deleted; a pick after the
+  owner's first pick is stored as `late`, shown, and counted nowhere; `--no-pick` says it gives none. The command's answer is
+  the only place that prints mifal's pick before the owner's. A new fact found after the owner answered goes to
+  `mifal issue pick N --ask-again "<fact>"`: the question is asked again with the fact in it; the earlier round is kept,
+  marked "not counted, a fact was missing". The second screen's "This wasn't in the question" takes a round out of the
+  numbers too.
+- **Honest-client rule.** The API has no login. A read that does not send `X-Mifal-Client: page` (only the web page does) does
+  not get the owner's first picks, or mifal's pick, while the assistant has neither locked nor said `--no-pick`. Any local
+  process can send the header or read `run.json`, so a lock stops a pick from being bent by *this* answer; it does not make it
+  independent: the Planner reads the owner's earlier decisions in the brain and an assistant may know the owner. When mifal and
+  the assistant agree, both may be the same kind of model, so it is not proof.
+- **Everywhere:** run page, Inbox ("Look at mifal's picks" while the first picks wait), CLI, Telegram (a second message with
+  Keep mine / Switch) and the GitHub comment (no pick in it; a reply is final and stored as `not_known`, left out of the numbers).
+  `POST .../review/answer` and `mifal issue answer ... --final` in a script stay one step and are stored as "not measured".
+- Closing the page between the screens keeps the first picks as a draft; the run waits. Nothing is sent by a timer.
+- The Dashboard counts all of this: docs/dashboard.md, "Questions".
+
 ## UI (issue #623)
 
 All of it works at 360 px: the controls are 44 px tall and stack, nothing scrolls sideways. Code: `web/src/features/autonomy/`.

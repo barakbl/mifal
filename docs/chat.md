@@ -154,3 +154,12 @@ receive cursor, survive network errors (back off and retry) and never log creden
    `web/src/features/settings/ChatSection.tsx`.
 
 The controller identifies users as `(service, user_id)`, so nothing in `core.py` changes.
+
+
+## Answer first in Telegram (issue #1473)
+
+For a question with an answer round the first message has no pick, no star and no "Accept all recommended"; one question gets
+a button per option in the stored order and "Not sure, show me" (the pick comes back as a reply, with three optional reason
+buttons). The first pick is stored, not sent: when a voice differs, a second message lists the picks and the one try to convince
+with equal buttons Keep mine / Switch (Switch to mifal / to your assistant when both differ); when all agree the answer goes at
+once. Callback data stays under 64 bytes.

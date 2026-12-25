@@ -35,7 +35,7 @@ from .. import model_override
 from .. import api_inventory, contract_diff, net_check
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
-from .. import question_shape, ticket_questions
+from .. import blind_pick, question_shape, ticket_questions
 from .. import tip_rules as tip_rules_mod
 from .. import triage as triage_mod
 from ..agents import AgentMeta, load_agent_meta
@@ -4000,6 +4000,13 @@ class RunExecutor(StepTimeMixin):
     async def _repair_questions(
         self, step: StepRecord, plan: PlannerOutput, result: AgentResult, brief: Brief, role: AgentRole, meta: AgentMeta | None,
     ) -> PlannerOutput:
+        """The one repair, then (#1473) a question whose facts are still not in it loses its try to convince (never its pick)."""
+        fixed = await self._repair_questions_once(step, plan, result, brief, role, meta)
+        return fixed.model_copy(update={"questions": question_shape.drop_unproven(fixed.questions)})
+
+    async def _repair_questions_once(
+        self, step: StepRecord, plan: PlannerOutput, result: AgentResult, brief: Brief, role: AgentRole, meta: AgentMeta | None,
+    ) -> PlannerOutput:
         """The one repair of the questions' shape (issue #1474): when a question has a missing or too long part, the
         Planner's own session is asked once to rewrite them (questions only: it cannot change the plan, the decisions or the
         contracts). Whatever goes wrong, the first questions are shown: a waiting ticket is better than a failed one."""
@@ -4408,6 +4415,8 @@ class RunExecutor(StepTimeMixin):
             question_items=list(planner.questions) if planner and kind == "questions" else [],
             source_step=parent.id if parent else None, instructions=node.instructions,
         )
+        if kind == "questions" and self.env.settings.answer_first:  # #1473: answer first; the round is copied when the wait starts
+            review.picks = blind_pick.start_round(review, now_iso())
         if kind == "approval":  # #713: the hosts the plan asked for, answered with the plan
             review.web_hosts = [q.model_copy() for q in web_req.open_requests(r) if q.source == "plan"]
         await self._wait_for_answer(step, review, render_review_md(review, source_text))

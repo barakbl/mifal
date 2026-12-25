@@ -56,6 +56,7 @@ export interface PlannerQuestion {
   what?: string
   why_matters?: string
   recommended_why?: string
+  recommended_facts?: { claim: string; part: string; quote: string }[]
   reversible?: boolean | null
   change_note?: string
   about?: string
@@ -129,8 +130,39 @@ export interface WebHostRequest {
 }
 export type WebChoiceKind = 'run' | 'always' | 'deny'
 export interface WebChoice { host: string; choice: WebChoiceKind; pattern?: string | null }
+/** #1473: answer first. One pick of the owner: an option id, or own words */
+export interface AnswerPick { question: string; option?: string | null; text?: string | null }
+export type NotSureReason = 'unclear' | 'cant_choose' | 'dont_care'
+export interface PickVoice { option: string | null; why: string; catch: string; locked_at?: string | null; late?: boolean }
+export interface PickQuestion {
+  id: string
+  question: string
+  order: string[]
+  options: { id: string; label: string; you_get: string; catch: string }[]
+  first: AnswerPick | null
+  final: AnswerPick | null
+  mifal: PickVoice | null
+  assistant: PickVoice | null
+  not_sure: boolean
+  reason: NotSureReason | null
+  not_counted: 'not_in_question' | 'missing_fact' | null
+  owner_you_get: string
+  differs: boolean
+}
+export interface PickRound {
+  round: number
+  state: 'first' | 'compare' | 'sent'
+  assistant_state: 'open' | 'locked' | 'none'
+  measured: boolean
+  questions: PickQuestion[]
+}
+/** the stored round inside a review (the page reads `GET .../review/picks` for the full view) */
+export interface ReviewPicks { round: number; state: 'first' | 'compare' | 'sent'; assistant_state: 'open' | 'locked' | 'none'; measured: boolean; questions: { id: string; order: string[]; not_sure: boolean; reason: NotSureReason | null; first: AnswerPick | null }[] }
+
 export interface StepReview {
   kind: ReviewKind
+  /** #1473: the answer round, when answer first is on for the repo */
+  picks?: ReviewPicks | null
   questions: string[]
   /** #622: the same questions with their options and the recommended one (absent on old reviews) */
   question_items?: PlannerQuestion[]
@@ -253,4 +285,27 @@ export interface ExploreResult {
   /** phase 6 */
   profile_status?: ProfileStatus | null
   knowledge_items?: string[]
+}
+
+/** #1473: one question behind a Dashboard number: as shown, its answers, the reason, and what the owner chose in the end */
+export interface QuestionRow {
+  repo: string; ticket: string; seq: number; question_id: string; question: string; answers: string[]
+  reason: string | null; first: string; final: string; why?: string
+}
+export interface QuestionCount { count: number; items: QuestionRow[] }
+export interface QuestionNumbers {
+  recommendations: {
+    too_early: boolean; measured: number; same_as_mifal: QuestionCount; random_share: number | null
+    before: { count: number; total: number; marked: string }
+    mifal_changed_mind: QuestionCount; assistant_changed_mind: QuestionCount; kept_different: QuestionCount
+    who_differed: Record<'only_owner' | 'only_mifal' | 'only_assistant' | 'all', QuestionCount>
+    not_counted: QuestionCount
+  }
+  clarity: {
+    too_early: boolean; asked: number; sentence: string
+    not_sure: QuestionCount & { share: number | null; per_week: { week: string; count: number }[] }
+    reasons: Record<'unclear' | 'cant_choose' | 'dont_care' | 'not_given', QuestionCount>
+    own_words: QuestionCount; not_counted: QuestionCount
+    by_shape: Record<'old' | 'new', { questions: number; not_sure: number; own_words: number }>
+  }
 }

@@ -864,3 +864,94 @@ def test_a_manager_item_with_questions_shows_them_first_and_cuts_the_managers_te
     assert reply.text.index("Where we are:") < reply.text.index("mifal would pick:") < reply.text.index("The manager says:")
     assert len(reply.text) - reply.text.index("The manager says:") <= MANAGER_TEXT_MAX + 50  # (the options line comes with it)
     assert [b.label for row in reply.buttons for b in row][0] == "⭐ Answer for me"  # the manager's own buttons stay
+
+
+# ---- #1473 answer first ---------------------------------------------------------------------------------------
+
+
+def _blind_question(ctx, *, recommended="a1"):
+    import random
+
+    from mifal import blind_pick
+    from mifal.runtime.paths import RuntimePaths
+    from mifal.runtime.runindex import save_record
+
+    q = PlannerQuestion(
+        id="a", question="Which db?", recommended=recommended, recommended_why="It can be undone.",
+        options=[QuestionOption(id=f"a{i}", label=label) for i, label in enumerate(["SQLite", "Postgres", "Other db"])],
+        where_we_are="W.", what="X.", why_matters="Y.", reversible=True,
+    )
+    review = StepReview(kind="questions", questions=[q.question], question_items=[q])
+    review.picks = blind_pick.start_round(review, "2026-12-26T10:00:00+00:00", random.Random(2))
+    issue(ctx, 5, title="Add search")
+    st = step(1, "n1", "Review plan", "review", status="waiting", review=review)
+    run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(3))
+    sent: list[list[str]] = []
+    rt = ctx.runtime
+
+    async def answer_picks(number, op, body, *, source="ui"):
+        rec = rt.index.load("5", 1)
+        r = rec.steps[0].review
+        pairs = [(p["question"], p.get("option"), p.get("text")) for p in body.get("picks") or []]
+        if op == "first":
+            blind_pick.put_first(r, body["round"], pairs, "2026-12-26T10:01:00+00:00", source=source)
+        elif op == "reveal":
+            blind_pick.reveal(r, body["round"], body["question"], body.get("reason"), "2026-12-26T10:01:00+00:00")
+        elif op == "final":
+            sent.append(blind_pick.put_final(r, body["round"], pairs, "2026-12-26T10:02:00+00:00"))
+        save_record(RuntimePaths(ctx.project), rec)
+        rt.index.upsert(rec)
+        return r
+
+    def picks_review(number):
+        rec = rt.index.load("5", 1)
+        return rec, rec.steps[0]
+
+    rt.answer_picks, rt.picks_review = answer_picks, picks_review
+    return review, sent
+
+
+def test_answer_first_the_message_has_no_pick_no_star_no_accept_all_and_a_not_sure_button(env, ctx):
+    review, _ = _blind_question(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    labels = [b["text"] for b in env.buttons(msg)]
+    assert "mifal would pick" not in msg["text"] and "Postgres" not in msg["text"].split("\n")[0]
+    assert not any("⭐" in t or "Accept all" in t for t in labels)
+    assert "🤔 Not sure, show me" in labels
+    assert [t for t in labels if t in ("SQLite", "Postgres", "Other db")] == [
+        o.label for o in sorted(review.question_items[0].options, key=lambda o: review.picks.questions[0].order.index(o.id))
+    ]
+    assert all(len(b["callback_data"].encode()) <= 64 for b in env.buttons(msg))
+
+
+def test_answer_first_not_sure_shows_the_pick_stores_it_and_the_reason_is_optional(env, ctx):
+    _blind_question(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    reply = env.tap(env.data_of(msg, "Not sure"))
+    assert "mifal would pick: Postgres, because It can be undone." in reply.text
+    assert [b.label for r in reply.buttons for b in r][-3:] == ["I don't understand the question", "I understand it, but can't choose", "It doesn't matter to me"]
+    reason = env.tap(reply.buttons[-2][0].data)
+    assert "mifal would pick" in reason.text
+    qp = ctx.runtime.index.load("5", 1).steps[0].review.picks.questions[0]
+    assert qp.not_sure and qp.reason == "cant_choose" and qp.first is None
+
+
+def test_answer_first_a_different_pick_gets_a_second_message_with_equal_keep_and_switch(env, ctx):
+    _, sent = _blind_question(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    second = env.tap(env.data_of(msg, "SQLite"))
+    assert "mifal's picks:" in second.text and "Why: It can be undone." in second.text
+    assert [b.label for r in second.buttons for b in r] == ["Keep mine", "Switch"]
+    assert ctx.runtime.index.load("5", 1).status == "waiting" and not sent
+    assert "Sent" in env.tap(second.buttons[1][0].data).text
+    assert sent == [["a1"]]
+
+
+def test_answer_first_the_same_pick_is_not_a_second_screen(env, ctx):
+    _blind_question(ctx)
+    env.push()
+    reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Postgres"))
+    assert "mifal picked the same" in reply.text

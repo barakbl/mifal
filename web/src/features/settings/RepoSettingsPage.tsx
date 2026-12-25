@@ -38,7 +38,7 @@ import { TipEffortRow } from './TipEffortRow'
 import { TipModelRow } from './TipModelRow'
 import { PlannerBoostRow } from './PlannerBoostRow'
 import { effectiveTip } from './TipRow'
-import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, ReuseAgentTestsRow, StackUmbrellasRow, TestsInRow, TextRow, WebAccessRow, WebAskRow } from './rows'
+import { BrainApprovalRow, EffortRow, FollowUpCleanupRow, LabelsLockedRow, LearnRow, LocalTestsRow, MergeTestsRow, ModelRow, NumRow, AnswerFirstRow, ReuseAgentTestsRow, StackUmbrellasRow, TestsInRow, TextRow, WebAccessRow, WebAskRow } from './rows'
 import { usePageTitle } from '@/hooks/use-page-title'
 
 const SECTIONS = [
@@ -360,6 +360,7 @@ function OverridesForm({ repo, summary, view, onRemove }: { repo: string; summar
           <SectionCard id="tests" title="Tests" description="What the Run tests step runs on this machine.">
             <LocalTestsRow values={values} set={set} />
             <ReuseAgentTestsRow values={values} set={set} />
+            <AnswerFirstRow values={values} set={set} />
           </SectionCard>
 
           <SectionCard id="brain" title="Brain" description="Which notes the librarian writes wait for your approval.">

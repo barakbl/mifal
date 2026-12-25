@@ -97,6 +97,8 @@ class FakeBoardClient:
         return path
 
     def get(self, path: str) -> Any:
+        if path == "/issues/12/review/picks":  # #1473: no answer round: the answer goes the old way
+            raise ic.ApiError(409, "error: this question has no answer round. next: answer it as before", "no_round")
         if path == "/workflows":
             return [{"meta": {"id": "default", "active_version": 1}, "counts": {"ready": 1}}]
         if path == "/workflows/default/board":
@@ -291,6 +293,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "status", "12"], {"record": {"status": "succeeded"}}),
         (["issue", "status", "12", "--step", "02-code"], {"output": "done"}),
         (["issue", "answer", "12", "-a", "yes"], {"ok": True, "ticket": "12", "seq": 2, "status": "running"}),
+        (["issue", "pick", "12", "--no-pick", "--dry-run"], {"dry_run": True}),
         (["issue", "extend", "12", "--minutes", "60"], {"ok": True, "ticket": "12", "seq": 2, "status": "running"}),
         (["issue", "close", "12", "--yes"], {"ok": True}),
         (["issue", "cancel", "12", "--yes"], {"ok": True}),

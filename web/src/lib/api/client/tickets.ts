@@ -1,5 +1,6 @@
 import type {
   AnswerReviewRequest,
+  PickRound,
   Autonomy,
   Board,
   ClaimIssueRequest,
@@ -89,6 +90,11 @@ export const ticketsApi = {
   /** phase 5: answer the User review the issue's run waits at (409 not_waiting) */
   answerReview: (repo: string, n: number, body: AnswerReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/answer`), body),
+  /** #1473: the answer round of the waiting question, as the page may see it (409 no_round / not_waiting) */
+  getPicks: (repo: string, n: number) => req<PickRound>('GET', r(repo, `/issues/${n}/review/picks`)),
+  /** #1473: a step of the round: first picks, final picks, "not sure, show me", "this wasn't in the question" */
+  postPicks: (repo: string, n: number, step: 'first' | 'final' | 'reveal' | 'not-in-question', body: Record<string, unknown>) =>
+    req<PickRound>('POST', r(repo, `/issues/${n}/review/picks/${step}`), body),
   /** #1066: the model and effort a send-back to the Coder is preset with (409 not_waiting without a "not done" review) */
   getCoderModelPreset: (repo: string, n: number) => req<CoderModelPreset>('GET', r(repo, `/issues/${n}/review/coder-model`)),
   /** #713: answer the open web access requests of the issue's run (Allow for this run / Always allow / Deny) */

@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils'
 import { FilterBar, type RepoOption } from './FilterBar'
 import { ActivityPanel } from './ActivityPanel'
 import { BrainSection } from './BrainSection'
+import { QuestionsSection } from './QuestionsSection'
 import { ChallengerSection } from './ChallengerSection'
 import { ContextPanel } from './ContextPanel'
 import { FailuresPanel } from './FailuresPanel'
@@ -206,6 +207,7 @@ export default function DashboardPage() {
               )}
             </div>
             <BrainSection from={win.from} to={win.to} repos={filters.repos} repoOptions={repoOptions} tz={apiParams.tz} />
+            <QuestionsSection from={win.from} to={win.to} repos={filters.repos} tz={apiParams.tz} />
             <ChallengerSection from={win.from} to={win.to} repos={filters.repos} repoOptions={repoOptions} tz={apiParams.tz} />
           </>
         )}

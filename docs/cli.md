@@ -251,3 +251,12 @@ request and sends nothing; `--json` prints `{schema, ok, ticket, seq, status}`. 
 409), or the run's cost limit is reached. Only a person gives time: the command is refused inside a mifal agent
 (`MIFAL_AGENT=1`, exit 5, code `agent_refused`), and so is `POST /api/repos/{repo}/issues/{number}/step-time` with the
 `X-Mifal-Agent` header. The manager and a reply on GitHub cannot give time either (`docs/api/1405-step-time/openapi.yaml`).
+
+
+## Answer first (issue #1473)
+
+`mifal issue pick N -a ID --why TEXT [--catch OPTION=TEXT] | --no-pick | --ask-again FACT` locks the assistant's own pick before
+the owner answers; `mifal issue answer N -a ...` then stores the owner's first picks and prints every voice's pick; `mifal issue
+answer N --final [-a ...]` sends the final ones. `--not-sure Q [--reason unclear|cant_choose|dont_care]` shows mifal's pick
+before an answer. `answer --final` with no round, or before the picks were shown, is the old one-step answer, stored as not
+measured. All are refused inside a mifal agent. See docs/autonomy.md, "Answer first".
