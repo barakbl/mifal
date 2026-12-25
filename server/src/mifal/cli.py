@@ -2403,7 +2403,27 @@ def _lab_body(file: Path | None) -> dict[str, Any]:
         fail(f"{file} is not valid YAML: {e}".splitlines()[0], "mifal lab new --template shows the shape", EXIT_USAGE)
     if not isinstance(body, dict):
         fail(f"{file} must hold one object of fields", "mifal lab new --template shows the shape", EXIT_USAGE)
+    _lab_read_files(body, file)
     return body
+
+
+def _lab_read_files(body: dict[str, Any], file: Path) -> None:
+    """A side of the instructions may be `{file: path}`: the CLI reads the file (a relative path is relative to the experiment file)
+    and sends `{text, name}`. The server never reads a path it is given."""
+    change = body.get("change")
+    if not isinstance(change, dict):
+        return
+    for name in ("a", "b"):
+        side = change.get(name)
+        if not isinstance(side, dict) or "file" not in side:
+            continue
+        path = Path(str(side["file"])).expanduser()
+        path = path if path.is_absolute() else file.parent / path
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            fail(f"change.{name}.file {path} cannot be read: {type(e).__name__}", "give the path of a text file with the Planner's instructions", EXIT_USAGE)
+        change[name] = {"text": text, "name": path.name}
 
 
 def _lab_done(row: dict[str, Any], verb: str) -> None:
@@ -2464,17 +2484,27 @@ def lab_blocks(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt 
 
 
 @lab_app.command("show")
-@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), \"does not wait for tickets\" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out,to_come}, limit_note, measure{id,name,unit,direction (higher|lower)}|null (the main measure: its unit, and which direction is better; mean_difference and the rows are in that unit), result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b} (mean_measure when the measure is not file match),left_out[],rows[],limit_note}, ticket_rows[{ticket,title,a,b,outcome,left_out}]|null (counted, decided and stopped Trials; null before the end), stopped_sides{a,b}|null (the averages of a stopped Trial), ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],hit[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error,value (only when the measure is not file match)}, b{...}}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines (--instructions: the two instruction texts, each under its label; --json: {schema, id, a{label,source,text}, b{label,source,text}}): the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), \"does not wait for tickets\" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out,to_come}, limit_note, measure{id,name,unit,direction (higher|lower)}|null (the main measure: its unit, and which direction is better; mean_difference and the rows are in that unit), result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b} (mean_measure when the measure is not file match),left_out[],rows[],limit_note}, ticket_rows[{ticket,title,a,b,outcome,left_out}]|null (counted, decided and stopped Trials; null before the end), stopped_sides{a,b}|null (the averages of a stopped Trial), ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],hit[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error,value (only when the measure is not file match)}, b{...}}", example="mifal lab show 3", exit="0 ok, 2 --instructions on an experiment that does not change the instructions, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
 def lab_show(
     number: LabArg,
     ticket: Annotated[Optional[int], typer.Option("--ticket", help="Show both plans of this old ticket (a Trial of the Planner that has ended).")] = None,
+    instructions: Annotated[bool, typer.Option("--instructions", help="Print the text of the Planner's instructions of both sides (a plan that changes the instructions).")] = False,
     as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None,
 ) -> None:
     """Show one experiment: its plan, what is known before it, its state and what happened to it."""
-    from .cli_lab_trial import format_ticket
+    from .cli_lab_trial import format_instructions, format_ticket, instructions_of
     from .cli_style import format_lab, lab_power
 
     client = _issue_client(repo, url, home)
+    if instructions:
+        texts = instructions_of(_lab(lambda: client.get(f"/lab/experiments/{number}")))
+        if texts is None:
+            fail(f"experiment {number} does not change the Planner's instructions", f"mifal lab show {number}", EXIT_USAGE)
+        if as_json:
+            _print_json({"id": number, **texts})
+            return
+        _print_lines(format_instructions(texts, color=_color()))
+        return
     if ticket is not None:
         plans = _lab(lambda: client.get(f"/lab/experiments/{number}/tickets/{ticket}"))
         if as_json:

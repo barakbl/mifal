@@ -11,10 +11,10 @@ import { ErrorBox } from './ErrorBox'
 import { useLabBlocks, useSaveDraft } from './hooks'
 import { StepShell, Timeline } from './Timeline'
 import {
-  BUDGET_HINT, blank, check, choicesOf, dropKept, firstBad, fromDraft, keptKey, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, writeKept,
+  BUDGET_HINT, blank, check, choicesOf, dropKept, firstBad, fromDraft, keptKey, minUnit, RATIO, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, withMeasure, writeKept,
   type Choices, type Repeat, type StepId, type WizardForm,
 } from './wizardRules'
-import { NumberField, RadioCards, SelectField, TextAreaField } from './WizardFields'
+import { FileField, NumberField, RadioCards, SelectField, TextAreaField, TextField } from './WizardFields'
 
 const BTN = 'h-9 px-3 max-md:h-11 pointer-coarse:h-11'
 const NOTICE = 'mt-4 flex items-center justify-between gap-3 rounded-lg border bg-muted/50 p-3 text-sm'
@@ -303,12 +303,59 @@ function StepFields({ id, form, update, errors, edit, saving, repeats, choices, 
       )
     }
     const own = form.field === 'model' ? choices.models : choices.efforts
+    const picker = (
+      <RadioCards
+        name="field" legend="What is different between A and B?" row={choices.fields.length <= 2} value={form.field}
+        onChange={(v) => update({ field: v as WizardForm['field'], ...sidesFor(v as WizardForm['field']) })} options={choices.fields}
+      />
+    )
+    if (form.field === 'brain') {
+      return (
+        <>
+          {picker}
+          <p className="text-sm text-muted-foreground" data-testid="brain-sides">
+            A gets the saved prompt as it was, with the brain notes. B gets the same prompt without the section &ldquo;Brain briefing&rdquo;. Tickets whose saved prompt had no notes are not used.
+          </p>
+        </>
+      )
+    }
+    if (form.field === 'turns') {
+      return (
+        <>
+          {picker}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <NumberField name="a" label="A, most turns" value={form.a} onChange={(v) => update({ a: v })} error={errors.a} />
+            <NumberField name="b" label="B, most turns" value={form.b} onChange={(v) => update({ b: v })} error={errors.b} />
+          </div>
+          <p className="text-sm text-muted-foreground">From 1 to 500. A Planner that runs out of turns counts as a result, not as an error.</p>
+        </>
+      )
+    }
+    if (form.field === 'instructions') {
+      const source = [{ value: 'today', label: "Today's instructions" }, { value: 'commit', label: 'The instructions at a commit' }, { value: 'file', label: 'A file' }]
+      return (
+        <>
+          {picker}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {(['a', 'b'] as const).map((w) => (
+              <div key={w} className="grid min-w-0 content-start gap-4">
+                <SelectField name={w} label={w === 'a' ? 'A, as it is now' : 'B, the change'} value={form[w]} onChange={(v) => update({ [w]: v })} options={source} error={errors[w]} />
+                {form[w] === 'commit' ? (
+                  <TextField name={`${w}_commit`} label={`Commit of ${w.toUpperCase()}`} value={form[`${w}_commit`]} onChange={(v) => update({ [`${w}_commit`]: v })} placeholder="abc1234" error={errors[`${w}_commit`]} />
+                ) : null}
+                {form[w] === 'file' ? (
+                  <FileField name={`${w}_file`} label={`File of ${w.toUpperCase()}`} fileName={form[`${w}_name`]} error={errors[`${w}_file`]} onFile={(text, name) => update({ [`${w}_text`]: text, [`${w}_name`]: name })} />
+                ) : null}
+              </div>
+            ))}
+          </div>
+          <p className="text-sm text-muted-foreground">The text is saved with the plan, so a later edit of the agent file changes nothing.</p>
+        </>
+      )
+    }
     return (
       <>
-        <RadioCards
-          name="field" legend="What is different between A and B?" row value={form.field} onChange={(v) => update({ field: v as WizardForm['field'], ...sidesFor(v as WizardForm['field']) })}
-          options={choices.fields}
-        />
+        {picker}
         <div className="grid gap-4 sm:grid-cols-2">
           <SelectField name="a" label="A, as it is now" value={form.a} onChange={(v) => update({ a: v })} options={own} />
           <SelectField name="b" label="B, the change" value={form.b} onChange={(v) => update({ b: v })} options={own} error={errors.b} />
@@ -324,7 +371,11 @@ function StepFields({ id, form, update, errors, edit, saving, repeats, choices, 
       <>
         <TextAreaField name="h1" label="What do you expect?" rows={2} value={form.h1} onChange={(v) => update({ h1: v })} hint="Written down first, so the result cannot change your mind about it." error={errors.h1} />
         <TextAreaField name="h0" label="What if the change does nothing?" rows={2} value={form.h0} onChange={(v) => update({ h0: v })} error={errors.h0} />
-        <NumberField name="min_difference" label="Smallest difference worth having" after="points" value={form.min_difference} onChange={(v) => update({ min_difference: v })} error={errors.min_difference} hint="In file match: how well the files named in the plan fit the files that were merged." />
+        <MeasureFields form={form} update={update} choices={choices} error={errors.bottom} />
+        <NumberField
+          name="min_difference" label="Smallest difference worth having" after={minUnit(form)} value={form.min_difference} onChange={(v) => update({ min_difference: v })} error={errors.min_difference}
+          hint={form.measure === 'file_match' ? 'In file match: how well the files named in the plan fit the files that were merged.' : 'In the unit of the measure. Lower is better for cost, minutes and turns.'}
+        />
       </>
     )
   }
@@ -336,6 +387,34 @@ function StepFields({ id, form, update, errors, edit, saving, repeats, choices, 
         <NumberField name="budget_usd" label="Most it may spend" before="$" value={form.budget_usd} onChange={(v) => update({ budget_usd: v })} error={errors.budget_usd} hint={BUDGET_HINT} disabled={saving} />
       </div>
       <p className="text-sm text-muted-foreground">The draft shows an estimate in dollars and hours. Saving it spends nothing.</p>
+    </>
+  )
+}
+
+/** What is counted (#1461): file match, cost, minutes or turns, or one number divided by another, for example cost per right file. */
+function MeasureFields({ form, update, choices, error }: { form: WizardForm; update: (p: Partial<WizardForm>) => void; choices: Choices | null; error?: string }) {
+  const measures = choices?.measures ?? [{ value: 'file_match', label: 'File match' }]
+  const numbers = choices?.numbers ?? []
+  const lowerOf = new Map(numbers.map((n) => [n.value, n.lower]))
+  // a ratio divides a number that is better lower by one that is better higher (or the other way round), so the sides have opposite directions
+  const bottoms = numbers.filter((n) => n.lower !== lowerOf.get(form.top))
+  const note = form.measure === 'file_match' ? null : 'File match of both sides is shown next to the verdict, so a cheap bad plan does not look like a win.'
+  return (
+    <>
+      <SelectField
+        name="measure" label="What is counted" value={form.measure} onChange={(v) => update(withMeasure(form, { measure: v }))}
+        options={[...measures, ...(numbers.length > 0 ? [{ value: RATIO, label: 'One number divided by another' }] : [])]}
+      />
+      {form.measure === RATIO ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <SelectField
+            name="top" label="Divide" value={form.top}
+            onChange={(v) => update(withMeasure(form, { top: v, bottom: numbers.find((n) => n.value !== v && n.lower !== lowerOf.get(v))?.value ?? form.bottom }))} options={numbers}
+          />
+          <SelectField name="bottom" label="By" value={form.bottom} onChange={(v) => update(withMeasure(form, { bottom: v }))} options={bottoms} error={error} />
+        </div>
+      ) : null}
+      {note ? <p className="text-sm text-muted-foreground" data-testid="file-match-note">{note}</p> : null}
     </>
   )
 }

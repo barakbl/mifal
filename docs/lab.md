@@ -356,7 +356,7 @@ shell command that is not read-only. The request goes through the normal `AgentR
 step. The two requests differ in the named change and in nothing else (a test compares them field by field). A side stops at 20 minutes or
 $5; each job holds that maximum first (#1386). A question from the Planner is not answered: it is counted, and the plan it gave is used.
 
-**The change** is one of the Planner's changes of the catalog (see "Blocks"): `planner_model`, `planner_effort` or `planner_model_effort` (both together, named as one change). A side is a word
+**The change** is one of the Planner's changes of the catalog (see "Blocks"): `planner_model`, `planner_effort`, `planner_model_effort` (both together, named as one change), `planner_brain_notes`, `planner_instructions` or `planner_turns` (see "Blocks"). A side is a word
 (`opus`) or `{model, effort}`. A setting the field does not name is equal on both sides (or left to today's default on both). What the
 sides leave out, the Planner agent file, its tools and turn limit are **pinned once at the pick** in `ticket_list_json`, with each ticket's bench
 facts, so a change of settings during the Trial cannot make the sides unequal. Equal sides are refused (422) except in the self-check.
@@ -438,9 +438,54 @@ part of mifal's code (what a user may bring is a different matter, "bring your o
   the usual spread of the difference per ticket when it is known (the chance of finding a difference, `power`, needs it), its limit note ("what
   this does not say", always shown with the result) and `value`, which reads the number from what a side's job returned.
 
-Today's blocks: the step `planner`; the changes `planner_model`, `planner_effort` and `planner_model_effort`; the measures `file_match` and
-`right_files` (the same number under two names; unit `fraction`, higher is better, spread 0.29). Their ids and the plan hashes of stored
-experiments do not change.
+Today's blocks: the step `planner`; the changes `planner_model`, `planner_effort`, `planner_model_effort` and, since #1461, `planner_brain_notes`,
+`planner_instructions` and `planner_turns`; the measures `file_match` and `right_files` (the same number under two names; unit `fraction`, higher is
+better, spread 0.29) and, since #1461, `cost_usd`, `minutes` and `turns` (lower is better, no known spread). Their ids and the plan hashes of
+stored experiments do not change.
+
+### The Planner blocks of #1461
+
+Each block answers one question that nobody could answer before. A plan names one change and one main measure; the wizard and a file write
+the same plan.
+
+| Block | Example question | Sides |
+|---|---|---|
+| `planner_brain_notes` | Do the brain notes help the Planner name the right files? | `true` (the saved prompt as it was) against `false` (the same prompt without the section "Brain briefing") |
+| `planner_instructions` | Does the Planner plan better with the instructions of last month than with today's? | each side: `today` (the agent file now), `commit:<sha>` (the agent file at that commit) or `{file: path}` (a file you give) |
+| `planner_turns` | Does a Planner that may take 20 turns plan as well as one that may take 40? | a whole number from 1 to 500 on each side |
+| `cost_usd`, `minutes`, `turns` (measures) | Does Sonnet plan as well for less money? | the main measure; lower is better |
+| `<number>/<number>` (a measure) | Is Opus cheaper for each right file it names? Write `main_measure: cost_usd/hits`. | one number divided by another |
+
+**Brain notes.** The cut is made by `mifal.lab_brain`, never by the next heading alone, because a note has `##` and `###` headings of its own. The
+section starts at the one line `## Brain briefing (what earlier runs learned about this repo)` and ends at a *known closing text* (the last
+sentence `brief.brain_section` or `brain_pack.render` writes for a Planner) that is directly followed by a *known next heading* (a section
+`build_brief` writes after the brain) or by the end. Exactly one such end, else the section "can't be found for sure". A ticket whose saved prompt
+has no brain section, or one that can't be found for sure, is **not picked** for this change (the pool is cut before the draw and the reserve);
+when too few are left, the Trial stops and says how many had no notes and how many were unsure. The two sides differ in the prompt only, by that
+section. Other changes still use those tickets.
+
+**Instructions.** The text of each side is read **when the draft is written** and stored in the change with its label (`instructions`: `today
+(1a2b3c4d)`, `commit abc1234`, `file v2.md (5e6f7a8b)`), its `source`, its `ref` and its `text` (at most 32 KB), so `plan_hash` covers the text
+and a later edit of the agent file changes nothing. The server never reads a path: the CLI (`{file: path}`, relative to the experiment file) and the
+wizard (a file picked in the browser) send `{text, name}`. An empty text, an unknown commit, a path and two equal texts are refused (422). The
+text replaces the Planner's role in the system prompt; the runtime rules, the tools and the output format are today's on both sides. The page and
+`mifal lab show` do not print the texts as a setting; `mifal lab show ID --instructions` (`--json`) prints both.
+
+**Turn limit.** The most turns a side may take. A side that **runs out of turns is a result**, not a technical error: it is not retried and the
+ticket is not left out. It uses the plan the Planner gave before the limit, else no files (file match 0) and whatever `plan.md` holds, and its cost,
+minutes and turns are the real ones (`hit_turn_limit: true`). Under any other change the same limit stays a technical error.
+
+**Cost, minutes, turns and ratios.** The Trial already stored `cost_usd`, `minutes`, `turns`, `file_match`, `recall`, `precision` and the right
+files (`hit`); they are the **numbers** (`GET /lab/blocks` lists them). A measure may divide one number by another, `top/bottom`, when the two have
+opposite directions (a number that is better lower, one that is better higher): the ratio is better in the direction of the first. A ticket where
+the divisor is 0 (for example a side that named no right file) **has no value**: it is left out with that reason ("cost per right file has no value:
+side B has 0 right files"), no reserve takes its place and it does not count toward the 1 in 5 that stops a Trial. The final test is made on the
+tickets that gave a value, with the last limit of the plan.
+
+**A cheap bad plan must not look like a win.** For a measure of cost, minutes or turns, or a ratio of them, the result (and a stopped Trial) carries
+`file_match_check {a, b, cheaper, text}`: the mean file match of both sides over every ticket with both sides finished. `text` says so when the
+cheaper side was worse at it. The page (under the verdict) and the CLI always show both file matches next to the verdict. The chance to find a
+difference (`power`) is shown only when the usual spread of the measure is known; the CLI says "not known yet" otherwise (the page does not show it).
 
 **Higher is better inside.** The comparison (`lab_verdict.judge`) works with "higher is better". A measure where lower is better is turned
 around there: the side with the smaller number is "better" in the counts ("better on 17" counts the sides with the smaller number), the
@@ -461,8 +506,8 @@ verdict from it. A read of an experiment whose measure is no longer in the catal
    changes in `touches` and add sample sides for it to `SAMPLE_SIDES` in `tests/test_lab_trial.py`: the test that two requests differ in the named
    change and in nothing else runs for every change of the catalog and fails for one without samples.
 3. *A step.* Add a `Step` to `STEPS` and a runner for `(mode, step)` in `lab.RUNNERS`. Another step than the Planner is not built yet.
-4. *The page.* The wizard offers the changes its form can write (today the effort and the model); a new kind of change needs the form to know it
-   (`web/src/features/lab/Wizard.tsx`). Its sides and its measure are shown by the result page from the catalog without more code.
+4. *The page.* The wizard offers the changes its form can write (the effort, the model, the brain notes, the instructions and the turn limit); a
+   new kind of change needs the form to know it (`web/src/features/lab/Wizard.tsx`, `wizardRules.ts`). Its sides and its measure are shown by the result page from the catalog without more code.
 5. *A test.* `tests/test_lab_blocks.py` shows how: a made-up change and a made-up measure (lower is better, in minutes) are added with
    `monkeypatch.setitem` in the test only, and a Trial with a scripted agent runs with them from draft to verdict.
 

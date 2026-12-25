@@ -50,6 +50,9 @@ export interface LabResultSide {
   [k: string]: unknown
 }
 
+/** The mean file match of both sides next to a cost, time or turns verdict (#1461). `text` says when the cheaper side was worse at it. */
+export interface LabFileMatchCheck { a: number; b: number; cheaper: 'a' | 'b' | null; text: string | null }
+
 /** The server's result of an ended Trial. A Trial with no ticket measured on both sides has only `verdict`, `reason`, `n: 0`, `limit_note` and `left_out`. */
 export interface LabResult {
   verdict: LabVerdict
@@ -66,6 +69,8 @@ export interface LabResult {
   left_out?: { ticket: number; reason: string }[]
   limit_note?: string
   self_check?: string | null
+  /** #1461: for a measure of cost, minutes or turns: the file match of both sides, and a sentence when the cheaper side was worse */
+  file_match_check?: LabFileMatchCheck | null
   [k: string]: unknown
 }
 
@@ -164,6 +169,8 @@ export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 're
   ticket_rows: LabTicketRow[] | null
   /** #1422: the averages of a stopped Trial that counted a ticket; null otherwise */
   stopped_sides: LabStoppedSides | null
+  /** #1461: a stopped Trial of cost, minutes or turns: the file match of both sides (a result carries its own) */
+  file_match_check?: LabFileMatchCheck | null
 }
 
 /** The answer of a decision: the experiment as it is now, and any warnings. */
@@ -187,4 +194,6 @@ export interface LabBlockChange {
   combines: string[]
 }
 export interface LabBlockMeasure extends LabMeasureRef { step: string; sentence: string; spread: number | null; limit_note: string }
-export interface LabBlocks { steps: { id: string; name: string; sentence: string }[]; changes: LabBlockChange[]; measures: LabBlockMeasure[] }
+/** #1461: a number the Trial stores for each side; a measure can divide one by another (`cost_usd/hits`). */
+export type LabNumber = LabMeasureRef
+export interface LabBlocks { steps: { id: string; name: string; sentence: string }[]; changes: LabBlockChange[]; measures: LabBlockMeasure[]; numbers: LabNumber[] }

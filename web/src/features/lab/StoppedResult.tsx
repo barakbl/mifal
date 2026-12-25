@@ -2,7 +2,7 @@ import type { LabExperimentDetail } from '@/lib/api/types'
 import { RepeatAction } from './DecisionBlock'
 import { ScreenOnly } from './print'
 import { countedRows, leftOutRows } from './result'
-import { SideTable } from './VerdictResult'
+import { FileMatchCheck, SideTable } from './VerdictResult'
 
 
 /** Who stopped it: the Lab itself (a failed ticket limit, a missing pool) or the owner. */
@@ -44,6 +44,7 @@ export function StoppedResult({ repo, e }: { repo: string; e: LabExperimentDetai
           <p className="text-lg whitespace-pre-line [overflow-wrap:anywhere]">{reason}</p>
         </div>
       ) : null}
+      <FileMatchCheck check={e.file_match_check} />
       <SideTable e={e} sides={e.stopped_sides ?? undefined} />
       {e.stopped_sides && limit ? <p data-testid="verdict-limit" className="text-sm text-muted-foreground">{limit}</p> : null}
       {e.mode === 'trial' ? (

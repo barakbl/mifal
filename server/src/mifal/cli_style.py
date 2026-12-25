@@ -272,10 +272,10 @@ def _lab_power(e: dict[str, Any]) -> str:
     measure = str(e.get("main_measure") or "")
     known = block(measure)
     if known is None or known.spread is None:
-        return f"not known: no spread for {clean(measure) or 'the main measure'}"
+        return f"not known yet: the usual spread of {clean(measure) or 'the main measure'} is not known"
     share = lab_power(e)
     if share is None:
-        return "not known"
+        return "not known yet"
     d = e["min_difference"]
     return (f"a real difference of {d:g} passes the limit in about {share * 100:.0f}% of Trials; "
             f"`clear` also needs the mean to reach {d:g}")

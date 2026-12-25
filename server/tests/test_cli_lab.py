@@ -151,7 +151,7 @@ def test_show_prints_the_power_of_a_draft_but_not_of_a_counted_trial(fake):
     assert "chance of finding it (statistical power): a real difference of 0.15 passes the limit in about 7" in draft
     assert "`clear` also needs the mean to reach 0.15" in draft
     other = "\n".join(format_lab({**DETAIL, "state": "draft", "main_measure": "cost_usd"}, color=False))
-    assert "statistical power): not known: no spread for cost_usd" in other
+    assert "statistical power): not known yet: the usual spread of cost_usd is not known" in other
     assert "statistical power" not in "\n".join(format_lab({**DETAIL, "state": "counted"}, color=False))
 
 
@@ -868,3 +868,88 @@ def test_pdf_json_error_has_the_reason_as_its_code(fake, folder):
 def test_a_lab_error_of_500_or_more_exits_1_for_every_lab_command(fake):
     fake.error = ic.ApiError(500, "error: the store broke. next: mifal doctor", None)
     assert runner.invoke(app, ["lab", "list"]).exit_code == 1
+
+
+# -- the Planner blocks of #1461 --------------------------------------------------------------------------------------------
+
+
+INSTRUCTIONS = {
+    **DETAIL, "state": "draft",
+    "change": {
+        "field": "planner_instructions",
+        "a": {"instructions": "today (1a2b3c4d)", "source": "today", "ref": "", "text": "You are the Planner.\n\nPlan well."},
+        "b": {"instructions": "file v2.md (5e6f7a8b)", "source": "file", "ref": "v2.md", "text": "You plan, version two."},
+    },
+}
+
+
+def test_a_file_side_is_read_by_the_cli_and_sent_as_text_and_name(fake, on, tmp_path):
+    (tmp_path / "v2.md").write_text("You plan, version two.\n")
+    f = tmp_path / "e.yaml"
+    f.write_text(yaml.safe_dump({**yaml.safe_load(lab.TEMPLATE), "change": {"field": "planner_instructions", "a": "today", "b": {"file": "v2.md"}}}))  # relative to the experiment file
+    out = runner.invoke(app, ["lab", "new", "--file", str(f)])
+    assert out.exit_code == 0, out.stderr
+    sent = fake.calls[-1][2]["change"]
+    assert sent == {"field": "planner_instructions", "a": "today", "b": {"text": "You plan, version two.\n", "name": "v2.md"}}
+
+
+def test_a_file_side_that_cannot_be_read_is_one_line_with_next(fake, on, tmp_path):
+    f = tmp_path / "e.yaml"
+    f.write_text(yaml.safe_dump({**yaml.safe_load(lab.TEMPLATE), "change": {"field": "planner_instructions", "a": "today", "b": {"file": "missing.md"}}}))
+    out = runner.invoke(app, ["lab", "new", "--file", str(f)])
+    assert out.exit_code == 2 and out.stderr.startswith("error: change.b.file ") and " next: " in out.stderr
+
+
+def test_show_instructions_prints_both_texts_and_json_has_the_labels(fake, monkeypatch):
+    monkeypatch.setattr(fake, "_answer", lambda method, path, body: INSTRUCTIONS)
+    out = runner.invoke(app, ["lab", "show", "3", "--instructions"])
+    assert out.exit_code == 0, out.stderr
+    for text in ("side A: today (1a2b3c4d) (today)", "You are the Planner.", "Plan well.", "side B: file v2.md (5e6f7a8b) (file)", "You plan, version two."):
+        assert text in out.stdout, text
+    as_json = json.loads(runner.invoke(app, ["lab", "show", "3", "--instructions", "--json"]).stdout)
+    assert as_json["a"] == {"label": "today (1a2b3c4d)", "source": "today", "text": "You are the Planner.\n\nPlan well."}
+    assert as_json["b"]["label"] == "file v2.md (5e6f7a8b)" and as_json["id"] == 3 and as_json["schema"]
+
+
+def test_show_instructions_of_another_change_is_a_usage_error_in_one_line(fake):
+    out = runner.invoke(app, ["lab", "show", "3", "--instructions"])
+    assert out.exit_code == 2 and out.stderr.strip() == "error: experiment 3 does not change the Planner's instructions. next: mifal lab show 3"
+
+
+def test_the_page_of_a_plan_names_the_instructions_without_their_text():
+    from mifal.cli_lab_trial import side_text
+
+    assert side_text(INSTRUCTIONS["change"]["a"]) == "instructions today (1a2b3c4d)"
+    assert side_text({"brain_notes": False, "model": "opus", "effort": "high"}) == "opus, high effort, brain notes False"
+
+
+def test_a_cost_verdict_prints_the_file_match_of_both_sides_next_to_it(fake, monkeypatch):
+    from mifal.cli_lab_trial import trial_lines
+
+    base = {**DETAIL, "step": "planner", "state": "counted", "measure": {"id": "cost_usd", "name": "Cost", "unit": "USD", "direction": "lower"}, "result": {
+        "verdict": "clear", "reason": "B is cheaper", "counts": {"text": "better on 9, worse on 1, equal on 0 of 10"}, "mean_difference": -0.4, "low": -0.5, "high": -0.3, "sides": {}, "left_out": [], "rows": [],
+    }}
+    bad = {**base, "result": {**base["result"], "file_match_check": {"a": 0.61, "b": 0.42, "cheaper": "b", "text": "The cheaper side (B) was worse at naming the right files."}}}
+    lines = trial_lines(bad, color=False)
+    at = next(i for i, ln in enumerate(lines) if ln.startswith("  verdict:"))
+    assert lines[at + 1] == "  file match: side A 0.61, side B 0.42"
+    assert lines[at + 2] == "  watch out: The cheaper side (B) was worse at naming the right files. A cheap bad plan is no win."
+    fine = {**base, "result": {**base["result"], "file_match_check": {"a": 0.5, "b": 0.6, "cheaper": "b", "text": None}}}
+    out = "\n".join(trial_lines(fine, color=False))
+    assert "file match: side A 0.50, side B 0.60" in out and "watch out" not in out
+    stopped = {**base, "state": "stopped", "result": None, "file_match_check": {"a": 0.5, "b": 0.1, "cheaper": "b", "text": "x."}}
+    assert any("file match: side A 0.50, side B 0.10" in ln for ln in trial_lines(stopped, color=False))
+    assert not any("file match: side" in ln for ln in trial_lines({**base, "main_measure": "file_match"}, color=False))
+
+
+def test_the_template_shows_the_sides_of_the_new_changes_and_the_ratio_form():
+    for text in ("planner_brain_notes:", "planner_instructions:", "{file: instructions.md}", "planner_turns:", "cost_usd/hits", "0 has no value"):
+        assert text in lab.TEMPLATE, text
+    assert yaml.safe_load(lab.TEMPLATE)["change"]["field"] == "planner_model"
+
+
+def test_blocks_prints_the_new_changes_and_measures(fake):
+    out = runner.invoke(app, ["lab", "blocks"])
+    assert out.exit_code == 0, out.stderr
+    for text in ("planner_brain_notes (planner)", "planner_instructions (planner)", "planner_turns (planner)", "cost_usd (planner)", "minutes (planner)", "turns (planner)"):
+        assert text in out.stdout, text
