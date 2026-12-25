@@ -148,6 +148,7 @@ from ..schemas.run_origin import RerunReason, RunActor, StepRerun
 from .coder_tip import real_model
 from . import web_access as web_access_mod
 from . import web_requests as web_req
+from . import part_step
 from . import stubs as stubs_mod
 from .where_to_look import build_where_to_look, parse_handoff, patch_files, render_markdown, round_notes
 from .deliver import DeliverEnv, RunFailure, deliver, open_items_count, post_rerun_comment
@@ -457,6 +458,8 @@ class ExecEnv:
     #: phase 6: the runtime's `BaselineService` (None: no baselines) and `Runtime.maybe_reverify(git_fetched)`
     baseline: Any = None
     reverify: Callable[[bool], Awaitable[Any]] | None = None
+    #: #1488: `Runtime.request_parts_sync(branch, sha)`: a delivered branch may bring a new part of the repo
+    parts_sync: Callable[[str, str], None] | None = None
     #: work that outlives the run (the retro): owned by the runtime, which cancels it on stop
     background: set[asyncio.Task[Any]] | None = None
     #: Prod verify messages (`deploy_started`, `deploy_finished`, `passed`, `failed`, `approval`) for chat and the board
@@ -4672,6 +4675,8 @@ class RunExecutor(StepTimeMixin):
                 script = candidate if candidate.is_file() else None
         if row is None and kind is not None:
             step.summary = f"No {kind} command for this repo"
+            if (parts_outcome := await self._parts_without_script(step, kind, step_dir, step.summary)) is not None:
+                return parts_outcome
             self._skipped.add(step.id)
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return "pass"
@@ -4684,13 +4689,17 @@ class RunExecutor(StepTimeMixin):
             check_env["MIFAL_TEST_CMD"] = guard[0]
             self._local_plans.pop(step.id, None)
         plan = self._local_plans.get(step.id)
+        pctx = await part_step.context(self, kind, step_dir, check_env)  # #1488: the parts of this ticket's own tree
         if plan is not None and plan.mode == "none":
             step.summary = plan.note
+            if (parts_outcome := await self._parts_without_script(step, kind, step_dir, plan.note, check_env, pctx)) is not None:
+                return parts_outcome
             self._skipped.add(step.id)
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
             return "pass"
         request = CheckRequest(
-            script=script.resolve(), cwd=self.worktree, step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
+            script=(part_step.render_script(pctx, script) if pctx is not None else script).resolve(), cwd=self.worktree,
+            step_dir=step_dir, timeout_s=r.limits.check_timeout_s,
             env=check_env, slots_dir=slots_dir(env.project.home),
             max_parallel=env.settings.max_concurrent_checks, use_slot=kind not in UNSLOTTED_KINDS,
             on_wait=lambda: self._event("info", f"{step.node_name}: waiting for another check to finish", step=step.id),
@@ -4724,6 +4733,9 @@ class RunExecutor(StepTimeMixin):
                     await asyncio.to_thread(spec_review.copy_fallback_shots, self.worktree, self.run_dir)
                 except OSError as e:
                     self._event("warning", f"{step.node_name}: could not collect the spec screenshots: {e}", step=step.id)
+        if pctx is not None:  # #1488: the parts the check does not reach, and the code no check looked at
+            extra = await part_step.run_extras(self, pctx, check_env, kind not in UNSLOTTED_KINDS) if result.status == "pass" else None
+            result = part_step.finish(pctx, result, extra) or result
         step.load_end, step.cpus = load_snapshot()
         result.workers = _worker_count(request.env)
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
@@ -4760,6 +4772,31 @@ class RunExecutor(StepTimeMixin):
         if not timed_out and result.status == "fail":
             if await self._analyse_failure(step, result, row.path, script):
                 return "pass"
+        return result.status
+
+    async def _parts_without_script(
+        self, step: StepRecord, kind: str, step_dir: Path, base: str, check_env: dict[str, str] | None = None,
+        ctx: part_step.PartsCtx | None = None,
+    ) -> Outcome | None:
+        """#1488: a step with no check of its own still runs the checks of the parts of the tree and names the code no check
+        looked at. None: nothing to add, the step ends as it did."""
+        try:
+            got = await part_step.without_script(self, step, kind, step_dir, base, kind not in UNSLOTTED_KINDS, check_env, ctx)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("parts of %s without a script: %s", self.record.ticket, exc)
+            return None
+        if got is None:
+            return None
+        result, ran = got
+        step.summary = result.summary
+        if ran:
+            self.redactor.write_text(step_dir / RESULT_JSON, result.model_dump_json(indent=1))
+            step.files.result = RESULT_JSON
+        else:
+            self._skipped.add(step.id)
+        self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
         return result.status
 
     async def _guard_plan(self) -> tuple[str, list[str]] | None:
@@ -5878,10 +5915,23 @@ class RunExecutor(StepTimeMixin):
             await self._apply_labels(lambda held: on_risk(held, effective(r.risk, r.risk_diff).level))
         r.pr = result.pr or r.pr
         r.verified_sha = result.sha or r.verified_sha
+        await self._sync_parts(result.sha)
         step.summary = result.summary
         if (open_items := open_items_count(denv, r)) and r.kind != "review":
             step.summary += f" · {open_items} should-fix item{'s' if open_items != 1 else ''} open"
         self._finished = True
+
+    async def _sync_parts(self, sha: str | None) -> None:
+        """#1488: the delivered tree may bring a part the profile does not know: its rows are added at once (files only), its
+        tests are tried in the background. Never fails the run."""
+        r = self.record
+        try:
+            if r.branch and sha:
+                await asyncio.to_thread(repo_profile.sync_parts, self.env.project, self.worktree, branch=r.branch)
+                if self.env.parts_sync is not None:
+                    self.env.parts_sync(r.branch, sha)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("parts of %s after the delivery: %s", r.ticket, exc)
 
     def _ci_pushed_head(self) -> str | None:
         """The commit the latest `ci` step of the run pushed and saw pass (#393); Done does not push it again."""

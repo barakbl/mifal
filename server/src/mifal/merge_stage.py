@@ -47,6 +47,7 @@ from . import publish as publish_mod
 from . import publish_guard
 from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
 from . import merge_manager as mm
+from . import merge_parts
 from . import profile as repo_profile
 from .runtime.brief import time_limit_text
 from .runtime import explore_after_merge, integration, port_blocks, targeted_tests, testmap
@@ -913,7 +914,8 @@ class MergeStage:
         commands = [(kind, profile.commands[kind]) for kind in ("lint", "typecheck")
                     if profile is not None and profile.commands.get(kind) is not None
                     and profile.commands[kind].status == "pass"]  # one that is red or unverified on the base blocks nothing here
-        if not commands:
+        extras = await asyncio.to_thread(merge_parts.planned, self.project, wt, names, profile)  # #1488: parts the profile lacks
+        if not commands and not extras:
             return None, "Passed: duplicate guard (no lint or typecheck command in the repo profile)."
         from .runtime.executor import load_allowed_env
         from .runtime.check_slots import check_env, check_slot, slots_dir
@@ -936,6 +938,11 @@ class MergeStage:
                     tail = "\n".join(result.output.strip().splitlines()[-60:])
                     return f"`{_cap(command.command, 160)}` ({kind}) exited with {result.exit_code}:\n{tail}", ""
                 ran.append(kind)
+            for kind, rows in extras:
+                failure, _timed_out = await merge_parts.run(self.project, wt, names, kind, rows, env, settings.limits.check_timeout_s)
+                if failure is not None:
+                    return failure, ""
+                ran.append(f"{kind} of the new parts")
         return None, "Passed: " + ", ".join(ran) + "."
 
     # ---- fix rounds after a rebase ----------------------------------------------------------

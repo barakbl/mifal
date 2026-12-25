@@ -24,12 +24,14 @@ from .config import Project
 from .db import Check
 from .runtime.paths import slugify
 from .schemas import (
-    CheckKind, CheckSource, CoverageNotice, PendingCheckUpdate, RepoProfile, RuntimeLimits, VerifiedCommand,
+    CheckKind, CheckSource, CoverageNotice, PartCommand, PendingCheckUpdate, RepoProfile, RuntimeLimits, VerifiedCommand,
     WorkflowGraph,
 )
 from .util import atomic_write, utc_now_iso
 
 if TYPE_CHECKING:  # pragma: no cover
+    from collections.abc import Callable
+
     from sqlalchemy import Engine
 
     from .runtime.ports import Git
@@ -780,7 +782,20 @@ def migrate_check_parts(project: Project) -> list[str]:
     return notes
 
 
-def _regenerate_parts(project: Project, prof: RepoProfile) -> list[str]:
+def _without_folders(command: str, gone: set[str]) -> str:
+    """`command` without the segments that run in a folder that is gone (a command with none left is "")."""
+    from . import parts as parts_mod
+
+    segs = parts_mod.split_command(command)
+    if not any(cwd in gone for cwd, _ in segs):
+        return command
+    return " && ".join(seg if cwd == "." else f"(cd {shlex.quote(cwd)} && {seg})" for cwd, seg in segs if cwd not in gone)
+
+
+def _regenerate_parts(project: Project, prof: RepoProfile, rows: "list[PartCommand] | None" = None) -> list[str]:
+    """The lint and typecheck scripts for `rows` (default: the parts of the checkout, planned from the profile's commands).
+    A script the explorer wrote is replaced, an edited one is kept and the new text offered. A part that is gone leaves
+    the scripts and the command strings; a kind with no part left loses its script (the old text stays in `.history/`)."""
     from . import parts as parts_mod
     from .explorer import check_script, is_generated_script, repo_name
     from .schemas import DetectedCommand
@@ -789,24 +804,47 @@ def _regenerate_parts(project: Project, prof: RepoProfile) -> list[str]:
         k: DetectedCommand(command=c.command, confidence=c.confidence)
         for k, c in prof.commands.items() if c.command.strip()
     }
-    rows = parts_mod.plan_coverage(project.root, commands)
+    if rows is None:
+        rows = parts_mod.plan_coverage(project.root, commands)
+    gone = {r.part for r in prof.parts if r.part != "."} - {r.part for r in rows}
     repo = repo_name(project)
     notes: list[str] = []
     for kind in ("lint", "typecheck"):
         cmd = prof.commands.get(kind)
+        mine = parts_mod.rows_for_kind(rows, kind)
+        if cmd is None and mine and parts_mod.needs_parts_script(rows, kind) and prof.parts:
+            cmd = _new_kind_command(project, prof, kind, mine, repo)  # a part brought a kind the repo had no script for
+            notes.append(f"{cmd.check_path}: a new {kind} check for the parts of the repo")
         if cmd is None or not cmd.check_path or cmd.check_path in GENERIC_CHECKS.values():
-            continue
-        if not parts_mod.needs_parts_script(rows, kind):
             continue
         path = project.checks_dir / cmd.check_path
         if not path.is_file():
             continue
         old = path.read_text(encoding="utf-8", errors="replace")
-        new = check_script(kind, cmd.command, repo, rows)
+        if not mine and any(r.kind == kind and r.source != "none" for r in prof.parts):
+            _history_copy(project, cmd.check_path)  # no part has this check any more: the script and the command go
+            if is_generated_script(kind, old, repo):
+                path.unlink(missing_ok=True)
+                drop_check_update(project, prof, cmd.check_path)
+                del prof.commands[kind]
+                notes.append(f"{cmd.check_path}: no part has a {kind} check any more, removed")
+            else:
+                queue_check_update(project, prof, kind, cmd.check_path, old, "#!/usr/bin/env bash\n# no part has this check any more\n")
+                notes.append(f"{cmd.check_path}: edited by hand, kept; no part has this check any more")
+            continue
+        command = _without_folders(cmd.command, gone)
+        if not command.strip():  # every segment ran in a folder that is gone: the parts that are left name the command
+            command = " && ".join(r.command for r in mine)
+        if command != cmd.command:
+            prof.commands[kind] = cmd.model_copy(update={"command": command})
+        if not parts_mod.needs_parts_script(rows, kind) and command == cmd.command and not gone:
+            continue
+        new = check_script(kind, command, repo, rows)
         if old == new:
             continue
         if is_generated_script(kind, old, repo):
             write_check_script(project, cmd.check_path, new)
+            drop_check_update(project, prof, cmd.check_path)
             notes.append(f"{cmd.check_path}: the {kind} check covers every part of the repo")
         else:
             queue_check_update(project, prof, kind, cmd.check_path, old, new)
@@ -815,3 +853,75 @@ def _regenerate_parts(project: Project, prof: RepoProfile) -> list[str]:
     set_coverage_notice(prof, parts_mod.coverage_notes(rows))
     save_profile(project, prof)
     return notes
+
+
+def _new_kind_command(project: Project, prof: RepoProfile, kind: str, mine: "list[PartCommand]", repo: str) -> VerifiedCommand:
+    """A per-part script for a kind the profile had none for; the profile entry points at it (unverified)."""
+    from .explorer import check_script
+
+    slug = slugify(repo, 40).strip("-") or "repo"
+    rel, n = f"{slug}-{kind}.sh", 2
+    while (project.checks_dir / rel).exists():
+        rel = f"{slug}-{kind}-{n}.sh"
+        n += 1
+    command = " && ".join(r.command for r in mine)
+    write_check_script(project, rel, check_script(kind, command, repo, mine))
+    cmd = VerifiedCommand(kind=kind, command=command, status="unverified", check_path=rel, confidence="medium",
+                          note="Per part: " + ", ".join(r.part for r in mine))  # type: ignore[arg-type]
+    prof.commands[kind] = cmd  # type: ignore[index]
+    return cmd
+
+
+def sync_parts(
+    project: Project, tree: Path, *, branch: str = "", sha: str = "", branch_alive: "Callable[[str], bool] | None" = None,
+) -> "tuple[list[PartCommand], list[str]] | None":
+    """Compare the parts of `tree` with `profile.parts` (files only: no command, no model) and bring the profile and its lint
+    and typecheck scripts up to date (#1488). Returns (the rows now, notes), or None when there is no profile to update.
+
+    `branch` set (a run delivered it): only parts that are new are added, marked as that branch's. Without it (the base moved)
+    the tree is the authority: parts that are gone are dropped, and the rows of a part still pending are kept while its branch
+    exists (`branch_alive`). `sha` (the base commit of the tree) is remembered as `parts_sha`."""
+    from . import part_checks
+    from . import parts as parts_mod
+
+    prof = load_profile(project)
+    if prof is None or not prof.parts:  # never explored (or before parts existed): the explore plans them
+        return None
+    commands = {k: c for k, c in prof.commands.items() if c.command.strip()}
+    from .schemas import DetectedCommand
+
+    det = {k: DetectedCommand(command=c.command, confidence=c.confidence) for k, c in commands.items()}
+    rows = part_checks.refresh_rows(prof.parts, tree, det, branch=branch, keep_removed=bool(branch))
+    if not branch:
+        here = {(p.dir, p.language) for p in parts_mod.detect_parts(tree)}
+        alive = branch_alive or (lambda _b: False)
+        keys = {(r.part, r.language) for r in rows}
+        rows = [r.model_copy(update={"pending_branch": ""}) if r.pending_branch and (r.part, r.language) in here else r for r in rows]
+        rows += [r for r in prof.parts if r.pending_branch and (r.part, r.language) not in keys and alive(r.pending_branch)]
+    if part_checks.same_rows(rows, prof.parts):
+        if sha and not branch and prof.parts_sha != sha:
+            save_profile(project, prof.model_copy(update={"parts_sha": sha}))
+        return rows, []
+    notes = _regenerate_parts(project, prof, rows)
+    if sha and not branch:
+        prof = load_profile(project) or prof
+        save_profile(project, prof.model_copy(update={"parts_sha": sha}))
+    return rows, notes
+
+
+def record_trial(project: Project, part: str, language: str, command: str | None, note: str) -> None:
+    """The result of trying a part's usual test command once: with a `command` the test row becomes mifal's own (`extra`), else
+    it stays without tests and its note says why."""
+    prof = load_profile(project)
+    if prof is None:
+        return
+    rows: list[PartCommand] = []
+    for r in prof.parts:
+        if r.kind == "test" and r.part == part and r.language == language:
+            r = r.model_copy(update={"command": command or "", "source": "repo" if command else "none", "extra": bool(command),
+                                     "confidence": "medium", "note": note})
+        rows.append(r)
+    prof.parts = rows
+    from . import parts as parts_mod
+    set_coverage_notice(prof, parts_mod.coverage_notes(rows))
+    save_profile(project, prof)

@@ -391,6 +391,22 @@ def test_coverage_notice_is_one_item_and_goes_when_dismissed(client, ctx):
     assert not [i for i in items(client, "setup") if "coverage" in i["summary"].lower()]
 
 
+def test_coverage_notice_offers_verify_repo_when_a_part_has_no_tests(client, ctx):
+    """#1488: one Inbox item, with a button that starts the exploring in verify mode, when a part has code but no tests."""
+    from mifal.schemas import CoverageNotice, PartCommand
+
+    rows = [PartCommand(part="go", language="Go", kind="test", source="none", note="tried `go test ./...`: exits with 1"),
+            PartCommand(part="go", language="Go", kind="lint", command="go vet ./...", source="baseline")]
+    notice = CoverageNotice(id="coverage-2", notes=["go/ (Go) has no tests configured: tried `go test ./...`: exits with 1"])
+    save_profile(ctx.project, RepoProfile(status="verified", verified_at=ago(1), coverage_notice=notice, parts=rows))
+    [item] = [i for i in items(client, "setup") if "coverage" in i["summary"].lower()]
+    assert item["action"] == "verify_repo" and item["link"] == "/r/test/knowledge" and "go/ (Go) has no tests" in item["summary"]
+    ok = [r.model_copy(update={"source": "repo", "command": "go test ./...", "extra": True}) if r.kind == "test" else r for r in rows]
+    save_profile(ctx.project, RepoProfile(status="verified", verified_at=ago(1), coverage_notice=notice, parts=ok))
+    [item] = [i for i in items(client, "setup") if "coverage" in i["summary"].lower()]
+    assert item["action"] == "fix_setup"  # every part has its checks: the notice only informs
+
+
 def test_pending_check_update_is_an_item_until_dismissed(client, ctx):
     from mifal import profile as profile_mod
 
