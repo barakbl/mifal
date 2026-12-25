@@ -160,7 +160,7 @@ def test_the_shots_record_the_server_commit_of_each_side_and_the_brief_names_bot
     state.after_server_sha = None
     assert "server code of the running mifal" in phone_audit.code_line(state)
     section = phone_audit.reviewer_section(run.repo, run.run_dir, BOARD_DIFF, "agents/agent-ui.md", "reviewer")
-    assert f"server code of `srv-before`" in section
+    assert "server code of `srv-before`" in section
 
 
 def test_a_side_that_could_not_run_says_why_in_a_warning(tmp_path):
