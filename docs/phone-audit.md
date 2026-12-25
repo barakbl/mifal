@@ -96,14 +96,22 @@ Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `ur
 
 ## CI
 
-The audit runs in two parallel jobs, `phone-audit-run (chromium)` and `phone-audit-run (webkit)` (a matrix, `fail-fast: false`), each under 15 minutes, so the wait stays what it was. Each uploads
-its folder as the artifact `phone-audit-<engine>`. The job **`phone-audit`** (the name the Spec review reads) downloads both, comments on the PR with
-the new failures of both engines and the artifact link (one comment marked `<!-- mifal:phone-audit -->`, edited on each push; a missing report is said in it) and fails when either run failed or left no report
-(`scripts/phone_audit_comment.py`), or when an engine job failed, was cancelled or timed out (40 minutes). **The check is required (#1376):** none of the jobs is
-`continue-on-error`, `phone-audit` is in the `needs` of the `test` job, and none of the three is in `merge_manager.OPTIONAL_CHECKS`, so mifal's
+The audit runs in four parallel jobs (a matrix, `fail-fast: false`): `phone-audit-run (chromium)` and WebKit in three parts, `phone-audit-run (webkit 1)`,
+`(webkit 2)` and `(webkit 3)` (#1481). WebKit is the slowest check (25 to 35 minutes as one job), so it is split by size, one iPhone size per part (`PHONE_AUDIT_SIZES`: `iphone-closed`, `iphone-open`, `iphone-open-portrait`; the rules' self-test and the fold test run with part 1). Playwright's `--shard` is not used: it cuts the spec into chunks of its listed tests and would leave a part with no audit test, so no report. `web/src/phone-audit-shards.test.ts` lists the tests of an unsplit WebKit run and of each part in `ci.yml` and fails when the parts together are not exactly that list, or a part holds no audit test. Each part should end within 15 minutes and has a limit of 20 (Chromium keeps 40; it takes about 13). Each part uploads its folder as the artifact
+`phone-audit-<chromium|webkit-1|webkit-2|webkit-3>`. The job **`phone-audit`** (the name the Spec review reads, one required check as before) downloads them all,
+merges the reports into one (`phone-audit-report`, `phone_audit_comment.py --merge`), comments on the PR with the new failures of every part and the artifact link
+(one comment marked `<!-- mifal:phone-audit -->`, edited on each push; a missing report is said in it, by name: "webkit part 2") and fails when a run failed or
+**a part left no report** (`scripts/phone_audit_comment.py`), or when a part job failed, was cancelled or timed out. **The check is required (#1376):** none of the jobs is
+`continue-on-error`, `phone-audit` is in the `needs` of the `test` job, and none of them is in `merge_manager.OPTIONAL_CHECKS`, so mifal's
 merge waits for it on a web PR. A PR without web changes skips the audit (`needs.changes.outputs.web`) and `test` accepts a skipped job, so it
-still merges. Each engine job has its own port and folder (`PHONE_AUDIT_PORT`, `PHONE_AUDIT_ROOT`), so a self-hosted runner never collides with
-a local e2e run on 8790. `phone-audit` and its two jobs are in `NON_TEST_CHECKS`: a pending audit does not hold the Coder back, but the merge waits for it.
+still merges. Each part has its own port (8892; 8894, 8896, 8898; the toggles server takes the next one) and folder (`PHONE_AUDIT_PORT`, `PHONE_AUDIT_ROOT`), so parts on one self-hosted
+runner never collide with each other or with a local e2e run on 8790. If `CI_RUNS_ON` points to a single runner, the parts run one after another and the split does not shorten the wait.
+`phone-audit` and its jobs are in `NON_TEST_CHECKS` (the old name `phone-audit-run (webkit)` stays for the PR heads that ran before the split): a pending audit does not hold the Coder back, but the merge waits for it.
+
+**A failure reaches the Coder (#1481).** The run's GitHub CI step reads the audit's failed lines from the job log (`route | size | theme | rule: message`, also `STALE` and
+`RULES TEST FAILED` lines and Playwright failures). They are failed tests: no "no test failed" re-run. The Coder's brief has a `## CI failures` section with the page, size, theme,
+message and the command that runs just that page and engine here, for example
+`cd web && PHONE_AUDIT_ROUTES='/r/:repo/w/:workflow' PHONE_AUDIT_SIZES=iphone-open PHONE_AUDIT_THEMES=dark npx playwright test --project=phone-audit-webkit` (the iPhone sizes run in WebKit).
 `server/tests/test_merge_ci.py` covers the workflow file and `test_phone_audit_comment.py` the merge manager.
 
 ## Reviewers

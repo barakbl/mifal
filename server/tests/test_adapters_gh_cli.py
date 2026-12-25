@@ -323,7 +323,7 @@ def test_failed_job_log_joins_only_failed_jobs(h, monkeypatch):
         {"id": 1, "conclusion": "success"}, {"id": 2, "conclusion": "failure"}, {"id": 3, "conclusion": "timed_out"}]})
     c = h.client()
     monkeypatch.setattr(c, "_run_raw", lambda path: f"log of {path.split('/')[-2]}".encode())
-    assert c.failed_job_log(5) == "log of 2\nlog of 3"
+    assert c.failed_job_log(5) == "##[mifal-job] 2\nlog of 2\n##[mifal-job] 3\nlog of 3"  # a marker line names each job (#1481)
 
 
 @pytest.mark.parametrize(("stderr", "stdout", "expected"), [
