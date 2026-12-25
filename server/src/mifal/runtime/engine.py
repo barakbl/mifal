@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import challenges, deploy_manager, disk, features, lab, lab_trial, ticket_questions
+from .. import challenges, deploy_manager, disk, features, lab, lab_ask, lab_trial, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -420,6 +420,8 @@ class Runtime:
         self.lab_stuck: set[asyncio.Task[Any]] = set()
         #: #1388: the first Lab runner, the Trial of the Planner; one for every repo, set once (a test may put in its own first)
         lab.RUNNERS.setdefault(("trial", "planner"), lab_trial.PlannerTrial())
+        #: #1462: the questions asked of the Lab in plain words (`lab_ask`): in memory, one running at a time
+        self.lab_asks = lab_ask.Asks(self)
         #: #1386: the local time the Lab's hours are read against (aware); tests put in a fixed one
         self.lab_clock: Callable[[], datetime] = lambda: datetime.now().astimezone()
         #: #1386: tickets whose usage-limit pause is being resumed: their old run is cancelled and the new one not created yet
@@ -454,15 +456,17 @@ class Runtime:
             )
         return self._baseline
 
-    def _spawn_side_job(self, coro: Any) -> None:
-        """A side job of the baseline callbacks: owned by the runtime, which cancels it on stop."""
+    def _spawn_side_job(self, coro: Any) -> asyncio.Task[Any] | None:
+        """A side job of the baseline callbacks: owned by the runtime, which cancels it on stop. Returns the task (None when no
+        loop runs), so a caller that must cancel one job can (#1462)."""
         try:
             task = asyncio.get_running_loop().create_task(coro)
         except RuntimeError:
             coro.close()
-            return
+            return None
         self._background.add(task)
         task.add_done_callback(self._background.discard)
+        return task
 
     def _base_flakes(self, sha: str, ids: list[str], excerpts: dict[str, str] | None = None) -> None:
         """Tests that failed and then passed on the base commit (#383): flakes of the registry, a fix ticket when due. A

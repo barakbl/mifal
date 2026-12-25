@@ -67,6 +67,7 @@ commands:
   lab blocks           List the blocks a Lab experiment is made of: what can be replayed, what can be changed and what can be counted.
   lab show             Show one experiment: its plan, what is known before it, its state and what happened to it.
   lab new              Start a draft from a YAML file or a replication of a counted Trial.
+  lab ask              Ask in plain words: an agent drafts the test, or says which block is missing, or why it cannot be tested.
   lab edit             Change a draft, submit it, or make a new version.
   lab pdf              Write one experiment as a PDF: the page of the Lab as it is now, light, with every stage open.
   lab approve          Approve a waiting experiment: it starts and its plan is locked (pre-registration).
@@ -1306,6 +1307,27 @@ exit: 0 ok, 2 bad usage or a value the Lab refuses (a budget over 100, two chang
 changes: the running server: a new draft in the repo database (it runs nothing); with --replicates, a draft with the plan of a counted Trial; with --template same-against-same, the self-check draft (two equal sides, 20 tickets, $60)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
 example: mifal lab new --template > experiment.yaml && mifal lab new --file experiment.yaml
+```
+
+## mifal lab ask
+
+```text
+mifal lab ask QUESTION [--save] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Ask in plain words: an agent drafts the test, or says which block is missing, or why it cannot be tested.
+args:
+  QUESTION  str, required  What you want to find out, in plain words, for example "do brain notes help the Planner?".
+options:
+  --save            Save the checked plan as a draft (a draft only: it is not sent for approval).
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: the answer (a draft with a reason for each part, the nearest test and a ticket text for a missing block, or why it cannot be tested), what it costs, the chance of finding the difference, the Trials so far, an earlier experiment with the same blocks, the cost of the question; --json: {schema, ok, id, state, question, cost_usd, max_usd, result{answer (draft|missing_block|cannot_test), plan{...}|null, sides{a,b}|null, why{blocks,h1,h0,min_difference,tickets,budget}, before{estimate,budget_usd,power,power_text,count,trials_text,earlier}|null, warnings[], missing{block,why}|null, ticket{title,body}|null, reason, explore_note}, saved{id,state}|null}; --dry-run: what would be sent
+exit: 0 an answer (a draft, a missing block or a question that cannot be tested), 1 the model failed, the draft was refused twice, or the cost limit was reached, 2 bad usage (empty or too long question), 3 mifal serve not reachable, 4 no such repo, 5 refused (the Lab is off, the usage limit, another question is running, or inside a mifal agent), 130 interrupted (the question is cancelled)
+changes: the running server and your Claude budget: one agent without tools drafts a Trial from your question, for at most $0.50 (shown, and in no experiment's budget). Nothing is saved, submitted or approved; with --save the checked plan is saved as a draft. --dry-run calls nothing
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On; a person (refused inside a mifal agent)
+example: mifal lab ask "do brain notes help the Planner?" --json
 ```
 
 ## mifal lab edit

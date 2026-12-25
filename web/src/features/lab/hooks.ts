@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFeatureOff } from '@/features/challenger/hooks'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { LabDecision, LabExperimentDetail } from '@/lib/api/types'
+import type { LabAsk, LabDecision, LabExperimentDetail } from '@/lib/api/types'
 import { dropKept, type DraftBody } from './wizardRules'
 
 /**
@@ -147,5 +147,39 @@ export function useLargerBudget(repo: string, e: Pick<LabExperimentDetail, 'id' 
       qc.setQueryData(qk.labExperiment(repo, draft.id), draft)
       void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
     },
+  })
+}
+
+/** The poll of a question to the Lab (#1462): every 1.5 s until it ends. A network error does not stop it; a 404 does (mifal was restarted and forgot the question). */
+export const ASK_POLL_MS = 1500
+export function useAsk(repo: string, id: string | null) {
+  return useQuery({
+    queryKey: qk.labAsk(repo, id ?? ''),
+    queryFn: () => api.getLabAsk(repo, id!),
+    enabled: id !== null,
+    retry: (n, e) => !(e instanceof HttpError && e.status === 404) && !isFeatureOff(e) && n < 2,
+    refetchInterval: (query) => {
+      const state = query.state.data?.state
+      if (state && state !== 'running') return false
+      const e = query.state.error
+      return e instanceof HttpError && (e.status === 404 || isFeatureOff(e)) ? false : ASK_POLL_MS
+    },
+  })
+}
+
+/** Start a question. The answer (state `running`) is stored under its id, so the poll starts with it. */
+export function useStartAsk(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (question: string) => api.askLab(repo, question),
+    onSuccess: (ask: LabAsk) => qc.setQueryData(qk.labAsk(repo, ask.id), ask),
+  })
+}
+
+export function useCancelAsk(repo: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.cancelLabAsk(repo, id),
+    onSuccess: (ask: LabAsk) => qc.setQueryData(qk.labAsk(repo, ask.id), ask),
   })
 }

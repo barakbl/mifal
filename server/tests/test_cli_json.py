@@ -84,8 +84,17 @@ def test_the_root_help_explains_json():
 # -- success: one case per command ------------------------------------------------------------------
 
 
+LAB_ASKED = {"id": "abc123", "state": "done", "question": "is it nice?", "started": "t", "finished": "t", "cost_usd": 0.02, "max_usd": 0.5, "code": None, "error": "",
+             "result": {"answer": "cannot_test", "plan": None, "sides": None, "why": {}, "before": None, "warnings": [], "missing": None, "ticket": None,
+                        "reason": "Taste cannot be counted.", "explore_note": "An Explore may help."}}
+
+
 class FakeBoardClient:
     repo = "o-r"
+    base = ""
+
+    def _url(self, path: str) -> str:  # `--dry-run` names the address it would post to
+        return path
 
     def get(self, path: str) -> Any:
         if path == "/workflows":
@@ -104,6 +113,8 @@ class FakeBoardClient:
             return {"id": 4, "title": "Dark mode", "maturity": "shaping", "status": "active", "tags": [], "source_kind": "page", "notes": [{"text": "a"}], "files": [], "links": [{"kind": "ticket", "target": "5"}], "brief": "## Problem\nx", "brief_versions": 2, "ticket_number": None, "total_cost_usd": 0.5}
         if path == "/ideas/4/brief/versions":
             return {"versions": [{"version": 1, "by": "you", "created_at": "t"}]}
+        if path == "/lab/ask/abc123":
+            return LAB_ASKED
         if path == "/deploy/merged":
             return {"state": "waiting", "configured": True, "expect": "abc123", "live": {"known": True, "sha": "1" * 40, "release": "r1"},
                     "target": {"sha": "2" * 40}, "risk": "low", "needs_yes": False, "tickets": [{"number": 14, "title": "Fix", "sha": "2" * 40, "risk": "low", "wait_for": "approval"}]}
@@ -140,6 +151,8 @@ class FakeBoardClient:
         return {"id": 4, "maturity": "shaping", "brief_versions": 3}
 
     def post(self, path: str, body: Any = None) -> Any:
+        if path == "/lab/ask":
+            return LAB_ASKED
         if path == "/deploy/merged":
             return {"id": "14-2", "sha": "2" * 40, "tickets": [14]}
         if path.startswith("/lab/"):
@@ -315,6 +328,8 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["challenger", "deny", "7", "2"], {"ok": True, "id": 7, "request": 2, "state": "denied"}),
         (["lab", "list"], {"items": [{"id": 3}], "count": {"counted": 1}}),
         (["lab", "show", "3"], {"id": 3, "state": "counted"}),
+        (["lab", "ask", "is it nice?"], {"ok": True, "id": "abc123", "state": "done", "result": {"answer": "cannot_test"}, "saved": None}),
+        (["lab", "ask", "is it nice?", "--dry-run"], {"dry_run": True}),
         (["lab", "bench"], {"runs": 5, "usable": 2, "groups": [{"size": "1-3"}], "uses": [{"times": 0}], "left_out": [{"reason": "not_succeeded"}]}),
         (["lab", "blocks"], {"steps": [{"id": "planner"}], "changes": [], "measures": [{"id": "file_match", "unit": "fraction", "direction": "higher"}]}),
         (["lab", "new", "--file", str(root / "lab.yaml")], {"ok": True, "id": 3}),

@@ -121,6 +121,7 @@ A command whose result is a failure keeps its document and its exit code instead
 | `triage set` | `{schema, ok, ticket, board, priority, labels[]}` |
 | `triage apply` | `{schema, ok, applied[], skipped[{number,reason}]}` |
 | `triage undo` | `{schema, ok, ticket}` |
+| `lab ask` | `{schema, ok, id, state, question, cost_usd, max_usd, result{answer, plan, sides, why{}, before, warnings[], missing, ticket, reason, explore_note}, saved{id,state}\|null}`; `--dry-run`: what would be sent (docs/lab.md, "Ask in plain words") |
 | `publish push` (also `publish FOLDER`) | `{schema, ok, id, issue, target, dir, url, files, bytes}`; with `--zip`: `{schema, ok, zip, files, bytes}` |
 | `publish rm` | `{schema, ok, id, issue, target}` |
 | `publish list` | `{schema, publishes[{id, target, issue, state, url, remove, created_at}]}` |
