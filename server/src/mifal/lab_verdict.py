@@ -292,7 +292,7 @@ def judge(
     if n not in points and not short:
         nxt = next(x for x in points if x > n)
         return Result(False, "not_proven", None, f"{n} of {tickets} tickets counted; the next look is at {nxt}, so no test yet.", **counts, mean_difference=own(mean, low, high)[0], low=None, high=None, p=None, limit=None, stopped_early=False)
-    index = points.index(n) if n in points else len(points) - 1
+    index = len(points) - 1 if short else points.index(n)
     limits = LIMITS[len(points)]
     limit = limits[index]
     final = index == len(points) - 1

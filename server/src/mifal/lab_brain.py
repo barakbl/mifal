@@ -27,7 +27,7 @@ _CLOSINGS = tuple(re.compile(p) for p in (
 #: the titles of the `## ` sections that can follow the brain section of a Planner's prompt, from `brief.build_brief`
 _NEXT_TITLES = (
     "Progress so far", "Research findings", "Requested changes", "Notes that match this failure", "Your previous review",
-    "PR review feedback", "Sent back by the owner", "Work in flight", "From the umbrella inspector", "Feature toggle",
+    "PR review feedback", "Sent back by the owner", "In flight", "From the umbrella inspector", "Feature toggle",
     "Smoke test of the removed toggle", "Cleanup", "Migration", "Agent-friendly", "Plan (from run", "Earlier decisions", "Decisions",
     "Open questions in the ticket", "API contract", "Current API and conventions", "Safety net", "Web access", "Flows this ticket wires",
     "Spec rule", "Layout rule", "Requirements to verify by screenshot", "Accepted by the owner", "Pictures you did not open",

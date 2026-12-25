@@ -90,3 +90,13 @@ def test_a_closing_text_in_a_note_that_is_not_followed_by_a_known_heading_is_no_
     tricky = prompt.replace("A note that must stay.", f"A note that must stay. {closing}\n\n## A heading nobody knows\n\nmore")
     cut, why = _cut(tricky)
     assert why is None and cut is not None and "A heading nobody knows" not in cut  # the real end is the only end
+
+
+def test_the_in_flight_section_written_by_the_brief_can_follow_the_brain_section():
+    from mifal.runtime.in_flight import InFlight, render
+
+    prompt = prompt_with_notes("abc")
+    item = InFlight(ticket=5, title="Other", kind="run", files=["a.py"])
+    prompt = prompt.replace("## Your step", render([item]) + "\n\n## Your step")
+    cut, why = _cut(prompt)
+    assert why is None and cut is not None and "## In flight" in cut and lab_brain.START not in cut

@@ -79,6 +79,7 @@ paths:
               schema: {type: object, additionalProperties: true}
               example:
                 id: 7
+                file_match_check: null
                 result:
                   file_match_check: {a: 0.61, b: 0.42, cheaper: b, text: The cheaper side (B) was worse at naming the right files.}
                   left_out:

@@ -44,7 +44,7 @@ export function StoppedResult({ repo, e }: { repo: string; e: LabExperimentDetai
           <p className="text-lg whitespace-pre-line [overflow-wrap:anywhere]">{reason}</p>
         </div>
       ) : null}
-      {e.stopped_sides ? <FileMatchCheck check={e.file_match_check} /> : null}
+      <FileMatchCheck check={e.file_match_check} />
       <SideTable e={e} sides={e.stopped_sides ?? undefined} />
       {e.stopped_sides && limit ? <p data-testid="verdict-limit" className="text-sm text-muted-foreground">{limit}</p> : null}
       {e.mode === 'trial' ? (

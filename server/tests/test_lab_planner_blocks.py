@@ -437,3 +437,25 @@ def test_instruction_sides_hide_their_text_from_the_page_and_the_cli(tmp_path, m
         await h.rt.stop()
 
     run(main())
+
+
+def test_a_ratio_with_no_value_on_any_ticket_still_shows_the_file_match(tmp_path, monkeypatch):
+    async def main():
+        h, world, agent = _priced_world(tmp_path, monkeypatch, cheap_names_files=True)
+        agent.files[OPUS] = lambda t: []  # side B names no file on any ticket
+        i = trial(h, main_measure="cost_usd/hits", side_measures=[])
+        await h.rt.start()
+        await until(lambda: state(h, i) == "counted", "the Trial counts")
+        res = result(h, i)
+        assert res["n"] == 0 and res["file_match_check"] is not None
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_short_judges_at_the_last_look_even_when_the_pairs_equal_an_earlier_look():
+    from mifal import lab_verdict
+
+    pairs = [(t, 1.0, 0.5 + (t % 3) * 0.1) for t in range(1, 11)]
+    res = lab_verdict.judge(pairs, tickets=20, looks=[10, 20], lower_is_better=True, short=True)
+    assert res.stop is True and "not decided yet" not in res.reason

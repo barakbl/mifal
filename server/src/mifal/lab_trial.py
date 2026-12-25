@@ -559,10 +559,16 @@ class PlannerTrial:
         gone = no_value(row, jobs)
         if not pairs:
             reason = "no ticket had a value for both sides" if gone else "no ticket had both sides measured"
-            return "not_proven", {"verdict": "not_proven", "reason": reason, "n": 0, "limit_note": measure_of(row).limit_note,
-                                  "left_out": [*_tickets_left_out(row), *gone], "rows": []}
+            out = {"verdict": "not_proven", "reason": reason, "n": 0, "limit_note": measure_of(row).limit_note,
+                   "left_out": [*_tickets_left_out(row), *gone], "rows": []}
+            check = file_match_check(row, jobs)
+            if check is not None:
+                out["file_match_check"] = check
+            return "not_proven", out
         # tickets without a value are left out: the test is the final one on the tickets that gave a value
-        res = await asyncio.to_thread(self._judge, row, pairs, bool(gone))
+        res = await asyncio.to_thread(self._judge, row, pairs)
+        if gone and not res.stop:  # a ticket without a value cannot be waited for: the final test on those that have one
+            res = await asyncio.to_thread(self._judge, row, pairs, True)
         return res.verdict, self._result(row, jobs, pairs, res)
 
     def _result(
