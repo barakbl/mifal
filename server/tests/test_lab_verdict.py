@@ -6,6 +6,7 @@ import random
 
 import pytest
 
+from mifal import lab_blocks
 from mifal import lab_verdict as lv
 from mifal.lab_verdict import LIMITS, classify, judge, passes, p_value, power
 
@@ -287,6 +288,41 @@ def test_power_of_30_tickets(difference, expected):
 
 def test_power_input_and_spreads():
     assert power(30, 0.1, 0.0) == 1.0
-    assert lv.SPREADS["file_match"] == 0.29
+    assert lab_blocks.measure("file_match").spread == 0.29  # the catalog holds the spread (#1460)
     with pytest.raises(ValueError):
         power(30, float("nan"), 0.29)
+
+
+# ------------------------------------------------------------------ a measure where lower is better (#1460)
+
+
+@pytest.mark.parametrize("diffs", [CLEAR, MIXED, NOTHING, LEAN_B, LEAN_FAR, [-0.3, 0.2, 0.0] * 3 + [0.1]])
+def test_lower_is_better_mirrors_higher_is_better(diffs):
+    """The same numbers turned around: the smaller number wins, and the verdict, the counts and the p are the mirror image."""
+    up = one(diffs)
+    down = one([-d for d in diffs], lower_is_better=True)
+    assert (down.verdict, down.leans, down.stop, down.stopped_early) == (up.verdict, up.leans, up.stop, up.stopped_early)
+    assert (down.b_better, down.a_better, down.equal, down.p, down.limit) == (up.b_better, up.a_better, up.equal, up.p, up.limit)
+    assert down.mean_difference == pytest.approx(-up.mean_difference)  # in the measure's own sign
+    assert (down.low, down.high) == (pytest.approx(-up.high), pytest.approx(-up.low))
+    assert down.low <= down.high
+
+
+def test_lower_is_better_counts_the_side_with_the_smaller_number_as_better():
+    r = judge([(1, 10.0, 6.0), (2, 8.0, 7.0), (3, 5.0, 9.0), (4, 5.0, 5.0)], tickets=4, looks=[], min_difference=None, lower_is_better=True, unit="minutes")
+    assert (r.b_better, r.a_better, r.equal) == (2, 1, 1)
+    assert r.mean_difference == pytest.approx(-0.25)  # B minus A, in minutes
+
+
+def test_lower_is_better_reason_has_the_unit_and_the_own_sign():
+    faster = [(i, 10.0 + 0.1 * (i % 3), 6.0 + 0.1 * (i % 2)) for i in range(10)]
+    r = judge(faster, tickets=10, looks=[], min_difference=1.0, lower_is_better=True, unit="minutes")
+    assert r.verdict == "clear" and r.mean_difference < 0 and r.low <= r.mean_difference <= r.high < 0
+    assert "B minus A is -4" in r.reason and " minutes (90% range" in r.reason and "by at least 1 minutes" in r.reason
+    slower = judge([(i, 6.0 + 0.1 * (i % 2), 10.0 + 0.1 * (i % 3)) for i in range(10)], tickets=10, looks=[], min_difference=1.0, lower_is_better=True, unit="minutes")
+    assert slower.verdict == "worse" and slower.mean_difference > 0 and slower.a_better == 10
+
+
+def test_a_fraction_reads_as_before_with_the_default_arguments():
+    explicit = one(MIXED, lower_is_better=False, unit="fraction")
+    assert explicit == one(MIXED) and "minutes" not in explicit.reason

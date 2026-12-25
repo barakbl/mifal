@@ -731,7 +731,7 @@ def _challenger_action_items(ctx: RepoContext, name: str) -> list[AttentionItem]
 def _lab_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """#1424: an experiment that waits for approval, or ended with a verdict and no decision. Nothing while `mifal-1384-lab`
     is off."""
-    from . import lab, lab_budget
+    from . import lab, lab_budget, lab_trial
 
     if not lab.enabled(ctx.project.home):
         return []
@@ -756,6 +756,7 @@ def _lab_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             lab=AttentionLab(
                 experiment_id=number, question=row.question or "", budget_usd=row.budget_usd, spent_usd=spent.get(number, 0.0),
                 verdict=row.verdict, result=v["result"], change=v["change"], min_difference=v.get("min_difference"),
+                measure=lab_trial.measure_ref(row),
             ),
         ))
     return out

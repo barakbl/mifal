@@ -91,6 +91,8 @@ class AttentionLab(BaseModel):
     result: dict | None = None
     change: dict | None = None
     min_difference: float | None = None
+    #: #1460: the unit and the direction of the main measure ({id, name, unit, direction}); None reads as file match
+    measure: dict | None = None
 
 
 class AttentionItem(BaseModel):

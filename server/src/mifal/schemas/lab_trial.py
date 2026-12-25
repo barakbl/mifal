@@ -29,7 +29,10 @@ class LabEstimate(BaseModel):
 
 
 class LabSide(BaseModel):
-    """One side of a Trial of the Planner with the defaults filled in (#1419)."""
+    """One side of a Trial of the Planner with the defaults filled in (#1419). A change of the catalog adds its own setting
+    (#1460), for example a number; the planner's three changes add none."""
+
+    model_config = ConfigDict(extra="allow")
 
     model: str | None = None
     effort: str | None = None
@@ -68,6 +71,8 @@ class LabTicketSide(BaseModel):
     questions: int = 0
     refused_calls: int | None = None
     error: str = ""
+    #: #1460: what the main measure says for this side, only when the measure is not file match (which has `file_match` above)
+    value: float | None = None
 
 
 class LabTicketPlans(BaseModel):
@@ -100,6 +105,8 @@ class LabSideAverages(BaseModel):
     mean_cost_usd: float
     mean_minutes: float
     cost_usd: float
+    #: #1460: the average of the main measure, only when it is not file match
+    mean_measure: float | None = None
 
 
 class LabStoppedSides(BaseModel):
@@ -107,3 +114,55 @@ class LabStoppedSides(BaseModel):
 
     a: LabSideAverages
     b: LabSideAverages
+
+
+class LabMeasureRef(BaseModel):
+    """The unit and the direction of a measure (#1460): `higher` means a bigger number is better, `lower` a smaller one."""
+
+    id: str
+    name: str
+    unit: str
+    direction: Literal["higher", "lower"]
+
+
+class LabBlockStep(BaseModel):
+    id: str
+    name: str
+    sentence: str
+
+
+class LabBlockValue(BaseModel):
+    value: str
+    label: str
+
+
+class LabBlockChange(BaseModel):
+    """What can be different between side A and side B (#1460)."""
+
+    id: str
+    step: str
+    name: str
+    sentence: str
+    type: Literal["choice", "number", "text", "on_off"]
+    values: list[LabBlockValue]
+    #: other values than the listed ones are accepted too (a model id)
+    open: bool
+    #: the changes this one makes at once
+    combines: list[str]
+
+
+class LabBlockMeasure(LabMeasureRef):
+    """What is counted (#1460), with the usual spread when it is known and what it does not say."""
+
+    step: str
+    sentence: str
+    spread: float | None
+    limit_note: str
+
+
+class LabBlocks(BaseModel):
+    """The catalog of what can be replayed, changed and counted: `GET /api/repos/{repo}/lab/blocks`."""
+
+    steps: list[LabBlockStep]
+    changes: list[LabBlockChange]
+    measures: list[LabBlockMeasure]

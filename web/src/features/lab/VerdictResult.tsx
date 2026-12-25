@@ -1,17 +1,20 @@
 import type { LabExperimentDetail, LabResult } from '@/lib/api/types'
 import { sideName } from './lib'
 import { RangeChart } from './RangeChart'
-import { countsParts, minutes, money, percent, resultWords } from './result'
+import { countsParts, measureView, minutes, money, percent, resultWords, valueText } from './result'
 
 /** The numbers of one side that the table reads: the server's result has them, and so has the averages of a stopped Trial. */
-interface SideNumbers { mean_file_match?: number; mean_cost_usd?: number; mean_minutes?: number; cost_usd?: number }
+interface SideNumbers { mean_measure?: number | null; mean_file_match?: number; mean_cost_usd?: number; mean_minutes?: number; cost_usd?: number }
 
 /** The table of the two sides: right-aligned numbers, headed A and B with each setting's name. A stopped Trial gives its own averages. */
 export function SideTable({ e, sides }: { e: LabExperimentDetail; sides: { a?: SideNumbers; b?: SideNumbers } | undefined }) {
   const a = sides?.a
   const b = sides?.b
   if (!a || !b) return null
+  const m = measureView(e.measure)
   const rows: [string, string, string][] = [
+    // the main measure first when it is not file match (#1460); file match is then a side measure that still shows
+    ...(m.fileMatch ? [] : [[`${m.name}, average`, valueText(a.mean_measure, m), valueText(b.mean_measure, m)] as [string, string, string]]),
     ['File match, average', percent(a.mean_file_match), percent(b.mean_file_match)],
     ['Cost of one plan', money(a.mean_cost_usd), money(b.mean_cost_usd)],
     ['Time for one plan', minutes(a.mean_minutes), minutes(b.mean_minutes)],
@@ -56,7 +59,7 @@ export function VerdictResult({ e, r }: { e: LabExperimentDetail; r: LabResult }
         <p data-testid="verdict-reason" className="text-lg">{words.reason}</p>
         <p data-testid="verdict-meaning" className="text-muted-foreground">{words.meaning}</p>
       </div>
-      <RangeChart result={r} minDifference={e.min_difference} selfCheck={selfCheck} />
+      <RangeChart result={r} minDifference={e.min_difference} selfCheck={selfCheck} measure={e.measure} />
       {counts ? (
         <p data-testid="verdict-counts">
           {counts.who} was <b>better on {counts.better}</b>, <b>equal on {counts.equal}</b> and <b>worse on {counts.worse}</b> of {counts.of} tickets.

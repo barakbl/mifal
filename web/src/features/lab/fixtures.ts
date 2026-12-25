@@ -1,6 +1,6 @@
 // Lab list data for tests, the phone audit and the spec screenshots (#1418). It mirrors the design's many-items state: two that wait
 // for you, one running, two drafts and 64 ended, with the chance sentence the server writes for 63 counted Trials.
-import type { LabCount, LabExperimentDetail, LabList, LabListItem, LabResult, LabTicketPlans, LabTicketRow, LabTicketSide, LabVerdict } from '@/lib/api/types'
+import type { LabBlocks, LabCount, LabExperimentDetail, LabList, LabListItem, LabResult, LabTicketPlans, LabTicketRow, LabTicketSide, LabVerdict } from '@/lib/api/types'
 
 const day = (d: number) => `2026-12-${String(d).padStart(2, '0')}T09:30:00+00:00`
 
@@ -192,6 +192,43 @@ export function labTicketPlans(ticket: number, over: Partial<LabTicketPlans> = {
     ticket, first: 'a', left_out: null, merged_files: ['server/orders.py', 'web/OrderList.tsx'],
     a: side(['server/orders.py', 'server/dates.py'], ['server/orders.py'], 0.32, 3.9, 0.5),
     b: { ...side(['server/orders.py', 'web/OrderList.tsx', 'web/dates.ts'], ['server/orders.py', 'web/OrderList.tsx'], 0.51, 4.9, 0.8), effort: 'high' },
+    ...over,
+  }
+}
+
+const FILE_MATCH_NOTE =
+  'File match only says whether the plan named the right files. It does not say whether the code that followed was good. ' +
+  'The merged files were written by following an older plan, so this measure leans to the kind of Planner that wrote it.'
+
+/** The catalog of Lab blocks as the server gives it today (`GET /lab/blocks`, docs/api/1460-lab-blocks): the models and the efforts the wizard offers. */
+export function labBlocks(over: Partial<LabBlocks> = {}): LabBlocks {
+  return {
+    steps: [{ id: 'planner', name: 'The Planner', sentence: 'The Planner step of an old ticket is replayed.' }],
+    changes: [
+      {
+        id: 'planner_model', step: 'planner', name: 'The model', sentence: 'Which model the Planner uses.', type: 'choice', open: true, combines: [],
+        // models.json order: the current id of each family, then its older ones; the labels are the server's
+        values: [
+          { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6' }, { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+          { value: 'claude-opus-5-6', label: 'Opus 5.6' }, { value: 'claude-opus-5-5', label: 'Opus 5.5' }, { value: 'claude-haiku-5-5', label: 'Haiku 5.5' },
+        ],
+      },
+      {
+        id: 'planner_effort', step: 'planner', name: 'The effort', sentence: 'How hard the Planner thinks.', type: 'choice', open: false, combines: [],
+        values: [
+          { value: 'low', label: 'Low effort' }, { value: 'medium', label: 'Medium effort' }, { value: 'high', label: 'High effort' },
+          { value: 'xhigh', label: 'Extra high effort' }, { value: 'max', label: 'Max effort' },
+        ],
+      },
+      {
+        id: 'planner_model_effort', step: 'planner', name: 'The model and the effort', sentence: 'Both at once: which model the Planner uses and how hard it thinks.',
+        type: 'choice', open: false, combines: ['planner_model', 'planner_effort'], values: [],
+      },
+    ],
+    measures: [
+      { id: 'file_match', step: 'planner', name: 'File match', sentence: 'How well the plan names the files the merged change touched.', unit: 'fraction', direction: 'higher', spread: 0.29, limit_note: FILE_MATCH_NOTE },
+      { id: 'right_files', step: 'planner', name: 'Right files', sentence: 'The same number as file match, under its older name.', unit: 'fraction', direction: 'higher', spread: 0.29, limit_note: FILE_MATCH_NOTE },
+    ],
     ...over,
   }
 }

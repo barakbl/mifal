@@ -18,7 +18,7 @@ from lab_helpers import REPO, approved, commit, git, prompt_text, write_run
 from sqlmodel import Session, select
 from timing import StillClock
 
-from mifal import features, lab, lab_bench, lab_budget, lab_copy, lab_trial, lab_verdict
+from mifal import features, lab, lab_bench, lab_blocks, lab_budget, lab_copy, lab_trial, lab_verdict
 from mifal.db import IssueRow, LabSpendRow, RunRow
 from mifal.home import Home, home_dir
 from mifal.lab_runner import LabStop
@@ -294,6 +294,31 @@ def test_the_two_requests_differ_only_in_the_effort_when_that_is_the_change(tmp_
         await until(lambda: state(h, i) == "counted", "the Trial counts")
         first, second = agent.requests[:2]
         assert _differences(first, second) == {"effort"} and first.model == second.model
+        await h.rt.stop()
+
+    run(main())
+
+
+#: sides for each change of the catalog; a block without an entry here fails the test below, so a new change must say how it is tried
+SAMPLE_SIDES: dict[str, tuple[Any, Any]] = {
+    "planner_model": ("sonnet", "opus"),
+    "planner_effort": ("medium", "high"),
+    "planner_model_effort": ({"model": "sonnet", "effort": "medium"}, {"model": "opus", "effort": "high"}),
+}
+
+
+@pytest.mark.parametrize("block", lab_blocks.changes("planner"), ids=lambda c: c.id)
+def test_every_change_of_the_catalog_makes_the_two_requests_differ_in_what_it_touches_and_nothing_else(tmp_path, monkeypatch, block):
+    assert block.id in SAMPLE_SIDES, f"add sample sides of {block.id} to SAMPLE_SIDES"
+
+    async def main():
+        h, world, agent = make(tmp_path, monkeypatch, tickets=12)
+        a, b = SAMPLE_SIDES[block.id]
+        trial(h, change={"field": block.id, "a": a, "b": b})
+        await h.rt.start()
+        await until(lambda: len(agent.requests) >= 2, "a ticket is planned")
+        first, second = agent.requests[:2]
+        assert _differences(first, second) == set(block.touches)
         await h.rt.stop()
 
     run(main())

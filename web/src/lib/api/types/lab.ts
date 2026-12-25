@@ -24,8 +24,8 @@ export interface LabListItem {
   replicates: number | null
   question: string
   verdict: LabVerdict | null
-  /** the server's result; the page reads only `mean_difference` (its sign) to say which side a leaning verdict leans to */
-  result: { mean_difference?: number | null; [k: string]: unknown } | null
+  /** the server's result; the page reads only `leans` (set when lower is better) or else the sign of `mean_difference` to say which side a leaning verdict leans to */
+  result: { mean_difference?: number | null; leans?: 'a' | 'b' | null; [k: string]: unknown } | null
   budget_usd: number | null
   pause_code: LabPauseCode
   pause_reason: string
@@ -45,6 +45,8 @@ export interface LabResultSide {
   minutes?: number
   mean_minutes?: number
   mean_file_match?: number
+  /** #1460: the average of the main measure, only when it is not file match */
+  mean_measure?: number
   [k: string]: unknown
 }
 
@@ -58,6 +60,8 @@ export interface LabResult {
   mean_difference?: number | null
   low?: number | null
   high?: number | null
+  /** which side a leaning verdict leans to; sent only when lower is better (#1460), as the sign of the difference no longer says it */
+  leans?: 'a' | 'b' | null
   sides?: { a: LabResultSide; b: LabResultSide }
   left_out?: { ticket: number; reason: string }[]
   limit_note?: string
@@ -79,7 +83,7 @@ export interface LabCount {
 export interface LabList { items: LabListItem[]; count: LabCount }
 
 /** One side of a Trial of the Planner with the defaults filled in (#1419); the pinned one once the tickets are picked. */
-export interface LabSide { model: string | null; effort: string | null }
+export interface LabSide { model: string | null; effort: string | null; [setting: string]: string | number | boolean | null }
 export interface LabSides { a: LabSide; b: LabSide }
 
 export interface LabEstimateSide { basis: 'history' | 'price_ratio' | 'none'; usd: number | null; minutes: number | null; samples: number }
@@ -93,7 +97,7 @@ export type LabOutcome = 'better' | 'worse' | 'equal'
 export interface LabTicketRow { ticket: number; title: string; a: number | null; b: number | null; outcome: LabOutcome | null; left_out: string | null }
 
 /** The averages of a stopped Trial over its counted tickets; it has no result to read them from. */
-export interface LabStoppedSide { tickets: number; mean_file_match: number; mean_cost_usd: number; mean_minutes: number; cost_usd: number }
+export interface LabStoppedSide { tickets: number; mean_file_match: number; mean_cost_usd: number; mean_minutes: number; cost_usd: number; mean_measure?: number | null }
 export interface LabStoppedSides { a: LabStoppedSide; b: LabStoppedSide }
 
 /** One side of a ticket's plans; `hit` are the planned files that the merged change touched. */
@@ -107,6 +111,8 @@ export interface LabTicketSide {
   cost_usd: number
   minutes: number
   error: string
+  /** #1460: what the main measure says for this side, only when it is not file match */
+  value?: number | null
   [k: string]: unknown
 }
 
@@ -147,6 +153,8 @@ export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 're
   sides: LabSides | null
   /** the limit of the measure, always (docs/lab.md "The measure") */
   limit_note?: string | null
+  /** #1460: the unit and the direction of the main measure; absent or null reads as file match (a fraction, higher is better) */
+  measure?: LabMeasureRef | null
   events?: LabEvent[]
   /** the plan fields a draft still lacks, by the rule of submit */
   missing: string[]
@@ -160,3 +168,23 @@ export interface LabExperimentDetail extends Omit<LabListItem, 'spent_usd' | 're
 
 /** The answer of a decision: the experiment as it is now, and any warnings. */
 export interface LabDecided extends LabExperimentDetail { warnings: string[] }
+
+/** The unit and the direction of a measure (#1460): `lower` means the smaller number is the better one. */
+export interface LabMeasureRef { id: string; name: string; unit: string; direction: 'higher' | 'lower' }
+
+/** The catalog of Lab blocks (docs/lab.md "Blocks", docs/api/1460-lab-blocks): what can be replayed, changed and counted. */
+export interface LabBlockValue { value: string; label: string }
+export interface LabBlockChange {
+  id: string
+  step: string
+  name: string
+  sentence: string
+  type: 'choice' | 'number' | 'text' | 'on_off'
+  values: LabBlockValue[]
+  /** other values than the listed ones are accepted too (a model id) */
+  open: boolean
+  /** the changes this one makes at once */
+  combines: string[]
+}
+export interface LabBlockMeasure extends LabMeasureRef { step: string; sentence: string; spread: number | null; limit_note: string }
+export interface LabBlocks { steps: { id: string; name: string; sentence: string }[]; changes: LabBlockChange[]; measures: LabBlockMeasure[] }

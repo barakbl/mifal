@@ -22,7 +22,7 @@ function words(item: AttentionItem): { headline: string; note: string } {
   }
   const name = lab.verdict ? lowerFirst(verdictName(lab.verdict, lab.result)) : 'ended'
   const reason = lab.result?.verdict
-    ? resultWords({ change: lab.change, sides: null, min_difference: lab.min_difference, self_check: '' }, lab.result).reason
+    ? resultWords({ change: lab.change, sides: null, min_difference: lab.min_difference, self_check: '', measure: lab.measure }, lab.result).reason
     : ''
   const cost = ` It cost ${formatCost(lab.spent_usd)}.`
   return { headline: lab.verdict ? `Verdict: ${name}` : 'Ended', note: reason ? `${reason}${cost}` : cost.trim() }
