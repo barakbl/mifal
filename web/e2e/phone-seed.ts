@@ -2,7 +2,7 @@
 // Alpha issues 70-89 belong to the audit (see the ownership list in global-setup.ts). Every step is best effort and
 // reports what it could not seed: a missing seed makes a page emptier, it does not fail the audit.
 import { type APIRequestContext, type Page } from '@playwright/test'
-import { labBlocks, labDecided, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
+import { labAsk, labBefore, labBlocks, labDecided, labDetail, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
 import { addFakeIssues, api, readFakeGithub, type NewFakeIssue } from './helpers'
 
 export interface Seeded { dailyId: string | null; notes: string[] }
@@ -23,8 +23,8 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   const notes: string[] = []
   const have = new Set(readFakeGithub().issues.map((i) => i.number))
   // 70: finished by the fake agent (a run with every step kind of the default workflow); 71-73: more runs, so the
-  // board has cards in several columns; 75-79: long titles and many labels; 80-89: plain backlog cards
-  const titles: Record<number, string> = { 70: 'Phone audit: a run with every step kind', 71: 'Phone audit: second run', 72: 'Phone audit: third run', 73: LONG, 74: 'Phone audit: tip [fake:tip:opus:high]' }
+  // board has cards in several columns; 75: waits at a question with four answers (autonomy 2); 76-79: long titles and many labels; 80-89: plain backlog cards
+  const titles: Record<number, string> = { 70: 'Phone audit: a run with every step kind', 71: 'Phone audit: second run', 72: 'Phone audit: third run', 73: LONG, 74: 'Phone audit: tip [fake:tip:opus:high]', 75: 'Phone audit: a question with four answers [fake:ask-four]' }
   const add: NewFakeIssue[] = []
   for (let n = 70; n <= 89; n++) {
     if (have.has(n)) continue
@@ -34,7 +34,10 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   // the server picks the new issues up on its next sync
   const seen = await waitFor(async () => (await request.post(`${api()}/issues/70/move`, { data: { to: 'ready', workflow: 'default' } })).status() < 300)
   if (!seen) notes.push('issue 70 never reached the board: no run to look at')
-  for (const n of [71, 72, 74]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready', workflow: 'default' } }).catch(() => null)
+  // 75 asks a question with four answers (#1474): the Planner asks it at autonomy 2, so the run waits there and /inbox shows it
+  const level = await waitFor(async () => (await request.put(`${api()}/issues/75/autonomy`, { data: { level: 2 } })).status() === 200)
+  if (!level) notes.push('could not set autonomy 2 on #75: its run does not wait at a question')
+  for (const n of [71, 72, 74, 75]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'ready', workflow: 'default' } }).catch(() => null)
   // 80 and 81 sit on the board's Backlog (the other plain cards stay untriaged): the board's "Ticket sheet of a card without a run" opens one of them
   for (const n of [80, 81]) await request.post(`${api()}/issues/${n}/move`, { data: { to: 'backlog', workflow: 'default' } }).catch(() => null)
   const run = await waitFor(async () => {
@@ -45,7 +48,7 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   }, 120_000)
   if (!run) notes.push('run 70/1 did not finish in time: the run page shows a run that is still going')
   // 71, 72 and 74 (the one with a Planner tip: the dashboard's Model tips section needs a finished run with a tip) must be finished too: pages that list runs (triage, the dashboard) must not depend on how far they got
-  for (const n of [71, 72, 74]) {
+  for (const n of [71, 72, 74, 75]) {
     const done = await waitFor(async () => {
       const list = (await (await request.get(`${api()}/runs?ticket=${n}`)).json()) as { status?: string; state?: string }[]
       return list[0] && ['done', 'succeeded', 'failed', 'cancelled', 'waiting'].includes(String(list[0].status ?? list[0].state)) ? list[0] : null
@@ -115,6 +118,16 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       const id = Number(new URL(route.request().url()).pathname.split('/').pop())
       const base = { id, question: row(id).question, updated: row(id).updated }
       await route.fulfill({ json: id === 63 ? labStopped(base) : id === 64 ? labDecided('leaning', 'new_experiment', 'Promising, but not enough. Try it on tickets we have not used yet.', base) : labEnded('clear', { ...base, state: 'counted' }) })
+    })
+    // #1462: a draft with the facts before approval, and the questions of the "ask in plain words" panel in each of its states
+    await page.route((u) => u.pathname === '/api/repos/alpha/lab/experiments/68', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      await route.fulfill({ json: labDetail({ id: 68, state: 'draft', replicates: null, question: row(68).question, updated: row(68).updated, budget_usd: 20, before: labBefore() }) })
+    })
+    const asks = { run1: labAsk('running', { id: 'run1' }), miss1: labAsk('missing', { id: 'miss1' }), cant1: labAsk('cannot', { id: 'cant1' }), fail1: labAsk('failed', { id: 'fail1' }), plan1: labAsk('unholdable', { id: 'plan1' }) }
+    await page.route((u) => /^\/api\/repos\/alpha\/lab\/ask\/\w+$/.test(u.pathname), async (route) => {
+      const found = asks[new URL(route.request().url()).pathname.split('/').pop() as keyof typeof asks]
+      await route.fulfill(found ? { json: found } : { status: 404, json: { detail: 'error: no question. next: ask it again' } })
     })
     await page.route((u) => /^\/api\/repos\/alpha\/lab\/experiments\/\d+\/tickets\/\d+$/.test(u.pathname), async (route) => {
       await route.fulfill({ json: labTicketPlans(Number(new URL(route.request().url()).pathname.split('/').pop())) })

@@ -51,7 +51,7 @@ async def green(h: Harness, monkeypatch, head: str, read: merge_ci.ReportRead, s
     monkeypatch.setattr(ci_node, "_read", fake_read)
     monkeypatch.setattr(ci_node, "_write", lambda ex, step, result: None)
     events: list[tuple[str, str]] = []
-    record = SimpleNamespace(ticket="5", seq=seq, ci_reruns={})
+    record = SimpleNamespace(ticket="5", seq=seq, ci_reruns={}, ci_open=[], ci_signatures={})
     ex = SimpleNamespace(record=record, env=h.rt._exec_env(), _event=lambda kind, msg, step=None: events.append((kind, msg)),
                          events=events)
     step = StepRecord(id="08-github-ci", node_id="ci", index=8, node_type="check", node_name="GitHub CI")

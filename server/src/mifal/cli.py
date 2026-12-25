@@ -1370,7 +1370,7 @@ def _status_line(summary: dict[str, Any]) -> str:
 
 
 @issue_app.command("status")
-@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; --json: the server's run detail ({schema, record{ticket,seq,status,steps[],...}}); with --step: the step detail", example="mifal issue status 42", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, issue or run")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines; a waiting question is printed in one order: Where we are, What, Why it matters, the question, each answer with You get and The catch, Easy or Hard to change later, and last \"mifal would pick: ..., because ...\" (an older question is one line); --json: the server's run detail ({schema, record{ticket,seq,status,steps[],...}}); with --step: the step detail, whose review.question_items[] carry where_we_are, what, why_matters, options[{id,label,you_get,catch}], recommended, recommended_why, reversible, change_note, about", example="mifal issue status 42", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo, issue or run")
 def issue_status(
     number: IssueArg,
     as_json: Annotated[bool, typer.Option("--json", help="Print the raw run detail.")] = False,
@@ -1402,7 +1402,7 @@ def issue_status(
 
 
 @issue_app.command("watch")
-@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines, one per change of the run; --json: JSON Lines {schema, event: update, ticket, seq, status, at, message}, then {schema, event: end, ticket, seq, status, at}", example="mifal issue watch 42 --trace", exit="0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)")
+@doc(changes="nothing (read-only)", needs="mifal serve running, a registered repo", output="text lines, one per change of the run; a waiting question is printed in the same order as `issue status`; --json: JSON Lines {schema, event: update, ticket, seq, status, at, message}, then {schema, event: end, ticket, seq, status, at}", example="mifal issue watch 42 --trace", exit="0 run succeeded, 1 run failed or was cancelled or the server refused the request, 4 no such repo or issue, 130 interrupted (a server that is down is retried, never an exit)")
 def issue_watch(
     number: IssueArg,
     trace: Annotated[bool, typer.Option("--trace", help="Also print tool-call summaries (at most one line every 2 s).")] = False,
@@ -2575,6 +2575,87 @@ def lab_new(
     client = _issue_client(repo, url, home)
     row = _lab(lambda: client.post("/lab/experiments", body))
     _lab_done(row, "Created")
+
+
+#: `mifal lab ask` polls the question this often and gives up (and cancels it) after the deadline
+LAB_ASK_POLL_S = 1.0
+LAB_ASK_DEADLINE_S = 300.0
+
+
+def _lab_ask_wait(client, first: dict[str, Any]) -> dict[str, Any]:
+    """Poll a question until it is no longer running. After the deadline, or on Ctrl-C, the question is cancelled. Tests replace this."""
+    import time
+
+    ask_id, end = first["id"], time.monotonic() + LAB_ASK_DEADLINE_S
+    ask = first
+    try:
+        while ask["state"] == "running":
+            if time.monotonic() > end:
+                _lab_ask_cancel(client, ask_id)
+                fail("the question took more than 5 minutes and was cancelled", "ask again, or ask something smaller", EXIT_FAILED, code="timeout")
+            time.sleep(LAB_ASK_POLL_S)
+            ask = _lab(lambda: client.get(f"/lab/ask/{ask_id}"))
+    except KeyboardInterrupt:
+        _lab_ask_cancel(client, ask_id)
+        fail("interrupted: the question was cancelled", "ask again when you are ready; part of the $0.50 may be spent", EXIT_INTERRUPTED)
+    return ask
+
+
+def _lab_ask_cancel(client, ask_id: str) -> None:
+    try:
+        _lab(lambda: client.post(f"/lab/ask/{ask_id}/cancel"))
+    except typer.Exit:
+        raise
+    except Exception as e:  # noqa: BLE001 - the cancel is best effort; the question ends by itself within its own limits
+        typer.echo(f"warning: could not cancel the question: {e}", err=True)
+
+
+@lab_app.command("ask")
+@doc(changes="the running server and your Claude budget: one agent without tools drafts a Trial from your question, for at most $0.50 (shown, and in no experiment's budget). Nothing is saved, submitted or approved; with --save the checked plan is saved as a draft. --dry-run calls nothing", needs=LAB_NEEDS_PERSON, output="text: the answer (a draft with a reason for each part, the nearest test and a ticket text for a missing block, or why it cannot be tested), what it costs, the chance of finding the difference, the Trials so far, an earlier experiment with the same blocks, the cost of the question; --json: {schema, ok, id, state, question, cost_usd, max_usd, result{answer (draft|missing_block|cannot_test), plan{...}|null, sides{a,b}|null, why{blocks,h1,h0,min_difference,tickets,budget}, before{estimate,budget_usd,power,power_text,count,trials_text,earlier}|null, warnings[], missing{block,why}|null, ticket{title,body}|null, reason, explore_note}, saved{id,state}|null}; --dry-run: what would be sent", example="mifal lab ask \"do brain notes help the Planner?\" --json", exit="0 an answer (a draft, a missing block or a question that cannot be tested), 1 the model failed, the draft was refused twice, or the cost limit was reached, 2 bad usage (empty or too long question), 3 mifal serve not reachable, 4 no such repo, 5 refused (the Lab is off, the usage limit, another question is running, or inside a mifal agent), 130 interrupted (the question is cancelled)")
+def lab_ask(
+    question: Annotated[str, typer.Argument(help="What you want to find out, in plain words, for example \"do brain notes help the Planner?\".")],
+    save: Annotated[bool, typer.Option("--save", help="Save the checked plan as a draft (a draft only: it is not sent for approval).")] = False,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Ask in plain words: an agent drafts the test, or says which block is missing, or why it cannot be tested. It writes a draft only."""
+    from .cli_lab_ask import format_ask
+
+    text = question.strip()
+    if not text:
+        fail("the question is empty", "write what you want to find out, for example mifal lab ask \"do brain notes help the Planner?\"", EXIT_USAGE)
+    if len(text) > 1000:
+        fail(f"the question is {len(text)} characters long; at most 1000 are allowed", "make it shorter", EXIT_USAGE)
+    if dry_run:
+        _lab_local_gate(home)
+        client = _issue_client(repo, url, home)
+        return _would_post(client, "/lab/ask", "ask the Lab (an agent without tools drafts a Trial; at most $0.50, in no experiment's budget)", {"question": text})
+    _refuse_for_agents("ask", "lab")
+    client = _issue_client(repo, url, home)
+    first = _lab(lambda: client.post("/lab/ask", {"question": text}))
+    ask = _lab_ask_wait(client, first)
+    if ask["state"] != "done":
+        parsed = parse_error_line(ask.get("error") or "")
+        what, next_ = parsed if parsed else (f"the question ended {ask['state']}", "ask again")
+        code = ask.get("code") or ask["state"]
+        fail(what, next_, EXIT_REFUSED if code == "usage_limit" else EXIT_FAILED, code=code)
+    saved = None
+    result = ask["result"]
+    if save and result["answer"] == "draft":
+        row = _lab(lambda: client.post("/lab/experiments", result["plan"]))
+        saved = {"id": row["id"], "state": row["state"]}
+    if cli_json.active():
+        # an `error` key means a failure to every reader of --json, and an answer has none
+        cli_json.emit({"ok": True, **{k: v for k, v in ask.items() if k != "error"}, "saved": saved})
+        return
+    from urllib.parse import quote
+
+    page = f"{client.base}/r/{quote(client.repo, safe='')}/lab/new?ask={ask['id']}"
+    _print_lines(format_ask(ask, saved, page, color=_color()))
+    if save and saved is None:
+        typer.echo("note: nothing was saved: only a draft can be saved, and this answer is not one.", err=True)
 
 
 @lab_app.command("edit")

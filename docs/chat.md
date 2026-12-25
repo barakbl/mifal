@@ -86,7 +86,7 @@ code as the app's buttons:
 
 | Kind | The message | Buttons |
 |---|---|---|
-| question | the questions (cut to fit) | **Answer** |
+| question | the questions (cut to fit; a question with the shape of #1474 is shown whole: it drops Where we are, Why it matters, the change line and What, in this order, and never an answer, to stay within 3,000 characters; then whole questions, "N more questions: open the run in mifal", and no "Accept all recommended") | **Answer** |
 | environment | the diagnosis | **Retry** (an empty answer, as in the app), **Answer** |
 | run_failed | the step that failed and the reason | **Retry** (resume) |
 | merge_failed | the one-line summary | **Retry merge** |

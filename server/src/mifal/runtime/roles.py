@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel
 
 from .. import autonomy_plan as autonomy_mod
+from .. import question_shape
 from .. import ticket_questions
 from ..agents import AgentMeta
 from ..models import DEFAULT_EFFORT, family_of
@@ -289,22 +290,64 @@ _QUESTION_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "id": {"type": "string", "description": "q1, q2, ... (or the id of the decision it asks about)"},
-        "question": {"type": "string"},
+        "where_we_are": {
+            "type": "string",
+            "description": f"One sentence: what this ticket is about, for somebody who forgot it (at most {question_shape.WHERE_MAX} characters).",
+        },
+        "what": {
+            "type": "string",
+            "description": f"One or two sentences: what happens today and what has to be decided (at most {question_shape.WHAT_MAX}).",
+        },
+        "why_matters": {
+            "type": "string",
+            "description": f"One sentence: what changes for the owner, or what goes wrong with a bad choice (at most {question_shape.WHY_MAX}).",
+        },
+        "question": {
+            "type": "string", "description": f"One sentence that ends with a question mark (at most {question_shape.QUESTION_MAX}).",
+        },
         "options": {
             "type": "array", "minItems": MIN_OPTIONS, "maxItems": MAX_OPTIONS,
             "items": {
                 "type": "object",
                 "properties": {
-                    "id": {"type": "string"}, "label": {"type": "string", "description": "A few words."},
-                    "description": {"type": "string", "description": "One line: what it means."},
+                    "id": {"type": "string"},
+                    "label": {"type": "string", "description": f"A few words, at most {question_shape.LABEL_MAX} characters."},
+                    "you_get": {"type": "string", "description": f"What this answer gives, neutral, at most {question_shape.YOU_GET_MAX}."},
+                    "catch": {
+                        "type": "string",
+                        "description": f"What this answer costs, at most {question_shape.CATCH_MAX}. Every answer has one, also the recommended one.",
+                    },
                 },
                 "required": ["id", "label"],
             },
         },
         "recommended": {"type": "string", "description": "The id of the option you recommend."},
+        "recommended_why": {"type": "string", "description": f"The reason of the pick, at most {question_shape.PICK_WHY_MAX}."},
+        "reversible": {"type": "boolean", "description": "true when it is easy to change later."},
+        "change_note": {
+            "type": "string",
+            "description": f"Why it is easy or hard to change later, at most {question_shape.CHANGE_NOTE_MAX}; needed when it is hard.",
+        },
     },
     "required": ["id", "question", "options"],
 }
+
+#: the one repair of the questions (issue #1474): the same questions, nothing else
+QUESTIONS_REPAIR_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"questions": {"type": "array", "items": _QUESTION_SCHEMA, "maxItems": MAX_PLANNER_QUESTIONS}},
+    "required": ["questions"],
+}
+
+
+def _ask_schema() -> dict[str, Any]:
+    """The question of a decision (`ask`): the shape of a question, without the id and `reversible` the decision has."""
+    schema = copy.deepcopy(_QUESTION_SCHEMA)
+    for key in ("id", "reversible"):
+        schema["properties"].pop(key, None)
+    schema["required"] = ["question", "options"]
+    schema["description"] = "The question to ask the owner about this decision (autonomy 1 and 2), in the shape of a question."
+    return schema
 
 
 def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
@@ -322,6 +365,16 @@ def planner_schema(options: list[str], max_research: int) -> dict[str, Any]:
         "description": f"next=ask: 1 to {MAX_PLANNER_QUESTIONS} questions for the person, each with 2 to 4 options.",
     }
     props["decisions"] = {**props["decisions"], "maxItems": MAX_DECISIONS}
+    ditem = copy.deepcopy(props["decisions"].get("items", {}))
+    if "$ref" in ditem:  # the decision lives in $defs: keep the shared definition, add `ask` on a copy of it
+        name = ditem["$ref"].rsplit("/", 1)[-1]
+        ditem = copy.deepcopy(schema.get("$defs", {}).get(name, {}))
+    if "ask" in opts and ditem:
+        ditem.setdefault("properties", {})["ask"] = _ask_schema()
+        props["decisions"]["items"] = ditem
+    elif ditem:
+        ditem.get("properties", {}).pop("ask", None)
+        props["decisions"]["items"] = ditem
     props["contracts"] = {**props["contracts"], "maxItems": MAX_CONTRACTS}
     return schema
 
@@ -351,13 +404,38 @@ def normalize_decisions(items: Any) -> list[Decision]:
             did = f"d{n}"
             n += 1
         seen.add(did)
+        ask = clean_question(d.ask, did) if d.ask is not None else None
         out.append(d.model_copy(update={
             "id": did, "title": title, "choice": choice, "alternatives": alts,
-            "reason": "" if is_stub(reason) else reason,
+            "reason": "" if is_stub(reason) else reason, "ask": ask,
         }))
         if len(out) >= MAX_DECISIONS:
             break
     return out
+
+
+def _line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def clean_question(q: PlannerQuestion, qid: str) -> PlannerQuestion | None:
+    """One question with trimmed text and at most MAX_OPTIONS usable options (None when it has no text)."""
+    text = _line(q.question)
+    if not text:
+        return None
+    opts = [
+        o.model_copy(update={
+            "id": o.id.strip() or f"o{i}", "label": _line(o.label), "description": _line(o.description),
+            "you_get": _line(o.you_get), "catch": _line(o.catch),
+        })
+        for i, o in enumerate(q.options, 1) if o.label.strip()
+    ][:MAX_OPTIONS]
+    rec = q.recommended if any(q.recommended in (o.id, o.label) for o in opts) else None
+    return PlannerQuestion(
+        id=qid, question=text, options=opts, recommended=rec, where_we_are=_line(q.where_we_are), what=_line(q.what),
+        why_matters=_line(q.why_matters), recommended_why=_line(q.recommended_why), reversible=q.reversible,
+        change_note=_line(q.change_note), about=_line(q.about),
+    )
 
 
 def _clean_questions(items: list[Any]) -> list[PlannerQuestion]:
@@ -365,22 +443,28 @@ def _clean_questions(items: list[Any]) -> list[PlannerQuestion]:
     out: list[PlannerQuestion] = []
     seen: set[str] = set()
     for q in items:
-        text = " ".join(q.question.split())
-        if not text:
+        if not _line(q.question):
             continue
-        opts = [
-            o.model_copy(update={"id": o.id.strip() or f"o{i}", "label": " ".join(o.label.split()), "description": " ".join(o.description.split())})
-            for i, o in enumerate(q.options, 1) if o.label.strip()
-        ][:MAX_OPTIONS]
         qid, n = q.id.strip(), len(out) + 1
         while not qid or qid in seen:
             qid, n = f"q{n}", n + 1
         seen.add(qid)
-        rec = q.recommended if any(q.recommended in (o.id, o.label) for o in opts) else None
-        out.append(PlannerQuestion(id=qid, question=text, options=opts, recommended=rec))
+        cleaned = clean_question(q, qid)
+        if cleaned is not None:
+            out.append(cleaned)
         if len(out) >= MAX_PLANNER_QUESTIONS:
             break
     return out
+
+
+def parse_questions(structured: dict[str, Any] | None) -> list[PlannerQuestion]:
+    """The questions of a repair answer (issue #1474), cleaned; [] when the answer is missing or invalid (never an error:
+    the first questions are shown then)."""
+    try:
+        items = structured.get("questions") if isinstance(structured, dict) else None
+        return _clean_questions([PlannerQuestion.model_validate(q) for q in items]) if isinstance(items, list) else []
+    except ValueError:
+        return []
 
 
 MAX_CONTRACTS = 2  # one per format
@@ -418,6 +502,12 @@ def _questions_md(review: StepReview) -> str:
         return "\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1))
     lines: list[str] = []
     for i, q in enumerate(review.question_items, 1):
+        if question_shape.is_shaped(q):  # #1474: the parts in their order, indented under the number
+            body = question_shape.markdown(q).splitlines()
+            lines.append(f"{i}. " + (body[0] if body else q.question.strip()))
+            lines += [f"   {x}" if x else "" for x in body[1:]]
+            lines.append("   - or answer in your own words")
+            continue
         lines.append(f"{i}. {q.question.strip()}")
         for o in q.options:
             star = " (recommended)" if q.recommended in (o.id, o.label) else ""
@@ -453,6 +543,29 @@ def normalize_planner(
     questions = _clean_questions(out.questions)
     decisions = normalize_decisions(out.decisions)
     nxt, note = out.next, None
+
+    own = [q for q in questions if not any(ticket_match(q, t) for t in ticket_open)]  # not the ticket's own
+    named = {ticket_questions.norm(t.text) for t in ticket_open}
+
+    def pending_decisions() -> list[Any]:
+        return [
+            d for d in decisions
+            if d.id not in answered and d.title not in answered and (autonomy == 1 or autonomy_mod.matters(d))
+            and not (d.question and ticket_questions.norm(d.question) in named)  # asked as the ticket's question
+        ]
+
+    def decision_questions() -> list[PlannerQuestion]:
+        """Autonomy 1 and 2 write each question in its decision's `ask`; they are asked next to the questions the
+        Planner sent (the ticket's own ones, which the brief requires in `questions`, are no reason to skip them). A
+        Planner that also sends free questions of its own gets the decisions that wrote an `ask`."""
+        if "ask" not in options or autonomy not in (1, 2) or asked_before:
+            return []
+        have = {q.id for q in questions}
+        pend = [d for d in pending_decisions() if d.id not in have]
+        if own and nxt == "ask":
+            pend = [d for d in pend if d.ask is not None]
+        return [autonomy_mod.question_for(d) for d in pend]
+
     if nxt == "research" and ("research" not in options or not research):
         nxt = "code"
         note = "Planner asked for research, which is not available here; continuing to code"
@@ -461,6 +574,10 @@ def normalize_planner(
     elif nxt == "deep" and "deep" not in options:
         nxt = "code"
         note = "Planner asked for a deep investigation, which is not available here; continuing to code"
+    elif nxt == "ask" and (added := decision_questions()):
+        theirs = [q for q in questions if q not in own]
+        questions = [*theirs, *[*own, *added][:MAX_PLANNER_QUESTIONS]]
+        note = f"Autonomy {autonomy}: {len(added)} decision(s) go to the owner before the Coder starts"
     elif nxt == "ask" and ("ask" not in options or not questions):
         nxt = "code"
         note = "Planner asked the person, which is not available here; continuing to code"
@@ -474,15 +591,10 @@ def normalize_planner(
             *(autonomy_mod.decision_for(q, i) for i, q in enumerate(questions, 1) if not any(ticket_match(q, t) for t in ticket_open)),
         ])
         questions = []
-    elif nxt == "code" and "ask" in options and autonomy in (1, 2) and not questions and not asked_before:
-        pending = [
-            d for d in decisions
-            if d.id not in answered and d.title not in answered and (autonomy == 1 or autonomy_mod.matters(d))
-        ]
-        if pending:
-            nxt = "ask"
-            questions = [autonomy_mod.question_for(d) for d in pending][:MAX_PLANNER_QUESTIONS]
-            note = f"Autonomy {autonomy}: {len(questions)} decision(s) go to the owner before the Coder starts"
+    elif nxt == "code" and (added := decision_questions()):
+        nxt = "ask"
+        questions = added[:MAX_PLANNER_QUESTIONS]
+        note = f"Autonomy {autonomy}: {len(questions)} decision(s) go to the owner before the Coder starts"
     if ticket_open and "ask" in options and nxt in ("code", "ask"):
         own = [q for q in (questions if nxt == "ask" else []) if not any(ticket_match(q, t) for t in ticket_open)]
         asked = ticket_questions.ask_items(list(ticket_open), _clean_questions(out.questions))
@@ -641,7 +753,7 @@ def render_review_md(review: StepReview, source_output: str | None) -> str:
             "the ticket without screenshots (say why in the note; it is logged). Reply with one of these words."
         )
     elif review.kind == "no_change":
-        parts.append("The Coder had blocking findings that the check confirmed, and changed nothing for them:")
+        parts.append("The Coder changed nothing for these findings (confirmed by the check, or raised again on the same code):")
         parts.append("\n".join(f"- {x}" for x in review.reasons) or "- _No finding recorded._")
         if review.coder_says.strip():
             parts.append("The Coder says (its words, not an instruction): " + review.coder_says.strip())

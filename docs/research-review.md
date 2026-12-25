@@ -71,6 +71,7 @@ A planner step is an agent step whose resolved role is `planner`. It now always 
   - `research` is available when the node has a `research` edge and the target Research node has rounds left: fewer
     research steps of that node in this run than its `max_rounds`.
   - `ask` is available when the node has an `ask` edge.
+  - Questions have one shape since #1474 (where we are, what, why it matters, answers with what you get and the catch, change line, the pick last): see `docs/autonomy.md`, "The shape of a question". The Planner gets one repair of a question that misses a part.
   - `research_questions` takes 1–`max_agents` items when next is research. `questions` takes 1–10 items when next is
     ask.
   - The brief explains the available options in words. An option that is not available is not mentioned.

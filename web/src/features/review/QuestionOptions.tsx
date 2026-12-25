@@ -4,6 +4,7 @@ import { CheckIcon, PencilIcon } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import type { PlannerQuestion } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
+import { AnswerText, ChangeLine, isShaped, PickLine } from './QuestionText'
 
 /** The recommended option of a question (the server names it by id or by label), or null. */
 export function recommendedOption(q: PlannerQuestion | undefined) {
@@ -14,6 +15,8 @@ export function recommendedOption(q: PlannerQuestion | undefined) {
 /**
  * One question's answer: every option is a full-width tap target (44 px or more) with its description, the recommended
  * one is marked, and "Other" opens a text field. A question without options is a text field from the start.
+ * A question with the shape of #1474 has no badge: its answers show "You get" and "The catch", and the change line and
+ * the pick come last, after "Other".
  */
 export function QuestionOptions({ index, item, answer, onAnswer, disabled, labelledBy }: {
   index: number
@@ -26,6 +29,7 @@ export function QuestionOptions({ index, item, answer, onAnswer, disabled, label
   const autoFocusOk = useAutoFocus()
   const options = item?.options ?? []
   const rec = recommendedOption(item)
+  const shaped = isShaped(item)
   const matches = options.some((o) => o.label === answer)
   // typed text that is no option opens the field at once (a saved draft, "Write my own")
   const [other, setOther] = useState(() => answer.trim() !== '' && !matches)
@@ -44,7 +48,7 @@ export function QuestionOptions({ index, item, answer, onAnswer, disabled, label
                 aria-pressed={selected}
                 disabled={disabled}
                 data-testid={`option-${index}-${o.id}`}
-                data-recommended={recommended || undefined}
+                data-recommended={(!shaped && recommended) || undefined}
                 onClick={() => { setOther(false); onAnswer(o.label) }}
                 className={cn(
                   'flex min-h-11 w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm ring-1 ring-inset outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
@@ -54,15 +58,17 @@ export function QuestionOptions({ index, item, answer, onAnswer, disabled, label
                 <span aria-hidden className={cn('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', selected ? 'border-foreground bg-foreground text-background' : 'border-input')}>
                   {selected && <CheckIcon className="size-3" />}
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="font-medium break-words">{o.label}</span>
-                    {recommended && (
-                      <span data-testid={`recommended-${index}`} className="rounded-full bg-brand/10 px-1.5 py-0.5 text-[10px] font-medium text-brand">Recommended</span>
-                    )}
+                {shaped ? <AnswerText option={o} /> : (
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-medium break-words">{o.label}</span>
+                      {recommended && (
+                        <span data-testid={`recommended-${index}`} className="rounded-full bg-brand/10 px-1.5 py-0.5 text-[10px] font-medium text-brand">Recommended</span>
+                      )}
+                    </span>
+                    {o.description && <span className="mt-0.5 block text-xs text-muted-foreground">{o.description}</span>}
                   </span>
-                  {o.description && <span className="mt-0.5 block text-xs text-muted-foreground">{o.description}</span>}
-                </span>
+                )}
               </button>
             )
           })}
@@ -96,6 +102,12 @@ export function QuestionOptions({ index, item, answer, onAnswer, disabled, label
           data-testid={`answer-${index}`}
           className="max-h-64 min-h-16 bg-background md:text-sm"
         />
+      )}
+      {shaped && item && (
+        <div className="space-y-1 pt-1">
+          <ChangeLine item={item} testId={`change-${index}`} />
+          <PickLine item={item} testId={`pick-${index}`} />
+        </div>
       )}
     </div>
   )

@@ -12,6 +12,7 @@ import type { AnswerReviewRequest, StepReview } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { RunReviewCard } from './card/RunReviewCard'
 import { QuestionOptions, recommendedOption } from './QuestionOptions'
+import { isShaped, QuestionCard, QuestionContext } from './QuestionText'
 import { defaultPicks, toChoices, WebHostChoices, type WebPick } from './WebHostChoices'
 import { useReviewActions, type ReviewResult } from './hooks'
 import { StepTimePanel } from './StepTimePanel'
@@ -205,7 +206,7 @@ function NoChange({ review, choice, onChoose, disabled }: { review: StepReview; 
   return (
     <div className="space-y-4" data-testid="review-no-change">
       <section aria-labelledby="review-no-change-headline" className="space-y-1.5">
-        <h3 id="review-no-change-headline" className="text-sm font-medium">The Coder changed nothing for these findings, and the check confirmed them</h3>
+        <h3 id="review-no-change-headline" className="text-sm font-medium">The Coder changed nothing for these findings (confirmed, or raised again on the same code)</h3>
         <ul className="list-disc space-y-1 rounded-lg border bg-card py-2.5 pr-3 pl-7 text-sm" data-testid="review-reasons">
           {(review.reasons ?? []).map((r, i) => <li key={i}>{r}</li>)}
         </ul>
@@ -325,6 +326,12 @@ export function ReviewAnswers({ review, output }: { review: StepReview; output?:
                 <span className="font-mono text-xs text-muted-foreground tabular-nums">{i + 1}.</span>
                 <div className="min-w-0 flex-1"><MarkdownPreview source={q} /></div>
               </div>
+              {isShaped(review.question_items?.[i]) && (
+                <details className="group text-xs" data-testid={`review-whole-question-${i}`}>
+                  <summary className="flex min-h-9 cursor-pointer items-center text-muted-foreground underline-offset-2 hover:underline">Show the whole question</summary>
+                  <QuestionCard item={review.question_items![i]} className="pt-1.5" />
+                </details>
+              )}
               <div className="rounded-md bg-muted/60 px-2.5 py-1.5">
                 {review.answers[i]?.trim() ? <MarkdownPreview source={review.answers[i]} /> : <p className="text-xs text-muted-foreground italic">No answer</p>}
               </div>
@@ -468,7 +475,37 @@ function ReviewFormBody({
     }
   }
 
+  const shapedQuestions = review.kind === 'questions' && !!review.question_items?.some((q) => isShaped(q))
+  // #1474: with the shape of a question the recommendation comes last, so the manager's card, "Accept all recommended"
+  // and the skip hint come after the questions; an old question keeps them on top
+  const aside = (
+    <>
+      {(review.kind === 'not_done' || review.kind === 'questions') && !stale && (
+        <RunReviewCard repo={repo} number={number} ticket={ticket} seq={seq} onSend={sendBack} onApplied={settle} />
+      )}
+      {review.kind === 'questions' && recommendedCount > 0 && (
+        <div className="space-y-1.5" data-testid="accept-all">
+          <Button type="button" variant="outline" className="w-full max-md:h-11 sm:w-auto" disabled={stale || busy} onClick={() => void acceptAll()} data-testid="accept-all-recommended">
+            <CheckCheckIcon /> Accept all recommended
+          </Button>
+          {recommendedCount < review.questions.length && (
+            <p className="text-xs text-muted-foreground" data-testid="accept-all-hint">
+              {review.questions.length - recommendedCount} of {review.questions.length} questions have no recommendation: answer them, then send.
+            </p>
+          )}
+        </div>
+      )}
+      {draftSeeded && (
+        <p className="text-xs text-muted-foreground" data-testid="review-draft-note">Prefilled from the manager’s draft: it is in the first answer only. Edit it or move it to the question it belongs to.</p>
+      )}
+      {canSkip(review.kind, review.question_items) && (
+        <p className="text-xs text-muted-foreground" data-testid="review-skip-hint">Leave an answer empty to skip it: the Planner chooses.</p>
+      )}
+    </>
+  )
+
   const sheet = layout === 'sheet'
+  const moveLinks = shapedQuestions && sheet // #1474: on a phone the links go to the end of the scroll area, so the first answer fits the screen
   const body = (
     finished ? (
       <ReviewAnswers review={review} output={output} />
@@ -485,47 +522,40 @@ function ReviewFormBody({
             <p><span className="font-medium">Already answered.</span> <span className="text-muted-foreground">Someone replied first (on GitHub or in another tab). The run is continuing.</span></p>
           </div>
         )}
-        {(review.kind === 'not_done' || review.kind === 'questions') && !stale && (
-          <RunReviewCard repo={repo} number={number} ticket={ticket} seq={seq} onSend={sendBack} onApplied={settle} />
-        )}
         {review.kind === 'environment' && <EnvironmentDiagnosis review={review} linkSettings />}
-        {review.kind === 'questions' && recommendedCount > 0 && (
-          <div className="space-y-1.5" data-testid="accept-all">
-            <Button type="button" variant="outline" className="w-full max-md:h-11 sm:w-auto" disabled={stale || busy} onClick={() => void acceptAll()} data-testid="accept-all-recommended">
-              <CheckCheckIcon /> Accept all recommended
-            </Button>
-            {recommendedCount < review.questions.length && (
-              <p className="text-xs text-muted-foreground" data-testid="accept-all-hint">
-                {review.questions.length - recommendedCount} of {review.questions.length} questions have no recommendation: answer them, then send.
-              </p>
-            )}
-          </div>
-        )}
-        {draftSeeded && (
-          <p className="text-xs text-muted-foreground" data-testid="review-draft-note">Prefilled from the manager’s draft: it is in the first answer only. Edit it or move it to the question it belongs to.</p>
-        )}
-        {canSkip(review.kind, review.question_items) && (
-          <p className="text-xs text-muted-foreground" data-testid="review-skip-hint">Leave an answer empty to skip it: the Planner chooses.</p>
-        )}
+        {!shapedQuestions && aside}
         {review.kind === 'questions' ? (
-          <ol className="space-y-5" aria-label="Questions">
-            {review.questions.map((qn, i) => (
-              <li key={i} className="space-y-2">
-                <div className="flex gap-2">
+          <>
+            <ol className="space-y-5" aria-label="Questions">
+              {review.questions.map((qn, i) => {
+                const item = review.question_items?.[i]
+                const number = (
                   <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full bg-muted font-mono text-[11px] font-medium text-muted-foreground tabular-nums" aria-hidden>{i + 1}</span>
-                  <div className="min-w-0 flex-1 text-sm" id={`${formId}-q${i}`}><MarkdownPreview source={qn} /></div>
-                </div>
-                <QuestionOptions
-                  index={i}
-                  item={review.question_items?.[i]}
-                  answer={draft.answers[i] ?? ''}
-                  onAnswer={(a) => update({ ...draft, answers: draft.answers.map((x, j) => (j === i ? a : x)) })}
-                  disabled={stale}
-                  labelledBy={`${formId}-q${i}`}
-                />
-              </li>
-            ))}
-          </ol>
+                )
+                return (
+                  <li key={i} className="space-y-2">
+                    {isShaped(item) ? (
+                      <QuestionContext item={item} index={i} questionId={`${formId}-q${i}`} lead={number} />
+                    ) : (
+                      <div className="flex gap-2">
+                        {number}
+                        <div className="min-w-0 flex-1 text-sm" id={`${formId}-q${i}`}><MarkdownPreview source={qn} /></div>
+                      </div>
+                    )}
+                    <QuestionOptions
+                      index={i}
+                      item={item}
+                      answer={draft.answers[i] ?? ''}
+                      onAnswer={(a) => update({ ...draft, answers: draft.answers.map((x, j) => (j === i ? a : x)) })}
+                      disabled={stale}
+                      labelledBy={`${formId}-q${i}`}
+                    />
+                  </li>
+                )
+              })}
+            </ol>
+            {shapedQuestions && aside}
+          </>
         ) : review.kind === 'ticket_changed' ? (
           <TicketChanged review={review} choice={draft.answers[0] ?? ''} onChoose={(v) => update({ ...draft, answers: [v] })} disabled={stale} />
         ) : review.kind === 'overlap' ? (
@@ -596,6 +626,16 @@ function ReviewFormBody({
             />
           </div>
         )}
+        {moveLinks && (
+          <div className="space-y-1 sm:hidden" data-testid="review-links-end">
+            <p className="text-xs text-muted-foreground" data-testid="review-backlog-hint-end">Back to Triage removes the board; the ticket goes to the Triage page.</p>
+            {githubUrl && (
+              <a href={githubUrl} target="_blank" rel="noreferrer noopener" data-testid="review-github-end" className={cn(buttonVariants({ variant: 'link' }), 'h-10 w-full justify-center text-muted-foreground')}>
+                Reply on GitHub instead <ExternalLinkIcon className="size-3" />
+              </a>
+            )}
+          </div>
+        )}
       </div>
     )
   )
@@ -650,9 +690,9 @@ function ReviewFormBody({
         <Button variant="outline" className="max-md:h-11 max-sm:px-2 sm:border-transparent sm:bg-transparent sm:shadow-none" onClick={() => setConfirm('backlog')} disabled={busy} data-testid="review-backlog">
           <InboxIcon /> Back to Triage
         </Button>
-        <p className="col-span-2 text-xs text-muted-foreground sm:order-last sm:w-full" data-testid="review-backlog-hint">Back to Triage removes the board; the ticket goes to the Triage page.</p>
+        <p className={cn('col-span-2 text-xs text-muted-foreground sm:order-last sm:w-full', moveLinks && 'max-sm:hidden')} data-testid="review-backlog-hint">Back to Triage removes the board; the ticket goes to the Triage page.</p>
         {githubUrl && (
-          <a href={githubUrl} target="_blank" rel="noreferrer noopener" data-testid="review-github" className={cn(buttonVariants({ variant: 'link' }), 'col-span-2 h-10 justify-center text-muted-foreground sm:ml-auto sm:h-9 sm:justify-start')}>
+          <a href={githubUrl} target="_blank" rel="noreferrer noopener" data-testid="review-github" className={cn(buttonVariants({ variant: 'link' }), 'col-span-2 h-10 justify-center text-muted-foreground sm:ml-auto sm:h-9 sm:justify-start', moveLinks && 'max-sm:hidden')}>
             Reply on GitHub instead <ExternalLinkIcon className="size-3" />
           </a>
         )}

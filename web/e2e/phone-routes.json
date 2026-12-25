@@ -369,13 +369,27 @@
     },
     {
       "pattern": "/r/:repo/runs/:ticket/:seq",
-      "url": "/r/alpha/runs/70/1",
+      "url": "/r/alpha/runs/75/1",
+      "also": [
+        {
+          "label": "a finished run with every step kind",
+          "url": "/r/alpha/runs/70/1",
+          "expect": "[data-testid=\"run-header\"]"
+        }
+      ],
       "area": "run",
       "tabBar": true,
       "featureDirs": [
         "web/src/features/runs/"
       ],
       "opens": [
+        {
+          "label": "Answer the question with four answers (#1474)",
+          "click": [
+            "[data-testid=\"run-answer\"]"
+          ],
+          "expect": "[data-testid=\"review-panel\"]"
+        },
         {
           "label": "Cancel the run",
           "click": [
@@ -592,6 +606,36 @@
           "label": "the form of a repeat",
           "url": "/r/alpha/lab/new?repeat=65",
           "expect": "#repeat-note"
+        },
+        {
+          "label": "a draft with the facts before approval",
+          "url": "/r/alpha/lab/68",
+          "expect": "[data-testid=\"lab-before\"]"
+        },
+        {
+          "label": "a question that is being answered",
+          "url": "/r/alpha/lab/new?ask=run1",
+          "expect": "[data-testid=\"ask-waiting\"]"
+        },
+        {
+          "label": "a question that needs a block that is missing",
+          "url": "/r/alpha/lab/new?ask=miss1",
+          "expect": "[data-testid=\"ask-missing\"]"
+        },
+        {
+          "label": "a question that cannot be tested",
+          "url": "/r/alpha/lab/new?ask=cant1",
+          "expect": "[data-testid=\"ask-cannot\"]"
+        },
+        {
+          "label": "a question that failed",
+          "url": "/r/alpha/lab/new?ask=fail1",
+          "expect": "[data-testid=\"ask-form\"]"
+        },
+        {
+          "label": "a plan the form cannot hold",
+          "url": "/r/alpha/lab/new?ask=plan1",
+          "expect": "[data-testid=\"ask-facts\"]"
         }
       ],
       "area": "rest",

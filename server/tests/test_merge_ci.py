@@ -649,13 +649,36 @@ def test_the_phone_audit_is_required_a_failure_fails_test_and_a_skip_does_not():
     gate = next(s for s in test["steps"] if s.get("name") == "Gate")["run"]
     assert '*" failure "*|*" cancelled "*) echo "a job failed or was cancelled"; exit 1' in gate
     assert gate.count("exit 1") == 1 and "skipped" in gate and "exit 1" not in gate.split("skipped")[1].split("esac")[0]
-    # an engine job that did not succeed (failed, cancelled, timed out) fails the audit, whatever its reports say
-    verdict = next(s for s in audit["steps"] if s.get("name") == "Fail when an engine job did not succeed")
+    # a part job that did not succeed (failed, cancelled, timed out) fails the audit, whatever its reports say
+    verdict = next(s for s in audit["steps"] if s.get("name") == "Fail when a part job did not succeed")
     assert verdict["if"] == "always()" and "needs.phone-audit-run.result" in verdict["env"]["RUN_RESULT"] and "exit 1" in verdict["run"]
-    assert run["timeout-minutes"] == 40
-    # its own ports and folder per engine, never the 8790 a local e2e run uses
-    env = next(s for s in run["steps"] if s.get("name") == "Run the phone audit")["env"]
-    assert "PHONE_AUDIT_PORT" in env and "PHONE_AUDIT_ROOT" in env and "8790" not in env["PHONE_AUDIT_PORT"]  # flaky-ok: one workflow field, not a dump
+
+
+def test_the_webkit_audit_runs_in_three_parallel_parts_with_their_own_ports_and_a_limit_that_leaves_room():
+    """#1481: Chromium and three WebKit parts, one iPhone size per part (`PHONE_AUDIT_SIZES`), one report per part, one required `phone-audit` check."""
+    wf = ci_workflow()
+    run, audit = wf["jobs"]["phone-audit-run"], wf["jobs"]["phone-audit"]
+    parts = run["strategy"]["matrix"]["include"]
+    assert [p["name"] for p in parts] == ["chromium", "webkit 1", "webkit 2", "webkit 3"]
+    assert run["name"] == "phone-audit-run (${{ matrix.name }})" and run["strategy"]["fail-fast"] is False
+    webkit = [p for p in parts if p["engine"] == "webkit"]
+    assert [p["sizes"] for p in webkit] == ["iphone-closed", "iphone-open", "iphone-open-portrait"]
+    assert [("rules" in p["projects"]) for p in webkit] == [True, False, False]  # the rules' tests run once
+    assert all(p["limit"] <= 20 for p in webkit) and run["timeout-minutes"] == "${{ matrix.limit }}"
+    ports = [int(p["port"]) for p in parts]
+    assert len(set(ports)) == 4 and 8790 not in ports
+    assert all(abs(a - b) >= 2 for a in ports for b in ports if a != b)  # the toggles server takes the next port
+    assert len({p["artifact"] for p in parts}) == 4
+    step = next(s for s in run["steps"] if s.get("name") == "Run the phone audit")
+    assert "--shard" not in step["run"] and step["env"]["PHONE_AUDIT_SIZES"] == "${{ matrix.sizes }}" and step["env"]["PHONE_AUDIT_PORT"] == "${{ matrix.port }}"
+    assert "${{ matrix.artifact }}" in step["env"]["PHONE_AUDIT_ROOT"]
+    # the one job `phone-audit` reads every part's report, merges them and uploads the merged one
+    env = audit["env"]["REPORTS"]
+    for p in parts:
+        assert f"phone-audit-{p['artifact']}/report.json" in env
+    assert any(s.get("with", {}).get("name") == "phone-audit-report" for s in audit["steps"])
+    check = next(s for s in audit["steps"] if s.get("name") == "Fail when a part failed or left no report")
+    assert "--check $REPORTS" in check["run"]
 
 
 SHARD_1 = (DATA / "junit_shard_1.xml").read_text()  # test_race failed once, then passed (a flake)

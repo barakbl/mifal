@@ -1,0 +1,225 @@
+openapi: 3.1.0
+info:
+  title: Ask the Lab in plain words (#1462)
+  version: 1.0.0
+  description: >
+    A person asks a question; one agent without tools drafts a Trial, says which block is missing, or says why the question cannot be
+    tested. The agent only writes an answer in a fixed format; nothing is saved, submitted or approved here. A question is a small job
+    kept in memory on the repo's runtime (the last 5): POST answers 202, then GET is polled. One question costs at most $0.50; the cost
+    is shown and counts in no experiment's budget. Every route answers 404 `feature_off` while the toggle mifal-1384-lab is off.
+paths:
+  /api/repos/{repo}/lab/ask:
+    post:
+      summary: Ask one question. A person only (a mifal agent gets 403 agent_refused)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LabAskRequest'}
+            example: {question: 'do brain notes help the Planner?'}
+      responses:
+        '202':
+          description: The question runs; poll it
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LabAsk'}
+              example: {id: a1b2c3d4e5, state: running, question: 'do brain notes help the Planner?', started: '2026-12-25T10:00:00+00:00', finished: null, cost_usd: 0, max_usd: 0.5, result: null, code: null, error: ''}
+        '403':
+          description: A mifal agent may not ask (reason agent_refused)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: The Lab is off (reason feature_off)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: Another question is still running, or the Claude usage limit is in effect (the line says when to ask again)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: another question is still running. next: wait for it, or cancel it', reason: lab_refused}
+        '422':
+          description: The question is missing, not text, empty, longer than 1000 characters, or the body has another key
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: The runtime is off (reason runtime_off)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/repos/{repo}/lab/ask/{ask_id}:
+    get:
+      summary: One question - running, then done, failed or cancelled. Open to agents
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: ask_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The question
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LabAsk'}
+        '404':
+          description: The Lab is off, or no such question (mifal was restarted, or it is older than the last 5)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/repos/{repo}/lab/ask/{ask_id}/cancel:
+    post:
+      summary: Stop a running question now. A person only. A question that ended stays as it is
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: ask_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The question (state cancelled; part of its cost may be spent)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LabAsk'}
+        '403':
+          description: A mifal agent may not cancel (reason agent_refused)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: The Lab is off, or no such question
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/repos/{repo}/lab/experiments/{experiment_id}:
+    get:
+      summary: One experiment; a complete draft of a Trial of the Planner gains `before` (additive)
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: experiment_id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Only the added part is described
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  before:
+                    oneOf:
+                      - {$ref: '#/components/schemas/LabBefore'}
+                      - {type: 'null'}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string, description: 'One line: error: ... next: ...'}
+        reason: {type: string}
+    LabAskRequest:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: {type: string, minLength: 1, maxLength: 1000}
+    LabAsk:
+      type: object
+      required: [id, state, question, started, cost_usd, max_usd]
+      properties:
+        id: {type: string}
+        state: {type: string, enum: [running, done, failed, cancelled]}
+        question: {type: string}
+        started: {type: string}
+        finished: {type: [string, 'null']}
+        cost_usd: {type: number, description: 'What the model calls of this question cost; in no experiment''s budget'}
+        max_usd: {type: number, const: 0.5}
+        result: {oneOf: [{$ref: '#/components/schemas/LabAskResult'}, {type: 'null'}], description: 'Set when state is done'}
+        code:
+          type: [string, 'null']
+          enum: [agent_failed, draft_refused, cost_limit, usage_limit, cancelled, null]
+          description: 'Why a question ended without an answer. draft_refused: the draft broke a rule twice. cost_limit: the repair would not fit $0.50, or the call reached its limit'
+        error: {type: string, description: 'The error: ... next: ... line of a question that did not end with an answer'}
+    LabAskResult:
+      type: object
+      required: [answer]
+      properties:
+        answer: {type: string, enum: [draft, missing_block, cannot_test]}
+        plan:
+          type: [object, 'null']
+          description: 'The checked plan, every field of POST /lab/experiments (mode, source, step, question, background, h1, h0, change, main_measure, side_measures, min_difference, tickets, looks, budget_usd). Null for cannot_test. For missing_block it is the nearest test that is possible'
+        sides: {oneOf: [{$ref: '#/components/schemas/LabSides'}, {type: 'null'}], description: 'Both sides with model ids and efforts resolved'}
+        why:
+          type: object
+          description: A short reason in plain words for each part
+          properties:
+            blocks: {type: string}
+            h1: {type: string}
+            h0: {type: string}
+            min_difference: {type: string}
+            tickets: {type: string}
+            budget: {type: string}
+        before: {oneOf: [{$ref: '#/components/schemas/LabBefore'}, {type: 'null'}]}
+        warnings: {type: array, items: {type: string}, description: 'For example more tickets than the bench can give now, reserve included'}
+        missing:
+          oneOf:
+            - type: object
+              required: [block, why]
+              properties:
+                block: {type: string}
+                why: {type: string}
+            - {type: 'null'}
+          description: Only for missing_block
+        ticket:
+          oneOf:
+            - type: object
+              required: [title, body]
+              properties:
+                title: {type: string}
+                body: {type: string, description: 'Written by the server from a fixed template, redacted, with no working @mention'}
+            - {type: 'null'}
+          description: 'Only for missing_block: the text of the ticket the owner may open (nothing is opened here)'
+        reason: {type: string, description: 'Only for cannot_test: why it cannot be repeated or counted'}
+        explore_note: {type: string, description: 'Only for cannot_test: that Explore may help, and whether it can run yet'}
+    LabSide:
+      type: object
+      additionalProperties: true
+      properties:
+        model: {type: [string, 'null']}
+        effort: {type: [string, 'null']}
+    LabSides:
+      type: object
+      required: [a, b]
+      properties:
+        a: {$ref: '#/components/schemas/LabSide'}
+        b: {$ref: '#/components/schemas/LabSide'}
+    LabBefore:
+      type: object
+      description: What the owner should know before a draft is sent for approval. Every word comes from the server
+      required: [power_text, count, trials_text]
+      properties:
+        estimate: {type: [object, 'null'], description: 'The estimate of the Trial (usd, hours, sides, text), as in docs/api/1388-lab-trial'}
+        budget_usd: {type: [number, 'null']}
+        power: {type: [number, 'null'], description: 'The chance (0 to 1) that a real difference of the chosen size is found; null with the reason in power_text'}
+        power_text: {type: string}
+        count:
+          type: object
+          required: [counted, with_difference, expected_false, text]
+          properties:
+            counted: {type: integer}
+            with_difference: {type: integer}
+            expected_false: {type: number}
+            text: {type: string}
+            chance_text: {type: string}
+        trials_text: {type: string}
+        earlier:
+          oneOf:
+            - type: object
+              required: [id, state, text]
+              properties:
+                id: {type: integer}
+                state: {type: string}
+                verdict: {type: [string, 'null']}
+                question: {type: string}
+                text: {type: string}
+            - {type: 'null'}

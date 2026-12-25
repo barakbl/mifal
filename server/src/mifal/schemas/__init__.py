@@ -630,6 +630,8 @@ from .run_steps import ReviewDepth as ReviewDepth
 from .runs import RunDetail as RunDetail
 from .run_refs import RunError as RunError
 from .runs import RunEvent as RunEvent
+from .runs import CiOpenFailure as CiOpenFailure
+from .runs import CiRerunNote as CiRerunNote
 from .runs import RunRecord as RunRecord
 from .run_refs import RunRef as RunRef
 from .runs import RunSummary as RunSummary
@@ -1082,6 +1084,14 @@ from .lab import LabJob as LabJob
 from .lab import LabJobs as LabJobs
 from .lab import LabList as LabList
 from .lab import LabListItem as LabListItem
+from .lab_ask import LabAsk as LabAsk
+from .lab_ask import LabAskMissing as LabAskMissing
+from .lab_ask import LabAskRequest as LabAskRequest
+from .lab_ask import LabAskResult as LabAskResult
+from .lab_ask import LabAskTicket as LabAskTicket
+from .lab_ask import LabBefore as LabBefore
+from .lab_ask import LabBeforeCount as LabBeforeCount
+from .lab_ask import LabBeforeEarlier as LabBeforeEarlier
 from .lab_trial import LabBlockChange as LabBlockChange
 from .lab_trial import LabBlockMeasure as LabBlockMeasure
 from .lab_trial import LabBlocks as LabBlocks

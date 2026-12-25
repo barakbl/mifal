@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .. import autonomy_plan, claude_memory, ticket_questions
+from .. import autonomy_plan, claude_memory, question_shape, ticket_questions
 from ..config import Project
 from ..schemas.context import PromptSection
 from ..schemas import (
@@ -112,8 +112,12 @@ class BriefContext:
     stopped: Stopped | None = None
     #: #1392 (planner steps): the time limit in seconds of the shortest Coder step of the workflow (0 = no Coder)
     coder_timeout_s: int = 0
+    #: #1481 (coder steps): the rendered `## CI failures` section ("" = nothing open)
+    ci_failures: str = ""
     #: reviewers, second and later rounds: this reviewer's findings from its previous round
     previous_findings: list[Finding] = field(default_factory=list)
+    #: reviewers, re-review after a Coder round that committed nothing: what the Coder said (#1485)
+    coder_answer: str = ""
     #: issue #120 (planner steps): the ticket form's "Behind a toggle" value (auto, yes, no)
     toggle_mode: str = "auto"
     #: issue #180 (planner steps): why this repo's tickets get no toggle yet (its toggle service is not connected)
@@ -401,13 +405,15 @@ def _planner_contract(ctx: BriefContext) -> str:
     if "ask" in options:
         lines.append(
             f"- `ask`: ask the person up to {MAX_PLANNER_QUESTIONS} questions in `questions` when the issue is "
-            "ambiguous or you need information you cannot get. Each question is `{id, question, options: [{id, label, "
-            "description}], recommended}` with 2 to 4 options (free text is always allowed too) and the id of the "
-            "option you recommend. The run waits for their answer, then you plan again."
+            "ambiguous or you need information you cannot get. Each question is `{id, where_we_are, what, why_matters, "
+            "question, options: [{id, label, you_get, catch}], recommended, recommended_why, reversible, change_note}` "
+            "with 2 to 4 options (free text is always allowed too). " + question_shape.PARTS_TEXT + " At autonomy 1 and "
+            "2 the question of a decision is written in that decision's `ask`: set `next` to `ask` and leave `questions` "
+            "empty for those. The run waits for their answer, then you plan again."
         )
     if len(options) > 1:
         lines += ["", "Still write your plan so far to `plan.md` when you choose research or ask."]
-    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _coder_tip_planning(ctx.tip_rules), "", _files_planning(), "", _decisions_planning(), "", _contract_planning()]
+    lines += ["", _toggle_planning(ctx), "", _overlap_planning(ctx), "", _coder_tip_planning(ctx.tip_rules), "", _files_planning(), "", _decisions_planning("ask" in options), "", _contract_planning()]
     lines += ["", _autonomy_planning(ctx)]
     if ctx.coder_timeout_s > 0:
         lines += ["", _coder_limit_planning(ctx.coder_timeout_s)]
@@ -423,7 +429,7 @@ def _coder_limit_planning(timeout_s: int) -> str:
     )
 
 
-def _decisions_planning() -> str:
+def _decisions_planning(ask_allowed: bool = False) -> str:
     """Planner rule for the `decisions` field of the structured result (issue #621)."""
     return (
         "Set `decisions` to every decision a reviewer would want to see, not trivia: data shape, API shape, transport, "
@@ -432,8 +438,12 @@ def _decisions_planning() -> str:
         "`title` (one line, e.g. \"Retry of POST /issues/batch\"), `choice`, `alternatives` (1 to 3 short lines), "
         "`reason`, `question` (only for a question of the ticket: its exact text), `risk` (`low`, `medium` or `high`; `high` = a migration, data loss, security, breaking a public "
         "API or a large blast radius), `reversible` (true or false) and `kind` (`product` = a decision the ticket "
-        "should have made, `technical`). The Coder implements them as fixed and does not re-decide. On a re-plan, "
-        "keep the earlier decisions (listed in `## Earlier decisions`) unless the feedback changes them."
+        "should have made, `technical`). " + (
+            "When the owner will be asked about a decision (autonomy 1 and 2), also set `ask`: its question in the shape "
+            "of a question (never the title). " if ask_allowed else ""
+        ) + "The Coder implements them as fixed "
+        "and does not re-decide. On a re-plan, keep the earlier decisions (listed in `## Earlier decisions`) unless the "
+        "feedback changes them."
     )
 
 
@@ -488,7 +498,9 @@ def _ticket_questions_section(ctx: BriefContext) -> str:
     if asked:
         lines += [
             "", "Open. Ask each one with `next` = `ask`, at every autonomy level: one entry in `questions` per line with "
-            "its `id` as written here, 2 to 4 `options` and your `recommended` choice. Do not decide them yourself:", *asked,
+            "its `id` as written here, written as a real question that ends with a question mark and has the shape of a "
+            "question (where we are, what, why it matters, 2 to 4 `options` with `you_get` and `catch`, your `recommended` "
+            "choice and `recommended_why`). Do not decide them yourself:", *asked,
         ]
     return "\n".join(lines)
 
@@ -1041,6 +1053,20 @@ def _phone_result_section(ctx: BriefContext) -> str:
     )
 
 
+def _coder_answer_section(ctx: BriefContext) -> str:
+    """#1485: the Coder answered the findings and changed nothing ("the picture is wrong, the code is right"): the next review
+    reads that answer and checks it, with the new pictures or the code, before it raises the finding again."""
+    if ctx.role != "reviewer" or not ctx.previous_findings or not ctx.coder_answer.strip():
+        return ""
+    return (
+        "## The Coder's answer\n\nThe Coder worked on your findings and committed nothing. It said:\n\n"
+        + ctx.coder_answer.strip()
+        + "\n\nCheck this answer before you raise a finding again: look at the new pictures (if any) or read the code, and say "
+        "in your summary what you checked. If the answer is right, do not report the finding. If it is wrong, say why "
+        "(file and line) in the finding."
+    )
+
+
 def _phone_section(ctx: BriefContext) -> str:
     """The UI and UX reviewers' phone contact sheet of the pages the diff touches (#735); see `phone_audit`."""
     from .. import phone_audit
@@ -1588,7 +1614,8 @@ def _review_text(step: StepRecord) -> str:
             item = r.question_items[i - 1] if i - 1 < len(r.question_items) else None
             if item is not None and a:
                 a = autonomy_plan.label_of(item, a)  # an option id becomes its label
-            lines.append(f"{i}. {q.strip()}\n   Answer: {a or '(no answer)'}")
+            about = f"\n   (about: {item.about})" if item is not None and item.about and item.about.strip() != q.strip() else ""
+            lines.append(f"{i}. {q.strip()}{about}\n   Answer: {a or '(no answer)'}")
         if note:
             lines += ["", f"Additional note from the person: {note}"]
         return "\n".join(lines)
@@ -2049,6 +2076,7 @@ def build_brief(ctx: BriefContext) -> Brief:
             ("phone_result", "Phone audit result", "runtime", _phone_result_section(ctx)),
             ("design", "Design", "runtime", _design_section(ctx)),
             ("phone", "Phone audit", "runtime", _phone_section(ctx)),
+            ("coder_answer", "The Coder's answer", "runtime", _coder_answer_section(ctx)),
             ("missing_rows", "Missing rows", "runtime", _missing_rows_section(ctx)),
             ("missing_pictures", "Missing pictures", "runtime", _missing_pictures_section(ctx)),
             ("step", "Your step", "runtime", _step_section(ctx)),
@@ -2057,6 +2085,7 @@ def build_brief(ctx: BriefContext) -> Brief:
     else:
         tail_t = [
             ("findings", "Findings to fix", "findings", requested),
+            ("ci_failures", "CI failures", "ci", ctx.ci_failures.strip()),
             ("failure_notes", "Notes that match this failure", "brain", failure_notes_section(ctx.failure_notes)),
             ("previous_review", "Your previous review", "findings", previous),
             ("feedback", "Feedback", "runtime", _feedback_section(ctx.feedback)),

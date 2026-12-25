@@ -93,6 +93,7 @@ export interface StepRecord {
   ci_checks?: number[]
   ci_reran?: boolean
   ci_flaky?: string[]
+  ci_early?: boolean
   check_source?: CheckSource | null
   failure_category?: StepFailureCategory | null
   baseline?: BaselineRef | null

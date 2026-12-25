@@ -12,13 +12,13 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import tree_env
 from .phone_audit import _free_port, _kill_group
 from .runtime import spec_review, spec_shots
 
@@ -108,10 +108,14 @@ def free_port(avoid: set[int]) -> int:
     raise OSError("no free local port for the check's app")
 
 
-def isolated_env(scratch: Path, shots: Path | None = None, environ: dict[str, str] | None = None) -> dict[str, str]:
+def isolated_env(
+    scratch: Path, shots: Path | None = None, environ: dict[str, str] | None = None, tree: Path | None = None,
+) -> dict[str, str]:
     """The environment of the spec run and of the walk's app: that of this process without anything of the running
     service (every `MIFAL_*`, `PHONE_AUDIT_*`, `E2E_*`, and any value that names its port), then a port pair, a home
-    folder and the shots folder of its own. `OSError` when no port or folder can be made: the check does not start."""
+    folder and the shots folder of its own. `OSError` when no port or folder can be made: the check does not start.
+    With `tree` (the checkout that is checked) `uv run mifal` runs that tree's server code in an environment of its own
+    (`tree_env`, #1485), never the service's; `TreeEnvError` when that cannot be made or loads other code."""
     source = os.environ if environ is None else environ
     avoid = service_ports(source)
     env = {
@@ -124,9 +128,11 @@ def isolated_env(scratch: Path, shots: Path | None = None, environ: dict[str, st
     root.mkdir(parents=True, exist_ok=True)
     env.update({
         "PHONE_AUDIT_PORT": str(app), "PHONE_AUDIT_ROOT": str(root), "E2E_TOGGLES_PORT": str(toggles),
-        # `uv run mifal ...` in the playwright config: this python, no sync of the lock of another tree
-        "UV_PROJECT_ENVIRONMENT": sys.prefix, "UV_NO_SYNC": "1",
     })
+    if tree is not None:
+        made = tree_env.tree_env(tree, scratch, env)
+        env = made.env
+        tree_env.apply_expect(env, made)
     if shots is not None:
         shots.mkdir(parents=True, exist_ok=True)
         env[spec_review.SHOTS_ENV] = str(shots)
@@ -179,9 +185,11 @@ def run_specs(root: Path, specs: list[str], shots: Path, timeout_s: float) -> Sp
     scratch = Path(tempfile.mkdtemp(prefix="mifal-design-check-"))
     try:
         try:
-            env = isolated_env(scratch, shots)
+            env = isolated_env(scratch, shots, tree=root)
         except OSError as exc:
             return _could_not(f"no isolated app could be made: {exc}", specs=specs)
+        except tree_env.TreeEnvError as exc:
+            return _could_not(f"the app's server code is not the tree's: {exc}", specs=specs)
         if not (cwd / "node_modules").is_dir():
             try:
                 install = INSTALLER(["npm", "ci"], cwd=cwd, env=env, timeout=WEB_INSTALL_TIMEOUT_S)

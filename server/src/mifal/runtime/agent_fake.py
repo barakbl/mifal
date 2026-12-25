@@ -789,6 +789,33 @@ def _daily_default(req: AgentRequest) -> _Base:
     return _Base(text="", structured={"report": f"Fake report: work {mid}goes on as planned.", "blockers": "", "next": "Keep going."})
 
 
+def _lab_ask_default(req: AgentRequest) -> _Base:
+    """The answer to a question of the Lab (#1462). Markers in the question steer it: `[fake:missing]`, `[fake:cannot]`,
+    `[fake:bad-draft]` (a draft the rules refuse, also after the repair note) and `[fake:fail]`."""
+    prompt = req.prompt
+    if "[fake:fail]" in prompt:
+        return _Base(text="", error="Fake Lab question failure")
+    draft = {
+        "question": "Does high effort name more of the right files than medium effort?", "background": "Nothing known yet.",
+        "change": {"field": "planner_effort", "a": {"model": "sonnet", "effort": "medium"}, "b": {"model": "sonnet", "effort": "high"}},
+        "main_measure": "file_match", "h1": "High effort names more of the right files.", "h0": "Both efforts name the right files equally often.",
+        "min_difference": 0.1, "tickets": 20, "budget_usd": 40.0,
+        "why": {
+            "blocks": "Effort is the one thing that differs.", "h1": "More thinking should help find files.", "h0": "If effort does nothing, nothing differs.",
+            "min_difference": "Ten points is worth a change.", "tickets": "Twenty tickets give a fair look.", "budget": "Covers both sides on every ticket.",
+        },
+    }
+    if "[fake:cannot]" in prompt:
+        out: dict[str, Any] = {"answer": "cannot_test", "reason": "Whether the code feels nice cannot be counted or repeated."}
+    elif "[fake:missing]" in prompt:
+        out = {"answer": "missing_block", "draft": draft, "missing": {"block": "A block that changes the brain notes", "why": "The Lab cannot switch brain notes on or off for the Planner yet."}}
+    else:
+        if "[fake:bad-draft]" in prompt:
+            draft["tickets"] = 5
+        out = {"answer": "draft", "draft": draft}
+    return _Base(text="", structured=out)
+
+
 def _role_default(req: AgentRequest) -> _Base:
     if req.ticket == "lab-try-box":  # the fixed task of `mifal lab try-box` (lab_try.py): a scripted run of it
         from .. import lab_try
@@ -796,6 +823,8 @@ def _role_default(req: AgentRequest) -> _Base:
         return _Base(text=lab_try.FAKE_SUMMARY, tool_calls=lab_try.fake_calls())
     if req.ticket == "daily":
         return _daily_default(req)
+    if req.ticket == "lab-ask":  # a question of `mifal lab ask` (lab_ask.py)
+        return _lab_ask_default(req)
     design = _design_default(req)
     if design is not None:
         return design
@@ -1621,6 +1650,37 @@ def fake_contracts(prompt: str) -> list[dict[str, Any]]:
     return out
 
 
+def _shaped(qid: str, question: str, options: list[tuple[str, str, str, str]], rec: str, **parts: Any) -> dict[str, Any]:
+    """A question in the shape of issue #1474; `options` are (id, label, you_get, catch)."""
+    out: dict[str, Any] = {
+        "id": qid, "where_we_are": parts.pop("where", "A fake ticket is being planned."),
+        "what": parts.pop("what", "The plan has an open point and needs an answer before the Coder starts."),
+        "why_matters": parts.pop("why", "A bad choice here means the work is done twice."),
+        "question": question,
+        "options": [{"id": i, "label": label, "you_get": get, "catch": catch} for i, label, get, catch in options],
+        "recommended": rec, "recommended_why": parts.pop("rec_why", "it is the smallest change."),
+        "reversible": parts.pop("reversible", True), "change_note": parts.pop("note", "it only affects this ticket."),
+    }
+    return out
+
+
+def _four_answers(qid: str = "q1") -> dict[str, Any]:
+    """The example of the ticket: four answers, each with what you get and the catch."""
+    return _shaped(
+        qid, "What should count when a side runs out of turns?",
+        [
+            ("count", "Count it as a result", "an honest test that shows when the limit is too low.", "one unlucky run counts against that side."),
+            ("retry", "Try once more, then count it", "less bad luck in the result.", "it costs more and takes longer."),
+            ("leave", "Leave the ticket out, as today", "only finished plans are compared.", "a limit that is too low looks better than it is."),
+            ("stop", "Stop the whole test", "no money spent on a doubtful result.", "you learn nothing from this test."),
+        ], "count",
+        where="The Lab gets a new test that gives the Planner fewer turns, to see if it still plans well.",
+        what="Sometimes a side runs out of turns before its plan is finished. Today that counts as a technical error, and the ticket is left out.",
+        why="Those are the tickets where the low limit hurts. Without them a bad limit can look good.",
+        rec_why="running out of turns is what this test should find.", note="it only affects new tests.",
+    )
+
+
 def _planner_default(req: AgentRequest, title: str) -> _Base:
     plan = (
         f"## Goal\n\nDeliver: {title}.\n\n## Approach\n\nMake the smallest change that satisfies the "
@@ -1669,7 +1729,10 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
         return _Base(text="", structured=_followups_chat_default(req))
     if "proposal" in (req.output_schema or {}).get("properties", {}):  # the board's "New ticket" chat
         return _Base(text="", structured=_draft_chat_default(req))
-    if not (req.output_schema or {}).get("properties", {}).get("plan_md"):
+    props = (req.output_schema or {}).get("properties", {})
+    if "questions" in props and "plan_md" not in props:  # #1474: the one repair of the questions: nothing better to offer
+        return _Base(text="", structured={"questions": []})
+    if not props.get("plan_md"):
         return _Base(text=plan, tool_calls=calls)
     m = _RISK_RE.search(req.prompt)
     level = m.group(1) if m else "low"
@@ -1683,12 +1746,21 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
             "id": "d1", "title": "Keep the change inside the existing module", "choice": "Extend the module in place",
             "alternatives": ["Add a new module"], "reason": "Smallest diff that satisfies the issue.",
             "risk": "low", "reversible": True, "kind": "technical",
+            "ask": _shaped("d1", "Where should the change live?", [
+                ("o1", "Extend the module in place", "the smallest diff.", "the module grows."),
+                ("o2", "Add a new module", "a clean place for the new code.", "more files to read and keep."),
+            ], "o1"),
         },
         {
             "id": "d2", "title": "Behaviour when the input is empty", "choice": "Show an empty state, no error",
             "alternatives": ["Return an error", "Hide the section"], "reason": "The ticket does not say; this is the least surprising.",
             "risk": "high" if "[fake:decisions-high]" in req.prompt else "medium", "reversible": "[fake:decisions-high]" not in req.prompt,
             "kind": "product",
+            "ask": _shaped("d2", "What should the page show when the input is empty?", [
+                ("o1", "An empty state, no error", "a calm page that says nothing is there yet.", "a mistake in the input is not pointed out."),
+                ("o2", "An error", "a clear sign that the input is wrong.", "an empty input is not always wrong."),
+                ("o3", "Hide the section", "a page without a gap.", "nobody learns that the section exists."),
+            ], "o1", reversible="[fake:decisions-high]" not in req.prompt),
         },
     ]
     if "[fake:contract" in req.prompt:
@@ -1713,20 +1785,21 @@ def _planner_default(req: AgentRequest, title: str) -> _Base:
     elif "[fake:ask-options]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:  # issue #622
         out.update(
             next="ask", plan=plan.replace("None.", "Needs answers."),
-            questions=[{
-                "id": "q1", "question": f"Which transport for {title}?",
-                "options": [
-                    {"id": "sse", "label": "SSE", "description": "One-way, simple."},
-                    {"id": "ws", "label": "WebSocket", "description": "Two-way."},
-                ],
-                "recommended": "sse",
-            }],
+            questions=[_shaped("q1", f"Which transport for {title}?", [
+                ("sse", "SSE", "a one-way stream that is simple to run.", "the page cannot send on the same line."),
+                ("ws", "WebSocket", "a two-way line.", "more to run and to keep alive."),
+            ], "sse", rec_why="the page only listens.")],
         )
+    elif "[fake:ask-four]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:  # #1474: four answers
+        out.update(next="ask", plan=plan.replace("None.", "Needs answers."), questions=[_four_answers()])
     elif "[fake:ask]" in req.prompt and "ask" in options and "Answer:" not in req.prompt:
         out.update(
             next="ask", plan=plan.replace("None.", "Needs answers."),
             questions=[f"Fake question {n} about {title}?" for n in (1, 2)],
         )
+    if out["next"] == "ask":  # a Planner with questions of its own writes none in its decisions (#1474)
+        for d in out["decisions"]:
+            d.pop("ask", None)
     files = re.search(r"\[fake:files=([^\]]+)\]", req.prompt)  # issue #828: the paths the plan expects to change
     if files:
         out["files"] = [f.strip() for f in files.group(1).split(",") if f.strip()]

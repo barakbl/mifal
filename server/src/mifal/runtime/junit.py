@@ -96,6 +96,135 @@ def parse_log(text: str) -> list[str]:
     return list(seen)
 
 
+# A phone audit failure line (web/e2e/phone-audit-reporter.ts, phone-audit.spec.ts): `<route> | <size> | <theme> | <rule>: <message>`,
+# after `Error: ` (a thrown error) and, in some reporters, an engine prefix. The route starts with `/`.
+_PHONE_LINE = re.compile(
+    r"^[ \t]*(?:Error:[ \t]*)?(?:[\w-]+:[ \t]*)?(/\S*)[ \t]+\|[ \t]+([\w.-]+)[ \t]+\|[ \t]+(light|dark)[ \t]+\|[ \t]+([\w-]+):[ \t]*(.*?)[ \t]*$",
+    re.M,
+)
+_STALE_LINE = re.compile(r"^[ \t]*(STALE[ \t]+.+?)[ \t]*$", re.M)
+_RULES_LINE = re.compile(r"^[ \t]*((?:RULES TEST FAILED|rules test failed:?)[ \t]+.+?)[ \t]*$", re.M | re.I)
+# a Playwright line-reporter failure header: `  1) [webkit] › e2e/x.spec.ts:12:5 › title`
+_PW_HEADER = re.compile(r"^[ \t]*\d+\)[ \t]+\[([\w-]+)\][ \t]+›[ \t]+(\S+\.spec\.[mc]?[jt]sx?):(\d+):\d+[ \t]+›[ \t]+(.+?)[ \t]*$", re.M)
+_PW_FLAKY = re.compile(r"^[ \t]*\d+[ \t]+flaky\b", re.M)
+_PW_ID = re.compile(r"^\[([\w-]+)\] (\S+\.spec\.[mc]?[jt]sx?):(\d+) › ")
+PHONE_SPEC = "phone-audit.spec.ts"
+
+
+def is_browser_id(test_id: str) -> bool:
+    """An id `parse_browser` made: a phone audit case (`/route | size | theme | rule`), a STALE or rules-test line, or a
+    Playwright test (`[project] file.spec.ts:L > title`)."""
+    return (
+        test_id.startswith(("/", "STALE ", "RULES TEST FAILED "))
+        or test_id.lower().startswith("rules test failed")
+        or _PW_ID.match(test_id) is not None
+    )
+
+
+_PW_COUNT = re.compile(r"^[ \t]*\d+[ \t]+(?:flaky|failed|passed|skipped|did not run|interrupted)\b")
+_PW_LISTED = re.compile(r"^[ \t]*\[([\w-]+)\][ \t]+›[ \t]+(\S+\.spec\.[mc]?[jt]sx?):(\d+):\d+[ \t]+›[ \t]+(.+?)[ \t]*$")
+
+
+def _pw_flaky_ids(text: str) -> set[tuple[str, str, str, str]]:
+    """The tests Playwright's summary lists under `N flaky` (they failed, then passed on a retry): the numbered detail
+    blocks come before that summary, so they are found by the summary, line by line, up to the next count line."""
+    out: set[tuple[str, str, str, str]] = set()
+    inside = False
+    for ln in text.splitlines():
+        if _PW_FLAKY.match(ln):
+            inside = True
+        elif _PW_COUNT.match(ln):
+            inside = False
+        elif inside and (m := _PW_LISTED.match(ln)):
+            out.add((m.group(1), m.group(2), m.group(3), m.group(4).rstrip(" ─")))  # the listing is padded like the header
+    return out
+
+
+def parse_browser(text: str) -> dict[str, str]:
+    """The failing browser tests in a job log, id -> message (the longest one when a line is printed twice, as the run job
+    and the `phone-audit` job both do): phone audit cases, `STALE` and rules-test lines, and Playwright line-reporter
+    failures (`[project] › file.spec.ts:L:C › title`). A test that passed on a retry is listed under `flaky` and is skipped.
+    The phone audit's own spec is left out when phone lines exist: its cases are the better ids."""
+    text = strip_log(text)
+    out: dict[str, str] = {}
+
+    def add(tid: str, msg: str) -> None:
+        if len(msg) >= len(out.get(tid, "")):
+            out[tid] = msg
+
+    for m in _PHONE_LINE.finditer(text):
+        route, size, theme, rule, msg = m.groups()
+        add(f"{route} | {size} | {theme} | {rule}", msg)
+    for m in _STALE_LINE.finditer(text):
+        add(m.group(1), "a known failure no longer happens: remove it from phone-audit-known.json")
+    for m in _RULES_LINE.finditer(text):
+        add(m.group(1), m.group(1))
+    flaky_ids = _pw_flaky_ids(text)
+    for m in _PW_HEADER.finditer(text):
+        project, file, line, title = m.groups()
+        title = title.rstrip(" ─")  # the header is underlined with box characters
+        if (project, file, line, title) in flaky_ids:
+            continue
+        if file.endswith(PHONE_SPEC) and any(i.startswith("/") for i in out):
+            continue
+        add(f"[{project}] {file}:{line} › {title}", title)
+    return out
+
+
+JOB_MARK = "##[mifal-job]"  # `GhHub.failed_job_log` puts it before each failed job's log
+AGGREGATE_JOBS = ("test", "phone-audit")  # jobs that only collect their parts: they name nothing of their own
+
+
+def split_jobs(text: str) -> dict[str, str]:
+    """A joined failed-job log by job: name -> its log. {} when the log has no job markers (a fake or an old log)."""
+    out: dict[str, str] = {}
+    name = None
+    for ln in text.splitlines():
+        if ln.startswith(JOB_MARK):
+            name = ln[len(JOB_MARK):].strip() or "?"
+            out.setdefault(name, "")
+        elif name is not None:
+            out[name] += ln + "\n"
+    return out
+
+
+_STEP_FAILED = re.compile(r"^##\[error\]\s*Process completed with exit code")
+
+
+def _cut_body(body: str) -> str:
+    """One job's log up to the end of the failed step: through its `##[error]Process completed with exit code` line, or
+    before `Post job cleanup.` when there is none. The always() steps and the cleanup after it say nothing of the failure."""
+    lines = strip_log(body).splitlines()
+    for i, ln in enumerate(lines):
+        if _STEP_FAILED.match(ln.strip()):
+            return "\n".join(lines[: i + 1])
+    for i, ln in enumerate(lines):
+        if ln.strip().startswith("Post job cleanup"):
+            return "\n".join(lines[:i])
+    return "\n".join(lines)
+
+
+def failed_step_text(text: str) -> str:
+    """A joined failed-job log cut, job by job (the whole text when it has no job markers), at the end of its failed step."""
+    jobs = split_jobs(text)
+    if not jobs:
+        return _cut_body(text)
+    return "\n".join(f"{JOB_MARK} {name}\n{_cut_body(body)}" for name, body in jobs.items())
+
+
+def unreadable_jobs(text: str) -> dict[str, str]:
+    """The failed jobs of a joined log from which no failing test can be read, job -> the last lines of its log. The
+    aggregate jobs (`test`, `phone-audit`) are left out: their parts are listed."""
+    out: dict[str, str] = {}
+    for name, body in split_jobs(text).items():
+        if name in AGGREGATE_JOBS or parse_log(body) or parse_browser(body):
+            continue
+        lines = [ln.rstrip() for ln in _cut_body(body).splitlines() if ln.strip()]
+        tail = "\n".join(lines[-6:])
+        out[name] = tail if len(tail) <= 500 else "…" + tail[-499:]
+    return out
+
+
 def file_of(test_id: str) -> str:
     """The file part of a test id: `tests/test_x.py::t` -> `tests/test_x.py`; a vitest id `a/b.test.ts > c` -> `a/b.test.ts`."""
     return re.split(r"::|\s+>\s+", test_id, maxsplit=1)[0].strip()
