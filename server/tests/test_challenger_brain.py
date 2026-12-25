@@ -146,12 +146,13 @@ def test_b8_never_arrives(engine, paths, vault, home, n, fires) -> None:
     assert ("B4", WARNS) not in cases(engine)
 
 
-def test_b3_no_effect_when_the_fix_rate_is_not_above_the_baseline(engine, paths, vault, home) -> None:
-    for i in (10, 11):  # the note was in the fix round, and the check still failed
+@pytest.mark.parametrize("n,fires", [(9, False), (10, True)])
+def test_b3_no_effect_needs_ten_fix_rounds_that_had_the_note(engine, paths, vault, home, n, fires) -> None:
+    for i in range(n):  # the note was in the fix round, and the check still failed (2 rounds are chance: #1447)
         seed_run(paths.root, str(i), at=ago(days=1), coder_had=[OTHER], fix_had=[WARNS], fail_text=ALPHA_FAIL, retry_passes=False)
     seed_run(paths.root, "13", at=ago(days=1), coder_had=[], fix_had=[], fail_text=UNWARNED_FAIL, retry_passes=True)
     go(engine, paths, vault, home)
-    assert ("B3", WARNS) in cases(engine)
+    assert (("B3", WARNS) in cases(engine)) is fires
 
 
 def test_b3_just_below(engine, paths, vault, home) -> None:
@@ -461,3 +462,58 @@ def test_a_brain_pass_with_no_draft_steps_a_waiting_card_back_when_its_note_is_q
     assert go(engine, paths, vault, home) == []
     with Session(engine) as s:
         assert s.exec(select(ChallengeRow)).one().state == "new"
+
+
+# ---- checked again (#1447) -----------------------------------------------------------------------------------------
+
+
+def _b3_card_on_two_rounds(engine, paths, home) -> int:
+    """The card of the old rule: it rested on 2 fix rounds that had the note, and the rule is "not above the baseline"."""
+    from mifal.runtime import challenger_recheck as rc  # noqa: F401
+
+    for i in (10, 11):
+        seed_run(paths.root, str(i), at=ago(days=1), coder_had=[OTHER], fix_had=[WARNS], fail_text=ALPHA_FAIL, retry_passes=False)
+    seed_run(paths.root, "13", at=ago(days=1), coder_had=[], fix_had=[], fail_text=UNWARNED_FAIL, retry_passes=True)
+    cid = 0
+    for i in (10, 11):
+        d = cb._draft(  # noqa: SLF001
+            "B3", WARNS, "Does it change anything?", "The failure was fixed in 0 of 2 fix rounds that had the note.",
+            [cb._note(WARNS, "x"), cb._run(i, 1, "not fixed")], None, run_ref=f"{i}/1")  # noqa: SLF001
+        d.source = "rule"
+        d.proposal_kind, d.proposal_text, d.action, d.action_note = "own_action", "Queue it.", "queue_rewrite", WARNS
+        res = ch.open_challenge(engine, paths, d, NOW, home=home, note_exists=lambda _n: True, force_card=True)
+        cid = res.challenge_id
+    return cid
+
+
+def test_a_b3_card_on_two_fix_rounds_closes_with_its_sentence(engine, paths, vault, home) -> None:
+    from mifal.runtime import challenger_recheck as rc
+
+    cid = _b3_card_on_two_rounds(engine, paths, home)
+    row = ch.get_challenge(engine, cid)
+    assert row.source == "rule" and len(ch.cases_of(engine, cid)) == 2 and row.state == "your_call"
+    res = rc.recheck_card(rc.Ctx(engine, paths, home, NOW, lambda: (vault, R)), cid)
+    assert res.status == "closed" and "only 2 tries, too few to say" in res.why
+    closed = ch.get_challenge(engine, cid)
+    assert (closed.state, closed.outcome) == ("closed", "not_proven")
+
+
+def test_a_measured_card_with_too_few_steps_stays(engine, paths, vault, home) -> None:
+    from mifal.runtime import challenger_recheck as rc
+
+    d = cb._draft(  # noqa: SLF001
+        "B5", WARNS, "Should it go everywhere?", "The note was delivered in 50% of 6 steps in 7 days.", [cb._note(WARNS, "x")],  # noqa: SLF001
+        {"proposal_kind": "own_action", "proposal_text": "Queue it.", "action": "queue_rewrite", "action_note": WARNS},
+        run_ref=f"measure:B5:{WARNS}", measure={"share": 0.5})
+    res = ch.open_measured(engine, paths, d, NOW, home=home, note_exists=lambda _n: True)
+    assert res.outcome == "card"
+    out = rc.recheck_card(rc.Ctx(engine, paths, home, NOW, lambda: (vault, R)), res.challenge_id)  # no step folders: 0 < 5 steps
+    assert out.status == "same" and ch.get_challenge(engine, res.challenge_id).state != "closed"
+
+
+def test_an_unreadable_index_or_no_repo_name_is_unknown(engine, paths, vault, home) -> None:
+    from mifal.runtime import challenger_recheck as rc
+
+    cid = _b3_card_on_two_rounds(engine, paths, home)
+    assert rc.recheck_card(rc.Ctx(engine, paths, home, NOW, lambda: None), cid).status == "same"  # no repo name: unknown
+    assert rc.recheck_card(rc.Ctx(engine, paths, home, NOW), cid).status == "same"  # no loader: unknown

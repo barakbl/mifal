@@ -53,7 +53,7 @@ Allowed transitions (all others are refused; nothing leaves `closed`, a pattern 
 
 One move is for the rules only: `your_call` -> `new`, when a waiting card proposes `queue_rewrite` for a note that has been queued for a re-check since (no owner, API or CLI call can make it). One more move exists, for the follow-through only: `applied` -> `your_call` when the fix did not change the fact (see Follow-through).
 
-`applied` closes as `worked` or `did_not_work`. `dismissed` needs a reason (see Owner cards). `not_proven` is for a challenge whose test did not prove it.
+`applied` closes as `worked` or `did_not_work`. `dismissed` needs a reason (see Owner cards). `not_proven` is for a challenge whose test did not prove it, and for an unanswered card of a rule whose claim no longer holds when its cases are computed again (#1447, see "Checked again"): it closes by itself with one plain sentence that says why (event `state`, who `rule`) and sends no message.
 
 **A card with a proposal waits (#1276).** A card made with a `proposal_kind` other than `none` goes to `your_call` at once, with a `state` event (`new` -> `your_call`, who = the maker). This holds for cards of rules, of looks and of the owner patterns that carry a proposal. A card without a proposal stays `new`, except an owner card: it waits in `your_call` for the owner's Agree or Dismiss (see Owner cards). "Look closer" on a card without a proposal: when the look proposes something, the card takes it (`proposal_kind`, text, trade, ugly) and goes to `your_call`; a proposal that is already there is never replaced. A fact check that waits for approval or is running does not hold a card back: the card lists it in `linked_fact_checks`.
 
@@ -66,6 +66,8 @@ A rule's `setting_change` card always has a proposal text and a trade. S1 names 
 ## The card rule
 
 A card needs 3 cases in 30 days, or one case that cost $10 or more. One bad run alone gets a note on its scorecard, not a card.
+
+**The rule is the same when a card is checked again (#1447).** A card holds while 3 distinct runs of its true cases lie inside any 30 days, or one true case cost $10 or more (`challenges.meets_card_rule`); B5, B7 and B10 need one true case. Age alone never closes a card: an old card that nobody answered stays while its cases are true.
 
 **A case is something that happened, not a day that passed (#1276).** The same kind, subject and run is never counted twice (`challenges.open_once`, also used by the run rules): B1 (restated and environment), B3, B4 and B8 make one case per run that shows the finding. Four daily passes on unchanged data give the cases of one pass; a new run that shows the finding adds exactly one. Cases of a card the owner dismissed stay with it, so a dismissed card comes back only with 3 new runs after the dismissal.
 
@@ -104,7 +106,7 @@ Behind the toggle `mifal-1204-challenger`: off, nothing runs and nothing is show
 
 - **The recap line** (`recap.challenger`, `runtime/daily_facts.challenger_line`): "Challenger: 2 new, 1 proven and waiting for you, retired 1 note, $6.40 of $25 used". *New* = challenges created in the window; *proven* = challenges in `your_call` now; *retired* = `own_action` events with `data.action == "retire_note"` in the window (the writer of own actions records them so); the spend is the week's, against `challenger.weekly_cap_usd`. No line when new, proven and retired are all 0 (spend alone is not news). The manager's Telegram digest gets the same line.
 - **The seat:** a participant (`challenger`) that speaks last. It answers from the scorecards of the runs finished since the last daily and at most 3 open challenges (`your_call` first, then `new` and `testing`, by id), and names at most 3 in `challenges`; an id that is not a challenge is dropped. Its agent file is `agent-challenger.md`; without it a built-in prompt is used.
-- **Answers:** the scrum master puts a person's "accept #N" or "dismiss #N: reason" into `answers`; code applies it with `challenges.accept` / `challenges.dismiss`, only to a challenge the seat named in this daily. A refusal (no reason, wrong state, not named) is a `system` line of the transcript and the daily goes on.
+- **Answers:** the scrum master puts a person's "accept #N" or "dismiss #N: reason" into `answers`; code applies it with `challenges.accept` / `challenges.dismiss`, only to a challenge the seat named in this daily. A refusal (no reason, wrong state, not named, or a claim that no longer holds) is a `system` line of the transcript and the daily goes on. An accept first computes the cases of a card of a rule again (see "Checked again"); a card that closed by itself is not counted in the recap line.
 
 ## Budget
 
@@ -194,7 +196,7 @@ A look is a paid, read-only call of the `challenger` role (`runtime/challenger_l
 `runtime/challenger_brain.py` runs once a day (the marker `challenger-brain:daily`), only with the toggle on, and calls no
 model. B1: a note of kind environment or test-howto whose problem was logged 2 or more times in 14 days after the note was
 written, or any note restated 3 times in 30 days; a note that already has an "Agents keep re-learning" item gets no
-challenge. B11: a note of kind environment, test-howto or flaky-test written in the last day adds one case of B1 for that note (once per note; it never makes a card alone). B3 (2 or more fix rounds that had the note, fixed no more often than the fix rounds of failures no note warns about), B4
+challenge. B11: a note of kind environment, test-howto or flaky-test written in the last day adds one case of B1 for that note (once per note; it never makes a card alone). B3 (10 or more fix rounds that had the note (`B3_MIN`; 2 is chance, #1447; the card says how many tries its numbers rest on), fixed no more often than the fix rounds of failures no note warns about), B4
 (2 failures with the note in the prompt in 30 days), B8 (2 missed deliveries in 30 days). B5: delivered
 in 40% or more of at least 5 steps in 7 days. B7: two notes with 80% or more of their words in common. B10: more than 6000
 bytes of brain per prompt and under half the notes in it with a reason (`failure` or `paths`).
@@ -207,12 +209,14 @@ bytes of brain per prompt and under half the notes in it with a reason (`failure
 | B3, B4, B8, B5 | `own_action` `queue_rewrite` of the note, with the reason (B8: the paths or failure text it lacks; B5: narrow it) |
 | B7 | `own_action` `queue_rewrite` of the shorter note, naming the other one |
 | B10 | `ticket_draft`: lower the filler, with the measured bytes and reason share |
-| R3, R4, R5 | `ticket_draft`: tune the reviewer's agent file in `.mifal/agents/` |
+| R3 | `ticket_draft`: tune the reviewer's agent file in `.mifal/agents/` |
+| R4 | `ticket_draft`: find out why the fix was partial. It names each finding with the round it was raised in and the round it was raised again in |
+| R5 | `ticket_draft`: close the findings that are still open. The claim counts blocking and should-fix, and the ticket says that mifal delivers with should-fix findings when the review rounds are used up |
 | R6 | `ticket_draft` when a first-cause step exists, else `none` |
 | R1, R7, R10, R11, R12 | `none`: the claim names nothing in the repo that can be changed |
 | S1, S2, S8, S9 | `setting_change` |
 
-A ticket draft has a title line (one sentence, at most 90 characters, so the form's `draftOf` takes it as the title), `Problem:` with its numbers, `Runs:` and `Done when:`.
+A ticket draft has a title line (one sentence, at most 90 characters, so the form's `draftOf` takes it as the title), `Problem:` with its numbers, `Runs:` and `Done when:`, and one line that says a rule of the Challenger found this by counting and that no model and no person has checked it (#1447). `Runs:` is a bullet list of all the runs of the card, at most 10, then "and N more"; for R3, R4 and R5 each run lists its findings (blocking first, at most 10, then "and N more", with severity, file and line and the summary cut to one line; an `@name` in a summary is neutralised so a ticket pings nobody). `challenger_tickets.refresh` writes the text again from all the cases when a case joins, when cases are dropped, and in the clean-up; it writes only when the text differs.
 
 The measured librarian triggers ("failure with the note", "missed delivery") have their own daily slot (`measured:daily`) in
 `maybe_brain`, so a repo whose re-check queue is empty still queues the first note. Like the rules, it runs only with the toggle on.
@@ -397,7 +401,7 @@ Code only, no model (`server/src/mifal/runtime/challenger_runs.py`). A rule that
 | S8 | the same data as R7, about the setting | the limit |
 | S9 | a manager suggestion kind (rows with role `manager` only, not the Challenger's) with `S9_MIN_ACTIONS` scored actions and `S9_FAILED_SHARE` of them or more failed; the card's cost today is the number of scored actions in 30 days (the case costs $0) | the kind |
 
-R rules target `run`; S rules target `setup`.
+R rules target `run`; S rules target `setup`. R3, R4 and R5 propose different things (see the table above): R4 reads the finding rows and names both rounds; R5 reads them to count blocking and should-fix (`runtime/challenger_tickets.py`).
 
 **Thresholds** (constants at the top of `challenger_runs.py`, all of them):
 
@@ -418,6 +422,33 @@ R rules target `run`; S rules target `setup`.
 | `S9_FAILED_SHARE` | 0.5 |
 
 The five numbers of the dashboard (clean pass rate, rework share, cost per merged ticket, brain weight, runs that needed help) are described in [dashboard.md](dashboard.md) "Challenger numbers".
+
+## Checked again (#1447)
+
+A card made by a rule stays open only while its cases are true. Code only: no model call and no cost (`runtime/challenger_recheck.py`, behind the toggle). The **same rule functions** that opened the cases are run again, and each case gets a verdict: *true*, *gone* (with a reason) or *unknown*. Missing data is always unknown, and unknown counts as true, so missing data never closes a card.
+
+| Kinds | How a case is checked |
+|---|---|
+| R1, R3, R4, R5, R6, R10, R12 | the scorecard of the run is built fresh from its files (not stored, so a check never starts another check), then the per-run rules run as of the case's time; the same kind and subject must come out (R1: the kind) |
+| R7, R11, S1, S2, S8, S9 | the window rules run as of the case's time; the kind and subject must come out |
+| B3, B4, B8 | the brain impact is read again over the last 30 days and the age of the oldest case; the run must come out. A B3 note with fewer than `B3_MIN` fix rounds is *gone* ("the note was there for only N tries, too few to say") |
+| B1 | the restated and environment rules run as of the case's time |
+| B5, B7, B10 | measured now |
+
+*Unknown*: no readable `run.json`; for R4 and R5 a reviewer step that succeeded has no readable verdict file; for R3 no finding rows of the run; no scorecard in the window; no brain index or repo name; fewer than 5 steps for B5 and B10; a case that names no run (B3, B4, B8, B1). *Gone* and not unknown: a readable brain index that no longer has the note.
+
+**What a verdict does** (`challenges.settle_cases`, under the store's lock). A gone case leaves `challenge_cases`; a `case_dropped` event keeps it whole (run, cost, time, evidence) with the reason. A case that a look added does not hold up the rule's claim. When the cases that are left still meet the card rule, the card stays: its evidence loses what only the dropped cases carried, and the ticket text is written again. When they do not, the card closes as `not_proven` with one plain sentence ("9 of its 11 cases are no longer true: no serious finding was open when the work was delivered. The 2 that are left are too few for a card."); its true cases are loose again and may count for a new card. A card that still holds is not written at all.
+
+**Which cards.** Cards in `new`, `testing` or `your_call` made by a rule. Never a card the owner accepted or dismissed, a card sent back after an accept, a card of a look, a card about the owner, or a card a second look rewrote.
+
+**What starts a check.**
+
+- A stored scorecard is replaced by a *different* one (the findings changed): the per-run cases of that run, on cards and loose, are checked. A loose case that is gone is deleted, so a wrong old note cannot help make a card.
+- **Accept** (page, CLI, daily) checks the card first. When the claim no longer holds nothing is created (no ticket, no action, no effect), the card closes itself and the answer is 409 with the reason `claim_gone` and `error: challenge N no longer holds: <why>. next: nothing was created; see mifal challenger show N`; the daily says it as a "Could not apply" line. When only some cases were dropped, accept goes on with the corrected claim and ticket text. A technical failure of the check is logged and does not stop the owner.
+- `POST /api/repos/{repo}/challenges/{id}/check` does the same check and returns the fresh card; a card that is not checked comes back unchanged. The page calls it before it creates the GitHub issue of "Create ticket" and files the fresh text.
+- **The clean-up** runs once at the start, after the findings recount (#1445), and once more after any later recount (setting `challenger_recheck`: `{done, findings_version}`; a card that could not be checked leaves it open, the next start tries again). It checks every open card of a rule, `new` first, then `testing`, then `your_call` (so a stale card never moves up into the Inbox on its way out), and the loose cases of the last 30 days. It never opens a card. A second run changes nothing.
+
+A card that closes itself sends no message.
 
 ## Owner patterns (O1 to O7)
 

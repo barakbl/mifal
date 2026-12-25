@@ -207,6 +207,41 @@ def test_accept_in_the_stand_up_moves_the_card(d):
     wait_for_sync(lambda: get(d, daily_id)["status"] in FINAL)
 
 
+def test_accept_in_the_stand_up_of_a_claim_that_no_longer_holds_creates_nothing(d):
+    from test_challenger_runs import record, seed, step
+
+    from mifal.db import ChallengeCaseRow
+    from mifal.runtime.paths import VERDICT_JSON, RuntimePaths
+
+    toggle(d, "on")
+    paths = RuntimePaths(d.ctx.project)
+    seed(paths, d.ctx.engine, record(ticket="501", steps=[step(1, "reviewer", "Code review")]))
+    verdict = paths.step_dir("501", 1, "01-code-review") / VERDICT_JSON  # a review that approved: nothing was open at delivery
+    verdict.parent.mkdir(parents=True, exist_ok=True)
+    verdict.write_text(json.dumps({"verdict": "approve", "summary": "s", "findings": []}))
+    at = d.clock.t.isoformat()
+    with Session(d.ctx.engine) as s:
+        row = ChallengeRow(
+            target="run", kind="R5", subject="Code review", pattern_key="R5:Code review", title="Why was this PR delivered with findings open?",
+            claim="x", state="your_call", source="rule", proposal_kind="ticket_draft", proposal_text="Close them", created_at=at, updated_at=at,
+        )
+        s.add(row)
+        s.commit()
+        s.refresh(row)
+        cid = row.id
+        s.add(ChallengeCaseRow(kind="R5", subject="Code review", target="run", run_ref="501/1", at=at, challenge_id=cid))
+        s.commit()
+    daily_id = start(d)
+    wait_idle(d, daily_id)
+    say(d, daily_id, f"accept #{cid}")
+    wait_for_sync(lambda: any("Could not apply" in t for t in system_texts(get(d, daily_id))))
+    assert state_of(d, cid) == ("closed", "not_proven")
+    assert any(f"error: challenge {cid} no longer holds" in t for t in system_texts(get(d, daily_id)))
+    assert not [e for e in challenges.events_of(d.ctx.engine, cid) if e.to_state == "applied"]
+    post(d, daily_id, "end")
+    wait_for_sync(lambda: get(d, daily_id)["status"] in FINAL)
+
+
 def test_dismiss_in_the_stand_up_closes_the_card_with_the_reason(d):
     toggle(d, "on")
     cid = make_challenge(d, "your_call")

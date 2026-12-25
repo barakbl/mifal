@@ -28,7 +28,7 @@ from .. import challenges
 from ..challenges import ChallengeDraft, ChallengerOff
 from ..db import FindingRow, SettingRow, SuggestionRow
 from ..schemas import RunRecord
-from . import challenger_proposals as proposals, scorecard
+from . import challenger_proposals as proposals, challenger_tickets as tickets, scorecard
 from .finding_outcomes import ACCEPTED_OUTCOMES
 from .paths import RuntimePaths
 
@@ -57,7 +57,7 @@ SERIOUS = ("blocking", "should_fix")
 UGLY = {
     "R1": "A costly run can be a hard ticket: the extra rounds may have been worth it.",
     "R3": "The reviewer may have been right and the Coder argued its way out.",
-    "R4": "Raising a finding again may mean the fix was partial, not that the reviewer repeats itself.",
+    "R4": "The fix may have been complete, and the reviewer only repeated itself.",
     "R5": "Open at delivery may be a finding the owner chose to leave.",
     "R6": "The first cause is read from the step records; the real cause may sit before it.",
     "R7": "The tickets may be too big, not the limit too low.",
@@ -170,12 +170,6 @@ def _r1(card: dict[str, Any], median: float | None) -> list[ChallengeDraft]:
     )]
 
 
-def _tune(reviewer: str, problem: str, run: str, done: str) -> dict[str, Any]:
-    """The proposal of a reviewer rule: a ticket that tunes the reviewer's agent file in `.mifal/agents/`."""
-    p = proposals.ticket(f"Tune the reviewer {reviewer}", f"{problem} Look at the agent file of {reviewer} in .mifal/agents/.", [run], done)
-    return {"proposal": p["proposal_kind"], "text": p["proposal_text"]}
-
-
 def _false_alarm_rounds(rows: list[FindingRow]) -> dict[str, list[FindingRow]]:
     rounds: dict[tuple[str, int], list[FindingRow]] = {}
     for f in rows:
@@ -186,19 +180,26 @@ def _false_alarm_rounds(rows: list[FindingRow]) -> dict[str, list[FindingRow]]:
     }
 
 
+def _entry(kind: str, reviewer: str, card: dict[str, Any], rows: list[FindingRow]) -> tickets.Entry:
+    """The one run of a card's draft: its findings of this rule, or the count of the scorecard when there are no rows."""
+    mine = tickets.selected(kind, reviewer, rows)
+    count = 0 if kind == "R3" else _by_outcome(card, "raised_again" if kind == "R4" else "open_at_delivery").get(reviewer, 0)
+    return tickets.Entry(f"{card['ticket']}/{card['seq']}", mine, 0 if mine else count)
+
+
 def _r3(card: dict[str, Any], rows: list[FindingRow]) -> list[ChallengeDraft]:
     t, n = card["ticket"], card["seq"]
-    return [
-        _draft(
-            "R3", "run", reviewer, "Was this review round a false alarm?",
-            f"Every serious finding of a {reviewer} round in run {t}/{n} ended not confirmed.",
+    out = []
+    for reviewer, fs in sorted(_false_alarm_rounds(rows).items()):
+        if fs[0].id is None:
+            continue
+        claim, text = tickets.build("R3", reviewer, [_entry("R3", reviewer, card, rows)])
+        out.append(_draft(
+            "R3", "run", reviewer, "Was this review round a false alarm?", claim,
             [{"type": "finding", "ref": str(fs[0].id), "fact": f"{len(fs)} serious finding(s), none confirmed"}],
-            f"{t}/{n}", _cost(card), "USD in this run", **_tune(
-                reviewer, f"Every serious finding of a {reviewer} round in run {t}/{n} ended not confirmed.", f"{t}/{n}",
-                "the reviewer's instructions no longer raise findings that end not confirmed."),
-        )
-        for reviewer, fs in sorted(_false_alarm_rounds(rows).items()) if fs[0].id is not None
-    ]
+            f"{t}/{n}", _cost(card), "USD in this run", "ticket_draft", text=text,
+        ))
+    return out
 
 
 def _by_outcome(card: dict[str, Any], outcome: str) -> dict[str, int]:
@@ -206,36 +207,34 @@ def _by_outcome(card: dict[str, Any], outcome: str) -> dict[str, int]:
     return {r: int(v.get(outcome) or 0) for r, v in sorted(found.items()) if int(v.get(outcome) or 0) > 0}
 
 
-def _r4(card: dict[str, Any]) -> list[ChallengeDraft]:
+def _r4(card: dict[str, Any], rows: list[FindingRow]) -> list[ChallengeDraft]:
     t, n = card["ticket"], card["seq"]
-    return [
-        _draft(
-            "R4", "run", reviewer, "Why was this finding raised again?",
-            f"{count} serious finding(s) of {reviewer} in run {t}/{n} were raised again after a fix round.",
-            [_ev(t, n, f"{count} serious finding(s) of {reviewer} raised again")], f"{t}/{n}", _cost(card),
-            "USD in this run", **_tune(
-                reviewer, f"{count} serious finding(s) of {reviewer} in run {t}/{n} were raised again after a fix round.",
-                f"{t}/{n}", "a finding the Coder fixed is not raised again for the same reason."),
-        )
-        for reviewer, count in _by_outcome(card, "raised_again").items()
-    ]
+    out = []
+    for reviewer in _by_outcome(card, "raised_again"):
+        entry = _entry("R4", reviewer, card, rows)
+        claim, text = tickets.build("R4", reviewer, [entry])
+        out.append(_draft(
+            "R4", "run", reviewer, "Why was this finding raised again?", claim,
+            [_ev(t, n, f"{entry.n} serious finding(s) of {reviewer} raised again")], f"{t}/{n}", _cost(card),
+            "USD in this run", "ticket_draft", text=text,
+        ))
+    return out
 
 
-def _r5(card: dict[str, Any]) -> list[ChallengeDraft]:
+def _r5(card: dict[str, Any], rows: list[FindingRow]) -> list[ChallengeDraft]:
     t, n = card["ticket"], card["seq"]
     if (card.get("result") or {}).get("status") != "succeeded":
         return []
-    return [
-        _draft(
-            "R5", "run", reviewer, "Why was this PR delivered with serious findings open?",
-            f"Run {t}/{n} was delivered with {count} serious finding(s) of {reviewer} still open.",
-            [_ev(t, n, f"{count} serious finding(s) of {reviewer} open at delivery")], f"{t}/{n}", _cost(card),
-            "USD in this run", **_tune(
-                reviewer, f"Run {t}/{n} was delivered with {count} serious finding(s) of {reviewer} still open.",
-                f"{t}/{n}", "a PR is not delivered with a serious finding open unless the owner chose to leave it."),
-        )
-        for reviewer, count in _by_outcome(card, "open_at_delivery").items()
-    ]
+    out = []
+    for reviewer in _by_outcome(card, "open_at_delivery"):
+        entry = _entry("R5", reviewer, card, rows)
+        claim, text = tickets.build("R5", reviewer, [entry])
+        out.append(_draft(
+            "R5", "run", reviewer, "Why was this PR delivered with serious findings open?", claim,
+            [_ev(t, n, f"{entry.n} serious finding(s) of {reviewer} open at delivery")], f"{t}/{n}", _cost(card),
+            "USD in this run", "ticket_draft", text=text,
+        ))
+    return out
 
 
 def _r6(
@@ -289,12 +288,8 @@ def _r12(card: dict[str, Any], record: RunRecord | None) -> list[ChallengeDraft]
     )]
 
 
-def after_scorecard(
-    paths: RuntimePaths, engine: Engine, card: dict[str, Any], now: datetime, home: Any = None,
-) -> int:
-    """The per-run rules for one finished run's card. Returns the cases opened (0 with the toggle Off)."""
-    if not challenges.enabled(home):
-        return 0
+def _run_drafts(paths: RuntimePaths, engine: Engine, card: dict[str, Any], now: datetime) -> list[ChallengeDraft]:
+    """What the per-run rules say about one finished run's card, as of `now`. Pure: it opens and writes nothing."""
     t, n = str(card["ticket"]), int(card["seq"])
     record = scorecard._load(paths, t, n)
     window = _window_cards(engine, now)
@@ -309,11 +304,29 @@ def after_scorecard(
                     return True
         return False
 
+    rows = _findings(engine, t, n)
     drafts: list[ChallengeDraft] = []
     drafts += _r1(card, _median_passed(window))
-    drafts += _r3(card, _findings(engine, t, n))
-    drafts += _r4(card) + _r5(card) + _r6(card, record, earlier) + _r10(card) + _r12(card, record)
-    return _open_all(engine, paths, drafts, now, home)
+    drafts += _r3(card, rows)
+    drafts += _r4(card, rows) + _r5(card, rows) + _r6(card, record, earlier) + _r10(card) + _r12(card, record)
+    return drafts
+
+
+def after_scorecard(
+    paths: RuntimePaths, engine: Engine, card: dict[str, Any], now: datetime, home: Any = None,
+) -> int:
+    """The per-run rules for one finished run's card. Returns the cases opened (0 with the toggle Off)."""
+    if not challenges.enabled(home):
+        return 0
+    return _open_all(engine, paths, _run_drafts(paths, engine, card, now), now, home)
+
+
+def _refresh(engine: Engine, challenge_id: int) -> None:
+    """The ticket text of a card that got a case: written again from all its cases (never fails the pass)."""
+    try:
+        tickets.refresh(engine, challenge_id)
+    except Exception as exc:  # noqa: BLE001 - the card is made; its text is the draft's
+        log.warning("challenger: ticket text of card %s could not be refreshed: %s", challenge_id, exc)
 
 
 def _open_all(engine: Engine, paths: RuntimePaths, drafts: list[ChallengeDraft], now: datetime, home: Any) -> int:
@@ -324,8 +337,11 @@ def _open_all(engine: Engine, paths: RuntimePaths, drafts: list[ChallengeDraft],
         log.warning("challenger: waiting cards could not step back: %s", exc)
     for d in drafts:
         try:
-            if _open(engine, paths, d, now, home) is not None:
+            res = _open(engine, paths, d, now, home)
+            if res is not None:
                 opened += 1
+                if res.challenge_id is not None:
+                    _refresh(engine, res.challenge_id)
         except ChallengerOff:
             return opened
     return opened
@@ -502,14 +518,14 @@ def _s1_s2(
 
 
 def _s9(engine: Engine, now: datetime, week: str, ref: dict[str, Any] | None) -> list[ChallengeDraft]:
-    since = (now - timedelta(days=WINDOW_DAYS)).isoformat()
+    since, until = (now - timedelta(days=WINDOW_DAYS)).isoformat(), now.isoformat()
     with Session(engine) as s:
         rows = s.exec(select(SuggestionRow).where(
             SuggestionRow.role == "manager", col(SuggestionRow.outcome).in_(("worked", "failed")),
         )).all()
     kinds: dict[str, list[int]] = {}
     for r in rows:
-        if r.at >= since:
+        if since <= r.at <= until:
             kinds.setdefault(r.kind, [0, 0])[r.outcome == "failed"] += 1
     out: list[ChallengeDraft] = []
     for kind, (worked, failed) in sorted(kinds.items()):
@@ -542,16 +558,21 @@ def weekly(paths: RuntimePaths, engine: Engine, now: datetime, home: Any = None)
         return _weekly_locked(paths, engine, now, home)
 
 
+def _window_drafts(paths: RuntimePaths, engine: Engine, now: datetime, week: str) -> list[ChallengeDraft]:
+    """What the window rules say as of `now` (R7, R11, S1, S2, S8, S9). Pure: it opens and writes nothing."""
+    cards = _window_cards(engine, now)
+    drafts: list[ChallengeDraft] = _limit_drafts(cards, week)
+    drafts += _r11(paths, cards, week) + _s1_s2(engine, paths, cards, week) + _s9(engine, now, week, cards[0] if cards else None)
+    return drafts
+
+
 def _weekly_locked(paths: RuntimePaths, engine: Engine, now: datetime, home: Any) -> int:
     week = _week(now)
     with Session(engine) as s:
         row = s.get(SettingRow, WEEK_KEY)
         if row is not None and json.loads(row.value_json) == week:
             return 0
-    cards = _window_cards(engine, now)
-    drafts: list[ChallengeDraft] = _limit_drafts(cards, week)
-    drafts += _r11(paths, cards, week) + _s1_s2(engine, paths, cards, week) + _s9(engine, now, week, cards[0] if cards else None)
-    opened = _open_all(engine, paths, drafts, now, home)
+    opened = _open_all(engine, paths, _window_drafts(paths, engine, now, week), now, home)
     with Session(engine) as s:
         s.merge(SettingRow(key=WEEK_KEY, value_json=json.dumps(week)))
         s.commit()

@@ -142,8 +142,15 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
   const evidence = c.evidence
   const checkNow = check.data ?? null
   const fcChip = checkNow?.last_result ?? (running ? 'running' : null)
+  const refusal = [accept.error, ticket.error].find((e) => e instanceof HttpError && (e.body as { reason?: string } | undefined)?.reason === 'claim_gone')
+  const claimGone = refusal ? msg(refusal) : null // #1447: the card was checked again and closed itself: nothing was created
   const messages = (
     <div className="grid gap-3 empty:hidden" aria-live="polite">
+      {claimGone && (
+        <Banner tone="warn" icon={<TriangleAlertIcon />} testId="claim-gone">
+          <strong>Nothing was created.</strong> {claimGone}
+        </Banner>
+      )}
       {budget.data && <CapBanner budget={budget.data} settingsTo="/settings#challenger" />}
       {undoRefused && (
         <Banner tone="warn" icon={<TriangleAlertIcon />} testId="undo-refused-banner">
@@ -152,7 +159,7 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
         </Banner>
       )}
       {undo.isError && !undoRefused && <p role="alert" className="text-sm text-destructive" data-testid="undo-error">{msg(undo.error)}</p>}
-      {accept.isError && <p role="alert" className="text-sm text-destructive" data-testid="accept-error">{msg(accept.error)}</p>}
+      {accept.isError && !claimGone && <p role="alert" className="text-sm text-destructive" data-testid="accept-error">{msg(accept.error)}</p>}
     </div>
   )
 
@@ -221,7 +228,7 @@ function Content({ c, repo }: { c: ChallengeDetail; repo: string }) {
           runError={runCheck.isError ? msg(runCheck.error) : answerCheck.isError ? msg(answerCheck.error) : null} onRun={() => runCheck.mutate()}
           onAnswer={(allow) => answerCheck.mutate(allow)} answering={answerCheck.isPending}
         />
-        <ProposalPanel c={c} repo={repo} creating={ticket.isPending} ticketError={ticket.isError ? msg(ticket.error) : null} onRetry={create} read={draftRead} onRead={() => setOpened(true)} />
+        <ProposalPanel c={c} repo={repo} creating={ticket.isPending} ticketError={ticket.isError && !claimGone ? msg(ticket.error) : null} onRetry={create} read={draftRead} onRead={() => setOpened(true)} />
         {c.ugly && (
           <section aria-labelledby="ug-h" className="grid gap-2 rounded-lg border-l-4 border-amber-500 bg-amber-50 p-3 dark:bg-amber-500/10" data-testid="ugly">
             <h2 id="ug-h" className={H}><TriangleAlertIcon aria-hidden />The ugly line</h2>
