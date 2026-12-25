@@ -491,7 +491,8 @@ For an ended experiment the Verdict step is the open step (#1421).
 sentence of why, a muted line of what it means, the range sentence with the chart, "B was better on X, equal on Y and worse on Z of N tickets", the
 table of A and B (file match, cost and time of one plan, cost of all plans, right-aligned, each side headed by its setting's name) and the limit of
 the measure (`limit_note`). The sentences are chosen in the page from the verdict and the numbers; the page computes no statistic. The chart has a
-fixed scale of -18 to +18 points (a wider value is clamped), the zero line, a grey band for the smallest difference worth having, the range as a bar
+scale that fits the result (the same on both sides of 0, at least -18 to +18 points, then the next round 10 that holds the average, the range and the
+grey band, at most 100; a range wider than that stops at the end), numbers at both ends and 0, the zero line, a grey band for the smallest difference worth having, the range as a bar
 and the average as a dot. A self-check says "Self-check passed", "failed" or "not proven". Run folds to "N tickets counted, $X spent". When the
 result cannot be read, or an ended experiment has none, the pane shows the header and one error box, "The result could not be loaded.", with "Try again".
 

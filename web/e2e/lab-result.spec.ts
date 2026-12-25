@@ -2,7 +2,7 @@
 // answered from the page, so each state is exact and nothing is paid. Screenshots (the whole page; 360 and desktop, light and dark)
 // go to $MIFAL_SPEC_SHOTS_DIR through spec-shots.ts.
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { labDecided, labEnded, MANY } from '../src/features/lab/fixtures'
+import { labDecided, labEnded, labResult, MANY } from '../src/features/lab/fixtures'
 import type { LabVerdict } from '../src/lib/api/types'
 import { rp } from './helpers'
 import { shoot } from './spec-shots'
@@ -112,6 +112,39 @@ for (const [id, state, title, reason, meaning, req] of VERDICTS) {
     await expect(page.getByTestId('verdict-reason')).toContainText(reason)
     await expect(page.getByTestId('verdict-meaning')).toHaveText(meaning)
     await shoot(page, [req], 'experiment-result', state, async () => { await expect(result(page)).toBeVisible(); await noSideways(page) })
+  })
+}
+
+const CHART_VIEWPORTS = [{ width: 360, height: 780 }, { width: 951, height: 669 }, { width: 1280, height: 860 }]
+
+for (const [name, over] of [['experiment 1', { mean_difference: 0.221, low: 0.0495, high: 0.392 }], ['100 points', { mean_difference: 1, low: 0.6, high: 1 }]] as const) {
+  test(`Experiment result · the chart's dot is inside the bar and the chart, ${name} (#1453)`, async ({ page }) => {
+    await withLab(page, (route) => json(route, labEnded('clear', { id: 65, state: 'counted', min_difference: 0.1, result: labResult('clear', over) })))
+    await page.goto(rp('/lab/65'))
+    await expect(result(page)).toBeVisible()
+    for (const vp of CHART_VIEWPORTS) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.setViewportSize(vp)
+        await page.emulateMedia({ colorScheme: theme })
+        await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
+        const box = async (sel: string) => (await page.getByTestId('range-figure').locator(sel).first().boundingBox())!
+        const scale = await box('[data-testid="range-scale"]')
+        const dot = await box('[data-part="dot"]')
+        const bar = await box('[data-part="bar"]')
+        expect(dot.x).toBeGreaterThanOrEqual(scale.x - 0.5)
+        expect(dot.x + dot.width).toBeLessThanOrEqual(scale.x + scale.width + 0.5)
+        const centre = dot.x + dot.width / 2
+        expect(centre).toBeGreaterThanOrEqual(bar.x - 0.5)
+        expect(centre).toBeLessThanOrEqual(bar.x + bar.width + 0.5)
+        const track = await box('[data-part="track"]')
+        if (name === 'experiment 1') expect(Math.abs((centre - track.x) / track.width - 0.776)).toBeLessThan(0.005)
+        // the numbers and words on the axis do not overlap
+        const labels = await page.getByTestId('range-figure').locator('div[aria-hidden]').last().locator('span:not(:has(span))').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.right] }))
+        labels.sort((a, b) => a[0] - b[0])
+        for (let i = 1; i < labels.length; i++) expect(labels[i][0]).toBeGreaterThanOrEqual(labels[i - 1][1] - 0.5)
+        expect(labels.length).toBe(5)
+      }
+    }
   })
 }
 
