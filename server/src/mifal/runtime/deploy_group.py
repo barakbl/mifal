@@ -180,7 +180,8 @@ class DeployGroup:
         git = self._git()
         done: list[RunRecord] = []
         for r in self._verify_runs():
-            if r.status == "waiting" and r.verify is not None and r.verify.wait_for != "group" and self._smoke_owed(r):
+            if (r.status == "waiting" and r.verify is not None and r.verify.wait_for not in ("group", "rolled_back", "live_unknown")
+                    and live_version.compare(git, live.sha, r.verify.sha) == "contained" and self._smoke_owed(r)):
                 self._queue_smoke(r)
         if live.sha in self._unproven(live):
             return []

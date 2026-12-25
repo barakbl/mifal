@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .states import is_succeeded_or_failed
-from .. import toggles
+from .. import live_version, toggles
 from ..prod import ProdBusy, ProdError, ProdService
 from ..schemas import FeedbackRef, RunRecord, StepRecord
 from ..settings import load_settings
@@ -552,9 +552,10 @@ class VerifyRecovery:
         previous = None if info.recovery in BUSY else info.recovery  # the marker is ours
         info.manual = True
         self._audit(record, "manual", f"Roll back now: requested by a person (to {target})", action="rollback")
+        live_sha = live_version.read(self.rt.project, self.rt.engine).sha or info.sha  # what is live (a shared deploy's leader)
         try:
             if await self._rollback(record, target):
-                self.rt.deploy_group.reopen_after_rollback(info.sha, target, int(record.ticket))
+                self.rt.deploy_group.reopen_after_rollback(live_sha, target, int(record.ticket))
                 await self._revert(record)
         finally:
             if info.recovery in BUSY:  # nothing set an outcome (a crash): back to what it was
