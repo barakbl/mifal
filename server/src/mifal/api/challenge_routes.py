@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request
 
 from .. import challenge_budget, challenge_effects, challenger_actions, challenger_cost, challenger_followthrough, challenger_texts, challenges, regression
-from ..runtime import challenger_look, challenger_requests
+from ..runtime import challenger_look, challenger_recheck, challenger_requests
 from ..home import load_global_settings
 from ..db import ChallengeFollowupRow, ChallengeRow, RulingRow
 from ..schemas import (
@@ -40,7 +40,16 @@ def _now() -> datetime:
 
 
 def _refused(exc: challenges.ChallengeError) -> ApiError:
-    return ApiError(exc.status, exc.message, "challenge_refused")
+    return ApiError(exc.status, exc.message, "claim_gone" if isinstance(exc, challenges.ClaimGone) else "challenge_refused")
+
+
+def _recheck_ctx(ctx, now: datetime) -> challenger_recheck.Ctx:
+    """What a check of a card reads (#1447): the repo's runs and, for the brain rules, its vault (loaded only when one is needed)."""
+    def brain_of():
+        repo = brain_routes.repo_name(ctx)
+        return (brain_routes.vault_of(ctx), repo) if repo else None
+
+    return challenger_recheck.Ctx(ctx.engine, RuntimePaths(ctx.project), ctx.project.home, now, brain_of)
 
 
 def _titles(ctx, rows: list[ChallengeRow]) -> dict[str, str]:
@@ -376,6 +385,7 @@ def accept(challenge_id: int, request: Request) -> Challenge:
     now = _now()
     try:
         with _ACCEPT_LOCK:
+            challenger_recheck.before_accept(_recheck_ctx(ctx, now), challenge_id)  # a claim that no longer holds creates nothing
             card = challenges.get_challenge(ctx.engine, challenge_id)
             effect = None
             estimate = "{}"
@@ -393,6 +403,25 @@ def accept(challenge_id: int, request: Request) -> Challenge:
                     for event_id in challenger_actions.open_actions_of(ctx.engine, challenge_id):
                         challenger_actions.undo(ctx.engine, brain_routes.vault_of(ctx), event_id, now, person_of(request), ctx.project.home)
                 raise
+    except challenges.ChallengeError as exc:
+        raise _refused(exc) from exc
+    return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home, _titles(ctx, [row])))
+
+
+@router.post("/{challenge_id}/check", response_model=Challenge)
+def check(challenge_id: int, request: Request) -> Challenge:
+    """#1447: compute the cases of an unanswered card of a rule again and return the fresh card (the page calls it before it
+    creates the GitHub issue). A card of a look or about the owner comes back unchanged. 404 unknown; 409 when the card is
+    closed (`challenge_refused`) or the claim no longer holds and it closed itself (`claim_gone`)."""
+    _gate(request)
+    ctx = ctx_of(request)
+    try:
+        with _ACCEPT_LOCK:
+            card = challenges.get_challenge(ctx.engine, challenge_id)
+            if card.state == "closed":
+                raise challenges.refusal(409, f"challenge {challenge_id} is closed", f"mifal challenger show {challenge_id}")
+            challenger_recheck.before_accept(_recheck_ctx(ctx, _now()), challenge_id)
+            row = challenges.get_challenge(ctx.engine, challenge_id)
     except challenges.ChallengeError as exc:
         raise _refused(exc) from exc
     return Challenge.model_validate(_full(ctx.engine, row, ctx.project.home, _titles(ctx, [row])))

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeAttention, makeItem } from '@/features/inbox/fixtures'
 import { makeList, makeRepo, renderApp } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
+import { RUNTIME } from '@/features/board/fixtures'
 import { featuresOn } from '@/test/features'
 import { useCommandStore } from '@/app/commands'
 import { tabBarNav } from './app-nav'
@@ -12,7 +13,7 @@ import { MoreSheet } from './more-sheet'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getAttention: vi.fn(), getTriage: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getAttention: vi.fn(), getTriage: vi.fn(), getRuntime: vi.fn(), pauseRuntime: vi.fn(), resumeRuntime: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -87,6 +88,81 @@ describe('MoreSheet', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByRole('link', { name: 'Logs' }).className).toContain('min-h-11')
     expect(dialog.className).toContain('--safe-bottom')
+  })
+})
+
+describe('MoreSheet runtime row', () => {
+  const sheetItems = tabBarNav('widgets').sheet!
+  const mountRepo = (path = '/r/widgets') => renderApp(<MoreSheet items={sheetItems} pathname={path} tabClass="tab" activeClass="on" />, { path, route: '/r/:repo/*' })
+  const openSheet = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByTestId('tab-more'))
+    return screen.findByRole('dialog')
+  }
+
+  it('shows the state under Search, at least 44 px tall', async () => {
+    m.getRuntime.mockResolvedValue({ ...RUNTIME, running: 2 })
+    const user = userEvent.setup()
+    mountRepo()
+    const dialog = await openSheet(user)
+    const row = await within(dialog).findByRole('button', { name: /Runtime/ })
+    expect(row).toHaveTextContent('2 active')
+    expect(row.className).toContain('min-h-11')
+    expect(row).toHaveAttribute('aria-expanded', 'false')
+    const names = within(dialog).getAllByRole('button').map((b) => b.getAttribute('data-testid'))
+    expect(names.indexOf('sheet-search')).toBeLessThan(names.indexOf('sheet-runtime'))
+  })
+
+  it('a tap opens the details inside the sheet; Pause calls the API and the sheet stays open', async () => {
+    m.getRuntime.mockResolvedValue(RUNTIME)
+    m.pauseRuntime.mockResolvedValue({ ...RUNTIME, state: 'paused' })
+    const user = userEvent.setup()
+    mountRepo()
+    const dialog = await openSheet(user)
+    await user.click(await within(dialog).findByTestId('sheet-runtime'))
+    expect(within(dialog).getByTestId('sheet-runtime')).toHaveAttribute('aria-expanded', 'true')
+    expect(within(dialog).getByTestId('runtime-popover')).toBeInTheDocument()
+    await user.click(within(dialog).getByTestId('runtime-toggle'))
+    await waitFor(() => expect(m.pauseRuntime).toHaveBeenCalledWith('widgets'))
+    await waitFor(() => expect(within(dialog).getByTestId('runtime-summary')).toHaveTextContent('Paused'))
+    expect(screen.getByTestId('more-sheet')).toBeInTheDocument()
+    m.resumeRuntime.mockResolvedValue(RUNTIME)
+    await user.click(within(dialog).getByTestId('runtime-toggle'))
+    await waitFor(() => expect(m.resumeRuntime).toHaveBeenCalledWith('widgets'))
+    expect(screen.getByTestId('more-sheet')).toBeInTheDocument()
+  })
+
+  it('"Setup needed" is a link that closes the sheet', async () => {
+    m.getRuntime.mockResolvedValue({ ...RUNTIME, needs_setup: ['no_active_workflow'] })
+    const user = userEvent.setup()
+    mountRepo()
+    const dialog = await openSheet(user)
+    const link = await within(dialog).findByRole('link', { name: /Runtime/ })
+    expect(link).toHaveAttribute('href', '/r/widgets/workflows')
+    await user.click(link)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('says Offline and does not open when the request fails', async () => {
+    m.getRuntime.mockRejectedValue(new Error('down'))
+    const user = userEvent.setup()
+    mountRepo()
+    const dialog = await openSheet(user)
+    const row = await within(dialog).findByText('Offline')
+    expect(row).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /Runtime/ })).toBeNull()
+  })
+
+  it('has no row outside a repo or for a repo with a missing folder', async () => {
+    m.getRuntime.mockResolvedValue(RUNTIME)
+    const user = userEvent.setup()
+    const { unmount } = renderApp(<MoreSheet items={sheetItems} pathname="/inbox" tabClass="tab" activeClass="on" />, { path: '/inbox', route: '*' })
+    let dialog = await openSheet(user)
+    expect(within(dialog).queryByTestId('sheet-runtime')).toBeNull()
+    unmount()
+    m.listRepos.mockResolvedValue(makeList([makeRepo({ state: 'missing' })], { last_repo: 'widgets' }))
+    mountRepo()
+    dialog = await openSheet(user)
+    expect(within(dialog).queryByTestId('sheet-runtime')).toBeNull()
   })
 })
 

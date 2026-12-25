@@ -129,13 +129,16 @@ function PendingCard({ note, accepted, reason, showProvenance, onToggle, onReaso
   return (
     <li data-testid={`pending-${note.id}`} className={cn('rounded-xl border bg-card p-4 shadow-[var(--shadow-card)] transition-colors', !accepted && 'border-dashed bg-card/60')}>
       <div className="flex items-start gap-3">
-        <input
-          id={id} type="checkbox" checked={accepted}
-          onChange={onToggle}
-          aria-controls={accepted ? undefined : reasonId}
-          aria-label={`Accept ${note.title}`} data-testid="note-check"
-          className="mt-1 size-5 shrink-0 cursor-pointer accent-foreground max-md:size-6"
-        />
+        {/* on a phone the label is the 44 x 44 px hit area; the negative margin keeps the 24 px box where it was */}
+        <label className="flex shrink-0 items-center justify-center md:mt-1 max-md:-mx-2.5 max-md:-mt-1.5 max-md:-mb-2.5 max-md:size-11">
+          <input
+            id={id} type="checkbox" checked={accepted}
+            onChange={onToggle}
+            aria-controls={accepted ? undefined : reasonId}
+            aria-label={`Accept ${note.title}`} data-testid="note-check"
+            className="size-5 shrink-0 cursor-pointer accent-foreground max-md:size-6"
+          />
+        </label>
         <div className="min-w-0 flex-1">
           <label htmlFor={id} className="flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1">
             <span className="text-sm font-semibold">{note.title}</span>

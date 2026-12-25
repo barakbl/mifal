@@ -2285,7 +2285,7 @@ def challenger_show(number: ChallengeArg, as_json: JsonOpt = False, repo: IssueR
 
 
 @challenger_app.command("accept")
-@doc(changes="the running server: a challenge in your_call becomes applied; a card that proposes an own action runs it first (queues the note for a rewrite, retires it, or switches its filler), as your yes", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, state}", example="mifal challenger accept 7", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, the action was refused and the card stays in your_call, or the Challenger is off)")
+@doc(changes="the running server: the cases of a card made by a rule are computed again first, and when its claim no longer holds nothing is created and the card closes itself as not_proven; otherwise a challenge in your_call becomes applied, and a card that proposes an own action runs it first (queues the note for a rewrite, retires it, or switches its filler), as your yes", needs="mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, id, state}; a claim that no longer holds: error: challenge N no longer holds: <why>. next: nothing was created; see mifal challenger show N", example="mifal challenger accept 7", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, the claim no longer holds, the action was refused and the card stays in your_call, or the Challenger is off)")
 def challenger_accept(number: ChallengeArg, dry_run: DryRunOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
     """Accept the proposal of a challenge that waits for your call. An own action is run first; when it is refused the card stays."""
     _refuse_for_agents("challenger accept")
@@ -2474,8 +2474,22 @@ def lab_bench(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt =
     _print_lines(format_lab_bench(data, color=_color()))
 
 
+@lab_app.command("blocks")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: what can be replayed (steps), what can be different between the two sides (changes, with their values) and what can be counted (measures, with unit, direction and what each does not say); --json: {schema, steps[{id,name,sentence}], changes[{id,step,name,sentence,type (choice|number|text|on_off),values[{value,label}],open,combines[]}], measures[{id,name,unit,direction (higher|lower),step,sentence,spread|null,limit_note}]}", example="mifal lab blocks --json", exit="0 ok, 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off")
+def lab_blocks(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """List the blocks a Lab experiment is made of: what can be replayed, what can be changed and what can be counted. Use their ids in a plan."""
+    from .cli_lab_trial import format_blocks
+
+    client = _issue_client(repo, url, home)
+    data = _lab(lambda: client.get("/lab/blocks"))
+    if as_json:
+        _print_json(data)
+        return
+    _print_lines(format_blocks(data, color=_color()))
+
+
 @lab_app.command("show")
-@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), \"does not wait for tickets\" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out,to_come}, limit_note, result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b},left_out[],rows[],limit_note}, ticket_rows[{ticket,title,a,b,outcome,left_out}]|null (counted, decided and stopped Trials; null before the end), stopped_sides{a,b}|null (the averages of a stopped Trial), ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],hit[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error}, b{...}}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
+@doc(changes="nothing (read-only)", needs=LAB_NEEDS, output="text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), \"does not wait for tickets\" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, \"better on 17, worse on 8, equal on 5 of 30\" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out,to_come}, limit_note, measure{id,name,unit,direction (higher|lower)}|null (the main measure: its unit, and which direction is better; mean_difference and the rows are in that unit), result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b} (mean_measure when the measure is not file match),left_out[],rows[],limit_note}, ticket_rows[{ticket,title,a,b,outcome,left_out}]|null (counted, decided and stopped Trials; null before the end), stopped_sides{a,b}|null (the averages of a stopped Trial), ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],hit[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error,value (only when the measure is not file match)}, b{...}}", example="mifal lab show 3", exit="0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)")
 def lab_show(
     number: LabArg,
     ticket: Annotated[Optional[int], typer.Option("--ticket", help="Show both plans of this old ticket (a Trial of the Planner that has ended).")] = None,
@@ -2491,7 +2505,9 @@ def lab_show(
         if as_json:
             _print_json(plans)
             return
-        _print_lines(format_ticket(plans, color=_color()))
+        has_value = any(isinstance(plans.get(k), dict) and plans[k].get("value") is not None for k in ("a", "b"))
+        measure = _lab(lambda: client.get(f"/lab/experiments/{number}")).get("measure") if has_value else None  # the unit of a measure that is not file match
+        _print_lines(format_ticket(plans, color=_color(), measure=measure))
         return
     data = _lab(lambda: client.get(f"/lab/experiments/{number}"))
     if as_json:
@@ -2531,9 +2547,9 @@ def lab_new(
     if template == "print":
         _lab_local_gate(home)
         if cli_json.active():
-            cli_json.emit({"template": lab_mod.TEMPLATE})
+            cli_json.emit({"template": lab_mod.template()})
             return
-        typer.echo(lab_mod.TEMPLATE, nl=False)
+        typer.echo(lab_mod.template(), nl=False)
         return
     if template is not None and template != lab_mod.SELF_CHECK_TEMPLATE:
         fail(f"unknown template {template!r}", f"use mifal lab new --template {lab_mod.SELF_CHECK_TEMPLATE}, or --template alone to print the example", EXIT_USAGE)

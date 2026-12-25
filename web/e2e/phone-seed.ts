@@ -2,7 +2,7 @@
 // Alpha issues 70-89 belong to the audit (see the ownership list in global-setup.ts). Every step is best effort and
 // reports what it could not seed: a missing seed makes a page emptier, it does not fail the audit.
 import { type APIRequestContext, type Page } from '@playwright/test'
-import { labDecided, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
+import { labBlocks, labDecided, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
 import { addFakeIssues, api, readFakeGithub, type NewFakeIssue } from './helpers'
 
 export interface Seeded { dailyId: string | null; notes: string[] }
@@ -103,6 +103,7 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       const real = (await (await route.fetch()).json()) as { toggles: { name: string; state: string }[] }
       await route.fulfill({ json: { ...real, toggles: real.toggles.map((t) => (t.name === 'mifal-1384-lab' ? { ...t, state: 'on' } : t)) } })
     })
+    await page.route((u) => u.pathname === '/api/repos/alpha/lab/blocks', (route) => route.fulfill({ json: labBlocks() })) // the wizard's choices (#1460)
     await page.route((u) => u.pathname === '/api/repos/alpha/lab/experiments', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
       await route.fulfill({ json: MANY })

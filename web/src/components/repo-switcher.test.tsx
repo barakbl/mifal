@@ -64,6 +64,17 @@ describe('RepoSwitcher', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/r/other/workflows')
   })
 
+  it('on a coarse pointer a tap on the path switches the repo (the full path is a long press)', async () => {
+    window.matchMedia = ((q: string) => ({
+      matches: q.includes('pointer: coarse') || q.includes('hover: none'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    })) as unknown as typeof window.matchMedia
+    setup('/r/test/workflows')
+    await userEvent.click(await screen.findByTestId('repo-switcher'))
+    const popup = await screen.findByTestId('repo-switcher-popup')
+    await userEvent.click(within(popup).getByTestId('repo-option-other').querySelector('[data-hint]') as HTMLElement)
+    expect(screen.getByTestId('where')).toHaveTextContent('/r/other/workflows')
+  })
+
   it('filters by name, owner/repo and path, and flags missing repos', async () => {
     setup('/r/test')
     await userEvent.click(await screen.findByTestId('repo-switcher'))

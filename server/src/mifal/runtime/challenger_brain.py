@@ -30,7 +30,7 @@ from .. import brain, brain_index, challenges, env_problems
 from ..brain import Vault
 from ..db import ChallengeRow, EnvOccurrence
 from ..challenges import ChallengeDraft, OpenResult
-from . import brain_impact, brain_recurring, challenger_proposals as proposals
+from . import brain_impact, brain_recurring, challenger_proposals as proposals, challenger_tickets as tickets
 from .manager import store
 from .paths import BRAIN_JSON, RuntimePaths
 
@@ -40,7 +40,7 @@ B1_RESTATED = 3  # restatements of one note ...
 B1_DAYS = 30  # ... within this many days
 B1_ENV_MIN = 2  # occurrences of an environment problem the note covers, after the note was written ...
 B1_ENV_DAYS = 14  # ... within this many days
-B3_MIN = 2  # fix rounds that had the note, before "no effect" can be said
+B3_MIN = 10  # fix rounds that had the note, before "no effect" can be said (2 is chance: #1447)
 B5_SHARE = 0.4  # delivered in this share of the steps ...
 B5_DAYS = 7  # ... of this many days
 B5_MIN_STEPS = 5  # a smaller sample says nothing
@@ -51,7 +51,7 @@ B10_MIN_REASON_SHARE = 0.5  # ... and fewer than this share of the notes in it h
 B11_DAYS = 1  # a note of an auto-merged kind written this recently
 REASONS = ("failure", "paths")
 PRIORITY = ("B4", "B3", "B8", "B1", "B7", "B5")  # the rule that makes the one card of a note, first to last
-MEASURED = ("B5", "B7", "B10")  # one measurement is a card; an open card is updated, no case is added
+MEASURED = challenges.MEASURED  # one measurement is a card; an open card is updated, no case is added
 _WORD = re.compile(r"\w{4,}", re.UNICODE)
 
 
@@ -88,12 +88,15 @@ def _draft(
 # ---- B3, B4, B8: from the brain impact measure ----------------------------------------------------------------
 
 
-def _impact_drafts(engine: Engine, runtime_root: Path, vault: Vault, repo: str, known: set[str], now: datetime) -> list[ChallengeDraft]:
+def _impact_drafts(
+    engine: Engine, runtime_root: Path, vault: Vault, repo: str, known: set[str], now: datetime,
+    days: int = brain_impact.TRIGGER_DAYS, tries: dict[str, int] | None = None,
+) -> list[ChallengeDraft]:
+    """B3, B4, B8 over the last `days` days. `tries` (when given) is filled with the fix rounds that had each note."""
     events = brain_impact.scan(runtime_root, vault, repo)
-    since = now - timedelta(days=brain_impact.TRIGGER_DAYS)
+    since = now - timedelta(days=days)
     recent = [e for e in events if brain_impact._in_window(e, since, now)]  # noqa: SLF001
     out: list[ChallengeDraft] = []
-    days = brain_impact.TRIGGER_DAYS
     for nid in sorted({n for e in recent for n in e.warned} & known):
         short = nid.rsplit("/", 1)[-1]
         w = [e for e in recent if nid in e.with_note]
@@ -121,11 +124,13 @@ def _impact_drafts(engine: Engine, runtime_root: Path, vault: Vault, repo: str, 
     base = baseline["fixed"] / baseline["total"] if baseline["total"] else 0.0
     for row in rows:
         nid, after = row["id"], row["fixed_after"]
+        if tries is not None:
+            tries[nid] = after["m"]
         if nid not in known or after["m"] < B3_MIN or after["n"] / after["m"] > base:
             continue
         claim = f"The failure was fixed in {after['n']} of {after['m']} fix rounds that had the note; the rate without a warning is {base:.0%}."
         prop = proposals.rewrite(nid, f"{claim} It changes nothing: rewrite it, or retire it.")
-        for e in (e for e in recent if nid in e.fix_had and e.fixed is not None):
+        for e in (e for e in recent if nid in e.fix_had and nid in e.warned and e.fixed is not None):
             out.append(_draft(
                 "B3", nid, f"Does {nid.rsplit('/', 1)[-1]} change anything?", claim,
                 [_note(nid, "in the prompt of the fix round, and the fix rate is not above the baseline"), _run(e.ticket, e.run, f"{e.check_step}: {'fixed' if e.fixed else 'not fixed'} after the note")],
@@ -394,11 +399,16 @@ def run(
             if _joined_other(engine, d, now):
                 continue  # another rule's card of this note has it as evidence
             if d.kind in MEASURED:
-                results.append(challenges.open_measured(engine, paths, d, now, who="rule", home=home, note_exists=known.__contains__))
+                res = challenges.open_measured(engine, paths, d, now, who="rule", home=home, note_exists=known.__contains__)
             else:
                 res = challenges.open_once(engine, paths, d, now, who="rule", home=home, note_exists=known.__contains__)
-                if res is not None:
-                    results.append(res)
+            if res is not None:
+                results.append(res)
+                if res.challenge_id is not None and d.kind in tickets.RUN_ONLY:  # a ticket lists all the runs of its card
+                    try:
+                        tickets.refresh(engine, res.challenge_id)
+                    except Exception as exc:  # noqa: BLE001 - the card is made; its text is the draft's
+                        log.warning("challenger brain rules: ticket text of card %s could not be refreshed: %s", res.challenge_id, exc)
         except challenges.ChallengerOff:
             break
     return results

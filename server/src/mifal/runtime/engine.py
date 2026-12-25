@@ -616,6 +616,38 @@ class Runtime:
             raise
         except Exception:  # noqa: BLE001 - a background job; the next start retries
             log.exception("findings backfill failed")
+        try:
+            await self._challenger_clean_up()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a background job; the next start retries
+            log.exception("Challenger clean-up failed")
+
+    async def _challenger_clean_up(self) -> None:
+        """#1447: once the findings are recounted, every open card of a rule is checked again (code only, no model). Marked
+        done per version of the recount, so it runs once now and once after a later recount. A card that failed leaves it open."""
+        from .. import challenges
+        from ..settings import get_setting, set_setting
+        from . import challenger_recheck, findings_backfill, librarian
+
+        if not findings_backfill.is_done(self) or not challenges.enabled(self.project.home):
+            return
+        mark: Any = get_setting(self.engine, "challenger_recheck", None)
+        if isinstance(mark, dict) and mark.get("done") and mark.get("findings_version") == findings_backfill.VERSION:
+            return
+
+        def brain_of():
+            env = self._exec_env()
+            repo = librarian.repo_name(env)
+            return (librarian.vault_of(env), repo) if repo else None
+
+        ctx = challenger_recheck.Ctx(self.engine, self.paths, self.project.home, datetime.now(timezone.utc), brain_of)
+        closed, failed = await asyncio.to_thread(challenger_recheck.clean_up, ctx)
+        if failed:
+            log.warning("Challenger clean-up: %d card(s) could not be checked; the next start tries again", failed)
+            return
+        set_setting(self.engine, "challenger_recheck", {"done": True, "findings_version": findings_backfill.VERSION})
+        log.info("Challenger clean-up done: %d card(s) closed", closed)
 
     async def stop(self) -> None:
         """Stop the loops. Running runs keep status `running` and are resumed by the next owner."""

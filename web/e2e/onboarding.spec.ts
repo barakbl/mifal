@@ -2,7 +2,7 @@
 // The e2e server is shared by every spec, so these states are arranged with `page.route` mocks on top of the real
 // responses instead of changing the real runtime (pausing it or deactivating the workflow would break other specs).
 import { test, expect, type Page } from '@playwright/test'
-import { wp } from './helpers'
+import { ensureInBacklog, wp } from './helpers'
 
 interface RuntimeJson { state: string; sync_error: string | null; needs_setup: string[]; active_workflows: string[]; [k: string]: unknown }
 interface BoardJson { runtime: RuntimeJson; columns: { id: string; kind: string }[]; [k: string]: unknown }
@@ -108,7 +108,7 @@ test.describe('onboarding', () => {
 })
 
 test.describe('board banners', () => {
-  test('paused runtime: banner with Resume, popover explains the state', async ({ page }) => {
+  test('paused runtime: banner with Resume, popover explains the state', async ({ page, isMobile }) => {
     await mockRuntime(page, (r) => { r.state = 'paused'; r.sync_error = null })
     let resumed = false
     await page.route('**/api/repos/alpha/runtime/resume', async (route) => {
@@ -118,9 +118,20 @@ test.describe('board banners', () => {
     await page.goto(wp())
     const banners = page.getByTestId('board-banners')
     await expect(banners).toContainText('Runtime paused')
-    await page.getByTestId('runtime-pill').click()
-    await expect(page.getByTestId('runtime-summary')).toContainText('Paused')
-    await page.keyboard.press('Escape')
+    if (isMobile) {
+      // the header has no pill on a phone: the More sheet's Runtime row says the state and opens the details
+      await page.getByTestId('tab-more').click()
+      const row = page.getByTestId('sheet-runtime')
+      await expect(row).toContainText('Paused')
+      await row.click()
+      await expect(page.getByTestId('runtime-summary')).toContainText('Paused')
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('more-sheet')).toHaveCount(0)
+    } else {
+      await page.getByTestId('runtime-pill').click()
+      await expect(page.getByTestId('runtime-summary')).toContainText('Paused')
+      await page.keyboard.press('Escape')
+    }
     await page.getByTestId('banner-resume').click()
     await expect.poll(() => resumed).toBe(true)
   })
@@ -135,13 +146,13 @@ test.describe('board banners', () => {
     await expect(page).toHaveURL(/\/r\/alpha\/settings$/)
   })
 
-  test('a refused move shows the server’s explanation', async ({ page, isMobile }) => {
+  test('a refused move shows the server’s explanation', async ({ page, request, isMobile }) => {
     test.skip(isMobile, 'card menus are covered on desktop')
     const detail = 'No GitHub repository is configured. Set it in Settings → Repository, or add a GitHub `origin` remote to this project, then try again.'
     await page.route('**/api/repos/alpha/issues/*/move', (route) => route.fulfill({ status: 409, json: { detail } }))
+    await ensureInBacklog(request, 10) // a ticket with no board shows only on Triage (#522); #10 belongs to this spec
     await page.goto(wp())
-    const backlog = page.getByTestId('column-backlog')
-    const first = backlog.locator('[data-testid^="card-"]').first()
+    const first = page.getByTestId('column-backlog').getByTestId('card-10')
     await first.hover()
     await first.locator('[data-testid^="card-menu-"]').click()
     await page.getByTestId('action-send_ready').click()

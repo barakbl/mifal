@@ -9,7 +9,7 @@ import { ErrorBox } from './ErrorBox'
 import { useTicketPlans } from './hooks'
 import { sideName } from './lib'
 import { usePrint } from './print'
-import { minutes, OUTCOME_WORDS, percent, rowsLine } from './result'
+import { measureView, minutes, OUTCOME_WORDS, percent, rowsLine, valueText, type MeasureView } from './result'
 
 /** B better: bold. Equal: muted. B worse: bold red (R102). */
 const OUTCOME_CLASS = { better: 'font-semibold', equal: 'font-medium text-muted-foreground', worse: 'font-semibold text-destructive' } as const
@@ -18,6 +18,8 @@ const OUTCOME_CLASS = { better: 'font-semibold', equal: 'font-medium text-muted-
 function PlanBox({ which, e, side, merged }: { which: 'a' | 'b'; e: LabExperimentDetail; side: LabTicketSide | null; merged: string[] }) {
   const letter = which.toUpperCase()
   const name = sideName(e.change, e.sides, which)
+  const m = measureView(e.measure)
+  const main = m.fileMatch ? null : m // the main measure of the Trial, when it is not file match (#1460)
   const missed = side ? merged.filter((f) => !side.hit.includes(f)) : []
   return (
     <div data-testid={`ticket-plan-${which}`} className="grid min-w-0 content-start gap-3 rounded-lg border p-3">
@@ -30,7 +32,7 @@ function PlanBox({ which, e, side, merged }: { which: 'a' | 'b'; e: LabExperimen
       ) : (
         <>
           <p className="text-sm text-muted-foreground tabular-nums">
-            File match {percent(side.file_match)} · {formatCost(side.cost_usd)} · {minutes(side.minutes)}
+            {main ? `${main.name} ${valueText(side.value, main)} · ` : ''}File match {percent(side.file_match)} · {formatCost(side.cost_usd)} · {minutes(side.minutes)}
           </p>
           {side.error ? <p className="font-mono text-xs break-words text-destructive [overflow-wrap:anywhere]" role="alert">Planning failed: {side.error}</p> : null}
           {side.plan_md ? (
@@ -93,7 +95,8 @@ function Plans({ repo, e, row }: { repo: string; e: LabExperimentDetail; row: La
 }
 
 /** What a row says: the ticket and its title, then "Left out" or both sides and the outcome. The button of the page and the print row share it. */
-function RowText({ row }: { row: LabTicketRow }) {
+function RowText({ row, m }: { row: LabTicketRow; m: MeasureView }) {
+  const width = m.fraction ? 'md:w-16' : 'md:w-28'
   return (
     <span className="min-w-0 flex-1 md:flex md:items-baseline md:gap-6">
       <span className="block min-w-0 md:flex-1 [overflow-wrap:anywhere]">
@@ -103,8 +106,8 @@ function RowText({ row }: { row: LabTicketRow }) {
         <span data-testid="ticket-left-out" className="mt-1 block text-muted-foreground md:mt-0 md:w-[15rem] md:shrink-0">Left out</span>
       ) : (
         <span className="mt-1 flex gap-4 tabular-nums md:mt-0 md:shrink-0">
-          <span className="md:w-16">A {percent(row.a ?? undefined)}</span>
-          <span className="md:w-16">B {percent(row.b ?? undefined)}</span>
+          <span className={width}>A {valueText(row.a, m)}</span>
+          <span className={width}>B {valueText(row.b, m)}</span>
           <span data-testid="ticket-outcome" data-outcome={row.outcome} className={cn('md:w-20', OUTCOME_CLASS[row.outcome])}>{OUTCOME_WORDS[row.outcome]}</span>
         </span>
       )}
@@ -121,7 +124,7 @@ function TicketRow({ repo, e, row }: { repo: string; e: LabExperimentDetail; row
     // the two plans of a ticket stay closed in the PDF; the row is its text
     return (
       <li data-testid="ticket-row" data-ticket={row.ticket} data-left-out={row.left_out ? '' : undefined} className="border-b last:border-b-0">
-        <div className="flex w-full items-start gap-3 py-3 text-left"><RowText row={row} /></div>
+        <div className="flex w-full items-start gap-3 py-3 text-left"><RowText row={row} m={measureView(e.measure)} /></div>
       </li>
     )
   }
@@ -136,7 +139,7 @@ function TicketRow({ repo, e, row }: { repo: string; e: LabExperimentDetail; row
         onClick={() => setOpen((o) => !o)}
         className="flex min-h-11 w-full items-start gap-3 rounded-md py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        <RowText row={row} />
+        <RowText row={row} m={measureView(e.measure)} />
         <Chevron aria-hidden className="mt-1 size-4 shrink-0" />
       </button>
       <div id={panel} hidden={!open} className={cn(open && 'pb-4')}>

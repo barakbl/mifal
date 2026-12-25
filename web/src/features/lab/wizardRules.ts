@@ -1,7 +1,8 @@
 // The rules of the "New experiment" wizard (#1423): steps, checks, summaries, request bodies, a draft read back into the form and the
 // text kept while the owner is away. Pure: Wizard.tsx only renders. The limits are those of server/src/mifal/lab.py (limits.json).
-import { friendlyModel, MODEL_PRESETS_ALL, OPUS, SONNET } from '@/lib/models'
-import type { LabExperimentDetail } from '@/lib/api/types'
+import { friendlyModel, OPUS, SONNET } from '@/lib/models'
+import type { LabBlocks, LabExperimentDetail } from '@/lib/api/types'
+import { effortName } from './lib'
 import limits from './limits.json'
 
 export const TICKETS_MIN = limits.tickets_min
@@ -16,14 +17,27 @@ export const BUDGET_HINT = `At most $${BUDGET_MAX}. mifal stops before it goes o
 export const TICKETS_ERROR = `Enter a whole number from ${TICKETS_MIN} to ${TICKETS_MAX}.`
 export const BUDGET_ERROR = `Enter an amount above $0 and at most $${BUDGET_MAX}.`
 
-export const EFFORTS: readonly { value: string; label: string }[] = [
-  { value: 'low', label: 'Low effort' }, { value: 'medium', label: 'Medium effort' }, { value: 'high', label: 'High effort' },
-  { value: 'xhigh', label: 'Extra high effort' }, { value: 'max', label: 'Max effort' },
-]
-export const EFFORT_OPTIONS = EFFORTS
-/** The models to pick from, with their friendly names. */
-export const MODEL_OPTIONS = MODEL_PRESETS_ALL.map((m) => ({ value: m.value, label: friendlyModel(m.value) }))
-const effortName = (v: string) => EFFORTS.find((e) => e.value === v)?.label ?? v
+export interface Option { value: string; label: string }
+/** What the sides step offers, read from the catalog of blocks (#1460): the changes the form can write, and the values of each. */
+export interface Choices {
+  /** the kinds of difference between A and B, in the order the form shows them */
+  fields: { value: WizardForm['field']; title: string }[]
+  models: Option[]
+  efforts: Option[]
+}
+
+/** The changes of the catalog this form can write, as its `field` says. A new kind of change needs the form to know it (docs/lab.md "Blocks"). */
+const WRITABLE: { id: string; field: WizardForm['field'] }[] = [{ id: 'planner_effort', field: 'effort' }, { id: 'planner_model', field: 'model' }]
+
+export function choicesOf(blocks: LabBlocks): Choices {
+  const by = new Map(blocks.changes.map((c) => [c.id, c]))
+  const values = (id: string): Option[] => (by.get(id)?.values ?? []).map((v) => ({ value: v.value, label: v.label }))
+  return {
+    fields: WRITABLE.flatMap((w) => { const c = by.get(w.id); return c ? [{ value: w.field, title: c.name }] : [] }),
+    models: values('planner_model'),
+    efforts: values('planner_effort'),
+  }
+}
 const lower = (s: string) => (s ? s[0].toLowerCase() + s.slice(1) : s)
 
 export type StepId = 'kind' | 'sides' | 'expect' | 'size'

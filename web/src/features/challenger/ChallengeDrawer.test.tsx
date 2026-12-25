@@ -15,7 +15,7 @@ vi.mock('@/lib/api/client', async (orig) => {
     ...mod,
     api: {
       listRepos: vi.fn(), getChallenge: vi.fn(), getFactCheck: vi.fn(), runFactCheck: vi.fn(), approveFactCheck: vi.fn(), denyFactCheck: vi.fn(), acceptChallenge: vi.fn(), dismissChallenge: vi.fn(),
-      linkChallengeTicket: vi.fn(), createIssue: vi.fn(), challengeLook: vi.fn(), undoChallenge: vi.fn(), getChallengeBudgetFull: vi.fn(), answerChallengeRequest: vi.fn(), retryChallengeSecondLook: vi.fn(),
+      linkChallengeTicket: vi.fn(), checkChallenge: vi.fn(), createIssue: vi.fn(), challengeLook: vi.fn(), undoChallenge: vi.fn(), getChallengeBudgetFull: vi.fn(), answerChallengeRequest: vi.fn(), retryChallengeSecondLook: vi.fn(),
     },
   }
 })
@@ -31,6 +31,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   m.listRepos.mockResolvedValue({ repos: [], last_repo: null })
   m.getChallengeBudgetFull.mockResolvedValue(BUDGET_UNDER)
+  m.checkChallenge.mockResolvedValue(DRAFT_DETAIL)
   m.getFactCheck.mockResolvedValue(FC_HOLDS)
 })
 
@@ -113,6 +114,33 @@ describe('ChallengeDrawer', () => {
     await waitFor(() => expect(m.linkChallengeTicket).toHaveBeenCalledWith('widgets', 145, 1301))
     expect(m.createIssue).toHaveBeenCalledTimes(1)
     expect(m.createIssue.mock.calls[0][1]).toMatchObject({ start: false })
+  })
+
+  it('checks the card again and files the fresh text, not the text the page was showing (#1447)', async () => {
+    page()
+    m.checkChallenge.mockResolvedValue({ ...DRAFT_DETAIL, proposal_text: 'Fresh title\n\nProblem: only 3 runs are left.' })
+    m.createIssue.mockResolvedValue({ number: 1301, url: '', started: false, workflow: null })
+    m.linkChallengeTicket.mockResolvedValue(DRAFT_DETAIL)
+    await userEvent.click(await screen.findByTestId('ticket-read-full'))
+    await userEvent.click(await screen.findByTestId('accept'))
+    await waitFor(() => expect(m.linkChallengeTicket).toHaveBeenCalledWith('widgets', 145, 1301))
+    expect(m.checkChallenge).toHaveBeenCalledWith('widgets', 145)
+    expect(m.createIssue.mock.calls[0][1]).toMatchObject({ title: 'Fresh title' })
+    expect(m.createIssue.mock.calls[0][1].body).toContain('only 3 runs are left')
+  })
+
+  it('creates nothing when the claim no longer holds, and says so once (#1447)', async () => {
+    page()
+    m.checkChallenge.mockRejectedValue(new HttpError(409, 'error: challenge 145 no longer holds: 9 of its 11 cases are no longer true. next: nothing was created; see mifal challenger show 145', { reason: 'claim_gone' }))
+    await userEvent.click(await screen.findByTestId('ticket-read-full'))
+    await userEvent.click(await screen.findByTestId('accept'))
+    const banner = await screen.findByTestId('claim-gone')
+    expect(banner).toHaveTextContent('Nothing was created.')
+    expect(banner).toHaveTextContent('no longer holds')
+    expect(m.createIssue).not.toHaveBeenCalled()
+    expect(m.linkChallengeTicket).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('ticket-error-banner')).toBeNull()
+    expect(screen.queryByTestId('accept-error')).toBeNull()
   })
 
   it('keeps the draft when GitHub fails and retries without filing twice', async () => {

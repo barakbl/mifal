@@ -1,9 +1,11 @@
-import type { LabDecided, LabDecision, LabExperimentDetail, LabList, LabTicketPlans } from '../types'
+import type { LabBlocks, LabDecided, LabDecision, LabExperimentDetail, LabList, LabTicketPlans } from '../types'
 import { HttpError, r, req } from './http'
 
 export const labApi = {
   /** The Lab's experiments, newest first, with the count over all of them (404 `feature_off` while the toggle is off). */
   getLabExperiments: (repo: string) => req<LabList>('GET', r(repo, '/lab/experiments')),
+  /** The catalog of what can be replayed, changed and counted (docs/api/1460-lab-blocks); the wizard reads its choices here. */
+  getLabBlocks: (repo: string) => req<LabBlocks>('GET', r(repo, '/lab/blocks')),
   /** One experiment with its plan, estimate, sides and, for a draft, what it lacks. */
   getLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('GET', r(repo, `/lab/experiments/${id}`)),
   /** A new draft; it spends nothing (docs/api/1385-lab-experiments, 1423-lab-self-check-fields). A 422 names what is refused. */
@@ -41,6 +43,7 @@ export const labApi = {
 }
 
 export const labKeys = {
+  labBlocks: (repo: string) => ['repo', repo, 'lab', 'blocks'] as const,
   labExperiments: (repo: string) => ['repo', repo, 'lab', 'experiments'] as const,
   labExperiment: (repo: string, id: number) => ['repo', repo, 'lab', 'experiment', id] as const,
   labTicketPlans: (repo: string, id: number, ticket: number) => ['repo', repo, 'lab', 'ticket-plans', id, ticket] as const,

@@ -112,9 +112,11 @@ def _b1(c: _Card) -> Texts:
 
 def _b3(c: _Card) -> Texts:
     n = _first_int(r"of (\d+) fix rounds", c.claim) or c.cases
+    risk = (_sure(n) if n and n < FEW else
+            f"The numbers rest on {n} tries, and the note may help in a way they do not show." if n else
+            "The note may help in a way the numbers do not show.")
     return (f'The note "{c.note}" doesn\'t seem to help. Rewrite it, or remove it if it\'s no longer needed.',
-            "Agents get a clearer warning, or one text less to read.",
-            (_sure(n) if n and n < FEW else "The note may help in a way the numbers do not show.") + c.undo)
+            "Agents get a clearer warning, or one text less to read.", risk + c.undo)
 
 
 def _b4(c: _Card) -> Texts:
@@ -165,15 +167,17 @@ def _r3(c: _Card) -> Texts:
 
 
 def _r4(c: _Card) -> Texts:
-    return ("A reviewer raised the same serious finding again after the Coder fixed it. Find out whether the fix was partial.",
+    return ("A reviewer raised the same serious finding again after the Coder fixed it. Find out why the fix was partial.",
             "Fixes that hold, and fewer repeated rounds.",
-            _join("Raising it again may mean the fix was only partial.", _sure(c.cases)))
+            _join("The fix may have been complete, and the reviewer only repeated itself.", _sure(c.cases)))
 
 
 def _r5(c: _Card) -> Texts:
-    return ("A pull request was delivered with serious review findings still open. Check why, and whether delivery should wait.",
+    split = re.search(r"(\d+) blocking, (\d+) should-fix", c.claim)
+    what = (f"{split.group(1)} of them blocking and {split.group(2)} should-fix. " if split else "")
+    return ("A pull request was delivered with serious review findings still open. " + what + "Close the findings that are still open.",
             "Serious problems get fixed before the work is delivered.",
-            _join("You may have chosen to leave that finding.", _sure(c.cases)))
+            _join("You may have chosen to leave one, and mifal delivers with should-fix findings when the review rounds are used up.", _sure(c.cases)))
 
 
 def _r6(c: _Card) -> Texts:

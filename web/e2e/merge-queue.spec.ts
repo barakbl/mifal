@@ -17,7 +17,11 @@ async function mockLine(page: Page) {
       const b = (await res.json()) as BoardJson
       const done = b.columns.find((c) => c.kind === 'done')?.id ?? 'done'
       const started = new Date(Date.now() - 4 * 60_000).toISOString()
-      const base = b.cards[0] ?? {}
+      // a full card of its own: the board has none when no ticket is on it (an unclaimed ticket shows only on Triage, #522)
+      const base = {
+        number: 0, title: '', url: '', state: 'open', labels: [], author: 'octocat', assignees: [], created_at: started, updated_at: started,
+        column: done, queue_pos: null, run: null, feedback_pending: false, workflow_id: 'default', needs_workflow: false, ...(b.cards[0] ?? {}),
+      }
       b.merge_enabled = true
       b.merge_turn_seconds = [540, 600, 660, 600]
       b.cards = [

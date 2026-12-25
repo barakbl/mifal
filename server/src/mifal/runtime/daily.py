@@ -554,7 +554,7 @@ class DailyService:
                 break
         return named
 
-    def _apply_answers(self, live: _Live, answers: list[ChallengeAnswerOut]) -> None:
+    async def _apply_answers(self, live: _Live, answers: list[ChallengeAnswerOut]) -> None:
         """An accept or a dismissal said in the stand-up is applied to the card by code, never by the model: only a
         challenge the Challenger named, only with the toggle on. A refusal is a line of the transcript; the daily goes on."""
         from .. import challenges
@@ -574,6 +574,7 @@ class DailyService:
             who = f"user:{speaker}"
             try:
                 if a.action == "accept":
+                    await asyncio.to_thread(self._check_before_accept, a.id)  # a claim that no longer holds is not accepted
                     challenges.accept(self.rt.engine, a.id, self.clock.now(), who)
                 else:
                     challenges.dismiss(self.rt.engine, a.id, self.clock.now(), who, a.reason)
@@ -582,6 +583,18 @@ class DailyService:
                 continue
             done = "accepted" if a.action == "accept" else "dismissed"
             self._say(live, "system", "", f"Challenge #{a.id} {done}", data={"challenge": a.id, "action": a.action, "applied": True})
+
+    def _check_before_accept(self, challenge_id: int) -> None:
+        """#1447: the cases of a rule's card are computed again before the stand-up accepts it (`ClaimGone` = refused)."""
+        from . import challenger_recheck, librarian
+
+        def brain_of():
+            env = self.rt._exec_env()  # noqa: SLF001
+            repo = librarian.repo_name(env)
+            return (librarian.vault_of(env), repo) if repo else None
+
+        challenger_recheck.before_accept(challenger_recheck.Ctx(
+            self.rt.engine, self.rt.paths, self.rt.project.home, self.clock.now(), brain_of), challenge_id)
 
     def _said_by(self, live: _Live, a: ChallengeAnswerOut) -> str | None:
         """Who asked for this answer: a person's message after the Challenger's report that tells mifal to do it (`accept #5`,
@@ -656,7 +669,7 @@ class DailyService:
                     live.ended_by = "error"
                 return
             turn: ScrumTurnOut = reply.data
-            self._apply_answers(live, turn.answers)
+            await self._apply_answers(live, turn.answers)
             self._say(live, "scrum_master", "Scrum master", turn.say)
             need_turn = False
             asked = [(p, a.question) for a in turn.ask if (p := self._resolve(live, a.agent)) is not None][:3]

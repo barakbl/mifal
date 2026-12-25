@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import Engine, update
 from sqlmodel import Session, col, select
 
-from . import features, lab_budget
+from . import features, lab_blocks, lab_budget
 from .db import LabEventRow, LabExperimentRow
 from .lab_runner import LabRunner
 
@@ -26,7 +26,6 @@ MODES = ("trial", "explore")
 STATES = ("draft", "waiting", "running", "paused", "counted", "decided", "stopped")
 VERDICTS = ("clear", "leaning", "no_difference_seen", "worse", "not_proven")
 DECISIONS = ("adopted", "rejected", "new_experiment")
-STEPS = ("planner",)
 LOOKS = (10, 20, 30)
 TICKETS_MIN, TICKETS_MAX = 10, 60
 BUDGET_MAX_USD = 100.0
@@ -71,7 +70,14 @@ GLOSSARY: dict[str, tuple[str, str]] = {
     "replicates": ("repeat on other tickets", "replication"),
 }
 
-TEMPLATE = """\
+def _template_options(blocks: list[Any]) -> str:
+    return ", ".join(f"{b.id} ({b.name.lower()})" for b in blocks)
+
+
+def template() -> str:
+    """The example `mifal lab new --template` prints. The comments name the changes and the measures of the catalog (`lab_blocks`)."""
+    changes, measures = lab_blocks.changes("planner"), lab_blocks.measures("planner")
+    return f"""\
 # A Lab experiment (docs/lab.md). Save it as a file and run: mifal lab new --file <file>
 mode: trial            # trial (code counts, only a Trial is proof) or explore (an agent works freely and hands over drafts)
 question: Does Opus plan better than Sonnet?   # plain words, ends with a question mark
@@ -82,19 +88,22 @@ background_refs: []    # where it comes from: experiments, runs, tickets or link
 h1: Opus names more of the right files than Sonnet   # research hypothesis (H1)
 h0: Both name the same share of the right files     # null hypothesis (H0)
 other_explanations: Opus may take longer, and long plans may name more files   # what else could explain a difference
-# the one change: exactly one field, and two different sides
+# the one change: exactly one field, and two different sides. The fields: {_template_options(changes)}. `mifal lab blocks` lists them.
 change:
   field: planner_model
-  a: {model: sonnet, effort: high}
-  b: {model: opus, effort: high}
+  a: {{model: sonnet, effort: high}}
+  b: {{model: opus, effort: high}}
 step: planner          # what is replayed
-main_measure: file_match   # one main measure (how well the plan names the files the merged change touched, 0 to 1); the side measures explain and never decide
+main_measure: file_match   # one main measure; the side measures explain and never decide. The measures: {_template_options(measures)}
 side_measures: [cost_usd]
-min_difference: 0.1    # the smallest difference worth having (optional)
+min_difference: 0.1    # the smallest difference worth having, in the unit of the main measure (optional)
 tickets: 20            # 10 to 60
 looks: [10, 20]        # look after this many tickets (10, 20 or 30)
 budget_usd: 40         # above 0, at most 100
 """
+
+
+TEMPLATE = template()
 
 #: the self-check the owner can make (docs/lab.md "The self-check"): two equal sides, the only case where equal sides are allowed
 SELF_CHECK_TEMPLATE = "same-against-same"
@@ -146,7 +155,13 @@ def _bad(what: str, next_: str) -> LabError:
     return refusal(422, what, next_)
 
 
-def _side(v: Any, name: str) -> Any:
+def _side(v: Any, name: str, field: str = "") -> Any:
+    """A side is a word, a flat set of settings, or a bare number or on/off when the change of the catalog (`field`) is of that type."""
+    block = lab_blocks.change(field)
+    if block is not None and block.type == "number" and _is_num(v):
+        return v
+    if block is not None and block.type == "on_off" and isinstance(v, bool):
+        return v
     if isinstance(v, str):
         if not v.strip():
             raise _bad(f"change.{name} is empty", "name what that side is, for example sonnet")
@@ -172,7 +187,7 @@ def _clean_change(v: Any) -> dict[str, Any] | None:
     field = v["field"]
     if not isinstance(field, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", field):
         raise _bad("change.field must be a lowercase word such as planner_model", "use letters, digits and underscores")
-    a, b = _side(v["a"], "a"), _side(v["b"], "b")
+    a, b = _side(v["a"], "a", field), _side(v["b"], "b", field)
     if a == b:
         raise _bad("the two sides of the change are equal", "give side a and side b different values")
     return {"field": field, "a": a, "b": b}
@@ -203,8 +218,8 @@ def _clean_one(name: str, v: Any) -> Any:
             return v
         raise _bad("source must be owner, a challenge id or explore:ID", "use owner, the number of the challenge, or explore:ID of the Explore the Trial came from")
     if name == "step":
-        if v not in STEPS:
-            raise _bad(f"step must be one of {', '.join(STEPS)}", "only the Planner can be replayed so far")
+        if v not in lab_blocks.step_ids():
+            raise _bad(f"step must be one of {', '.join(lab_blocks.step_ids())}", "only the Planner can be replayed so far")
         return v
     if name in ("background_refs", "side_measures"):
         return _str_list(v, name)

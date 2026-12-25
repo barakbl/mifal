@@ -117,6 +117,13 @@ def test_a_server_refusal_keeps_its_error_line(fake):
     assert out.stderr.strip() == "error: challenge 7 is new, only a challenge in your_call can be accepted. next: mifal challenger show 7"
 
 
+def test_accept_on_a_claim_that_no_longer_holds_keeps_the_one_error_line(fake):
+    line = "error: challenge 7 no longer holds: 1 of its 3 cases are no longer true. next: nothing was created; see mifal challenger show 7"
+    fake.error = ic.ApiError(409, line, "claim_gone")
+    out = runner.invoke(app, ["challenger", "accept", "7"])
+    assert out.exit_code == 5 and out.stderr.strip() == line
+
+
 def test_toggle_off_says_how_to_turn_it_on(fake):
     fake.error = ic.ApiError(404, "error: the Challenger is off. next: x", "feature_off")
     out = runner.invoke(app, ["challenger", "list"])

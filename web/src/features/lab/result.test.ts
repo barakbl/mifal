@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { labEnded, labResult } from './fixtures'
-import { chartCaption, countsParts, points, rangeSentences, resultWords, runSummary, signedPoints, ticketsLine } from './result'
+import type { LabMeasureRef } from '@/lib/api/types'
+import { amount, chartCaption, countsParts, measureView, points, rangeSentences, resultWords, runSummary, signedPoints, spanFor, ticketsLine, valueText } from './result'
 
 const words = (kind: Parameters<typeof labEnded>[0], over = {}, plan = {}) => {
   const e = labEnded(kind, { id: 1, ...plan })
@@ -112,5 +113,83 @@ describe('counts, caption and tickets', () => {
     expect(ticketsLine(labResult('clear', { left_out: [{ ticket: 5, reason: 'x' }] }))).toBe('20 counted, 1 ticket left out.')
     expect(ticketsLine(labResult('clear', { left_out: [] }))).toBe('20 counted, none left out.')
     expect(runSummary(labResult('clear'), 9.84)).toBe('20 tickets counted, $9.84 spent')
+  })
+})
+
+// -- a measure where lower is better (#1460) ------------------------------------------------------------------------------------
+
+const MINUS = '\u2212'
+const MINUTES: LabMeasureRef = { id: 'plan_minutes', name: 'Planning time', unit: 'minutes', direction: 'lower' }
+
+describe('a measure with its own unit and direction', () => {
+  const lower = (kind: Parameters<typeof labEnded>[0], over = {}, plan = {}) => {
+    const e = labEnded(kind, { id: 1, measure: MINUTES, min_difference: 0.5, ...plan })
+    return { e, r: { ...e.result!, ...over }, words: resultWords(e, { ...e.result!, ...over }) }
+  }
+
+  it('reads a missing measure as file match: the words do not change', () => {
+    expect(measureView(null)).toMatchObject({ id: 'file_match', fraction: true, lower: false, fileMatch: true })
+    expect(measureView(undefined).unit).toBe('fraction')
+    expect(measureView({ id: 'right_files', name: 'Right files', unit: 'fraction', direction: 'higher' }).fileMatch).toBe(true)
+  })
+
+  it('writes sizes and values in the unit of the measure', () => {
+    const m = measureView(MINUTES)
+    expect(amount(-1.5, m)).toBe('1.5 minutes')
+    expect(amount(0.095, measureView(null))).toBe('9.5 points')
+    expect(valueText(4.123, m)).toBe('4.12 minutes')
+    expect(valueText(0.61, measureView(null))).toBe('61 %')
+    expect(valueText(null, m)).toBe('\u2014')
+  })
+
+  it('a smaller number for B is "better": clear in neutral words, with the size in the unit', () => {
+    const { words } = lower('clear', { mean_difference: -1.5, low: -2.1, high: -0.9 })
+    expect(words.reason).toBe('High effort was better: 1.5 minutes lower on average, and chance alone is an unlikely reason.')
+    expect(words.title).toBe('Clear difference')
+  })
+
+  it('a bigger number for B is "worse"', () => {
+    expect(lower('worse', { mean_difference: 1.5, low: 0.9, high: 2.1 }).words.reason).toBe('High effort was worse: 1.5 minutes higher on average.')
+  })
+
+  it('leaning follows the direction: a smaller B leans to B, a bigger B leans to A', () => {
+    expect(lower('leaning', { mean_difference: -0.4, low: -0.9, high: 0.1, leans: 'b' }).words.title).toBe('Leaning to B')
+    expect(lower('leaning', { mean_difference: 0.4, low: -0.1, high: 0.9, leans: 'a' }).words.title).toBe('Leaning to A')
+    expect(lower('leaning', { mean_difference: -0.4, low: -0.9, high: 0.1 }).words.reason).toBe('High effort looks better by 0.4 minutes, but the range still touches zero, so chance could explain it.')
+    const toA = lower('leaning', { mean_difference: 0.4, low: -0.1, high: 0.9 }).words
+    expect(toA.reason).toBe('High effort looks worse by 0.4 minutes, but the range still touches zero, so chance could explain it.')
+    expect(toA.meaning).toContain('A looks better')
+  })
+
+  it('compares a gain with the smallest difference in the unit of the measure', () => {
+    expect(lower('leaning', { mean_difference: -0.3, low: -0.5, high: -0.1 }).words.reason).toBe('High effort looks better by 0.3 minutes, but that is less than the smallest gain worth having.')
+    expect(lower('no_difference_seen', { mean_difference: 0.1, low: -0.2, high: 0.3 }).words.reason).toBe('No difference worth having: on average the two sides are less than 0.5 minutes apart.')
+  })
+
+  it('the range sentence keeps the own sign and says which way is better', () => {
+    const { e, r } = lower('clear', { mean_difference: -1.5, low: -2.1, high: -0.9 })
+    expect(rangeSentences(e, r)).toEqual({ lead: 'B is 1.5 minutes lower on average, which is better.', rest: `The real difference is most likely between ${MINUS}2.1 and ${MINUS}0.9 minutes.` })
+    const slower = lower('worse', { mean_difference: 1.5, low: 0.9, high: 2.1 })
+    expect(rangeSentences(slower.e, slower.r).lead).toBe('B is 1.5 minutes higher on average, which is worse.')
+  })
+
+  it('file match keeps its own sentences', () => {
+    const e = labEnded('clear', { id: 1 })
+    expect(rangeSentences(e, e.result!).lead).toBe('B is 9.5 points better on average.')
+    expect(chartCaption(0.05)).toBe('Dot: average. Bar: where the real difference most likely is. Grey band: under 5 points, too small to matter.')
+  })
+
+  it('the caption names the band in the unit', () => {
+    expect(chartCaption(0.5, MINUTES)).toBe('Dot: average. Bar: where the real difference most likely is. Grey band: under 0.5 minutes, too small to matter.')
+  })
+
+  it('the scale of another unit is a round number, the same on both sides of 0', () => {
+    expect(spanFor([-1.5, -2.1, -0.9, 0.5], false)).toBe(5)
+    expect(spanFor([0.4], false)).toBe(0.5)
+    expect(spanFor([0], false)).toBe(1)
+    expect(spanFor([0.9], false)).toBe(1)
+    expect(spanFor([7, null, undefined], false)).toBe(10)
+    expect(spanFor([-12, 3], false)).toBe(20)
+    expect(spanFor([0.095], true)).toBe(18) // a fraction keeps the rule of points
   })
 })

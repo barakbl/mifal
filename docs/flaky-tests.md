@@ -377,6 +377,21 @@ No `time.sleep` to wait for something, no assertion on elapsed seconds outside `
 live runtime (use `run_to_idle`), no whole engine (name the loops), `timing.StillClock` for anything timed and never a real
 clock times a factor, no task or thread left running. They are in `CLAUDE.md`, in the
 Coder's rules and in the reviewer's brief (`seeds/agents`).
+### Browser tests: header, tickets and retries (#1455)
+
+Three habits behind the night of 25 Dec 2026 (17 red browser tests):
+
+- **Wait for the final header.** A page draws a header while it loads and mounts it again when the repo list and the toggles
+  are in; a menu opened in between closes. `headerReady(page)` (`web/e2e/helpers.ts`) waits for the runtime pill, which only the
+  final header shows. After opening a menu, wait for it to be visible before `count()`: `count()` does not wait.
+- **One ticket per test and per try.** Playwright retries a failed test; a retry that meets the first try's run or PR gets a
+  409 (`run_active`, `replaces_pr`) that hides the first error. `dashboard`, `design-studio` and `review-card` use `ownIssue(base, testInfo)`
+  (base + 1000 x the retry number), adds the ticket itself when it is not seeded, and the fake agent's script in `global-setup.ts`
+  carries the retried number. The other specs that start a run still reuse their number on a retry; give them the same when one shows up red. Read the *first* error of a failed test, not the last.
+- **Claim a ticket before you look for it on a board.** A ticket with no board shows only on Triage (#522). A spec that reads a
+  card on a board claims it first with `ensureInBacklog` (`web/e2e/helpers.ts`), and picks a ticket that no other spec uses.
+  Do not take "the first card" of a column: take the card you claimed.
+
 ## What a flake costs (#383)
 
 - **PR head.** When the CI tests failed after their in-job retry and every failing test is known flaky or outside the PR's

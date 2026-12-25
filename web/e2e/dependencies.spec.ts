@@ -1,11 +1,12 @@
 import { test, expect } from '@playwright/test'
-import { card, rp, noHorizontalScroll } from './helpers'
+import { card, ensureInBacklog, rp, noHorizontalScroll } from './helpers'
 
 // Alpha's fake GitHub seeds issue #16 ("Drop Node 18 support") as blocked by #12 (see global-setup.ts).
-// This spec only reads the board: it never moves either issue.
+// A ticket with no board shows only on Triage (#522), so this spec puts #16 in the Backlog first; it never moves #12.
 
 test.describe('Dependencies', () => {
-  test('a blocked card shows the Blocked by chip with a link to its blocker', async ({ page }) => {
+  test('a blocked card shows the Blocked by chip with a link to its blocker', async ({ page, request }) => {
+    await ensureInBacklog(request, 16)
     await page.goto(rp('/w/default'))
     const chip = page.getByTestId('blocked-by-16')
     await expect(chip).toBeVisible({ timeout: 30_000 })

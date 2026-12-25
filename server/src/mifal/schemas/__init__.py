@@ -1083,9 +1083,15 @@ from .lab import LabJob as LabJob
 from .lab import LabJobs as LabJobs
 from .lab import LabList as LabList
 from .lab import LabListItem as LabListItem
+from .lab_trial import LabBlockChange as LabBlockChange
+from .lab_trial import LabBlockMeasure as LabBlockMeasure
+from .lab_trial import LabBlocks as LabBlocks
+from .lab_trial import LabBlockStep as LabBlockStep
+from .lab_trial import LabBlockValue as LabBlockValue
 from .lab_trial import LabEstimate as LabEstimate
 from .lab_trial import LabEstimateSide as LabEstimateSide
 from .lab_trial import LabEstimateSides as LabEstimateSides
+from .lab_trial import LabMeasureRef as LabMeasureRef
 from .lab_trial import LabProgress as LabProgress
 from .lab_trial import LabSide as LabSide
 from .lab_trial import LabSideAverages as LabSideAverages

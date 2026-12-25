@@ -19,6 +19,17 @@ export function useExperiments(repo: string, enabled: boolean) {
   })
 }
 
+/** The catalog of Lab blocks: what a plan may change and count. It changes only with a new version of mifal, so it is read once. */
+export function useLabBlocks(repo: string, enabled = true) {
+  return useQuery({
+    queryKey: qk.labBlocks(repo),
+    queryFn: () => api.getLabBlocks(repo),
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: (n, e) => !isFeatureOff(e) && n < 2,
+  })
+}
+
 /**
  * One experiment with its plan. Read again every 30 s only while it runs or is paused: a draft or waiting read scans the run records
  * for the estimate, so it is read once, and again when the list says the experiment changed (`listUpdated` is newer than the read).

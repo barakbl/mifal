@@ -249,12 +249,14 @@ def _lab_label(name: str) -> str:
 
 def lab_power(e: dict[str, Any]) -> float | None:
     """The share (0 to 1) of Trials that find a real difference of the smallest size; None when it does not apply (lab_verdict.power)."""
-    from .lab_verdict import SPREADS, power
+    from .lab_blocks import measure
+    from .lab_verdict import power
 
     d = e.get("min_difference")
     if e.get("state") not in ("draft", "waiting") or not e.get("tickets") or not d or d <= 0:
         return None
-    spread = SPREADS.get(str(e.get("main_measure") or ""))
+    known = measure(e.get("main_measure"))
+    spread = known.spread if known is not None else None
     if spread is None:
         return None
     try:
@@ -265,10 +267,11 @@ def lab_power(e: dict[str, Any]) -> float | None:
 
 def _lab_power(e: dict[str, Any]) -> str:
     """The power as one line of text."""
-    from .lab_verdict import SPREADS
+    from .lab_blocks import measure as block
 
     measure = str(e.get("main_measure") or "")
-    if measure not in SPREADS:
+    known = block(measure)
+    if known is None or known.spread is None:
         return f"not known: no spread for {clean(measure) or 'the main measure'}"
     share = lab_power(e)
     if share is None:

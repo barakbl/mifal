@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { test, expect, type Page } from '@playwright/test'
-import { ALPHA, E2E_ROOT, GAMMA } from './global-setup'
+import { GAMMA } from './global-setup'
 
 // Adds `gamma` (a git repo with a GitHub-looking remote that is not registered at startup) to the shared server.
 // "Explore now" stays unchecked: the explorer is a real agent run in production.
@@ -54,15 +54,16 @@ test.describe('add repo', () => {
     await expect(page.getByTestId('folder-panel')).toBeVisible()
 
     const path_ = page.getByTestId('add-repo-path')
-    await path_.fill(path.join(E2E_ROOT, 'origins'))
+    // outside home on any machine: the e2e root is a temp folder, and on a runner the temp folder can be inside home
+    await path_.fill('/usr/share')
     await path_.press('Enter')
     const refused = page.getByTestId('browser-outside_home')
     await expect(refused).toBeVisible()
     await expect(refused).toContainText('Outside your home folder')
     await expect(page.getByTestId('panel-name')).toHaveText('Pick a folder under ~')
-    await expect(page.getByRole('dialog')).not.toContainText(E2E_ROOT) // no absolute path in the wording
+    await expect(page.getByRole('dialog')).not.toContainText('/usr/share') // no absolute path in the wording
 
-    await path_.fill(ALPHA.dir)
+    await path_.fill('/usr')
     await path_.press('Enter')
     await expect(refused).toBeVisible()
   })

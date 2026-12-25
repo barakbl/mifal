@@ -8,9 +8,9 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Request, Response
 
-from .. import lab, lab_bench, lab_budget, lab_pdf, lab_trial
+from .. import lab, lab_bench, lab_blocks, lab_budget, lab_pdf, lab_trial
 from ..repo_base import base_branch_of
-from ..schemas import LabBench, LabDecided, LabExperimentDetail, LabList, LabTicketPlans
+from ..schemas import LabBench, LabBlocks, LabDecided, LabExperimentDetail, LabList, LabTicketPlans
 from .deps import ApiError, ctx_of, resolve_ctx
 from .fact_check_routes import from_agent
 from .manager_routes import person_of
@@ -219,3 +219,10 @@ def bench(request: Request, repo: str) -> dict[str, Any]:
     ctx = ctx_of(request)
     github = ctx.runtime.ports.github if ctx.runtime is not None else None
     return lab_bench.bench(ctx.project, ctx.engine, repo, base_branch_of(ctx.project, github))
+
+
+@bench_router.get("/blocks", response_model=LabBlocks)
+def blocks(request: Request, repo: str) -> dict[str, Any]:
+    """#1460: the catalog of what can be replayed, changed and counted (`lab_blocks`). The wizard, the CLI and an agent read it."""
+    _gate(request)
+    return lab_blocks.catalog()

@@ -8,11 +8,11 @@ import type { LabExperimentDetail } from '@/lib/api/types'
 import { repoPath } from '@/lib/repo'
 import { BackToList, PANE, PANE_TITLE } from './ExperimentPane'
 import { ErrorBox } from './ErrorBox'
-import { useSaveDraft } from './hooks'
+import { useLabBlocks, useSaveDraft } from './hooks'
 import { StepShell, Timeline } from './Timeline'
 import {
-  BUDGET_HINT, blank, check, dropKept, EFFORT_OPTIONS, firstBad, fromDraft, keptKey, MODEL_OPTIONS, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, writeKept,
-  type Repeat, type StepId, type WizardForm,
+  BUDGET_HINT, blank, check, choicesOf, dropKept, firstBad, fromDraft, keptKey, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, writeKept,
+  type Choices, type Repeat, type StepId, type WizardForm,
 } from './wizardRules'
 import { NumberField, RadioCards, SelectField, TextAreaField } from './WizardFields'
 
@@ -49,6 +49,8 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   const undoRef = useRef<HTMLButtonElement>(null)
   const save = useSaveDraft(repo, key, edit)
   const saving = save.isPending
+  const blocks = useLabBlocks(repo) // what the sides step offers: read from the catalog, never kept in this file (#1460)
+  const choices = blocks.data ? choicesOf(blocks.data) : null
 
   const all = stepsOf(form)
   const last = all.length - 1
@@ -163,6 +165,7 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   function submit(e: FormEvent) {
     e.preventDefault()
     if (saving || moving.current) return // a second press while a save runs or a step changes sends nothing
+    if (all[at] === 'sides' && !choices) return // the choices are not here yet
     const own = check(all[at], form)
     if (Object.keys(own).length) return fail(at, own)
     if (at < last) return advance(at + 1)
@@ -239,9 +242,9 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
                     message={save.error.message}
                   />
                 ) : null}
-                <StepFields id={id} form={form} update={update} errors={shown} edit={edit !== null || repeat !== null} saving={saving} repeats={budgetOnly ? draft?.replicates ?? repeat?.replicates ?? null : null} />
+                <StepFields id={id} form={form} update={update} errors={shown} choices={choices} blocksError={blocks.isError ? blocks.error : null} onRetry={() => void blocks.refetch()} retrying={blocks.isFetching} edit={edit !== null || repeat !== null} saving={saving} repeats={budgetOnly ? draft?.replicates ?? repeat?.replicates ?? null : null} />
                 <div className="flex flex-wrap gap-2">
-                  <Button id={i === last ? 'save-draft' : 'next-step'} type="submit" disabled={saving} className={BTN}>
+                  <Button id={i === last ? 'save-draft' : 'next-step'} type="submit" disabled={saving || (id === 'sides' && !choices)} className={BTN}>
                     {saving ? <><LoaderCircleIcon aria-hidden className="animate-spin" />Saving draft</> : save.isError && i === last ? 'Try again' : i === last ? 'Save draft' : 'Next'}
                   </Button>
                   {i > 0 && !budgetOnly ? <Button id="previous-step" type="button" variant="outline" onClick={() => goTo(i - 1)} disabled={saving} className={BTN}>Back</Button> : null}
@@ -255,8 +258,10 @@ export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: s
   )
 }
 
-function StepFields({ id, form, update, errors, edit, saving, repeats }: {
+function StepFields({ id, form, update, errors, edit, saving, repeats, choices, blocksError, onRetry, retrying }: {
   id: StepId; form: WizardForm; update: (p: Partial<WizardForm>) => void; errors: Record<string, string>; edit: boolean; saving: boolean
+  /** the models, the efforts and the kinds of difference of the catalog; null while it is read or when it could not be */
+  choices: Choices | null; blocksError: Error | null; onRetry: () => void; retrying: boolean
   /** the experiment a replication repeats: its plan is fixed, only the budget is asked */
   repeats: number | null
 }) {
@@ -282,28 +287,35 @@ function StepFields({ id, form, update, errors, edit, saving, repeats }: {
     )
   }
   if (id === 'sides') {
+    if (!choices) {
+      return blocksError ? (
+        <ErrorBox title="The choices could not be loaded." hint="The Lab could not say what can be changed. Nothing was saved. Try again." message={blocksError.message} onRetry={onRetry} retrying={retrying} />
+      ) : (
+        <p role="status" data-testid="wizard-choices-loading" className="text-muted-foreground">Loading the choices</p>
+      )
+    }
     if (self) {
       return (
         <div className="grid gap-4 sm:grid-cols-2">
-          <SelectField name="model" label="Model on both sides" value={form.model} onChange={(v) => update({ model: v })} options={MODEL_OPTIONS} />
-          <SelectField name="effort" label="Effort on both sides" value={form.effort} onChange={(v) => update({ effort: v })} options={EFFORT_OPTIONS} />
+          <SelectField name="model" label="Model on both sides" value={form.model} onChange={(v) => update({ model: v })} options={choices.models} />
+          <SelectField name="effort" label="Effort on both sides" value={form.effort} onChange={(v) => update({ effort: v })} options={choices.efforts} />
         </div>
       )
     }
-    const own = form.field === 'model' ? MODEL_OPTIONS : EFFORT_OPTIONS
+    const own = form.field === 'model' ? choices.models : choices.efforts
     return (
       <>
         <RadioCards
           name="field" legend="What is different between A and B?" row value={form.field} onChange={(v) => update({ field: v as WizardForm['field'], ...sidesFor(v as WizardForm['field']) })}
-          options={[{ value: 'effort', title: 'The effort' }, { value: 'model', title: 'The model' }]}
+          options={choices.fields}
         />
         <div className="grid gap-4 sm:grid-cols-2">
           <SelectField name="a" label="A, as it is now" value={form.a} onChange={(v) => update({ a: v })} options={own} />
           <SelectField name="b" label="B, the change" value={form.b} onChange={(v) => update({ b: v })} options={own} error={errors.b} />
         </div>
         {form.field === 'model'
-          ? <SelectField name="effort" label="Effort on both sides" value={form.effort} onChange={(v) => update({ effort: v })} options={EFFORT_OPTIONS} />
-          : <SelectField name="model" label="Model on both sides" value={form.model} onChange={(v) => update({ model: v })} options={MODEL_OPTIONS} />}
+          ? <SelectField name="effort" label="Effort on both sides" value={form.effort} onChange={(v) => update({ effort: v })} options={choices.efforts} />
+          : <SelectField name="model" label="Model on both sides" value={form.model} onChange={(v) => update({ model: v })} options={choices.models} />}
       </>
     )
   }

@@ -65,6 +65,7 @@ commands:
   challenger deny      Deny one thing a look asked for.
   lab list             List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect.
   lab bench            Show which old tickets a Planner Trial can replay (the pool), how often they were used, and why other runs cannot be used.
+  lab blocks           List the blocks a Lab experiment is made of: what can be replayed, what can be changed and what can be counted.
   lab show             Show one experiment: its plan, what is known before it, its state and what happened to it.
   lab new              Start a draft from a YAML file or a replication of a counted Trial.
   lab edit             Change a draft, submit it, or make a new version.
@@ -1139,9 +1140,9 @@ options:
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: one text line; --json: {schema, ok, id, state}
-exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, the action was refused and the card stays in your_call, or the Challenger is off)
-changes: the running server: a challenge in your_call becomes applied; a card that proposes an own action runs it first (queues the note for a rewrite, retires it, or switches its filler), as your yes
+output: one text line; --json: {schema, ok, id, state}; a claim that no longer holds: error: challenge N no longer holds: <why>. next: nothing was created; see mifal challenger show N
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or challenge, 5 refused (not in your_call, the claim no longer holds, the action was refused and the card stays in your_call, or the Challenger is off)
+changes: the running server: the cases of a card made by a rule are computed again first, and when its claim no longer holds nothing is created and the card closes itself as not_proven; otherwise a challenge in your_call becomes applied, and a card that proposes an own action runs it first (queues the note for a rewrite, retires it, or switches its filler), as your yes
 needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refused inside a mifal agent)
 example: mifal challenger accept 7
 ```
@@ -1264,6 +1265,23 @@ needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
 example: mifal lab bench --json
 ```
 
+## mifal lab blocks
+
+```text
+mifal lab blocks [--json] [-r REPO] [--url URL] [--home PATH]
+List the blocks a Lab experiment is made of: what can be replayed, what can be changed and what can be counted.
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines: what can be replayed (steps), what can be different between the two sides (changes, with their values) and what can be counted (measures, with unit, direction and what each does not say); --json: {schema, steps[{id,name,sentence}], changes[{id,step,name,sentence,type (choice|number|text|on_off),values[{value,label}],open,combines[]}], measures[{id,name,unit,direction (higher|lower),step,sentence,spread|null,limit_note}]}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo, 5 the Lab is off
+changes: nothing (read-only)
+needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On
+example: mifal lab blocks --json
+```
+
 ## mifal lab show
 
 ```text
@@ -1277,7 +1295,7 @@ options:
   -r, --repo  str   Repo id (default: the registered repo containing the current directory).
   --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
-output: text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), "does not wait for tickets" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, "better on 17, worse on 8, equal on 5 of 30" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out,to_come}, limit_note, result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b},left_out[],rows[],limit_note}, ticket_rows[{ticket,title,a,b,outcome,left_out}]|null (counted, decided and stopped Trials; null before the end), stopped_sides{a,b}|null (the averages of a stopped Trial), ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],hit[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error}, b{...}}
+output: text lines: the record with the scientific word next to the plain one, the state with its reason (paused: ticket #12 is running), "does not wait for tickets" when that option is on, the money used, held and left, the jobs done and open, for a draft or a plan waiting for approval the chance that its plan finds a real difference of the smallest size (power), earlier experiments on the same step and change, replications and events. A Trial of the Planner adds: the estimate before approval (dollars and hours, and whether it comes from past steps or the price ratio), the counts while it runs (never a result before a look), and when it ended the verdict with its reason, "better on 17, worse on 8, equal on 5 of 30" (better means side B), the mean difference with its range, cost and time per side, tickets left out, one row per ticket, and always the limit of the measure; --ticket N shows both plans of one ticket once the Trial has ended; --json: {schema, id, state, pause_code, pause_reason, no_wait, mode, question, h1, h0, change, verdict, replication, plan_hash, self_check, budget{limit_usd,spent_usd,held_usd,left_usd,by_billing{api,subscription}}, jobs{open,running,done,failed,items[{key,title,status,max_usd,cost_usd,billing,error,attempts}]}, events[], earlier[], replications[], power (0 to 1, or null when it does not apply), estimate{usd,hours,sides{a,b},text}, progress{tickets,counted,left_out,to_come}, limit_note, measure{id,name,unit,direction (higher|lower)}|null (the main measure: its unit, and which direction is better; mean_difference and the rows are in that unit), result{verdict,reason,counts{n,b_better,a_better,equal,text},mean_difference,low,high,sides{a,b} (mean_measure when the measure is not file match),left_out[],rows[],limit_note}, ticket_rows[{ticket,title,a,b,outcome,left_out}]|null (counted, decided and stopped Trials; null before the end), stopped_sides{a,b}|null (the averages of a stopped Trial), ...}; with --ticket: {schema, ticket, first, left_out, merged_files[], a{model,effort,plan_md,files[],hit[],file_match,recall,precision,cost_usd,minutes,turns,questions,refused_calls,error,value (only when the measure is not file match)}, b{...}}
 exit: 0 ok, 3 mifal serve not reachable, 4 no such repo, experiment or ticket, 5 the Lab is off, or the Trial has not ended (--ticket)
 changes: nothing (read-only)
 needs: mifal serve running, a registered repo, the toggle mifal-1384-lab On

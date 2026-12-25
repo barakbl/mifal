@@ -52,6 +52,8 @@ export const challengerApi = {
   getChallengeLastLook: (repo: string) => req<ChallengeLastLook | null>('GET', r(repo, '/challenges/last-look')),
   getChallenge: (repo: string, id: number) => req<ChallengeDetail>('GET', r(repo, `/challenges/${id}`)),
   acceptChallenge: (repo: string, id: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/accept`)),
+  /** #1447: compute the cases of a rule's card again and give back the fresh card; 409 `claim_gone` when it no longer holds (the card closed itself) */
+  checkChallenge: (repo: string, id: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/check`)),
   linkChallengeTicket: (repo: string, id: number, ticket: number) => req<Challenge>('POST', r(repo, `/challenges/${id}/ticket`), { ticket }),
   /** Allow or deny one request of a look (#1264). 409 answered already; 429 the second look hit the weekly cap. */
   answerChallengeRequest: (repo: string, id: number, requestId: number, answer: 'allow' | 'deny') =>

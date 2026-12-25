@@ -356,7 +356,7 @@ shell command that is not read-only. The request goes through the normal `AgentR
 step. The two requests differ in the named change and in nothing else (a test compares them field by field). A side stops at 20 minutes or
 $5; each job holds that maximum first (#1386). A question from the Planner is not answered: it is counted, and the plan it gave is used.
 
-**The change** is one of `planner_model`, `planner_effort` or `planner_model_effort` (both together, named as one change). A side is a word
+**The change** is one of the Planner's changes of the catalog (see "Blocks"): `planner_model`, `planner_effort` or `planner_model_effort` (both together, named as one change). A side is a word
 (`opus`) or `{model, effort}`. A setting the field does not name is equal on both sides (or left to today's default on both). What the
 sides leave out, the Planner agent file, its tools and turn limit are **pinned once at the pick** in `ticket_list_json`, with each ticket's bench
 facts, so a change of settings during the Trial cannot make the sides unequal. Equal sides are refused (422) except in the self-check.
@@ -421,6 +421,57 @@ You start it; nothing here runs without your approval, and every dollar is cappe
 4. Wait. `mifal lab show <id>` shows progress (counts only). The Trial may stop after 10 or 20 tickets with a verdict. When it ends, read the
    verdict, the range, the cost per side and the limit sentence, then decide (`mifal lab decide`). One Trial is not the last word: repeat a result
    you will act on (`mifal lab new --replicates <id>`).
+
+## Blocks (#1460)
+
+The steps, the changes and the measures of the Lab are **blocks**, described in one place: `mifal.lab_blocks`. The Planner Trial, the
+verdict, the CLI, the page and an agent read the same catalog, so a new block is small to add. A user cannot add a block by a file: blocks are
+part of mifal's code (what a user may bring is a different matter, "bring your own").
+
+- A **step** is what is replayed: an id, a plain name and one sentence. Today `planner`.
+- A **change** is what is different between side A and side B: its step, a plain name, one sentence, the type of its value (`choice`,
+  `number`, `text`, `on_off`), the allowed values (`values`, with a label for each; `open` when other values are accepted too, as a model id
+  is), the settings of a side it names (`names`), the fields of the agent request that differ (`touches`), `parse` (a bare value of a side to
+  its settings, or a `BlockError` that says what is wrong and what to do) and `apply` (the code that applies it to the request of one side).
+  `combines` names the changes a combined one makes at once. One change per Trial stays the rule.
+- A **measure** is what is counted: its step, a plain name, one sentence, the **unit**, the **direction** (`higher` or `lower` is better),
+  the usual spread of the difference per ticket when it is known (the chance of finding a difference, `power`, needs it), its limit note ("what
+  this does not say", always shown with the result) and `value`, which reads the number from what a side's job returned.
+
+Today's blocks: the step `planner`; the changes `planner_model`, `planner_effort` and `planner_model_effort`; the measures `file_match` and
+`right_files` (the same number under two names; unit `fraction`, higher is better, spread 0.29). Their ids and the plan hashes of stored
+experiments do not change.
+
+**Higher is better inside.** The comparison (`lab_verdict.judge`) works with "higher is better". A measure where lower is better is turned
+around there: the side with the smaller number is "better" in the counts ("better on 17" counts the sides with the smaller number), the
+sentence, the verdict, the chart, the CLI and the PDF. What is stored and shown stays in the measure's own unit and sign: `mean_difference`, its
+range (`low <= high`) and the difference of each ticket are B minus A, so a faster B shows as `-1.5 minutes` and is still "better". A unit other
+than `fraction` ends the numbers of the sentence; `min_difference` is a positive size in the same unit. A result of a measure where lower is better
+also carries `leans` (`a` or `b`), because the sign of `mean_difference` no longer says which side a `leaning` verdict is for; the page names the
+verdict from it. A read of an experiment whose measure is no longer in the catalog never fails: it reads as file match.
+
+**How a developer adds a block.** Everything is in `server/src/mifal/lab_blocks.py`; no other file knows the ids.
+
+1. *A measure.* Add a `Measure(id, step, name, sentence, unit, direction, limit_note, value, spread=None)` to `MEASURES`. `value(result)` reads the
+   number from the result of a side's job (`PlannerTrial._run` builds it: `minutes`, `turns`, `file_match` ...). Where a side's result must hold
+   something new, add it there. A measure that is not file match adds `mean_measure` to the sides of a result and `value` to each side of a
+   ticket's plans; the page and the CLI use its name, unit and direction from the catalog.
+2. *A change.* Add a `Change(...)` to `CHANGES` with a `parse` and an `apply`. `apply(request, settings)` returns the request of one side
+   (`dataclasses.replace`); `settings` is the pinned side (`{model, effort, <its own keys>}`) and its keys are `names`. List the request fields it
+   changes in `touches` and add sample sides for it to `SAMPLE_SIDES` in `tests/test_lab_trial.py`: the test that two requests differ in the named
+   change and in nothing else runs for every change of the catalog and fails for one without samples.
+3. *A step.* Add a `Step` to `STEPS` and a runner for `(mode, step)` in `lab.RUNNERS`. Another step than the Planner is not built yet.
+4. *The page.* The wizard offers the changes its form can write (today the effort and the model); a new kind of change needs the form to know it
+   (`web/src/features/lab/Wizard.tsx`). Its sides and its measure are shown by the result page from the catalog without more code.
+5. *A test.* `tests/test_lab_blocks.py` shows how: a made-up change and a made-up measure (lower is better, in minutes) are added with
+   `monkeypatch.setitem` in the test only, and a Trial with a scripted agent runs with them from draft to verdict.
+
+**Where it is read.** `GET /api/repos/{repo}/lab/blocks` and `mifal lab blocks` (`--json`) list the catalog (contract
+`docs/api/1460-lab-blocks/openapi.yaml`; behind the Lab toggle). The wizard reads its choices (the model and the effort, with their labels) from it.
+The detail of a Planner Trial gains `measure` (`{id, name, unit, direction}`, null when the catalog does not know the measure), the sides of a
+result gain `mean_measure` and each side of a ticket's plans gains `value` (both only when the measure is not file match, else null), and the
+`lab` entry of the attention list gains `measure` for the Inbox's sentence. A plan that names
+an unknown change or measure is refused with the ones that exist.
 
 ## The page (#1418)
 
@@ -621,10 +672,10 @@ Planner Trial with the defaults filled in, the pinned ones once the tickets are 
 `missing` (what a draft still lacks, by the rule of submit; empty in every other state; contract: `docs/api/1419-lab-detail-sides/openapi.yaml`). #1422 adds
 `ticket_rows` (a counted, decided or stopped Trial of the Planner: the counted tickets with title, both file matches and the outcome of B against A, then the
 tickets left out; null in every other state) and `stopped_sides` (the averages of a stopped Trial that counted a ticket; null otherwise) to every answer for
-one experiment, and `hit` (the planned files that the merged change touched) to each side of a ticket's plans. The note of `/decide` is optional: missing or
+one experiment, and `hit` (the planned files that the merged change touched) to each side of a ticket's plans. #1460 adds `GET /lab/blocks` and `measure` (see "Blocks"). The note of `/decide` is optional: missing or
 blank is stored as an empty note (the CLI still asks for `--note`). Contract: `docs/api/1422-lab-decision-tickets/openapi.yaml`.
 
-CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | pdf | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
+CLI: `mifal lab list | show | bench | blocks | new | edit | approve | stop | decide | pdf | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts; `--template same-against-same`
 makes the self-check draft; `mifal lab show ID --ticket N` shows both plans of a ticket.
 
