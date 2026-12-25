@@ -220,6 +220,16 @@ export default async function globalSetup() {
   // `mifal repo add` seeds workflow `default` (Development, dev, v1) and activates it.
   addRepo(ALPHA)
   addRepo(BETA)
+  // No self-update check (#1441): with `notify` the server compares HEAD with origin/main, and the UpdateBanner then shows above
+  // every page whenever main has moved since the run's commit, so the page content (and the phone audit) depended on the clock.
+  py(
+    `import sys,pathlib
+from mifal.home import load_global_settings, save_global_settings
+h=pathlib.Path(sys.argv[1])
+s=load_global_settings(h)
+save_global_settings(h, s.model_copy(update={'self_update':'off'}))`,
+    E2E_HOME,
+  )
   // beta has a prod: its toggles live on the fake service; the token comes from the server's environment
   fs.mkdirSync(path.join(BETA.dir, '.mifal', 'prod'), { recursive: true })
   fs.writeFileSync(

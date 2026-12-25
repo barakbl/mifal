@@ -58,7 +58,7 @@ export default function KnowledgePage() {
           options={[{ value: 'notes', label: 'Notes' }, { value: 'map', label: 'Map' }, { value: 'impact', label: 'Impact' }]}
         />
         {view === 'impact' ? <ImpactView /> : (
-          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-8 md:gap-10">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-8 md:gap-10 md:pointer-coarse:gap-6">
             <ProfileCard />
             <BrainReview
               renderError={(error, retry, retrying) => (

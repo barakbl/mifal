@@ -258,7 +258,7 @@ function BulkBar({ count, undo, busy, onClear, onBulk }: {
 }) {
   const [asking, setAsking] = useState(false)
   return (
-    <div data-testid="bulk-bar" className="sticky bottom-2 z-10 space-y-2 rounded-xl border bg-card p-3 shadow-md">
+    <div data-testid="bulk-bar" className="sticky bottom-2 z-10 space-y-2 md:bottom-[calc(0.5rem+var(--safe-bottom))] rounded-xl border bg-card p-3 shadow-md">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span data-testid="bulk-count" className="font-medium">{count} selected</span>
         <Button variant="ghost" size="sm" className="max-md:h-11" onClick={onClear}>Clear</Button>

@@ -298,7 +298,7 @@ export default function TriagePage() {
         onConfirm={onClose} onCancel={() => setClosing(null)}
       />
       {((applied && (live.length > 0 || applied.outcome.skipped.length + applied.outcome.failed.length > 0)) || (selected.size > 0 && !stale)) && (
-        <div data-testid="bottom-bars" className={cn('sticky bottom-3 z-30 mt-3 flex flex-col gap-2', ABOVE_TAB_BAR)}>
+        <div data-testid="bottom-bars" className={cn('sticky bottom-3 z-30 mt-3 flex flex-col gap-2 md:bottom-[calc(0.75rem+var(--safe-bottom))]', ABOVE_TAB_BAR)}>
       {applied && live.length > 0 && (
         <UndoBatchBar
           outcome={applied.outcome}

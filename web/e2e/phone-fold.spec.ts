@@ -2,6 +2,7 @@
 // closed. After every step no popup may be left without its trigger, and the menu must open again inside the screen.
 // Also: the five tabs of the bottom bar are straight, and the board toolbar does not overlap from 768 to 1100 px.
 import { expect, test, type Page } from '@playwright/test'
+import { mockContent } from './phone-seed'
 import { CONTROL_SELECTOR, POPUP_SELECTOR, SAFE_AREA, measureLayout, measurePopups } from './phone-audit-rules'
 
 const CLOSED = { width: 466, height: 678 }
@@ -142,3 +143,40 @@ for (const url of ['/r/alpha', '/inbox', '/r/alpha/ideas', '/r/alpha/triage', '/
     if (url === '/r/alpha') expect(hit.checked, "the board has a control inside a Hint").toBeGreaterThan(0)
   })
 }
+
+// #1441: the Knowledge page's bar sticks inside its box; on a touch screen as wide as the unfolded iPhone (951 px, above md) the
+// boxes must go away too, or a box that starts low pins the bar on the home indicator.
+test('Knowledge: the approve bar keeps out of the safe area on the unfolded iPhone wherever the pending notes start, also while discarding', async ({ page }) => {
+  await page.setViewportSize(OPEN)
+  await mockContent(page, '/r/:repo/knowledge')
+  await page.goto('/r/alpha/knowledge', { waitUntil: 'domcontentloaded' })
+  await page.addStyleTag({ content: `:root{--safe-top:${SAFE_AREA.top}px !important;--safe-right:${SAFE_AREA.right}px !important;--safe-bottom:${SAFE_AREA.bottom}px !important}` })
+  await expect(page.getByTestId('approve-bar')).toBeVisible({ timeout: 20_000 })
+  expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the test needs a coarse pointer').toBe(true)
+  const limit = OPEN.height - SAFE_AREA.bottom
+  const bottom = (id: string) => page.getByTestId(id).evaluate((e) => e.getBoundingClientRect().bottom)
+  // a spacer above the Brain section moves the first pending note down; `top` is where the first note starts
+  const place = (top: number) => page.evaluate((want) => {
+    document.querySelector('[data-testid="e2e-spacer"]')?.remove()
+    window.scrollTo(0, 0)
+    const first = document.querySelector('ul[aria-label="Pending notes"] > li') as HTMLElement
+    const section = document.querySelector('[data-testid="knowledge-brain"]') as HTMLElement
+    const spacer = document.createElement('div')
+    spacer.setAttribute('data-testid', 'e2e-spacer')
+    section.parentElement?.insertBefore(spacer, section.parentElement.firstChild)
+    spacer.style.height = '0px'
+    spacer.style.height = `${Math.max(0, want - first.getBoundingClientRect().top)}px`
+    window.scrollTo(0, 0)
+  }, top)
+  for (const top of [OPEN.height - 120, OPEN.height - 60, OPEN.height - 10]) {
+    await place(top)
+    await expect.poll(() => bottom('approve-bar'), { message: `the bar is on the safe area with the first note at ${top}` }).toBeLessThanOrEqual(limit)
+    await page.getByTestId('discard-all').click()
+    await expect(page.getByTestId('discard-confirm-button')).toBeVisible()
+    for (const id of ['discard-cancel', 'discard-confirm-button']) {
+      await expect.poll(() => bottom(id), { message: `${id} is on the safe area with the first note at ${top}` }).toBeLessThanOrEqual(limit)
+    }
+    await page.getByTestId('discard-cancel').click()
+    await expect(page.getByTestId('discard-confirm-button')).toBeHidden()
+  }
+})
