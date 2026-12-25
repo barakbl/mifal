@@ -2,7 +2,7 @@
 // flows that leave it (Not now, Repeats experiment), and the interactions. The Lab API is answered from the page, so each state is
 // exact and nothing is paid. Screenshots (the whole page; 360 and desktop, light and dark) go to $MIFAL_SPEC_SHOTS_DIR through spec-shots.ts.
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { labDetail, MANY } from '../src/features/lab/fixtures'
+import { labDetail, labEnded, MANY } from '../src/features/lab/fixtures'
 import { rp } from './helpers'
 import { shoot } from './spec-shots'
 
@@ -32,6 +32,7 @@ function detailOf(id: number) {
       },
     })
   }
+  if (id !== 67 && r.verdict) return labEnded(r.verdict, { ...base, state: 'decided' })
   return labDetail({ ...base, state: id === 67 ? 'waiting' : 'decided' })
 }
 
@@ -191,6 +192,11 @@ test('Clicking Repeats experiment opens Experiment result (R63)', async ({ page 
   await pane(page).locator('a[data-action="open-experiment"]').click()
   await expect(page).toHaveURL(/\/r\/alpha\/lab\/12$/)
   await expect(pane(page).getByRole('heading', { level: 2 })).toHaveText(row(12).question)
+  // the real result of experiment 12 (verdict `worse`), not the error box
+  await expect(pane(page).getByTestId('verdict-result')).toBeVisible()
+  await expect(pane(page).getByTestId('verdict-name')).toHaveText('B is worse')
+  await expect(pane(page).getByTestId('lab-error')).toHaveCount(0)
+  await expect(pane(page)).not.toContainText('mifal lab show')
 })
 
 // -- interactions --------------------------------------------------------------------------------------------------
