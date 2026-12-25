@@ -65,6 +65,25 @@ class VerifyInfo(BaseModel):
     manual: bool = False
 
 
+class CiOpenFailure(BaseModel):
+    """#1481: one failure CI reported on a head, kept on the run until a later head is seen passing its check."""
+
+    head: str
+    test: str  # the test id (a phone audit case is `route | size | theme | rule`)
+    message: str = ""
+    command: str = ""  # runs just this test on this machine ("" when the id is not safe to turn into a command)
+    checks: list[str] = Field(default_factory=list)  # the failed CI jobs it came from
+    note: str = ""  # e.g. "known flaky"
+
+
+class CiRerunNote(BaseModel):
+    """#1481: why the failed jobs of a head were re-run, and what was failing before the wait ran out."""
+
+    why: str
+    checks: list[str] = Field(default_factory=list)
+    tests: list[str] = Field(default_factory=list)
+
+
 class RunRecord(WebRunState, StepTimeRunState, RunOriginFields):
     """`.mifal/runtime/<ticket>/runs/<seq>/run.json`."""
     schema_version: Literal[1] = 1
@@ -141,6 +160,12 @@ class RunRecord(WebRunState, StepTimeRunState, RunOriginFields):
     ci_reruns: dict[str, int] = Field(default_factory=dict)  # #393: head sha -> re-runs of the failed jobs by the `ci` step
     #: #520: heads the `ci` step already judged red in this run: a later CI step on the same head re-runs, not re-reads
     ci_red_heads: list[str] = Field(default_factory=list)
+    #: #1481: failures CI reported that the Coder has not yet been seen to fix (the brief lists them), what each head's red run
+    #: looked like (the same signature on two heads is never "flaky" or "runner"), and why a re-run was started
+    ci_open: list[CiOpenFailure] = Field(default_factory=list)
+    ci_signatures: dict[str, list[str]] = Field(default_factory=dict)
+    ci_rerun_notes: dict[str, CiRerunNote] = Field(default_factory=dict)
+    ci_refreshed: list[str] = Field(default_factory=list)  # heads of an early-ended CI step whose late failures were read
     main_merges: list[str] = Field(default_factory=list)  # #370: main shas merged in because the failing tests pass on main
     clean_merges: list[str] = Field(default_factory=list)  # #1314: main shas merged in cleanly before CI
     conflict_rounds: dict[str, int] = Field(default_factory=dict)  # #579: branch head + conflicted files -> times sent to the Coder

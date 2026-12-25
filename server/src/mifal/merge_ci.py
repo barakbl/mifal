@@ -97,6 +97,8 @@ def _save_state(engine: Any, number: int, st: dict[str, Any]) -> None:
 
 def is_mapped(test_id: str, selected: list[str]) -> bool:
     """The test's file is one of the tests the PR's changed files map to (`targeted_tests.select_tests`)."""
+    if junit.is_browser_id(test_id):
+        return True  # a browser failure is the PR's own: the merge stage never calls it "outside this PR"
     fp = junit.file_of(test_id)
     return any(s == fp or s.endswith("/" + fp) or fp.endswith("/" + s) for s in selected)
 
@@ -114,6 +116,8 @@ class ReportRead:
     retried: dict[str, str] = field(default_factory=dict)  # test id -> failure text of its retried attempt
     unreadable: bool = False  # GitHub could not be read (set by callers that catch the error)
     error: str = ""  # the tail of the failed jobs' log: the guard looks for a full disk or a timeout in it (#880)
+    step_tail: str = ""  # the failed steps' log (cut per job at its failed step), last ERROR_TAIL chars: tells two failures apart (#1481)
+    unreadable_jobs: dict[str, str] = field(default_factory=dict)  # failed job -> last log lines, when no test can be read from it (#1481)
 
 
 async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None = None) -> ReportRead:
@@ -160,7 +164,11 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
         # only), the log adds the tests of jobs it does not cover: a failing vitest job has no JUnit (#849)
         log_text = await asyncio.to_thread(hub.failed_job_log, scan.run_id)
         out.error = (log_text or "")[-ERROR_TAIL:]
+        out.unreadable_jobs = junit.unreadable_jobs(log_text or "")
+        out.step_tail = junit.failed_step_text(log_text or "")[-ERROR_TAIL:]
         ids = junit.parse_log(log_text)
+        browser = junit.parse_browser(log_text)  # phone audit and Playwright failures: failed tests too, never "no test failed"
+        ids += [i for i in browser if i not in ids]
         if results is None:
             if log_text.strip():
                 scan.source = "log"
@@ -169,12 +177,14 @@ async def read_report(hub: Any, head: str, prior_failed: dict[str, Any] | None =
             if ids:
                 out.failed_now = {i: 2 if "::" in i else 1 for i in ids}  # a pytest `FAILED` line is after the retry
                 out.excerpts = {i: ctx for i in ids if (ctx := junit.log_context(log_text, i))}
+                out.excerpts.update({i: m for i, m in browser.items() if m})
         else:
             extra = [i for i in ids if "::" not in i and i not in out.failed_now]
             for i in extra:
                 out.failed_now[i] = 1
                 if ctx := junit.log_context(log_text, i):
                     out.excerpts[i] = ctx
+            out.excerpts.update({i: m for i, m in browser.items() if m and i in extra})
             if extra and not text:
                 scan.excerpt = junit.log_tail(log_text)
     scan.failed = list(out.failed_now)

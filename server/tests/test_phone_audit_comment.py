@@ -72,3 +72,51 @@ def test_a_failed_rules_test_makes_the_check_red_and_shows_in_the_comment():
     reports = {"webkit": report}
     assert pac.check(reports) == ["webkit: rules test failed: phone-fold.spec.ts: the five tabs are straight"]
     assert "rules test failed: phone-fold.spec.ts" in pac.comment(reports, "http://x")
+
+
+# ---- #1481: WebKit in 3 parts ------------------------------------------------------------------------------------------
+
+
+def _write(tmp_path, name: str, report: dict) -> str:
+    p = tmp_path / name
+    p.write_text(json.dumps(report))
+    return str(p)
+
+
+def test_parts_of_an_engine_are_one_comment_a_missing_part_is_named_and_fails_the_check(tmp_path):
+    ok = {"judged": {"failures": [], "stale": []}}
+    bad = {"judged": {"failures": ["/a | iphone-open | dark | open-failed: x"], "stale": []}}
+    parts = [_write(tmp_path, "w1.json", ok), str(tmp_path / "w2.json"), _write(tmp_path, "w3.json", bad)]
+    reports = pac._parse([f"webkit={','.join(parts)}", f"chromium={_write(tmp_path, 'c.json', ok)}"])
+    assert list(reports) == ["webkit part 1", "webkit part 2", "webkit part 3", "chromium"] and reports["webkit part 2"] is None
+    text = pac.comment(reports, "http://x")
+    assert "No report from webkit part 2" in text and "[webkit part 3]" in text
+    assert text.count("<!-- mifal:phone-audit -->") == 1
+    problems = pac.check(reports)
+    assert "webkit part 2: no report (the run did not finish)" in problems and any("webkit part 3: /a" in p for p in problems)
+
+
+def test_three_green_parts_pass_and_say_the_iphone_sizes_once(tmp_path):
+    ok = {"judged": {"failures": [], "stale": []}}
+    paths = ",".join(_write(tmp_path, f"w{i}.json", ok) for i in (1, 2, 3))
+    reports = pac._parse([f"webkit={paths}"])
+    assert pac.check(reports) == []
+    assert pac.comment(reports, "http://x").count("the iPhone sizes") == 1
+
+
+def test_the_merged_report_holds_every_parts_results_failures_and_the_parts_that_are_missing(tmp_path):
+    a = {"results": [{"route": "/a"}], "judged": {"failures": ["f1"], "known": [], "stale": []}, "ruleFailures": ["r1"]}
+    b = {"results": [{"route": "/b"}], "judged": {"failures": [], "known": ["k"], "stale": ["s"]}}
+    out = tmp_path / "merged" / "report.json"
+    code = pac.main(["x", "--merge", str(out), f"webkit={_write(tmp_path, 'a.json', a)},{_write(tmp_path, 'b.json', b)},{tmp_path / 'none.json'}"])
+    merged = json.loads(out.read_text())
+    assert code == 0 and [r["route"] for r in merged["results"]] == ["/a", "/b"]
+    assert merged["judged"] == {"failures": ["f1"], "known": ["k"], "stale": ["s"]} and merged["ruleFailures"] == ["r1"]
+    assert merged["missing"] == ["webkit part 3"] and merged["parts"]["webkit part 1"] is True
+
+
+def test_the_part_check_names_are_counted_like_the_old_engine_names():
+    names = ["phone-audit", *merge_manager.PHONE_AUDIT_RUN_CHECKS, "server (1)"]
+    checks = [GhCheck(name=n, state="pending", url="") for n in names]
+    assert [c.name for c in merge_manager.counted(checks)] == names
+    assert {"phone-audit-run (webkit 1)", "phone-audit-run (webkit 2)", "phone-audit-run (webkit 3)"} <= set(merge_manager.NON_TEST_CHECKS)
