@@ -424,7 +424,7 @@ async def retry_issue(number: IssueParam, body: RetryRequest, request: Request) 
         await refuse_stale(ctx_of(request), runtime, number, body.workflow, body.expect)
     try:
         with _owner_acting(request):
-            return await runtime.retry_issue(number, body.mode, body.from_seq, body.confirm_replace)
+            return await runtime.retry_issue(number, body.mode, body.from_seq, body.confirm_replace, ok_texts=body.ok_texts)
     except WorkflowInactive as exc:  # its workflow was deactivated since: 409 with the reason the web understands
         raise ApiError(409, str(exc), "workflow_inactive") from exc
     except MoveRefused as exc:

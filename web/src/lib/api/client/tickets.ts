@@ -88,8 +88,10 @@ export const ticketsApi = {
   /** whether a failed `retries_exhausted` run can go one more round (an open PR), and the findings left as the note */
   oneMoreRound: (repo: string, n: number) => req<OneMoreRound>('GET', r(repo, `/issues/${n}/one-more-round`)),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
-  retryIssue: (repo: string, n: number, body: RetryRequest) =>
-    req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),
+  retryIssue: (repo: string, n: number, body: RetryRequest) => {
+    const send = (b: RetryRequest) => req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), b)
+    return body.mode === 'scratch' ? withAuthorConfirm(body, send) : send(body) // another author's ticket asks once
+  },
   /** phase 5: answer the User review the issue's run waits at (409 not_waiting) */
   answerReview: (repo: string, n: number, body: AnswerReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/answer`), body),

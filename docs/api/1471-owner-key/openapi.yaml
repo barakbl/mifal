@@ -290,4 +290,4 @@ components:
               author: {type: string}
               bot: {type: boolean}
               text_sha: {type: string}
-              excerpt: {type: string, description: The start of the body as plain text}
+              excerpt: {type: string, description: "The body as it is (tags and comments included), shown as plain text. A body over 20000 characters is cut and says so at the end."}

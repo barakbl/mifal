@@ -4474,7 +4474,7 @@ class RunExecutor(StepTimeMixin):
                 posted = await asyncio.to_thread(
                     gh.create_comment, r.issue.number, render_review_comment(r, step, content)
                 )
-                if review.kind != "more_time":  # #1405: a reply on GitHub never gives a step more time
+                if review.kind not in ("more_time", "text_changed"):  # #1405: a reply on GitHub never gives a step more time; text_changed is answered in mifal
                     review.comment_id = posted
                     review.comment_at = posted_at
             except GitHubError as exc:

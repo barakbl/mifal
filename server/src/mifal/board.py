@@ -865,7 +865,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 labels=labels,
                 author=issue.author,
                 written_by=ticket_ok.written_by_model(issue.author, viewer),
-                awaiting_ok=column_id == "ready" and row is None and issue.number not in confirmed and ticket_ok.is_other_author(issue.author, viewer),
+                awaiting_ok=column_id == "ready" and row is None and ticket_ok.awaiting(issue, viewer, confirmed, [i for i in issues if i.parent == issue.number] if is_umbrella else []),
                 assignees=json.loads(issue.assignees_json),
                 created_at=issue.created_at,
                 updated_at=issue.updated_at,

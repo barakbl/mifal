@@ -65,3 +65,9 @@ Be honest about the limits:
   GitHub is in `docs/workflows.md`, "Who can steer mifal on GitHub".
 - **Several users with different rights** are not supported: whoever holds the key is the owner.
 - **Telegram and the manager** cannot confirm another author's ticket; they refuse and ask you to use the board.
+
+## Developing the web app
+
+With `scripts/dev.sh` the page at `http://localhost:5173` talks to the server through Vite's proxy. The proxy keeps the
+page's own Host, so the cookie works: connect with `mifal open --url http://localhost:5173`. (Or start the server with
+`MIFAL_OWNER_KEY=off` in a test environment.)

@@ -533,7 +533,7 @@ Answer the User review a run waits at.
 args:
   N  int, required  Issue number.
 options:
-  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop.
+  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop.
   --note        str              A note for the run.
   --dry-run                      Print what it would do and change nothing.
   -r, --repo    str              Repo id (default: the registered repo containing the current directory).

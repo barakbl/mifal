@@ -157,7 +157,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 // ---- actions ----------------------------------------------------------------------------
 
 export type CardAction =
-  | 'send_ready' | 'move_backlog' | 'back_to_triage' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
+  | 'send_ready' | 'read_and_start' | 'move_backlog' | 'back_to_triage' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
   | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'mark_ready' | 'close_failed' | 'retry_merge' | 'send_back' | 'one_more_round'
   | 'move_up' | 'move_down' | 'move_top' | 'model'
 
@@ -201,7 +201,10 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
       out.push('back_to_triage')
     }
   }
-  if (kind === 'ready') out.push('move_backlog', 'back_to_triage')
+  if (kind === 'ready') {
+    if (card.awaiting_ok) out.push('read_and_start') // a start label on another author's ticket: it waits for your OK
+    out.push('move_backlog', 'back_to_triage')
+  }
   if (isFlowColumn(column)) {
     if (card.run && (card.run.status === 'running' || card.run.status === 'queued')) out.push('cancel_run')
     out.push('back_to_triage') // a started run cancelled stays the card's latest run (Failed): Backlog is only for a card not started

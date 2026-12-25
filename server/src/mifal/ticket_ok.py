@@ -8,7 +8,6 @@ run waits for the owner (`text_changed`). The owner's own tickets (the GitHub ac
 from __future__ import annotations
 
 import hashlib
-import re
 from typing import Any
 
 from sqlalchemy import Engine
@@ -17,8 +16,8 @@ from sqlmodel import Session
 from .db import TicketOkRow
 from .db.clock import utcnow
 
-EXCERPT_CHARS = 280
-_TAGS = re.compile(r"<[^>]+>")
+#: the most of the body the confirm question carries; a longer body says so and points to GitHub
+EXCERPT_CHARS = 20_000
 
 
 def text_sha(title: str, body: str) -> str:
@@ -72,8 +71,11 @@ def written_by_model(author: str | None, viewer: str | None) -> Any:
 
 
 def excerpt(body: str) -> str:
-    text = " ".join(_TAGS.sub(" ", body or "").split())
-    return text[:EXCERPT_CHARS] + ("…" if len(text) > EXCERPT_CHARS else "")
+    """The body as it is, tags and comments included: the owner must see what an agent will read. Shown as plain text."""
+    text = body or ""
+    if len(text) <= EXCERPT_CHARS:
+        return text
+    return text[:EXCERPT_CHARS] + f"\n\n[… cut after {EXCERPT_CHARS} characters of {len(text)}: read the rest on GitHub before you confirm]"
 
 
 def get(engine: Engine, number: int) -> TicketOkRow | None:
@@ -119,6 +121,16 @@ def needs_ok(engine: Engine, issue: Any, viewer: str | None) -> bool:
         return False
     row = get(engine, issue.number)
     return row is None or row.sha != text_sha(issue.title, issue.body)
+
+
+def awaiting(issue: Any, viewer: str | None, confirmed: set[int], siblings: list[Any] = ()) -> bool:  # type: ignore[assignment]
+    """The start label stands on a ticket that waits for the owner's OK (the card and the Inbox say it): another author
+    wrote it and no OK exists. An umbrella waits when one of its open sub-tickets (`siblings`) does."""
+    if getattr(issue, "umbrella", False):
+        return any(
+            s.state == "open" and s.number not in confirmed and is_other_author(s.author, viewer) for s in siblings
+        )
+    return issue.number not in confirmed and is_other_author(issue.author, viewer)
 
 
 def changed(engine: Engine, issue: Any, viewer: str | None) -> TicketOkRow | None:

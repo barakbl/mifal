@@ -22,7 +22,7 @@ export function AuthorConfirm() {
           <li key={t.number} className="min-w-0 rounded-lg border bg-muted/40 p-3 text-sm">
             <p className="text-xs font-medium text-status-warn-text">{authorNoteText({ login: t.author, bot: t.bot })}</p>
             <p className="mt-1 font-medium break-words"><span className="font-mono text-xs text-muted-foreground">#{t.number}</span> {t.title}</p>
-            {t.excerpt && <p className="mt-1 text-xs break-words whitespace-pre-wrap text-muted-foreground">{t.excerpt}</p>}
+            {t.excerpt && <p className="mt-1 max-h-[30dvh] overflow-y-auto text-xs break-words whitespace-pre-wrap text-muted-foreground">{t.excerpt}</p>}
           </li>
         ))}
       </ul>

@@ -1454,7 +1454,7 @@ def issue_watch(
 @doc(changes="the running server: answers the User review the run waits at", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue answer 42 -a \"yes\" --note \"ok\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_answer(
     number: IssueArg,
-    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop.')] = None,
+    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop.')] = None,
     note: Annotated[str, typer.Option("--note", help="A note for the run.")] = "",
     dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,

@@ -265,7 +265,7 @@ function BoardScreen({ workflow }: { workflow: string }) {
       if (!b || !card) return
       const col = b.columns.find((c) => c.id === card.column)
       switch (action) {
-        case 'send_ready': void actions.sendToReady(n); break
+        case 'send_ready': case 'read_and_start': void actions.sendToReady(n); break
         case 'move_backlog':
           if (openSubTickets(card) > 0) setHoldAsk({ number: n, open: openSubTickets(card) })
           else if (returnToBacklogConfirm(card, col)) setConfirm({ kind: 'backlog', number: n })

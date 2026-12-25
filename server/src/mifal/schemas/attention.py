@@ -13,6 +13,7 @@ AttentionKind = Literal[
     "more_time",  # #1405: a long step asks for more time (the run page or the Attention page answers)
     "challenger_action",  # #1217: the Challenger did something itself; Undo is the action
     "tip_compare",  # #1309: the effort comparison has enough runs in each hard group
+    "author_ok",  # #1471: a start label stands on another author's ticket: it waits for the owner's OK
     "lab",  # #1424: an experiment waits for approval, or has a verdict and no decision
 ]
 AttentionAction = Literal[

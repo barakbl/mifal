@@ -87,6 +87,7 @@ OWNER: frozenset[str] = frozenset({
     "POST /api/repos/{repo}/challenges/regressions/{number}/not-regression",
     "POST /api/repos/{repo}/challenges/rulings/{ruling_id}/revoke",
     "POST /api/repos/{repo}/challenges/{challenge_id}/accept",
+    "POST /api/repos/{repo}/challenges/{challenge_id}/check",
     "POST /api/repos/{repo}/challenges/{challenge_id}/dismiss",
     "POST /api/repos/{repo}/challenges/{challenge_id}/requests/{request_id}/answer",
     "POST /api/repos/{repo}/challenges/{challenge_id}/second-look",

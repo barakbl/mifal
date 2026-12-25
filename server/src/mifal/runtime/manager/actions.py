@@ -720,7 +720,10 @@ async def _answer(ctx: RepoContext, row: ManagerProblemRow, p: TextParams, label
             raise ApplyError(409, "The manager does not answer product questions by itself")
         req = AnswerReviewRequest(answers=[p.text])
         done = f"Answered the question of #{n}."
-    await _runtime(ctx).answer_review(n, req, **_source())
+    try:
+        await _runtime(ctx).answer_review(n, req, **_source())
+    except PermissionError as exc:  # text_changed and more_time are the owner's, in mifal
+        raise ApplyError(403, str(exc)) from exc
     return Outcome(done)
 
 

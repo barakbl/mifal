@@ -123,6 +123,6 @@ export interface UpdateIssueRequest { title: string; body: string; premortem?: P
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 /** `GET /issues/{n}/one-more-round`: a failed `retries_exhausted` run with an open PR can be sent back; `note` is the findings left */
 export interface OneMoreRound { available: boolean; pr: number | null; note: string }
-export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null; workflow?: string | null; expect?: ExpectedCard | null; confirm_replace?: boolean }
+export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null; workflow?: string | null; expect?: ExpectedCard | null; confirm_replace?: boolean; ok_texts?: Record<string, string> }
 /** The body of a create that made the issue but could not place or start it (a 4xx/5xx with this `reason`). */
 export interface CreatedNotPlacedBody { detail: string; reason: 'created_not_placed'; number: number; url: string; board: string | null; stage?: 'assign' | 'start' }

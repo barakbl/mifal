@@ -295,6 +295,8 @@ class RetryRequest(BaseModel):
     expect: ExpectedCard | None = None
     #: scratch only: the person confirmed "This replaces the work on PR #N"
     confirm_replace: bool = False
+    #: scratch only: ticket number -> the `text_sha` the person was shown (another author's ticket asks once: 409 `author_confirm`)
+    ok_texts: dict[str, str] | None = None
 
 
 class ActivationError(BaseModel):

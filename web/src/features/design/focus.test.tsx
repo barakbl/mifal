@@ -413,6 +413,7 @@ describe('the page chrome', () => {
   it('the focus view is full screen: no tab bar, no update banner; the studio page keeps them', () => {
     expect(isFocusView('/r/test/design/9/view')).toBe(true)
     expect(hasOwnMobileChrome('/r/test/design/9/view')).toBe(true)
+    expect(hasOwnMobileChrome('/connect')).toBe(true) // the connect page shows no tab bar
     expect(isFocusView('/r/test/design/9')).toBe(false)
     expect(hasOwnMobileChrome('/r/test/design/9')).toBe(false)
   })

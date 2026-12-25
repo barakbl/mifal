@@ -640,3 +640,23 @@ def test_lab_items_are_hidden_while_the_toggle_is_off(client, ctx, lab_on):
 def test_another_repos_experiments_are_not_listed(client, ctx, lab_on):
     _experiment(ctx, repo="somewhere-else")
     assert items(client, "lab") == []
+
+
+# ---- #1471: another author's ticket waits for the owner's OK -----------------------------------------
+
+
+def test_author_ok_item_while_the_start_label_waits_and_gone_with_the_ok(client, ctx):
+    from mifal import ticket_ok
+
+    issue(ctx, 7, author="mallory", labels=["mifal:ready"], title="Add search")
+    got = items(client, "author_ok")
+    assert [i["issue_number"] for i in got] == [7] and got[0]["action"] == "open_board"
+    with Session(ctx.engine) as s:  # the OK is given
+        s.add(ticket_ok.TicketOkRow(number=7, author="mallory", title="Add search", body="", sha="x"))
+        s.commit()
+    assert items(client, "author_ok") == []
+
+
+def test_no_author_ok_item_without_the_start_label(client, ctx):
+    issue(ctx, 8, author="mallory", title="Add search")
+    assert items(client, "author_ok") == []

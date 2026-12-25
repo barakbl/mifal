@@ -12,6 +12,8 @@ from .issue_watch import body_diff
 
 #: how the owner's reply maps to what the run does next
 CHOICES = ("new", "old", "stop")
+#: the most of the body change shown; a longer one says it was cut
+CHANGE_CHARS = 20_000
 
 
 def choice_of(answer: str) -> str:
@@ -27,7 +29,9 @@ def change_md(old_title: str, old_body: str, new_title: str, new_body: str) -> s
     if " ".join(old_title.split()) != " ".join(new_title.split()):
         parts += ["### The title changed", "", "```diff", f"- {old_title}", f"+ {new_title}", "```"]
     diff = body_diff(old_body, new_body)
+    if len(diff) > CHANGE_CHARS:
+        diff = diff[:CHANGE_CHARS] + f"\n[… cut after {CHANGE_CHARS} characters of {len(diff)}: read the whole ticket on GitHub before you decide]"
     if diff:
-        parts += ["", "### The description changed", "", "```diff", diff[:6000], "```"] if parts else [
-            "### The description changed", "", "```diff", diff[:6000], "```"]
+        parts += ["", "### The description changed", "", "```diff", diff, "```"] if parts else [
+            "### The description changed", "", "```diff", diff, "```"]
     return "\n".join(parts).strip()

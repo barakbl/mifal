@@ -224,6 +224,7 @@ _REVIEW_HEADINGS = {
 _REVIEW_FOOTERS = {
     "more_time": "Give it more time in mifal, or run `mifal issue extend <number> --minutes 60`. "
                  "A reply on GitHub does not give it time.",
+    "text_changed": "Only the owner decides this, in mifal. A reply on GitHub does not count.",
 }
 
 

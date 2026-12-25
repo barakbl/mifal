@@ -11,9 +11,9 @@ export function isFocusView(pathname: string) {
   return /^\/r\/[^/]+\/design\/[^/]+\/view\/?$/.test(pathname)
 }
 
-/** Routes that bring their own mobile chrome (the editor, the focus view) and so hide the tab bar. */
+/** Routes that bring their own mobile chrome (the editor, the focus view, the connect page) and so hide the tab bar. */
 export function hasOwnMobileChrome(pathname: string) {
-  return /^\/r\/[^/]+\/workflows\/[^/]/.test(pathname) || isFocusView(pathname)
+  return /^\/r\/[^/]+\/workflows\/[^/]/.test(pathname) || isFocusView(pathname) || /^\/connect\/?$/.test(pathname)
 }
 
 const TAB_CLASS = 'relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-xs font-medium text-muted-foreground outline-none transition-colors focus-visible:bg-muted active:bg-muted'

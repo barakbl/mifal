@@ -41,6 +41,7 @@ SWITCHES = {
     "base_red": "notify_base_red", "usage_limit": "notify_usage_limit",
     "more_time": "notify_question",  # #1405: a step that needs more time waits for a person like a question
     "web_access": "notify_question",  # #713: an agent asks for a host: it waits for an answer like a question
+    "author_ok": "notify_question",  # #1471: a ticket of another author waits for the owner's OK like a question
     "design_check": "notify_run_failed",  # an umbrella closed without its design check (#1268): the owner decides
     "umbrella_stuck": "notify_run_failed",  # a stuck umbrella final stage needs the owner like a failed run
     "challenge": "notify_run_failed",  # a Challenger card (#1208) is a decision for the owner

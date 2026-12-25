@@ -3,7 +3,7 @@ import type { AttentionChallenger } from './challenger-screens'
 import type { LabChange, LabMeasureRef, LabResult, LabVerdict } from './lab'
 
 export type AttentionKind =
-  | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit' | 'manager' | 'brain_recurring' | 'stub' | 'web_access' | 'umbrella_stuck' | 'design_check' | 'challenge' | 'challenger_action' | 'tip_compare' | 'more_time' | 'lab'
+  | 'question' | 'environment' | 'merge_failed' | 'run_failed' | 'needs_review' | 'brain' | 'prod' | 'setup' | 'base_red' | 'usage_limit' | 'manager' | 'brain_recurring' | 'stub' | 'web_access' | 'umbrella_stuck' | 'design_check' | 'author_ok' | 'challenge' | 'challenger_action' | 'tip_compare' | 'more_time' | 'lab'
 export type AttentionAction =
   | 'answer' | 'fix_environment' | 'retry_merge' | 'retry_run' | 'mark_reviewed' | 'approve_brain' | 'fix_deploy'
   | 'fix_setup' | 'rerun_base' | 'check_machine' | 'open_board' | 'wait' | 'manager_apply' | 'stub_orphaned' | 'allow_host' | 'review_challenge' | 'undo_challenger_action' | 'more_time' | 'review_experiment' | 'read_verdict'

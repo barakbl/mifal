@@ -356,7 +356,7 @@ class Syncer:
                 continue
             review = step.review
             number = record.issue.number
-            if review.comment_id is None or review.answered_at or not self._may_touch(number):
+            if review.kind == "text_changed" or review.comment_id is None or review.answered_at or not self._may_touch(number):  # text_changed: only the owner in mifal answers
                 continue
             try:
                 detail = await asyncio.to_thread(gh.get_issue, number)
@@ -574,8 +574,32 @@ class Syncer:
         except Exception:  # noqa: BLE001 - bookkeeping; the pass must not fail on it
             log.warning("could not close the follow-ups of closed tickets", exc_info=True)
 
+    def _fill_ticket_ok(self, issues: list[GhIssue]) -> None:
+        """Once after the update that brought the OK (docs/security.md): another author's ticket that already has a run
+        gets its OK from the text its run read (the saved issue.json, before this pass overwrites it), so a later change
+        asks the owner. Done once per server start; the next pass does nothing for a ticket that has a row."""
+        if getattr(self, "_ok_filled", False):
+            return
+        viewer = ticket_ok.cached_viewer(self.rt)
+        if viewer is None:
+            return  # GitHub can't say who the owner is yet: the next pass tries again
+        self._ok_filled = True
+        confirmed = ticket_ok.confirmed_numbers(self.rt.engine)
+        for issue in issues:
+            if issue.number in confirmed or not ticket_ok.is_other_author(issue.author, viewer):
+                continue
+            ticket = str(issue.number)
+            if not self.rt.paths.list_seqs(ticket):
+                continue
+            try:
+                saved = GhIssueDetail.model_validate_json(self.rt.paths.issue_json(ticket).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue  # nothing saved: the run gets its OK when the owner starts it again
+            ticket_ok.store(self.rt.engine, saved.model_copy(update={"author": issue.author}), "update")
+
     def _refresh_snapshots(self, issues: list[GhIssue]) -> None:
         """Update issue.json of tickets that have runs, keeping the comments saved at run creation."""
+        self._fill_ticket_ok(issues)
         for issue in issues:
             ticket = str(issue.number)
             if not self.rt.paths.list_seqs(ticket):
@@ -615,7 +639,7 @@ class Syncer:
                 continue
             if issue.number in umbrellas:  # an umbrella never runs: Ready queues its sub-tickets instead
                 try:
-                    await self.rt.move_issue(issue.number, MoveIssueRequest(to="ready", workflow=workflow_id))
+                    await self.rt.move_issue(issue.number, MoveIssueRequest(to="ready", workflow=workflow_id), automatic=True)
                 except Exception as exc:  # noqa: BLE001 - the next pass retries
                     log.warning("could not start umbrella #%s: %s", issue.number, exc)
                 continue
@@ -656,20 +680,7 @@ class Syncer:
                 free -= 1
 
     async def _author_ok(self, detail: GhIssueDetail) -> bool:
-        """The start label of another author's ticket does not start it by itself (docs/security.md): it waits for the
-        owner's OK in mifal (the card says so). Authors in `auto_take_authors` start as before, and their text is stored
-        now. The owner's own tickets are not asked."""
-        viewer = await asyncio.to_thread(ticket_ok.cached_viewer, self.rt)
-        if not ticket_ok.is_other_author(detail.author, viewer):
-            return True
-        if await asyncio.to_thread(ticket_ok.get, self.rt.engine, detail.number) is not None:
-            return True  # an OK exists: the run reads that text, and a change asks the owner (`text_changed`)
-        allowed = list(load_settings(self.rt.project).auto_take_authors)
-        if allowed and may_auto_take(detail.author, allowed):
-            await asyncio.to_thread(ticket_ok.store, self.rt.engine, detail, f"auto_take:{detail.author}")
-            return True
-        log.info("#%s was written by @%s: it waits for the owner's OK", detail.number, detail.author)
-        return False
+        return await self.rt.auto_author_ok(detail)
 
     async def _start_run(self, gh: GitHub, number: int, workflow_id: str, latest: object) -> bool:
         from .engine import WorkflowInactive
