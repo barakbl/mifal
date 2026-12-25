@@ -14,7 +14,7 @@ from engine_stubs import Harness, wait_for
 from lab_helpers import REPO
 from sqlmodel import Session, select
 
-from mifal import lab, lab_ask
+from mifal import lab, lab_ask, lab_blocks
 from mifal.db import LabEventRow, LabExperimentRow, LabSpendRow
 from mifal.runtime.ports import AgentResult
 from mifal.runtime.usage_limit import clock_text
@@ -109,7 +109,8 @@ def test_the_agent_has_no_tools_and_the_data_block_holds_the_catalog_the_bench_a
     assert "Bash(git push:*)" in (req.disallowed_tools or []) and "WebFetch" in (req.disallowed_tools or [])
     data = json.loads(req.prompt.split(lab_ask.DATA_OPEN, 1)[1].split(lab_ask.DATA_CLOSE, 1)[0])
     assert {"question", "catalog", "bench", "earlier_experiments", "price_in_usd_of_one_side_on_one_ticket", "limits"} <= set(data)
-    assert [c["id"] for c in data["catalog"]["changes"]] == ["planner_model", "planner_effort", "planner_model_effort"]
+    assert [c["id"] for c in data["catalog"]["changes"]] == [c["id"] for c in lab_blocks.catalog()["changes"]]
+    assert {"planner_model", "planner_effort", "planner_model_effort"} <= {c["id"] for c in data["catalog"]["changes"]}
     assert data["limits"]["tickets"] == [10, 60]
     assert req.output_schema is not None and req.output_schema["additionalProperties"] is False
 
