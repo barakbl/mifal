@@ -29,3 +29,6 @@ export function e2eConfig(env: Env = process.env, tmpdir: string = os.tmpdir()):
   const root = set(env.PHONE_AUDIT_ROOT) ?? path.join(set(env.MIFAL_TEST_TMP) ?? tmpdir, 'mifal-e2e-multi')
   return { port, togglesPort, root, togglesDb: path.join(root, TOGGLES_DIR, 'toggles.db') }
 }
+
+/** The account the fake GitHub says mifal runs as. The e2e tickets are written by it: a ticket of another author asks for the owner's OK before it starts (docs/security.md). */
+export const VIEWER = 'mifal-bot'

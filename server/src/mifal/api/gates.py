@@ -211,6 +211,8 @@ OWNER: frozenset[str] = frozenset({
     "POST /api/repos/{repo}/lab/experiments/{experiment_id}/decide",
     "POST /api/repos/{repo}/lab/experiments/{experiment_id}/no-wait",
     "POST /api/repos/{repo}/lab/experiments/{experiment_id}/stop",
+    "POST /api/repos/{repo}/lab/ask",
+    "POST /api/repos/{repo}/lab/ask/{ask_id}/cancel",
     "POST /api/repos/{repo}/manager/events/{event_id}/undo",
     "PUT /api/repos/{repo}/manager/pause",
     "POST /api/repos/{repo}/manager/problems/{key}/act",
