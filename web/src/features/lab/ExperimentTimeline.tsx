@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react'
 import { formatCost } from '@/lib/format-run'
-import type { LabExperimentDetail, LabListItem } from '@/lib/api/types'
+import type { LabExperimentDetail, LabListItem, LabTicketRow } from '@/lib/api/types'
 import { DraftApproval, WaitingApproval } from './ApprovalStep'
+import { DecisionBlock, type DecideMoves } from './DecisionBlock'
 import { comparisonLine, costLine, formatLabDate, looksLine, selfCheckName, statusLine, VERDICT_CLOSED, verdictName } from './lib'
 import { RunStep } from './RunStep'
 import { Known, PlanFacts } from './PlanFacts'
-import { runSummary, ticketsLine } from './result'
+import { leftOutRows, rowsLine, runSummary, stoppedRunSummary, ticketsLine } from './result'
+import { StoppedResult } from './StoppedResult'
+import { TicketRows } from './TicketRows'
 import { VerdictResult } from './VerdictResult'
+import { NOTHING_KNOWN } from './wizardRules'
 import { Step, Timeline, type StepKind } from './Timeline'
 
 export interface Moves {
@@ -19,6 +23,7 @@ export interface Moves {
   moveError: string
   approving: boolean
   approveError: string
+  decide: DecideMoves
   onStop: (reason: string) => void
   stopping: boolean
   stopError: string
@@ -32,7 +37,7 @@ function planSummary(e: LabExperimentDetail): string {
   return [compare, e.tickets ? `${e.tickets} tickets` : ''].filter(Boolean).join(', ') || 'The plan'
 }
 
-/** The stopped experiment's view is #1422's work; until then a step says what the list knows. */
+/** A step with nothing of its own to show: what the list knows, and the command that reads the rest. */
 function Placeholder({ e }: { e: LabExperimentDetail }) {
   return (
     <div>
@@ -43,18 +48,19 @@ function Placeholder({ e }: { e: LabExperimentDetail }) {
   )
 }
 
-/** The Run step of an ended experiment: what was counted and what it cost. */
-function RunFacts({ e, r }: { e: LabExperimentDetail; r: NonNullable<LabExperimentDetail['result']> }) {
+/** The Run step of an ended experiment: what was counted and what it cost. A stopped one has no result: its rows say what was counted. */
+function RunFacts({ e, line, left }: { e: LabExperimentDetail; line: string; left: { ticket: number; reason: string }[] }) {
   const spent = e.budget?.spent_usd
-  const left = r.left_out ?? []
   return (
     <dl className="grid gap-2 text-sm" data-testid="run-facts">
-      <div><dt className="text-muted-foreground">Tickets</dt><dd>{ticketsLine(r)}</dd></div>
+      <div><dt className="text-muted-foreground">Tickets</dt><dd>{line}</dd></div>
       {spent != null ? <div><dt className="text-muted-foreground">Spent</dt><dd>{formatCost(spent)}{e.budget ? ` of at most ${formatCost(e.budget.limit_usd)}` : ''}</dd></div> : null}
       {left.length > 0 ? <div><dt className="text-muted-foreground">Left out</dt><dd>{left.map((t) => `#${t.ticket} ${t.reason}`).join('; ')}</dd></div> : null}
     </dl>
   )
 }
+
+const leftOf = (rows: LabTicketRow[]) => leftOutRows(rows).map((r) => ({ ticket: r.ticket, reason: r.left_out ?? '' }))
 
 /** The five steps of one experiment: Question, Plan, Approval, Run and Verdict. The current step is open, earlier ones are folded. */
 export function ExperimentTimeline({ e, moves }: { e: LabExperimentDetail; moves: Moves }) {
@@ -85,21 +91,57 @@ export function ExperimentTimeline({ e, moves }: { e: LabExperimentDetail; moves
     approvalSummary = 'Not approved'
   }
 
-  const neverRan = e.state === 'stopped' && !approved
+  const stopped = e.state === 'stopped'
+  const neverRan = stopped && !approved
   const runKind: StepKind = draft || waiting || neverRan ? 'next' : e.state === 'running' || e.state === 'paused' ? 'current' : 'done'
-  const verdictKind: StepKind = ended ? 'current' : 'next'
+  const verdictKind: StepKind = ended || stopped ? 'current' : 'next'
   const looks = looksLine(e.looks, e.tickets)
   const live = e.state === 'running' || e.state === 'paused'
   const result = ended && e.verdict ? e.result : null
-  // for an ended experiment the dates are known: the lock, and the move to "counted"
+  const rows = e.ticket_rows ?? []
+  // for an ended experiment the dates are known: the lock, and the move to "counted" or "stopped"
   const lockDate = approved ? formatLabDate(e.locked_at ?? '') : ''
   const countedAt = e.events?.find((ev) => ev.to_state === 'counted')?.at
-  const runDate = result && countedAt ? formatLabDate(countedAt) : ''
+  const stoppedAt = e.events?.find((ev) => ev.to_state === 'stopped')?.at
+  const runDate = result && countedAt ? formatLabDate(countedAt) : stopped && approved && stoppedAt ? formatLabDate(stoppedAt) : ''
   const verdictTitle = result && e.verdict ? (e.self_check ? selfCheckName(e.verdict) : verdictName(e.verdict, result)) : ''
+  const noBackground = !e.background.trim() || e.background.trim() === NOTHING_KNOWN
+  const runSummaryText = draft || waiting
+    ? 'Starts after you approve'
+    : neverRan ? 'Never started' : result ? runSummary(result, e.budget?.spent_usd) : stopped ? stoppedRunSummary(rows, e.budget?.spent_usd)
+      : live && e.progress ? `${e.progress.counted} of ${e.progress.tickets} tickets done` : statusLine(e)
+
+  let runBody: ReactNode = null
+  if (runKind !== 'next') {
+    if (result) runBody = <RunFacts e={e} line={ticketsLine(result)} left={result.left_out ?? []} />
+    else if (stopped) runBody = <RunFacts e={e} line={rowsLine(rows)} left={leftOf(rows)} />
+    else if (live) runBody = <RunStep repo={moves.repo} e={e} items={moves.items} onStop={moves.onStop} stopping={moves.stopping} stopError={moves.stopError} />
+    else runBody = <Placeholder e={e} />
+  }
+
+  let verdictBody: ReactNode = null
+  if (verdictKind !== 'next') {
+    if (stopped) {
+      verdictBody = (
+        <div className="grid gap-5">
+          <StoppedResult repo={moves.repo} e={e} />
+          <TicketRows repo={moves.repo} e={e} />
+        </div>
+      )
+    } else if (result) {
+      verdictBody = (
+        <div className="grid gap-5">
+          <VerdictResult e={e} r={result} />
+          <DecisionBlock repo={moves.repo} e={e} decide={moves.decide} />
+          <TicketRows repo={moves.repo} e={e} />
+        </div>
+      )
+    } else verdictBody = <Placeholder e={e} />
+  }
 
   return (
     <Timeline>
-      <Step id="question" title="Question" kind="done" date={formatLabDate(e.created)} summary="Why it was asked and what is known" defaultOpen={draft ? !!e.background.trim() : false}>
+      <Step id="question" title="Question" kind="done" date={formatLabDate(e.created)} summary={noBackground ? 'Asked by you' : 'Why it was asked and what is known'} defaultOpen={draft ? !!e.background.trim() : false}>
         <Known e={e} />
       </Step>
       <Step id="plan" title="Plan" kind={draft ? 'current' : 'done'} date={lockDate} summary={planSummary(e)} defaultOpen={draft}>
@@ -108,24 +150,17 @@ export function ExperimentTimeline({ e, moves }: { e: LabExperimentDetail; moves
       <Step id="approval" title="Approval" kind={approvalKind} date={lockDate} summary={approvalSummary} defaultOpen={waiting}>
         {approval}
       </Step>
-      <Step
-        id="run"
-        title="Run"
-        kind={runKind}
-        date={runDate}
-        summary={draft || waiting ? 'Starts after you approve' : neverRan ? 'Never started' : result ? runSummary(result, e.budget?.spent_usd) : live && e.progress ? `${e.progress.counted} of ${e.progress.tickets} tickets done` : statusLine(e)}
-        defaultOpen={runKind === 'current'}
-      >
-        {runKind === 'next' ? null : result ? <RunFacts e={e} r={result} /> : live ? <RunStep repo={moves.repo} e={e} items={moves.items} onStop={moves.onStop} stopping={moves.stopping} stopError={moves.stopError} /> : <Placeholder e={e} />}
+      <Step id="run" title="Run" kind={runKind} date={runDate} summary={runSummaryText} defaultOpen={runKind === 'current'}>
+        {runBody}
       </Step>
       <Step
         id="verdict"
         title="Verdict"
         kind={verdictKind}
-        summary={result ? verdictTitle : live ? VERDICT_CLOSED : waiting && looks ? `Looked at ${lowerFirst(looks)}` : e.state === 'stopped' ? 'No verdict: it was stopped' : 'Comes at the end'}
+        summary={result ? verdictTitle : live ? VERDICT_CLOSED : waiting && looks ? `Looked at ${lowerFirst(looks)}` : stopped ? 'No verdict: it was stopped' : 'Comes at the end'}
         defaultOpen={verdictKind === 'current'}
       >
-        {verdictKind === 'next' ? null : result ? <VerdictResult e={e} r={result} /> : <Placeholder e={e} />}
+        {verdictBody}
       </Step>
     </Timeline>
   )

@@ -1,4 +1,4 @@
-import type { LabExperimentDetail, LabList } from '../types'
+import type { LabDecided, LabDecision, LabExperimentDetail, LabList, LabTicketPlans } from '../types'
 import { r, req } from './http'
 
 export const labApi = {
@@ -18,9 +18,15 @@ export const labApi = {
   /** A new draft with the same plan and the next version; the experiment itself stays as it was. Spends nothing. */
   newVersionLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/new-version`)),
   approveLabExperiment: (repo: string, id: number) => req<LabExperimentDetail>('POST', r(repo, `/lab/experiments/${id}/approve`)),
+  /** Write down the decision on a counted experiment, once (docs/api/1422-lab-decision-tickets). The note is optional. A 409 says it moved on. */
+  decideLabExperiment: (repo: string, id: number, body: { decision: LabDecision; note: string }) =>
+    req<LabDecided>('POST', r(repo, `/lab/experiments/${id}/decide`), body),
+  /** Both plans of one ticket; only after the experiment has ended (409 before). */
+  getLabTicketPlans: (repo: string, id: number, ticket: number) => req<LabTicketPlans>('GET', r(repo, `/lab/experiments/${id}/tickets/${ticket}`)),
 }
 
 export const labKeys = {
   labExperiments: (repo: string) => ['repo', repo, 'lab', 'experiments'] as const,
   labExperiment: (repo: string, id: number) => ['repo', repo, 'lab', 'experiment', id] as const,
+  labTicketPlans: (repo: string, id: number, ticket: number) => ['repo', repo, 'lab', 'ticket-plans', id, ticket] as const,
 }

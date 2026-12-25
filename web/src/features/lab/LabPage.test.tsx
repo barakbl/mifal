@@ -1,16 +1,16 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { featuresOn } from '@/test/features'
 import { api, HttpError, qk } from '@/lib/api/client'
-import { EMPTY, labDetail, labEnded, labResult, MANY } from './fixtures'
+import { EMPTY, labDecided, labDetail, labEnded, labResult, labStopped, labTicketPlans, MANY } from './fixtures'
 import LabPage from './LabPage'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), submitLabExperiment: vi.fn(), approveLabExperiment: vi.fn(), stopLabExperiment: vi.fn() } }
+  return { ...mod, api: { listRepos: vi.fn(), getFeatures: vi.fn(), getLabExperiments: vi.fn(), getLabExperiment: vi.fn(), submitLabExperiment: vi.fn(), approveLabExperiment: vi.fn(), stopLabExperiment: vi.fn(), decideLabExperiment: vi.fn(), getLabTicketPlans: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -412,7 +412,8 @@ describe('the result of an ended experiment (#1421)', () => {
     expect(row('Cost of all plans')).toEqual(['$2.40', '$7.20'])
     expect(text('verdict-limit')).toContain('File match only says whether the plan named the right files.')
     expect(text('verdict-tickets')).toContain('20 counted, 2 tickets left out.')
-    expect(text('verdict-tickets')).toContain('#229 planning failed twice')
+    expect(text('run-facts')).toContain('#229 planning failed twice') // the reason is in the Run step and in the row (#1422)
+    expect(within(screen.getByTestId('verdict-tickets')).getByRole('button', { name: /#229/ })).toHaveTextContent('Left out')
   })
 
   it('shows the self-check with its own words and nothing to decide (R24, R99)', async () => {
@@ -426,12 +427,13 @@ describe('the result of an ended experiment (#1421)', () => {
 
   it('shows only the reason and the limit when no ticket was measured on both sides', async () => {
     const result = labResult('not_proven', { n: 0, counts: undefined, mean_difference: undefined, low: undefined, high: undefined, sides: undefined, reason: 'no ticket had both sides measured', left_out: [] })
-    await read(labEnded('not_proven', { id: 13, result }))
+    await read(labEnded('not_proven', { id: 13, result, ticket_rows: [] }))
     expect(screen.getByTestId('verdict-name')).toHaveTextContent('Not proven')
     expect(screen.queryByTestId('range-figure')).toBeNull()
     expect(screen.queryByTestId('side-table')).toBeNull()
     expect(screen.getByTestId('verdict-limit')).toBeInTheDocument()
-    expect(text('verdict-tickets')).toContain('0 counted, none left out.')
+    expect(screen.queryByTestId('verdict-tickets')).toBeNull() // no ticket to list
+    expect(text('run-facts')).toContain('0 counted, none left out.')
   })
 
   it('folds the Run step to its counts and dates it, and the Verdict step is open (R100)', async () => {
@@ -484,5 +486,238 @@ describe('the result of an ended experiment (#1421)', () => {
     const box = await screen.findByTestId('lab-error')
     expect(box).toHaveTextContent('The result could not be loaded.')
     expect(box).toHaveTextContent('error: the server sent no result')
+  })
+})
+
+
+describe('the decision, the stopped view and the ticket plans (#1422)', () => {
+  const read = async (e: ReturnType<typeof labEnded>) => {
+    m.getLabExperiment.mockResolvedValue(e)
+    page(`/${e.id}`)
+    await screen.findByTestId('verdict-result')
+  }
+  const choices = () => screen.queryAllByRole('radio')
+
+  it('a counted Trial offers three choices with nothing chosen, an optional note and the hint that a decision is final (R101)', async () => {
+    await read(labEnded('leaning', { id: 13 }))
+    const block = within(screen.getByTestId('decision-block'))
+    expect(choices().map((r) => (r.closest('label') as HTMLElement).textContent)).toEqual([
+      expect.stringContaining('Use high effort'), expect.stringContaining('Keep medium effort'), expect.stringContaining('Test it again before deciding'),
+    ])
+    expect(choices().some((r) => (r as HTMLInputElement).checked)).toBe(false)
+    expect(block.getByLabelText('Note (optional)')).toBeInTheDocument()
+    expect(block.getByRole('button', { name: 'Save decision' })).toBeInTheDocument()
+    expect(block.getByRole('link', { name: 'Repeat on other tickets' })).toHaveAttribute('href', '/r/widgets/lab/new?repeat=13')
+    expect(block.getByText(/A saved decision cannot be changed later\. It only writes your decision down and does not change the settings of the Planner\./)).toBeInTheDocument()
+  })
+
+  it('saving without a choice shows an error, sends nothing and puts the focus on the first choice', async () => {
+    const u = userEvent.setup()
+    await read(labEnded('leaning', { id: 13 }))
+    await u.click(screen.getByRole('button', { name: 'Save decision' }))
+    expect(screen.getByText('Choose one of the three.')).toBeInTheDocument()
+    expect(choices()[0]).toHaveFocus()
+    expect(choices()[0]).toHaveAccessibleDescription('Choose one of the three.')
+    expect(m.decideLabExperiment).not.toHaveBeenCalled()
+    await u.click(choices()[1])
+    expect(screen.queryByText('Choose one of the three.')).toBeNull()
+  })
+
+  it('Save decision sends the choice and the note once, then the view is decided with no choices (R106)', async () => {
+    const u = userEvent.setup()
+    await read(labEnded('leaning', { id: 13 }))
+    m.decideLabExperiment.mockResolvedValue({ ...labDecided('leaning', 'new_experiment', 'Promising, but not enough.', { id: 13 }), warnings: ['This result is not confirmed by a replication. It is adopted anyway: the decision is yours.'] })
+    await u.click(choices()[2])
+    await u.type(screen.getByLabelText('Note (optional)'), '  Promising, but not enough.  ')
+    await u.click(screen.getByRole('button', { name: 'Save decision' }))
+    await waitFor(() => expect(m.decideLabExperiment).toHaveBeenCalledWith('widgets', 13, { decision: 'new_experiment', note: 'Promising, but not enough.' }))
+    const block = await screen.findByTestId('decision-block')
+    await waitFor(() => expect(block).toHaveAttribute('data-decision', 'new_experiment'))
+    expect(choices()).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Save decision' })).toBeNull()
+    expect(screen.getByTestId('decision-choice')).toHaveTextContent('Test it again before deciding')
+    expect(screen.getByTestId('decision-note')).toHaveTextContent('Promising, but not enough.')
+    expect(block).toHaveTextContent('Written down on 22 Dec 2026.')
+    expect(screen.getByTestId('lab-notice')).toHaveTextContent('Decision saved. This result is not confirmed by a replication.')
+  })
+
+  it('saves without a note', async () => {
+    const u = userEvent.setup()
+    await read(labEnded('leaning', { id: 13 }))
+    m.decideLabExperiment.mockResolvedValue({ ...labDecided('leaning', 'adopted', '', { id: 13 }), warnings: [] })
+    await u.click(choices()[0])
+    await u.click(screen.getByRole('button', { name: 'Save decision' }))
+    await waitFor(() => expect(m.decideLabExperiment).toHaveBeenCalledWith('widgets', 13, { decision: 'adopted', note: '' }))
+    expect(await screen.findByTestId('decision-choice')).toHaveTextContent('Use high effort')
+    expect(screen.queryByTestId('decision-note')).toBeNull()
+  })
+
+  it('a second press while the save runs sends nothing, and both controls are off', async () => {
+    const u = userEvent.setup()
+    await read(labEnded('leaning', { id: 13 }))
+    m.decideLabExperiment.mockReturnValue(new Promise(() => {}))
+    await u.click(choices()[1])
+    await u.click(screen.getByRole('button', { name: 'Save decision' }))
+    const saving = await screen.findByRole('button', { name: 'Saving decision' })
+    expect(saving).toBeDisabled()
+    expect(screen.getByRole('link', { name: 'Repeat on other tickets' })).toHaveAttribute('aria-disabled', 'true')
+    await u.click(saving)
+    fireEvent.submit(screen.getByTestId('decision-form'))
+    expect(m.decideLabExperiment).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed save keeps the choice and the note and shows the server\'s words', async () => {
+    const u = userEvent.setup()
+    await read(labEnded('leaning', { id: 13 }))
+    m.decideLabExperiment.mockRejectedValue(new HttpError(500, 'error: the Lab did not answer. next: try again'))
+    await u.click(choices()[1])
+    await u.type(screen.getByLabelText('Note (optional)'), 'Keep it.')
+    await u.click(screen.getByRole('button', { name: 'Save decision' }))
+    const box = await screen.findByTestId('lab-error')
+    expect(box).toHaveTextContent('The decision was not saved.')
+    expect(box).toHaveTextContent('error: the Lab did not answer. next: try again')
+    expect(choices()[1]).toBeChecked()
+    expect(screen.getByLabelText('Note (optional)')).toHaveValue('Keep it.')
+    expect(screen.getByRole('button', { name: 'Save decision' })).toBeEnabled()
+  })
+
+  it('a refusal after the experiment moved on shows under the title', async () => {
+    const u = userEvent.setup()
+    await read(labEnded('leaning', { id: 13 }))
+    m.decideLabExperiment.mockImplementation(() => {
+      m.getLabExperiment.mockResolvedValue(labDecided('leaning', 'adopted', '', { id: 13 })) // decided in another tab meanwhile
+      return Promise.reject(new HttpError(409, 'error: experiment 13 is decided, not counted. next: mifal lab show 13'))
+    })
+    await u.click(choices()[0])
+    await u.click(screen.getByRole('button', { name: 'Save decision' }))
+    expect(await screen.findByTestId('lab-moved-error')).toHaveTextContent('experiment 13 is decided')
+    await waitFor(() => expect(screen.getByTestId('decision-block')).toHaveAttribute('data-decision', 'adopted'))
+  })
+
+  it('a decided experiment shows the saved decision and no editable choice, and still offers Repeat', async () => {
+    await read(labDecided('leaning', 'rejected', 'Not now.', { id: 13 }))
+    expect(choices()).toHaveLength(0)
+    expect(screen.getByTestId('decision-choice')).toHaveTextContent('Keep medium effort')
+    expect(screen.getByTestId('decision-note')).toHaveTextContent('Not now.')
+    expect(screen.getByRole('link', { name: 'Repeat on other tickets' })).toHaveAttribute('href', '/r/widgets/lab/new?repeat=13')
+    expect(screen.getByText('Repeat opens a new form with this plan filled in. Nothing is saved or spent yet.')).toBeInTheDocument()
+  })
+
+  it('a self-check says there is nothing to decide and still offers Repeat', async () => {
+    await read(labEnded('self_check', { id: 6 }))
+    expect(screen.getByTestId('self-check-note')).toHaveTextContent('Nothing to decide')
+    expect(choices()).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Save decision' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Repeat on other tickets' })).toHaveAttribute('href', '/r/widgets/lab/new?repeat=6')
+  })
+
+  it('a stopped experiment says No verdict and why, with its own averages and only Repeat (R18, R104)', async () => {
+    m.getLabExperiment.mockResolvedValue(labStopped({ id: 63 }))
+    page('/63')
+    await screen.findByTestId('verdict-result')
+    expect(screen.getByTestId('verdict-name')).toHaveTextContent('No verdict')
+    expect(screen.getByTestId('verdict-reason')).toHaveTextContent('You stopped it after 6 of 20 tickets (5 counted, 1 left out), so there is no verdict.')
+    expect(screen.getByTestId('stop-reason')).toHaveTextContent('Why you stopped it')
+    expect(screen.getByTestId('stop-reason')).toHaveTextContent('It costs more per ticket than I want to pay for plans.')
+    const table = within(screen.getByTestId('side-table'))
+    expect(within(table.getByRole('row', { name: /File match, average/ })).getAllByRole('cell').map((c) => c.textContent)).toEqual(['59 %', '63 %'])
+    expect(screen.queryByTestId('range-figure')).toBeNull()
+    expect(screen.queryByTestId('verdict-counts')).toBeNull()
+    expect(choices()).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Save decision' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Repeat on other tickets' })).toHaveAttribute('href', '/r/widgets/lab/new?repeat=63')
+    const steps = Array.from(document.querySelectorAll('[data-step]'))
+    expect(steps.map((li) => li.getAttribute('data-kind'))).toEqual(['done', 'done', 'done', 'done', 'current'])
+    expect(screen.getByTestId('lab-summary-run')).toHaveTextContent('5 tickets counted, $7.17 spent')
+    expect(screen.getByTestId('lab-summary-question')).toHaveTextContent('Asked by you')
+    expect(steps[3]).toHaveTextContent('11 Dec 2026')
+  })
+
+  it('says who stopped it and that it never started', async () => {
+    m.getLabExperiment.mockResolvedValue(labStopped({ id: 63, events: [{ at: '2026-12-11T10:00:00+00:00', kind: 'state', from_state: 'running', to_state: 'stopped', who: 'lab', note: '' }] }))
+    page('/63')
+    await screen.findByTestId('verdict-result')
+    expect(screen.getByTestId('verdict-reason')).toHaveTextContent('The Lab stopped it after 6 of 20 tickets')
+    expect(screen.getByTestId('stop-reason')).toHaveTextContent('Why it stopped')
+  })
+
+  it('a Trial stopped before it started has no table and no ticket rows', async () => {
+    m.getLabExperiment.mockResolvedValue(labStopped({ id: 63, locked_at: null, ticket_rows: [], stopped_sides: null, budget: null }))
+    page('/63')
+    await screen.findByTestId('verdict-result')
+    expect(screen.getByTestId('verdict-reason')).toHaveTextContent('You stopped it before it started, so there is no verdict.')
+    expect(screen.queryByTestId('side-table')).toBeNull()
+    expect(screen.queryByTestId('verdict-tickets')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Repeat on other tickets' })).toBeInTheDocument()
+  })
+
+  describe('the ticket rows', () => {
+    it('list the counted tickets with the numbers and the outcome, and the left-out ones last (R102, R103)', async () => {
+      await read(labDecided('leaning', 'adopted', '', { id: 13 }))
+      const list = screen.getByTestId('verdict-tickets')
+      expect(list).toHaveTextContent('Tickets and their plans')
+      expect(list).toHaveTextContent('12 counted, 2 tickets left out. Open a ticket to compare both plans.')
+      const rows = within(list).getAllByTestId('ticket-row')
+      expect(rows).toHaveLength(14)
+      expect(rows.slice(-2).map((r) => r.getAttribute('data-ticket'))).toEqual(['229', '250'])
+      expect(rows.slice(-2).every((r) => r.textContent?.includes('Left out'))).toBe(true)
+      expect(rows[0]).toHaveTextContent('#212 Show the delivery date in the order list')
+      const words = within(list).getAllByTestId('ticket-outcome').map((o) => o.textContent)
+      expect(new Set(words)).toEqual(new Set(['B better', 'Equal', 'B worse']))
+    })
+
+    it('ask for no plan until a row is opened, ask once, and keep the answer when it is closed and opened again (R38, R105)', async () => {
+      const u = userEvent.setup()
+      await read(labEnded('leaning', { id: 13 }))
+      m.getLabTicketPlans.mockResolvedValue(labTicketPlans(212))
+      expect(m.getLabTicketPlans).not.toHaveBeenCalled()
+      const row = screen.getByRole('button', { name: /#212/ })
+      expect(row).toHaveAttribute('aria-expanded', 'false')
+      await u.click(row)
+      expect(row).toHaveAttribute('aria-expanded', 'true')
+      const a = await screen.findByTestId('ticket-plan-a')
+      const b = screen.getByTestId('ticket-plan-b')
+      expect(m.getLabTicketPlans).toHaveBeenCalledWith('widgets', 13, 212)
+      expect(screen.getByText('Side A was planned first.')).toBeInTheDocument()
+      expect(a).toHaveTextContent('Medium effort')
+      expect(b).toHaveTextContent('High effort')
+      expect(a).toHaveTextContent('File match 50 %')
+      expect(within(a).getByText('server/dates.py').parentElement).toHaveTextContent('not merged')
+      expect(within(a).getByText('server/orders.py').parentElement).toHaveTextContent('merged')
+      expect(within(a).getByText('Merged files it missed')).toBeInTheDocument()
+      expect(within(a).getByText('web/OrderList.tsx')).toBeInTheDocument()
+      expect(within(b).queryByText('Merged files it missed')).toBeNull()
+      await u.click(row)
+      expect(row).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByTestId('ticket-plan-a')).toBeNull()
+      await u.click(row)
+      expect(await screen.findByTestId('ticket-plan-a')).toBeInTheDocument()
+      expect(m.getLabTicketPlans).toHaveBeenCalledTimes(1)
+    })
+
+    it('say when a side has no plan, show its error and a left-out reason', async () => {
+      const u = userEvent.setup()
+      await read(labEnded('leaning', { id: 13 }))
+      const plans = labTicketPlans(229, { left_out: 'side B failed twice: timeout', b: null })
+      plans.a = { ...plans.a!, plan_md: '', files: [], hit: [], error: 'the agent crashed' }
+      m.getLabTicketPlans.mockResolvedValue(plans)
+      await u.click(screen.getByRole('button', { name: /#229/ }))
+      expect(await screen.findByText('Left out: side B failed twice: timeout')).toBeInTheDocument()
+      expect(screen.getByTestId('ticket-plan-a')).toHaveTextContent('Planning failed: the agent crashed')
+      expect(screen.getByTestId('ticket-plan-b')).toHaveTextContent('There is no plan for this side.')
+    })
+
+    it('show an error with Try again inside the row, and recover', async () => {
+      const u = userEvent.setup()
+      await read(labEnded('leaning', { id: 13 }))
+      m.getLabTicketPlans.mockRejectedValue(new HttpError(500, 'error: the plans are unreadable'))
+      await u.click(screen.getByRole('button', { name: /#215/ }))
+      const box = await screen.findByTestId('lab-error', undefined, { timeout: 8000 })
+      expect(box).toHaveTextContent('The plans could not be loaded.')
+      expect(box).toHaveTextContent('error: the plans are unreadable')
+      m.getLabTicketPlans.mockResolvedValue(labTicketPlans(215))
+      await u.click(within(box).getByRole('button', { name: 'Try again' }))
+      expect(await screen.findByTestId('ticket-plan-b')).toBeInTheDocument()
+    }, 12_000)
   })
 })

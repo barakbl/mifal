@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { isFeatureOff } from '@/features/challenger/hooks'
 import { api, HttpError, qk } from '@/lib/api/client'
-import type { LabExperimentDetail } from '@/lib/api/types'
+import type { LabDecision, LabExperimentDetail } from '@/lib/api/types'
 import { dropKept, type DraftBody } from './wizardRules'
 
 /**
@@ -52,10 +52,10 @@ function useStaleRefetch(stale: boolean, stamp: string | undefined, refetch: () 
 
 /** Move a draft to approval, or approve a waiting experiment. On success the answer is stored and the list is read again; on an error
  *  both are read again, because an approve can fail after it moved the experiment to `stopped`. */
-function useMove(repo: string, id: number, call: (repo: string, id: number) => Promise<LabExperimentDetail>) {
+function useMove<V = void>(repo: string, id: number, call: (repo: string, id: number, vars: V) => Promise<LabExperimentDetail>) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: () => call(repo, id),
+    mutationFn: (vars: V) => call(repo, id, vars),
     onSuccess: (detail) => {
       qc.setQueryData(qk.labExperiment(repo, id), detail)
       void qc.invalidateQueries({ queryKey: qk.labExperiments(repo) })
@@ -69,8 +69,25 @@ function useMove(repo: string, id: number, call: (repo: string, id: number) => P
   })
 }
 
-export const useSubmitExperiment = (repo: string, id: number) => useMove(repo, id, api.submitLabExperiment)
-export const useApproveExperiment = (repo: string, id: number) => useMove(repo, id, api.approveLabExperiment)
+export const useSubmitExperiment = (repo: string, id: number) => useMove(repo, id, (r, i) => api.submitLabExperiment(r, i))
+export const useApproveExperiment = (repo: string, id: number) => useMove(repo, id, (r, i) => api.approveLabExperiment(r, i))
+/** Write down the decision once. Like a move, an error reads the experiment again: the save can be refused because it was decided or stopped meanwhile. */
+export const useDecideExperiment = (repo: string, id: number) =>
+  useMove<{ decision: LabDecision; note: string }>(repo, id, (r, i, body) => api.decideLabExperiment(r, i, body))
+
+/**
+ * Both plans of one ticket, asked only when `enabled` (its row is open) and then kept for the session: an ended experiment does not change
+ * (#1422, d7). No retry on a 404 or a 409: the ticket is not there, or the experiment has not ended.
+ */
+export function useTicketPlans(repo: string, id: number, ticket: number, enabled: boolean) {
+  return useQuery({
+    queryKey: qk.labTicketPlans(repo, id, ticket),
+    queryFn: () => api.getLabTicketPlans(repo, id, ticket),
+    enabled,
+    staleTime: Infinity,
+    retry: (n, e) => !(e instanceof HttpError && (e.status === 404 || e.status === 409)) && !isFeatureOff(e) && n < 2,
+  })
+}
 
 /**
  * Save the wizard's form as a draft: a new one, or a change of draft `editId`. The answer is stored, the list is read again and the kept

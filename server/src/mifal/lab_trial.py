@@ -25,11 +25,12 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine
+from sqlmodel import Session, col, select
 
 from . import lab, lab_bench, lab_budget, lab_copy, lab_match, lab_verdict
 from .agents import AgentMeta, load_agent_meta
 from .config import Project
-from .db import LabExperimentRow, LabJobRow
+from .db import IssueRow, LabExperimentRow, LabJobRow
 from .lab_runner import JobContext, JobResult, JobSpec, LabStop, LabUsageLimited
 from .model_override import EFFORTS, FAMILY_IDS
 from .repo_base import base_branch_of
@@ -479,9 +480,6 @@ class PlannerTrial:
         self, row: LabExperimentRow, jobs: list[LabJobRow], pairs: list[tuple[int, float, float]], res: lab_verdict.Result,
     ) -> dict[str, Any]:
         facts = _facts(jobs)
-        raw = lab.ticket_list(row)
-        sides = (raw.get("planner") or {}).get("sides") or {}
-        counted = {t for t, _a, _b in pairs}
         rows = []
         for t, a, b in pairs:
             ra, rb = facts[(t, "a")].result or {}, facts[(t, "b")].result or {}
@@ -492,24 +490,7 @@ class PlannerTrial:
                 "a_turns": ra.get("turns"), "b_turns": rb.get("turns"), "a_questions": ra.get("questions"), "b_questions": rb.get("questions"),
                 "a_refused_calls": ra.get("refused_calls"), "b_refused_calls": rb.get("refused_calls"),
             })
-        per_side: dict[str, Any] = {}
-        for s in ("a", "b"):
-            mine = [f for (t, name), f in facts.items() if name == s]
-            done = [f.result for f in mine if f.result is not None and f.ticket in counted]
-            n = len(done) or 1
-            per_side[s] = {
-                **(sides.get(s) or {}), "tickets": len(done),
-                "cost_usd": round(sum(f.cost_usd for f in mine), 6),  # failed tries and left-out tickets included
-                "mean_cost_usd": round(sum(float(r.get("cost_usd") or 0.0) for r in done) / n, 6),
-                "minutes": round(sum(float(r.get("minutes") or 0.0) for r in done), 3),
-                "mean_minutes": round(sum(float(r.get("minutes") or 0.0) for r in done) / n, 3),
-                "mean_file_match": round(sum(float(r["file_match"]) for r in done) / n, 6),
-                "mean_recall": round(sum(float(r.get("recall") or 0.0) for r in done) / n, 6),
-                "mean_precision": round(sum(float(r.get("precision") or 0.0) for r in done) / n, 6),
-                "turns": sum(int(r.get("turns") or 0) for r in done), "questions": sum(int(r.get("questions") or 0) for r in done),
-                "refused_calls": sum(int(r.get("refused_calls") or 0) for r in done),
-                "failed_tries": sum(f.failed for f in mine),
-            }
+        per_side = _per_side(row, jobs, pairs)
         return {
             "verdict": res.verdict, "reason": res.reason, "stopped_early": res.stopped_early, "n": res.n,
             "counts": {
@@ -520,6 +501,32 @@ class PlannerTrial:
             "sides": per_side, "left_out": _tickets_left_out(row), "rows": rows, "self_check": row.self_check or None,
             "limit_note": LIMIT_NOTE,
         }
+
+
+def _per_side(row: LabExperimentRow, jobs: list[LabJobRow], pairs: list[tuple[int, float, float]]) -> dict[str, Any]:
+    """The averages of each side over the counted tickets, and what the side cost in all (failed tries and left-out tickets included)."""
+    facts = _facts(jobs)
+    sides = (lab.ticket_list(row).get("planner") or {}).get("sides") or {}
+    counted = {t for t, _a, _b in pairs}
+    per_side: dict[str, Any] = {}
+    for s in ("a", "b"):
+        mine = [f for (t, name), f in facts.items() if name == s]
+        done = [f.result for f in mine if f.result is not None and f.ticket in counted]
+        n = len(done) or 1
+        per_side[s] = {
+            **(sides.get(s) or {}), "tickets": len(done),
+            "cost_usd": round(sum(f.cost_usd for f in mine), 6),  # failed tries and left-out tickets included
+            "mean_cost_usd": round(sum(float(r.get("cost_usd") or 0.0) for r in done) / n, 6),
+            "minutes": round(sum(float(r.get("minutes") or 0.0) for r in done), 3),
+            "mean_minutes": round(sum(float(r.get("minutes") or 0.0) for r in done) / n, 3),
+            "mean_file_match": round(sum(float(r["file_match"]) for r in done) / n, 6),
+            "mean_recall": round(sum(float(r.get("recall") or 0.0) for r in done) / n, 6),
+            "mean_precision": round(sum(float(r.get("precision") or 0.0) for r in done) / n, 6),
+            "turns": sum(int(r.get("turns") or 0) for r in done), "questions": sum(int(r.get("questions") or 0) for r in done),
+            "refused_calls": sum(int(r.get("refused_calls") or 0) for r in done),
+            "failed_tries": sum(f.failed for f in mine),
+        }
+    return per_side
 
 
 # -- what the API shows ------------------------------------------------------------------------------------------
@@ -569,13 +576,39 @@ def ticket_plans(row: LabExperimentRow, jobs: list[LabJobRow], ticket: int) -> d
         setting = sides.get(s) or {}
         out[s] = None if f is None else {
             "model": (r or {}).get("model") or setting.get("model"), "effort": (r or {}).get("effort") or setting.get("effort"),
-            "plan_md": (r or {}).get("plan_md", ""), "files": (r or {}).get("files", []),
+            "plan_md": (r or {}).get("plan_md", ""), "files": (r or {}).get("files", []), "hit": (r or {}).get("hit", []),
             "file_match": (r or {}).get("file_match", 0.0), "recall": (r or {}).get("recall", 0.0),
             "precision": (r or {}).get("precision", 0.0), "cost_usd": f.cost_usd, "minutes": (r or {}).get("minutes", 0.0),
             "turns": (r or {}).get("turns"), "questions": (r or {}).get("questions", 0),
             "refused_calls": (r or {}).get("refused_calls"), "error": "" if r is not None else f.error,
         }
     return out
+
+
+def _titles(engine: Engine, numbers: list[int]) -> dict[int, str]:
+    if not numbers:
+        return {}
+    with Session(engine) as s:
+        return {i.number: i.title for i in s.exec(select(IssueRow).where(col(IssueRow.number).in_(numbers))).all()}
+
+
+def _outcome(a: float, b: float) -> str:
+    d = b - a  # the exact comparison `lab_verdict` counts with
+    return "better" if d > 0 else "worse" if d < 0 else "equal"
+
+
+def ended_facts(engine: Engine, row: LabExperimentRow, jobs: list[LabJobRow]) -> dict[str, Any]:
+    """What the page shows once a Trial has ended (#1422): one row per ticket, and the averages of a stopped Trial that has no
+    result. Both are None before the end, so no number of the measure leaves while it runs."""
+    if row.state not in ("counted", "decided", "stopped"):
+        return {"ticket_rows": None, "stopped_sides": None}
+    pairs = pairs_of(row, jobs)
+    counted = {t: (a, b) for t, a, b in pairs}
+    left = [(int(e["ticket"]), str(e["left_out"])) for e in _entries(row) if e.get("left_out")]
+    titles = _titles(engine, [*counted, *(t for t, _why in left)])
+    rows = [{"ticket": t, "title": titles.get(t, ""), "a": a, "b": b, "outcome": _outcome(a, b), "left_out": None} for t, (a, b) in counted.items()]
+    rows += [{"ticket": t, "title": titles.get(t, ""), "a": None, "b": None, "outcome": None, "left_out": why} for t, why in left]
+    return {"ticket_rows": rows, "stopped_sides": _per_side(row, jobs, pairs) if row.state == "stopped" and pairs else None}
 
 
 def _sides_for_page(project: Project, row: LabExperimentRow) -> dict[str, Any] | None:
@@ -599,5 +632,5 @@ def extras(project: Project, engine: Engine, row: LabExperimentRow) -> dict[str,
     jobs = lab_budget.jobs_of(engine, row.id or 0)
     return {"sides": _sides_for_page(project, row),
         "estimate": lab_estimate.for_row(project, row) if row.state in ("draft", "waiting") else None,
-        "progress": progress(row, jobs), "limit_note": LIMIT_NOTE,
+        "progress": progress(row, jobs), "limit_note": LIMIT_NOTE, **ended_facts(engine, row, jobs),
     }

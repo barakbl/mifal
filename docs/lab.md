@@ -428,13 +428,100 @@ command palette). Its address is `/r/<repo>/lab`. One route, `lab/:id?`: `id` is
 or an experiment's number, so the list stays on screen (scroll, "Show more", focus) while the reading pane beside it changes. On a phone the
 list and the reading page take turns; the page starts with "All experiments".
 
+The page has five parts: the list, approval, running, the result and the new draft. Each is described below.
+
+### The list
+
 The list has four groups, each with its count: **Waits for you** (waiting ones, then counted Trials that need a decision), **Running now**
 (running and paused), **Drafts**, and **Ended** (decided, stopped and counted self-checks; 20 rows, then "Show N more of M" for up to 20 more). A row
 shows the number, a state chip, the date of the last change, the question (cut after three lines), one plain status line and the cost against the
 budget. The line above the list is the server's `chance_text`. The page reads the list every 30 seconds and makes no other Lab request.
 With nothing selected, the reading pane says how to read the five verdicts. `/lab/new` is the wizard (below).
 
-### The wizard (#1423)
+### Approval
+
+An experiment opens as a timeline of **Question, Plan, Approval, Run and Verdict** (#1419). The header (number, state chip, "Repeats experiment N" for a
+replication, the question) comes from the list row at once; the timeline comes from `GET /{id}` (read once, again when the list says the
+experiment changed, and every 30 seconds only while it runs or is paused). Loading shows bones in place of the timeline; an error shows its own
+box with the server's words and "Try again", and the header stays. The current step is open, earlier ones are folded to a line and unfold with their
+chevron.
+
+- **Draft.** Plan is the current step. Under Approval, "Move to approval" sends `submit` (it spends nothing). A draft that lacks fields says
+  "Still missing: ..." (the server's `missing`) and offers "Finish the draft", which opens `/lab/new?edit=ID`: the wizard (#1423), prefilled and opened at
+  the first step with a gap.
+- **Waiting.** Approval is the current step: one review sheet with what is known, both hypotheses, the one change (A "As it is now" against B "The
+  change"), tickets, looks (the planned looks and the end of the plan), the smallest difference worth having, the estimate with its source per
+  side, and the most it may spend. "Approve and sign" does not approve: it opens the confirm box, "Spend up to $X?", with the comparison, what is
+  locked, when it starts (after the experiment that runs now, else when no ticket needs Claude) and that it can be stopped. Only "Approve up to $X"
+  sends `approve`. "Back to the review" and Escape close the box. "Not now" sends nothing and returns to the list: the experiment stays waiting.
+- The "does not wait for tickets" option is not on the page; it stays in the CLI.
+- After a move the page shows a notice under the title. When `approve` fails the page reads the experiment again: if it still waits the server's
+  words are in the box, if it moved on (a runner that could not start leaves it `stopped`) they are under the title.
+
+### Running
+
+**Running (#1420).** While an experiment runs, Run is the current step. It shows "N of M tickets done", one square per ticket (done filled, left out
+crossed with a diagonal line, still to come an empty outline; counted from `progress.counted`, `left_out` and `to_come`), the legend, a note on
+left-out tickets, the money spent against "at most $X" with a thin bar, and "Stop experiment". The page shows counts and money only: no result, no
+verdict and no plan of a ticket is on it or in its requests (it asks for the list and the experiment, never `/tickets/`). Verdict says it opens when the
+experiment ends. The ticket rows and the plans below are `null` or refused (409) before the end.
+
+- **Waiting and paused.** A dashed box opens the Run step with the title (`PAUSE_LINE`), one plain sentence and what the owner has to do. The sentence is
+  written on the page from `pause_code`: `usage_limit`, `ticket`, `hours` and `experiment` say why and that it goes on by itself ("You do not have to do
+  anything."); the chip reads "On hold" and the list row names the reason. `budget` says that this experiment's own budget is not enough (there is no daily
+  budget), with the money used and the most the next plan may cost; it never shows the server's text, which names commands. `no_runner` says this version of
+  mifal cannot run it: update mifal or stop it. Neither of those two says the owner has nothing to do; their chip reads "Paused".
+- **A larger budget.** A budget pause below the $100 maximum has "New version with a larger budget" (a replication: "New replication with a larger
+  budget"). It calls `POST /{id}/new-version` (a replication: `POST` create with `{replicates, budget_usd}`), then opens `/lab/new?edit=ID` at "Size and limit".
+  It saves a draft and spends nothing; this experiment stays paused. When the list already has the newer version, the box links to it ("Open the new draft")
+  instead of making another. At the maximum there is no button: it can only be stopped.
+- **Stop.** "Stop experiment" is replaced by an inline box: what stays spent, that there will be no verdict, the required field "Why do you stop it?", a
+  solid red "Stop the experiment" and "Keep it running" ("Keep it paused" when paused). An empty or blank reason sends nothing, shows "Write why you
+  stop it." and focuses the field. Escape or "Keep it running" closes the box. `POST /{id}/stop {reason}` answers with the stopped experiment; the page says
+  "Experiment stopped. There is no verdict."
+- **Error.** When the experiment's own read fails (and nothing was read before), the page builds the timeline from the list row: the earlier steps folded,
+  "The progress could not be loaded. The experiment itself goes on." with the server's words and "Try again" in Run, and no progress and no Stop. A failed
+  later read keeps the last numbers.
+
+### The result
+
+For an ended experiment the Verdict step is the open step (#1421).
+
+**Verdict.** For a counted or decided Trial it shows, all from the server's `result`: the verdict name (the largest text of the step), one plain
+sentence of why, a muted line of what it means, the range sentence with the chart, "B was better on X, equal on Y and worse on Z of N tickets", the
+table of A and B (file match, cost and time of one plan, cost of all plans, right-aligned, each side headed by its setting's name) and the limit of
+the measure (`limit_note`). The sentences are chosen in the page from the verdict and the numbers; the page computes no statistic. The chart has a
+fixed scale of -18 to +18 points (a wider value is clamped), the zero line, a grey band for the smallest difference worth having, the range as a bar
+and the average as a dot. A self-check says "Self-check passed", "failed" or "not proven". Run folds to "N tickets counted, $X spent". When the
+result cannot be read, or an ended experiment has none, the pane shows the header and one error box, "The result could not be loaded.", with "Try again".
+
+**Your decision (#1422).** A counted Trial offers three choices as full-width bordered radio cards, none chosen at first: "Use <B's setting>"
+(`adopted`), "Keep <A's setting>" (`rejected`) and "Test it again before deciding" (`new_experiment`), an optional note, "Save decision" and "Repeat
+on other tickets". "Save decision" without a choice says "Choose one of the three.", sends nothing and puts the focus on the first card. A second
+press while the save runs sends nothing. A failed save keeps the choice and the note and shows the server's words. The hint says that a saved decision
+cannot be changed and that it only writes the decision down: **it never changes a Planner setting**. After the save the notice says "Decision saved."
+(with the server's warning, for example that an adopted clear result was not confirmed by a replication) and the view becomes decided: the choice in
+bold, the note, "Written down on <date>." and Repeat, with no editable choice. If the experiment moved on meanwhile (it was decided elsewhere), the
+refusal shows under the title and the page reads the experiment again. A self-check says "Nothing to decide" and offers Repeat.
+
+**A stopped experiment (#1422)** has "No verdict", one sentence of who stopped it and when ("You stopped it after 6 of 20 tickets (5 counted, 1 left
+out), so there is no verdict."; "The Lab stopped it ..." when the Lab did; "before it started" when it was never approved), "Why you stopped it" with
+the reason, and, when a ticket was counted, the table of A and B with the averages of what was counted (`stopped_sides`) and the limit of the measure.
+It has no chart, no counts line, no choices and no decision button; only Repeat. Run folds to "5 tickets counted, $7.17 spent" with the date of the
+stop, and Plan and Approval carry the date of the lock.
+
+**Tickets and their plans (#1422).** A counted, decided or stopped Trial lists its tickets under the decision, from `ticket_rows`: counted ones in the
+order of the list (title, A %, B % and the outcome: "B better" in bold, "Equal" muted, "B worse" in bold red), then the ones left out ("Left out"). A
+row opens and closes with its chevron and shows both plans, side by side (stacked on a phone): the setting, file match, cost and time, the plan, the
+files it named marked "merged" or "not merged", and the merged files it missed. The plans are asked for when the row is first opened (`GET
+/{id}/tickets/{n}`, once per ticket, kept for the session), with their own bones, error and "Try again" inside the row; nothing is requested while the
+experiment runs. A side without a plan says so, and a side that failed shows its error.
+
+**Repeat on other tickets (#1422)** is a link to `/lab/new?repeat=ID`. It makes nothing and spends nothing: a draft is made only by "Save draft" in
+the form it opens (below). It is offered by every ended Trial: counted, decided, stopped and the self-check.
+
+### A new draft
+
 
 `/lab/new` writes a draft and `/lab/new?edit=ID` ("Edit draft", "Finish the draft") changes one, in four steps on the rail of the timeline: **Question**
 (what to test: two settings of the Planner, or the Lab itself; the question and what is known already), **Two sides** (whether the effort or the model
@@ -452,57 +539,25 @@ already?" is saved as "Nothing known yet.", because a draft needs a written back
 part of its plan (an Explore, a change of model and effort together) keeps the command `mifal lab edit ID --file ...`; the kind of a draft cannot be
 switched; a replication asks only for its budget.
 
-## One experiment on the page (#1419)
+**Repeat (#1422).** `/lab/new?repeat=ID` reads experiment ID and fills the form from it. The title is "Repeat experiment ID" and a note under it
+says "The plan is filled in from experiment ID." and who picks the tickets. The form cannot switch the kind. An unknown experiment says so; one that has
+not ended says "has not ended yet" and links to it; an Explore, or a stopped Trial or self-check whose plan the form cannot show (a change of model and
+effort together), names `mifal lab edit ID --new-version`. The text typed
+in it is kept under its own key (`repeat.ID`), apart from the blank form. What it saves depends on the source:
 
-An experiment opens as a timeline of **Question, Plan, Approval, Run and Verdict**. The header (number, state chip, "Repeats experiment N" for a
-replication, the question) comes from the list row at once; the timeline comes from `GET /{id}` (read once, again when the list says the
-experiment changed, and every 30 seconds only while it runs or is paused). Loading shows bones in place of the timeline; an error shows its own
-box with the server's words and "Try again", and the header stays. The current step is open, earlier ones are folded to a line and unfold with their
-chevron. The Run step of a running or paused experiment is described below (#1420). Run and Verdict of a stopped experiment show the status line, the cost
-and `mifal lab show ID` until its own ticket fills them (#1422).
+| Source | The form | Saved as |
+| --- | --- | --- |
+| Counted or decided Trial | the earlier steps as read-only summaries; only the budget is asked | `{replicates: ID, budget_usd}` (the server picks tickets that were not used there) |
+| A replication, in any ended state | the same | `{replicates: <its original>, budget_usd}` |
+| Either of those, when the plan changes model and effort together | only the budget step; the plan is not shown, because the form has no fields for it | `{replicates: ID, budget_usd}`, as above |
+| Stopped Trial | the whole wizard, filled in, on its last step | a normal new draft; the background gains "Repeats experiment ID, which was stopped: <reason>" |
+| Self-check | the self-check wizard, filled in | the `same-against-same` self-check (the server does not replicate a self-check) |
 
-**The result (#1421).** For an ended experiment (`counted` or `decided`) the Verdict step is open and shows, all from the server's `result`: the verdict
-name (the largest text of the step), one plain sentence of why, a muted line of what it means, the range sentence with the chart, "B was better on X,
-equal on Y and worse on Z of N tickets", the table of A and B (file match, cost and time of one plan, cost of all plans, right-aligned, each side headed
-by its setting's name) and the limit of the measure (`limit_note`). The sentences are chosen in the page from the verdict and the numbers; the page
-computes no statistic. The chart has a fixed scale of -18 to +18 points (a wider value is clamped), the zero line, a grey band for the smallest
-difference worth having, the range as a bar and the average as a dot. A self-check says "Self-check passed", "failed" or "not proven", that it tests
-the Lab and that it is not counted as a Trial. Run folds to "N tickets counted, $X spent". When the result cannot be read, or an ended experiment has
-none, the pane shows the header and one error box, "The result could not be loaded.", with "Try again". The decision, Repeat and the ticket rows are #1422.
+The server refuses to replicate a stopped Trial and a self-check, which is why those two become new drafts; the Lab picks the least-used tickets first.
 
-- **Draft.** Plan is the current step. Under Approval, "Move to approval" sends `submit` (it spends nothing). A draft that lacks fields says
-  "Still missing: ..." (the server's `missing`) and offers "Finish the draft", which opens `/lab/new?edit=ID`: the wizard (#1423), prefilled and opened at
-  the first step with a gap.
-- **Waiting.** Approval is the current step: one review sheet with what is known, both hypotheses, the one change (A "As it is now" against B "The
-  change"), tickets, looks (the planned looks and the end of the plan), the smallest difference worth having, the estimate with its source per
-  side, and the most it may spend. "Approve and sign" does not approve: it opens the confirm box, "Spend up to $X?", with the comparison, what is
-  locked, when it starts (after the experiment that runs now, else when no ticket needs Claude) and that it can be stopped. Only "Approve up to $X"
-  sends `approve`. "Back to the review" and Escape close the box. "Not now" sends nothing and returns to the list: the experiment stays waiting.
-- The "does not wait for tickets" option is not on the page; it stays in the CLI.
-- **Running (#1420).** Run is the current step. It shows "N of M tickets done", one square per ticket (done filled, left out crossed with a diagonal line,
-  still to come an empty outline; counted from `progress.counted`, `left_out` and `to_come`), the legend, a note on left-out tickets, the money spent
-  against "at most $X" with a thin bar, and "Stop experiment". The page shows counts and money only: no result, no verdict and no plan of a ticket is
-  on it or in its requests (it asks for the list and the experiment, never `/tickets/`). Verdict says it opens when the experiment ends.
-- **Waiting and paused.** A dashed box opens the Run step with the title (`PAUSE_LINE`), one plain sentence and what the owner has to do. The sentence is
-  written on the page from `pause_code`: `usage_limit`, `ticket`, `hours` and `experiment` say why and that it goes on by itself ("You do not have to do
-  anything."); the chip reads "On hold" and the list row names the reason. `budget` says that this experiment's own budget is not enough (there is no daily
-  budget), with the money used and the most the next plan may cost; it never shows the server's text, which names commands. `no_runner` says this version of
-  mifal cannot run it: update mifal or stop it. Neither of those two says the owner has nothing to do; their chip reads "Paused".
-- **A larger budget.** A budget pause below the $100 maximum has "New version with a larger budget" (a replication: "New replication with a larger
-  budget"). It calls `POST /{id}/new-version` (a replication: `POST` create with `{replicates, budget_usd}`), then opens `/lab/new?edit=ID` at "Size and limit".
-  It saves a draft and spends nothing; this experiment stays paused. When the list already has the newer version, the box links to it ("Open the new draft")
-  instead of making another. At the maximum there is no button: it can only be stopped.
-- **Stop.** "Stop experiment" is replaced by an inline box: what stays spent, that there will be no verdict, the required field "Why do you stop it?", a
-  solid red "Stop the experiment" and "Keep it running" ("Keep it paused" when paused). An empty or blank reason sends nothing, shows "Write why you
-  stop it." and focuses the field. Escape or "Keep it running" closes the box. `POST /{id}/stop {reason}` answers with the stopped experiment; the page says
-  "Experiment stopped. There is no verdict."
-- **Error.** When the experiment's own read fails (and nothing was read before), the page builds the timeline from the list row: the earlier steps folded,
-  "The progress could not be loaded. The experiment itself goes on." with the server's words and "Try again" in Run, and no progress and no Stop. A failed
-  later read keeps the last numbers.
-- After a move the page shows a notice under the title. When `approve` fails the page reads the experiment again: if it still waits the server's
-  words are in the box, if it moved on (a runner that could not start leaves it `stopped`) they are under the title.
+### Toggle off
 
-**Toggle off.** There is no menu entry and the page makes no Lab request. The Lab's address shows one page that says the Lab is turned off and how to
+There is no menu entry and the page makes no Lab request. The Lab's address shows one page that says the Lab is turned off and how to
 turn it on: open Toggles, turn on `mifal-1384-lab`, come back. While the toggles cannot be read, the page says so and offers "Try again": it never says
 "turned off" when it does not know.
 
@@ -524,7 +579,11 @@ reserve ticket that replaced a left-out one is in it; contract `docs/api/1420-la
 `docs/api/1418-lab-list-facts/openapi.yaml`). Every answer for one experiment also carries `pause_code`, `pause_reason`, `budget` and `jobs` (#1386); the list carries the pause per item. A Trial
 of the Planner adds `estimate`, `progress` and `limit_note`, and every experiment `self_check` (#1388). #1419 adds `sides` (the two sides of a
 Planner Trial with the defaults filled in, the pinned ones once the tickets are picked; null for an Explore and for a change that cannot be run) and
-`missing` (what a draft still lacks, by the rule of submit; empty in every other state; contract: `docs/api/1419-lab-detail-sides/openapi.yaml`).
+`missing` (what a draft still lacks, by the rule of submit; empty in every other state; contract: `docs/api/1419-lab-detail-sides/openapi.yaml`). #1422 adds
+`ticket_rows` (a counted, decided or stopped Trial of the Planner: the counted tickets with title, both file matches and the outcome of B against A, then the
+tickets left out; null in every other state) and `stopped_sides` (the averages of a stopped Trial that counted a ticket; null otherwise) to every answer for
+one experiment, and `hit` (the planned files that the merged change touched) to each side of a ticket's plans. The note of `/decide` is optional: missing or
+blank is stored as an empty note (the CLI still asks for `--note`). Contract: `docs/api/1422-lab-decision-tickets/openapi.yaml`.
 
 CLI: `mifal lab list | show | bench | new | edit | approve | stop | decide | try-box` (see `public/agents/cli.md`). `mifal lab new --template` prints a
 commented example (the Planner on Sonnet against Opus, both at high effort) that `mifal lab new --file` accepts; `--template same-against-same`
@@ -626,4 +685,4 @@ An experiment that waits for approval, or has a verdict and no decision (a count
 
 Internet for the box, more than one box, mifal inside a box, the lab operator, its report, and collecting files from a box. Also not
 here: the blind judge, runners for other steps than the Planner, reading how full the usage window is, running the bench for a
-reviewer or for a full ticket, the rest of the web page (the run and the verdict of an experiment, the form for a new one) and a field for the hours on the Settings page, and proposals by the Challenger.
+reviewer or for a full ticket, a field for the hours on the Settings page, and proposals by the Challenger.

@@ -1,12 +1,15 @@
 import type { LabExperimentDetail, LabResult } from '@/lib/api/types'
 import { sideName } from './lib'
 import { RangeChart } from './RangeChart'
-import { countsParts, minutes, money, percent, resultWords, ticketsLine } from './result'
+import { countsParts, minutes, money, percent, resultWords } from './result'
 
-/** The table of the two sides: right-aligned numbers, headed A and B with each setting's name. */
-function SideTable({ e, r }: { e: LabExperimentDetail; r: LabResult }) {
-  const a = r.sides?.a
-  const b = r.sides?.b
+/** The numbers of one side that the table reads: the server's result has them, and so has the averages of a stopped Trial. */
+interface SideNumbers { mean_file_match?: number; mean_cost_usd?: number; mean_minutes?: number; cost_usd?: number }
+
+/** The table of the two sides: right-aligned numbers, headed A and B with each setting's name. A stopped Trial gives its own averages. */
+export function SideTable({ e, sides }: { e: LabExperimentDetail; sides: { a?: SideNumbers; b?: SideNumbers } | undefined }) {
+  const a = sides?.a
+  const b = sides?.b
   if (!a || !b) return null
   const rows: [string, string, string][] = [
     ['File match, average', percent(a.mean_file_match), percent(b.mean_file_match)],
@@ -39,12 +42,12 @@ function SideTable({ e, r }: { e: LabExperimentDetail; r: LabResult }) {
   )
 }
 
-/** The open Verdict step of an ended experiment: the verdict, its reason, the chart, the counts, the table and the limit of the measure. */
+/** The open Verdict step of an ended experiment: the verdict, its reason, the chart, the counts, the table and the limit of the measure.
+ *  What follows (the decision, the ticket rows) is the timeline's. */
 export function VerdictResult({ e, r }: { e: LabExperimentDetail; r: LabResult }) {
   const selfCheck = !!e.self_check
   const words = resultWords(e, r)
   const counts = countsParts(e, r)
-  const left = r.left_out ?? []
   const limit = e.limit_note || r.limit_note
   return (
     <div data-testid="verdict-result" data-verdict={r.verdict} className="grid gap-5">
@@ -59,23 +62,8 @@ export function VerdictResult({ e, r }: { e: LabExperimentDetail; r: LabResult }
           {counts.who} was <b>better on {counts.better}</b>, <b>equal on {counts.equal}</b> and <b>worse on {counts.worse}</b> of {counts.of} tickets.
         </p>
       ) : null}
-      <SideTable e={e} r={r} />
+      <SideTable e={e} sides={r.sides} />
       {limit ? <p data-testid="verdict-limit" className="text-sm text-muted-foreground">{limit}</p> : null}
-      {selfCheck ? (
-        <section className="grid gap-1 border-t pt-4" data-testid="self-check-note">
-          <h4 className="font-semibold">Nothing to decide</h4>
-          <p className="text-muted-foreground">A self-check tests the Lab, not a setting. It is not counted as a Trial.</p>
-        </section>
-      ) : null}
-      <section className="grid gap-2 border-t pt-4" data-testid="verdict-tickets">
-        <h4 className="font-semibold">Tickets</h4>
-        <p className="text-sm text-muted-foreground">{ticketsLine(r)}</p>
-        {left.length > 0 ? (
-          <ul className="grid gap-1 text-sm">
-            {left.map((t) => <li key={t.ticket}><span className="tabular-nums">#{t.ticket}</span> {t.reason}</li>)}
-          </ul>
-        ) : null}
-      </section>
     </div>
   )
 }

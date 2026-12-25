@@ -12,7 +12,7 @@ import { useSaveDraft } from './hooks'
 import { StepShell, Timeline } from './Timeline'
 import {
   BUDGET_HINT, blank, check, dropKept, EFFORT_OPTIONS, firstBad, fromDraft, keptKey, MODEL_OPTIONS, readKept, sidesFor, stepsOf, summary, TICKETS_HINT, TITLES, toBody, writeKept,
-  type StepId, type WizardForm,
+  type Repeat, type StepId, type WizardForm,
 } from './wizardRules'
 import { NumberField, RadioCards, SelectField, TextAreaField } from './WizardFields'
 
@@ -26,13 +26,14 @@ interface Errors { step: number; list: Record<string, string> }
  * step, so the browser's Back moves one step. The typed text is kept in the tab while the owner is away; "Start over" drops it and can
  * be undone until the first edit of the fresh form.
  */
-export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: number | null; draft: LabExperimentDetail | null; titleRef: Ref<HTMLHeadingElement> }) {
-  const key = keptKey(repo, edit)
+export function Wizard({ repo, edit, draft, repeat = null, titleRef }: { repo: string; edit: number | null; draft: LabExperimentDetail | null; repeat?: Repeat | null; titleRef: Ref<HTMLHeadingElement> }) {
+  const key = keptKey(repo, edit, repeat?.id ?? null)
   const navigate = useNavigate()
   const location = useLocation()
   const [params] = useSearchParams()
-  const budgetOnly = !!draft && draft.replicates !== null // a replication keeps the plan of its original
-  const fresh = (): WizardForm => (draft ? fromDraft(draft) ?? blank() : blank())
+  // a replication keeps the plan of its original: only the budget is asked (an edited draft, or a repeat saved as a replication)
+  const budgetOnly = (!!draft && draft.replicates !== null) || (!!repeat && repeat.replicates !== null)
+  const fresh = (): WizardForm => (draft ? fromDraft(draft) ?? blank() : repeat ? { ...repeat.form } : blank())
   const [start] = useState(() => { const kept = readKept(key); return { form: kept ?? fresh(), kept: kept !== null } })
   const [form, setForm] = useState<WizardForm>(start.form)
   const [restored, setRestored] = useState(start.kept)
@@ -171,7 +172,7 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
       return fail(bad.step, bad.errors)
     }
     setErrors(null)
-    save.mutate(toBody(form, draft), {
+    save.mutate(toBody(form, draft, repeat?.replicates ?? null), {
       onSuccess: (d) => {
         toast('Draft saved. Nothing was spent.')
         void navigate(repoPath(repo, `/lab/${d.id}`))
@@ -179,16 +180,18 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
     })
   }
 
-  const title = edit !== null ? `Edit the draft of experiment ${edit}` : 'New experiment'
+  const title = repeat ? `Repeat experiment ${repeat.id}` : edit !== null ? `Edit the draft of experiment ${edit}` : 'New experiment'
   const shown = errors && errors.step === at ? errors.list : {}
   const problems = Object.keys(shown).length
-  const notDraft = save.error instanceof HttpError && save.error.status === 409
+  const refused = save.error instanceof HttpError && save.error.status === 409
+  const readOnlySteps = budgetOnly && !!repeat // a repeat shows the steps it fills in, but does not let them change
 
   return (
     <div className={PANE} data-testid="lab-new">
       <BackToList repo={repo} />
       {budgetOnly ? null : <p data-testid="wizard-step-count" className="mt-2 text-sm text-muted-foreground md:mt-0">Step {at + 1} of {all.length}</p>}
       <h2 ref={titleRef} tabIndex={-1} className={PANE_TITLE}>{title}</h2>
+      {repeat ? <p id="repeat-note" data-testid="repeat-note" className="mt-2">{repeat.note}</p> : null}
       <p className="mt-2 text-muted-foreground">This makes a draft. It runs only after you approve it.</p>
       {restored ? (
         <div role="status" id="restored" className={NOTICE}>
@@ -203,7 +206,7 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
         </div>
       ) : null}
       <Timeline testId="wizard-steps">
-        {(budgetOnly ? [last] : all.map((_, i) => i)).map((i) => {
+        {(budgetOnly && (!repeat || repeat.bare) ? [last] : all.map((_, i) => i)).map((i) => {
           const id = all[i]
           if (i < at) {
             return (
@@ -213,7 +216,7 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
                     <h3 className="text-base leading-6 font-semibold">{TITLES[id]}</h3>
                     <p data-testid={`wizard-summary-${id}`} className="text-base text-muted-foreground [overflow-wrap:anywhere]">{summary(id, form)}</p>
                   </div>
-                  <Button id={`change-${id}`} type="button" variant="outline" aria-label={`Change: ${TITLES[id]}`} onClick={() => goTo(i)} disabled={saving} className={BTN}>Change</Button>
+                  {readOnlySteps ? null : <Button id={`change-${id}`} type="button" variant="outline" aria-label={`Change: ${TITLES[id]}`} onClick={() => goTo(i)} disabled={saving} className={BTN}>Change</Button>}
                 </div>
               </StepShell>
             )
@@ -232,11 +235,11 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
                 ) : save.isError && at === last ? (
                   <ErrorBox
                     title="The draft was not saved."
-                    hint={notDraft ? 'This experiment is not a draft any more, so it cannot be changed here.' : 'Everything you wrote is still here. Try to save again.'}
+                    hint={refused ? (edit !== null ? 'This experiment is not a draft any more, so it cannot be changed here.' : 'The Lab refused it. Nothing was saved and nothing was spent.') : 'Everything you wrote is still here. Try to save again.'}
                     message={save.error.message}
                   />
                 ) : null}
-                <StepFields id={id} form={form} update={update} errors={shown} edit={edit !== null} saving={saving} draft={budgetOnly ? draft : null} />
+                <StepFields id={id} form={form} update={update} errors={shown} edit={edit !== null || repeat !== null} saving={saving} repeats={budgetOnly ? draft?.replicates ?? repeat?.replicates ?? null : null} />
                 <div className="flex flex-wrap gap-2">
                   <Button id={i === last ? 'save-draft' : 'next-step'} type="submit" disabled={saving} className={BTN}>
                     {saving ? <><LoaderCircleIcon aria-hidden className="animate-spin" />Saving draft</> : save.isError && i === last ? 'Try again' : i === last ? 'Save draft' : 'Next'}
@@ -252,10 +255,10 @@ export function Wizard({ repo, edit, draft, titleRef }: { repo: string; edit: nu
   )
 }
 
-function StepFields({ id, form, update, errors, edit, saving, draft }: {
+function StepFields({ id, form, update, errors, edit, saving, repeats }: {
   id: StepId; form: WizardForm; update: (p: Partial<WizardForm>) => void; errors: Record<string, string>; edit: boolean; saving: boolean
-  /** a replication: its plan is fixed, only the budget is asked */
-  draft: LabExperimentDetail | null
+  /** the experiment a replication repeats: its plan is fixed, only the budget is asked */
+  repeats: number | null
 }) {
   const self = form.kind === 'self_check'
   if (id === 'kind') {
@@ -315,9 +318,9 @@ function StepFields({ id, form, update, errors, edit, saving, draft }: {
   }
   return (
     <>
-      {draft ? <p className="text-sm text-muted-foreground">This repeats experiment {draft.replicates}, so its plan stays as it was. Only the most it may spend can change.</p> : null}
+      {repeats !== null ? <p className="text-sm text-muted-foreground">This repeats experiment {repeats}, so its plan stays as it was. Only the most it may spend can change.</p> : null}
       <div className="grid gap-4 sm:grid-cols-2">
-        {draft ? null : <NumberField name="tickets" label="Number of tickets" value={form.tickets} onChange={(v) => update({ tickets: v })} error={errors.tickets} hint={TICKETS_HINT} disabled={saving} />}
+        {repeats !== null ? null : <NumberField name="tickets" label="Number of tickets" value={form.tickets} onChange={(v) => update({ tickets: v })} error={errors.tickets} hint={TICKETS_HINT} disabled={saving} />}
         <NumberField name="budget_usd" label="Most it may spend" before="$" value={form.budget_usd} onChange={(v) => update({ budget_usd: v })} error={errors.budget_usd} hint={BUDGET_HINT} disabled={saving} />
       </div>
       <p className="text-sm text-muted-foreground">The draft shows an estimate in dollars and hours. Saving it spends nothing.</p>

@@ -835,16 +835,17 @@ def mark_seen(engine: Engine, experiment_id: int, ticket: int, run: int | None =
 
 
 def decide(engine: Engine, repo: str, experiment_id: int, decision: Any, note: Any, who: str) -> tuple[LabExperimentRow, list[str]]:
-    """counted -> decided, with a note. Adopting a `clear` Trial that no replication confirmed warns and still works."""
+    """counted -> decided, with an optional note. Adopting a `clear` Trial that no replication confirmed warns and still works."""
     if decision not in DECISIONS:
         raise _bad(f"decision must be one of {', '.join(DECISIONS)}", "use adopted, rejected or new_experiment")
-    if not isinstance(note, str) or not note.strip():
-        raise _bad("a decision needs a note", "write why in the note")
+    if note is not None and not isinstance(note, str):
+        raise _bad("the note of a decision must be text", "write the note as text, or leave it out")
+    text = (note or "").strip()  # #1422: the note is optional; a missing or blank one is stored as an empty note
     row = get_row(engine, experiment_id, repo)
     warnings: list[str] = []
     if decision == "adopted" and row.verdict == "clear" and row.mode == "trial" and replication_of(engine, row) != "confirmed":
         warnings.append("This result is not confirmed by a replication. It is adopted anyway: the decision is yours.")
-    moved = _move(engine, experiment_id, "decided", who, note=f"{decision}: {note.strip()}", decision=decision, decision_note=note.strip())
+    moved = _move(engine, experiment_id, "decided", who, note=f"{decision}: {text}" if text else decision, decision=decision, decision_note=text)
     return moved, warnings
 
 

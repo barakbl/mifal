@@ -2,7 +2,7 @@
 // the words for them. docs/lab.md has the states and the verdicts.
 import { formatCost } from '@/lib/format-run'
 import { friendlyModel } from '@/lib/models'
-import type { LabChange, LabEstimate, LabEstimateSide, LabExperimentDetail, LabListItem, LabPauseCode, LabSide, LabSides, LabVerdict } from '@/lib/api/types'
+import type { LabChange, LabDecision, LabEstimate, LabEstimateSide, LabExperimentDetail, LabListItem, LabPauseCode, LabSide, LabSides, LabVerdict } from '@/lib/api/types'
 import limits from './limits.json'
 
 export type GroupKey = 'waits' | 'running' | 'drafts' | 'ended'
@@ -232,6 +232,32 @@ export function startLine(items: LabListItem[] | undefined, id: number): string 
   const other = items?.find((e) => e.state === 'running' && e.id !== id)
   return other ? `It starts after experiment ${other.id} ends.` : 'It starts by itself when no ticket needs Claude.'
 }
+
+// -- the decision (#1422) ---------------------------------------------------------------------------------------------------------
+
+export const DECISIONS: readonly LabDecision[] = ['adopted', 'rejected', 'new_experiment']
+
+/** "Use high effort", "Use <model name>", "Keep medium effort", "Test it again before deciding"; "Use B" and "Keep A" when the sides are unknown. */
+export function decisionTitle(e: Pick<LabExperimentDetail, 'change' | 'sides'>, d: LabDecision): string {
+  if (d === 'new_experiment') return 'Test it again before deciding'
+  const which = d === 'adopted' ? 'b' : 'a'
+  const name = sideName(e.change, e.sides, which)
+  const word = d === 'adopted' ? 'Use' : 'Keep'
+  if (!name) return `${word} ${which.toUpperCase()}`
+  return `${word} ${e.change?.field === 'planner_effort' ? lower(name) : name}` // an effort reads as a phrase, a model keeps its capitals
+}
+
+/** The line under a choice. */
+export function decisionText(d: LabDecision): string {
+  switch (d) {
+    case 'adopted': return 'That is side B, the change.'
+    case 'rejected': return 'That is side A, as it is now.'
+    case 'new_experiment': return 'Nothing is settled yet. You can repeat it on other tickets.'
+  }
+}
+
+export const DECISION_HINT = 'A saved decision cannot be changed later. It only writes your decision down and does not change the settings of the Planner.'
+export const REPEAT_HINT = 'Repeat opens a new form with this plan filled in. Nothing is saved or spent yet.'
 
 // -- the run (#1420) ----------------------------------------------------------------------------------------------------------
 // Why a running experiment waits or is paused, in plain words. The server's reason says what happens; the page adds what the owner

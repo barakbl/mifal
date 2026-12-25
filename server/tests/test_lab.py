@@ -422,11 +422,13 @@ def test_only_adopting_a_clear_trial_warns(engine, runner):
     assert lab.decide(engine, REPO, counted(engine, "leaning"), "adopted", "n", "owner")[1] == []
 
 
-def test_a_decision_is_one_of_three_and_has_a_note(engine, runner):
+def test_a_decision_is_one_of_three_and_its_note_is_optional_text(engine, runner):
     i = counted(engine)
     refused(422, lab.decide, engine, REPO, i, "maybe", "n", "owner")
-    refused(422, lab.decide, engine, REPO, i, "adopted", "", "owner")
+    refused(422, lab.decide, engine, REPO, i, "adopted", 5, "owner")  # #1422: a note may be missing or blank, but it is text
     assert row_of(engine, i).state == "counted"
+    moved, _warnings = lab.decide(engine, REPO, i, "adopted", "", "owner")
+    assert (moved.state, moved.decision, moved.decision_note) == ("decided", "adopted", "")
 
 
 # -- the count of experiments ---------------------------------------------------------------------------------
