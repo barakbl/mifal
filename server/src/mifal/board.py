@@ -767,7 +767,12 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 continue
             # an unclaimed ticket waits on the Triage page, not here (#522); a bare trigger label that still needs a
             # workflow stays visible on every board, where it is chosen
-            if not issue.needs_workflow and (meta.backlog != "all" or not needed <= set(labels)):
+            sub_parent = by_number.get(issue.parent) if issue.parent else None
+            waiting_sub = (
+                sub_parent is not None and sub_parent.workflow_id == workflow_id and issue.number not in latest
+                and ticket_ok.waiting_sub(issue, sub_parent, viewer, confirmed)
+            )  # a sub-ticket that waits for the OK shows on its umbrella's board, whatever `backlog` says
+            if not waiting_sub and not issue.needs_workflow and (meta.backlog != "all" or not needed <= set(labels)):
                 continue
             column_id = "backlog"
         else:

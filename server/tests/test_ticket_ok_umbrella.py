@@ -35,6 +35,22 @@ def test_the_start_label_queues_the_owners_sub_tickets_and_leaves_another_author
     asyncio.run(main())
 
 
+def test_a_waiting_sub_ticket_shows_on_a_default_board(tmp_path):
+    async def main():
+        from mifal.workflows import WorkflowStore  # noqa: PLC0415
+
+        h = make(tmp_path)
+        WorkflowStore(h.project).update_meta("default", backlog="labeled")  # the default setting
+        _, theirs = build(h, [None, "mallory"])
+        await h.rt.start()
+        await h.rt.sync_now()
+        card = next((c for c in board_mod.build_board(h.project, h.engine, h.rt, "default").cards if c.number == theirs), None)
+        assert card is not None and card.awaiting_ok is True and card.column == "backlog"
+        await h.rt.stop()
+
+    asyncio.run(main())
+
+
 def test_an_auto_take_author_starts_as_before(tmp_path):
     async def main():
         h = make(tmp_path)
