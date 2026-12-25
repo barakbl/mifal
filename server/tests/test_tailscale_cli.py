@@ -50,6 +50,7 @@ def patch(monkeypatch, fake):
 
 
 def test_ui_tailscale_serves_and_saves_the_setting(monkeypatch):
+    monkeypatch.delenv("MIFAL_OWNER_KEY", raising=False)  # the tests turn the key off; this one needs it
     fake = Fake()
     started = patch(monkeypatch, fake)
     res = runner.invoke(cli.app, ["serve", "--tailscale"])
@@ -64,6 +65,16 @@ def test_ui_tailscale_serves_and_saves_the_setting(monkeypatch):
     assert load_global_settings(open_home()).tailscale_serve is True
     import os
     assert os.environ[tailscale.LOGINS_ENV] == "me@x.com"
+
+
+def test_key_off_registers_the_plain_target(monkeypatch):
+    # with the key off nothing strips the /_ts/<secret> prefix, so the entry must not carry one
+    monkeypatch.setenv("MIFAL_OWNER_KEY", "off")
+    fake = Fake()
+    patch(monkeypatch, fake)
+    res = runner.invoke(cli.app, ["serve", "--tailscale"])
+    assert res.exit_code == 0, res.output
+    assert ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:4995"] in fake.calls
 
 
 def test_ui_tailscale_refuses_a_wide_bind(monkeypatch):

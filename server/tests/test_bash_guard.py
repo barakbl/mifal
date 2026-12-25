@@ -151,3 +151,12 @@ def test_the_owner_key_is_closed_to_the_shell_and_the_file_tools(tmp_path: Path)
     assert got is not None and "owner.key" in got
     denied = path_denial("Read", {"file_path": str(tmp_path / "owner.key")}, tmp_path)
     assert denied is not None and "owner.key" in denied
+
+
+def test_tailscale_serve_status_and_the_process_list_are_closed_to_the_shell(tmp_path: Path) -> None:
+    for cmd in ("tailscale serve status", "/usr/local/bin/tailscale status --json", "cd x && tailscale serve --bg 8443 http://x", "ps auxww | grep tailscale", "ps -ef"):
+        got, _ = bash_check(cmd, tmp_path)
+        assert got is not None and "tailscale" in got, cmd
+    for cmd in ("echo tailscale is a vpn", "git status", "ls serve"):
+        got, _ = bash_check(cmd, tmp_path)
+        assert got is None or "tailscale" not in got, cmd

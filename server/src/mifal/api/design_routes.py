@@ -97,7 +97,7 @@ def _studio(request: Request) -> Studio:
     runtime = ctx_of(request).runtime
     if runtime is None:
         raise HTTPException(503, "the runtime is disabled")
-    return Studio(ctx_of(request).project, runtime.index, runtime.ports.agents, ctx_of(request).bus, runtime.ports.github)  # type: ignore[arg-type]
+    return Studio(ctx_of(request).project, runtime.index, runtime.ports.agents, ctx_of(request).bus, runtime.ports.github, runtime.engine)  # type: ignore[arg-type]
 
 
 def _api_error(exc: StudioError) -> ApiError:

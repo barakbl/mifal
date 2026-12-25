@@ -1513,7 +1513,7 @@ class RunExecutor(StepTimeMixin):
             return
         number = r.issue.number
         if choice == "stop":
-            raise RunFailure("retries_exhausted", "Stopped by the person: the text of the ticket changed after the OK", step.id)
+            raise RunFailure("cancelled", "Stopped by the person: the text of the ticket changed after the OK", step.id)
         if choice == "new":
             try:
                 fresh = await asyncio.to_thread(self.env.ports.github.get_issue, number)

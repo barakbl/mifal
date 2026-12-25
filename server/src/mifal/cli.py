@@ -241,7 +241,7 @@ def _serve(
 
     if ts_url is not None:
         try:
-            ts_mod.Tailscale().serve(bind_port, owner_key_mod.load_or_create(h.root)[1])
+            ts_mod.Tailscale().serve(bind_port, "" if owner_key_mod.key_off() else owner_key_mod.load_or_create(h.root)[1])
             typer.echo(f"mifal on your tailnet at {ts_url}")
         except ts_mod.TailscaleError as exc:
             if tailscale:

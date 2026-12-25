@@ -162,6 +162,18 @@ def pinned(engine: Engine, issue: Any, viewer: str | None = None) -> Any:
     return issue.model_copy(update={"title": row.title, "body": row.body})
 
 
+def agent_view(engine: Engine, gh: Any, issue: Any) -> Any:
+    """What an agent may read of a ticket outside a run (umbrella inspector, studio): the OK'd text; for another author's
+    ticket with no OK yet, no text at all (the title and body stay empty until the owner confirms it)."""
+    if get(engine, issue.number) is not None:
+        return pinned(engine, issue)
+    from . import merge_manager  # imported late: it pulls in the whole merge stage
+
+    if is_other_author(issue.author, merge_manager.viewer_login(gh)):
+        return issue.model_copy(update={"title": "", "body": ""})
+    return issue
+
+
 def facts(issue: Any, viewer: str | None) -> dict[str, Any]:
     """What the confirm question shows about one ticket (the `tickets` of a 409 `author_confirm`)."""
     return {

@@ -28,7 +28,10 @@ you press a gate.
   does what you pressed; running tickets do not stop.
 - **Phone:** nothing to do. `mifal serve` registers `tailscale serve` with a secret path, and only requests that came in
   through it count. A copied `Tailscale-User-Login` header from a local program has no secret path, so it proves nothing. A
-  call from this computer's own tailnet address does not count either.
+  call from this computer's own tailnet address does not count either. The secret path is not hidden from every program:
+  `tailscale serve status` and `ps` show it to any program of the same user. mifal's agents may not run `tailscale` or `ps`
+  (their shell refuses it), but a program that is not an agent can, and then it can pass a gate with a made-up login header.
+  This is part of the open point below: only the ticket that isolates the agents' programs closes it.
 - **CLI:** signs `method`, path, time, a nonce and a hash of the body (valid 60 seconds, a nonce counts once). It uses the
   key of its own `--home` / `$MIFAL_HOME`: run it with the same home as `mifal serve`.
 - **Turn it off:** `MIFAL_OWNER_KEY=off` in the environment of `mifal serve`, for test environments only. The UI and
