@@ -453,6 +453,21 @@ describe('the result of an ended experiment (#1421)', () => {
     expect(run).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('opens the real result of the experiment that "Repeats experiment N" names', async () => {
+    const user = userEvent.setup()
+    const row12 = MANY.items.find((e) => e.id === 12)!
+    m.getLabExperiment.mockImplementation((_repo: string, id: number) => {
+      const row = MANY.items.find((e) => e.id === id)!
+      const over = { id, question: row.question, updated: row.updated }
+      return Promise.resolve(id === 12 ? labEnded('worse', { ...over, state: 'decided' }) : labDetail(over))
+    })
+    expect(row12.verdict).toBe('worse')
+    page('/67')
+    await user.click(await screen.findByRole('link', { name: 'Repeats experiment 12' }))
+    expect(await screen.findByTestId('verdict-name')).toHaveTextContent('B is worse')
+    expect(screen.queryByTestId('lab-error')).toBeNull()
+  })
+
   // R25
   it('shows its own error view with Try again when the result cannot be read, and recovers', async () => {
     const user = userEvent.setup()
