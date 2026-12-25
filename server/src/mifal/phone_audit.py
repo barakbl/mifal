@@ -139,14 +139,17 @@ def opened_counts(trace: Path, run_dir: Path) -> tuple[int, int, list[str]]:
 
 
 def code_line(state: PhoneState) -> str:
-    """Which commit the pages and the server of each side come from (#1485); "" when no shot has a commit yet."""
-    def side(name: str, pages: str | None, server: str | None) -> str:
-        if not pages:
+    """Which commit the pages and the server of each side come from (#1485); "" when no side has pictures."""
+    def side(name: str, shots: list[str], pages: str | None, server: str | None) -> str:
+        if not pages or not shots:
             return ""
         if server:
             return f"{name}: pages of `{pages[:10]}`, server code of `{server[:10]}`"
-        return f"{name}: pages of `{pages[:10]}` (server code of the running mifal)"
-    parts = [x for x in (side("Before", state.before_sha, state.before_server_sha), side("After", state.after_sha, state.after_server_sha)) if x]
+        return f"{name}: pages of `{pages[:10]}` (server commit not recorded)"
+    parts = [x for x in (
+        side("Before", state.before, state.before_sha, state.before_server_sha),
+        side("After", state.after, state.after_sha, state.after_server_sha),
+    ) if x]
     return "The pictures show " + "; ".join(parts) + ".\n\n" if parts else ""
 
 

@@ -158,7 +158,12 @@ def test_the_shots_record_the_server_commit_of_each_side_and_the_brief_names_bot
     assert f"Before: pages of `{run.base[:10]}`, server code of `srv-before`" in line
     assert f"After: pages of `{head[:10]}`, server code of `srv-after`" in line
     state.after_server_sha = None
-    assert "server code of the running mifal" in phone_audit.code_line(state)
+    assert "After: pages of `%s` (server commit not recorded)" % head[:10] in phone_audit.code_line(state)
+    state.after = []  # a side that made no pictures is not named
+    assert "After" not in phone_audit.code_line(state)
+    state.before = []
+    assert phone_audit.code_line(state) == ""
+    state = phone_audit.read_state(run.run_dir)
     section = phone_audit.reviewer_section(run.repo, run.run_dir, BOARD_DIFF, "agents/agent-ui.md", "reviewer")
     assert "server code of `srv-before`" in section
 

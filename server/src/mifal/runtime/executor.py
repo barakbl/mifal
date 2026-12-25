@@ -1589,6 +1589,21 @@ class RunExecutor(StepTimeMixin):
             out.append(g)
         return out
 
+    def _earlier_no_change_round(self, coder: StepRecord) -> StepRecord | None:
+        """#1485: the latest earlier round of this Coder node that committed nothing, when no step has committed since:
+        the code is still the one that round's findings were raised on."""
+        earlier = [
+            s for s in self.record.steps
+            if s.index < coder.index and s.node_id == coder.node_id and s.role == "coder" and s.node_type == "agent"
+            and s.status == "succeeded" and not s.commit
+        ]
+        if not earlier:
+            return None
+        prior = max(earlier, key=lambda s: s.index)
+        if any(s.commit and prior.index < s.index < coder.index for s in self.record.steps):
+            return None
+        return prior
+
     def _repeated_groups(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
         """#1485: the findings of this round's join (blocking or should-fix, not about the plan) that an earlier join also
         had, when the Coder committed nothing in that round and nothing was committed by any step since: the same
@@ -1596,15 +1611,8 @@ class RunExecutor(StepTimeMixin):
         join = self._round_join(coder)
         if join is None:
             return []
-        earlier = [
-            s for s in self.record.steps
-            if s.index < coder.index and s.node_id == coder.node_id and s.role == "coder" and s.node_type == "agent"
-            and s.status == "succeeded" and not s.commit
-        ]
-        if not earlier:
-            return []
-        prior = max(earlier, key=lambda s: s.index)
-        if any(s.commit and prior.index < s.index < coder.index for s in self.record.steps):
+        prior = self._earlier_no_change_round(coder)
+        if prior is None:
             return []
         before = self._round_join(prior)
         if before is None:
@@ -1629,18 +1637,29 @@ class RunExecutor(StepTimeMixin):
 
     def _no_change_findings(self, coder: StepRecord) -> list[finding_merge.MergedFinding]:
         """What a Coder round without a commit is asked about (#1243, #1485). The same finding on an unchanged commit, raised
-        again after the Coder's earlier "nothing to change", always asks. A first answer to findings that only picture
-        reviewers raised asks nothing: the reviews run again with the answer in the brief and check it. Otherwise the
-        blocking findings the Check step confirmed."""
+        again after the Coder's earlier "nothing to change", always asks, and so does any open finding on a second round
+        without a commit, however it is worded. A first answer to findings that only picture reviewers raised asks
+        nothing: the reviews run again with the answer in the brief and check it. Otherwise the blocking findings the
+        Check step confirmed."""
         repeated = self._repeated_groups(coder)
         confirmed = self._confirmed_groups(coder)
         if repeated:
             return repeated + [g for g in confirmed if not any(g is r for r in repeated)]
-        return [] if self._only_picture_findings(confirmed) else confirmed
+        if self._earlier_no_change_round(coder) is None:
+            return [] if self._only_picture_findings(confirmed) else confirmed  # a first answer to pictures: re-review
+        if confirmed:
+            return confirmed  # the second round on the same commit: ask, whatever the words of the finding
+        join = self._round_join(coder)
+        declared = set(self._declared_stubs())
+        return [
+            g for g in (self._join_groups(join) if join is not None else [])
+            if g.finding.severity in ("blocking", "should_fix") and not spec_review.is_plan_finding(g.finding)
+            and finding_merge.is_active(g) and not any(spec_review._id_in(g.finding.summary.lower(), rid) for rid in declared)
+        ]
 
     async def _held_for_no_change(self, acts: list[Activation]) -> list[Activation]:
-        """A Coder round that changed nothing after blocking findings the Check step confirmed, and declared no stub for
-        them: the code is the same, so the reviews would say the same. Hold what follows the Coder and ask (User review).
+        """A Coder round that changed nothing after findings it is asked about (`_no_change_findings`: blocking ones the
+        Check step confirmed, or findings raised again on the same code), and declared no stub for them: the code is the same, so the reviews would say the same. Hold what follows the Coder and ask (User review).
         Unconfirmed or unclear findings, a commit, or a round whose only change is a stub: the reviews run as usual."""
         r = self.record
         if r.kind not in ("issue", "feedback") or self.graph is None or not acts:
@@ -1671,7 +1690,7 @@ class RunExecutor(StepTimeMixin):
             kind="no_change", reasons=[redact(x) for x in reasons], coder_says=redact(said)[:1000], source_step=coder.id,
             held=[a.model_copy() for a in held],
         )
-        self._event("info", f"{coder.node_name} changed nothing for {len(reasons)} confirmed blocking finding(s): asking", step=step.id)
+        self._event("info", f"{coder.node_name} changed nothing for {len(reasons)} finding(s) (confirmed, or raised again on the same code): asking", step=step.id)
         await self._wait_for_answer(step, review, render_review_md(review, None))
         return held
 
@@ -1687,7 +1706,7 @@ class RunExecutor(StepTimeMixin):
             # `retries_exhausted`: the run ends failed with its findings left, which is what "Send back" reads
             raise RunFailure(
                 "retries_exhausted",
-                "Stopped by the person: the Coder changed nothing for the confirmed findings" + (f" ({note})" if note else ""), step.id,
+                "Stopped by the person: the Coder changed nothing for the findings" + (f" ({note})" if note else ""), step.id,
             )
         if answer == "accept" and not note and review.answer_source != "github":
             answer = "again"  # a reason is required; the engine refuses the answer, this is the safety net
@@ -1717,7 +1736,7 @@ class RunExecutor(StepTimeMixin):
             else:
                 lines = "\n".join(f"- {x}" for x in review.reasons)
                 self._node_change[coder.node_id] = (
-                    "Your last round changed nothing for these blocking findings, and the check confirmed them. A person "
+                    "Your last round changed nothing for these findings (confirmed, or raised again on the same code). A person "
                     "asks you to try again" + (f" and says:\n\n{note}\n\n" if note else ":\n\n")
                     + "The findings:\n" + lines
                 )
@@ -5814,10 +5833,11 @@ class RunExecutor(StepTimeMixin):
         return "fail"
 
     def _mark_accepted(self, groups: list[finding_merge.MergedFinding]) -> bool:
-        """#1243: a blocking finding a person accepted in a "Nothing changed?" review no longer blocks: its check says so."""
+        """#1243, #1485: a blocking or should-fix finding a person accepted in a "Nothing changed?" review no longer
+        counts: its check says so."""
         changed = False
         for g in groups:
-            if g.finding.severity != "blocking":
+            if g.finding.severity not in ("blocking", "should_fix"):
                 continue
             for a in self.record.accepted_findings:
                 if finding_merge.same_accepted(g.finding, a):

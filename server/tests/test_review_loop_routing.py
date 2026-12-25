@@ -349,6 +349,57 @@ def test_the_same_picture_finding_on_an_unchanged_commit_goes_to_the_owner_not_t
     run(main())
 
 
+def ui_finding_rule(summary: str, severity: str = "blocking", attempt: int | None = None) -> dict[str, Any]:
+    match: dict[str, Any] = {"node": "UI review"}
+    if attempt is not None:
+        match["attempt"] = attempt
+    return {"match": match, "structured": {
+        "verdict": "request_changes", "summary": "UI review says request_changes after reading the whole diff and the pictures",
+        "findings": [{"severity": severity, "summary": summary, "file": "a.py", "line": 3}],
+    }}
+
+
+def test_a_reworded_picture_finding_in_the_second_round_still_goes_to_the_owner_not_to_a_third_review(tmp_path):
+    """#1485: a repeat is not only found by similar words: the second round without a commit asks about what is open."""
+    async def main():
+        rules = [
+            ui_finding_rule("The Undo button overlaps the title at 360 px", attempt=1),
+            ui_finding_rule("Completely different wording: the footer sits under the keyboard"),
+            coder_rule(CHANGED_NOTHING, attempt=2, edits=[]), coder_rule("Still nothing to change in the code.", attempt=3, edits=[]),
+        ]
+        h, spy, n = make(tmp_path, rules, "Please fix.")
+        await h.rt.start()
+        await h.run_to_idle()
+        rec = h.record(n)
+        assert rec.status == "waiting", rec.error
+        review = waiting_review(rec).review
+        assert review.kind == "no_change" and any("footer sits under the keyboard" in x for x in review.reasons)
+        assert len(prompts(spy, "UI review")) == 2
+        await h.rt.stop()
+
+    run(main())
+
+
+def test_an_accepted_should_fix_finding_is_marked_not_confirmed_so_the_join_no_longer_counts_it():
+    """#1485: "accept" in the Nothing changed? question covers should-fix findings too, or the owner is asked again."""
+    from types import SimpleNamespace
+
+    from mifal.runtime import finding_merge
+    from mifal.runtime.executor import RunExecutor
+    from mifal.schemas.shots import AcceptedFinding
+
+    text = "The Undo button overlaps the title at 360 px"
+    accepted = AcceptedFinding(by="ui", why="old server", at="2026-12-26T00:00:00Z", file="a.py", line=3, summary=text)
+    groups = [
+        finding_merge.MergedFinding(finding=Finding(severity="should_fix", summary=text, file="a.py", line=3), members=[]),
+        finding_merge.MergedFinding(finding=Finding(severity="nice_to_have", summary=text, file="a.py", line=3), members=[]),
+    ]
+    me = SimpleNamespace(record=SimpleNamespace(accepted_findings=[accepted]))
+    assert RunExecutor._mark_accepted(me, groups) is True
+    assert not finding_merge.is_active(groups[0]) and "Accepted by ui" in groups[0].finding.check.reason
+    assert finding_merge.is_active(groups[1])
+
+
 def test_accept_needs_a_reason_and_is_logged_with_the_name_then_the_run_goes_on_to_the_end(tmp_path):
     async def main():
         h, spy, n = nothing_changed(tmp_path, blocks_always=True)

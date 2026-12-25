@@ -879,7 +879,7 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
         return Walk(status="unavailable", note=f"`acceptance_url` ({ctx.url}) is the address of the running mifal; the check does not start")
     scratch = Path(tempfile.mkdtemp(prefix="mifal-design-walk-"))
     try:
-        env = design_spec_run.isolated_env(scratch, tree=Path(ctx.cwd))
+        env = await asyncio.to_thread(design_spec_run.isolated_env, scratch, tree=Path(ctx.cwd))  # builds a venv, may sync: off the loop
         home = scratch / "home"  # a home of its own: never the registry of the running service
         home.mkdir()
         env["MIFAL_HOME"] = str(home)
@@ -890,6 +890,9 @@ async def _playwright_walker(ctx: Ctx) -> Walk:
     except tree_env.TreeEnvError as exc:
         shutil.rmtree(scratch, ignore_errors=True)
         return Walk(status="unavailable", note=f"the app's server code is not the tree's: {exc}")
+    except BaseException:  # cancelled (timeout) while the environment was built: leave no scratch behind
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise
     try:
         proc = await asyncio.create_subprocess_shell(
             ctx.command, cwd=ctx.cwd, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=log_file, stderr=asyncio.subprocess.STDOUT,
