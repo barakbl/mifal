@@ -15,6 +15,7 @@ A missing report is said in the comment (the run did not finish). Prints nothing
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -46,14 +47,17 @@ def comment(reports: dict[str, dict | None], url: str, sha: str = "") -> str:
         failures += [f"rules test failed: {t} [{engine}]" for t in (report or {}).get("ruleFailures", [])]
     notes = "".join(f"**No report from {e}:** its run did not finish, see the job log.\n\n" for e in missing)
     ok_sizes = " and ".join(dict.fromkeys(SIZES_TEXT.get(_engine(e), _engine(e)) for e, r in reports.items() if r is not None))
+    scope = os.environ.get("PHONE_AUDIT_SCOPE", "").strip()  # what the change asked to check (phone_audit_choice.py)
+    checked = f"Checked: {_clean(scope)}\n\n" if scope else ""
     if not failures and not stale:
-        body = f"Every page passes at {ok_sizes} in light and dark. " if ok_sizes else ""
-        return head + notes + body + (f"[Contact sheets (artifacts `phone-audit-<engine>`)]({url})\n" if ok_sizes else "")
+        which = "Every page passes" if not scope or scope.startswith("all pages") else "The checked pages pass"
+        body = f"{which} at {ok_sizes} in light and dark. " if ok_sizes else ""
+        return head + checked + notes + body + (f"[Contact sheets (artifacts `phone-audit-<engine>`)]({url})\n" if ok_sizes else "")
     lines = [f"- `{_clean(f)}`" for f in failures[:MAX_LINES]]
     if len(failures) > MAX_LINES:
         lines.append(f"- … and {len(failures) - MAX_LINES} more (see report.json)")
     lines += [f"- stale: {_clean(s)}" for s in stale[:MAX_LINES]]
-    return head + notes + f"**{len(failures)}** new failure(s), {len(stale)} stale known entr(ies) (`page | size | theme | rule`):\n\n" + "\n".join(lines) + \
+    return head + checked + notes + f"**{len(failures)}** new failure(s), {len(stale)} stale known entr(ies) (`page | size | theme | rule`):\n\n" + "\n".join(lines) + \
         f"\n\n[Contact sheets and screenshots (artifacts `phone-audit-<engine>`)]({url})\n"
 
 

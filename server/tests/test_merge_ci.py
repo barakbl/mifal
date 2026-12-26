@@ -645,13 +645,15 @@ def test_the_phone_audit_is_required_a_failure_fails_test_and_a_skip_does_not():
     assert "continue-on-error" not in run and "continue-on-error" not in audit
     assert "phone-audit" in test["needs"] and audit["needs"] == ["changes", "phone-audit-run"]
     # without web changes the audit does not run: `test` treats a skipped job as a pass
-    assert run["if"] == "needs.changes.outputs.web == 'true'" and "needs.changes.outputs.web == 'true'" in audit["if"]
+    # ... and #1508: a change that needs no audit skips the parts, while `phone-audit` still runs and is green
+    assert run["if"] == "needs.changes.outputs.web == 'true' && needs.changes.outputs.audit != 'none'" and "needs.changes.outputs.web == 'true'" in audit["if"]
+    assert "audit" not in audit["if"]
     gate = next(s for s in test["steps"] if s.get("name") == "Gate")["run"]
     assert '*" failure "*|*" cancelled "*) echo "a job failed or was cancelled"; exit 1' in gate
     assert gate.count("exit 1") == 1 and "skipped" in gate and "exit 1" not in gate.split("skipped")[1].split("esac")[0]
     # a part job that did not succeed (failed, cancelled, timed out) fails the audit, whatever its reports say
     verdict = next(s for s in audit["steps"] if s.get("name") == "Fail when a part job did not succeed")
-    assert verdict["if"] == "always()" and "needs.phone-audit-run.result" in verdict["env"]["RUN_RESULT"] and "exit 1" in verdict["run"]
+    assert verdict["if"] == "always() && needs.changes.outputs.audit != 'none'" and "needs.phone-audit-run.result" in verdict["env"]["RUN_RESULT"] and "exit 1" in verdict["run"]
 
 
 def test_the_webkit_audit_runs_in_three_parallel_parts_with_their_own_ports_and_a_limit_that_leaves_room():
@@ -679,6 +681,34 @@ def test_the_webkit_audit_runs_in_three_parallel_parts_with_their_own_ports_and_
     assert any(s.get("with", {}).get("name") == "phone-audit-report" for s in audit["steps"])
     check = next(s for s in audit["steps"] if s.get("name") == "Fail when a part failed or left no report")
     assert "--check $REPORTS" in check["run"]
+
+
+def test_the_phone_audit_checks_the_pages_the_change_touches_and_says_so():
+    """#1508: the `changes` job chooses, the parts get PHONE_AUDIT_ROUTES, the work steps of `phone-audit` wait for a choice of pages."""
+    wf = ci_workflow()
+    changes, run, audit = wf["jobs"]["changes"], wf["jobs"]["phone-audit-run"], wf["jobs"]["phone-audit"]
+    for name in ("audit", "audit_routes", "audit_summary"):
+        assert changes["outputs"][name] == "${{ steps.audit." + "outputs." + name + " }}"
+    choose = next(s for s in changes["steps"] if s.get("id") == "audit")
+    assert "mifal.phone_audit_choice" in choose["run"] and "--no-renames" in choose["run"] and choose["env"]["EVENT"] == "${{ github.event_name }}"
+    step = next(s for s in run["steps"] if s.get("name") == "Run the phone audit")
+    assert step["env"]["PHONE_AUDIT_ROUTES"] == "${{ needs.changes.outputs.audit_routes }}"
+    summary = next(s for s in audit["steps"] if s.get("name") == "Say which pages were checked")
+    assert "GITHUB_STEP_SUMMARY" in summary["run"] and "${{" not in summary["run"] and "if" not in summary
+    gated = [s for s in audit["steps"] if s is not summary and s.get("uses") != "actions/checkout@v4"]
+    assert gated and all("needs.changes.outputs.audit != 'none'" in s["if"] for s in gated)
+    comment = next(s for s in audit["steps"] if s.get("name") == "Comment on the PR")
+    assert comment["env"]["PHONE_AUDIT_SCOPE"] == "${{ needs.changes.outputs.audit_summary }}"
+
+
+def test_a_red_night_phone_audit_opens_an_issue_and_never_blocks_the_test_gate():
+    wf = ci_workflow()
+    night = wf["jobs"]["phone-audit-night-issue"]
+    assert "phone-audit-night-issue" not in wf["jobs"]["test"]["needs"]
+    assert "schedule" in night["if"] and "workflow_dispatch" in night["if"] and "pull_request" not in night["if"]
+    assert night["needs"] == ["changes", "phone-audit"] and night["permissions"] == {"contents": "read", "issues": "write"}
+    run = next(s for s in night["steps"] if s.get("name") == "Open, update or close the issue")
+    assert "scripts/phone_audit_night.py" in run["run"] and "--dry-run" in run["run"] and run["env"]["RESULT"] == "${{ needs.phone-audit.result }}"
 
 
 SHARD_1 = (DATA / "junit_shard_1.xml").read_text()  # test_race failed once, then passed (a flake)
@@ -904,3 +934,18 @@ def test_read_report_adds_the_failing_web_tests_to_the_junit_ones(live, waits):
     read = asyncio.run(merge_ci.read_report(fake(live), sha_of(live, pr)))
     assert set(read.failed_now) == {"tests/test_feature.py::test_it", "src/lib/no-info-title.test.ts > a title says nothing"}
     assert read.scan.source == "junit" and "no-info-title" in "".join(read.excerpts)
+
+
+def test_the_web_filter_of_ci_covers_the_server_files_of_the_audit():
+    """#1508: a pull request that changes only the audit's server files must still reach the audit step."""
+    import re
+
+    from mifal import phone_audit_choice
+
+    text = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text()
+    m = re.search(r"grep -qE '([^']+)' \|\| web=false", text)
+    assert m, "the web filter of the changes job is gone"
+    rx = re.compile(m.group(1))
+    for prefix in phone_audit_choice.AUDIT_PREFIXES:
+        if prefix.startswith("server/"):
+            assert rx.match(prefix + "x.py"), prefix

@@ -120,3 +120,13 @@ def test_the_part_check_names_are_counted_like_the_old_engine_names():
     checks = [GhCheck(name=n, state="pending", url="") for n in names]
     assert [c.name for c in merge_manager.counted(checks)] == names
     assert {"phone-audit-run (webkit 1)", "phone-audit-run (webkit 2)", "phone-audit-run (webkit 3)"} <= set(merge_manager.NON_TEST_CHECKS)
+
+
+def test_the_scope_of_a_pull_request_is_named_and_a_page_choice_does_not_claim_every_page(monkeypatch):
+    monkeypatch.setenv("PHONE_AUDIT_SCOPE", "4 of 68 views: /r/:repo/deploy")
+    text = pac.comment({"chromium": _report()}, "http://x")
+    assert "Checked: 4 of 68 views: /r/:repo/deploy" in text and "The checked pages pass at" in text and "Every page" not in text
+    monkeypatch.setenv("PHONE_AUDIT_SCOPE", "all pages: index.css changed")
+    assert "Every page passes" in pac.comment({"chromium": _report()}, "http://x")
+    monkeypatch.delenv("PHONE_AUDIT_SCOPE")
+    assert "Checked:" not in pac.comment({"chromium": _report()}, "http://x")

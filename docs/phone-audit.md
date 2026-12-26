@@ -101,6 +101,20 @@ Add it to `web/e2e/phone-routes.json` (`pattern` as in `App.tsx`, a concrete `ur
 
 ## CI
 
+**Which pages (#1508).** The `changes` job of `ci.yml` chooses with `server/src/mifal/phone_audit_choice.py`, from the files of the pull request (`git diff --no-renames`), and writes the job outputs `audit` (`all`, `pages` or `none`), `audit_routes` and `audit_summary`. The parts get `audit_routes` as `PHONE_AUDIT_ROUTES`, which the spec already read. The pages are decided by `phone_audit.touched_routes()` with the `featureDirs` of `phone-routes.json`, the same rule as the review screenshots, not a second copy. First match wins, per file:
+
+| A changed file | The audit |
+|---|---|
+| `web/e2e/phone*`, `server/src/mifal/layout_rules/`, `server/src/mifal/phone_audit*`, `scripts/phone_audit*`, `ci.yml` (the audit itself) | all pages |
+| tests (`*.test.ts(x)`, `web/src/test/`, other `web/e2e/*.spec.ts`), `web/src/lib/api/types`, fixtures (`*fixtures*`, `testUtils`) the seed does not import, docs, files outside `web/` | ignored |
+| a fixture that `web/e2e/phone-seed.ts` imports (read from the file) | its pages, like any source file |
+| any other file under `web/` that a `featureDirs` entry claims | those pages, with all their views, sizes and themes |
+| any other file under `web/` (menu, header, `components/ui`, `index.css`, `App.tsx`, `package.json`, an unclaimed feature folder) | all pages: when in doubt, all pages |
+
+The pages win over the ignored: a PR with one page and its tests checks that page. Only ignored files: no audit; the parts are skipped, `phone-audit` still runs and is green (so is `test`), and its summary says why. A push to main has no audit (the pull request already had one). The nightly run and a manual run check all pages. Every run writes one line into the job summary of `phone-audit` and, for a PR, into the comment ("Checked: ..."): `4 of 68 views: /r/:repo/deploy`, `all pages: web/src/index.css changed`, `no audit: only tests, types or fixtures changed`. A feature folder that another page imports checks only the pages that claim it; the nightly run catches the rest.
+
+**The night.** A red nightly audit opens ONE issue "Phone audit failed last night" (marker `<!-- phone-audit-night -->`, `scripts/phone_audit_night.py`, job `phone-audit-night-issue`) with the failing pages, updated on the next red night (a comment only when the list of pages changes) and closed on the next green one. It is not in `test`'s `needs`, and mifal ignores the checks of a `schedule` run for red main, so it does not pause merging.
+
 The audit runs in four parallel jobs (a matrix, `fail-fast: false`): `phone-audit-run (chromium)` and WebKit in three parts, `phone-audit-run (webkit 1)`,
 `(webkit 2)` and `(webkit 3)` (#1481). WebKit is the slowest check (25 to 35 minutes as one job), so it is split by size, one iPhone size per part (`PHONE_AUDIT_SIZES`: `iphone-closed`, `iphone-open`, `iphone-open-portrait`; the rules' self-test and the fold test run with part 1). Playwright's `--shard` is not used: it cuts the spec into chunks of its listed tests and would leave a part with no audit test, so no report. `web/src/phone-audit-shards.test.ts` lists the tests of an unsplit WebKit run and of each part in `ci.yml` and fails when the parts together are not exactly that list, or a part holds no audit test. Each part should end within 15 minutes and has a limit of 20 (Chromium keeps 40; it takes about 13). Each part uploads its folder as the artifact
 `phone-audit-<chromium|webkit-1|webkit-2|webkit-3>`. The job **`phone-audit`** (the name the Spec review reads, one required check as before) downloads them all,
