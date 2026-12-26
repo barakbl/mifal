@@ -10,7 +10,7 @@ import re
 import shlex
 import tempfile
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,7 +44,7 @@ from .bash_guard import PATH_HINT, UNKNOWN_CWD, command_denial, strip_quoted_her
 from .childenv import masked_markers
 from .context_report import COMPACTION_DROP, estimate_tokens
 from .coder_tip import SYNTHETIC_MODEL
-from . import step_time, usage_limit
+from . import leftovers, step_time, usage_limit
 from .ports import SCHEMA_FAILED, SCHEMA_FAILED_MESSAGE, UNFINISHED_TESTS_SUMMARY, AgentRequest, AgentResult, TraceSink
 from .read_only_shell import is_read_only
 from .roles import DENIED_TOOLS, READ_ONLY_TOOLS, builtin_tools
@@ -650,7 +650,7 @@ def cap_web_command(command: str) -> str:
 
 def bash_check(
     command: str, cwd: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
-    shell_cwd: Path | None = None,
+    shell_cwd: Path | None = None, owns_pid: Callable[[int], bool] | None = None,
 ) -> tuple[str | None, Path | None]:
     """(reason to refuse a shell command or None, the shell's working directory after it: `UNKNOWN_CWD` when unsure).
 
@@ -658,7 +658,9 @@ def bash_check(
     commands, `..` paths are resolved (`bash_guard`), quoted heredoc bodies are data; the text patterns for a named
     `.mifal/prod/`, globs under `.mifal/` and `$PWD/..` still run on what is left."""
     known = None if shell_cwd is UNKNOWN_CWD else (shell_cwd if shell_cwd is not None else cwd)
-    reason, after = command_denial(command, cwd, known.resolve() if known is not None else None, _PROD_DENIAL)
+    reason, after = command_denial(
+        command, cwd, known.resolve() if known is not None else None, _PROD_DENIAL, owns_pid=owns_pid,
+    )
     if reason:
         return reason, None
     scrubbed = strip_quoted_heredocs(command)
@@ -681,9 +683,9 @@ def bash_check(
 
 def bash_denial(
     command: str, cwd: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
-    shell_cwd: Path | None = None,
+    shell_cwd: Path | None = None, owns_pid: Callable[[int], bool] | None = None,
 ) -> str | None:
-    return bash_check(command, cwd, curl_dir, web, shell_cwd)[0]
+    return bash_check(command, cwd, curl_dir, web, shell_cwd, owns_pid)[0]
 
 
 def scratch_dir(step_dir: Path) -> Path:
@@ -720,9 +722,10 @@ def tool_denial(
     tool_name: str, tool_input: dict[str, Any], cwd: Path, read_dirs: Sequence[Path] = (),
     allow_write: Path | None = None, curl_dir: Path | None = None, web: WebAccess | None = None,
     shell_cwd: Path | None = None, open_dirs: Sequence[Path] = (), deny_secrets: bool = False,
+    owns_pid: Callable[[int], bool] | None = None,
 ) -> str | None:
     if tool_name in _SHELL_TOOLS:
-        return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir, web, shell_cwd)
+        return bash_denial(str(tool_input.get("command", "")), cwd, curl_dir, web, shell_cwd, owns_pid)
     if tool_name in _PATH_TOOLS:
         return path_denial(tool_name, tool_input, cwd, read_dirs, allow_write, open_dirs, deny_secrets) or image_denial(
             tool_name, tool_input, cwd, scratch_dir(curl_dir) if curl_dir is not None else None,
@@ -785,6 +788,7 @@ def make_pre_tool_use_hook(
     cwd: Path, read_dirs: Sequence[Path] = (), allow_write: Path | None = None, curl_dir: Path | None = None,
     web: WebAccess | None = None, asker: Any = None, nonomatch: bool = True,
     open_dirs: Sequence[Path] = (), deny_secrets: bool = False, bash_only: str = "", reads_shell: bool = False,
+    owns_pid: Callable[[int], bool] | None = None,
 ) -> Any:
     """A `PreToolUse` hook callback that denies tool calls rejected by `tool_denial`.
 
@@ -800,7 +804,7 @@ def make_pre_tool_use_hook(
 
     def denial(name: str, tool_input: Any, live: WebAccess | None) -> tuple[str | None, Path]:
         if name in _SHELL_TOOLS:
-            return bash_check(str(tool_input.get("command", "")), cwd, curl_dir, live, shell["cwd"])
+            return bash_check(str(tool_input.get("command", "")), cwd, curl_dir, live, shell["cwd"], owns_pid)
         return tool_denial(
             name, tool_input, cwd, read_dirs, allow_write, curl_dir, live, None, open_dirs, deny_secrets,
         ), shell["cwd"]
@@ -813,7 +817,10 @@ def make_pre_tool_use_hook(
             if closed:
                 return _deny(closed)
         live = asker.current() if asker is not None else web  # the hosts allowed since the step started count
-        reason, after = denial(name, tool_input, live)
+        if name in _SHELL_TOOLS and "kill" in str(tool_input.get("command", "")):
+            reason, after = await asyncio.to_thread(denial, name, tool_input, live)  # `owns_pid` reads the process table
+        else:
+            reason, after = denial(name, tool_input, live)
         if asker is not None and live is not None and live.ask and not live.open:
             for _ in range(_MAX_ASKS):  # a command may name several hosts: ask for each in turn
                 host = _web.refused_host(reason) if reason else None
@@ -1185,7 +1192,7 @@ def _host_kwargs(req: AgentRequest) -> dict[str, Any]:
         denied = list(dict.fromkeys([*denied, *_WEB_TOOLS]))
         hook = HookMatcher(matcher=".*", hooks=[doors.make_hook()])
     else:
-        hook = HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only, reads_shell="Bash" not in req.tools and set(READ_ONLY_TOOLS) <= set(req.tools))], timeout=_hook_timeout(req))
+        hook = HookMatcher(matcher=_HOOK_MATCHER, hooks=[make_pre_tool_use_hook(req.cwd, read_dirs, plan_path, req.step_dir, web, req.web_asker, nonomatch="Bash" in req.tools, open_dirs=req.open_dirs, deny_secrets=req.deny_secrets, bash_only=req.bash_only, reads_shell="Bash" not in req.tools and set(READ_ONLY_TOOLS) <= set(req.tools), owns_pid=_owns_pid(req))], timeout=_hook_timeout(req))
     return dict(
         # Claude Code's own system prompt (tool use, editing and git conventions) + the agent's instructions
         system_prompt={"type": "preset", "preset": "claude_code", "append": req.system_prompt},
@@ -1207,6 +1214,15 @@ def _host_kwargs(req: AgentRequest) -> dict[str, Any]:
         output_format={"type": "json_schema", "schema": req.output_schema} if req.output_schema else None,
         resume=req.resume_session,
     )
+
+
+def _owns_pid(req: AgentRequest) -> Callable[[int], bool]:
+    """#1490: the guard's question "may this agent signal this pid?", answered from the step's mark in `req.env`. A request
+    without the mark (a Lab or chat agent) owns no program: a `kill` of a number is refused."""
+    run, step, root = (req.env.get(name) for name in (leftovers.RUN_VAR, leftovers.STEP_VAR, leftovers.ROOT_VAR))
+    if not (run and step and root):
+        return lambda pid: not leftovers._exists(pid)
+    return leftovers.owns_pid_for(run, step, root)
 
 
 def _hooks(pre: Any, req: AgentRequest) -> dict[str, Any]:
@@ -1269,6 +1285,8 @@ class _State:
     output_schema: Any = None
     #: #1405: the step's time watch: it hears the session id at once and every trace entry
     watch: Any = None
+    #: #1490: the exit code of the agent's process, read after an error result that nobody asked for
+    exit_code: int | None = None
 
     def awaited(self) -> list[str]:
         """Labels of the open background tasks the step waits for: moved by the shell limit, or running tests. A Monitor
@@ -1322,6 +1340,77 @@ def image_media_type(path: Path) -> str:
     return IMAGE_TYPES.get(path.suffix.lower(), "image/png")
 
 
+#: #1490: exit codes of a process that a signal ended, as a shell reports them (128 + n) or as `asyncio` does (-n)
+_SIGNAL_EXITS = {129: 1, 130: 2, 137: 9, 143: 15, -2: 2, -9: 9, -15: 15}
+_EXIT_CODE_RE = re.compile(r"exit code:? (-?\d+)")
+
+
+def signal_of_exit_code(code: int | None) -> int | None:
+    """The signal (1, 2, 9, 15) that an exit code stands for, else None. `-1` is the SDK's "unknown", not SIGHUP."""
+    return _SIGNAL_EXITS.get(code) if code is not None else None
+
+
+def killed_by(exc: BaseException) -> int | None:
+    """The signal behind an SDK failure: the `exit_code` of a `ProcessError`, or the one in the text of a `CLIConnectionError`
+    ("Cannot write to terminated process (exit code: 143)"), looking at the cause chain too."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        code = getattr(cur, "exit_code", None)
+        if not isinstance(code, int):
+            m = _EXIT_CODE_RE.search(str(cur))
+            code = int(m.group(1)) if m else None
+        if signal_of_exit_code(code) is not None:
+            return signal_of_exit_code(code)
+        cur = cur.__cause__ or cur.__context__
+    return None
+
+
+async def _exit_code_of(client: ClaudeSDKClient, wait_s: float = 2.0) -> int | None:
+    """The exit code of the agent's CLI, when it ends within `wait_s` (the SDK keeps the process in a private field)."""
+    process = getattr(getattr(client, "_transport", None), "_process", None)
+    if process is None:
+        return None
+    try:
+        return await asyncio.wait_for(asyncio.shield(process.wait()), timeout=wait_s)
+    except (asyncio.TimeoutError, Exception):  # noqa: BLE001 - nothing to read: the result stands as it is
+        return getattr(process, "returncode", None)
+
+
+def move_instructions(options: ClaudeAgentOptions, step_dir: Path) -> Path | None:
+    """#1490: take the agent's instructions off the command line. The SDK passes `system_prompt` as an argument of the CLI,
+    where `pgrep -f` and `pkill -f` read it: a search for the words of a brief ("playwright test") then matches every agent
+    whose brief holds them. The text goes to a private file in the step's folder and the CLI reads it (`--append-system-prompt-file`
+    for the preset, `--system-prompt-file` for a box agent). Returns the file, which the caller removes; None for no text."""
+    sp = options.system_prompt
+    if isinstance(sp, dict) and sp.get("type") == "preset":
+        text = sp.get("append") or ""
+    elif isinstance(sp, str):
+        text = sp
+    else:
+        return None
+    if not text:
+        if isinstance(sp, dict):
+            options.system_prompt = {k: v for k, v in sp.items() if k != "append"}  # type: ignore[assignment]
+        return None
+    step_dir.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix="instructions-", suffix=".md", dir=step_dir)  # mode 0600
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    if isinstance(sp, dict):
+        options.system_prompt = {k: v for k, v in sp.items() if k != "append"}  # type: ignore[assignment]
+        options.extra_args = {**options.extra_args, "append-system-prompt-file": str(path)}
+    else:
+        options.system_prompt = {"type": "file", "path": str(path)}
+    return path
+
+
 def _prompt_input(req: AgentRequest) -> Any:
     """The prompt as text, or (#612) a streaming user message with the images attached as base64 blocks. An image that
     cannot be read is left out (its path is in the prompt text); with none left the prompt is plain text."""
@@ -1365,10 +1454,22 @@ class SdkAgentRunner:
         return result
 
     async def _run(self, req: AgentRequest, on_trace: TraceSink) -> AgentResult:
+        options = build_options(req)
+        try:
+            path = move_instructions(options, req.step_dir)
+        except OSError as e:
+            return AgentResult(status="error", error=f"Could not write the agent's instructions: {e}", model=req.model)
+        try:
+            return await self._session(req, on_trace, options)
+        finally:
+            if path is not None:
+                path.unlink(missing_ok=True)
+
+    async def _session(self, req: AgentRequest, on_trace: TraceSink, options: ClaudeAgentOptions) -> AgentResult:
         started = time.monotonic()
         mapper = TraceMapper()
         on_trace(mapper.prompt_entry(req.system_prompt, req.prompt, req.model, req.tools))
-        client = ClaudeSDKClient(build_options(req))
+        client = ClaudeSDKClient(options)
         state = _State(box=req.box, output_schema=req.output_schema, watch=req.time)
         if req.time is not None:  # #1405: the watch hears what the agent does (the check reads it)
             inner = on_trace
@@ -1394,7 +1495,7 @@ class SdkAgentRunner:
                 await asyncio.shield(driver)
             raise
         except Exception as e:  # SDK or CLI failure
-            return self._fail(exception_message(e, state.last_tool), on_trace, started, state)
+            return self._fail(exception_message(e, state.last_tool), on_trace, started, state, killed_by(e))
 
     async def _drive(
         self, client: ClaudeSDKClient, req: AgentRequest, mapper: TraceMapper, on_trace: TraceSink, state: _State
@@ -1412,6 +1513,8 @@ class SdkAgentRunner:
                 async for msg in client.receive_messages():
                     if self._see(msg, mapper, on_trace, state) and (msg.is_error or not state.awaited()):
                         break  # an error result (usage limit, max turns, abort) ends the step whatever still runs
+            if state.results and state.results[-1].subtype == "error_during_execution":
+                state.exit_code = await _exit_code_of(client)  # #1490: a signal ended the CLI, and nobody asked for it
             return state.results[-1] if state.results else None
         finally:
             with contextlib.suppress(BaseException):
@@ -1510,6 +1613,7 @@ class SdkAgentRunner:
             result.error = f"Agent hit its {what}"
         elif result.status == "error":
             on_trace(TraceEntry(seq=0, ts="", kind="error", text=result.error))
+            result.killed_by = signal_of_exit_code(state.exit_code)
         result.duration_ms = result.duration_ms or int((time.monotonic() - started) * 1000)
         result.billing = state.billing
         result.session = state.session()
@@ -1526,7 +1630,9 @@ class SdkAgentRunner:
             seq=0, ts="", kind="system", text=UNFINISHED_TESTS_TEXT, data={"unfinished_tests": labels},
         ))
 
-    def _fail(self, message: str, on_trace: TraceSink, started: float, state: _State) -> AgentResult:
+    def _fail(
+        self, message: str, on_trace: TraceSink, started: float, state: _State, signalled: int | None = None,
+    ) -> AgentResult:
         on_trace(TraceEntry(seq=0, ts="", kind="error", text=message))
         if usage_limit.is_usage_limit(message):  # the SDK or CLI raised the limit instead of returning a result
             return AgentResult(
@@ -1537,6 +1643,7 @@ class SdkAgentRunner:
         return AgentResult(
             status="error", error=message, text=state.last_text, model=state.model,
             duration_ms=int((time.monotonic() - started) * 1000), billing=state.billing, session=state.session(),
+            session_id=(state.init or {}).get("session_id"), killed_by=signalled,
         )
 
     @staticmethod

@@ -430,6 +430,7 @@ def _card_verify(record: RunRecord) -> CardVerify | None:
             without_sandbox=sb.without_sandbox), awaiting_approval=info.awaiting_approval,
         release=info.release, url=info.url, sha=info.sha, error=record.error, toggle=info.toggle,
         recovery=info.recovery, rolled_back_to=info.rolled_back_to, revert_pr=info.revert_pr, fix_seq=info.fix_seq,
+        wait_for=info.wait_for, deploy_tickets=list(info.deploy_tickets), live_note=info.live_note,
     )
 
 
@@ -919,6 +920,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
     _flag_dependency_loops(cards, issues, status.repo)
     _flag_overlaps(cards, overlap_of)
+    carried = getattr(getattr(runtime, "stack", None), "carried_from", None) or {}
+    for c in cards:
+        c.carried_from = carried.get(c.number)
     if umbrellas_on:
         _flag_inspector_suggestions(cards, engine)
         _flag_umbrella_mode(cards, integrated)

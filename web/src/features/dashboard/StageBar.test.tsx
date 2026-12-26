@@ -21,6 +21,23 @@ beforeEach(() => {
 
 const open = () => renderApp(<DashboardPage />, { path: '/dashboard', route: '/dashboard' })
 
+describe('merge stages on a touch screen', () => {
+  it('is one button for the whole bar, and the steps only colour it', async () => {
+    window.matchMedia = ((q: string) => ({
+      matches: q === '(pointer: coarse)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    })) as unknown as typeof window.matchMedia
+    m.getDashboard.mockResolvedValue(makeDashboard({ lanes: [makeLane({ stages: [makeStage({ run_seq: 1 })] })] }))
+    const { router } = open()
+    const bar = await screen.findByTestId('stage-bar')
+    expect(within(bar).getAllByRole('button')).toHaveLength(1)
+    expect(bar.className).toContain('h-11')
+    expect(bar.className).toContain('min-w-11')
+    expect(within(bar).getAllByTestId('stage-step').length).toBeGreaterThan(1)
+    await userEvent.click(within(bar).getByTestId('stage-open'))
+    expect(router.state.location.hash).toBe('#merge')
+  })
+})
+
 describe('merge stages on the timeline', () => {
   it('draws each stage after the run with its steps, and the tooltip shows the step, its duration and detail', async () => {
     const failed = makeStage({

@@ -20,10 +20,10 @@ from sqlmodel import Session, col, select
 
 from .runtime.states import is_failed_or_interrupted
 from . import merge_manager as mm
-from . import merge_hold, risk_diff
+from . import blind_pick, merge_hold, risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import ChallengeRow, IssueRow, RunRow, SettingRow
-from .runtime import integration
+from .runtime import integration, killed_outside
 from .runtime.runindex import RunIndex, is_review_run, latest_runs
 from .schemas import (
     AttentionChallenger,
@@ -179,7 +179,19 @@ def _hold_text(view: MergeView, ctx: RepoContext, number: int, run: RunRow, stag
     return merge_hold.text(_hold_facts(view, ctx, number, run, stage), fallback)
 
 
-def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+def _deaths(ctx: RepoContext) -> list[Any]:
+    """The agents of this repo that were stopped from outside (#1490), marked with the repo's id."""
+    from dataclasses import replace
+
+    return [replace(d, repo=ctx.id) for d in killed_outside.load(ctx.project.mifal_dir / "runtime")]
+
+
+def _ticket_items(ctx: RepoContext, name: str, grouped: set[tuple[str, str, int]] | None = None) -> list[AttentionItem]:
+    """`grouped`: (repo, ticket, seq) of the runs that failed inside an "agents stopped from outside" card (#1490); they get no
+    "run failed" card of their own. None: read this repo's own deaths."""
+    if grouped is None:
+        grouped = killed_outside.grouped_runs(_deaths(ctx))
+    own_deaths = _deaths(ctx)
     latest, issues = _latest_runs(ctx)
     view = MergeView(ctx)
     index = RunIndex(ctx.project, ctx.engine)
@@ -206,9 +218,13 @@ def _ticket_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
             question = _question(index, run, base, run_link)
             if question is not None:
                 out.append(question)
+        elif is_failed_or_interrupted(status) and (ctx.id, run.ticket, run.seq) in grouped:
+            continue  # one card says it for all the agents that were stopped together
         elif is_failed_or_interrupted(status):
             what = "failed" if status == "failed" else "was interrupted and not resumed"
             reason = (run.error_reason or "").strip()
+            if reason == "killed_outside":  # #1490: in words, with the command that probably did it
+                reason = killed_outside.failure_text(own_deaths, run.ticket, run.seq)
             out.append(AttentionItem(
                 id=_id("run_failed", ctx.id, number, run.seq), kind="run_failed", since=run.finished_at or run.started_at,
                 summary=f"Run {run.seq} {what}" + (f": {reason}" if reason else ""),
@@ -435,6 +451,7 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
     kind: Literal["question", "environment"] = "question"
     summary = f"Run {run.seq} waits for your answer"
     questions: list[Any] = []
+    look_at_picks = False
     try:
         record = index.load(run.ticket, run.seq)
     except (FileNotFoundError, ValueError):
@@ -446,7 +463,10 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
         if step is not None:
             review_kind = step.review.kind if step.review is not None else None
             if review_kind == "questions" and step.review is not None:
-                questions = list(step.review.question_items)  # #1474: the Inbox shows them
+                shown = blind_pick.redact_review(step.review, page=False) or step.review  # #1473: no pick before the owner's
+                questions = list(shown.question_items)  # #1474: the Inbox shows them
+                if step.review.picks is not None and step.review.picks.state == "compare":
+                    look_at_picks = True
             if review_kind in ("web_access", "more_time"):
                 return None
             if step.node_name == "Environment problem" or review_kind == "environment":
@@ -455,6 +475,8 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
             else:
                 phrase = _REVIEW_PHRASE.get(review_kind or "")
                 summary = f'Run {run.seq} waits for you at "{step.node_name}"' + (f": {phrase}" if phrase else "")
+                if look_at_picks:  # #1473: the first picks are kept; the run waits for the second screen
+                    summary = f"Run {run.seq}: Look at mifal's picks"
     return AttentionItem(
         id=_id(kind, base["repo"], base["issue_number"], run.seq, step_id), kind=kind, since=since, summary=summary,
         action="answer" if kind == "question" else "fix_environment", link=link, questions=questions, **base,
@@ -888,12 +910,14 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
     for row in rows:
         event = store.get_event(ctx.engine, row.last_decision_id)
         data = store.data_of(event) if event is not None else {}
+        if row.kind in REVIEW_KINDS and row.ticket is not None and ctx.runtime is not None:  # #1473: no recommendation before the owner's pick
+            data = blind_pick.manager_data(data, row.summary, ctx.runtime.index.latest_for_issue(row.ticket))
         options = data.get("options")
-        if row.kind == store.DIGEST_KIND:  # the daily digest: only text, the owner dismisses it
+        if row.kind in store.TEXT_KINDS:  # the daily digest, a finished watch: only text, the owner dismisses it
             keys.add(row.key)
             out.append(AttentionItem(
                 id=_id("manager", row.key, row.last_decision_id), kind="manager", repo=ctx.id, repo_name=name,
-                title="Manager digest", since=row.first_seen, summary=row.summary, action="manager_apply",
+                title="Manager digest" if row.kind == store.DIGEST_KIND else "Cause watch", since=row.first_seen, summary=row.summary, action="manager_apply",
                 link=repo_link(ctx.id, "/manager"), problem_key=row.key,
             ))
             continue
@@ -928,13 +952,14 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
 
 def build_repo(
     hub: Hub, ctx: RepoContext, name: str, github: str | None, raw: bool = False,
+    grouped: set[tuple[str, str, int]] | None = None,
 ) -> list[AttentionItem]:
     """One open repo's items. A broken source is logged and skipped: it must not hide the others.
 
     `raw` is the plain list the board manager's detectors read: no `manager` items, and no plain item hidden. The
     displayed list shows a manager item instead of the plain item of the same cause."""
     out: list[AttentionItem] = []
-    for label, fn in (("tickets", lambda: _ticket_items(ctx, name)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("design checks", lambda: _design_check_items(ctx, name)), ("author ok", lambda: _author_ok_items(ctx, name)),
+    for label, fn in (("tickets", lambda: _ticket_items(ctx, name, set() if raw else grouped)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("design checks", lambda: _design_check_items(ctx, name)), ("author ok", lambda: _author_ok_items(ctx, name)),
                       ("tip compare", lambda: _tip_compare_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
                       ("setup", lambda: _setup_items(ctx, name)),
                       ("base", lambda: _base_items(ctx, name)),
@@ -989,6 +1014,8 @@ def build(hub: Hub, repo: str | None = None) -> AttentionList:
     from .settings import load_repo_settings
 
     items: list[AttentionItem] = []
+    deaths = _all_deaths(hub)
+    grouped = killed_outside.grouped_runs(deaths)
     for row in hub._rows():  # noqa: SLF001
         if repo is not None and row.id != repo:
             continue
@@ -1005,12 +1032,44 @@ def build(hub: Hub, repo: str | None = None) -> AttentionList:
             github = load_repo_settings(ctx.project).repo or row.github
         except Exception:
             github = row.github
-        items.extend(build_repo(hub, ctx, row.name, github))
+        items.extend(build_repo(hub, ctx, row.name, github, grouped=grouped))
     limit = _usage_limit_item(hub, items, repo)
     if limit is not None:
         items.append(limit)
+    items.extend(_killed_items(hub, deaths, repo))
     items.sort(key=_sort_key)
     return AttentionList(items=items, counts=count(items))
+
+
+def _all_deaths(hub: Hub) -> list[Any]:
+    """The agents stopped from outside, of every open repo."""
+    out: list[Any] = []
+    for row in hub._rows():  # noqa: SLF001
+        ctx = hub._contexts.get(row.id)  # noqa: SLF001
+        if ctx is None or hub._state_of(row)[0] != "ok":  # noqa: SLF001
+            continue
+        try:
+            out.extend(_deaths(ctx))
+        except Exception:
+            log.exception("attention: could not read the stopped agents of repo %s", row.id, extra={"repo": row.id})
+    return out
+
+
+def _killed_items(hub: Hub, deaths: list[Any], repo: str | None) -> list[AttentionItem]:
+    """#1490: the agents of several steps stopped from outside within 10 seconds are one card, on the repo of the first one."""
+    names = {r.id: r.name for r in hub._rows()}  # noqa: SLF001
+    out: list[AttentionItem] = []
+    for inc in killed_outside.incidents(deaths):
+        home = inc.deaths[0].repo
+        if repo is not None and repo not in {d.repo for d in inc.deaths}:
+            continue
+        home = repo or home
+        out.append(AttentionItem(
+            id=_id("agents_killed", inc.id()), kind="agents_killed", repo=home, repo_name=names.get(home, home),
+            title=killed_outside.title(inc), since=inc.since(), summary=killed_outside.summary(inc), action="open_board",
+            link=repo_link(home, ""),
+        ))
+    return out
 
 
 def _usage_limit_item(hub: Hub, items: list[AttentionItem], repo: str | None) -> AttentionItem | None:

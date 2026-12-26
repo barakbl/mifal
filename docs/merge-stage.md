@@ -29,6 +29,10 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
   Once the base PR has merged the card says "#n merged: moving onto main". If that move conflicts (or its tests
   fail), the stack is cleared and a `conflict` Fix run starts with the conflicted files and the base in its note, once
   per main commit. When no Fix can start, the card is Can't merge: "moving onto main conflicts in ...", with Send back.
+  A PR that still carries the commits of a merged blocker (a squash merge leaves them behind, they conflict with the new
+  ones) is repaired with `mifal issue rebase N` or the card's "Rebase onto main" (#1489): the carried commits are dropped, the
+  targeted tests run, the branch is pushed with a lease and the PR retargeted. A run without a CI step moves onto the base
+  branch before its PR opens, so it never gets there.
 - **What the turn does,** holding the line until it ends: rebase onto `origin/<base>` (the Coder resolves conflicts);
   the targeted tests, when the rebase brought in new base commits (with the "Fix after rebase" Coder rounds); push;
   wait for CI (`required_checks`); merge. mifal sets the squash (and merge-commit) title itself to `<PR title> (#n)`,
@@ -39,7 +43,7 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
   The branch's own commits are named `mifal(#n): <ticket title>` (at most 72 characters, the `mifal(#n):` prefix is what
   stacking reads) with the step in the commit body ("Coder, step 04 (round 1)", "Final changes before delivery",
   "Design <ref>"). The `(#n)` suffix is what "which PR moved the base" reads. The turn ends at the merge. On a board with a Prod verify node it ends after
-  Verifying (`docs/prod.md`): the merged PR keeps the turn until its verify run is over (`Runtime.verify_turns`).
+  Verifying (`docs/prod.md`): the merged PR keeps the turn while its verify run is queued or running (`Runtime.verify_turns`); a verify run that waits for a person (the Ask approval, a sandbox question) gives the turn back, so the next PRs merge and join the Deploy all merged group. A running deploy or smoke test holds the line for everyone, whoever merged last.
 - **Failing tests in the turn.** Failed targeted tests are rerun once (only the failed tests when their ids can be read
   from the output); a pass is recorded as a flake. A failing CI test job is rerun once per head (`CiRecovery`). If they
   still fail, the PR leaves the line to **Fix** (the Coder gets the failure: `checks_feedback`, or `tests` / `conflict`

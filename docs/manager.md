@@ -47,7 +47,10 @@ sweep is logged and the loop goes on. After a sweep the loop asks the agent abou
 | `runaway_process` | a process an agent step started (#487), re-parented to pid 1 (it runs on its own, outside the agent's tool call), using at least 50% CPU for 3 minutes while the step still runs. One problem per pid, with the ticket, step, pid, shortened command, CPU and run time. No model call: the decision is canned, `stop_processes` recommended. `stop_processes` is `auto` by default. |
 | `stuck_step` | a step running longer than 3x its usual duration (median of the last 5 finished runs of the step, the one number the summary and the brief both show) and at least 20 minutes. A step that waits for the **baseline** of the base branch (its own tests finished) or for a **check slot**, and whose wait is progressing, is not stuck. It is raised when the wait stopped moving (the baseline shows no new result for 20 minutes, a slot wait of 90 minutes) or passed its limit (the baseline: 75 minutes), and then carries `detail.waiting`. A running Tests step whose counts have not moved for 10 minutes also raises a `stuck_step` (key suffix `stalled`) naming the current test (#836) |
 | `idle_card` | a card Ready for over 2 hours with free slots and no run, or a card waiting for the owner over 12 hours |
-| `loop` | the same check failing with the same test ids 3 times in one run, or the same failure reason on 2 consecutive runs of a ticket |
+| `loop` | the same check failing with the same test ids 3 times in one run (a local check), or the same failure reason on 2 consecutive runs of a ticket. A **circle** (#1486, "Causes, tickets and the watch") is also a `loop`: the same GitHub job red in two rounds of a ticket, with or without test ids (progress in the ids is not a circle); CI out of time twice; the same review finding in a later round while no Coder change touched its file; a Coder round with no code change followed by another round |
+| `no_progress` | tickets are running, but nothing has merged for longer than usual for this repo: at least 2 hours and 3 times the usual gap (the median of the work time between merges over 14 days; at least 3 gaps). Only time with an agent or check step running counts, so a night without runs, or a wait for the owner, does not. Not while Claude's usage limit is in effect |
+| `slow_check` | a CI job of the base branch takes at least 50 % and 5 minutes longer than two weeks ago (the median of the newest 3 commits against the commits 10 to 18 days old, at least 3). It names the job, the old and the new time and the commit it got slower from. Jobs that got slow at the same commit are one cause |
+| `cause_watch` | a text-only Inbox item: "The cause of #N did not come back in 14 days" (see "Causes, tickets and the watch") |
 
 Each problem has a **cause key**: a hash of kind, ticket, run, head sha and failing ids. The same cause gives the same
 key on every sweep. A problem whose cause is gone becomes `resolved`.
@@ -165,7 +168,7 @@ description for the prompt, an `undo` when one is possible, and a call to code t
 * Board: `pause_run` and `replan` are the umbrella inspector's other two actions (#829, see "Pause and re-plan suggestions" in `workflows.md`). Like `note_sibling` they are not problem-driven and never offered to the manager agent, but their default level is **`suggest`**: the inspector only suggests, the owner approves. A suggestion is a problem of kind `inspector` in the manager store (key `inspector:<umbrella>:<pause|replan>:<sibling>:<hash of the cause>`, state `waiting_owner`) with one decision event whose only option is the action, with the reason and the evidence as its analysis. So it uses the same rails as every suggestion: the attention list and the Inbox (a `manager` item, shown even while the board manager itself is off, because the umbrellas toggle is the gate), the Telegram buttons, `apply` (logs `owner_choice` with the reason, the evidence and the Undo data, and writes the brain note), Dismiss (`ignored`, logged), Undo, and the "always do this automatically" offer after repeated approvals of the same kind. `pause_run` Undo lifts the pause. `replan` Undo cancels the new run while it has not started (and closes a follow-up ticket); a run that was stopped at a step boundary cannot be put back. Level `auto` runs the action at once (an `action` event with `why` and the evidence); `off` drops the suggestion. **No repeat:** the problem row stays after Dismiss or approval, so the inspector never suggests the same cause (same umbrella, kind, sibling and normalised cause) again.
 * Board: `run_as_one` is the umbrella inspector's third action (#830, "Run as one" in `workflows.md`): same rails and default level (`suggest`) as `pause_run`; the key is `inspector:<umbrella>:run_as_one` (one per umbrella). Approving creates `mifal/umbrella-N` and switches the mode; Undo goes back to separate runs while no sub-PR has merged into the branch.
 * Board: `cancel_run`, `park` (to its workflow's Backlog; cancels the active run, and a return starts a new run from the Planner), `reorder_ready(before)`, `reorder_merge_line(before)`, `close_issue(reason)`.
-* Follow-up: `open_ticket(title, body)`, `change_setting(key, value)`. Only `max_concurrent`, `max_concurrent_checks`
+* Follow-up: `open_ticket(title, body)`, `open_cause_ticket(title, body)` (a cause card's own ticket, written by code: the owner's click only, never offered to the agent and never `auto`, like `mark_reviewed`; it opens one ticket per cause), `change_setting(key, value)`. Only `max_concurrent`, `max_concurrent_checks`
   (a machine-wide setting), `local_tests` and `merge_tests` may be changed; any other key is refused (409).
 * Questions: `draft_answer(text)` (logs a `draft` event) and `answer(text)`. For a **product or design question**
   (`question`: planner questions, ticket changed, overlap) the manager drafts the answer: the inbox item shows
@@ -439,6 +442,34 @@ on Linux, `ps eww` on macOS; the current user's processes only).
 - The brief of a problem about a running step lists the step's marked processes (pid, parent, run time, CPU, command) next to the
   machine load, so "busy running tests", "waiting on a hung command" and "burning CPU" can be told apart.
 
+### An agent stops only what it started (#1490)
+
+On 25 Dec 2026 one Coder ran `pkill -f "playwright test"`; the instructions of every agent of the repo held "run `npx playwright
+test` as it is" on the command line of its `claude` process, so the search matched all of them and four other runs failed with
+exit code 143. Four layers keep it from happening again:
+
+- **The Bash guard** (`runtime/stop_guard.py`, called from `bash_guard.command_denial` at every depth: `sh -c`, `eval`, `trap`,
+  `xargs`) refuses `pkill`, `killall`, `skill`, `fuser -k`, `fkill`, `kill-port`, `kill -1`, `kill 0`, a negative number, and
+  `kill` of a number that comes from a search (`$(pgrep ...)`, `lsof`, `ps`, a loop variable, backticks). `kill` of a job (`%1`),
+  of `$!`, of `$(jobs -p)` and of a number of a program of the agent's own step stays allowed (`leftovers.owns_pid_for`). The
+  refusal says what to do instead.
+- **`mifal agent stop [NAME]`** (`cli_agent.py`) stops programs of the own step only, by the mark above and the process tree:
+  SIGTERM, SIGKILL after 3 s. Never an agent (a marked process whose parent is the server), never the command's own parents.
+  Without a name it lists them. `--dry-run` signals nothing; `--json` prints `{schema, ok, step, dry_run, programs, stopped}`.
+  Exit 2 outside an agent step, 4 nothing matches, 5 (`not_yours`) the match belongs to another step.
+- **No instructions on the command line.** `agent_sdk.move_instructions` writes the system prompt to a `0600` file in the step's
+  folder (`--append-system-prompt-file`, or `--system-prompt-file` for a box agent) and removes it when the session ends. The
+  process list shows only the repo, ticket and step.
+- **Being stopped is not the ticket's fault.** When the agent's process ends by SIGHUP, SIGINT, SIGKILL or SIGTERM and mifal did
+  not send it (not a cancel, not a time limit, not `leftovers.stop` of the step, not the service stopping), the reason is
+  `killed_outside`, not `step_error`. The step continues once, in place, with its session and its uncommitted work (a fresh start
+  with the full brief when there is no session). The second time the run fails with `killed_outside`. Deaths are kept per repo
+  (`runtime/killed_outside.json`, the last 100) with the command found in the agents' shell commands of the last minute
+  (`runtime/killed_outside.py`); two or more agents within 10 seconds are one `agents_killed` card (`docs/attention.md`).
+  The merge stage's Coder (resolve conflicts, fix tests after the rebase) follows the same rules: its programs carry the mark
+  with the step id `merge-coder`, its prompt has the stop rule, it continues once, and the second time the stage fails as an
+  `error` titled "an agent was stopped from outside twice" (not as a conflict or failing tests: that would send the ticket back).
+
 ## Actions apply to run states (#495)
 
 Every action in the catalog says which states of the ticket's latest run it accepts (`applies_to`, next to the action in `runtime/manager/actions.py`). The brief names the run's state and lists only the actions that apply. After the model answers, options whose action does not apply are dropped, `recommended` moves to the next valid option, and a `warning` manager event (and run event) names what was dropped. When no option is left the problem stays a plain item. `close_issue` on a queued, running or waiting run cancels it first, then closes. If an apply is refused because the state changed in between, the event says why and the problem goes back to `open`, so the manager asks again with the state as it is now.
@@ -453,3 +484,69 @@ A run that waits for a person shows one card, in the Inbox (`manager` item) and 
 A PR the merge manager holds for the owner is one problem from the hold until it merges or the owner marks it. `merge_failed` (a failed stage that ended in "review before merging") and `needs_review` share one cause key (`detect.attention_cause_key`), so a PR that moves between the two is the same problem: `store.upsert_problem` changes its kind in place, logs "Moved from X to Y" and decides it again; it is never closed as "Cause gone".
 
 The attention item, the brief ("The merge" section) and the inbox and Telegram line carry the stage's reason, the run that replaced the PR's head with both heads, that run's reviews and CI, and the PRs stacked behind it (`merge_hold.py`). When the PR was replaced by a run whose own reviews all approved and whose CI passed, the decision is made without a model call and recommends **Mark reviewed**: the owner's click. Telegram pushes the item once the hold is 5 minutes old (`notify.HOLD_NOTIFY_AFTER_S`).
+
+## Causes, tickets and the watch (#1486)
+
+On 25 Dec 2026 nothing merged for more than three hours although four tickets were running, and nobody was told: the circles
+had no shape the old `loop` detector knew (an audit with no test ids, a finding repeated in four rounds). The detectors
+below use **no model**; the search for the cause stays inside the daily budget.
+
+**Signals.** `circles.py` reads the run records of each open ticket whose latest run has not delivered; `standstill.py` and
+`check_times.py` read the whole line. Each returns signals: a signature, the rounds, what the later rounds cost (minutes of agent and
+check work) and the evidence (steps, files, run links).
+
+* *The same CI job twice.* The failed GitHub CI rounds of a ticket after its last passed one (a resumed run carries earlier steps
+  over: counted once). Jobs come from `failed_jobs` of the step's `result.json`, without the gathering jobs of the repo's
+  workflows (`needs` and `if: always()`). Two red rounds match on the job's full name, else on its name without the `(...)`
+  part. **Progress is not a circle:** both rounds name their failing tests, the names are at least as many as the red real
+  jobs, and they are all new or a strict subset of the round before. Every round is compared with every earlier one, so a job
+  that is red in rounds one and three (and green in two) is a circle too; rounds before the last passed CI are not read. Signature `test:<id>` when the same test is red twice,
+  else `job:<name>`. A single red round whose ids do not explain its jobs gives a *once* signal: it raises nothing alone, but
+  joins a cause with the same signature ("also hit").
+* *Out of time twice:* `timeout:ci` (the CI summary says it did not finish) and `timeout:<node>` for a local check.
+* *The same finding again:* the same reviewer raises it in a later round (the matching of `finding_outcomes`) and no Coder
+  diff in between touches its file. Signature `review:<ticket>:<node>`. This also covers a Coder who answered that it is not right:
+  that answer exists only as prose, and no detector reads it with a model.
+* *An empty Coder round:* a succeeded Coder step with no commit and no diff, followed by another check or review round. It joins
+  the ticket's review circle, else it is `empty:<ticket>`.
+* A ticket whose run waits for a person gives no *new* signal; a signal that already has a card stays. A cancelled run gives none.
+  Circles expire: a review circle counts only while the reviewer's *latest* round still holds the repeated finding, an empty
+  Coder round is dropped once a later Coder round made a commit, and a local check's time-outs are dropped once it passed.
+* *Standstill:* signature `standstill:<last merged PR>`. *Slow check:* `slow:<job>`; the times are recorded from now on, once per
+  base commit, in the merge pass that already reads the checks (settings key `check_times`, 30 days, at most 400 commits; no extra
+  GitHub call), so `slow_check` is blind for about the first 10 days.
+
+**Causes.** `causes.py` groups the signals (settings key `manager_causes`). Equal signatures are one cause; a running ticket that is
+red once with the signature of a confirmed cause joins it. A standstill is **its own cause and card** (it says since when
+nothing has merged and which tickets run), never folded into a circle's card, and it ends with the next merge. One cause is **one problem row** (key = the first signature and an *episode*): one Inbox card and one
+Telegram message, updated while the cause lasts. A cause that returns after 7 days unseen, or after its fix merged, is a new
+episode with a new key, so it is sent again. A cause whose ticket is open and not merged stays the same cause however long it
+is quiet. The decided card's text is built by code from the cause as it is now (what stands still or how the check got slower:
+the job, old and new time, from which commit; the tickets; the cost; "Came back N days after #M merged"), then the cause line,
+then the model's text. It is rewritten, under the same decision, whenever a ticket joins, so nothing is sent again. The problem's `detail` has `cause_card: true`, the tickets, signatures, rounds,
+minutes and evidence. These kinds never run an action by themselves, whatever the levels say (`auto.maybe_auto`).
+
+**Where the cause lies.** The usual decision call, with two more fields: `origin {where, text, evidence[], sure}` with `where`
+one of `ticket`, `checks`, `mifal`, `unknown` (the brief lists the tickets stuck at the same time and the other known causes; the
+prompt says to look in mifal first and that `unknown` is a good answer), and `same_as` (the key of a known cause this one is
+the same as, listed only among causes of the same kind, since a standstill, a slow check and a circle never join: the two join when this answer is the one that is shown, never for a weaker first answer that was escalated, and never
+with a cause whose watch has ended). `mifal` or `checks` without evidence becomes `unknown`; the analysis starts
+with a line made by code (`Cause: mifal (a guess). ...`). Only `wait`, `open_ticket` and `change_setting` are offered to the model.
+With the daily budget used up, or after two invalid answers, a card made by code says "Cause: unknown (the search did not run)"
+and the search runs again, in the same card, once there is budget.
+
+**The ticket.** When the cause is `mifal` or `checks`, code puts **Open a ticket for the cause** first, with a draft written by code
+(redacted like the other texts that leave the machine): what happened, the cause (a guess is marked), the evidence with links,
+what it cost (extra rounds, minutes), and as the first criterion a test that fails with today's code. The card shows the full
+draft; when a second ticket joins, the draft in the stored decision is rewritten (no model call), so what is shown is what is
+opened. One cause is one ticket: a second case is added as **one comment per held-up ticket** on the open ticket, from the
+decision pass (never the sweep), and counted as posted only after GitHub accepted it. Undo closes the ticket. A cause in `mifal`
+seen in a repo that is not mifal's own offers the existing **Report to mifal** (`report_misses`) instead, with no watch; it is
+reported once per cause (the cause then is not decided or offered again).
+
+**The watch.** After the ticket merges, the manager watches for 14 days. A round that *started* after the merge with the
+same signature (or the model's `same_as` on a watched cause) is "Came back N days after #M merged": a new episode and a new
+card. A round that began before the merge ran without the fix and is ignored. After 14 days without it, a text-only item
+"The cause of #M did not come back in 14 days" goes to the Inbox once (kind `cause_watch`, dismissed by the owner); both
+outcomes are in the activity log (`watch` events). A ticket closed without a merge is forgotten, so the cause can raise a card
+again. Finished causes are dropped 90 days after their watch.

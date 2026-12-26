@@ -9,7 +9,7 @@ import { RunVerify } from './RunVerify'
 
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { approveDeploy: vi.fn(), verifyAction: vi.fn(), sandboxDecision: vi.fn() } }
+  return { ...mod, api: { verifyAction: vi.fn(), sandboxDecision: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -33,7 +33,6 @@ function setup(r: RunRecord) {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  m.approveDeploy.mockResolvedValue({})
 })
 
 describe('RunVerify sandbox hold', () => {
@@ -61,11 +60,17 @@ describe('RunVerify', () => {
     expect(screen.queryByTestId('run-approve-deploy')).not.toBeInTheDocument()
   })
 
-  it('Ask mode: waits for the approval and sends it from the run page', async () => {
+  it('Ask mode: a waiting run has no approve button, it says it goes live with the next deploy and links to the button', () => {
     setup(record({ verify: info({ awaiting_approval: true }) }))
-    expect(screen.getByTestId('run-verify-awaiting')).toBeInTheDocument()
-    await userEvent.click(screen.getByTestId('run-approve-deploy'))
-    await waitFor(() => expect(m.approveDeploy).toHaveBeenCalledWith('widgets', '12', 3))
+    expect(screen.getByTestId('run-verify-awaiting')).toHaveTextContent('Goes live with the next deploy')
+    expect(screen.getByTestId('run-verify-deploy-link')).toHaveAttribute('href', '/r/widgets/deploy')
+    expect(screen.queryByTestId('run-approve-deploy')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('run-cancel-deploy')).not.toBeInTheDocument()
+  })
+
+  it('a run that ended because its commit is live says since when', () => {
+    setup(record({ status: 'succeeded', verify: info({ live_note: 'Live since 20 Dec, with release abc1234' }) }))
+    expect(screen.getByTestId('run-verify-live')).toHaveTextContent('Live since 20 Dec, with release abc1234')
   })
 
   it('renders nothing for other run kinds', () => {

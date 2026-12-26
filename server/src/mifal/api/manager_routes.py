@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import Engine
 
-from .. import challenge_effects, challenges, manager_chat, premortem_score
+from .. import blind_pick, challenge_effects, challenges, manager_chat, premortem_score
 from ..db import ManagerEventRow
 from ..run_chat import RunChatError
 from ..runtime import inspector, integration
@@ -51,7 +50,8 @@ def events(
     `needs_me` (events of problems that wait for the owner); `before_id` gives the next page."""
     engine = ctx_of(request).engine
     rows = store.list_events(engine, limit, kind=kind, ticket=ticket, auto=auto, needs_me=needs_me, before_id=before_id)
-    return [_event(engine, r) for r in rows]
+    ctx = ctx_of(request)
+    return [_event(ctx, r) for r in rows]
 
 
 @router.get("/manager/summary", response_model=list[ManagerDaySummary])
@@ -65,10 +65,15 @@ def summary(request: Request, days: Annotated[int, Query(ge=1, le=digest.MAX_DAY
     return digest.summarize(ctx.engine, now, days)
 
 
-def _event(engine: Engine, row: ManagerEventRow) -> ManagerEvent:
+def _event(ctx: RepoContext, row: ManagerEventRow) -> ManagerEvent:
     """An event as the log shows it. An `action` has no model of its own: it shows the model and cost of the decision it
     came from."""
+    engine = ctx.engine
     data = store.data_of(row)
+    text = row.text
+    if row.ticket is not None and ctx.runtime is not None and row.kind in ("decision", "draft"):  # #1473: no recommendation before the owner's pick
+        problem = store.get_problem(engine, row.problem_key) if row.problem_key else None
+        text, data = blind_pick.manager_event(row.kind, text, data, problem.summary if problem is not None else "", ctx.runtime.index.latest_for_issue(row.ticket))
     if row.kind in ("action", "owner_choice") and isinstance(data.get("decision"), int):
         decision = store.get_event(engine, data["decision"])
         if decision is not None:
@@ -76,7 +81,7 @@ def _event(engine: Engine, row: ManagerEventRow) -> ManagerEvent:
             data.setdefault("model", source.get("model"))
             data.setdefault("cost_usd", source.get("cost_usd"))
     return ManagerEvent(
-        id=row.id or 0, at=row.at, kind=row.kind, problem_key=row.problem_key, ticket=row.ticket, text=row.text,
+        id=row.id or 0, at=row.at, kind=row.kind, problem_key=row.problem_key, ticket=row.ticket, text=text,
         link=row.link, data=data,
     )
 
@@ -267,7 +272,7 @@ async def umbrella_integration_retry(number: int, request: Request) -> ManagerAc
 def _status(ctx: RepoContext) -> ManagerStatus:
     manager = load_manager(ctx.project)
     return ManagerStatus(
-        enabled=manager.enabled, paused=manager.paused, waiting=len([p for p in store.list_problems(ctx.engine, "waiting_owner") if p.kind != store.DIGEST_KIND]),
+        enabled=manager.enabled, paused=manager.paused, waiting=len([p for p in store.list_problems(ctx.engine, "waiting_owner") if p.kind not in store.TEXT_KINDS]),
     )
 
 

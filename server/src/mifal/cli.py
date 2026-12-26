@@ -81,6 +81,9 @@ triage_app = AgentTyper(help="Triage new GitHub issues: pick a board and a prior
 app.add_typer(triage_app, name="triage")
 challenger_app = AgentTyper(help="The Challenger's challenges: list, show, accept, dismiss (talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(challenger_app, name="challenger")
+from .cli_agent import agent_app  # noqa: E402  #1490: `mifal agent stop`
+
+app.add_typer(agent_app, name="agent")
 lab_app = AgentTyper(help="The Lab: locked experiments on old tickets. Plain word and scientific word side by side, e.g. Explore / Trial (exploratory / confirmatory research), the locked plan (pre-registration), looks (interim analyses) (docs/lab.md; talks to a running `mifal serve`).", no_args_is_help=True)
 app.add_typer(lab_app, name="lab")
 
@@ -1382,6 +1385,8 @@ def _issue_call(fn):
                 "the server did not accept the owner key of this home",
                 "run it with the same --home or $MIFAL_HOME as mifal serve (docs/security.md)", EXIT_REFUSED, code="owner_key",
             )
+        if e.status == 422 and e.reason == "confirm":
+            fail(str(e.detail), "add --confirm yes", EXIT_REFUSED, code="confirm")
         if e.status == 409:
             parsed = parse_error_line(str(e.detail))
             if parsed is not None:  # the server's refusal is already in the one-line form: print it as it is
@@ -1450,12 +1455,45 @@ def issue_watch(
     raise typer.Exit(code)
 
 
+def _round_of(client, number: int) -> dict[str, Any] | None:
+    """The answer round of the question the run waits at (#1473), or None when there is none (answer first is off, or the run
+    does not wait): the answer then goes the old way, in one step."""
+    from . import issue_client as ic
+
+    try:
+        return client.get(f"/issues/{number}/review/picks")
+    except ic.ApiError as e:
+        if e.reason in ("no_round", "not_waiting") or e.status == 404:
+            return None
+        raise
+
+
+def _round_post(client, number: int, step: str, body: dict[str, Any]) -> dict[str, Any]:
+    return _issue_call(lambda: client.post(f"/issues/{number}/review/picks/{step}", body))
+
+
+def _print_round(v: dict[str, Any], head: str) -> None:
+    """The round as text: what happened, then every voice's pick, then what is next."""
+    from . import blind_pick
+
+    if cli_json.active():
+        cli_json.emit({"ok": True, "round": v})
+        return
+    lines = [head, *blind_pick.lines_of_view(v)]
+    if v["state"] == "compare":
+        lines.append("Show the owner these picks (one try to convince, no more), then: mifal issue answer N --final [-a ...] (keep their picks, or give the new ones).")
+    typer.echo("\n".join(lines))
+
+
 @issue_app.command("answer")
-@doc(changes="the running server: answers the User review the run waits at", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}", example="mifal issue answer 42 -a \"yes\" --note \"ok\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
+@doc(changes="the running server: answers the User review the run waits at; with answer first on, stores your first picks, then the final ones", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}; with an answer round (--not-sure, or first picks): the picks of mifal and the assistant as text, --json {schema, ok, round{round, state, questions[]}}", example="mifal issue answer 42 -a \"yes\" --note \"ok\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_answer(
     number: IssueArg,
-    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop.')] = None,
+    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop. With answer first on, the first answer stores the owner\'s first picks and shows the picks; send the final ones with --final.')] = None,
     note: Annotated[str, typer.Option("--note", help="A note for the run.")] = "",
+    final: Annotated[bool, typer.Option("--final", help="Send the answers now. After the picks were shown: the final picks (no -a = keep the first ones). In a script: one step, stored as not measured.")] = False,
+    not_sure: Annotated[Optional[str], typer.Option("--not-sure", metavar="QUESTION", help="The owner is not sure about this question (q1, q2, ...): show mifal's pick before the answer. Stored as not sure.")] = None,
+    reason: Annotated[Optional[str], typer.Option("--reason", help="With --not-sure, what made it hard: unclear (I don't understand the question), cant_choose (I understand it, but can't choose), dont_care (it doesn't matter to me).")] = None,
     dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
@@ -1463,15 +1501,110 @@ def issue_answer(
 ) -> None:
     """Answer the User review a run waits at."""
     _refuse_for_agents("answer")
+    if reason is not None and not_sure is None:
+        fail("--reason goes with --not-sure", "mifal issue answer 42 --not-sure q1 --reason unclear", EXIT_USAGE, code="usage")
+    if reason is not None and reason not in ("unclear", "cant_choose", "dont_care"):
+        fail(f"{reason!r} is not a reason", "use unclear, cant_choose or dont_care", EXIT_USAGE, code="usage")
     client = _issue_client(repo, url, home)
     body = {"answers": list(answer or []), "note": note}
     if dry_run:
         return _would_post(client, f"/issues/{number}/review/answer", f"answer the review of #{number}", body)
+    rnd = _issue_call(lambda: _round_of(client, number))
+    if rnd is not None and not_sure is not None:
+        v = _round_post(client, number, "reveal", {"round": rnd["round"], "question": not_sure, "reason": reason})
+        _print_round(v, f"Not sure about {not_sure}: stored as not sure. mifal's pick:")
+        if not cli_json.active():
+            for q in v["questions"]:
+                if q["id"] == not_sure and q["mifal"]:
+                    label = next((o["label"] for o in q["options"] if o["id"] == q["mifal"]["option"]), q["mifal"]["option"])
+                    typer.echo(f"mifal would pick: {label}, because {q['mifal']['why']}" if q["mifal"]["why"] else f"mifal would pick: {label}")
+        return
+    if rnd is not None and rnd["state"] != "sent" and (not final or rnd["state"] == "compare"):
+        ids = [q["id"] for q in rnd["questions"]]
+        from . import ticket_questions
+
+        # "" leaves a question of the ticket (#1128) unanswered on purpose: stored as skipped, so the round can finish
+        picks = [{"question": qid, "text": a} for qid, a in zip(ids, answer or []) if a.strip() or ticket_questions.is_ticket_id(qid)]
+        if final:  # the final picks after the second screen; no -a = keep the first ones
+            v = _round_post(client, number, "final", {"round": rnd["round"], "picks": picks, "note": note})
+            return _print_round(v, "Sent the final answers.")
+        if not picks:
+            fail("give the owner's answers with -a, one per question", "mifal issue answer 42 -a \"...\"", EXIT_USAGE, code="usage")
+        v = _round_post(client, number, "first", {"round": rnd["round"], "picks": picks, "note": note})
+        if v["state"] == "sent":
+            return _print_round(v, "Sent. All picks are the same.")
+        if not any(q["first"] for q in v["questions"]):
+            typer.echo("The first picks are stored. The picks are shown after your own (mifal issue pick N ... or --no-pick).")
+            return
+        return _print_round(v, "The first picks are stored. mifal's picks:")
     summary = _issue_call(lambda: client.post(f"/issues/{number}/review/answer", body))
     if cli_json.active():
         cli_json.emit(_summary_doc(summary))
         return
     typer.echo(f"Answered. {_status_line(summary)}")
+
+
+@issue_app.command("pick")
+@doc(changes="the running server: locks the assistant's own pick for each question of the waiting round (once), or says it gives none, or asks one question again with a new fact", needs="mifal serve running, a run waiting at questions with answer first on; a person's assistant (refused inside a mifal agent)", output="text: when it was locked, then mifal's pick per question (the only place that says it before the owner's first pick); --json: {schema, ok, round{...}}", example="mifal issue pick 42 -a b --why \"It can be undone.\" --catch a=\"Needs a migration.\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (not waiting, no round, already locked)")
+def issue_pick(
+    number: IssueArg,
+    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help="Your pick, one per question in order: an answer's id or label.")] = None,
+    why: Annotated[Optional[list[str]], typer.Option("--why", help="Why, one per question in order (one --why serves all).")] = None,
+    catch: Annotated[Optional[list[str]], typer.Option("--catch", metavar="OPTION=TEXT", help="The catch of an answer if the owner picks it instead of yours (repeatable; locked with your pick).")] = None,
+    no_pick: Annotated[bool, typer.Option("--no-pick", help="You give no pick. Needed before you may read the owner's first picks.")] = False,
+    ask_again: Annotated[Optional[str], typer.Option("--ask-again", metavar="FACT", help="A fact the question did not hold, found after the owner answered: asks the question again with the fact in it. Never use it to convince.")] = None,
+    question: Annotated[str, typer.Option("--question", help="The question (q1, q2, ...): with --ask-again the one to ask again (default the only one); with -a, lock a pick for only this one (a re-asked question).")] = "",
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Lock your own pick before the owner answers (the third voice of a question)."""
+    _refuse_for_agents("pick")
+    modes = [bool(answer), no_pick, ask_again is not None]
+    if sum(modes) != 1:
+        fail("give your picks with -a and --why, or --no-pick, or --ask-again FACT", "mifal issue pick 42 -a b --why \"...\"", EXIT_USAGE, code="usage")
+    client = _issue_client(repo, url, home)
+    if dry_run:
+        return _would_post(client, f"/issues/{number}/review/picks/assistant", f"lock your pick for #{number}", {"picks": list(answer or []), "no_pick": no_pick})
+    rnd = _issue_call(lambda: _round_of(client, number))
+    if rnd is None:
+        fail("this question has no answer round", f"mifal issue status {number}", EXIT_REFUSED, code="no_round")
+    ids = [q["id"] for q in rnd["questions"]]
+    if ask_again is not None:
+        qid = question or (ids[0] if len(ids) == 1 else "")
+        if qid not in ids:
+            fail("say which question with --question", f"mifal issue pick {number} --ask-again \"...\" --question q1", EXIT_USAGE, code="usage")
+        v = _round_post(client, number, "ask-again", {"round": rnd["round"], "question": qid, "fact": ask_again})
+        return _print_round(v, f"Asked {qid} again with the new fact. The earlier round is kept, not counted.")
+    if no_pick:
+        v = _round_post(client, number, "assistant", {"round": rnd["round"], "no_pick": True})
+        return _print_round(v, "You give no pick.")
+    whys = list(why or [])
+    if not whys or len(whys) not in (1, len(answer or [])):
+        fail("give --why for each pick (or one for all)", "mifal issue pick 42 -a b --why \"...\"", EXIT_USAGE, code="usage")
+    catches: dict[str, str] = {}
+    for c in catch or []:
+        key, sep, text = c.partition("=")
+        if not sep or not key.strip() or not text.strip():
+            fail(f"--catch needs OPTION=TEXT, got {c!r}", "mifal issue pick 42 -a b --why \"...\" --catch a=\"...\"", EXIT_USAGE, code="usage")
+        catches[key.strip()] = text.strip()
+    if question:
+        if question not in ids or len(answer or []) != 1:
+            fail("with --question give exactly one -a, for a question of this round", f"mifal issue pick {number} -a b --why \"...\" --question q2", EXIT_USAGE, code="usage")
+        ids = [question]
+    picks = []
+    for i, (qid, a) in enumerate(zip(ids, answer or [])):
+        mine = {k: t for k, t in catches.items() if k in next(q["order"] for q in rnd["questions"] if q["id"] == qid)}
+        picks.append({"question": qid, "option": a, "why": whys[i] if len(whys) > 1 else whys[0], "catches": mine})
+    v = _round_post(client, number, "assistant", {"round": rnd["round"], "picks": picks})
+    if cli_json.active():
+        return _print_round(v, "")
+    typer.echo("Locked. Your pick can't be changed. Show the questions to the owner WITHOUT any pick, and take their answers.")
+    for q in v["questions"]:
+        if q["mifal"]:
+            label = next((o["label"] for o in q["options"] if o["id"] == q["mifal"]["option"]), q["mifal"]["option"])
+            typer.echo(f"{q['id']}: mifal would pick {label}, because {q['mifal']['why']}" if q["mifal"]["why"] else f"{q['id']}: mifal would pick {label}")
 
 
 @issue_app.command("extend")
@@ -1595,6 +1728,59 @@ def issue_send_back(
         cli_json.emit(_summary_doc(summary))
         return
     typer.echo(f"Sent back. {_status_line(summary)}")
+
+
+_REBASE_WAIT_S = 1800.0  # the rebase runs the tests of the changed files before it pushes
+
+
+def _rebase_lines(doc: dict[str, Any]) -> list[str]:
+    """The text of a rebase preview or result: which case it is and which commits are dropped."""
+    what = {
+        "carried_from_merged": f"carries commits of merged #{doc.get('blocker')}",
+        "blocker_not_merged": "carries commits of a ticket that has not merged"
+        + (f" (#{doc['blocker']})" if doc.get("blocker") else ""),
+        "nothing_carried": "carries no commits of another ticket",
+    }[doc["case"]]
+    lines = [f"{doc['branch']} {what}; own commits: {len(doc['kept'])}, dropped: {len(doc['dropped'])}"]
+    lines += [f"  drop {c['sha']} {c['subject']}" for c in doc["dropped"]]
+    lines += [f"warning: {w}" for w in doc["warnings"]]
+    return lines
+
+
+@issue_app.command("rebase")
+@doc(changes="the running server, git and GitHub: rebases the issue's PR onto the base branch, drops the commits it carries from a merged blocker (a squash merge leaves them behind), runs the tests of the changed files when they run here, pushes with a lease and retargets the PR; resumes the run when its latest run failed or was cancelled", needs="mifal serve running; the issue has an open PR and its run is not active; a person (refused inside a mifal agent)", output="the case (carried_from_merged, blocker_not_merged or nothing_carried), the dropped commits and the new head; --json: {schema, ok, case, blocker, base, branch, dropped, kept, warnings, changed, head, kept_ref, resumed_seq}; --dry-run --json: the same without changed, head, kept_ref, resumed_seq", example="mifal issue rebase 25 --dry-run", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (the server answered 409: the run is active, no open PR, the branch differs from GitHub, a conflict (the files are named) or failed tests; nothing was pushed)")
+def issue_rebase(
+    number: IssueArg,
+    dry_run: DryRunOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Move the issue's PR onto the base branch and drop the commits it carries from a merged blocker."""
+    _refuse_for_agents("rebase")
+    client = _issue_client(repo, url, home)
+    path = f"/issues/{number}/stack/rebase"
+    if dry_run:  # asks the server what it would drop: read only, nothing is pushed or recorded
+        doc = _issue_call(lambda: client.get(path))
+        if cli_json.active():
+            cli_json.emit({"dry_run": True, **doc})
+            return
+        for line in _rebase_lines(doc):
+            typer.echo(f"dry run: {line}" if not line.startswith(("  ", "warning")) else line)
+        typer.echo(f"dry run: would rebase #{number} onto {doc['base']}, push with a lease and retarget the PR (POST {path})")
+        return
+    doc = _issue_call(lambda: client.post_slow(path, _REBASE_WAIT_S))
+    if cli_json.active():
+        cli_json.emit({"ok": True, **doc})
+        return
+    for line in _rebase_lines(doc):
+        typer.echo(line)
+    if not doc["changed"]:
+        typer.echo(f"Nothing to move: #{number} already sits on {doc['base']}. The PR points at it.")
+    else:
+        typer.echo(f"Rebased #{number} onto {doc['base']}: head {doc['head']}, the old head is kept at {doc['kept_ref']}.")
+    if doc.get("resumed_seq") is not None:
+        typer.echo(f"Resumed as run {doc['resumed_seq']}.")
 
 
 @issue_app.command("accept-design")
@@ -3284,6 +3470,86 @@ def open_cmd(
 
 merge_app = AgentTyper(help="The merge defaults every new board starts with (who and what may auto-merge).", no_args_is_help=True)
 app.add_typer(merge_app, name="merge")
+
+
+# -- mifal deploy ------------------------------------------------------------------------------------
+
+deploy_app = AgentTyper(help="Deploy everything that is merged: one deploy, always the newest version (docs/prod.md).", no_args_is_help=True)
+app.add_typer(deploy_app, name="deploy")
+
+DEPLOY_NEEDS = "mifal serve running, the repo set up for prod (.mifal/prod/)"
+
+
+def _deploy_lines(view: dict[str, Any]) -> list[str]:
+    tickets = ", ".join(f"#{t['number']}" for t in view.get("tickets", []))
+    live = view.get("live") or {}
+    lines = [f"state: {view.get('state')}"]
+    if view.get("tickets"):
+        target = view.get("target") or {}
+        lines.append(f"{len(view['tickets'])} merged tickets go live: {tickets}")
+        lines.append(f"live now: {live.get('release') or 'unknown'} ({(live.get('sha') or '-')[:7]}); new: {(target.get('sha') or '-')[:7]}; highest risk: {view.get('risk')}")
+        if view.get("needs_yes"):
+            lines.append('mifal cannot tell what is live: pass --confirm yes to deploy anyway')
+    elif view.get("running"):
+        lines.append(f"running: {', '.join('#' + str(n) for n in view['running']['tickets'])} ({view['running']['step']})")
+    elif view.get("failed"):
+        lines.append(f"failed: {view['failed']['error']}")
+    return lines
+
+
+@deploy_app.command("list")
+@doc(
+    changes="nothing: it only reads what the Deploy all merged button would ship",
+    needs=DEPLOY_NEEDS,
+    output="text lines; --json: {schema, ok, state[empty|waiting|running|failed], expect, live{known,sha,release}, target{sha}, relation, needs_yes, risk, tickets[{number,title,sha,risk,wait_for}], other_commits, lost[], blocked, running, next[], failed}",
+    example="mifal deploy list --json",
+    exit="0 ok, 3 mifal serve not reachable, 4 no such repo",
+)
+def deploy_list(as_json: JsonOpt = False, repo: IssueRepoOpt = None, url: UrlOpt = None, home: HomeOpt = None) -> None:
+    """Show the merged tickets that wait for a deploy, what is live and what the next deploy would put live."""
+    client = _issue_client(repo, url, home)
+    view = _issue_call(lambda: client.get("/deploy/merged"))
+    if cli_json.active():
+        cli_json.emit({"ok": True, **view})
+        return
+    for line in _deploy_lines(view):
+        typer.echo(line)
+
+
+@deploy_app.command("merged")
+@doc(
+    changes="production: runs deploy.sh once for the newest merged commit and smoke-tests once; every waiting ticket goes live with it. It asks for the list it just read, so a list that changed in between is refused (exit 5) and shown again. A person only (refused inside a mifal agent)",
+    needs=DEPLOY_NEEDS + ", at least one merged ticket waiting",
+    output="text lines; --json: {schema, ok, id, sha, tickets[]}; --dry-run: what would go live (it only reads, and runs no script)",
+    example="mifal deploy merged --yes  |  mifal deploy merged --confirm yes --yes  |  mifal deploy merged --dry-run --json",
+    exit="0 ok (the deploy started), 2 bad usage (needs --yes), 3 mifal serve not reachable, 4 no such repo, 5 refused (nothing waits, a deploy runs, deploys are paused, the list changed, the live version is unknown and --confirm yes is missing, or an agent)",
+)
+def deploy_merged_cmd(
+    confirm_: Annotated[str, typer.Option("--confirm", help='Type "yes" when mifal cannot tell what is live (unknown, or another line of history).')] = "",
+    yes: YesOpt = False,
+    dry_run: DryRunOpt = False,
+    as_json: JsonOpt = False,
+    repo: IssueRepoOpt = None,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Deploy all merged tickets once: the newest commit goes live and every waiting ticket with it."""
+    _refuse_for_agents("merged", "deploy")
+    client = _issue_client(repo, url, home)
+    view = _issue_call(lambda: client.get("/deploy/merged"))
+    if dry_run:
+        tickets = ", ".join(f"#{t['number']}" for t in view.get("tickets", [])) or "nothing"
+        target = (view.get("target") or {}).get("sha", "")[:7]
+        return dry_run_report([f"deploy {target or 'nothing'} for {tickets} (POST /deploy/merged); the live version is {(view.get('live') or {}).get('release') or 'unknown'}"])
+    if not view.get("tickets"):
+        fail("no merged ticket waits for a deploy", "mifal deploy list", EXIT_REFUSED, code="nothing_waiting")
+    tickets = ", ".join(f"#{t['number']}" for t in view["tickets"])
+    confirm(f"Deploy {tickets} to prod now?", yes)
+    started = _issue_call(lambda: client.post("/deploy/merged", {"expect": view["expect"], "confirm": confirm_}))
+    if cli_json.active():
+        cli_json.emit({"ok": True, **started})
+        return
+    typer.echo(f"deploy {started['id']} started: {tickets} go live together")
 
 
 def _merge_defaults_doc(settings: Any) -> dict[str, Any]:

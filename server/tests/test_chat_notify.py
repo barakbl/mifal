@@ -864,3 +864,167 @@ def test_a_manager_item_with_questions_shows_them_first_and_cuts_the_managers_te
     assert reply.text.index("Where we are:") < reply.text.index("mifal would pick:") < reply.text.index("The manager says:")
     assert len(reply.text) - reply.text.index("The manager says:") <= MANAGER_TEXT_MAX + 50  # (the options line comes with it)
     assert [b.label for row in reply.buttons for b in row][0] == "⭐ Answer for me"  # the manager's own buttons stay
+
+
+# ---- #1473 answer first ---------------------------------------------------------------------------------------
+
+
+def _blind_question(ctx, *, recommended="a1", count=1):
+    import random
+
+    from mifal import blind_pick
+    from mifal.runtime.paths import RuntimePaths
+    from mifal.runtime.runindex import save_record
+
+    def make(qid: str, text: str) -> PlannerQuestion:
+        return PlannerQuestion(
+            id=qid, question=text, recommended=recommended, recommended_why="It can be undone.",
+            options=[QuestionOption(id=f"a{i}", label=label) for i, label in enumerate(["SQLite", "Postgres", "Other db"])],
+            where_we_are="W.", what="X.", why_matters="Y.", reversible=True,
+        )
+
+    qs = [make("a", "Which db?"), make("b", "Which cache?")][:count]
+    review = StepReview(kind="questions", questions=[q.question for q in qs], question_items=qs)
+    review.picks = blind_pick.start_round(review, "2026-12-26T10:00:00+00:00", random.Random(2))
+    issue(ctx, 5, title="Add search")
+    st = step(1, "n1", "Review plan", "review", status="waiting", review=review)
+    run(ctx, 5, 1, "waiting", steps=[st], waiting_step=st.id, waiting_since=ago(3))
+    sent: list[list[str]] = []
+    rt = ctx.runtime
+
+    async def answer_picks(number, op, body, *, source="ui"):
+        rec = rt.index.load("5", 1)
+        r = rec.steps[0].review
+        pairs = [(p["question"], p.get("option"), p.get("text")) for p in body.get("picks") or []]
+        if op == "first":
+            blind_pick.put_first(r, body["round"], pairs, "2026-12-26T10:01:00+00:00", source=source)
+        elif op == "reveal":
+            blind_pick.reveal(r, body["round"], body["question"], body.get("reason"), "2026-12-26T10:01:00+00:00")
+        elif op == "final":
+            sent.append(blind_pick.put_final(r, body["round"], pairs, "2026-12-26T10:02:00+00:00"))
+        save_record(RuntimePaths(ctx.project), rec)
+        rt.index.upsert(rec)
+        return r
+
+    def picks_review(number):
+        rec = rt.index.load("5", 1)
+        return rec, rec.steps[0]
+
+    rt.answer_picks, rt.picks_review = answer_picks, picks_review
+    return review, sent
+
+
+def test_answer_first_the_message_has_no_pick_no_star_no_accept_all_and_a_not_sure_button(env, ctx):
+    review, _ = _blind_question(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    labels = [b["text"] for b in env.buttons(msg)]
+    assert "mifal would pick" not in msg["text"] and "Postgres" not in msg["text"].split("\n")[0]
+    assert not any("⭐" in t or "Accept all" in t for t in labels)
+    assert "🤔 Not sure, show me" in labels
+    assert [t for t in labels if t in ("SQLite", "Postgres", "Other db")] == [
+        o.label for o in sorted(review.question_items[0].options, key=lambda o: review.picks.questions[0].order.index(o.id))
+    ]
+    assert all(len(b["callback_data"].encode()) <= 64 for b in env.buttons(msg))
+
+
+def test_answer_first_not_sure_shows_the_pick_stores_it_and_the_reason_is_optional(env, ctx):
+    _blind_question(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    reply = env.tap(env.data_of(msg, "Not sure"))
+    assert "mifal would pick: Postgres, because It can be undone." in reply.text
+    assert [b.label for r in reply.buttons for b in r][-4:] == ["I don't understand the question", "I understand it, but can't choose", "It doesn't matter to me", "✍️ Answer"]
+    reason = env.tap(reply.buttons[-3][0].data)
+    assert "mifal would pick" in reason.text
+    qp = ctx.runtime.index.load("5", 1).steps[0].review.picks.questions[0]
+    assert qp.not_sure and qp.reason == "cant_choose" and qp.first is None
+
+
+def test_answer_first_a_different_pick_gets_a_second_message_with_equal_keep_and_switch(env, ctx):
+    _, sent = _blind_question(ctx)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    second = env.tap(env.data_of(msg, "SQLite"))
+    assert "mifal's picks:" in second.text and "Why: It can be undone." in second.text
+    assert [b.label for r in second.buttons for b in r] == ["Keep mine", "Switch"]
+    assert ctx.runtime.index.load("5", 1).status == "waiting" and not sent
+    assert "Sent" in env.tap(second.buttons[1][0].data).text
+    assert sent == [["Postgres"]]
+
+
+def test_answer_first_several_questions_are_asked_one_at_a_time_with_not_sure_on_each(env, ctx):
+    _, sent = _blind_question(ctx, count=2)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert "Not sure" in " ".join(b["text"] for b in env.buttons(msg)) and all(len(b["callback_data"].encode()) <= 64 for b in env.buttons(msg))
+    nxt = env.tap(env.data_of(msg, "SQLite"))
+    assert nxt.text.startswith("Question 2 of 2") and "Which cache?" in nxt.text and not sent
+    labels = [b.label for r in nxt.buttons for b in r]
+    assert "🤔 Not sure, show me" in labels and all(len(b.data.encode()) <= 64 for r in nxt.buttons for b in r)
+    shown = env.tap(next(b.data for r in nxt.buttons for b in r if "Not sure" in b.label))
+    assert "mifal would pick" in shown.text and shown.text.startswith("Question 2 of 2")
+    reason = env.tap(next(b.data for r in shown.buttons for b in r if "doesn't matter" in b.label))
+    final = env.tap(next(b.data for r in reason.buttons for b in r if b.label == "Postgres"))
+    assert "mifal's picks:" in final.text
+    qs = ctx.runtime.index.load("5", 1).steps[0].review.picks.questions
+    assert qs[0].first.option == "a0" and qs[1].not_sure and qs[1].reason == "dont_care" and qs[1].first.option == "a1"
+
+
+def test_answer_first_question_two_can_be_answered_in_own_words(env, ctx):
+    _blind_question(ctx, count=2)
+    env.push()
+    nxt = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "SQLite"))
+    answer = next(b.data for r in nxt.buttons for b in r if "Answer" in b.label)
+    env.tap(answer)
+    confirm = env.say("Redis please")
+    env.tap(confirm.buttons[0][0].data)
+    qs = ctx.runtime.index.load("5", 1).steps[0].review.picks.questions
+    assert qs[1].first.text == "Redis please"
+
+
+def test_answer_first_the_same_pick_is_not_a_second_screen(env, ctx):
+    _blind_question(ctx)
+    env.push()
+    reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Postgres"))
+    assert "mifal picked the same" in reply.text
+
+
+def test_answer_first_a_typed_answer_is_the_first_pick_and_shows_the_picks(env, ctx):
+    _, sent = _blind_question(ctx)
+    env.push()
+    data = env.data_of(env.fake.sent(ALLOWED)[0], "Answer")
+    env.tap(data)
+    confirm = env.say("Something else entirely")
+    reply = env.tap(confirm.buttons[0][0].data)
+    assert "mifal's picks:" in reply.text and "Something else entirely" in reply.text
+    assert [b.label for r in reply.buttons for b in r] == ["Keep mine", "Switch"]
+    rec = ctx.runtime.index.load("5", 1)
+    qp = rec.steps[0].review.picks.questions[0]
+    assert rec.status == "waiting" and qp.first.text == "Something else entirely" and rec.steps[0].review.picks.measured and not sent
+    # on the second screen a typed answer is the final one
+    env.tap(data)
+    env.tap(env.say("Final words").buttons[0][0].data)
+    assert sent == [["Final words"]]
+
+
+# ---- agents stopped from outside (#1490) ----------------------------------------------------------------
+
+
+def test_agents_stopped_together_are_one_message_without_buttons(env, ctx):
+    import time
+
+    from mifal.runtime import killed_outside as ko
+    from mifal.runtime.paths import RuntimePaths
+
+    for i, ticket in enumerate(("11", "12", "13")):
+        ko.record(RuntimePaths(ctx.project).root, ko.Death(
+            at=time.time() - 30 + i, repo="x", ticket=ticket, seq=1, step="04-coder", agent=None, signal=15, continued=True,
+            role="coder", command='pkill -f "playwright test"', by="Coder of #9",
+        ))
+    env.push()
+    env.push()  # a second pass: nothing more
+    sent = env.fake.sent(ALLOWED)
+    assert len(sent) == 1
+    assert "🛑" in sent[0]["text"] and "Agents stopped from outside" in sent[0]["text"] and "#11, #12 and #13" in sent[0]["text"]
+    assert env.buttons(sent[0]) == []  # nothing to mark reviewed: it only tells

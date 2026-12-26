@@ -14,7 +14,7 @@ from sandbox_helpers import make_sandbox
 from sandbox_helpers import script as sb_script
 from test_merge_manager import board_card, merge, merge_on  # noqa: F401
 from test_prod_verify_run import (  # noqa: F401  (fixtures and helpers)
-    events, finished, live, parked, prod, seed, set_mode, svc, verify_run,
+    deploy_all, events, finished, live, parked, prod, seed, set_mode, svc, verify_run,
 )
 
 from mifal import sandbox as sb
@@ -209,7 +209,7 @@ def test_ask_before_deploy_asks_after_the_sandbox_passed(live, prod, sandbox_env
     assert run.verify.sandbox.passed_sha == run.verify.sha and calls(prod) == []
     wait_for_sync(lambda: board_card(live, 610)["column"] == "deploying")
     wait_for_sync(lambda: [e for e, _ in seen] == ["approval"])
-    assert live.post(f"{R}/runs/610/{run.seq}/approve-deploy").status_code == 200
+    assert deploy_all(live).status_code == 202
     run = finished(live, 610)
     assert run.status == "succeeded" and len(calls(prod)) == 1
     assert len(sandbox_env.calls) == 1  # the resumed run did not smoke the sandbox again
@@ -220,7 +220,7 @@ def test_ask_before_deploy_still_asks_when_the_sandbox_is_gone_by_the_time_the_r
     start(live, 612, mode="ask")
     run = parked(live, 612)
     assert run.verify.awaiting_approval is True and calls(prod) == [] and sandbox_env.calls == []
-    assert live.post(f"{R}/runs/612/{run.seq}/approve-deploy").status_code == 200
+    assert deploy_all(live).status_code == 202
     assert finished(live, 612).status == "succeeded" and len(calls(prod)) == 1
 
 

@@ -146,9 +146,16 @@ def _table(uid: str) -> dict[int, Row]:
 def infer(table: dict[int, Row], marked: dict[int, dict[str, str]], own_pgid: int) -> dict[int, dict[str, str]]:
     """macOS hides the environment of Apple's own binaries (`/bin/sh`, `/bin/zsh`, `/bin/sleep`), so the marker of a shell
     or a `sleep` cannot be read. A process is marked too when it descends (by parent) from a marked one, or shares the
-    process group of one (a group survives the re-parenting of its members). Our own group is never used: the agent CLI
-    may share it with the service."""
+    process group of one (a group survives the re-parenting of its members), when the leader of that group is gone or marked.
+    Our own group is never used: the agent CLI may share it with the service."""
     out = dict(marked)
+
+    def usable(pgid: int) -> bool:
+        """A group is shared only when its leader is gone (a group survives the re-parenting of its members) or is marked
+        itself. The leader of the service's own group is neither: the CLIs the SDK starts share that group, so one marked
+        CLI there must not mark the service and every other agent (#1490)."""
+        return pgid not in (0, 1, own_pgid) and (pgid not in table or pgid in out)
+
     groups = {table[pid].pgid: m for pid, m in out.items() if pid in table and table[pid].pgid not in (0, 1, own_pgid)}
     changed = True
     while changed:
@@ -156,7 +163,7 @@ def infer(table: dict[int, Row], marked: dict[int, dict[str, str]], own_pgid: in
         for pid, row in table.items():
             if pid in out:
                 continue
-            source = out.get(row.ppid) or groups.get(row.pgid)
+            source = out.get(row.ppid) or (groups.get(row.pgid) if usable(row.pgid) else None)
             if source is not None and pid > 1:
                 out[pid] = source
                 changed = True
@@ -275,6 +282,8 @@ def stop(
     me = os.getpid()
     todo = [p for p in procs if p.pid != me and p.pid > 1]
     signalled = [p for p in todo if kill(p.pid, signal.SIGTERM)]
+    for p in signalled:  # #1490: an agent that ends now was stopped by mifal, not from outside
+        _stopped[(p.root, p.run, p.step)] = time.monotonic()
     deadline = clock() + grace_s
     left = [p for p in signalled if is_alive(p.pid)]
     while left and clock() < deadline:
@@ -283,6 +292,106 @@ def stop(
     for p in left:
         kill(p.pid, signal.SIGKILL)
     return signalled
+
+
+#: (root, run, step) -> when mifal itself last signalled a process of that step (`stopped_by_mifal`)
+_stopped: dict[tuple[str, str, str], float] = {}
+#: how long after mifal's own stop an agent's death still counts as mifal's doing
+STOPPED_WINDOW_S = 15.0
+
+
+def stopped_by_mifal(root: Path | str, run: str, step: str, within_s: float = STOPPED_WINDOW_S) -> bool:
+    """True when mifal itself signalled a process of this step (or, with an empty `step`, of this run) in the last
+    `within_s` seconds: an agent that ends by a signal then was not stopped from outside (#1490)."""
+    now = time.monotonic()
+    for (r, ru, st), at in list(_stopped.items()):
+        if now - at > 300:
+            del _stopped[(r, ru, st)]
+        elif r == str(root) and ru == run and (st == step or not step) and now - at <= within_s:
+            return True
+    return False
+
+
+# ---- what an agent may stop (#1490) -----------------------------------------------------------------------
+
+
+def parent_of(pid: int, table: dict[int, Row] | None = None) -> int | None:
+    rows = table if table is not None else _table(str(os.getuid()))
+    row = rows.get(pid)
+    return row.ppid if row is not None else None
+
+
+def lineage(pid: int | None = None, table: dict[int, Row] | None = None) -> list[int]:
+    """`pid` and its ancestors, nearest first (the process table is read once)."""
+    rows = table if table is not None else _table(str(os.getuid()))
+    out: list[int] = []
+    cur = pid if pid is not None else os.getpid()
+    while cur > 1 and cur not in out and len(out) < 64:
+        out.append(cur)
+        row = rows.get(cur)
+        if row is None:
+            break
+        cur = row.ppid
+    return out
+
+
+def server_pid_of(run: str, step: str, root: Path | str, table: dict[int, Row] | None = None) -> int | None:
+    """The pid of the process that started the agent of this step, read from the calling process's ancestors: the parent of the
+    topmost ancestor that carries the step's mark. None when no ancestor does (the caller is no agent's command)."""
+    marked = {p.pid for p in scan(run, step, root)}
+    chain = lineage(os.getpid(), table)
+    top = [pid for pid in chain if pid in marked]
+    if not top:
+        return None
+    return parent_of(top[-1], table)
+
+
+def own_programs(
+    run: str, step: str, root: Path | str, server_pid: int | None, exclude: Iterable[int] = (),
+) -> list[Proc]:
+    """The programs a step started: its marked processes, without the agents themselves (a marked process whose parent is
+    the server: the agent's own CLI, and the CLIs of the step's research sub-agents, which share its mark) and without
+    `exclude` (the asking command's own lineage). Without `server_pid` a marked process whose parent is neither marked nor
+    pid 1 counts as an agent."""
+    procs = scan(run, step, root)
+    skip = set(exclude)
+    me = os.getpid()
+    skip |= {p.pid for p in procs if p.ppid == me and os.path.basename(p.command.split(" ", 1)[0]) == "ps"}  # that read the table
+    pids = {p.pid for p in procs}
+
+    def is_agent(p: Proc) -> bool:
+        if server_pid is not None:
+            return p.ppid == server_pid
+        return p.ppid not in pids and p.ppid > 1
+
+    return [p for p in procs if p.pid not in skip and not is_agent(p)]
+
+
+def owns_pid_for(run: str, step: str, root: Path | str, server_pid: int | None = None) -> Callable[[int], bool]:
+    """The guard's question "may this agent signal this pid?": yes for a program of its own step, and for a pid that does not
+    exist (the signal then does nothing). The table is read once per call of the returned function."""
+    me = server_pid if server_pid is not None else os.getpid()
+
+    def owns(pid: int) -> bool:
+        if pid <= 1:
+            return False
+        if not _exists(pid):
+            return True
+        return pid in {p.pid for p in own_programs(run, step, root, me)}
+
+    return owns
+
+
+def _exists(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OverflowError:
+        return False
+    return True
 
 
 def describe(procs: list[Proc], who: str = "agent") -> str:

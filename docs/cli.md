@@ -67,6 +67,8 @@ A command's runtime imports must be listed in `[project]` dependencies in `serve
 
 ## JSON output
 
+`mifal deploy list` and `mifal deploy merged [--confirm yes] [--yes] [--dry-run] [--json]` (docs/prod.md, "Deploy all merged"): the first reads what the one deploy button would ship; the second deploys the newest merged commit once for every waiting ticket. It is a person's call (refused inside a mifal agent, exit 5), asks for the list it just read (a list that changed is refused), needs `--confirm yes` when mifal cannot tell what is live, and `--dry-run` only reads. `--json` ends with `{schema, ok, id, sha, tickets[]}`.
+
 `mifal lab approve ID --no-wait` and `mifal lab no-wait ID [--off]` (a person only, each with `--dry-run` and `--json`) let one Lab experiment run without waiting for tickets; both print the warning that it now shares the usage limit with running tickets, and `lab show` / `lab list` say "does not wait for tickets" (docs/lab.md, "The gate"). Both end with `{schema, ok, id, state, version, no_wait, warnings[]}`.
 
 Every command except `completion`, `serve` (and its alias `ui`), `tui` and `phone-audit` takes `--json`. `phone-audit` audits six sizes in two engines (Chromium: 360, 390, 768; WebKit: `iphone-closed`, `iphone-open`, `iphone-open-portrait`); an iPhone size asked for in `--sizes` without WebKit installed is `error: ... next: cd web && npx playwright install webkit`, exit 2 (docs/phone-audit.md). Their agent help says `json: not available: <reason>` (a shell script, a server log, a full-screen app, screenshots).
@@ -249,6 +251,16 @@ Checklist for a new or changed command (the Coder and reviewer briefs carry the 
 - [ ] Regenerate `public/agents/cli.md` with `scripts/agent-docs.sh` (`test_site_agents.py` fails on drift).
 - [ ] New concept: `public/agents/concepts.md`. New doctor check: `public/agents/troubleshooting.md` with an anchor equal to its `id`. New command Claude would use: `plugins/mifal/skills/run/SKILL.md`.
 
+## `mifal agent stop [NAME]` (issue #1490)
+
+Run inside a mifal agent's shell (the step's mark `MIFAL_RUN`, `MIFAL_STEP`, `MIFAL_ROOT` is in its environment). It stops programs
+of the agent's own step and nothing else: found by the mark and the process tree, SIGTERM first, SIGKILL after 3 seconds. It is the
+safe replacement for `pkill -f`, `killall` and `kill $(pgrep ...)`, which the Bash guard refuses because they reach other agents.
+Without NAME it lists the step's programs (pid, running time, command); NAME is a pid or a word of the command. `--dry-run` stops
+nothing; `--json` prints `{schema, ok, step{run, id}, dry_run, programs[{pid, command, running_s}], stopped[{pid, command, signal}]}`.
+Exit 2 outside an agent step, 4 no program of the step matches, 5 (`not_yours`) NAME matches a program of another step, an agent, or
+one this step did not start. It never signals the command's own parents or the agents.
+
 ## `mifal issue extend` (issue #1405)
 
 `mifal issue extend N --minutes 60` gives the long agent step of ticket N more time; `mifal issue extend N --stop` ends it ("Stop here": the run fails as a
@@ -258,3 +270,16 @@ request and sends nothing; `--json` prints `{schema, ok, ticket, seq, status}`. 
 409), or the run's cost limit is reached. Only a person gives time: the command is refused inside a mifal agent
 (`MIFAL_AGENT=1`, exit 5, code `agent_refused`), and so is `POST /api/repos/{repo}/issues/{number}/step-time` with the
 `X-Mifal-Agent` header. The manager and a reply on GitHub cannot give time either (`docs/api/1405-step-time/openapi.yaml`).
+
+## `mifal issue rebase` (issue #1489)
+
+`mifal issue rebase N [--dry-run] [--json]` repairs a stacked ticket's PR whose blocker merged as a squash: it drops the commits the PR still carries from that blocker, rebases the PR's own commits onto the base branch, runs the tests of the changed files when they run here, pushes with a lease and retargets the PR. It names the case (`carried_from_merged`, `blocker_not_merged`, `nothing_carried`) and the dropped commits. `--dry-run` asks the server (read only) and prints the same without pushing. Exit 5 (nothing pushed) while the run is active, with no open PR, on a conflict (the files are named) or when the tests fail. A failed or cancelled latest run is resumed. Refused inside a mifal agent. The board card shows the same action ("Rebase onto main") for a PR in this state.
+
+
+## Answer first (issue #1473)
+
+`mifal issue pick N -a ID --why TEXT [--catch OPTION=TEXT] | --no-pick | --ask-again FACT` locks the assistant's own pick before
+the owner answers; `mifal issue answer N -a ...` then stores the owner's first picks and prints every voice's pick; `mifal issue
+answer N --final [-a ...]` sends the final ones. `--not-sure Q [--reason unclear|cant_choose|dont_care]` shows mifal's pick
+before an answer. `answer --final` with no round, or before the picks were shown, is the old one-step answer, stored as not
+measured. All are refused inside a mifal agent. See docs/autonomy.md, "Answer first".

@@ -9,7 +9,9 @@ from typing import Any
 import pytest
 from claude_agent_sdk import (
     AssistantMessage,
+    CLIConnectionError,
     CLINotFoundError,
+    ProcessError,
     ResultMessage,
     SystemMessage,
     TextBlock,
@@ -313,6 +315,71 @@ def test_runner_never_raises_on_sdk_errors(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(agent_sdk, "ClaudeSDKClient", Weird)
     res, _ = run_sdk(agent_request(tmp_path))
     assert res.status == "error" and "pipe broke" in res.error
+
+
+@pytest.mark.parametrize("code, signal", [
+    (143, 15), (-15, 15), (137, 9), (-9, 9), (130, 2), (-2, 2), (129, 1),  # a signal ended the CLI
+    (1, None), (0, None), (-1, None), (2, None), (255, None), (None, None),  # a plain failure; -1 is the SDK's "unknown"
+])
+def test_a_process_that_a_signal_ended_says_which(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code, signal) -> None:
+    """#1490: the exit code of the CLI decides whether the step was stopped from outside."""
+    class Dies(FakeClient):
+        async def receive_response(self) -> AsyncIterator[Any]:
+            yield SystemMessage(subtype="init", data={"session_id": "sess-1"})
+            raise ProcessError("Command failed", exit_code=code)
+
+    monkeypatch.setattr(agent_sdk, "ClaudeSDKClient", Dies)
+    res, _ = run_sdk(agent_request(tmp_path))
+    assert res.status == "error" and res.killed_by == signal
+    assert res.session_id == "sess-1"  # the session to continue after a stop from outside
+
+
+def test_the_exit_code_in_the_text_of_a_connection_error_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Dies(FakeClient):
+        async def query(self, prompt: str) -> None:
+            raise CLIConnectionError("Cannot write to terminated process (exit code: 143)")
+
+    monkeypatch.setattr(agent_sdk, "ClaudeSDKClient", Dies)
+    res, _ = run_sdk(agent_request(tmp_path))
+    assert res.status == "error" and res.killed_by == 15
+
+
+def test_an_error_that_is_no_signal_has_no_killed_by(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Weird(FakeClient):
+        async def query(self, prompt: str) -> None:
+            raise RuntimeError("pipe broke (exit code: 1)")
+
+    monkeypatch.setattr(agent_sdk, "ClaudeSDKClient", Weird)
+    res, _ = run_sdk(agent_request(tmp_path))
+    assert res.status == "error" and res.killed_by is None
+
+
+@pytest.mark.parametrize("code, signal", [(143, 15), (-15, 15), (1, None), (None, None)])
+def test_an_error_result_and_then_a_signal_is_a_stop_from_outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code, signal) -> None:
+    """The CLI sent `error_during_execution` and then ended: the exit code is read for a short while (#1490)."""
+    from types import SimpleNamespace
+
+    async def wait() -> int | None:
+        return code
+
+    class Ends(FakeClient):
+        def __init__(self, options: Any) -> None:
+            super().__init__(options)
+            self._transport = SimpleNamespace(_process=SimpleNamespace(wait=wait, returncode=code))
+
+    Ends.messages = [
+        SystemMessage(subtype="init", data={"session_id": "sess-2"}),
+        result_msg(subtype="error_during_execution", is_error=True, result=None),
+    ]
+    monkeypatch.setattr(agent_sdk, "ClaudeSDKClient", Ends)
+    res, _ = run_sdk(agent_request(tmp_path))
+    assert res.status == "error" and res.killed_by == signal
+
+
+def test_a_time_limit_is_not_a_stop_from_outside(tmp_path: Path, fake_client: type[FakeClient]) -> None:
+    fake_client.hang = True
+    res, _ = run_sdk(agent_request(tmp_path, timeout_s=1))
+    assert res.status == "limit" and res.limit == "agent_timeout" and res.killed_by is None
 
 
 def test_runner_no_result_message(tmp_path: Path, fake_client: type[FakeClient]) -> None:

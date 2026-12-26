@@ -1,14 +1,14 @@
-// The Prod verify facts of a `verify` run (docs/prod.md): commit, release, prod link and, in Ask mode, Approve deploy.
+// The Prod verify facts of a `verify` run (docs/prod.md): commit, release, prod link and, in Ask mode, what it waits for.
 import { Hint } from '@/components/hint'
 import { ExternalLinkIcon, RocketIcon } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { recoveryText, useApproveDeploy, useCancelDeploy, VerifyActionButtons } from '@/features/board/prodVerify'
+import { Link } from 'react-router'
+import { repoPath, useRepoId } from '@/lib/repo'
+import { recoveryText, VerifyActionButtons } from '@/features/board/prodVerify'
 import { SandboxHoldPanel } from '@/features/board/SandboxHold'
 import type { RunRecord } from '@/lib/api/types'
 
 export function RunVerify({ record }: { record: RunRecord }) {
-  const approve = useApproveDeploy(record.workflow_id)
-  const cancel = useCancelDeploy(record.workflow_id)
+  const repo = useRepoId()
   const v = record.verify
   if (record.kind !== 'verify' || !v) return null
   const awaiting = record.status === 'waiting' && v.awaiting_approval
@@ -53,31 +53,15 @@ export function RunVerify({ record }: { record: RunRecord }) {
         </span>
       )}
       {awaiting && (
-        <>
-          <span className="text-muted-foreground" data-testid="run-verify-awaiting">Ask mode: nothing is deployed until you approve.</span>
-          <Button
-            size="sm"
-            data-testid="run-approve-deploy"
-            disabled={approve.isPending}
-            onClick={() => approve.mutate({ ticket: record.ticket, seq: record.seq })}
-            className="h-8 max-md:h-11"
-          >
-            <RocketIcon /> Approve deploy
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            data-testid="run-cancel-deploy"
-            disabled={cancel.isPending}
-            onClick={() => {
-              if (window.confirm('Cancel this deploy? The merged change will not be deployed or verified.')) cancel.mutate({ ticket: record.ticket, seq: record.seq })
-            }}
-            className="h-8 max-md:h-11"
-          >
-            Cancel deploy
-          </Button>
-        </>
+        <span className="text-muted-foreground" data-testid="run-verify-awaiting">
+          {v.wait_for === 'rolled_back' ? 'Was live and was rolled back. ' : v.wait_for === 'live_unknown' ? 'The live version is unknown. ' : ''}
+          Goes live with the next deploy.{' '}
+          <Link to={repoPath(repo, '/deploy')} data-testid="run-verify-deploy-link" className="text-brand underline-offset-2 hover:underline max-md:inline-block max-md:py-1.5">
+            Open the Deploy all merged button
+          </Link>
+        </span>
       )}
+      {v.live_note && <span className="text-foreground/80" data-testid="run-verify-live">{v.live_note}</span>}
     </section>
   )
 }

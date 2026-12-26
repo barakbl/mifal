@@ -35,7 +35,7 @@ from .. import model_override
 from .. import api_inventory, contract_diff, net_check
 from .. import claude_memory, disk, env_problems, envvars, explorer, followup_triage
 from .. import profile as repo_profile
-from .. import question_shape, ticket_questions
+from .. import blind_pick, question_shape, ticket_questions
 from .. import tip_rules as tip_rules_mod
 from .. import triage as triage_mod
 from ..agents import AgentMeta, load_agent_meta
@@ -98,6 +98,7 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .. import brain, brain_index, brain_pack
+from .. import shutdown as shutdown_mod
 from . import (
     agent_tests,
     brain_impact,
@@ -108,6 +109,7 @@ from . import (
     finding_outcomes,
     guard_tests,
     junit,
+    killed_outside,
     leftovers,
     librarian,
     main_ci,
@@ -117,7 +119,7 @@ from . import (
     targeted_tests,
     testmap,
 )
-from .commit_msg import branch_commit_message
+from .commit_msg import FINAL_DETAIL, branch_commit_message
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -309,6 +311,7 @@ RESEARCH_MIN = 100  # a one-line placeholder is not a research document
 PLANNER_INVALID = "The planner returned no usable plan (its output was invalid or a placeholder)."
 REVIEWER_INVALID = "The reviewer returned no usable verdict (its output was invalid or a placeholder)."
 REPAIR_INVALID = "The repairer returned no usable diagnosis (its output was invalid or a placeholder)."
+KILLED_RESUME_PROMPT = killed_outside.RESUME_PROMPT  # #1490: what an agent is told when it was stopped from outside
 REPAIR_NOTE = (
     "\n\n## Repair\n\nYour previous reply did not contain a valid structured result. Reply again, this time "
     "returning only the required structured output that matches the schema."
@@ -464,6 +467,8 @@ class ExecEnv:
     parts_sync: Callable[[str, str], None] | None = None
     #: work that outlives the run (the retro): owned by the runtime, which cancels it on stop
     background: set[asyncio.Task[Any]] | None = None
+    #: the runtime's `DeployGroup` (Deploy all merged): an automatic verify run asks it for a newer commit to defer to
+    group: Any = None
     #: Prod verify messages (`deploy_started`, `deploy_finished`, `passed`, `failed`, `approval`) for chat and the board
     notify: Callable[[str, RunRecord], None] | None = None
     #: the failure policy of a failed verify run (`VerifyRecovery.on_failure`): prod is made safe, one fix run starts
@@ -624,6 +629,7 @@ class RunExecutor(StepTimeMixin):
         self._tasks: set[asyncio.Task[None]] = set()
         self._bg: set[asyncio.Task[None]] = set()
         self._abort: RunFailure | None = None
+        self._killed_once: set[tuple[str, int | None]] = set()  # #1490: agents stopped from outside once already
         self._finished = False
         self._t0: dict[str, float] = {}
         self._label_lock = asyncio.Lock()
@@ -935,10 +941,13 @@ class RunExecutor(StepTimeMixin):
                 stacked = r.stack_on is not None and r.kind in ("issue", "feedback")
                 # looked up under the lock of the fetch: the wait for the lock can take a minute, and the blocker merges
                 # (and GitHub deletes its branch) meanwhile
+                keep_way_back = False  # #1489: the blocker merged: the stack fields stay until the move onto the base
                 if stacked and not await self._fetch_stacked_base(git, issue_branch(r.stack_on)):  # type: ignore[arg-type]
+                    keep_way_back = await self._blocker_merged(gh)
                     self._event("info", f"Base #{r.stack_on} is gone ({issue_branch(r.stack_on)} no longer exists): "  # type: ignore[arg-type]
                                         "starting on the base branch")
-                    r.stack_on = r.stack_base_sha = r.stack_pr = None
+                    if not keep_way_back:
+                        r.stack_on = r.stack_base_sha = r.stack_pr = None
                     stacked = False
                 # stacked umbrellas: the blocker's branch is the base of this ticket
                 base = issue_branch(r.stack_on) if stacked else own_base  # type: ignore[arg-type]
@@ -951,6 +960,8 @@ class RunExecutor(StepTimeMixin):
                         log.info("could not fetch %s: %s", branch, exc)
                 r.base_branch = base
                 r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
+                if keep_way_back and r.stack_base_sha is not None:
+                    r.base_sha = r.stack_base_sha  # the branch still holds the blocker's commits below its own
                 if stacked:
                     # a fresh start and a conflict run begin from the blocker's head; any other rerun keeps the head
                     # the branch was stacked on (the restack moves it), so its diff is still only this ticket's.
@@ -964,14 +975,21 @@ class RunExecutor(StepTimeMixin):
                 r.branch = branch
                 reset = await self._decide_reset(git, gh, branch)
                 r.discarded = reset
+                if keep_way_back and reset:  # a fresh branch on the base holds nothing of the blocker
+                    r.stack_on = r.stack_base_sha = r.stack_pr = None
+                    keep_way_back = False
+                    r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
                 await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", reset)
-                if not reset and not stacked and r.kind == "issue":
+                if not reset and not stacked and not keep_way_back and r.kind == "issue":
                     try:  # continuing on an existing branch: its diff starts where it left the base, not at today's base
                         r.base_sha = await self._git(git.merge_base, f"origin/{base}", "HEAD", self.worktree)
                     except RunFailure as exc:
                         log.info("could not find the merge base of %s: %s", branch, exc)
                 if r.kind == "feedback" and r.feedback is not None and r.feedback.kind == "conflict":
-                    await self._merge_base_in(git, branch, base)
+                    if keep_way_back and await self._move_conflict_run_onto_base(git, branch, base):
+                        pass  # the blocker's commits are dropped: nothing left to merge
+                    else:
+                        await self._merge_base_in(git, branch, base)
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
             self._warn_without_spec_review()
@@ -987,6 +1005,42 @@ class RunExecutor(StepTimeMixin):
         r.started_at = now_iso()
         self._event("run.started", f"Run {r.seq} started")
         self._save()
+
+    async def _move_conflict_run_onto_base(self, git: Any, branch: str, base: str) -> bool:
+        """A `conflict` run on a branch that still holds a merged blocker's commits: the move onto the base (as the CI step
+        does) first. True when the branch is on the base now; a conflict leaves the branch as it was (False)."""
+        from .stack import move_onto_base, unstack_record
+
+        r = self.record
+        try:  # commits only on the PR branch (a person's push) must be in the head that is rebased, or the push drops them
+            await self._git(git.fast_forward, self.worktree, branch)
+        except RunFailure as exc:
+            log.info("could not fast-forward %s before the move: %s", branch, exc)
+            return False  # diverged: the merge path keeps both sides
+        try:
+            head = await self._git(git.rev_parse, "HEAD", self.worktree)
+            outcome, _files = await move_onto_base(git, self.worktree, base, r.stack_base_sha, head, in_run=True)
+            if outcome == "conflict":
+                return False
+            new_base = await self._git(git.merge_base, f"origin/{base}", "HEAD", self.worktree)
+        except (RunFailure, GitError) as exc:
+            self._event("warning", f"Could not move onto {base} before the merge: {exc}")
+            return False
+        unstack_record(r, base, new_base)
+        self._event("stack.retargeted", f"Retargeted onto {base}", base=base)
+        return True
+
+    async def _blocker_merged(self, gh: Any) -> bool:
+        """Is the blocker's PR merged (its branch is gone because of that), with the stack base recorded? Then a run
+        keeps `stack_on`, `stack_base_sha` and `stack_pr`: the move onto the base branch drops the blocker's commits."""
+        r = self.record
+        if r.stack_pr is None or r.stack_base_sha is None:
+            return False
+        try:
+            return (await self._gh(gh.get_pr, r.stack_pr)).state == "merged"
+        except RunFailure as exc:
+            self._event("warning", f"Could not read the base PR #{r.stack_pr}: {exc}")
+            return False
 
     async def _fetch_stacked_base(self, git: Any, branch: str) -> bool:
         """Fetch the blocker's branch; False when it no longer exists (merged, and GitHub deleted it)."""
@@ -3350,11 +3404,20 @@ class RunExecutor(StepTimeMixin):
         own_resume = resume  # #1474: the caller's own session (the questions repair)
         sent: list[int] = []  # the characters of the first prompt sent (a retry note is not part of what the step started with)
 
-        async def once(note: str, resume: str | None = None) -> AgentResult:
+        killed_flag: list[bool] = []  # #1490: the agent was stopped from outside twice: the step fails as `killed_outside`
+
+        def feed(entry: Any) -> None:
+            """The trace sink, which also tells the server-wide command log what this agent ran (#1490)."""
+            killed_outside.commands.note(r.ticket, r.seq, step.id, role, entry)
+            writer.sink(entry)
+
+        async def once_raw(note: str, resume: str | None = None, prompt_override: str | None = None) -> AgentResult:
             if self.env.usage_limit is not None and self.env.usage_limit.active():  # #398: no new agent work meanwhile
                 raise self._usage_paused(step, self.env.usage_limit.until)
             prompt = brief.prompt + note
-            if resume and own_resume is not None and resume == own_resume:  # #1474: the session holds the rest
+            if prompt_override is not None:  # #1490: stopped from outside: the session holds the brief
+                prompt = prompt_override
+            elif resume and own_resume is not None and resume == own_resume:  # #1474: the session holds the rest
                 self.redactor.write_text(
                     step_dir / (prompt_file or FOLLOW_UP_PROMPT_MD), brief.system_prompt + PROMPT_SEPARATOR + prompt,
                 )
@@ -3393,15 +3456,21 @@ class RunExecutor(StepTimeMixin):
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
-                return self._time_after(step, watch, await self.env.ports.agents.run(req, writer.sink))
+                return self._time_after(step, watch, await self.env.ports.agents.run(req, feed))
             await gate.enter(step.id)
 
             def sink(entry: Any) -> None:  # the leader's first model response starts the other reviewers
                 if gate.is_leader(step.id) and entry.kind in ("text", "thinking", "tool_use"):
                     gate.first_response()
-                writer.sink(entry)
+                feed(entry)
 
             return self._time_after(step, watch, await self.env.ports.agents.run(req, sink))
+
+        async def once(note: str, resume: str | None = None) -> AgentResult:
+            result = await once_raw(note, resume)
+            if result.status != "error" or result.killed_by is None:
+                return result
+            return await self._after_kill(step, agent, node_name, result, once_raw, killed_flag)
 
         try:
             start = writer.lines
@@ -3484,12 +3553,41 @@ class RunExecutor(StepTimeMixin):
             self._event("limit.hit", result.error or f"Hit limit {reason}", limit=reason)
             raise RunFailure(f"limit:{reason}", result.error or f"The agent hit the {reason} limit", step.id)
         if result.status == "error":
-            raise RunFailure("step_error", result.error or "The agent failed", step.id)
+            raise RunFailure(
+                "killed_outside" if killed_flag else "step_error", result.error or "The agent failed", step.id,
+            )
         if schema and parsed is None and result.schema_failed:  # #1349: retried once already
             raise RunFailure("invalid_output", result.error or "The agent's answer did not match the schema", step.id)
         if schema and parsed is None and invalid_message:
             raise RunFailure("invalid_output", invalid_message, step.id)
         return result, parsed
+
+    async def _after_kill(
+        self, step: StepRecord, agent: ResearchAgentRecord | None, node_name: str, result: AgentResult,
+        rerun: Callable[..., Awaitable[AgentResult]], killed_flag: list[bool],
+    ) -> AgentResult:
+        """#1490: the agent's process ended by a signal. When mifal did not send it (cancel, time limit, a stop of the
+        step's leftovers, the service stopping), the step was stopped from outside: it continues once with its session and
+        its uncommitted work (the worktree is untouched), the second time the run fails as `killed_outside`. Every death is
+        kept for the attention card (`killed_outside.py`)."""
+        r = self.record
+        root = self.env.project.root
+        ref = f"{r.ticket}/{r.seq}"
+
+        def by_mifal() -> bool:
+            return (
+                self._abort is not None or shutdown_mod.stop_requested_at() is not None
+                or leftovers.stopped_by_mifal(root, ref, step.id) or leftovers.stopped_by_mifal(root, ref, "")
+            )
+
+        out, twice = await killed_outside.continue_once(
+            result, rerun, stopped_by_mifal=by_mifal, seen=self._killed_once, data_root=self.paths.root, repo=root.name,
+            ticket=r.ticket, seq=r.seq, step=step.id, agent=agent.index if agent is not None else None, role=step.role or "",
+            node_name=node_name, redact=self.redactor.text, event=lambda level, text: self._event(level, text, step=step.id),
+        )
+        if twice:
+            killed_flag.append(True)
+        return out
 
     def _usage_paused(self, step: StepRecord, until: datetime | None) -> RunFailure:
         """The pause for the Claude usage limit (#398): no retry or fix round is used; `_finish` parks the run."""
@@ -4046,7 +4144,7 @@ class RunExecutor(StepTimeMixin):
                             brain_shown=None, follow_up=True, **extra,
                         )
                     except RunFailure as exc:  # the second ask failed: the rows stay missing and `enforce` reports them
-                        if exc.reason != "step_error" and not exc.reason.startswith("limit:"):
+                        if exc.reason not in ("step_error", "killed_outside") and not exc.reason.startswith("limit:"):
                             raise  # a pause, a parked or refused web access: the step stops as it would anyway
                         self._event("warning", f"{step.node_name}: the second ask failed: {exc}", step=step.id)
                         again = None
@@ -4137,7 +4235,7 @@ class RunExecutor(StepTimeMixin):
                     disallowed=denied_tools_for(role, allow_curl=curl, web=web), brain_shown=None, follow_up=True, **extra,
                 )
             except RunFailure as exc:  # the second ask failed: the screens stay unseen and their rows `cant_verify`
-                if exc.reason != "step_error" and not exc.reason.startswith("limit:"):
+                if exc.reason not in ("step_error", "killed_outside") and not exc.reason.startswith("limit:"):
                     raise
                 self._event("warning", f"{step.node_name}: the second ask failed: {exc}", step=step.id)
                 again = None
@@ -4207,6 +4305,13 @@ class RunExecutor(StepTimeMixin):
     async def _repair_questions(
         self, step: StepRecord, plan: PlannerOutput, result: AgentResult, brief: Brief, role: AgentRole, meta: AgentMeta | None,
     ) -> PlannerOutput:
+        """The one repair, then (#1473) a question whose facts are still not in it loses its try to convince (never its pick)."""
+        fixed = await self._repair_questions_once(step, plan, result, brief, role, meta)
+        return fixed.model_copy(update={"questions": question_shape.drop_unproven(fixed.questions)})
+
+    async def _repair_questions_once(
+        self, step: StepRecord, plan: PlannerOutput, result: AgentResult, brief: Brief, role: AgentRole, meta: AgentMeta | None,
+    ) -> PlannerOutput:
         """The one repair of the questions' shape (issue #1474): when a question has a missing or too long part, the
         Planner's own session is asked once to rewrite them (questions only: it cannot change the plan, the decisions or the
         contracts). Whatever goes wrong, the first questions are shown: a waiting ticket is better than a failed one."""
@@ -4225,7 +4330,7 @@ class RunExecutor(StepTimeMixin):
                 resume=result.session_id, prompt_file=QUESTIONS_PROMPT_MD, caps=(4, 300, float("inf")),
             )
         except RunFailure as exc:  # a failed repair keeps the first questions; a pause or a refused host still stops the step
-            if exc.reason not in ("step_error", "invalid_output") and not exc.reason.startswith("limit:"):
+            if exc.reason not in ("step_error", "invalid_output", "killed_outside") and not exc.reason.startswith("limit:"):
                 raise
             self._event("warning", f"{step.node_name}: the repair of the questions failed: {exc}", step=step.id)
             return plan
@@ -4615,6 +4720,8 @@ class RunExecutor(StepTimeMixin):
             question_items=list(planner.questions) if planner and kind == "questions" else [],
             source_step=parent.id if parent else None, instructions=node.instructions,
         )
+        if kind == "questions" and self.env.settings.answer_first:  # #1473: answer first; the round is copied when the wait starts
+            review.picks = blind_pick.start_round(review, now_iso())
         if kind == "approval":  # #713: the hosts the plan asked for, answered with the plan
             review.web_hosts = [q.model_copy() for q in web_req.open_requests(r) if q.source == "plan"]
         await self._wait_for_answer(step, review, render_review_md(review, source_text))
@@ -6116,9 +6223,11 @@ class RunExecutor(StepTimeMixin):
         denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event,
                           risk_rules=await asyncio.to_thread(merge_manager.get_risk_rules, self.env.engine),
                           autonomy=await asyncio.to_thread(self._autonomy))
-        if r.kind != "feedback":
-            await self._refresh_where_to_look()
         async with self.env.git("pushing a run"):
+            if await self._move_before_delivery(step):
+                return
+            if r.kind != "feedback":
+                await self._refresh_where_to_look()
             result = await deliver(denv, r, r.issue.title, self._ci_pushed_head())
         if r.risk_diff is not None and denv.risk_rules is not None and denv.risk_rules.mode != "off":
             from ..risk_diff import effective
@@ -6142,6 +6251,52 @@ class RunExecutor(StepTimeMixin):
                     self.env.parts_sync(r.branch, sha)
         except Exception as exc:  # noqa: BLE001
             log.warning("parts of %s after the delivery: %s", r.ticket, exc)
+
+    def _coder_before_end(self, step: StepRecord) -> AgentNode | None:
+        """The node of the latest Coder step that finished `done`: who gets a conflict found at the End step (it has no
+        `fail` edge) and whose `done` edges run again after the branch was moved."""
+        if self.graph is None:
+            return None
+        coder = max((s for s in self.record.steps if s.role == "coder" and s.node_type == "agent" and s.status == "succeeded"
+                     and s.outcome == "done"), key=lambda s: s.index, default=None)
+        node = self.graph.nodes.get(coder.node_id) if coder is not None else None
+        return node if isinstance(node, AgentNode) else None
+
+    async def _move_before_delivery(self, step: StepRecord) -> bool:
+        """#1489: a run whose blocker merged while it worked moves onto the base branch before its PR opens, in a workflow
+        without a `ci` step too (the CI step does the same move, `ci_node.move_before_push`). Call under the git lock.
+        True when the End step delivers nothing now: the branch was rewritten, so the Coder's `done` edges run again (the
+        checks, then the reviews), or the move conflicts and the Coder gets the files, with nothing pushed."""
+        from . import ci_node  # late: the check node imports this module
+
+        r, git = self.record, self.env.ports.git
+        coder = self._coder_before_end(step)
+        if git is None or coder is None or self.graph is None or r.kind not in ("issue", "feedback") or not self.worktree.exists():
+            return False
+        if r.base_sha is None or r.issue is None:
+            return False
+        if await self._git(git.rev_parse, "HEAD", self.worktree) == self._ci_pushed_head():
+            return False  # a `ci` step moved the branch and passed on this very head
+        sha = await self._git(git.commit_all, self.worktree, branch_commit_message(r.issue.number, r.issue.title, FINAL_DETAIL))
+        if sha:
+            self._event("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
+        outcome, changed = await ci_node.move_before_push(self, step, self.worktree)
+        if outcome == "fail":  # a conflict: `_conflict_to_coder` wrote the Coder's task
+            self._node_why[coder.id] = f"moving the branch onto {r.base_branch} conflicts"
+            r.frontier.append(Activation(node_id=coder.id, parents=[step.id]))
+        elif changed:
+            edges = [e for e in self.graph.out[coder.id] if e.outcome == "done"]
+            if not edges:
+                return False
+            group = f"{coder.id}:done" if len(edges) > 1 else None
+            r.frontier.extend(Activation(node_id=e.target, via_edge=e.id, parents=[step.id], group=group) for e in edges)
+            step.summary = f"Moved onto {r.base_branch}: the checks run again before the PR opens"
+            self._event("info", step.summary, step=step.id)
+        else:
+            return False
+        self._flaky_reruns.add(step.id)  # queued here: no edge is followed and the run is not finished
+        self._save()
+        return True
 
     def _ci_pushed_head(self) -> str | None:
         """The commit the latest `ci` step of the run pushed and saw pass (#393); Done does not push it again."""

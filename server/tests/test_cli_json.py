@@ -89,6 +89,9 @@ LAB_ASKED = {"id": "abc123", "state": "done", "question": "is it nice?", "starte
                         "reason": "Taste cannot be counted.", "explore_note": "An Explore may help."}}
 
 
+REBASED = {"case": "nothing_carried", "blocker": None, "base": "main", "branch": "mifal/issue-12", "dropped": [], "kept": [], "warnings": []}
+
+
 class FakeBoardClient:
     repo = "o-r"
     base = ""
@@ -101,6 +104,10 @@ class FakeBoardClient:
         return {"code": "abc", "url": "http://127.0.0.1:4995/connect#abc", "expires_at": "2026-12-25T15:05:00Z"}
 
     def get(self, path: str) -> Any:
+        if path.endswith("/stack/rebase"):
+            return REBASED
+        if path == "/issues/12/review/picks":  # #1473: no answer round: the answer goes the old way
+            raise ic.ApiError(409, "error: this question has no answer round. next: answer it as before", "no_round")
         if path == "/workflows":
             return [{"meta": {"id": "default", "active_version": 1}, "counts": {"ready": 1}}]
         if path == "/workflows/default/board":
@@ -119,6 +126,9 @@ class FakeBoardClient:
             return {"versions": [{"version": 1, "by": "you", "created_at": "t"}]}
         if path == "/lab/ask/abc123":
             return LAB_ASKED
+        if path == "/deploy/merged":
+            return {"state": "waiting", "configured": True, "expect": "abc123", "live": {"known": True, "sha": "1" * 40, "release": "r1"},
+                    "target": {"sha": "2" * 40}, "risk": "low", "needs_yes": False, "tickets": [{"number": 14, "title": "Fix", "sha": "2" * 40, "risk": "low", "wait_for": "approval"}]}
         if path == "/lab/bench":
             return {"runs": 5, "usable": 2, "groups": [{"size": "1-3", "area": "server", "tickets": 2, "unused": 2, "explore": 0, "trial": 0}], "uses": [{"times": 0, "tickets": 2}], "left_out": [{"reason": "not_succeeded", "text": "the run did not succeed", "runs": 3}]}
         if path == "/lab/blocks":
@@ -151,9 +161,14 @@ class FakeBoardClient:
         assert (method, path) == ("PUT", "/ideas/4/brief")
         return {"id": 4, "maturity": "shaping", "brief_versions": 3}
 
+    def post_slow(self, path: str, timeout: float, body: Any = None) -> Any:
+        return {**REBASED, "changed": True, "head": "9a8b7c6", "kept_ref": None, "resumed_seq": None}
+
     def post(self, path: str, body: Any = None) -> Any:
         if path == "/lab/ask":
             return LAB_ASKED
+        if path == "/deploy/merged":
+            return {"id": "14-2", "sha": "2" * 40, "tickets": [14]}
         if path.startswith("/lab/"):
             return {"id": 3, "state": "decided" if path.endswith("/decide") else "waiting", "version": 1, "warnings": ["not confirmed"] if path.endswith("/decide") else []}
         if path.startswith("/challenges/") and path.endswith("/answer"):
@@ -296,6 +311,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "status", "12"], {"record": {"status": "succeeded"}}),
         (["issue", "status", "12", "--step", "02-code"], {"output": "done"}),
         (["issue", "answer", "12", "-a", "yes"], {"ok": True, "ticket": "12", "seq": 2, "status": "running"}),
+        (["issue", "pick", "12", "--no-pick", "--dry-run"], {"dry_run": True}),
         (["issue", "extend", "12", "--minutes", "60"], {"ok": True, "ticket": "12", "seq": 2, "status": "running"}),
         (["issue", "close", "12", "--yes"], {"ok": True}),
         (["issue", "cancel", "12", "--yes"], {"ok": True}),
@@ -303,6 +319,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["issue", "send-back", "12", "--note", "fix the join"], {"ok": True}),
         (["issue", "accept-design", "12", "--reason", "fine", "--yes"], {"ok": True, "ticket": 12}),
         (["issue", "check-design", "12"], {"ok": True, "ticket": 12}),
+        (["issue", "rebase", "12"], {"ok": True, "case": "nothing_carried", "changed": True, "head": "9a8b7c6"}),
         (["idea", "add", "dark mode", "--tag", "ui"], {"ok": True, "idea": {"id": 4, "tags": ["ui"]}}),
         (["idea", "list"], {"ideas": [{"id": 4}]}),
         (["idea", "note", "4", "also phone"], {"ok": True, "idea": {"id": 4}}),
@@ -330,6 +347,7 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["lab", "show", "3"], {"id": 3, "state": "counted"}),
         (["lab", "ask", "is it nice?"], {"ok": True, "id": "abc123", "state": "done", "result": {"answer": "cannot_test"}, "saved": None}),
         (["lab", "ask", "is it nice?", "--dry-run"], {"dry_run": True}),
+        (["agent", "stop"], {"ok": True, "step": {"run": "9/1", "id": "03-coder"}, "dry_run": False, "programs": [], "stopped": []}),
         (["lab", "bench"], {"runs": 5, "usable": 2, "groups": [{"size": "1-3"}], "uses": [{"times": 0}], "left_out": [{"reason": "not_succeeded"}]}),
         (["lab", "blocks"], {"steps": [{"id": "planner"}], "changes": [], "measures": [{"id": "file_match", "unit": "fraction", "direction": "higher"}]}),
         (["lab", "new", "--file", str(root / "lab.yaml")], {"ok": True, "id": 3}),
@@ -357,6 +375,8 @@ def _cases(root: Path, vault: Path) -> list[tuple[list[str], dict | None]]:
         (["tailscale", "off"], {"ok": True}),
         (["tailscale", "allow", "a@x.com"], {"ok": True}),
         (["tailscale", "disallow", "a@x.com"], {"ok": True}),
+        (["deploy", "list"], {"ok": True, "state": "waiting", "tickets": [{"number": 14}]}),
+        (["deploy", "merged", "--yes"], {"ok": True, "id": "14-2", "tickets": [14]}),
         (["merge", "defaults"], {"ok": True, "merge_manager": False, "auto": ["low"], "authors": [], "changed": False}),
     ]
 
@@ -369,7 +389,9 @@ def _matches(actual: Any, expected: Any) -> bool:
     return actual == expected
 
 
-def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
+def test_every_command_prints_one_json_document(fake_client, local, tmp_path, monkeypatch):
+    for name, value in {"MIFAL_RUN": "9/1", "MIFAL_STEP": "03-coder", "MIFAL_ROOT": str(tmp_path)}.items():
+        monkeypatch.setenv(name, value)  # `mifal agent stop` reads the step's mark (#1490)
     vault = _setup_vault(tmp_path)
     ran: set[str] = set()
     for argv, expected in _cases(local, vault):
@@ -380,12 +402,24 @@ def test_every_command_prints_one_json_document(fake_client, local, tmp_path):
         document = doc_of(result)
         assert "error" not in document, argv
         assert _matches(document, expected), (argv, document)
-        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge"} else argv[0])
+        ran.add(" ".join(a for a in argv[:2] if not a.startswith(("-", "/"))) if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge", "agent", "deploy"} else argv[0])
     assert {"doctor", "report time", "version"} <= ran
     # every command is covered: a new command without a case here fails this list
     commands = set(all_commands()) - EXEMPT
-    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge"} else 1]) for argv, _ in _cases(local, vault)}
+    covered = {" ".join(argv[: 2 if argv[0] in {"report", "service", "repo", "brain", "issue", "idea", "board", "triage", "challenger", "lab", "tailscale", "publish", "merge", "agent", "deploy"} else 1]) for argv, _ in _cases(local, vault)}
     assert commands <= covered | {"issue watch", "smoke"}, sorted(commands - covered)
+
+
+def test_deploy_merged_is_refused_in_an_agent_and_dry_run_only_reads(fake_client, monkeypatch):
+    posts: list[str] = []
+    monkeypatch.setattr(fake_client, "post", lambda path, body=None: posts.append(path), raising=False)
+    monkeypatch.setenv("MIFAL_AGENT", "1")
+    refused = runner.invoke(app, ["deploy", "merged", "--yes", "--json"])
+    assert refused.exit_code == 5 and doc_of(refused)["error"]["code"] == "agent_refused"
+    monkeypatch.delenv("MIFAL_AGENT")
+    dry = runner.invoke(app, ["deploy", "merged", "--dry-run", "--json"])
+    assert dry.exit_code == 0 and doc_of(dry)["dry_run"] is True
+    assert posts == []  # neither asked the server to deploy
 
 
 def test_the_documents_of_help_and_doctor(fake_client, local):

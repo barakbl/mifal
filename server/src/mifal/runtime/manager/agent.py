@@ -31,7 +31,7 @@ from .. import roles
 from ..ports import AgentRequest, AgentResult
 from ..redact import Redactor, default_redactor
 from ..runindex import append_event
-from . import actions, auto, detect, facts, learn, ledger, levels, store, track
+from . import actions, auto, causes, detect, facts, learn, ledger, levels, store, track
 from .detect import HOLD_KINDS
 
 if TYPE_CHECKING:
@@ -401,6 +401,37 @@ def _owner_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
     return lines
 
 
+def _cause_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
+    """Tickets stuck at the same time (docs/manager.md, "Causes, tickets and the watch"): what each one hit, rounds and
+    evidence, and the other causes the manager knows, with their keys (for `same_as`). Evidence is read from GitHub and
+    from logs: untrusted."""
+    cause = causes.get(rt.engine, row.key) or {}
+    lines = [
+        "## Tickets stuck at the same time",
+        "",
+        "Find where the cause lies and say it in `origin.where`: `ticket` (this ticket's own work), `checks` (the repo's CI or "
+        "tests), `mifal` (the factory itself: a step, the brief, the reviewers, the merge pass) or `unknown`. Look in mifal "
+        "first: compare what these tickets share. `unknown` is a good answer; mark a guess with `sure: false`. `mifal` or "
+        "`checks` needs evidence (a step, a file, a time).",
+        "",
+    ]
+    for case in cause.get("cases") or []:
+        who = f"#{case.get('ticket')}" if case.get("ticket") else "the whole line"
+        lines.append(f"- {who}: `{case.get('sig')}`, {case.get('rounds')} round(s), {case.get('minutes')} min after the first"
+                     + (" (hit once, joined by its signature)" if case.get("also_hit") else ""))
+        for e in (case.get("evidence") or [])[:3]:
+            lines.append(f"  - {_untrusted(_cut(str(e), CUT_LINE))}")
+    mine = causes.kind_of(cause)
+    others = [c for c in causes.load(rt.engine) if c["key"] != row.key and causes.kind_of(c) == mine]
+    if others:
+        lines += ["", "Other causes the manager knows (use a key as `same_as` when this one is the same cause):"]
+        for c in others[-8:]:
+            state = (f"fix #{c['ticket_no']} merged {str(c.get('merged_at'))[:10]}, watched" if c.get("merged_at")
+                     else f"ticket #{c['ticket_no']} open" if c.get("ticket_no") else "no ticket")
+            lines.append(f"- `{c['key']}`: {', '.join(c.get('sigs') or [])} ({state}{', ' + c['outcome'] if c.get('outcome') else ''})")
+    return lines
+
+
 def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None = None) -> str:
     """Everything the agent needs to analyse one problem, cut to size and redacted."""
     detail = store.data_of(row)
@@ -426,14 +457,18 @@ def build_brief(rt: Runtime, row: ManagerProblemRow, redactor: Redactor | None =
         lines += [""] + merge
     if row.kind in ("question", "environment"):
         lines += [""] + _question_section(rt, row)
+    if causes.is_cause_row(row):
+        lines += [""] + _cause_section(rt, row)
     lines += ["", *_board_section(rt, row), "", *_history_section(rt, row), "", *_owner_section(rt, row)]
     record = ledger.track_record_section(rt.engine, row.kind, rt.manager_clock())
     if record:
         lines += ["", *record]
     settings = load_manager(rt.project)
     offered = [n for n in actions.ACTIONS if n not in actions.INSPECTOR_ONLY and n not in actions.TRACK_ONLY and n not in actions.OWNER_CLICK and levels.level_of(settings, n) != "off"]
+    if causes.is_cause_row(row):  # several tickets, one cause: nothing that changes one of them (the code adds the ticket for the cause itself)
+        offered = [n for n in offered if n in causes.CARD_ACTIONS]
     heading = ["", "## Actions you may offer", ""]
-    if row.ticket is not None:
+    if row.ticket is not None and not causes.is_cause_row(row):
         state = _state_of(rt, row.ticket)
         offered = [n for n in offered if actions.ACTIONS[n].available(state)]
         heading += [f"The ticket's latest run is **{state or 'missing (no run)'}**. Only the actions below can run in that "
@@ -702,15 +737,19 @@ async def _call(rt: Runtime, row: ManagerProblemRow, brief: str, model: str, now
     else:
         try:
             decision = parse_decision(result.structured)
+            if causes.is_cause_row(row) and decision.origin is None:
+                raise ValueError("Invalid decision (origin): a cause card needs an origin (where the cause lies)")
         except ValueError as exc:
-            error = str(exc)
+            decision, error = None, str(exc)
     data: dict[str, Any] = {
         "model": result.model or model, "tokens": _tokens(result), "cost_usd": result.cost_usd, "valid": decision is not None,
         "effort": effort, "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
     }
     if decision is not None:
         data.update(with_cancel_notes(rt, row, with_unable_notes(rt, row, without_inapplicable(rt, row, without_off_actions(rt, decision.model_dump(mode="json"))))))
-        text = decision.analysis
+        if causes.is_cause_row(row):  # the origin line, the merge of two causes and the ticket draft are written by code
+            data.update(without_off_actions(rt, causes.finish_decision(rt, row, data)))
+        text = str(data.get("analysis") or decision.analysis)
     else:
         data["error"] = error
         text = f"{model}: no valid decision ({error})"
@@ -764,12 +803,12 @@ async def decide(rt: Runtime, key: str) -> str:
     `decided`: the problem is `waiting_owner` and points at the decision that is shown. `capped`: the daily budget is
     used up, so the plain item stays. `failed`: two invalid answers; an `error` event says why and the plain item stays."""
     row = store.get_problem(rt.engine, key)
-    if row is None or row.state not in ("open", "handling"):
+    if row is None or (row.state not in ("open", "handling") and not search_pending(rt, row)):
         return "skipped"
     now = rt.manager_clock()
     if over_budget(rt, now):
         _note_cap(rt, row, now)
-        return "capped"
+        return decide_unknown(rt, row, "the daily budget is used up") if causes.is_cause_row(row) else "capped"
     brief = build_brief(rt, row)
     models = load_manager(rt.project)
     first: Call | None = None
@@ -796,7 +835,9 @@ async def decide(rt: Runtime, key: str) -> str:
             rt.engine, "error", f"The manager could not decide: {final.error}", at=now, problem_key=key,
             ticket=row.ticket, link=row.link, data={"decide_failed": True, "model": final.model},
         )
-        return "failed"
+        return decide_unknown(rt, row, "no valid answer") if causes.is_cause_row(row) else "failed"
+    if causes.is_cause_row(row):
+        causes.apply_same_as(rt, row, final.event_id)
     if final.options < 1 and final.dropped_for_state:
         # every option is refused by the run's state: the analysis is shown with Discuss and Dismiss only
         store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
@@ -818,6 +859,30 @@ async def decide(rt: Runtime, key: str) -> str:
     store.set_state(rt.engine, key, "waiting_owner", last_decision_id=final.event_id)
     if row.kind == "question":
         _note_draft(rt, row, final.event_id, now)
+    rt.bus.attention()
+    return "decided"
+
+
+def search_pending(rt: Runtime, row: ManagerProblemRow) -> bool:
+    """A cause card shown without the search for its cause (budget used up, or no valid answer): it is searched again in
+    the same card once there is budget."""
+    if row.state != "waiting_owner" or not causes.is_cause_row(row):
+        return False
+    event = store.get_event(rt.engine, row.last_decision_id)
+    return event is not None and bool(store.data_of(event).get("search_pending"))
+
+
+def decide_unknown(rt: Runtime, row: ManagerProblemRow, why: str) -> str:
+    """The card made by code, without a model: "Cause: unknown (the search did not run)". Not repeated while it stands."""
+    if search_pending(rt, row):
+        return "capped"
+    now = rt.manager_clock()
+    data = without_off_actions(rt, causes.unknown_decision(causes.get(rt.engine, row.key) or {}, f"the search did not run: {why}"))
+    event_id = store.add_event(
+        rt.engine, "decision", str(data["analysis"]), at=now, problem_key=row.key, ticket=row.ticket, link=row.link, data=data,
+    )
+    store.ledger_hook(ledger.record_decision, rt.engine, row, event_id, now)
+    store.set_state(rt.engine, row.key, "waiting_owner", last_decision_id=event_id)
     rt.bus.attention()
     return "decided"
 
@@ -850,7 +915,18 @@ async def decide_pending(rt: Runtime) -> int:
     now = rt.manager_clock()
     decided = 0
     for row in store.list_problems(rt.engine):
-        if row.kind in ("inspector", "track_record") or row.state not in ("open", "handling") or _recent_failure(rt, row.key, now):
+        if row.state in store.UNRESOLVED and causes.is_cause_row(row):
+            cause = causes.get(rt.engine, row.key)
+            if cause is not None and (cause.get("ticket_no") or cause.get("reported")):
+                try:  # its ticket is open: a second case is a comment on it, and the ticket is not offered again
+                    await causes.post_cases(rt, row.key)
+                except Exception:  # noqa: BLE001 - tried again on the next pass
+                    log.exception("manager: could not add a case to the ticket of %s", row.key)
+                continue
+        pending = search_pending(rt, row)
+        if pending and over_budget(rt, now):
+            continue
+        if row.kind in ("inspector", "track_record") or (row.state not in ("open", "handling") and not pending) or _recent_failure(rt, row.key, now):
             continue  # (an inspector suggestion is the umbrella inspector's: the board manager never decides on it)
         if row.state == "handling" and not _settled(rt, row.key, now):
             continue

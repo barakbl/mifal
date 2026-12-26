@@ -20,6 +20,10 @@ log = logging.getLogger("mifal.manager")
 UNRESOLVED = ("open", "handling", "waiting_owner")
 #: the kind of the problem row behind a daily digest in the inbox (`digest.py`); no detector finds it, so nothing resolves it
 DIGEST_KIND = "digest"
+#: a text-only item too: "the cause of #N did not come back in 14 days" (`causes.watch`)
+WATCH_KIND = "cause_watch"
+#: the kinds of text-only items: no detector finds them, so nothing resolves them, and they are not waiting for a choice
+TEXT_KINDS = (DIGEST_KIND, WATCH_KIND)
 #: a PR held for the owner moves between these kinds under one problem key (`detect.HOLD_KINDS`)
 HOLD_KINDS = ("merge_failed", "needs_review")
 DEFAULT_EVENTS = 100
@@ -98,7 +102,7 @@ def resolve_gone(engine: Engine, seen: set[str], at: datetime, skip_kinds: Itera
     with Session(engine) as s:
         rows = s.exec(select(ManagerProblemRow).where(col(ManagerProblemRow.state).in_(UNRESOLVED))).all()
         for row in rows:
-            if row.key in seen or row.kind in skip or row.kind in (DIGEST_KIND, "inspector", "track_record"):
+            if row.key in seen or row.kind in skip or row.kind in (*TEXT_KINDS, "inspector", "track_record"):
                 continue
             row.state = "resolved"
             s.add(row)
@@ -156,7 +160,7 @@ def list_events(
     with Session(engine) as s:
         if needs_me:
             keys = s.exec(select(ManagerProblemRow.key).where(
-                ManagerProblemRow.state == "waiting_owner", ManagerProblemRow.kind != DIGEST_KIND)).all()
+                ManagerProblemRow.state == "waiting_owner", col(ManagerProblemRow.kind).not_in(TEXT_KINDS))).all()
             q = q.where(col(ManagerEventRow.problem_key).in_(list(keys)))
         if auto is None:
             return list(s.exec(q.limit(limit)).all())

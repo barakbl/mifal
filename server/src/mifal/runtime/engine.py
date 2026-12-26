@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import challenges, disk, features, lab, lab_ask, lab_trial, ticket_ok, ticket_questions
+from .. import blind_pick, challenges, deploy_manager, disk, features, lab, lab_ask, lab_trial, ticket_ok, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -42,7 +42,10 @@ from .. import sandbox as sandbox_mod
 from ..graph import load_graph_file, validate_for_activation
 from ..logs import repo_context
 from ..schemas import (
+    StackRebasePreview,
+    StackRebaseResult,
     AcceptDesignRequest,
+    StepReview,
     AnswerReviewRequest,
     WebChoice,
     CloseFailedRequest,
@@ -117,6 +120,7 @@ from .nodes import may_auto_take, release_issue
 from .paths import EXPLORE_TICKET, FINDINGS_CHECK_JSON, REVIEW_JSON, RuntimePaths, issue_branch
 from .ports import GhIssueDetail, GitHubRateLimited, Ports
 from .umbrella_run import UmbrellaExecutor
+from .deploy_group import DeployGroup, GroupError  # noqa: F401
 from .verify import VerifyExecutor
 from .verify_recovery import RecoveryRefused, VerifyRecovery
 from .recovery import copy_step_folders, mark_stopped, plan_resume, recover_interrupted
@@ -295,6 +299,16 @@ def loop_names(loops: bool | Collection[str]) -> frozenset[str]:
     return names
 
 
+
+def _rebase_view(p: Any, model: Any, **extra: Any) -> Any:
+    """The schema of a `stack.RebasePreview` (commits as `sha` / `subject`, short shas)."""
+    def commits(rows: list[tuple[str, str]]) -> list[dict[str, str]]:
+        return [{"sha": sha[:7], "subject": subject} for sha, subject in rows]
+
+    return model(case=p.case, blocker=p.blocker, base=p.base, branch=p.branch, dropped=commits(p.dropped),
+                 kept=commits(p.kept), warnings=list(p.warnings), **extra)
+
+
 class Runtime:
     def __init__(
         self, project: Project, engine: Engine, bus: Bus, *, mode: Literal["ui", "headless"] = "ui",
@@ -328,6 +342,7 @@ class Runtime:
         self._parts_sync = PartsSync(self)
         #: Prod verify failure policy (docs/prod.md): toggle off or roll back, revert PR, one fix run
         self.recovery = VerifyRecovery(self)
+        self.deploy_group = DeployGroup(self)
         #: tunables (tests shorten them)
         self.comment_debounce_s = 5.0
         self.issue_check_s = 60.0  # issue #205: how often a run reads its issue; tests set 0
@@ -577,6 +592,10 @@ class Runtime:
                 self._resumed_at_start = bool(recover_interrupted(self.paths, self.index))
                 self.daily.interrupt_leftovers()  # a daily the last server left open is over
                 self.recovery.reset_stale_markers()  # a manual recovery action the last server died in
+                try:  # what is live is finished, a half-finished group is repaired (docs/prod.md)
+                    self.deploy_group.repair()  # on the loop: it writes runs and events
+                except Exception:  # noqa: BLE001 - never stops the start
+                    log.exception("could not settle the waiting deploys at start")
                 if not self._loops_on:
                     log.info("runtime started without loops (%s) for %s", self.mode, self.project.root)
                     self.bus.runtime()
@@ -966,9 +985,10 @@ class Runtime:
     # ---- run creation ---------------------------------------------------------------------
 
     def _base_merged(self, number: int) -> bool:
-        """The PR of the run's stack base is merged or closed: its branch is deleted, so it is no base for a new run."""
+        """The PR of the run's stack base was closed without a merge: it is no base for a new run. A merged base is kept
+        (#1489): the run moves onto the base branch with `stack_base_sha`, dropping the blocker's commits."""
         base = self.index.latest_for_issue(number)
-        return base is not None and base.pr is not None and base.pr.state in ("merged", "closed")
+        return base is not None and base.pr is not None and base.pr.state == "closed"
 
     def _pin_text(self, kind: RunKind, issue: GhIssueDetail | None, resume: RunRecord | None) -> GhIssueDetail | None:
         """Every run reads the title and body the owner said OK to, never the live text of another author's ticket
@@ -1587,20 +1607,40 @@ class Runtime:
 
     # ---- merge stages ------------------------------------------------------------------------
 
+    def _line_runs(self, holder: int) -> list[RunRecord]:
+        """The verify runs that keep the line: a deploy or smoke test that is running, or a deploy waiting to start.
+        A run that waits for a person (an approval, a sandbox question) does not: the next PRs merge and join the group.
+        A deploy that runs holds the line for everyone, whoever merged last."""
+        try:
+            paused = prod_verify.deploys_paused(self.project)
+            # under "Pause all deploys" a queued run is held back by the kill switch: it does not hold the line
+            runs = [r for r in prod_verify.open_verify_runs(self.index)
+                    if r.status != "waiting" and not (paused and r.status == "queued")]
+        except Exception:  # noqa: BLE001 - never hold the line on a read that fails
+            log.exception("could not read the verify runs of #%s", holder)
+            return []
+        return sorted(runs, key=lambda r: r.ticket != str(holder))
+
+    def _busy_line(self) -> int | None:
+        """A deploy or smoke test that runs stops new merges, whoever merged last (docs/merge-stage.md)."""
+        runs = self._line_runs(-1)
+        if runs:
+            return int(runs[0].ticket)
+        job = deploy_manager.latest_job(self.project)  # a Deploy page deploy or smoke test holds the line too
+        return 0 if job is not None and job.state == "running" else None  # 0: no issue holds it
+
     def peek_line_holder(self, base: str) -> int | None:
         """`line_holder` for a read (the board): the same answer, and it writes nothing. A turn held for Prod verify
         whose runs are over reads as free here; the merge manager's `line_holder` is the one that releases it."""
         with self._stages_guard:
             holder = self.line_holders.get(base)
             held = self.verify_turns.get(holder) if holder is not None else None
-        if holder is None or held is None:
+        if holder is None:
+            return self._busy_line()
+        if held is None:
             return holder
-        try:
-            open_runs = [r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(holder)]
-        except Exception:  # noqa: BLE001 - never hold the line on a read that fails
-            log.exception("could not read the verify runs of #%s", holder)
-            open_runs = []
-        return holder if open_runs else None
+        open_runs = self._line_runs(holder)
+        return holder if open_runs else self._busy_line()
 
     def line_holder(self, base: str) -> int | None:
         """The issue whose merge stage holds the turn of the line of `base` (None: nobody; the next card may go). A merged
@@ -1609,13 +1649,11 @@ class Runtime:
         with self._stages_guard:
             holder = self.line_holders.get(base)
             held = self.verify_turns.get(holder) if holder is not None else None
-        if holder is None or held is None:
+        if holder is None:
+            return self._busy_line()
+        if held is None:
             return holder
-        try:
-            open_runs = [r for r in prod_verify.open_verify_runs(self.index) if r.ticket == str(holder)]
-        except Exception:  # noqa: BLE001 - never hold the line on a read that fails
-            log.exception("could not read the verify runs of #%s", holder)
-            open_runs = []
+        open_runs = self._line_runs(holder)
         if open_runs:
             return holder
         with self._stages_guard:
@@ -1627,7 +1665,7 @@ class Runtime:
 
         merge_manager.record_turn(self.engine, holder, held[0], time.monotonic() - held[1])
         self.bus.board()
-        return None
+        return self._busy_line()
 
     def hold_turn_for_verify(self, base: str, number: int, pr: int, started: float) -> None:
         """The stage merged the PR and queued its Prod verify run: the turn goes on until that run is over."""
@@ -2019,10 +2057,12 @@ class Runtime:
 
     def queue_verify(
         self, number: int, workflow_id: str, sha: str, pr_number: int | None = None, force: bool = False,
+        own: str = "",
     ) -> RunRecord | None:
         """After a merge: start the task's `verify` run. None when this board does not verify (no Prod verify node, mode
         Off, or no `.mifal/prod/`). Ask mode parks the run until `approve_deploy`. `force`: a person retries a failed
-        verify, so the same merge is verified again."""
+        verify, so the same merge is verified again. `own`: the ticket's own commit
+        when `sha` is a revert commit that shipped for it, so a later rollback never reverts the revert."""
         try:
             _, version = self.load_active(workflow_id)
         except (WorkflowNotFound, WorkflowInactive):
@@ -2037,7 +2077,7 @@ class Runtime:
         latest = self.index.latest_for_issue(number)
         # with a sandbox the approval is asked after the sandbox passed (and shows its result), not up front
         info = VerifyInfo(
-            sha=sha, pr=pr_number, mode=mode, suites=list(node.suites), wait_s=node.wait_s, on_failure=node.on_failure,
+            sha=sha, own_sha=own if own and own != sha else "", pr=pr_number, mode=mode, suites=list(node.suites), wait_s=node.wait_s, on_failure=node.on_failure,
             awaiting_approval=mode == "ask" and not sandbox_mod.names(self.project), toggle=self._plan_toggle(number),
         )
         record = self.create_run(
@@ -2048,30 +2088,13 @@ class Runtime:
             self._notify_verify("approval", record)
         return record
 
-    async def approve_deploy(self, number: int, seq: int | None = None) -> RunSummary:
-        """Ask mode: let the parked verify run deploy. `NotWaiting` when the task has no verify run waiting for it."""
-        record = next(
-            (r for r in prod_verify.open_verify_runs(self.index)
-             if r.ticket == str(number) and (seq is None or r.seq == seq) and r.status == "waiting"
-             and r.verify is not None and r.verify.awaiting_approval),
-            None,
-        )
-        if record is None or record.verify is None:
-            raise NotWaiting(number)
+    async def deploy_merged(self, expect: str, confirm: str = "") -> Any:
+        """Deploy all merged: the newest merged commit goes live once, for every waiting ticket (docs/prod.md).
+        `GroupError` when it is refused (409 / 422)."""
         if self._external is not None:
-            write_request(self.paths, "approve_deploy", number=number, payload={"seq": record.seq})
-            return summarize(record.model_copy(update={"status": "queued"}))
-        record.verify.awaiting_approval = False
-        record.verify.approved_at = now_iso()
-        end_wait(record)
-        record.status = "queued"
-        save_record(self.paths, record)
-        append_event(self.paths, record.ticket, record.seq, "info", "Deploy approved")
-        self.index.upsert(record)
-        self.bus.run(record.ticket, record.seq)
-        self.bus.board()
-        self._wake.set()
-        return summarize(record)
+            write_request(self.paths, "deploy_merged", payload={"expect": expect, "confirm": confirm})
+            return None
+        return await self.deploy_group.start(expect, confirm)
 
     # ---- prod verify: the manual actions (docs/prod.md, "When verify fails") ---------------------
 
@@ -2132,7 +2155,8 @@ class Runtime:
             return summarize(record)
         if record.workflow_id is None:
             raise RecoveryRefused("The run has no workflow")
-        again = self.queue_verify(number, record.workflow_id, record.verify.sha, record.verify.pr, force=True)
+        again = self.queue_verify(number, record.workflow_id, record.verify.sha, record.verify.pr, force=True,
+                                  own=record.verify.own)
         if again is None:
             raise RecoveryRefused("This board does not verify (Prod verify is off or prod is not set up)")
         append_event(self.paths, again.ticket, again.seq, "info", f"Retry of verify run {record.seq}")
@@ -2175,6 +2199,13 @@ class Runtime:
         sb = record.verify.sandbox
         if action not in self.SANDBOX_ACTIONS[sb.hold]:
             raise RecoveryRefused(f"{action.replace('_', ' ')} is not offered when the sandbox {sb.hold.replace('_', ' ')}")
+        if action in ("deploy_anyway", "deploy_without_sandbox"):  # a rolled-back change is never shipped this way
+            revert_sha, revert_open = self.deploy_group.revert_status(record.verify.sha)
+            if revert_open:
+                raise RecoveryRefused(self.deploy_group.revert_open_text(record.verify.sha))
+            if revert_sha is not None:
+                raise RecoveryRefused(f"{record.verify.sha[:7]} still contains a change that was rolled back and its revert "
+                                      f"{revert_sha[:7]} is not in it: fix it first, or wait for the next deploy list")
         if self._external is not None:
             write_request(self.paths, "sandbox_decision", number=number, payload={"seq": record.seq, "action": action})
             return summarize(record.model_copy(update={"status": "queued"}))
@@ -2270,6 +2301,11 @@ class Runtime:
         if pending_replan and getattr(executor, "replanned", False):
             self._spawn_side_job(self._start_replan(int(key[0]), key, umbrella))
         umbrella_mod.inspector.watch(self)  # a sub-ticket's run ended or moved on: the inspector may have news
+        if isinstance(executor, VerifyExecutor):  # its members take its result, what is live is finished
+            try:
+                self.deploy_group.on_run_ended(key[0], key[1])
+            except Exception:  # noqa: BLE001 - never breaks the run's end
+                log.exception("could not settle the deploy group after %s/%s", key[0], key[1])
         if integration.integrated_umbrellas(self.engine):  # run as one: the next phase may be due
             self._spawn_side_job(integration.advance_all(self))
         self._score_premortem(key[0])
@@ -2495,9 +2531,14 @@ class Runtime:
             await self.accept_design(req.number, AcceptDesignRequest.model_validate(req.payload or {}))
         elif req.action == "recheck_design" and req.number is not None:
             await self.recheck_design(req.number)
-        elif req.action == "approve_deploy" and req.number is not None:
-            seq = (req.payload or {}).get("seq")
-            await self.approve_deploy(req.number, seq if isinstance(seq, int) else None)
+        elif req.action == "approve_deploy":
+            log.info("dropped an approve_deploy request: deploys are no longer approved per ticket")
+        elif req.action == "deploy_merged":
+            payload = req.payload or {}
+            try:
+                await self.deploy_merged(str(payload.get("expect") or ""), str(payload.get("confirm") or ""))
+            except GroupError as exc:
+                log.info("deploy_merged request refused: %s", exc)
         elif req.action == "sandbox_decision" and req.number is not None:
             seq, action = (req.payload or {}).get("seq"), (req.payload or {}).get("action")
             if isinstance(action, str):
@@ -2706,6 +2747,53 @@ class Runtime:
     async def stack_unstack(self, number: int) -> RunSummary:
         """A paused stacked run: rebase it onto the base branch and continue it as a normal run."""
         return summarize(await self.stack.unstack(number))
+
+    def _rebase_target(self, number: int) -> RunRecord:
+        latest = self.index.latest_for_issue(number)
+        if latest is None:
+            raise LookupError(f"Issue #{number} has no runs")
+        return latest
+
+    async def stack_rebase_preview(self, number: int) -> StackRebasePreview:
+        """#1489: what `stack_rebase` would drop and keep. Read only. LookupError: no run; ValueError: nothing to rebase."""
+        return _rebase_view(await self.stack.rebase_preview(self._rebase_target(number)), StackRebasePreview)  # type: ignore[no-any-return]
+
+    async def stack_rebase(self, number: int) -> StackRebaseResult:
+        """#1489: move the PR's own commits onto the base branch and drop the carried commits of a merged blocker; the
+        run resumes only when its latest run failed or was cancelled. LookupError: no run; ValueError (409): the run is
+        active, no open PR, the branch differs from GitHub, a conflict (the files) or failed tests: nothing was pushed."""
+        from .. import merge_manager  # late: the merge manager imports the runtime
+
+        latest = self._rebase_target(number)
+        done = await self.stack.rebase_onto_base(latest)
+        if done.conflicts:
+            raise ValueError(f"Rebasing #{number} onto {done.base} conflicts in {', '.join(done.conflicts[:10])}; nothing was pushed")
+        if done.failure:
+            raise ValueError(f"The tests failed after rebasing #{number} onto {done.base}; nothing was pushed\n{done.failure[:500]}")
+        await asyncio.to_thread(merge_manager.forget_retarget_conflict, self.engine, number)
+        fresh = self.index.latest_for_issue(number) or latest
+        resumed: int | None = None
+        warnings: list[str] = []
+        try:
+            if fresh.stack_hold is not None and fresh.stack_hold.kind == "stack":
+                before = fresh.seq
+                # its stack is gone: the tick would never resume it
+                await self.stack._resume(fresh, f"#{number} was rebased onto {done.base}: resumed")
+                after = (self.index.latest_for_issue(number) or fresh).seq
+                resumed = after if after != before else None  # a run that only was paused is not started again
+            elif is_failed_or_cancelled(fresh.status):
+                resumed = (await self.retry_issue(number, "resume")).seq
+        except (ValueError, LookupError) as exc:  # the branch is rewritten and pushed already: report it, do not refuse
+            warnings.append(
+                f"Rebased and pushed, but the run was not resumed: {exc}. "
+                f"Next: mifal issue send-back {number}, or retry it from scratch with mifal issue retry {number} --mode scratch"
+            )
+        self.bus.board()
+        result = _rebase_view(  # type: ignore[no-any-return]
+            done.preview, StackRebaseResult, changed=done.changed, head=done.head, kept_ref=done.kept_ref or None,
+            resumed_seq=resumed)
+        result.warnings.extend(warnings)
+        return result  # type: ignore[no-any-return]
 
     async def stack_cancel(self, number: int) -> list[RunSummary]:
         """A paused stacked run: cancel every run stacked on its failed blocker."""
@@ -3137,7 +3225,7 @@ class Runtime:
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
             issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, git_hold=self.git, baseline=self.baseline, reverify=self.maybe_reverify, parts_sync=self.request_parts_sync,
-            background=self._background, notify=self._notify_verify,
+            background=self._background, notify=self._notify_verify, group=self.deploy_group,
             recover=self.recovery.on_failure, usage_limit=self.usage_limit,
             flake_tickets=self.open_flake_tickets, base_red=self.report_base_red, checking_runs=self.checking_runs,
             step_clock=self.step_clock, update_waiting=lambda: self.update_waiting,
@@ -3546,6 +3634,8 @@ class Runtime:
                 answers, note = [choice], with_read_as(note, choice, inferred)
             if review.kind == "not_done" and answers == ["coder"] and (req.model or req.effort):
                 self._apply_owner_model(number, req.model, req.effort)  # #1066: only the `coder` choice reads them
+            if review.picks is not None and review.picks.state != "sent":  # #1473: a one-step answer is "not measured"
+                blind_pick.mark_unmeasured(review, answers, source, now_iso())
             review.answers, review.note = answers, note
             if req.web_choices:  # #713: validated here so a stale screen is a 422, applied when the run goes on
                 web_req.validate_choices(record, req.web_choices)
@@ -3570,6 +3660,53 @@ class Runtime:
         await asyncio.to_thread(file_decisions, self._exec_env(), record, step)  # the person's choice goes to the brain
         self._wake.set()
         return summarize(record)
+
+    def picks_review(self, number: int) -> tuple[Any, Any]:
+        """(run, step) of the waiting questions review that has an answer round (#1473). `NotWaiting`; LookupError: no round."""
+        record, step = self._waiting_run(number)
+        if step.review.picks is None:
+            raise LookupError("this question has no answer round")
+        return record, step
+
+    async def answer_picks(
+        self, number: int, op: str, body: dict[str, Any], *, source: Literal["ui", "github", "manager", "telegram", "cli"] = "ui",
+    ) -> StepReview:
+        """One write of an answer round (#1473), under the issue's guard: `first`, `reveal`, `assistant`, `final`,
+        `not-in-question`, `ask-again`. `blind_pick.PickError` for a stale or refused write (the first writer wins), NotWaiting.
+        When the picks are settled the run gets exactly the final picks, through the one answer path. Returns the review."""
+        if self._external is not None:
+            raise ValueError("another mifal process runs this repo; use it")
+        send: list[str] | None = None
+        async with self.issue_guard(number):
+            record, step = self.picks_review(number)
+            review, now = step.review, now_iso()
+            rno = int(body.get("round", 0))
+            pairs = [(str(p.get("question", "")), p.get("option"), p.get("text")) for p in body.get("picks") or []]
+            if op == "first":
+                if blind_pick.put_first(review, rno, pairs, now, source=source) == "send":
+                    send = blind_pick.answers(review)
+            elif op == "reveal":
+                blind_pick.reveal(review, rno, str(body.get("question", "")), body.get("reason"), now)
+            elif op == "assistant":
+                blind_pick.lock_assistant(review, rno, body.get("picks"), bool(body.get("no_pick")), now)
+            elif op == "final":
+                send = blind_pick.put_final(review, rno, pairs, now)
+            elif op == "not-in-question":
+                blind_pick.not_in_question(review, rno, str(body.get("question", "")))
+            elif op == "ask-again":
+                blind_pick.ask_again(review, rno, str(body.get("question", "")), str(body.get("fact", "")), now)
+            else:
+                raise ValueError(f"unknown picks step {op!r}")
+            if review.note == "" and body.get("note"):
+                review.note = str(body["note"]).strip()
+            self._write_review(record, step)
+            save_record(self.paths, record)
+            self.index.upsert(record)
+            self.bus.run(record.ticket, record.seq)
+            self.bus.step(record.ticket, record.seq, step.id)
+        if send is not None:
+            await self.answer_review(number, AnswerReviewRequest(answers=send, note=review.note), source=source if source in ("ui", "github", "manager") else "ui")
+        return review
 
     def waiting_review_kind(self, number: int) -> str | None:
         """The kind of the User review the issue's run waits at (None: it waits at none)."""

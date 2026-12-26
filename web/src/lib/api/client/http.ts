@@ -31,7 +31,8 @@ export async function ownerFetch(url: string, init: RequestInit = {}): Promise<R
 export async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await ownerFetch(url, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    // `X-Mifal-Client: page` says the owner reads: only the page may see the owner's own first picks (#1473)
+    headers: body === undefined ? { 'X-Mifal-Client': 'page' } : { 'Content-Type': 'application/json', 'X-Mifal-Client': 'page' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) {

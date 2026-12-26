@@ -295,6 +295,23 @@
           "expect": "[data-testid=\"runtime-popover\"]",
           "below": 768
         }
+      ],
+      "also": [
+        {
+          "label": "Deploy all merged, live version unknown",
+          "url": "/r/alpha/w/default?merged=unknown",
+          "expect": "[data-testid=\"deploy-merged-unknown\"]"
+        },
+        {
+          "label": "Deploy all merged, running",
+          "url": "/r/alpha/w/default?merged=running",
+          "expect": "[data-testid=\"deploy-merged-running\"]"
+        },
+        {
+          "label": "Deploy all merged, failed",
+          "url": "/r/alpha/w/default?merged=failed",
+          "expect": "[data-testid=\"deploy-merged-rollback\"]"
+        }
       ]
     },
     {
@@ -721,7 +738,24 @@
       "featureDirs": [
         "web/src/features/deploy/"
       ],
-      "noOpens": "no commit waits to be deployed in the seed: the page has only Refresh"
+      "noOpens": "the seed has no commit that waits for a deploy: the page has only Refresh and the Deploy all merged block, which an `also` visit shows with its states",
+      "also": [
+        {
+          "label": "Deploy all merged, waiting",
+          "url": "/r/alpha/deploy",
+          "expect": "[data-testid=\"deploy-merged-button\"]"
+        },
+        {
+          "label": "Deploy all merged, another line of history",
+          "url": "/r/alpha/deploy?merged=diverged",
+          "expect": "[data-testid=\"deploy-merged-unknown\"]"
+        },
+        {
+          "label": "Deploy all merged, failed",
+          "url": "/r/alpha/deploy?merged=failed",
+          "expect": "[data-testid=\"deploy-merged-rollback\"]"
+        }
+      ]
     },
     {
       "pattern": "/r/:repo/deploy/:sha",
@@ -731,7 +765,14 @@
       "featureDirs": [
         "web/src/features/deploy/"
       ],
-      "noOpens": "production is not configured in the seed, so Deploy is disabled and nothing opens"
+      "noOpens": "production is not configured in the seed, so Deploy is disabled and nothing opens",
+      "also": [
+        {
+          "label": "another line of history: both commits and the typed yes",
+          "url": "/r/alpha/deploy/abc1234",
+          "expect": "[data-testid=\"deploy-live-check\"]"
+        }
+      ]
     },
     {
       "pattern": "/r/:repo/settings",

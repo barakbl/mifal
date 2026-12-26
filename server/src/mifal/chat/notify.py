@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
-from .. import question_shape
+from .. import blind_pick, question_shape
 from ..home import home_engine
 from ..runtime import web_access as wa_mod
 from ..runtime.engine import NotWaiting, WorkflowInactive
@@ -48,6 +48,7 @@ SWITCHES = {
     "challenge": "notify_run_failed",  # a Challenger card (#1208) is a decision for the owner
     "stub": "notify_run_failed",  # an orphaned stub (#651) needs a decision like a failed run
     "brain_recurring": "notify_run_failed",  # "fix the source" (#1041): a decision for the owner, like a manager item
+    "agents_killed": "notify_run_failed",  # several agents stopped from outside (#1490): the owner should know
     "manager": "notify_run_failed",  # the manager's suggestion replaces the plain item a failed run would push (#411)
 }
 HOLD_NOTIFY_AFTER_S = 300.0  # a PR held for the owner is pushed once the hold is this old (#1186): a quick clear is no news
@@ -61,9 +62,9 @@ SUMMARY_LINES = 15
 MAX_ANSWER = 8000  # AnswerReviewRequest.note
 HANDLED = "Nothing to do: this was already handled"
 RESOLVED_NOTE = "Handled: this no longer waits for you."
-_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "more_time": "⏳", "umbrella_stuck": "🧱", "design_check": "🎨", "challenge": "🤔", "lab": "🧪"}
+_EMOJI = {"question": "❓", "environment": "🛠", "run_failed": "❌", "merge_failed": "⚠️", "needs_review": "👀", "base_red": "🚦", "usage_limit": "⏸", "manager": "🧭", "brain_recurring": "🔁", "stub": "🪧", "web_access": "🌐", "more_time": "⏳", "umbrella_stuck": "🧱", "design_check": "🎨", "challenge": "🤔", "lab": "🧪", "agents_killed": "🛑"}
 _LABEL = {"question": "Question", "environment": "Environment problem", "run_failed": "Run failed",
-          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "more_time": "More time", "umbrella_stuck": "Umbrella stuck", "design_check": "Design check missing", "challenge": "Challenge", "lab": "Lab"}
+          "merge_failed": "Merge failed", "needs_review": "Needs review", "base_red": "Main is red", "usage_limit": "Claude usage limit", "manager": "Manager", "brain_recurring": "Fix the source", "stub": "Orphaned stub", "web_access": "Web access", "more_time": "More time", "umbrella_stuck": "Umbrella stuck", "design_check": "Design check missing", "challenge": "Challenge", "lab": "Lab", "agents_killed": "Agents stopped from outside"}
 ENDED_NOTE = "mifal resumed: the Claude usage limit is over."
 
 
@@ -132,6 +133,10 @@ def _question_rows(item: AttentionItem, review: Any, all_shown: bool = True) -> 
     if not items or any(not q.options for q in items):
         return ()
     shaped = any(question_shape.is_shaped(q) for q in items)
+    rnd = getattr(review, "picks", None)
+    if rnd is not None:  # #1473: answer first: the options in the stored order, no star, no "Accept all recommended"
+        j = _next_open(items, rnd) if rnd.state == "first" else None
+        return tuple(_pick_rows(item, items[j], j, len(items) > 1, rnd.questions[j].not_sure, False)) if j is not None else ()
     rows: list[tuple[Button, ...]] = []
     if len(items) == 1:
         star = lambda o: "" if shaped or _recommended(items[0]) is not o else "⭐ "  # noqa: E731
@@ -142,6 +147,23 @@ def _question_rows(item: AttentionItem, review: Any, all_shown: bool = True) -> 
     if all_shown and all(_recommended(q) is not None for q in items):
         rows.append((Button("✅ Accept all recommended" if shaped else "⭐ Accept all recommended", f"i:{item.id}:qa"),))
     return tuple(rows)
+
+
+def _next_open(items: list[Any], rnd: Any) -> int | None:
+    """The first question without a first pick (one is asked at a time in Telegram), or None."""
+    by = {qp.id: qp for qp in rnd.questions}
+    return next((j for j, q in enumerate(items) if (qp := by.get(q.id)) is not None and qp.first is None), None)
+
+
+def _pick_rows(item: AttentionItem, q: Any, j: int, many: bool, not_sure: bool, reasons: bool) -> list[tuple[Button, ...]]:
+    """Question j's options as buttons (the stored order, no star), then "Not sure" until it was used, then its reasons.
+    One question: `<k>`, `n`, `r<i>`. Several: `p<j>.<k>`, `n<j>`, `r<j>.<i>`."""
+    rows = [(Button(_cut(o.label, question_shape.LABEL_MAX), f"i:{item.id}:q" + (f"p{j}.{k}" if many else f"{k}")),) for k, o in enumerate(q.options)]
+    if not not_sure:
+        rows.append((Button("🤔 Not sure, show me", f"i:{item.id}:q" + (f"n{j}" if many else "n")),))
+    if reasons:
+        rows += [(Button(blind_pick.reason_text(r), f"i:{item.id}:q" + (f"r{j}.{i}" if many else f"r{i}")),) for i, r in enumerate(blind_pick.REASONS)]
+    return rows
 
 
 #: the whole Telegram message stays under this (telegram.py splits at 3,072 and puts the buttons on the last part)
@@ -215,7 +237,7 @@ def _buttons(
     def b(label: str, act: str) -> Button:
         return Button(label, f"i:{item.id}:{act}")
 
-    if item.kind in ("usage_limit", "more_time"):  # more_time (#1405): only a person in mifal answers
+    if item.kind in ("usage_limit", "more_time", "agents_killed"):  # more_time (#1405): only a person in mifal answers
         return ()
     if item.kind in ("manager", "brain_recurring"):  # one button per option (the recommended one starred), then Dismiss
         rows = tuple(
@@ -280,7 +302,7 @@ def build_message(hub: Hub, item: AttentionItem) -> Reply:
     step = None
     if record is not None:
         step = next((s for s in record.steps if s.id == record.waiting_step), None)
-    review = step.review if step is not None else None
+    review = blind_pick.redact_review(step.review, True) if step is not None else None  # #1473: the owner's own surface
     asked = [q for q in record.web_requests if q.status == "open"] if record is not None else []
     all_shown = True
     shaped = [q for q in (review.question_items if review is not None and item.kind == "question" else item.questions)
@@ -625,7 +647,8 @@ async def handle_callback(ctl: ChatController, msg: IncomingMessage, kind: str, 
         return Reply(HANDLED)
     try:
         if act.startswith("q") and item.kind == "question":
-            return _titled(item, await _answer_by_button(hub, ctx, item, number, act[1:]))
+            done = await _answer_by_button(hub, ctx, item, number, act[1:])
+            return done if isinstance(done, Reply) else _titled(item, done)
         if act in ("wr", "wa", "ws", "wd") and item.kind == "web_access":
             return _titled(item, await _web_answer(hub, ctx, item, number, act))
         if act == "r" and item.kind == "run_failed":
@@ -672,7 +695,121 @@ async def _web_answer(hub: Hub, ctx: Any, item: AttentionItem, number: int, act:
     return {"wr": "Allowed for this run.", "wa": "Always allowed for this repo.", "ws": "Always allowed for this repo.", "wd": "Denied."}[act]
 
 
-async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str) -> str:
+def _picks_reply(item: AttentionItem, review: Any, head: str = "") -> Reply:
+    """#1473: the second message: every voice's pick, mifal's one try, and equal rows "Keep mine" / "Switch" (one per other voice)."""
+    text = "\n".join([*([head] if head else []), "mifal's picks:", *blind_pick.compare_lines(review)])
+    rows = [Button("Keep mine", f"i:{item.id}:qk")]
+    for who, name in blind_pick.switch_targets(review):
+        rows.append(Button(f"Switch to {name}" if len(blind_pick.switch_targets(review)) > 1 else "Switch", f"i:{item.id}:qs{who[0]}"))
+    return Reply(_cut(text, MESSAGE_BUDGET), tuple((b,) for b in rows))
+
+
+async def _answer_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str, record: Any, step: Any) -> str | Reply:
+    """The buttons of a question with an answer round: `<k>` first pick (option k in the shown order), `n` not sure, `r<k>` the
+    reason of "not sure", `k` keep mine, `s<m|a>` switch to mifal or the assistant."""
+    review = blind_pick.redact_review(step.review, True)
+    rnd = review.picks
+    items = list(review.question_items)
+    many = len(items) > 1
+    body: dict[str, Any] = {"round": rnd.round}
+    kind, j, k = _parse_pick_token(which)
+    try:
+        if kind in ("n", "r") and rnd.state == "first" and j < len(items):
+            qid = rnd.questions[j].id
+            q = next((x for x in items if x.id == qid), None)
+            if q is None or (kind == "r" and not 0 <= k < len(blind_pick.REASONS)):
+                return "Not done: that option is no longer offered."
+            body.update(question=qid, reason=blind_pick.REASONS[k] if kind == "r" else None)
+            await ctx.runtime.answer_picks(number, "reveal", body, source="telegram")
+            fresh = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
+            q = next(x for x in fresh.question_items if x.id == qid)
+            text = question_shape.pick_line(q) or "mifal has no pick for this question."
+            head = f"Question {j + 1} of {len(items)}: " if many else ""
+            return Reply(f"{head}{text}\nNow pick your answer.", (*_pick_rows(item, q, j, many, True, kind == "n"), _answer_row(item)))
+        if kind == "p" and rnd.state == "first" and j < len(items) and k < len(items[j].options):
+            body["picks"] = [{"question": rnd.questions[j].id, "option": items[j].options[k].id}]
+            await ctx.runtime.answer_picks(number, "first", body, source="telegram")
+        elif which in ("k", "sm", "sa") and rnd.state == "compare":
+            body["picks"] = [{"question": q, "option": o, "text": t} for q, o, t in blind_pick.final_for(review, {"k": None, "sm": "mifal", "sa": "assistant"}[which])]
+            await ctx.runtime.answer_picks(number, "final", body, source="telegram")
+            return "Sent your final answers."
+        else:
+            return "Not done: that option is no longer offered."
+    except blind_pick.PickError as exc:
+        return f"Not done: {exc}"
+    return _picks_tail(ctx, item, number)
+
+
+def _parse_pick_token(which: str) -> tuple[str, int, int]:
+    """A button token of an answer round -> (kind, question index, option or reason index); kind `x` when it is none of them."""
+    try:
+        if which == "n":
+            return "n", 0, 0
+        if which.isdigit():
+            return "p", 0, int(which)
+        head, rest = which[:1], which[1:]
+        if head == "n" and rest.isdigit():
+            return "n", int(rest), 0
+        if head == "r" and rest.isdigit():
+            return "r", 0, int(rest)
+        if head in ("p", "r") and "." in rest:
+            a, b = rest.split(".", 1)
+            return head, int(a), int(b)
+    except ValueError:
+        pass
+    return "x", 0, 0
+
+
+def _answer_row(item: AttentionItem) -> tuple[Button, ...]:
+    """The owner can always answer a later question in their own words (the typed reply needs this button's pending state)."""
+    return (Button("✍️ Answer", f"i:{item.id}:a"),)
+
+
+def _picks_tail(ctx: Any, item: AttentionItem, number: int) -> str | Reply:
+    """After a first pick: the next question without one, else "sent" when nobody differed, else the second message with the picks."""
+    try:
+        after = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
+    except (NotWaiting, LookupError):
+        return "Sent your answers: mifal picked the same."
+    items = list(after.question_items)
+    j = _next_open(items, after.picks) if after.picks.state == "first" else None
+    if j is not None:
+        text, _ = questions_text([items[j]], MESSAGE_BUDGET)
+        rows = _pick_rows(item, items[j], j, len(items) > 1, after.picks.questions[j].not_sure, False)
+        return Reply(f"Question {j + 1} of {len(items)}:\n{text}", (*rows, _answer_row(item)))
+    return _picks_reply(item, after)
+
+
+async def _answer_text_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int, text: str) -> str | Reply | None:
+    """A typed answer to a question with an answer round: the owner's own words are the first pick (the final one at the
+    second screen), shown with mifal's pick like a button. None: this question has no round, answer it the old way."""
+    if item.run_seq is None or ctx.runtime is None:
+        return None
+    try:
+        record = await hub._io(ctx.runtime.index.load, str(number), item.run_seq)  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - without the run, the old path says what is wrong
+        return None
+    step = next((s for s in record.steps if s.id == record.waiting_step), None)
+    if step is None or step.review is None or step.review.picks is None or step.review.picks.state == "sent":
+        return None
+    review = blind_pick.redact_review(step.review, True)
+    rnd = review.picks
+    items = list(review.question_items)
+    j = _next_open(items, rnd) if rnd.state == "first" else None
+    if j is None and len(items) != 1:  # the second screen of several questions: each is kept or switched with the buttons
+        return "Use the buttons for the second screen, or answer in mifal" + (f": {item.link}" if item.link else ".")
+    op = "final" if rnd.state == "compare" else "first"
+    body = {"round": rnd.round, "picks": [{"question": items[0 if j is None else j].id, "text": text}]}
+    try:
+        await ctx.runtime.answer_picks(number, op, body, source="telegram")
+    except blind_pick.PickError as exc:
+        return f"Not done: {exc}"
+    except NotWaiting:
+        return "Not done: this question is no longer waiting."
+    return "Sent your final answers." if op == "final" else _picks_tail(ctx, item, number)
+
+
+async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str) -> str | Reply:
     """A question button (issue #623): `<k>` is option k of the only question, `a` accepts every recommended option.
     The options are read from the waiting step again, so a stale button never sends a different answer."""
     if ctx.runtime is None or item.run_seq is None:
@@ -682,6 +819,8 @@ async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int
     except Exception:  # noqa: BLE001 - say so rather than guess an answer
         return "Not done: could not read the question."
     step = next((s for s in record.steps if s.id == record.waiting_step), None)
+    if step is not None and step.review is not None and step.review.picks is not None:
+        return await _answer_by_picks(hub, ctx, item, number, which, record, step)
     items = list(step.review.question_items or []) if step is not None and step.review is not None else []
     if not items:
         return "Not done: this question is no longer waiting."
@@ -800,6 +939,10 @@ async def _send_answer(ctl: ChatController, msg: IncomingMessage, item: Attentio
     if number is None:
         return Reply(HANDLED)
     questions = await _question_count(hub, ctx, item)
+    if item.kind == "question":  # #1473: with an answer round, a typed answer is the first pick, not a one-step answer
+        by_picks = await _answer_text_by_picks(hub, ctx, item, number, text)
+        if by_picks is not None:
+            return by_picks if isinstance(by_picks, Reply) else _titled(item, by_picks)
     # one question: its answer; several (or an environment problem): the note
     req = AnswerReviewRequest(answers=[text]) if item.kind == "question" and questions <= 1 else AnswerReviewRequest(note=text)
     try:

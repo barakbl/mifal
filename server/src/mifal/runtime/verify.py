@@ -21,9 +21,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .deploy_group import deployed_by_a_leader
 from .states import is_in_flight
 from .. import prod_verify, sandbox, toggles_setup
-from ..prod import ProdBusy, ProdError, ProdService
+from ..prod import AlreadyLive, LiveUnknown, ProdBusy, ProdError, ProdService
 from ..sandbox_smoke import smoke_in_snapshot
 from ..schemas import RunError, RunRecord, SandboxJobRef, SandboxResult, SandboxStage, StepRecord, StepStatus
 from ..smoke import run_smoke
@@ -58,6 +59,7 @@ class VerifyExecutor:
         self._t0: dict[str, float] = {}
         self._work: asyncio.Task[None] | None = None
         self._cancelled = False
+        self._already_live = False
         assert record.verify is not None, "a verify run carries its VerifyInfo"
 
     # ---- helpers -----------------------------------------------------------------------------
@@ -164,7 +166,12 @@ class VerifyExecutor:
         if self._done(DEPLOY) is None and prod_verify.deploys_paused(self.env.project):
             raise _Held()
         await self._sandbox()
+        self._defer_to_newer()
+        self._lead_auto()
         await self._deploy()
+        if self._already_live:  # a newer (or the same) commit is live: nothing was deployed, nothing to smoke-test
+            await self._finish("succeeded")
+            return
         await self._smoke()
         await self._outcome()
 
@@ -202,6 +209,49 @@ class VerifyExecutor:
             self._save()
             self._notify("approval")
             raise _Parked()
+
+    def _defer_to_newer(self) -> None:
+        """Auto mode: when a newer commit waits to be deployed by an automatic run too, only that one deploys, once, for
+        all (docs/prod.md). This run parks as a member and takes its result."""
+        r, info = self.record, self.info
+        if info.mode != "auto" or info.deploy_id or self._done(DEPLOY) is not None:
+            return
+        group = getattr(self.env, "group", None)
+        if group is None:
+            return
+        newer = group.newer_auto_run(r)
+        if newer is None:
+            return
+        assert newer.verify is not None
+        info.wait_for, info.deploy_id, info.leader = "group", f"{newer.ticket}-{newer.seq}", int(newer.ticket)
+        info.awaiting_approval = False
+        r.status, r.waiting_since = "waiting", now_iso()
+        self._event("info", f"A newer commit (#{newer.ticket}) deploys for everything merged: this one goes live with it")
+        self._save()
+        raise _Parked()
+
+    def _lead_auto(self) -> None:
+        """Auto mode, this run deploys for everything merged: it is the leader of the deploy (so a failure shows on the
+        Deploy page and a person decides). It first parks for a person when it would ship what nobody asked about: a
+        waiting ticket of an Ask board, a rolled-back ticket, or after a failed deploy nobody decided about (docs/prod.md)."""
+        r, info = self.record, self.info
+        group = getattr(self.env, "group", None)
+        if info.mode != "auto" or group is None or self._done(DEPLOY) is not None:
+            return
+        if not info.approved_at and not info.deploy_id:
+            why = group.auto_blocker(r)
+            if why:
+                info.awaiting_approval, info.wait_for = True, ""
+                r.status, r.waiting_since = "waiting", now_iso()
+                self._event("info", f"Waiting for the approval to deploy: {why}")
+                self._save()
+                self._notify("approval")
+                raise _Parked()
+        if not info.deploy_id or info.deploy_id == f"{r.ticket}-{r.seq}":
+            info.deploy_id, info.leader = f"{r.ticket}-{r.seq}", int(r.ticket)
+            members = [int(m.ticket) for m in group.members_of(r)]
+            info.deploy_tickets = sorted({int(r.ticket), *members, *info.deploy_tickets})
+            self._save()
 
     def _pick_sandbox(self) -> str:
         return sandbox.get_default(self.env.project, self.env.engine, self.record.workflow_id)
@@ -328,7 +378,7 @@ class VerifyExecutor:
         if done is not None:
             return
         step = self._begin(DEPLOY)
-        svc = ProdService(self.env.project)
+        svc = ProdService(self.env.project, self.env.engine)
         prior = next(
             (e for e in svc.history(200) if e.action == "deploy" and e.result == "ok" and e.sha == info.sha
              and e.ticket == r.ticket and e.run == r.seq),
@@ -346,8 +396,23 @@ class VerifyExecutor:
         result = None
         for attempt in range(_BUSY_RETRIES):
             try:
-                release, result = await svc.deploy(info.sha, r.ticket, r.seq, sandbox=self._sandbox_record())
+                release, result = await svc.deploy(info.sha, r.ticket, r.seq, sandbox=self._sandbox_record(),
+                                                   confirm_live=info.confirm_live)
                 break
+            except AlreadyLive as exc:
+                if self._smoke_owed():  # a retry of a deploy whose smoke test failed: the smoke test runs again
+                    info.release = exc.release or info.release
+                    self._end(step, "succeeded", f"Already live as {exc.release or 'a release'}: only the smoke test runs again")
+                    self._after_deploy()
+                    return
+                info.live_note = f"Live since {now_iso()[:10]}, with release {exc.release or 'unnamed'}"
+                info.release = exc.release or info.release
+                self._end(step, "succeeded", f"Nothing deployed: {exc}")
+                self._already_live = True
+                self._save()
+                return
+            except LiveUnknown as exc:
+                self._park_unknown(step, str(exc))
             except ProdBusy:
                 if attempt == _BUSY_RETRIES - 1:
                     self._fail_step(step, "Another production action kept the deploy script busy")
@@ -363,6 +428,28 @@ class VerifyExecutor:
         self._end(step, "succeeded", f"Deployed {info.sha[:7]} as {info.release or 'a new release'}")
         self._after_deploy()
         self._notify("deploy_finished")
+
+    def _smoke_owed(self) -> bool:
+        """An earlier verify run of this ticket deployed this very commit: its smoke test is what is still owed."""
+        r, info = self.record, self.info
+        for earlier in self.env.index.list(ticket=r.ticket, limit=100):
+            if earlier.kind != "verify" or earlier.seq >= r.seq:
+                continue
+            old = self.env.index.load(earlier.ticket, earlier.seq)
+            if old.verify is not None and old.verify.sha == info.sha and deployed_by_a_leader(self.env.index, old):
+                return True
+        return False
+
+    def _park_unknown(self, step: StepRecord, message: str) -> None:
+        """The live version cannot be compared with this commit: nothing is deployed, a person sees both and types yes."""
+        info = self.info
+        self._end(step, "interrupted", message)
+        info.awaiting_approval, info.wait_for, info.approved_at, info.confirm_live = True, "live_unknown", None, None
+        self.record.status, self.record.waiting_since = "waiting", now_iso()
+        self._event("info", message)
+        self._save()
+        self._notify("approval")
+        raise _Parked()
 
     def _after_deploy(self) -> None:
         self.info.phase = SMOKE
@@ -426,7 +513,10 @@ class VerifyExecutor:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
             if failure.reason == "cancelled":
                 r.error.step = min((s.id for s in r.steps if s.status == "cancelled"), default=None)
-        if status == "failed" and self.env.recover is not None and failure is not None:
+        # a deploy started with Deploy all merged is never rolled back, reverted or fixed by itself: the person chooses
+        # (docs/prod.md, "Always true"); a run of an automatic board still follows the failure policy
+        by_button = failure is None or not _recovers(failure)
+        if status == "failed" and self.env.recover is not None and failure is not None and not by_button:
             # prod is made safe and the fix run starts while the run is still open: the train holds until then
             self._save()
             self._notify("failed")
@@ -440,8 +530,14 @@ class VerifyExecutor:
         self._save()
         if status == "succeeded":
             self._notify("passed")
-        elif status == "failed" and (self.env.recover is None or failure is None):
+        elif status == "failed" and (self.env.recover is None or failure is None or by_button):
             self._notify("failed")
+
+
+def _recovers(failure: RunFailure) -> bool:
+    """Only a sandbox failure (nothing was deployed: the person picked "Fix run") goes to the failure policy by itself;
+    a failed deploy or smoke test is decided by a person on the Deploy page (docs/prod.md). A test seam."""
+    return failure.reason == "sandbox_failed"
 
 
 class _Parked(Exception):

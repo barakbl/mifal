@@ -18,8 +18,27 @@ from mifal.prod import ProdBusy, ProdError, ProdService, releases_path
 SHA = "a" * 40
 
 
+@pytest.fixture(autouse=True)
+def _no_live_guard(monkeypatch):
+    """These tests deploy made-up commits in any order: the never-older-over-newer guard has its own tests
+    (test_deploy_group.py)."""
+    from mifal import live_version
+
+    monkeypatch.setattr(live_version, "compare", lambda git, live_sha, target: "newer")
+
+
 def run(coro):
     return asyncio.run(coro)
+
+
+@pytest.fixture(autouse=True)
+def no_live_guard(monkeypatch):
+    """These tests are about running the script: the made-up commits here are not in any git history. The guard
+    ("never older over newer") is tested with a real git repo in test_deploy_guard.py."""
+    async def allow(self, sha, confirm_live):
+        return None
+
+    monkeypatch.setattr(ProdService, "_guard", allow)
 
 
 @pytest.fixture

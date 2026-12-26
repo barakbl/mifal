@@ -24,6 +24,7 @@ import { isStackedDetail } from './mergeLine'
 import { MERGE_TONE, isDecisionHold, canRetryMerge, canSendBackFromMerge, mergeBadge } from './merge'
 import { useBoardCtx } from './context'
 import { CardModelChip } from '@/features/modelpicker/ModelChip'
+import { CarriedNote } from './CarriedNote'
 import { ManagerNote } from './ManagerNote'
 import { InspectorHold, InspectorSuggestionBadge, StackBadge, FinalPrRow, StackSection, UmbrellaModeBadge } from './stack'
 import { blockerLabel, canMarkReviewed, failReason, isDraggable, isMifalLabel, sendBackBlock } from './lib'
@@ -516,6 +517,7 @@ export const IssueCardView = memo(function IssueCardView({ card, column, draggin
       {!overlay && ctx.managerNotes?.get(card.number) && (
         <ManagerNote ticket={card.number} note={ctx.managerNotes.get(card.number)!} onUndo={ctx.managerUndo} undoing={ctx.managerUndoing ?? null} />
       )}
+      {!overlay && card.carried_from != null && card.run?.pr && <CarriedNote ticket={card.number} from={card.carried_from} />}
       {!overlay && ctx.nets?.get(card.number) && <NetCardBody net={ctx.nets.get(card.number)!} />}
       {card.verify && <CardVerifyBlock card={card} workflow={ctx.workflow} />}
       {card.umbrella && (card.sub_tickets?.length ?? 0) > 0 && !overlay && (

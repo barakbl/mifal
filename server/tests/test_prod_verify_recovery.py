@@ -25,6 +25,15 @@ from mifal.smoke.models import CheckResult, PassResult, SmokeReport, Summary
 pytestmark = pytest.mark.engine("scheduler")  # the scheduler starts the verify and fix runs
 
 
+@pytest.fixture(autouse=True)
+def _no_live_guard(monkeypatch):
+    """These tests deploy made-up commits in any order: the never-older-over-newer guard has its own tests
+    (test_deploy_group.py)."""
+    from mifal import live_version
+
+    monkeypatch.setattr(live_version, "compare", lambda git, live_sha, target: "newer")
+
+
 @pytest.fixture
 def policy(live, merge_on, prod, svc, monkeypatch):
     """Prod verify in Auto mode, the toggle service and a `logs` command in prod.yaml, the git side of the revert PR
@@ -44,6 +53,11 @@ def policy(live, merge_on, prod, svc, monkeypatch):
     monkeypatch.setattr(git, "push", lambda worktree, branch, force=True: done.append(f"push {branch} {force}"))
     monkeypatch.setattr(git, "remove_worktree", lambda path, delete_branch=None: done.append(f"remove {delete_branch}"))
     set_mode(live, "auto")
+    # a failed deploy is decided by a person now (test_deploy_group.py): these tests drive the machinery the failure
+    # policy still has (rollback, revert PR, fix run), so they switch it on for the failure of an automatic run
+    from mifal.runtime import verify as verify_mod
+
+    monkeypatch.setattr(verify_mod, "_recovers", lambda failure: True)
     return done
 
 

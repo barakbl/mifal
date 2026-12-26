@@ -61,8 +61,33 @@ class VerifyInfo(BaseModel):
     rolled_back_to: str | None = None  # the release prod was rolled back to
     revert_pr: int | None = None  # the revert PR that keeps main matching prod
     fix_seq: int | None = None  # the automatic fix run (feedback, kind `verify`)
+    #: a person picked this ticket for the fix run (Keep it live, Toggle off): a later passing deploy does not finish it
+    picked: bool = False
     #: a person asked for this run's outcome to be acted on (Roll back now, Toggle off): no automatic fix follows
     manual: bool = False
+    #: Deploy all merged (docs/prod.md): what a parked run waits for (approval | group | live_unknown | rolled_back)
+    wait_for: str = ""
+    #: the deploy this run is part of (the id of the leader run, `<ticket>-<seq>`), the ticket whose run deploys it, and
+    #: every ticket in it
+    deploy_id: str = ""
+    leader: int | None = None
+    deploy_tickets: list[int] = Field(default_factory=list)
+    #: "Live since 20 Dec, with release abc1234": the run ended because its commit is live
+    live_note: str = ""
+    #: the live commit a person saw and confirmed with "yes" when it could not be compared with the deploy
+    confirm_live: str | None = None
+    #: what the person decided about a failed deploy (rollback | toggle_off | keep); "" while open
+    decision: str = ""
+    #: the ticket's own merge commit, kept when a revert commit shipped as this run's `sha` (a later rollback of the
+    #: ticket must revert its own change, not the revert)
+    own_sha: str = ""
+    #: a rollback happened and this ticket's change is being taken out of main: the revert PR is not merged yet
+    revert_pending: bool = False
+
+    @property
+    def own(self) -> str:
+        """The commit that is this ticket's own change."""
+        return self.own_sha or self.sha
 
 
 class CiOpenFailure(BaseModel):

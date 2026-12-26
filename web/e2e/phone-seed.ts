@@ -79,6 +79,38 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   return { dailyId, notes }
 }
 
+/**
+ * The "Deploy all merged" block (GET /deploy/merged): the fake server has no merged commit to ship, so the page's
+ * answer is filled in with long titles, three tickets and a long subject. `?merged=` on the page's URL picks the state:
+ * waiting (the default), unknown (the typed yes with what would be lost), running, or failed (the decision buttons).
+ */
+export function mergedView(kind: string): Record<string, unknown> {
+  const sha = (c: string) => c.repeat(40)
+  const tickets = [14, 15, 18].map((number, i) => ({ number, title: i % 2 ? LONG.slice(0, 80) : `Phone audit: merged ticket ${number}`, seq: 1, workflow: 'default', sha: sha(String(i + 1)), risk: i === 2 ? 'high' : 'low', wait_for: 'approval' }))
+  const base = {
+    state: 'waiting', configured: true, paused: false, expect: 'phoneaudit01', base: 'main',
+    live: { known: true, sha: sha('a'), release: 'r20261220', at: '2026-12-20T10:00:00Z', reason: '' },
+    target: { sha: sha('3'), subject: LONG.slice(0, 90), at: '2026-12-25T09:00:00Z', is_revert: false },
+    relation: 'newer', needs_yes: false, risk: 'high', tickets, other_commits: 2, lost: [], blocked: null, running: null, next: [], failed: null,
+  }
+  if (kind === 'unknown') {
+    return { ...base, live: { known: false, sha: null, release: '', at: '', reason: 'nothing was deployed through mifal yet' }, relation: 'unknown', needs_yes: true }
+  }
+  if (kind === 'diverged') {
+    return { ...base, relation: 'diverged', needs_yes: true, lost: [{ sha: sha('9'), subject: LONG.slice(0, 70) }, { sha: sha('8'), subject: 'A hotfix that is live' }] }
+  }
+  if (kind === 'running') {
+    return { ...base, state: 'running', running: { id: '18-1-20261225T100000Z', source: 'button', sha: sha('3'), tickets: [14, 15, 18], step: 'smoke', started_at: '2026-12-25T10:00:00Z', link: '/r/alpha/runs/18/1' }, next: [19], blocked: { reason: 'busy', text: 'Another deploy or smoke test is running' } }
+  }
+  if (kind === 'failed') {
+    return {
+      ...base, state: 'failed', tickets: [],
+      failed: { id: '18-1-20261225T100000Z', sha: sha('3'), release: 'r20261225', tickets: [14, 15, 18], error: `The smoke tests failed: ${LONG.slice(0, 120)}`, link: '/r/alpha/runs/18/1', rollback_to: 'r20261220', toggle: 'mifal-70-phone-audit', suggested_fix: 18, rolled_back: false, fix_ticket: null },
+    }
+  }
+  return base
+}
+
 const LONG_WORD = 'web/src/features/knowledge/components/ExtremelyLongUnbrokenIdentifierWithoutAnyBreakOpportunity_and_more_text.tsx'
 
 /**
@@ -133,6 +165,40 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       await route.fulfill({ json: labTicketPlans(Number(new URL(route.request().url()).pathname.split('/').pop())) })
     })
   }
+  if (pattern === '/dashboard') {
+    // #1473: the two question blocks with numbers and lists (the fake seed has no answered question round, so the real answer is the "too early" one)
+    const row = (n: number) => ({ repo: 'alpha', ticket: String(70 + n), seq: 1, question_id: 'q1', question: `Phone audit question ${n}: ${LONG.slice(0, 70)}`, answers: ['Count it as a result', 'Try once more, then count it', LONG.slice(0, 60)], reason: n % 2 ? 'unclear' : null, first: 'Count it as a result', final: 'Try once more, then count it' })
+    const some = (n: number) => ({ count: n, items: Array.from({ length: Math.min(n, 2) }, (_, i) => row(i + 1)) })
+    await page.route((u) => u.pathname === '/api/dashboard/questions', (route) => route.fulfill({
+      json: {
+        recommendations: {
+          too_early: false, measured: 25, same_as_mifal: some(20), random_share: 0.333, before: { count: 41, total: 46, marked: "answered with mifal's pick shown first" },
+          mifal_changed_mind: some(2), assistant_changed_mind: some(1), kept_different: some(3),
+          who_differed: { only_owner: some(2), only_mifal: some(1), only_assistant: some(1), all: some(1) }, not_counted: some(1),
+        },
+        clarity: {
+          too_early: false, asked: 25, sentence: 'Most often it was hard because the question was not clear: the questions need clearer words.',
+          not_sure: { ...some(5), share: 0.2, per_week: [{ week: '2026-W51', ...some(2) }, { week: '2026-W52', ...some(3) }] },
+          reasons: { unclear: some(3), cant_choose: some(1), dont_care: some(0), not_given: some(1) }, own_words: some(2), not_counted: some(1),
+          by_shape: { old: { questions: some(4), not_sure: some(1), own_words: some(0) }, new: { questions: some(21), not_sure: some(4), own_words: some(2) } },
+        },
+      },
+    }))
+  }
+  if (pattern === '/r/:repo/runs/:ticket/:seq') {
+    // #1473: the waiting question has an answer round (the fake repo has the setting off): the options in a stored order, no pick
+    await page.route((u) => /\/api\/repos\/alpha\/runs\/\d+\/1\/steps\/[^/]+$/.test(u.pathname), async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const res = await route.fetch()
+      const body = (await res.json()) as { review?: { kind: string; answered_at: string | null; question_items?: { id: string; recommended: string | null; recommended_why: string; options: { id: string }[] }[]; picks?: unknown } }
+      if (body.review?.kind === 'questions' && !body.review.answered_at && body.review.question_items?.length) {
+        const items = body.review.question_items
+        for (const q of items) { q.recommended = null; q.recommended_why = ''; q.options.reverse() }
+        body.review.picks = { round: 1, state: 'first', assistant_state: 'open', measured: true, questions: items.map((q) => ({ id: q.id, order: q.options.map((o) => o.id), not_sure: false, reason: null, first: null })) }
+      }
+      await route.fulfill({ response: res, json: body })
+    })
+  }
   if (pattern === '/r/:repo/daily') {
     // "Since last daily: 4 merged · 1 failed · …": the recap line with its "·" separators (the #729 wrap case)
     await page.route((u) => u.pathname === '/api/repos/alpha/dailies/preview', async (route) => {
@@ -150,6 +216,23 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       await route.fulfill({ json: { ...real, recap } })
     })
   }
+  if (pattern === '/r/:repo/w/:workflow') {
+    // the seed's workflow has no Prod verify node, so the board has no Deploying column: add it, so the "Deploy all merged" block is laid out
+    await page.route((u) => u.pathname === '/api/repos/alpha/workflows/default/board', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const real = (await (await route.fetch()).json()) as { columns: { id: string; kind: string }[] }
+      if (real.columns.some((c) => c.kind === 'deploying')) return route.fulfill({ json: real })
+      const at = real.columns.findIndex((c) => c.kind === 'failed')
+      const column = { id: 'deploying', kind: 'deploying', title: 'Deploying', node_ids: [], node_type: null, count: 0 }
+      await route.fulfill({ json: { ...real, columns: at < 0 ? [...real.columns, column] : [...real.columns.slice(0, at), column, ...real.columns.slice(at)] } })
+    })
+  }
+  if (pattern === '/r/:repo/deploy' || pattern === '/r/:repo/w/:workflow') {
+    await page.route((u) => u.pathname === '/api/repos/alpha/deploy/merged', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      await route.fulfill({ json: mergedView(new URL(page.url()).searchParams.get('merged') ?? 'waiting') })
+    })
+  }
   if (pattern === '/r/:repo/deploy/:sha') {
     // `abc1234` is not a pending commit of the fake repo, so the server answers 422 and the page shows its error state with a console
     // error. A release with long content is what the page is for: the commits, tickets and warnings it lays out.
@@ -165,6 +248,7 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
           verified: false, last_deployed: { sha: 'def5678', subject: 'The last release', at: '2026-11-30T10:00:00Z', source: 'deploy', release: 'r1', job: 'j1', commits: 3 },
           summary: { features: ['Phone audit: a feature with a long description that wraps on a narrow screen'], fixes: [LONG.slice(0, 70)] },
           risks: [{ sha: 'abc1231', why: LONG.slice(0, 100), mitigation: 'Turn the toggle off first', level: 'medium', source: 'rule' }], overall_risk: 'medium',
+          live_check: { relation: 'diverged', live_sha: 'def5678', live_release: 'r1', reason: '', lost: [{ sha: 'def5679', subject: LONG.slice(0, 80) }, { sha: 'def567a', subject: 'A hotfix that is live' }] },
         },
       })
     })

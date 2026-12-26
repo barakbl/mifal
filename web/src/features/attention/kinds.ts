@@ -16,6 +16,7 @@ const PHRASE: Record<AttentionKind, [string, string]> = {
   setup: ['setup', 'setup'],
   base_red: ['red main', 'red main'],
   usage_limit: ['usage limit', 'usage limits'],
+  agents_killed: ['agents stopped from outside', 'agents stopped from outside'],
   manager: ['suggestion', 'suggestions'],
   brain_recurring: ['fact to fix at its source', 'facts to fix at their source'],
   stub: ['orphaned stub', 'orphaned stubs'],

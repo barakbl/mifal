@@ -17,6 +17,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from .. import autonomy as autonomy_mod
+from .. import blind_pick
 from .. import board as board_mod
 from .. import doctor as doctor_mod
 from .. import graph
@@ -64,11 +65,13 @@ from ..runtime.paths import (
     VERDICT_JSON,
     RuntimePaths,
 )
-from ..runtime.ports import GitHub, GitHubError, Ports
+from ..runtime.ports import GitError, GitHub, GitHubError, Ports
 from ..runtime.run_story import DiffTotals, build_story
 from ..runtime.status_comment import UMBRELLA_SUMMARY_MARKER, review_comment_url
 from ..runtime.trace import read_trace
 from ..schemas import (
+    StackRebasePreview,
+    StackRebaseResult,
     CoderModelPreset,
     PhoneShots,
     WebAnswerRequest,
@@ -82,6 +85,11 @@ from ..schemas import (
     STEP_ID_PATTERN,
     TICKET_PATTERN,
     AnswerReviewRequest,
+    AskAgainRequest,
+    AssistantRequest,
+    PicksRequest,
+    QuestionMark,
+    RevealRequest,
     StepTimeRequest,
     CheckRunResult,
     AcceptDesignRequest,
@@ -168,9 +176,10 @@ class RuntimeLike(Protocol):
     ) -> RunSummary: ...
     async def stack_retry_blocker(self, number: int) -> RunSummary: ...
     async def stack_unstack(self, number: int) -> RunSummary: ...
+    async def stack_rebase_preview(self, number: int) -> StackRebasePreview: ...
+    async def stack_rebase(self, number: int) -> StackRebaseResult: ...
     async def release_hold(self, number: int) -> RunSummary: ...
     async def stack_cancel(self, number: int) -> list[RunSummary]: ...
-    async def approve_deploy(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def rollback_now(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def toggle_off(self, number: int, seq: int | None = None) -> RunSummary: ...
     async def retry_verify(self, number: int, seq: int | None = None) -> RunSummary: ...
@@ -458,6 +467,26 @@ async def stack_unstack(number: IssueParam, request: Request) -> RunSummary:
     return await _stack_action(number, _runtime(request).stack_unstack)  # type: ignore[no-any-return]
 
 
+@router.get("/issues/{number}/stack/rebase")
+async def stack_rebase_preview(number: IssueParam, request: Request) -> StackRebasePreview:
+    """#1489: what rebasing the PR onto the base branch would drop and keep. Read only."""
+    try:
+        return await _stack_action(number, _runtime(request).stack_rebase_preview)  # type: ignore[no-any-return]
+    except GitError as exc:
+        raise HTTPException(502, f"git: {exc}") from exc
+
+
+@router.post("/issues/{number}/stack/rebase")
+async def stack_rebase(number: IssueParam, request: Request) -> StackRebaseResult:
+    """#1489: rebase the PR onto the base branch (dropping the commits of a merged blocker), test, push with a lease and
+    retarget the PR. 409 with the reason (nothing was pushed) when the run is active, there is no open PR, or it conflicts."""
+    try:
+        with _owner_acting(request):
+            return await _stack_action(number, _runtime(request).stack_rebase)  # type: ignore[no-any-return]
+    except GitError as exc:
+        raise HTTPException(502, f"git: {exc}") from exc
+
+
 @router.post("/issues/{number}/hold/resume")
 async def hold_resume(number: IssueParam, request: Request) -> RunSummary:
     """A run the umbrella inspector paused (the owner approved it): lift the pause and let the run go on. A stack hold
@@ -534,6 +563,86 @@ async def answer_review(number: IssueParam, body: AnswerReviewRequest, request: 
 
 
 _AGENT_TIME_REFUSED = "error: a mifal agent cannot approve time. next: ask the person"
+_AGENT_PICK_REFUSED = "error: a mifal agent cannot pick or answer. next: ask the person"
+
+
+def _page(request: Request) -> bool:
+    """Only the web page sends `X-Mifal-Client: page`: it may read the owner's first picks before the assistant has locked
+    its own (#1473, "honest client"). Any local process can send it too (docs/autonomy.md)."""
+    return request.headers.get("x-mifal-client") == "page"
+
+
+def _round_view(runtime: Any, number: int, request: Request, *, show_mifal: bool | str = False) -> dict[str, Any]:
+    try:
+        _, step = runtime.picks_review(number)
+    except NotWaiting as exc:
+        raise ApiError(409, str(exc), "not_waiting") from exc
+    except LookupError as exc:
+        raise ApiError(409, "error: this question has no answer round. next: answer it with `mifal issue answer`", "no_round") from exc
+    return blind_pick.view(step.review, _page(request), show_mifal=show_mifal)
+
+
+@router.get("/issues/{number}/review/picks")
+async def get_picks(number: IssueParam, request: Request) -> dict[str, Any]:
+    """#1473: the answer round of the question the run waits at, as this reader may see it."""
+    if _from_agent(request):
+        raise ApiError(403, _AGENT_PICK_REFUSED, "agent_refused")
+    return _round_view(_runtime(request), number, request)
+
+
+async def _picks_write(number: int, op: str, body: dict[str, Any], request: Request, *, show_mifal: bool | str = False) -> dict[str, Any]:
+    if _from_agent(request):
+        raise ApiError(403, _AGENT_PICK_REFUSED, "agent_refused")
+    runtime = _runtime(request)
+    try:
+        await runtime.answer_picks(number, op, body, source="ui")
+    except blind_pick.PickError as exc:
+        raise ApiError(exc.status, str(exc), exc.code) from exc
+    except NotWaiting as exc:
+        raise ApiError(409, str(exc), "not_waiting") from exc
+    except LookupError as exc:
+        raise ApiError(409, "error: this question has no answer round. next: answer it with `mifal issue answer`", "no_round") from exc
+    except ValueError as exc:
+        raise ApiError(409, str(exc), "refused") from exc
+    try:
+        return _round_view(runtime, number, request, show_mifal=show_mifal)
+    except ApiError:  # the answer was sent and the run goes on: say so with the round as it ended
+        record = runtime.index.latest_for_issue(number)
+        step = next((s for s in (record.steps if record else []) if s.review is not None and s.review.picks is not None), None)
+        if step is None:
+            raise
+        return blind_pick.view(step.review, _page(request), show_mifal=show_mifal)
+
+
+@router.post("/issues/{number}/review/picks/first")
+async def picks_first(number: IssueParam, body: PicksRequest, request: Request) -> dict[str, Any]:
+    return await _picks_write(number, "first", body.model_dump(), request)
+
+
+@router.post("/issues/{number}/review/picks/final")
+async def picks_final(number: IssueParam, body: PicksRequest, request: Request) -> dict[str, Any]:
+    return await _picks_write(number, "final", body.model_dump(), request)
+
+
+@router.post("/issues/{number}/review/picks/reveal")
+async def picks_reveal(number: IssueParam, body: RevealRequest, request: Request) -> dict[str, Any]:
+    return await _picks_write(number, "reveal", body.model_dump(), request, show_mifal=body.question)  # the owner asked for it
+
+
+@router.post("/issues/{number}/review/picks/assistant")
+async def picks_assistant(number: IssueParam, body: AssistantRequest, request: Request) -> dict[str, Any]:
+    """Lock the assistant's picks (or "gives none"). The answer is the one place that says mifal's pick before the owner's."""
+    return await _picks_write(number, "assistant", body.model_dump(), request, show_mifal=True)
+
+
+@router.post("/issues/{number}/review/picks/not-in-question")
+async def picks_not_in_question(number: IssueParam, body: QuestionMark, request: Request) -> dict[str, Any]:
+    return await _picks_write(number, "not-in-question", body.model_dump(), request)
+
+
+@router.post("/issues/{number}/review/picks/ask-again")
+async def picks_ask_again(number: IssueParam, body: AskAgainRequest, request: Request) -> dict[str, Any]:
+    return await _picks_write(number, "ask-again", body.model_dump(), request)
 
 
 def _from_agent(request: Request) -> bool:
@@ -680,13 +789,9 @@ def list_runs(
 
 @router.post("/runs/{ticket}/{seq}/approve-deploy")
 async def approve_deploy(ticket: TicketParam, seq: SeqParam, request: Request) -> RunSummary:
-    """Ask mode: the verify run waits for this before it deploys (docs/prod.md)."""
-    if not ticket.isdigit():
-        raise HTTPException(404, "only a task's verify run can be approved")
-    try:
-        return await _runtime(request).approve_deploy(int(ticket), seq)
-    except NotWaiting as exc:
-        raise ApiError(409, "This run is not waiting for a deploy approval", "not_waiting") from exc
+    """Gone: a deploy always ships everything merged up to a commit, so it is not approved per ticket (docs/prod.md)."""
+    raise ApiError(
+        410, "Deploys are no longer approved per ticket. Use POST /api/repos/{repo}/deploy/merged.", "replaced")
 
 
 def _decision_run(request: Request, ticket: str, seq: int) -> tuple[Any, int]:
@@ -865,7 +970,7 @@ def get_run(ticket: TicketParam, seq: SeqParam, request: Request) -> RunDetail:
                 estimates[st.node_id] = est
     stages = _merge_stages_of(paths, record, ticket, seq)
     return RunDetail(
-        record=record,
+        record=blind_pick.redact_record(record, _page(request)),
         workflow=workflow,
         columns=board_mod.flow_columns(workflow) if workflow else [],
         run_dir=run_dir.as_posix(),
@@ -990,6 +1095,11 @@ def _count_lines(path: Path) -> int:
         return 0
 
 
+def _planner_text(role: str, hide: set[str], text: str | None) -> str | None:
+    """#1473: the Planner's plan text can name the choice behind a question the owner has not picked yet."""
+    return blind_pick.HIDDEN_TEXT if role == "planner" and hide and text else text
+
+
 @router.get("/runs/{ticket}/{seq}/steps/{step_id}")
 def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Request) -> StepDetail:
     record, step_dir = _step_dir(request, ticket, seq, step_id)
@@ -1002,18 +1112,22 @@ def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Re
             research = [ResearchItem.model_validate(i) for i in json.loads(research_text)]
         except (ValueError, ValidationError, TypeError):
             research = None
+    page = _page(request)
+    hide = blind_pick.hidden_in_record(record, page)  # #1473: no pick of a question the owner has not picked yet
     review = _read_model(step_dir / REVIEW_JSON, StepReview) or step.review
+    review = blind_pick.redact_review(review, page)
+    step = step.model_copy(update={"review": blind_pick.redact_review(step.review, page)}) if step.review is not None else step
     if review is not None:  # "Reply on GitHub instead": the review comment's link, derived when served
         url = review_comment_url(record.issue.url if record.issue else None, review.comment_id)
         review = review.model_copy(update={"comment_url": url})
         if step.review is not None:
             step = step.model_copy(update={"review": step.review.model_copy(update={"comment_url": url})})
     return StepDetail(
-        planner=_read_model(step_dir / PLANNER_JSON, PlannerOutput),
+        planner=blind_pick.redact_planner(_read_model(step_dir / PLANNER_JSON, PlannerOutput), hide, blind_pick.orders_in_record(record)),
         research=research,
         review=review,
         step=step,
-        output=_read_text(step_dir / OUTPUT_MD),
+        output=_planner_text(step.role, hide, _read_text(step_dir / OUTPUT_MD)),
         findings_check=_read_model(step_dir / FINDINGS_CHECK_JSON, FindingsCheckReport),
         verdict=_with_outcomes(request, record, step_id, _read_model(step_dir / VERDICT_JSON, VerdictOutput)),
         result=_read_model(step_dir / RESULT_JSON, CheckRunResult),
@@ -1080,6 +1194,8 @@ def get_trace(
     sub = next((a for a in step.agents if a.index == agent), None) if agent is not None else None
     if sub is not None:  # a research sub-agent's trace ends with that agent, not with the whole swarm
         finished = finished or sub.status not in ("running", "pending")
+    if step.role == "planner" and blind_pick.hidden_in_record(record, _page(request)):
+        entries = blind_pick.redact_trace(entries)  # #1473: the Planner's own words hold its pick
     return TracePage(entries=entries, next_offset=next_offset, done=finished and next_offset >= _count_lines(path))
 
 
@@ -1129,9 +1245,10 @@ def _merge_round_trace(request: Request, ticket: str, seq: int, n: int, rel: str
 def get_step_file(
     ticket: TicketParam, seq: SeqParam, step_id: StepParam, name: str, request: Request, agent: AgentQuery = None
 ) -> Response:
-    _, step_dir = _step_dir(request, ticket, seq, step_id)
+    record, step_dir = _step_dir(request, ticket, seq, step_id)
     step_dir = _agent_dir(step_dir, agent)
     not_found = HTTPException(404, f"file {name!r} not found")
+    planner_hidden = next((s.role for s in record.steps if s.id == step_id), "") == "planner" and bool(blind_pick.hidden_in_record(record, _page(request)))
     is_artifact = bool(ARTIFACT_RE.match(name))
     if name not in SERVABLE_STEP_FILES and not BLOB_RE.match(name) and not is_artifact:
         raise not_found
@@ -1139,6 +1256,8 @@ def get_step_file(
     path = (base / name).resolve()
     if not path.is_relative_to(base) or not path.is_file():
         raise not_found
+    if planner_hidden:  # #1473: the Planner's text, output and blobs hold its pick until the owner has made theirs
+        return PlainTextResponse(blind_pick.HIDDEN_TEXT, media_type="text/plain; charset=utf-8")
     if is_artifact:
         return FileResponse(path, media_type=ARTIFACT_MEDIA[path.suffix], filename=path.name if path.suffix != ".png" else None)
     size = path.stat().st_size

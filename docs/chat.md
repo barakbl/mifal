@@ -115,7 +115,9 @@ code as the app's buttons:
 - **Limits.** At most one message per item. When more than 5 new items are found within a minute they are sent as one
   summary message (no buttons) instead.
 - **Who.** Only chats in the allow-list get a message, and only they can press a button. Prod verify messages are
-  separate and unchanged. Callbacks: `i:<item>:<a|r|m|v|wr|wa|ws|wd>` (Answer, Retry, Retry merge, Mark reviewed; web access: this run, always, always `*.suffix`, deny), `iy:<item>`
+  separate: a waiting deploy has one **Open the deploy list** button (`dl:<repo>`), which shows what goes live and one
+  **Deploy all merged** button (`dm:<repo>:<digest>`); a list that changed since the message was sent is shown again and asked
+  again, an unknown live version is never deployed from Telegram, and an old per-ticket button (`d:`) never deploys (docs/prod.md). Callbacks: `i:<item>:<a|r|m|v|wr|wa|ws|wd>` (Answer, Retry, Retry merge, Mark reviewed; web access: this run, always, always `*.suffix`, deny), `iy:<item>`
   (send the confirmed answer), `in:<item>` (cancel).
 
 ## The `ChatService` contract
@@ -154,3 +156,15 @@ receive cursor, survive network errors (back off and retry) and never log creden
    `web/src/features/settings/ChatSection.tsx`.
 
 The controller identifies users as `(service, user_id)`, so nothing in `core.py` changes.
+
+
+## Answer first in Telegram (issue #1473)
+
+For a question with an answer round the first message has no pick, no star and no "Accept all recommended"; the questions are
+asked one at a time (several questions: "Question 2 of 3" follows each first pick), each with a button per option in the stored
+order and "Not sure, show me" (the pick comes back as a reply, with three optional reason
+buttons). The first pick is stored, not sent: when a voice differs, a second message lists the picks and the one try to convince
+with equal buttons Keep mine / Switch (Switch to mifal / to your assistant when both differ); when all agree the answer goes at
+once. Callback data stays under 64 bytes. A typed answer (own words) to a single question is the first pick like a button
+(and the final one on the second screen); with several questions a typed reply answers the next open question, and on the
+second screen of several questions only the buttons are taken (Telegram points to mifal).

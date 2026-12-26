@@ -1,0 +1,301 @@
+openapi: 3.1.0
+info: {title: deploy-merged, version: 1.0.0}
+x-mifal-removes:
+  - POST /api/repos/{repo}/runs/{ticket}/{seq}/approve-deploy
+paths:
+  /api/repos/{repo}/deploy/merged:
+    get:
+      summary: What the Deploy all merged button would ship, what is live, and the deploy that runs or failed. Never runs deploy.sh.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The group of merged tickets that wait for a deploy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeployMergedView'}
+              example:
+                state: waiting
+                configured: true
+                paused: false
+                expect: 4f1c09ab77de
+                base: main
+                live: {known: true, sha: 1111111111111111111111111111111111111111, release: abc1234, at: '2026-12-20T10:00:00Z', reason: ''}
+                target: {sha: 2222222222222222222222222222222222222222, subject: 'Add the export (#118)', at: '2026-12-25T09:00:00Z', is_revert: false}
+                relation: newer
+                needs_yes: false
+                risk: medium
+                tickets:
+                  - {number: 14, title: Fix the login, seq: 3, workflow: default, sha: 3333333333333333333333333333333333333333, risk: low, wait_for: approval}
+                  - {number: 18, title: Add the export, seq: 2, workflow: default, sha: 2222222222222222222222222222222222222222, risk: medium, wait_for: approval}
+                other_commits: 1
+                lost: []
+                blocked: null
+                running: null
+                next: []
+                failed: null
+        '404':
+          description: No such repo.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'no such repo: x'}
+    post:
+      summary: Deploy the newest merged commit once, smoke-test once, for every waiting ticket. Refused inside a mifal agent.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: X-Mifal-Agent, in: header, required: false, schema: {type: string}, description: '"1" marks a call made inside a mifal agent; it is refused.'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeployMergedRequest'}
+            example: {expect: 4f1c09ab77de, confirm: ''}
+      responses:
+        '202':
+          description: The deploy started. When another mifal process owns the runtime the request is queued for it and id is empty.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeployMergedStarted'}
+              example: {id: 18-2-20261225T100000Z, sha: 2222222222222222222222222222222222222222, tickets: [14, 18]}
+          x-note: 'When another mifal process owns the runtime the request is handed over: the answer is 202 with id "" and the same sha and tickets.'
+        '403':
+          description: The call came from inside a mifal agent.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: a mifal agent cannot deploy. next: ask the person', reason: agent_refused}
+        '409':
+          description: 'Not started. reason: changed (the list or the live version is not the one the person saw), busy, paused, nothing_waiting, revert_open or no_runtime (this repo has no running runtime).'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'The list changed since you looked. Read it again and press once more.', reason: changed}
+        '422':
+          description: The live version is unknown or on another line of history, and confirm is not "yes"; or the body is invalid.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'mifal cannot tell what is live: type "yes" to deploy anyway', reason: confirm}
+  /api/repos/{repo}/deploy/merged/decision:
+    post:
+      summary: Decide about a deploy whose deploy script or smoke test failed. Refused inside a mifal agent.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: X-Mifal-Agent, in: header, required: false, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeployMergedDecision'}
+            example: {deploy: 18-2-20261225T100000Z, action: rollback, fix_ticket: 18, confirm: true}
+      responses:
+        '202':
+          description: The action started; the view shows its progress.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeployMergedDecided'}
+              example: {deploy: 18-2-20261225T100000Z, action: rollback, fix_ticket: 18}
+        '403':
+          description: The call came from inside a mifal agent.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'error: a mifal agent cannot decide about a deploy. next: ask the person', reason: agent_refused}
+        '404':
+          description: No such failed deploy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: no such failed deploy, reason: not_found}
+        '409':
+          description: 'Not applicable: decided already, no release to go back to, no toggle, another production action runs (busy), or another mifal process owns the runtime (no_runtime).'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: There is no verified release to roll back to, reason: not_applicable}
+        '422':
+          description: confirm is not true, or fix_ticket is not a ticket of this deploy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: '#99 is not in this deploy', reason: unknown_ticket}
+  /api/repos/{repo}/deploy/deploy:
+    post:
+      summary: Deploy a listed commit from the Deploy page (a part of the waiting tickets). Goes through the same guard as the button.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sha]
+              properties:
+                sha: {type: string}
+                exclude: {type: array, items: {type: string}}
+                confirm: {type: string, description: 'The yes for an unverified commit (the sandbox warning).'}
+                confirm_live: {type: string, description: 'A second yes, only for a live version that is unknown or on another line of history. The sandbox yes does not count here.'}
+                sandbox: {type: string}
+      responses:
+        '202':
+          description: The job started.
+        '409':
+          description: 'Not started. reason: busy, already_live (the live commit contains it: use Rollback), revert_open (a rolled-back change is not reverted on the base branch yet).'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'abc1234 is already live (commit abc1234): nothing to deploy; use Rollback to go back', reason: already_live}
+        '422':
+          description: 'confirm: the live version is unknown or on another line of history (or the commit still contains a rolled-back change whose revert is not in it) and confirm_live is not "yes".'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'mifal cannot tell what is live: type "yes" to deploy anyway', reason: confirm}
+  /api/repos/{repo}/runs/{ticket}/{seq}/approve-deploy:
+    post:
+      deprecated: true
+      summary: Replaced by POST /api/repos/{repo}/deploy/merged. It never deploys.
+      parameters:
+        - {name: repo, in: path, required: true, schema: {type: string}}
+        - {name: ticket, in: path, required: true, schema: {type: string}}
+        - {name: seq, in: path, required: true, schema: {type: integer}}
+      responses:
+        '410':
+          description: Always.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {detail: 'Deploys are no longer approved per ticket. Use POST /api/repos/{repo}/deploy/merged.', reason: replaced}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+        reason: {type: string}
+    Risk: {type: string, enum: [low, medium, high]}
+    DeployMergedRequest:
+      type: object
+      required: [expect]
+      properties:
+        expect: {type: string, minLength: 1, maxLength: 64, description: The expect value of the view the person saw.}
+        confirm: {type: string, default: '', description: 'Must be "yes" when needs_yes is true.'}
+    DeployMergedStarted:
+      type: object
+      required: [id, sha, tickets]
+      properties:
+        id: {type: string}
+        sha: {type: string}
+        tickets: {type: array, items: {type: integer}}
+    DeployMergedDecision:
+      type: object
+      required: [deploy, action, confirm]
+      properties:
+        deploy: {type: string}
+        action: {type: string, enum: [rollback, toggle_off, keep]}
+        fix_ticket: {type: [integer, 'null'], default: null, description: The ticket the fix run belongs to. It is reverted on the base branch only when prod was rolled back.}
+        confirm: {type: boolean}
+    DeployMergedDecided:
+      type: object
+      required: [deploy, action]
+      properties:
+        deploy: {type: string}
+        action: {type: string, enum: [rollback, toggle_off, keep]}
+        fix_ticket: {type: [integer, 'null']}
+    LiveVersion:
+      type: object
+      required: [known]
+      properties:
+        known: {type: boolean}
+        sha: {type: [string, 'null']}
+        release: {type: string}
+        at: {type: string}
+        reason: {type: string, description: Why it is not known.}
+    TargetCommit:
+      type: object
+      required: [sha, is_revert]
+      properties:
+        sha: {type: string}
+        subject: {type: string}
+        at: {type: string}
+        is_revert: {type: boolean, description: The newest waiting ticket contains a reverted change, so the revert commit ships instead.}
+    WaitingTicket:
+      type: object
+      required: [number, seq, sha, risk, wait_for]
+      properties:
+        number: {type: integer}
+        title: {type: string}
+        seq: {type: integer}
+        workflow: {type: [string, 'null']}
+        sha: {type: string}
+        risk: {$ref: '#/components/schemas/Risk'}
+        wait_for: {type: string, enum: [approval, group, live_unknown, rolled_back]}
+    CommitRef:
+      type: object
+      required: [sha]
+      properties:
+        sha: {type: string}
+        subject: {type: string}
+    Blocked:
+      type: object
+      required: [reason, text]
+      properties:
+        reason: {type: string, enum: [paused, busy, revert_open]}
+        text: {type: string}
+    RunningDeploy:
+      type: object
+      required: [id, sha, tickets, step]
+      properties:
+        id: {type: string}
+        source: {type: string, enum: [button, auto, deploy_page]}
+        sha: {type: string}
+        tickets: {type: array, items: {type: integer}}
+        step: {type: string, enum: [sandbox, deploy, smoke, outcome]}
+        started_at: {type: string}
+        link: {type: string}
+    FailedDeploy:
+      type: object
+      required: [id, sha, tickets, error]
+      properties:
+        id: {type: string}
+        sha: {type: string}
+        release: {type: string}
+        tickets: {type: array, items: {type: integer}}
+        error: {type: string}
+        link: {type: string}
+        rollback_to: {type: [string, 'null']}
+        toggle: {type: [string, 'null']}
+        suggested_fix: {type: [integer, 'null'], description: The ticket with the highest risk.}
+    DeployMergedView:
+      type: object
+      required: [state, configured, paused, expect, live, relation, needs_yes, tickets, other_commits, lost, next]
+      properties:
+        state: {type: string, enum: [empty, waiting, running, failed]}
+        configured: {type: boolean}
+        paused: {type: boolean}
+        expect: {type: string}
+        base: {type: string}
+        live: {$ref: '#/components/schemas/LiveVersion'}
+        target:
+          oneOf: [{$ref: '#/components/schemas/TargetCommit'}, {type: 'null'}]
+        relation: {type: string, enum: [newer, contained, diverged, unknown]}
+        needs_yes: {type: boolean}
+        risk: {$ref: '#/components/schemas/Risk'}
+        tickets: {type: array, items: {$ref: '#/components/schemas/WaitingTicket'}}
+        held:
+          type: array
+          items: {$ref: '#/components/schemas/WaitingTicket'}
+          description: Waiting tickets whose sandbox test failed or is on hold but whose commit is inside the target. They ship too, so the person types yes.
+        other_commits: {type: integer, description: Commits in the range that belong to no waiting ticket.}
+        lost: {type: array, items: {$ref: '#/components/schemas/CommitRef'}, description: Live commits the target does not contain.}
+        held: {type: array, items: {$ref: '#/components/schemas/WaitingTicket'}, description: Waiting tickets whose sandbox test failed or is on hold but whose commit is inside the target. They ship too, so needs_yes is true.}
+        blocked:
+          oneOf: [{$ref: '#/components/schemas/Blocked'}, {type: 'null'}]
+        running:
+          oneOf: [{$ref: '#/components/schemas/RunningDeploy'}, {type: 'null'}]
+        next: {type: array, items: {type: integer}, description: Tickets merged after the running deploy started.}
+        failed:
+          oneOf: [{$ref: '#/components/schemas/FailedDeploy'}, {type: 'null'}]

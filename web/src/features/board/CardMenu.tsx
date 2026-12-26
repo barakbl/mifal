@@ -27,6 +27,7 @@ export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; 
   retry_scratch: { label: 'Retry from scratch', icon: RotateCcwIcon },
   resume: { label: 'Resume from failed step', icon: StepForwardIcon },
   retry_merge: { label: 'Retry merge', icon: GitMergeIcon },
+  rebase_onto_base: { label: 'Rebase onto main…', icon: ArrowUpToLineIcon, hint: 'Drops the commits it carries from a merged ticket' },
   send_back: { label: 'Send back to Coder…', icon: SendIcon },
   one_more_round: { label: 'One more round', icon: SendIcon, hint: 'Sends it back to the Coder with the findings left, on the same PR' },
   move_up: { label: 'Move up', icon: ArrowUpIcon },

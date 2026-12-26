@@ -3,15 +3,16 @@ import { ArrowLeftIcon, BugIcon, FileDiffIcon, LoaderCircleIcon, RocketIcon, Shi
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
-import { ConfirmSheet } from '@/components/confirm-sheet'
+import { ConfirmSheet, isYes } from '@/components/confirm-sheet'
 import { SiteHeader } from '@/components/site-header'
 import { TAB_BAR_PAD } from '@/components/mobile-tab-bar'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePageTitle } from '@/hooks/use-page-title'
 import { api, qk } from '@/lib/api/client'
 import type {
-  DeployAgentResult, DeployAgentTask, DeployCommit, DeployJob, DeployManagerView, DeployRelease, DeployRisk, DeployRiskLevel, DeploySummary,
+  DeployAgentResult, DeployAgentTask, DeployCommit, DeployJob, DeployLiveCheck, DeployManagerView, DeployRelease, DeployRisk, DeployRiskLevel, DeploySummary,
 } from '@/lib/api/types'
 import { formatRelative } from '@/lib/format-run'
 import { repoPath, useRepoId } from '@/lib/repo'
@@ -22,6 +23,57 @@ import { JobPanel, Pill, ReleasePanel, short } from './DeployShared'
 
 const RANK: Record<DeployRiskLevel, number> = { low: 0, medium: 1, high: 2 }
 const overallOf = (risks: DeployRisk[]): DeployRiskLevel => risks.reduce<DeployRiskLevel>((m, r) => (RANK[r.level] > RANK[m] ? r.level : m), 'low')
+
+/**
+ * "Never older over newer": the live version is unknown or on another line of history than this commit. Both commits and
+ * what would be lost are shown, and the deploy waits for its own typed yes (the sandbox warning's yes does not count).
+ * A commit the live one already contains cannot be deployed at all.
+ */
+function LiveCheckBlock({ check, sha, value, onChange, disabled }: { check: DeployLiveCheck; sha: string; value: string; onChange: (v: string) => void; disabled: boolean }) {
+  if (check.relation === 'newer') return null
+  if (check.relation === 'contained') {
+    return (
+      <p id="deploy-live-check" role="alert" data-testid="deploy-live-contained" className="flex items-start gap-1.5 text-sm text-status-warn-text">
+        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <span className="min-w-0 break-words">{short(sha)} is already live{check.live_release ? ` (release ${check.live_release})` : ''}. Nothing is deployed; use Rollback to go back.</span>
+      </p>
+    )
+  }
+  const unknown = check.relation === 'unknown'
+  return (
+    <section id="deploy-live-check" data-testid="deploy-live-check" data-relation={check.relation} aria-label="What is live" className="space-y-2 rounded-xl border border-status-warn/40 bg-status-warn/5 p-3 text-sm sm:p-4">
+      <p className="flex items-start gap-1.5 font-medium text-status-warn-text">
+        <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <span className="min-w-0 break-words">{unknown ? 'mifal cannot tell what is live.' : 'The live version is on another line of history than this commit.'}</span>
+      </p>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        <dt className="text-muted-foreground">Live now</dt>
+        <dd data-testid="deploy-live-sha" className="min-w-0 break-words font-mono">{check.live_sha ? short(check.live_sha) : 'unknown'}{check.live_release ? ` · ${check.live_release}` : ''}</dd>
+        <dt className="text-muted-foreground">This deploy</dt>
+        <dd data-testid="deploy-live-new" className="min-w-0 break-words font-mono">{short(sha)}</dd>
+      </dl>
+      {unknown && check.reason ? <p className="break-words text-xs text-muted-foreground">{check.reason}</p> : null}
+      {check.lost.length ? (
+        <div data-testid="deploy-live-lost">
+          <p className="text-xs font-medium">Live now, and would be lost:</p>
+          <ul className="mt-1 space-y-0.5 text-xs">
+            {check.lost.map((c) => <li key={c.sha} className="min-w-0 break-words"><code className="font-mono">{short(c.sha)}</code> {c.subject}</li>)}
+          </ul>
+        </div>
+      ) : null}
+      <label className="block space-y-1">
+        <span className="text-xs font-medium">Type “yes” to deploy anyway</span>
+        <Input
+          data-testid="deploy-live-yes"
+          aria-label="Type yes to deploy although the live version is not known to be older"
+          autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="yes"
+          value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}
+          className="h-9 max-md:h-11"
+        />
+      </label>
+    </section>
+  )
+}
 
 /** one red line per reason a commit is risky; the suggestion to lower the risk is part of the line */
 function RiskLines({ risks }: { risks: DeployRisk[] }) {
@@ -159,6 +211,7 @@ export default function DeploymentPage() {
   const exclude = [...off]
   const [results, setResults] = useState<Partial<Record<DeployAgentTask, DeployAgentResult>>>({})
   const [confirming, setConfirming] = useState(false)
+  const [liveYes, setLiveYes] = useState('')
   const [marking, setMarking] = useState(false)
   const [picked, setPicked] = useState('')
 
@@ -174,7 +227,7 @@ export default function DeploymentPage() {
     onError: (e: Error) => toast.error('Could not start the verify', { description: e.message }),
   })
   const deploy = useMutation({
-    mutationFn: (typed: string) => api.startDeploy(repo, sha, exclude, typed),
+    mutationFn: (typed: string) => api.startDeploy(repo, sha, exclude, typed, liveYes),
     onSuccess: after,
     onError: (e: Error) => { setConfirming(false); toast.error('Could not start the deploy', { description: e.message }) },
   })
@@ -199,11 +252,14 @@ export default function DeploymentPage() {
   const summary = results.summary?.summary ?? rel?.summary
   const configured = view?.configured ?? false
   const verified = !!rel?.verified
-  const canDeploy = !!view && configured && !locked && !view.deploys_paused && !!rel && !deploy.isPending
+  const live = rel?.live_check
+  const liveNeedsYes = live?.relation === 'diverged' || live?.relation === 'unknown'
+  const liveBlocks = live?.relation === 'contained' || (liveNeedsYes && !isYes(liveYes))
+  const canDeploy = !!view && configured && !locked && !view.deploys_paused && !!rel && !deploy.isPending && !liveBlocks
   const pickedSandbox = view?.sandboxes.find((s) => s.name === sandboxPick)
   const pickedBroken = pickedSandbox?.status === 'broken'
   const canVerify = !!view && view.sandbox_configured && !locked && !!rel && !verify.isPending && !pickedBroken
-  const deployWhy = !view ? undefined : !configured ? 'deploy-not-configured' : view.deploys_paused ? 'deploy-paused' : locked ? 'deploy-locked' : undefined
+  const deployWhy = !view ? undefined : !configured ? 'deploy-not-configured' : view.deploys_paused ? 'deploy-paused' : locked ? 'deploy-locked' : liveBlocks ? 'deploy-live-check' : undefined
   const verifyWhy = !view ? undefined : locked ? 'deploy-locked' : !view.sandbox_configured ? 'deploy-no-sandbox' : undefined
   const toggle = (s: string) => setOff((cur) => { const n = new Set(cur); if (n.has(s)) n.delete(s); else n.add(s); return n })
 
@@ -288,6 +344,7 @@ export default function DeploymentPage() {
             <DeployChat repo={repo} sha={sha} exclude={exclude} />
 
             <div data-testid="deploy-actions" className="space-y-2">
+              {live ? <LiveCheckBlock check={live} sha={sha} value={liveYes} onChange={setLiveYes} disabled={locked} /> : null}
               {!verified && configured ? <p data-testid="deploy-unverified" className="flex items-start gap-1.5 text-xs text-status-warn-text"><TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />This commit has not been verified in a sandbox. Deploying it needs you to type “yes”.</p> : null}
               {!configured ? (
                 <div data-testid="deploy-not-configured" id="deploy-not-configured" className="space-y-1 text-sm text-muted-foreground">

@@ -1,0 +1,286 @@
+{
+ "ticket": 1474,
+ "run": 2,
+ "source": "mifal API, 25 Dec 2026 (UTC): runs/1474/2",
+ "steps": [
+  {
+   "index": 9,
+   "id": "09-github-ci",
+   "node_id": "n_ci",
+   "node_type": "check",
+   "name": "GitHub CI",
+   "check_kind": "ci",
+   "status": "failed",
+   "started_at": "2026-12-25T16:19:44+00:00",
+   "finished_at": "2026-12-25T16:54:47+00:00",
+   "summary": "CI failed on 6ef8ecf: tests/test_model_move.py::test_the_hashes_of_todays_seeds_are_registered",
+   "ci_heads": [
+    "6ef8ecfc956206126c163326a67157937925e112"
+   ],
+   "new_failed_tests": [
+    "tests/test_model_move.py::test_the_hashes_of_todays_seeds_are_registered"
+   ],
+   "result": {
+    "status": "fail",
+    "summary": "CI failed on 6ef8ecf: tests/test_model_move.py::test_the_hashes_of_todays_seeds_are_registered",
+    "details": {
+     "head": "6ef8ecfc956206126c163326a67157937925e112",
+     "failed_jobs": "test, phone-audit, server (5), phone-audit-run (webkit)",
+     "run_url": ""
+    }
+   }
+  },
+  {
+   "index": 13,
+   "id": "13-ui-review",
+   "node_id": "n_rev_ui",
+   "node_type": "agent",
+   "name": "UI review",
+   "role": "reviewer",
+   "status": "succeeded",
+   "started_at": "2026-12-25T16:19:46+00:00",
+   "finished_at": "2026-12-25T16:23:13+00:00",
+   "summary": "2 findings",
+   "verdict": {
+    "verdict": "changes",
+    "findings": [
+     {
+      "severity": "should_fix",
+      "file": "web/e2e/phone-seed.ts",
+      "line": 27,
+      "summary": "UI: the phone-audit 'after' run page (run 75/1, 360 dark) still shows an old-style question."
+     },
+     {
+      "severity": "should_fix",
+      "file": "web/src/features/inbox/InboxRow.tsx",
+      "line": 322,
+      "summary": "UX: in the Inbox 360 light image, row #75 shows no question text."
+     }
+    ]
+   }
+  },
+  {
+   "index": 17,
+   "id": "17-coder",
+   "node_id": "n_coder",
+   "node_type": "agent",
+   "name": "Coder",
+   "role": "coder",
+   "status": "succeeded",
+   "started_at": "2026-12-25T16:54:50+00:00",
+   "finished_at": "2026-12-25T17:27:36+00:00",
+   "summary": "Coder done",
+   "commit": "b8f5ff1a",
+   "diff_files": [
+    "server/src/mifal/autonomy_plan.py",
+    "server/src/mifal/initialize.py",
+    "server/src/mifal/runtime/brief.py",
+    "server/src/mifal/runtime/roles.py",
+    "server/tests/test_autonomy.py"
+   ]
+  },
+  {
+   "index": 21,
+   "id": "21-github-ci",
+   "node_id": "n_ci",
+   "node_type": "check",
+   "name": "GitHub CI",
+   "check_kind": "ci",
+   "status": "failed",
+   "started_at": "2026-12-25T17:29:04+00:00",
+   "finished_at": "2026-12-25T18:29:40+00:00",
+   "summary": "CI did not finish on a7541a4 within 60 minutes: 12 of 13 done",
+   "ci_heads": [
+    "a7541a4"
+   ],
+   "new_failed_tests": [],
+   "result": {
+    "status": "fail",
+    "summary": "CI did not finish on a7541a4 within 60 minutes: 12 of 13 done",
+    "details": {
+     "head": "a7541a4"
+    }
+   }
+  },
+  {
+   "index": 25,
+   "id": "25-ui-review",
+   "node_id": "n_rev_ui",
+   "node_type": "agent",
+   "name": "UI review",
+   "role": "reviewer",
+   "status": "succeeded",
+   "started_at": "2026-12-25T17:29:09+00:00",
+   "finished_at": "2026-12-25T17:31:54+00:00",
+   "summary": "2 findings",
+   "verdict": {
+    "verdict": "changes",
+    "findings": [
+     {
+      "severity": "should_fix",
+      "file": "web/e2e/phone-seed.ts",
+      "line": 27,
+      "summary": "Still not fixed: UI: the phone-audit 'after' run page (run 75/1, 360 dark) still shows an old-style question.",
+      "repeats": 1
+     },
+     {
+      "severity": "should_fix",
+      "file": "web/src/features/inbox/InboxRow.tsx",
+      "line": 322,
+      "summary": "Still not fixed: UX: in the Inbox 360 light image, row #75 shows no question text.",
+      "repeats": 2
+     }
+    ]
+   }
+  },
+  {
+   "index": 30,
+   "id": "30-coder",
+   "node_id": "n_coder",
+   "node_type": "agent",
+   "name": "Coder",
+   "role": "coder",
+   "status": "succeeded",
+   "started_at": "2026-12-25T19:14:28+00:00",
+   "finished_at": "2026-12-25T20:11:23+00:00",
+   "summary": "Coder done",
+   "commit": "8026d0fb",
+   "diff_files": [
+    "server/src/mifal/runtime/agent_fake.py",
+    "server/src/mifal/runtime/roles.py",
+    "server/tests/test_autonomy.py",
+    "web/src/features/board/IssueCard.tsx"
+   ]
+  },
+  {
+   "index": 33,
+   "id": "33-github-ci",
+   "node_id": "n_ci",
+   "node_type": "check",
+   "name": "GitHub CI",
+   "check_kind": "ci",
+   "status": "failed",
+   "started_at": "2026-12-25T19:19:06+00:00",
+   "finished_at": "2026-12-25T20:12:39+00:00",
+   "summary": "A new commit 8026d0f arrived on the PR while CI ran on 99b02a0",
+   "ci_heads": [
+    "99b02a0"
+   ],
+   "new_failed_tests": [],
+   "result": {
+    "status": "fail",
+    "summary": "A new commit 8026d0f arrived on the PR while CI ran on 99b02a0",
+    "details": {
+     "head": "99b02a0"
+    }
+   }
+  },
+  {
+   "index": 37,
+   "id": "37-ui-review",
+   "node_id": "n_rev_ui",
+   "node_type": "agent",
+   "name": "UI review",
+   "role": "reviewer",
+   "status": "succeeded",
+   "started_at": "2026-12-25T19:19:09+00:00",
+   "finished_at": "2026-12-25T19:27:40+00:00",
+   "summary": "2 findings",
+   "verdict": {
+    "verdict": "changes",
+    "findings": [
+     {
+      "severity": "should_fix",
+      "file": "web/e2e/phone-seed.ts",
+      "line": 27,
+      "summary": "Still not fixed: UI: the phone-audit 'after' run page (run 75/1, 360 dark) still shows an old-style question.",
+      "repeats": 1
+     },
+     {
+      "severity": "should_fix",
+      "file": "web/src/features/inbox/InboxRow.tsx",
+      "line": 322,
+      "summary": "Still not fixed: UX: in the Inbox 360 light image, row #75 shows no question text.",
+      "repeats": 2
+     }
+    ]
+   }
+  },
+  {
+   "index": 48,
+   "id": "48-ui-review",
+   "node_id": "n_rev_ui",
+   "node_type": "agent",
+   "name": "UI review",
+   "role": "reviewer",
+   "status": "succeeded",
+   "started_at": "2026-12-25T20:12:12+00:00",
+   "finished_at": "2026-12-25T20:15:07+00:00",
+   "summary": "2 findings",
+   "verdict": {
+    "verdict": "changes",
+    "findings": [
+     {
+      "severity": "should_fix",
+      "file": "web/e2e/phone-seed.ts",
+      "line": 27,
+      "summary": "Still not fixed: UI: the phone-audit 'after' run page (run 75/1, 360 dark) still shows an old-style question.",
+      "repeats": 1
+     },
+     {
+      "severity": "should_fix",
+      "file": "web/src/features/inbox/InboxRow.tsx",
+      "line": 322,
+      "summary": "Still not fixed: UX: in the Inbox 360 light image, row #75 shows no question text.",
+      "repeats": 2
+     }
+    ]
+   }
+  },
+  {
+   "index": 52,
+   "id": "52-coder",
+   "node_id": "n_coder",
+   "node_type": "agent",
+   "name": "Coder",
+   "role": "coder",
+   "status": "succeeded",
+   "started_at": "2026-12-25T20:12:40+00:00",
+   "finished_at": "2026-12-25T20:14:37+00:00",
+   "summary": "I made no code changes this round.",
+   "commit": null,
+   "diff_files": []
+  },
+  {
+   "index": 60,
+   "id": "60-ui-review",
+   "node_id": "n_rev_ui",
+   "node_type": "agent",
+   "name": "UI review",
+   "role": "reviewer",
+   "status": "succeeded",
+   "started_at": "2026-12-25T20:15:29+00:00",
+   "finished_at": "2026-12-25T20:15:52+00:00",
+   "summary": "2 findings",
+   "verdict": {
+    "verdict": "changes",
+    "findings": [
+     {
+      "severity": "should_fix",
+      "file": "web/e2e/phone-seed.ts",
+      "line": 27,
+      "summary": "Still not fixed: UI: the phone-audit 'after' run page (run 75/1, 360 dark) still shows an old-style question.",
+      "repeats": 1
+     },
+     {
+      "severity": "should_fix",
+      "file": "web/src/features/inbox/InboxRow.tsx",
+      "line": 322,
+      "summary": "Still not fixed: UX: in the Inbox 360 light image, row #75 shows no question text.",
+      "repeats": 2
+     }
+    ]
+   }
+  }
+ ]
+}

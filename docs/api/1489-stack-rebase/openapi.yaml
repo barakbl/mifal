@@ -1,0 +1,104 @@
+openapi: 3.1.0
+info:
+  title: Rebase an issue's PR onto the base branch
+  version: '1'
+paths:
+  /api/repos/{repo}/issues/{number}/stack/rebase:
+    parameters:
+      - {name: repo, in: path, required: true, schema: {type: string}, example: app}
+      - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 25}
+    get:
+      summary: Preview, read only
+      responses:
+        '200':
+          description: What a rebase would do
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preview'}
+              example:
+                case: carried_from_merged
+                blocker: 24
+                base: main
+                branch: mifal/issue-25
+                dropped: [{sha: 1a2b3c4, subject: 'Add the table (#24)'}]
+                kept: [{sha: 5d6e7f8, subject: 'Show the table (#25)'}]
+                warnings: []
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Refused'}
+        '502': {$ref: '#/components/responses/GitFailed'}
+    post:
+      summary: Rebase, test, push with a lease, retarget the PR
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Result'}
+              example:
+                case: nothing_carried
+                blocker: null
+                base: main
+                branch: mifal/issue-25
+                dropped: []
+                kept: [{sha: 5d6e7f8, subject: 'Show the table (#25)'}]
+                warnings: []
+                changed: true
+                head: 9a8b7c6
+                kept_ref: refs/mifal/replaced/25-5d6e7f8
+                resumed_seq: 2
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Refused'}
+        '502': {$ref: '#/components/responses/GitFailed'}
+components:
+  schemas:
+    Commit:
+      type: object
+      required: [sha, subject]
+      properties:
+        sha: {type: string}
+        subject: {type: string}
+    Preview:
+      type: object
+      required: [case, blocker, base, branch, dropped, kept, warnings]
+      properties:
+        case: {type: string, enum: [carried_from_merged, blocker_not_merged, nothing_carried]}
+        blocker: {type: [integer, 'null']}
+        base: {type: string}
+        branch: {type: string}
+        dropped: {type: array, items: {$ref: '#/components/schemas/Commit'}}
+        kept: {type: array, items: {$ref: '#/components/schemas/Commit'}}
+        warnings: {type: array, items: {type: string}}
+    Result:
+      allOf:
+        - {$ref: '#/components/schemas/Preview'}
+        - type: object
+          required: [changed, head, kept_ref, resumed_seq]
+          properties:
+            changed: {type: boolean}
+            head: {type: string}
+            kept_ref: {type: [string, 'null']}
+            resumed_seq: {type: [integer, 'null']}
+    Error:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+  responses:
+    NotFound:
+      description: The issue has no run
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {detail: 'Issue #25 has no runs'}
+    GitFailed:
+      description: A git command failed
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {detail: 'git: fetch failed'}
+    Refused:
+      description: Run active, no open PR, branch differs from GitHub, conflict or failed tests; nothing was pushed
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {detail: 'Rebasing #25 onto main conflicts in app/models.py; nothing was pushed'}

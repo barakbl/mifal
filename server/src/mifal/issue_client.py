@@ -154,6 +154,11 @@ class Client:
     def post(self, path: str, body: Any = None) -> Any:
         return self.request("POST", path, body if body is not None else {})
 
+    def post_slow(self, path: str, timeout: float, body: Any = None) -> Any:
+        """A POST that may take minutes (a rebase that runs the tests before it pushes): `timeout` is the wait, in seconds."""
+        raw = self._open("POST", self._url(path), body if body is not None else {}, "application/json", timeout)
+        return json.loads(raw) if raw else None
+
     def latest_run(self, number: int) -> dict[str, Any] | None:
         """The run detail of the issue's newest run (highest seq), or None when it has no run yet."""
         runs = self.get(f"/runs?ticket={number}")
@@ -273,6 +278,9 @@ def review_lines(step: dict[str, Any], indent: str = "  ") -> list[str]:
             lines.append(f"{indent}what changed: {_one_line(review['change_md'], 400)}")
         lines.append(f"{indent}answers: new, old, stop (only the owner, in mifal; refused inside a mifal agent)")
     items = review.get("question_items") or []
+    picks = review.get("picks") or None
+    if picks and picks.get("state") != "sent" and review.get("questions"):  # #1473: answer first
+        lines.append(f"{indent}answer first: no pick is shown. mifal issue pick N (your own pick first), then mifal issue answer N -a ...")
     for i, q in enumerate(review.get("questions") or [], 1):
         shaped = _shaped_question(items[i - 1]) if i - 1 < len(items) else None
         if shaped is None:

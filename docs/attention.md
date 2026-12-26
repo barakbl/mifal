@@ -42,6 +42,7 @@ question, a new run, a new head). A ticket appears at most once per kind.
 | `author_ok` | (#1471) an open ticket has its start label and is another author's, and no OK is stored (the board's `awaiting_ok`; an umbrella waits when one of its open sub-tickets does). "#N is waiting for your OK: another author wrote it". Gone once the OK exists or the label is removed | none | `open_board` | the board; the card's menu has **Read and start** |
 | `tip_compare` | the repo's effort comparison (#1308) has 40 finished runs in each hard group (hard on high, hard on medium), counted over all its runs (#1309). One item per repo: "The effort comparison has enough runs: look at the result." It does not come at 39. Dismissing it (`POST /api/repos/{repo}/tip-compare/dismiss`, the Inbox's Dismiss button) stores `tip_compare_reminder` and it never comes back | none | `open_board` | the dashboard's Model tips section (`/dashboard?repo=<id>#model-tips`) |
 | `lab` | a Lab experiment (#1424, `docs/lab.md`) waits for the owner: one that waits for approval ("Experiment 15 waits for your approval, up to $26.00. Nothing is spent until you sign."), or one that ended with a verdict and no decision (a counted Trial that is not a self-check). One per experiment; it leaves when the experiment is approved, stopped or decided. Nothing while the toggle `mifal-1384-lab` is off | the experiment's last move | `review_experiment` ("Review and sign") or `read_verdict` ("Read the verdict"): both are links | the experiment's Lab page (`/r/<repo>/lab/<id>`) |
+| `agents_killed` | the agents of two or more steps were stopped from outside within 10 seconds of the first (#1490, `docs/manager.md`, "An agent stops only what it started"): their `claude` processes ended by a signal that mifal did not send. One card across all open repos, on the first one's repo: how many agents and when, the tickets, the command that probably did it and who ran it (or "mifal found no command that did it"), then "They continue by themselves" or which runs were stopped twice and need a retry. Shown for 6 hours; gone when a newer card holds all its agents. The `run_failed` cards of the runs that failed inside it are left out. Telegram: a plain message, no buttons (the `notify_run_failed` switch) | the first death | `open_board` | the board |
 | `setup` | the folder is missing, the runtime needs setup, the sync stopped on an error, or the profile was never verified; the check coverage notice | none | `fix_setup`; `verify_repo` for the coverage notice when a part has no tests or no check at all (#1488) | Settings; Knowledge |
 | `base_red` | tests failed twice on the base commit (#383): runs on it pass their Tests step as `preexisting`, and one top-priority ticket "main is red" is open. Gone once that ticket is closed (the fix merged) | none | `open_board` | the board |
 
@@ -154,3 +155,10 @@ by time (`shared_calc.py`; `refresh_attention` uses the same two).
 After a start the repos do their first GitHub sync two at a time (`runtime/first_sync.py`): a repo with a run to resume
 goes first, "Sync now" never waits, and a slow or failing sync gives its place back after 60 s. When all first syncs are
 done the log has one line, `first syncs done in N.Ns since the start (M repos)`.
+
+
+## Questions with answer first (issue #1473)
+
+With `answer_first` on, the Inbox shows a waiting question without mifal's pick (no star, the stored random order). When the
+first picks are kept and the owner has not seen the second screen, the item says "Look at mifal's picks". Nothing is sent by a
+timer. Telegram has a button "Not sure, show me" per question and a second message with Keep mine / Switch (docs/chat.md).

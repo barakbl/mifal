@@ -64,6 +64,8 @@ class DetectCtx:
     runaways: Callable[[], list[Any]] | None = None
     #: the repo's project (reads a held PR's run record for the board manager's brief); None in a bare context
     project: Any = None
+    #: Claude's usage limit is in effect: nothing is stuck, so the standstill detector says nothing
+    usage_limited: bool = False
 
 
 def cause_key(kind: str, ticket: int | str | None, run: int | str | None, head: str | None, ids: list[str] | tuple[str, ...]) -> str:
@@ -329,8 +331,8 @@ def detect_loops(ctx: DetectCtx) -> list[Problem]:
         if record is not None:
             seen: Counter[tuple[str, tuple[str, ...]]] = Counter()
             for st in record.steps:
-                if st.node_type != "check" or st.status != "failed":
-                    continue
+                if st.node_type != "check" or st.status != "failed" or st.check_kind == "ci":
+                    continue  # (a GitHub job counts from the second time: `circles.py`)
                 ids = tuple(sorted(st.new_failed_tests)) or ((f"summary:{st.summary}",) if st.summary else ())
                 if ids:
                     seen[(st.node_id, ids)] += 1

@@ -404,6 +404,14 @@ def remember_retarget_conflict(engine: Engine, number: int, run_seq: int, detail
         set_setting(engine, RETARGET_KEY, data)
 
 
+def forget_retarget_conflict(engine: Engine, number: int) -> None:
+    """The PR was moved onto the base branch by hand (`mifal issue rebase`): its "Can't merge: moving onto main" note is stale."""
+    with _store_lock:
+        conflicts: dict[str, Any] = {str(k): v for k, v in retarget_conflicts(engine).items()}
+        if conflicts.pop(str(number), None) is not None:
+            set_setting(engine, RETARGET_KEY, conflicts)
+
+
 def clear_merge_state(engine: Engine, number: int) -> None:
     """A new run starts for the task: drop the card's merge state and stage record of the earlier PR.
     A merged PR stays merged. The stage rows and files (`merge/stages/<n>.json`) stay as history."""
@@ -1017,7 +1025,7 @@ def line_view(engine: Engine, runtime: Any) -> dict[int, dict[str, Any]]:
     for base, numbers in by_base.items():
         peek = getattr(runtime, "peek_line_holder", None) or getattr(runtime, "line_holder", None)  # a read never releases
         holder = peek(base) if peek is not None else None
-        if holder is not None:  # in turn: the stage runs, or the merged PR is still being verified
+        if holder:  # in turn (0: a Deploy page deploy holds the line, no issue does): the stage runs, or the merged PR is still being verified
             numbers = [holder, *[n for n in numbers if n != holder]]
         for i, n in enumerate(numbers):
             out[n] = {"pos": i + 1, "after": numbers[i - 1] if i else None, "base": base}

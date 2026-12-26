@@ -30,11 +30,13 @@ commands:
   issue status         Print the latest run of an issue: status, steps and, when waiting, the review's questions.
   issue watch          Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled).
   issue answer         Answer the User review a run waits at.
+  issue pick           Lock your own pick before the owner answers (the third voice of a question).
   issue extend         Give the step a run waits at more time, or stop it.
   issue close          Close the review a run waits at ("nothing to do") and the issue.
   issue cancel         Cancel the issue's active run.
   issue retry          Retry the issue's last run.
   issue send-back      Send the issue back to the Coder for one more round: a new run on the same branch and PR, with a full retry budget.
+  issue rebase         Move the issue's PR onto the base branch and drop the commits it carries from a merged blocker.
   issue accept-design  Accept a design umbrella as it is, without its design acceptance passing: it is closed with the reason.
   issue check-design   Run the design acceptance of a design umbrella again: the repo's own screenshot tests, compared with the design.
   idea add             Capture an idea.
@@ -63,6 +65,7 @@ commands:
   challenger dismiss   Dismiss a challenge with a reason.
   challenger allow     Allow one thing a look asked for (one web page, or more budget for the second look).
   challenger deny      Deny one thing a look asked for.
+  agent stop           Stop a program you started, or list them.
   lab list             List the Lab's experiments, newest first, with how many Trials (confirmatory research) were counted and how many false results to expect.
   lab bench            Show which old tickets a Planner Trial can replay (the pool), how often they were used, and why other runs cannot be used.
   lab blocks           List the blocks a Lab experiment is made of: what can be replayed, what can be changed and what can be counted.
@@ -91,6 +94,8 @@ commands:
   tailscale allow      Let another Tailscale login in (besides the node owner).
   tailscale disallow   Remove a login added with `mifal tailscale allow`.
   merge defaults       Show or set who and what may auto-merge on every new board (a board's own rules win).
+  deploy list          Show the merged tickets that wait for a deploy, what is live and what the next deploy would put live.
+  deploy merged        Deploy all merged tickets once: the newest commit goes live and every waiting ticket with it.
 exit codes (every command):
   0    ok
   1    the command ran and the result is a failure (a check failed, the run failed)
@@ -529,23 +534,52 @@ example: mifal issue watch 42 --trace
 ## mifal issue answer
 
 ```text
-mifal issue answer N [-a ANSWER] [--note NOTE] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+mifal issue answer N [-a ANSWER] [--note NOTE] [--final] [--not-sure QUESTION] [--reason REASON] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
 Answer the User review a run waits at.
 args:
   N  int, required  Issue number.
 options:
-  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop.
+  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop. With answer first on, the first answer stores the owner's first picks and shows the picks; send the final ones with --final.
   --note        str              A note for the run.
+  --final                        Send the answers now. After the picks were shown: the final picks (no -a = keep the first ones). In a script: one step, stored as not measured.
+  --not-sure    str              The owner is not sure about this question (q1, q2, ...): show mifal's pick before the answer. Stored as not sure.
+  --reason      str              With --not-sure, what made it hard: unclear (I don't understand the question), cant_choose (I understand it, but can't choose), dont_care (it doesn't matter to me).
   --dry-run                      Print what it would do and change nothing.
   -r, --repo    str              Repo id (default: the registered repo containing the current directory).
   --url         str              Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home        path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json                         Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: one text line; --json: {schema, ok, ticket, seq, status}
+output: one text line; --json: {schema, ok, ticket, seq, status}; with an answer round (--not-sure, or first picks): the picks of mifal and the assistant as text, --json {schema, ok, round{round, state, questions[]}}
 exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
-changes: the running server: answers the User review the run waits at
+changes: the running server: answers the User review the run waits at; with answer first on, stores your first picks, then the final ones
 needs: mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)
 example: mifal issue answer 42 -a "yes" --note "ok"
+```
+
+## mifal issue pick
+
+```text
+mifal issue pick N [-a ANSWER] [--why WHY] [--catch OPTION=TEXT] [--no-pick] [--ask-again FACT] [--question QUESTION] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Lock your own pick before the owner answers (the third voice of a question).
+args:
+  N  int, required  Issue number.
+options:
+  -a, --answer  str, repeatable  Your pick, one per question in order: an answer's id or label.
+  --why         str, repeatable  Why, one per question in order (one --why serves all).
+  --catch       str, repeatable  The catch of an answer if the owner picks it instead of yours (repeatable; locked with your pick).
+  --no-pick                      You give no pick. Needed before you may read the owner's first picks.
+  --ask-again   str              A fact the question did not hold, found after the owner answered: asks the question again with the fact in it. Never use it to convince.
+  --question    str              The question (q1, q2, ...): with --ask-again the one to ask again (default the only one); with -a, lock a pick for only this one (a re-asked question).
+  --dry-run                      Print what it would do and change nothing.
+  -r, --repo    str              Repo id (default: the registered repo containing the current directory).
+  --url         str              Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home        path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                         Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: when it was locked, then mifal's pick per question (the only place that says it before the owner's first pick); --json: {schema, ok, round{...}}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (not waiting, no round, already locked)
+changes: the running server: locks the assistant's own pick for each question of the waiting round (once), or says it gives none, or asks one question again with a new fact
+needs: mifal serve running, a run waiting at questions with answer first on; a person's assistant (refused inside a mifal agent)
+example: mifal issue pick 42 -a b --why "It can be undone." --catch a="Needs a migration."
 ```
 
 ## mifal issue extend
@@ -655,6 +689,26 @@ exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5
 changes: the running server and GitHub: starts a feedback run on the same branch and PR, and comments the note on the PR
 needs: mifal serve running; the latest run succeeded, failed or was cancelled, and the issue has an open PR; a person (refused inside a mifal agent)
 example: mifal issue send-back 42 --note "fix the join: it drops the last verdict"
+```
+
+## mifal issue rebase
+
+```text
+mifal issue rebase N [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Move the issue's PR onto the base branch and drop the commits it carries from a merged blocker.
+args:
+  N  int, required  Issue number.
+options:
+  --dry-run         Print what it would do and change nothing.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json            Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: the case (carried_from_merged, blocker_not_merged or nothing_carried), the dropped commits and the new head; --json: {schema, ok, case, blocker, base, branch, dropped, kept, warnings, changed, head, kept_ref, resumed_seq}; --dry-run --json: the same without changed, head, kept_ref, resumed_seq
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (the server answered 409: the run is active, no open PR, the branch differs from GitHub, a conflict (the files are named) or failed tests; nothing was pushed)
+changes: the running server, git and GitHub: rebases the issue's PR onto the base branch, drops the commits it carries from a merged blocker (a squash merge leaves them behind), runs the tests of the changed files when they run here, pushes with a lease and retargets the PR; resumes the run when its latest run failed or was cancelled
+needs: mifal serve running; the issue has an open PR and its run is not active; a person (refused inside a mifal agent)
+example: mifal issue rebase 25 --dry-run
 ```
 
 ## mifal issue accept-design
@@ -1231,6 +1285,23 @@ needs: mifal serve running, the toggle mifal-1204-challenger On; a person (refus
 example: mifal challenger deny 7 2
 ```
 
+## mifal agent stop
+
+```text
+mifal agent stop [NAME] [--dry-run] [--json]
+Stop a program you started, or list them.
+args:
+  NAME  str  A pid, or a word of the program's command (`playwright`, `vite`). Without it the command lists your programs.
+options:
+  --dry-run    Print what it would do and change nothing.
+  --json       Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: without NAME a list (pid, running time, command); with NAME one line per stopped program; --json: {schema, ok, step{run, id}, dry_run, programs[{pid, command, running_s}], stopped[{pid, command, signal}]}
+exit: 0 ok (also a list with nothing in it), 2 not inside an agent step, 4 no program of your step matches NAME, 5 NAME matches a program of another step or one this step did not start (code not_yours)
+changes: stops programs of your own step only (found by mifal's mark and the process tree): SIGTERM, then SIGKILL after 3 seconds. Never an agent, never a program of another step or of the owner. --dry-run stops nothing
+needs: to run inside a mifal agent's step (MIFAL_RUN, MIFAL_STEP and MIFAL_ROOT are set in its environment)
+example: mifal agent stop playwright
+```
+
 ## mifal lab list
 
 ```text
@@ -1754,5 +1825,42 @@ exit: 0 ok, 2 bad usage (unknown --auto value or login)
 changes: local files: the global settings (the merge switch, the default risk levels and trusted authors). A board that saved its own merge rules keeps them. Needs no running server
 needs: nothing; with no flags it only prints
 example: mifal merge defaults  |  mifal merge defaults --on --auto low,medium --author yoav  |  mifal merge defaults --off --dry-run
+```
+
+## mifal deploy list
+
+```text
+mifal deploy list [--json] [-r REPO] [--url URL] [--home PATH]
+Show the merged tickets that wait for a deploy, what is live and what the next deploy would put live.
+options:
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: {schema, ok, state[empty|waiting|running|failed], expect, live{known,sha,release}, target{sha}, relation, needs_yes, risk, tickets[{number,title,sha,risk,wait_for}], other_commits, lost[], blocked, running, next[], failed}
+exit: 0 ok, 3 mifal serve not reachable, 4 no such repo
+changes: nothing: it only reads what the Deploy all merged button would ship
+needs: mifal serve running, the repo set up for prod (.mifal/prod/)
+example: mifal deploy list --json
+```
+
+## mifal deploy merged
+
+```text
+mifal deploy merged [--confirm CONFIRM_] [-y] [--dry-run] [--json] [-r REPO] [--url URL] [--home PATH]
+Deploy all merged tickets once: the newest commit goes live and every waiting ticket with it.
+options:
+  --confirm   str   Type "yes" when mifal cannot tell what is live (unknown, or another line of history).
+  -y, --yes         Answer yes to the confirmation (needed without a terminal).
+  --dry-run         Print what it would do and change nothing.
+  --json            Print the raw JSON instead of formatted text.
+  -r, --repo  str   Repo id (default: the registered repo containing the current directory).
+  --url       str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home      path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+output: text lines; --json: {schema, ok, id, sha, tickets[]}; --dry-run: what would go live (it only reads, and runs no script)
+exit: 0 ok (the deploy started), 2 bad usage (needs --yes), 3 mifal serve not reachable, 4 no such repo, 5 refused (nothing waits, a deploy runs, deploys are paused, the list changed, the live version is unknown and --confirm yes is missing, or an agent)
+changes: production: runs deploy.sh once for the newest merged commit and smoke-tests once; every waiting ticket goes live with it. It asks for the list it just read, so a list that changed in between is refused (exit 5) and shown again. A person only (refused inside a mifal agent)
+needs: mifal serve running, the repo set up for prod (.mifal/prod/), at least one merged ticket waiting
+example: mifal deploy merged --yes  |  mifal deploy merged --confirm yes --yes  |  mifal deploy merged --dry-run --json
 ```
 

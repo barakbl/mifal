@@ -38,21 +38,22 @@ import re
 import time
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from . import publish as publish_mod
+from . import shutdown as shutdown_mod
 from . import publish_guard
 from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff, ticket_ok
 from . import merge_manager as mm
 from . import merge_parts
 from . import profile as repo_profile
-from .runtime.brief import time_limit_text
-from .runtime import explore_after_merge, integration, port_blocks, targeted_tests, testmap
+from .runtime.brief import stop_rule, time_limit_text
+from .runtime import explore_after_merge, integration, killed_outside, leftovers, port_blocks, targeted_tests, testmap
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
-from .runtime.ports import AgentRequest, GhPr, GitError, GitHubError, GitHubRateLimited
+from .runtime.ports import AgentRequest, AgentResult, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
 from .runtime.runindex import now_iso
 from .runtime.stack import carried_anywhere
@@ -98,6 +99,15 @@ _FIX_SYSTEM_PROMPT = (
     "You fix tests that fail after mifal rebased a branch onto a base that moved. The code already on the base wins "
     "where both sides did the same thing. You never weaken the merged code or its tests and never push."
 )
+
+def _with_stop_rule(prompt: str) -> str:
+    """#1490: the Coder of the stage is told, as every Coder is, to stop its own programs with `mifal agent stop`."""
+    return f"{prompt} {stop_rule()}"
+
+
+#: #1490: the mark of the processes of the stage's Coder; no step of a run has this id
+MERGE_CODER_STEP = "merge-coder"
+STOPPED_TITLE = "an agent was stopped from outside twice"
 
 _CATEGORY_TITLE = {
     "conflict": "the rebase could not resolve the merge conflict",
@@ -232,6 +242,7 @@ class MergeStage:
         self.rerun_at: float | None = None  # when the failed jobs were last rerun (monotonic)
         self.recovery: merge_ci.CiRecovery | None = None
         self.gh_fails = 0  # GitHub errors in a row inside the wait
+        self._stopped_twice = False  # the last Coder call was stopped from outside twice (#1490)
         self.extra: dict[str, Any] = {}  # `cause` / `waiting` of the stage record
         self.worktree: Path = rt.paths.worktree(str(req.number))
         self.dir: Path = rt.paths.merge_dir(str(req.number))
@@ -800,19 +811,18 @@ class MergeStage:
             model_override.tip_of_ticket(self.engine, self.project, self.req.number, self.req.run_seq),  # issue #1308
         )
         writer = TraceWriter(step_dir, redactor_for(allowed), lambda n: None)
-        (step_dir / "prompt.md").write_text(_SYSTEM_PROMPT + "\n\n---\n\n" + prompt, encoding="utf-8")
+        (step_dir / "prompt.md").write_text(_with_stop_rule(_SYSTEM_PROMPT) + "\n\n---\n\n" + prompt, encoding="utf-8")
         req = AgentRequest(
             step_dir=step_dir, cwd=self.worktree, role="coder", agent_file=None, node_name="Merge: resolve conflicts",
-            system_prompt=_SYSTEM_PROMPT, prompt=prompt, model=coder_model,
+            system_prompt=_with_stop_rule(_SYSTEM_PROMPT), prompt=prompt, model=coder_model,
             tools=tools_for("coder", None), max_turns=max_turns, timeout_s=timeout_s,
             max_budget_usd=max(limits.run_max_cost_usd - self.cost_usd, 0.01), ticket=str(self.req.number),
             attempt=round_no, effort=coder_effort, disallowed_tools=denied_tools_for("coder"),
-            env=allowed,
+            env=self._coder_env(allowed),
         )
         self._step(resolve_step, "running", f"Round {round_no}: {', '.join(files[:5])}.")
         try:
-            with self.rt.merge_agent(self.req.number):  # #1386: the Lab's gate sees that Claude is in use
-                result = await self.rt.ports.agents.run(req, writer.sink)
+            result = await self._run_coder(req, writer, allowed, req.node_name)
         finally:
             writer.close()
         self.cost_usd += result.cost_usd
@@ -820,9 +830,57 @@ class MergeStage:
             input=self.tokens.input + result.tokens.input, output=self.tokens.output + result.tokens.output,
             cache_read=self.tokens.cache_read + result.tokens.cache_read,
             cache_write=self.tokens.cache_write + result.tokens.cache_write)
+        if self._stopped_twice:
+            raise StageFailed("error", f"The Coder could not resolve the conflict: {result.error or result.status}.", title=STOPPED_TITLE)
         if result.status != "ok":
             raise StageFailed("conflict", f"The Coder could not resolve the conflict: {result.error or result.status}.")
         self._step(resolve_step, "succeeded", f"Round {round_no} resolved {len(files)} file(s).")
+
+    def _coder_env(self, allowed: dict[str, str]) -> dict[str, str]:
+        """The allowed env plus the mark of a step (#1490): the Coder's programs are found by `mifal agent stop`, and its
+        guard knows which pids are its own."""
+        return {**allowed, **leftovers.marker_env(str(self.req.number), self.req.run_seq, MERGE_CODER_STEP, self.project.root)}
+
+    async def _run_coder(self, req: AgentRequest, writer: TraceWriter, allowed: dict[str, str], node_name: str) -> AgentResult:
+        """Run the stage's Coder. When its process ends by a signal that mifal did not send (#1490), it continues once with
+        its session and its uncommitted work; the second time `_stopped_twice` is set and the stage fails as an error that
+        names it, not as a conflict or failing tests (that would send the ticket back to the Coder for nothing)."""
+        from .runtime.executor import redactor_for
+
+        number, seq = str(self.req.number), self.req.run_seq
+
+        def feed(entry: Any) -> None:
+            killed_outside.commands.note(number, seq, MERGE_CODER_STEP, "coder", entry)
+            writer.sink(entry)
+
+        async def once(note: str, resume: str | None = None, prompt: str | None = None) -> AgentResult:
+            call = replace(req, prompt=prompt, resume_session=resume) if prompt is not None else (
+                replace(req, resume_session=resume) if resume else req)
+            with self.rt.merge_agent(self.req.number):  # #1386: the Lab's gate sees that Claude is in use
+                return await self.rt.ports.agents.run(call, feed)
+
+        def by_mifal() -> bool:
+            ref = f"{number}/{seq}"
+            return (shutdown_mod.stop_requested_at() is not None
+                    or leftovers.stopped_by_mifal(self.project.root, ref, MERGE_CODER_STEP)
+                    or leftovers.stopped_by_mifal(self.project.root, ref, ""))
+
+        def event(level: str, text: str) -> None:
+            log.warning("merge: #%s: %s", number, text)
+            if running := next((s["name"] for s in reversed(self.steps) if s["status"] == "running"), None):
+                self._step(running, "running", text)
+
+        self._stopped_twice = False
+        result = await once("")
+        if result.status != "error" or result.killed_by is None:
+            return result
+        result, twice = await killed_outside.continue_once(
+            result, once, stopped_by_mifal=by_mifal, seen=set(), data_root=self.rt.paths.root,
+            repo=self.project.root.name, ticket=number, seq=seq, step=MERGE_CODER_STEP, agent=None, role="coder",
+            node_name=node_name, redact=redactor_for(allowed).text, event=event,
+        )
+        self._stopped_twice = twice
+        return result
 
     # ---- rebuild instead of rebase (#929) ----------------------------------------------------
 
@@ -1118,18 +1176,17 @@ class MergeStage:
             model_override.tip_of_ticket(self.engine, self.project, self.req.number, self.req.run_seq),  # issue #1308
         )
         writer = TraceWriter(step_dir, redactor_for(allowed), lambda n: None)
-        (step_dir / "prompt.md").write_text(_FIX_SYSTEM_PROMPT + "\n\n---\n\n" + prompt, encoding="utf-8")
+        (step_dir / "prompt.md").write_text(_with_stop_rule(_FIX_SYSTEM_PROMPT) + "\n\n---\n\n" + prompt, encoding="utf-8")
         req = AgentRequest(
             step_dir=step_dir, cwd=self.worktree, role="coder", agent_file=None, node_name="Merge: fix tests after rebase",
-            system_prompt=_FIX_SYSTEM_PROMPT, prompt=prompt, model=coder_model,
+            system_prompt=_with_stop_rule(_FIX_SYSTEM_PROMPT), prompt=prompt, model=coder_model,
             tools=tools_for("coder", None), max_turns=max_turns, timeout_s=timeout_s,
             max_budget_usd=max(limits.run_max_cost_usd - self.cost_usd, 0.01), ticket=str(self.req.number),
             attempt=round_no, effort=coder_effort, disallowed_tools=denied_tools_for("coder"),
-            env=allowed,
+            env=self._coder_env(allowed),
         )
         try:
-            with self.rt.merge_agent(self.req.number):  # #1386: the Lab's gate sees that Claude is in use
-                result = await self.rt.ports.agents.run(req, writer.sink)
+            result = await self._run_coder(req, writer, allowed, req.node_name)
         finally:
             writer.close()
         self.cost_usd += result.cost_usd
@@ -1137,6 +1194,8 @@ class MergeStage:
             input=self.tokens.input + result.tokens.input, output=self.tokens.output + result.tokens.output,
             cache_read=self.tokens.cache_read + result.tokens.cache_read,
             cache_write=self.tokens.cache_write + result.tokens.cache_write)
+        if self._stopped_twice:
+            raise StageFailed("error", f"The Coder could not fix the tests: {result.error or result.status}.", title=STOPPED_TITLE)
         if result.status != "ok":
             raise StageFailed("tests", f"The Coder could not fix the tests: {result.error or result.status}.")
 

@@ -495,3 +495,18 @@ def test_a_re_review_brief_numbers_the_previous_findings_by_severity_and_asks_fo
     brief = build_brief(_as_reviewer(base, "Code review", "You are the **Code reviewer**.", previous_findings=prev))
     assert "set its `repeats` to that number" in brief.prompt
     assert brief.prompt.index("1. **blocking**") < brief.prompt.index("2. **nice_to_have**")
+
+
+def test_the_coder_is_told_to_stop_its_own_programs_with_mifal_agent_stop(project: Project, tmp_path: Path) -> None:
+    """#1490: one line, and the command named as the brain search is (the installed `mifal` may be older than the server)."""
+    from mifal.runtime.brief import stop_rule
+    from mifal.runtime.roles import brain_search_prefix
+
+    system = build_brief(make_ctx(project, tmp_path, role="coder")).system_prompt
+    command = brain_search_prefix().removesuffix(" brain search") + " agent stop"
+    assert f"Stop your own programs with `{command} NAME`" in system
+    assert "never by searching for a name" in system and stop_rule() in system
+    assert system.count("agent stop") == 1  # one line
+    for role in ("reviewer", "planner"):  # they run no programs of their own
+        (tmp_path / role).mkdir()
+        assert "agent stop" not in build_brief(make_ctx(project, tmp_path / role, role=role)).system_prompt

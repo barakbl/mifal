@@ -153,6 +153,7 @@ class GhCheck(BaseModel):
     state: Literal["pending", "success", "failure"]
     url: str = ""
     completed_at: str = ""  # ISO time the run finished (or the status last changed); "" while it is pending or unknown
+    started_at: str = ""  # ISO time the check run started (the job's time is `completed_at - started_at`); "" for a status or unknown
 
 
 class GhWorkflowRun(BaseModel):
@@ -765,6 +766,8 @@ class AgentResult:
     schema_failed: bool = False
     #: #1387: how many tool calls the Lab's closed doors refused (None: the request had no closed doors)
     refused_calls: int | None = None
+    #: #1490: the signal that ended the agent's process (1, 2, 9 or 15) when mifal did not ask for it; None otherwise
+    killed_by: int | None = None
 
 
 #: called for every trace entry, in order. The sink (runtime.trace.TraceWriter) assigns `seq`/`ts` if unset,
