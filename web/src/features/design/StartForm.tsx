@@ -14,7 +14,7 @@ export const DESCRIPTION_MAX = 20000
 
 const CHOICES: { id: GrillChoice; label: string; hint: string }[] = [
   { id: 'full', label: 'Full grill', hint: '4 to 8 questions first. Best for a new feature.' },
-  { id: 'skip', label: 'Skip questions', hint: 'The designer decides each one. Answer later, up to Finish.' },
+  { id: 'skip', label: 'Skip questions', hint: 'The designer decides each one, in the build. Answer later, up to Finish. With no screens, the coder decides instead.' },
 ]
 
 export function StartForm({ number, title, onTitle, description, onDescription, prefilled, onStart, starting, onCancel, error }: {

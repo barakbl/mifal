@@ -21,7 +21,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { ChatPanel } from './ChatPanel'
 import { contextBadges, promptsFor } from './chatContext'
 import { OpenQuestions } from './OpenQuestions'
-import { unansweredCount } from './questions'
+import { needsOwner } from './questions'
 import { OverflowMenu } from './OverflowMenu'
 import { Canvas } from './Canvas'
 import { RefineStep } from './RefineStep'
@@ -116,7 +116,7 @@ function SplitIntoTickets({ number, approved, unanswered, open, setOpen, onDone 
         <p data-testid="finish-blockers" className="mt-1 text-sm text-status-warn-text md:max-w-64">
           <a href="#open-questions" data-testid="finish-blockers-link" className="underline underline-offset-2">
             {unanswered} open question{unanswered === 1 ? ' is' : 's are'} unanswered
-          </a>: answer each, or set it to &quot;Designer decides&quot;.
+          </a>: answer each, or set it to &quot;Coder decides&quot; (a dialog or window question needs your answer).
         </p>
       )}
       <FinishDialog open={open} onOpenChange={setOpen} number={number} option="a" onDone={onDone} />
@@ -178,6 +178,7 @@ export default function DesignStudioPage() {
   const repo = useRepoId()
   const navigate = useNavigate()
   const valid = Number.isInteger(number) && number > 0
+  const qc = useQueryClient()
   const design = useDesign(number, valid)
   const [raising, setRaising] = useState(false)
   const [closing, setClosing] = useState(false)
@@ -193,6 +194,18 @@ export default function DesignStudioPage() {
   const [finishing, setFinishing] = useState(false)
   const brief = useBrief(number, valid && design.data?.status === 'waiting')
   const plan = useOptionsPlan(number, valid && design.data?.status === 'waiting')
+  // a build or an Apply that ends writes the designer's answers into the brief (#1501): load the brief and the gate again
+  const doneKey = (design.data?.jobs ?? []).filter((j) => j.status !== 'running').map((j) => j.id).join(',')
+    + '|' + (design.data?.options ?? []).map((o) => `${o.id}:${o.versions.join('.')}`).join(',')
+  const seenKey = useRef<string | null>(null)
+  useEffect(() => {
+    if (!design.data) return
+    const before = seenKey.current
+    seenKey.current = doneKey
+    if (before === null || before === doneKey) return
+    void qc.invalidateQueries({ queryKey: qk.brief(repo, number) })
+    void qc.invalidateQueries({ queryKey: ['repo', repo, 'design', number, 'option'] })
+  }, [doneKey, design.data, qc, repo, number])
   usePageTitle(valid ? [`#${number} design`, design.data?.stage ?? null] : ['Not found'])
   const s = design.data
   const parked = s?.status === 'waiting'
@@ -216,9 +229,11 @@ export default function DesignStudioPage() {
   const gateQ = useFinishGate(number, gateOption ?? '', shell)
   const pinsQ = usePins(number, gateOption ?? '', latest, shell && latest !== '')
   const screens = screensQ.data?.screens ?? []
+  // questions that wait for the owner: open ones, a dialog or window left to the coder, and the designer's gaps once built (#1501)
+  const ownerQuestions = needsOwner(brief.data?.markdown ?? '', brief.data?.surface_questions ?? [], gateOption !== null, !noUi)
   const input: StudioInput = {
     briefApproved: brief.data?.approved === true,
-    openQuestions: unansweredCount(brief.data?.markdown ?? ''),
+    openQuestions: ownerQuestions,
     planned: (plan.data?.rounds.length ?? 0) > 0 || builtIds.length > 0,
     built: builtIds.length,
     failed: roundOptions.filter((o) => optionJobState(s?.jobs ?? [], o.id) === 'failed').length,
@@ -335,7 +350,7 @@ export default function DesignStudioPage() {
             </div>
           )}
           {(parked || finishing) && noUi && (
-            <SplitIntoTickets number={number} approved={brief.data?.approved === true} unanswered={unansweredCount(brief.data?.markdown ?? '')} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
+            <SplitIntoTickets number={number} approved={brief.data?.approved === true} unanswered={ownerQuestions} open={finishing} setOpen={setFinishing} onDone={() => navigate(repoPath(repo))} />
           )}
         </div>
 
@@ -361,7 +376,7 @@ export default function DesignStudioPage() {
             {parked && (!shellOn || shown === 'brief') && (
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <BriefPanel number={number} title={s?.title ?? ''} body={s?.body ?? ''} />
-                <OpenQuestions number={number} />
+                <OpenQuestions number={number} optionStands={gateOption !== null} />
               </div>
             )}
             {shellOn && shown === 'finish' && (

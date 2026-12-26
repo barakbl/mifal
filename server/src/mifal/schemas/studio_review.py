@@ -91,12 +91,27 @@ class ShotOverrideRequest(BaseModel):
     reason: str = Field(default="", max_length=200)
 
 
+GateBlockerKind = Literal[
+    "not_built", "unapproved", "apply", "review_running", "missing_shots", "docs_too_big", "too_many_states",
+    "requirement_shots", "shots_gone", "shots_running", "job_running", "surface", "questions",
+]
+
+
+class GateItem(BaseModel):
+    """#1501: one thing that blocks Finish, with its kind: the page maps every kind to a fix or a button."""
+
+    kind: GateBlockerKind
+    message: str
+
+
 class FinishGate(BaseModel):
     """Whether the design may be finished: every screen approved or not needed, nothing approved waiting, no job running."""
 
     can_finish: bool = False
     review_version: str | None = None
     blockers: list[str] = Field(default_factory=list)
+    #: #1501: the same blockers with their kind (same order)
+    items: list[GateItem] = Field(default_factory=list)
     #: findings that need no decision and that Finish carries into the tickets
     carried: int = 0
     #: open questions of the brief with no answer (each blocks Finish until answered or set to "Coder decides")

@@ -10,7 +10,7 @@ import json
 import re
 from typing import Any
 
-from .design_brief import answers, clip
+from .design_brief import answers, clip, decided_body, is_corrected, is_designer_decided, is_pending
 from .design_flows import ACCEPTANCE_HEADING, flow_title
 from .schemas import DesignBrief, Flow, Requirement, SplitDraft
 
@@ -333,6 +333,15 @@ def _words(text: str) -> set[str]:
     return {w for w in _WORD.findall(text.lower()) if w not in _STOP}
 
 
+def _decision_text(answer: str) -> str:
+    """An answer as a build ticket says it: the designer's is marked, the owner's correction overrides the demo."""
+    if is_designer_decided(answer):
+        return f"Designer decided: {decided_body(answer)}"
+    if is_corrected(answer):
+        return f"{decided_body(answer)} (the owner's correction: it overrides what the demo and its screenshots show)"
+    return answer
+
+
 def decisions_by_ticket(
     brief_md: str, open_questions: list[str], reqs: list[Requirement], owners: dict[str, list[str]], first: str,
 ) -> dict[str, list[tuple[str, str]]]:
@@ -342,12 +351,12 @@ def decisions_by_ticket(
     owner_of = {rid: key for key, ids in owners.items() for rid in ids}
     out: dict[str, list[tuple[str, str]]] = {}
     for q in open_questions:
-        if q not in given:
+        if q not in given or is_pending(given[q]):
             continue
         qw = _words(q)
         keys = [owner_of[r.id] for r in reqs if r.id in owner_of and len(qw & _words(r.text)) >= 2]
         for key in dict.fromkeys(keys or [first]):
-            out.setdefault(key, []).append((q, given[q]))
+            out.setdefault(key, []).append((q, _decision_text(given[q])))
     return out
 
 

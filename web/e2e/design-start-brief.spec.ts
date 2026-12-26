@@ -41,10 +41,10 @@ async function stub(page: Page, s: Scenario = {}) {
     if (p === '/brief' && method === 'PUT') { brief = { ...brief, ...(route.request().postDataJSON() as object) }; return json(brief) }
     if (p === '/brief/approve' && method === 'POST') { brief = { ...brief, ...(route.request().postDataJSON() as object), approved: true }; return json(brief) }
     if (p === '/answers' && method === 'PUT') {
-      const { answers } = route.request().postDataJSON() as { answers: { question: string; answer: string; coder_decides: boolean; constraint: string }[] }
+      const { answers } = route.request().postDataJSON() as { answers: { question: string; answer: string; coder_decides: boolean; designer_decides?: boolean; constraint: string }[] }
       let md = brief.markdown.replace(/\n*$/, '\n')
       if (!md.includes('## Answers')) md += '\n## Answers\n'
-      for (const a of answers) md += `- ${a.question} → ${a.coder_decides ? 'Coder decides' : a.answer}\n`
+      for (const a of answers) md += `- ${a.question} → ${a.coder_decides ? 'Coder decides' : a.designer_decides ? 'Designer decides' : a.answer}\n`
       brief = { ...brief, markdown: md }
       return json(brief)
     }
@@ -129,9 +129,9 @@ test.describe('start and brief', () => {
     await page.getByTestId('grill-skip').click()
     await page.getByTestId('start-go').click()
     await expect(page.getByTestId('brief-draft')).toBeVisible()
-    await expect(page.getByTestId('question-badge-0')).toHaveText('Designer decides')
-    await expect(page.getByTestId('question-badge-1')).toHaveText('Designer decides')
-    await expect(page.getByTestId('open-questions-left')).toContainText('All answered')
+    await expect(page.getByTestId('question-badge-0')).toHaveText('Waiting for the designer')
+    await expect(page.getByTestId('question-badge-1')).toHaveText('Waiting for the designer')
+    await expect(page.getByTestId('open-questions-left')).toContainText('Nothing needs your answer')
   })
 
   test('R9 brief: draft', async ({ page }) => {
@@ -171,9 +171,9 @@ test.describe('start and brief', () => {
   test('R13 brief: question designer decides', async ({ page }) => {
     await stub(page, { markdown: BRIEF })
     await page.goto(rp(BRIEF_URL))
-    await page.getByTestId('question-coder-0').click()
-    await expect(page.getByTestId('question-badge-0')).toHaveText('Designer decides')
-    await shoot(page, 'R13', 'brief', 'question-designer-decides', async () => { await expect(page.getByTestId('question-0')).toHaveAttribute('data-mode', 'designer') })
+    await page.getByTestId('question-designer-0').click()
+    await expect(page.getByTestId('question-badge-0')).toHaveText('Waiting for the designer')
+    await shoot(page, 'R13', 'brief', 'question-designer-decides', async () => { await expect(page.getByTestId('question-0')).toHaveAttribute('data-mode', 'pending') })
   })
 
   test('R14 brief: question skipped', async ({ page }) => {

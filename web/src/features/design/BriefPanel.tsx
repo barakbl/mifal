@@ -126,11 +126,22 @@ export function BriefPanel({ number, title, body = '' }: { number: number; title
       onSuccess: (r) => {
         if (!r.brief) { setSkipError('The designer did not return a brief. Try again, or use the full grill.'); return }
         if (!replaceOk()) return
-        const md = withDesignerDecides(briefMarkdown(r.brief))
+        const ui = r.brief.has_ui
+        const written = briefMarkdown(r.brief)
+        // with screens the designer answers each question in the build; with none there is no designer, so the coder decides,
+        // except the questions about a dialog or a window: the server knows them, so the brief is saved first
+        const md = ui ? withDesignerDecides(written, true) : written
         setConfiguring(false)
         setMarkdown(md)
-        setHasUi(r.brief.has_ui)
-        save.mutate({ markdown: md, has_ui: r.brief.has_ui })
+        setHasUi(ui)
+        save.mutate({ markdown: md, has_ui: ui }, {
+          onSuccess: (state) => {
+            if (ui) return
+            const noScreens = withDesignerDecides(written, false, state.surface_questions ?? [])
+            setMarkdown(noScreens)
+            save.mutate({ markdown: noScreens, has_ui: false })
+          },
+        })
       },
       onError: (e) => setSkipError(e instanceof Error ? e.message : 'The brief could not be written.'),
     })

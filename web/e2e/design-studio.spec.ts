@@ -114,12 +114,18 @@ test.describe('design studio', () => {
     await page.goto(rp(`/design/${ISSUE}?step=brief`))
     await expect(page.getByTestId('open-questions')).toBeVisible()
     await expect(page.getByTestId('finish-design')).toBeEnabled() // never greyed out: its popup lists what is missing
-    await expectTouchSized(page, ['question-answer-0', 'question-coder-0', 'question-save-0'])
-    await page.getByTestId('question-coder-0').click() // "the designer decides" saves at once
-    await expect(page.getByTestId('question-0')).toHaveAttribute('data-mode', 'designer')
+    await expectTouchSized(page, ['question-answer-0', 'question-designer-0', 'question-coder-0', 'question-save-0'])
+    await page.getByTestId('question-designer-0').click() // "the designer decides" saves at once
+    await expect(page.getByTestId('question-0')).toHaveAttribute('data-mode', 'pending')
     await page.getByTestId('question-constraint-0').fill('Only the owner edits')
     await page.getByTestId('question-constraint-save-0').click()
     await expect(page.getByTestId('question-constraint-save-0')).toBeDisabled() // saved: the field equals the stored constraint
+    // the demo is built, so a question the designer left open waits for the owner: answer it, then Finish opens
+    await expect(async () => { // the row is drawn again when the constraint comes back, which empties the field: type again
+      await page.getByTestId('question-answer-0').fill('Only the owner edits it')
+      await page.getByTestId('question-save-0').click({ timeout: 2000 })
+      await expect(page.getByTestId('question-0')).toHaveAttribute('data-mode', 'answered', { timeout: 2000 })
+    }).toPass()
 
     // finish at 360 px: the footer is pinned, then the docs PR and the ticket
     await expect(page.getByTestId('finish-design')).toBeEnabled({ timeout: 30_000 })
