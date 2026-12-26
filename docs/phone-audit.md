@@ -180,3 +180,5 @@ paths under `phone-audit/`) and `GET /api/runs/{ticket}/{seq}/phone-audit/{side}
 The seed reproduces the Daily "Since last daily" line with its `·` separators (`mockContent`, route `/r/:repo/daily`) and the Follow-ups page with its floating Ask button next to long items (route `/r/:repo/follow-ups`). Board and Knowledge overflow widths differ from the ticket's 674 and 600 px because the data differs; the audit still fails the same way on the same content. Run chips are covered by the run-page route.
 
 The phone rules the audit enforces are in `docs/navigation.md` ("Phone rules").
+
+`/dashboard` always gets two lanes with a run shorter than 44 px and a merge right after it (`mockContent`, added to the real `/api/dashboard` answer from `makeShortRunLanes`), so a merge bar on a run bar on a touch screen is found every time, not only when real runs happen to be timed that way (#1502).

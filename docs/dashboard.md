@@ -102,7 +102,7 @@ created a second ago is inside it. Below `md` the timeline becomes a list groupe
 The timeline pans by drag or scroll and zooms from an hour to a week (buttons, ctrl+wheel, pinch); "Jump to now" returns
 to the right edge. Each merge stage is drawn after the runs of its lane as a group of step segments (Rebase,
 Resolve conflict (Coder), Tests, Fix after rebase (Coder), Push, Checks, Merge) in the merge colour (the `--stage-merge` token, red for a failed
-step); a running stage pulses. Hovering or focusing a segment shows the step, its duration and its detail (the reason
+step); a running stage pulses. On a touch screen every bar is at least 44 px wide and the bars of a lane are moved apart (and back inside the right edge), so a bar can sit a little beside its exact time; zoom in for exact positions. Hovering or focusing a segment shows the step, its duration and its detail (the reason
 for a failure). Clicking one opens the Merge section of the run page (`#merge`). Below `md` the stages are a "Merges"
 list after the days.
 Clicking a bar opens the run drawer (a bottom sheet below `md`) with an Open run button to

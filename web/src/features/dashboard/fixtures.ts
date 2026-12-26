@@ -125,3 +125,27 @@ export function makePlannerComparison(over: Partial<DashPlannerComparison> = {})
     own_excluded: 2, difference: 'more_than_chance', difference_points: 20, extra_plan_cost_usd: 0.7, rework_saved_usd: 0.9, ...over,
   }
 }
+
+/** The audit's two lanes: a run shorter than 44 px with a merge right after it (#1502). `alpha:77` also has two merges in a
+ * row and a run after them, in the middle of the 7-day view; `alpha:78` sits at the right edge. */
+export function makeShortRunLanes(now: number): DashLane[] {
+  const MIN = 60_000
+  const run = (seq: number, start: number, mins: number) => makeRun({
+    seq, started_at: iso(start), created_at: iso(start), finished_at: iso(start + mins * MIN), duration_ms: mins * MIN,
+    steps: [{ id: '02-coder', role: 'coder', node_type: 'agent', status: 'succeeded', started_at: iso(start), finished_at: iso(start + mins * MIN) }],
+  })
+  const stage = (n: number, runSeq: number, start: number, mins: number, status: MergeStageRecord['status']) => makeStage({
+    n, run_seq: runSeq, status, started_at: iso(start), finished_at: iso(start + mins * MIN),
+    steps: [{ name: 'Tests', status: status === 'failed' ? 'failed' : 'succeeded', detail: 'Phone audit.', started_at: iso(start), finished_at: iso(start + mins * MIN) }],
+  })
+  const lane = (n: number, over: Partial<DashLane>) => makeLane({ key: `alpha:${n}`, repo: 'alpha', repo_name: 'Alpha', issue_number: n, title: `Short run ${n}`, running: false, ...over })
+  const t = now - 36 * 3_600_000
+  const e = now - 30 * MIN
+  return [
+    lane(77, {
+      runs: [run(1, t, 5), run(2, t + 31 * MIN, 5)],
+      stages: [stage(1, 1, t + 6 * MIN, 10, 'failed'), stage(2, 1, t + 21 * MIN, 5, 'succeeded')],
+    }),
+    lane(78, { runs: [run(1, e - 10 * MIN, 10)], stages: [stage(1, 1, e - 9 * MIN, 8, 'succeeded')] }),
+  ]
+}
