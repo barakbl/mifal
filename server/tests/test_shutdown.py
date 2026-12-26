@@ -4,9 +4,11 @@ by an update still re-execs when a thread is busy."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import os
 import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -164,3 +166,36 @@ def test_an_update_restart_still_re_execs_with_a_busy_thread_and_marks_the_run_i
     warnings = [r.getMessage() for r in caplog.records if r.name == "mifal.shutdown" and r.levelno == logging.WARNING]
     assert len(warnings) == 1 and "_held" in warnings[0]
     assert any("waited" in r.getMessage() for r in caplog.records if r.name == "mifal.shutdown")
+
+
+class _Held:
+    """A local of the worker: reading its stack for the warning must not keep it alive."""
+
+
+def _hold_a_local(ref: list, started: threading.Event, release: threading.Event) -> None:
+    held = _Held()
+    ref.append(weakref.ref(held))
+    started.set()
+    assert release.wait(30)
+
+
+def test_drain_does_not_keep_the_workers_locals_alive():
+    ref: list = []
+    started, release = threading.Event(), threading.Event()
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-worker")
+    executor.submit(_hold_a_local, ref, started, release)
+    assert started.wait(30)
+    fake = FakeTime()
+    was_enabled = gc.isenabled()
+    gc.disable()  # a reference cycle would live on, as it does between two collections
+    try:
+        asyncio.run(shutdown.drain(
+            executor, since=fake.now, limit_s=3.0, warn_after_s=2.0, clock=fake.clock, sleep=fake.sleep))
+        release.set()
+        executor.shutdown(wait=True)
+        assert ref[0]() is None
+    finally:
+        release.set()
+        executor.shutdown(wait=True)
+        if was_enabled:
+            gc.enable()

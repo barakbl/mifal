@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 from pathlib import Path
@@ -75,7 +76,7 @@ class RecordingClient:
         return {"ticket": "12", "seq": 2, "status": "running"}
 
     def events(self):
-        return iter(())
+        return ic.EventStream(io.BytesIO())
 
     def latest_run(self, number: int) -> dict | None:
         self._raise()

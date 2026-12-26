@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import socket
 import threading
@@ -43,15 +44,19 @@ def served(tmp_path: Path, monkeypatch, web_dist):
     server = uvicorn.Server(uvicorn.Config(server_app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
-    deadline = time.time() + 20
-    while not (server.started and holder) and time.time() < deadline:
-        time.sleep(0.05)
-    assert server.started and holder
-    project = load_project(root)
-    yield f"http://127.0.0.1:{port}", project, holder[0]
-    server.should_exit = True
-    thread.join(10)
-    dispose_home_engines()
+    try:
+        deadline = time.time() + 20
+        while not (server.started and holder) and time.time() < deadline:
+            time.sleep(0.05)
+        assert server.started and holder
+        project = load_project(root)
+        yield f"http://127.0.0.1:{port}", project, holder[0]
+    finally:
+        server.should_exit = True
+        # the app may wait 10 s for worker threads (shutdown.LIMIT_S); uvicorn waits for open connections with no limit
+        thread.join(30)
+        dispose_home_engines()
+        assert not thread.is_alive(), "the server did not stop: a client connection (an event stream) is probably still open"
 
 
 def test_status_answer_and_not_waiting_against_real_app(served):
@@ -113,3 +118,28 @@ def test_watch_ends_on_final_run_against_real_app(served):
     res = runner.invoke(app, ["issue", "watch", "12", "--url", url])
     assert res.exit_code == 0 and res.output.splitlines() == ["run #12/1 succeeded"]
     assert ic.Client(url, "proj").latest_run(12)["record"]["status"] == "succeeded"
+
+
+def test_watch_closes_the_event_stream_it_opened_against_real_app(served, monkeypatch):
+    url, project, _ = served
+    write_run(project, make_engine(project.db_path), "12", 1, status="succeeded", workflow_id="default", steps=[step(1, "n_plan", "Planner")])
+    kept: list = []
+    real = ic.Client.events
+
+    def keep(self):
+        stream = real(self)
+        kept.append(stream)  # a reference like the one a pinned frame holds: only close() can end the connection
+        return stream
+
+    monkeypatch.setattr(ic.Client, "events", keep)
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        res = runner.invoke(app, ["issue", "watch", "12", "--url", url])
+        assert res.exit_code == 0, res.output
+        assert len(kept) == 1
+        # the connection is shut: reading the response again fails or returns nothing
+        assert kept[0]._resp.fp is None or kept[0]._resp.closed
+    finally:
+        if was_enabled:
+            gc.enable()

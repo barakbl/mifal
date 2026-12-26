@@ -6,6 +6,7 @@ The commands run against a fake client (board, triage, merged, issue), a fake se
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 from pathlib import Path
@@ -205,7 +206,7 @@ class FakeBoardClient:
         return {"ticket": "12", "seq": 2, "status": "running"}
 
     def events(self):
-        return iter(())
+        return ic.EventStream(io.BytesIO())
 
     def latest_run(self, number: int) -> dict | None:
         return {"record": {"ticket": "12", "seq": 1, "status": "succeeded", "steps": [], "issue": {"number": 12, "title": "Add x", "url": "u"}}}
