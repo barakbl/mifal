@@ -5003,7 +5003,7 @@ class RunExecutor(StepTimeMixin):
         if kind == "test":
             await self._record_check_flakes(step, step_dir, result)
         step.summary = result.summary or result.error or result.status
-        if nothing_ran and guard is None and not (extra is not None and extra.ran):
+        if nothing_ran and guard is None and result.status == "pass" and not (extra is not None and extra.ran):
             self._skipped.add(step.id)  # no test ran and nothing else did: the step says so, it is no pass
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
         timed_out = bool(result.error and result.error.startswith("timeout"))
@@ -5044,8 +5044,9 @@ class RunExecutor(StepTimeMixin):
         tail = str(details.get("output_tail") or "")
         files = list(plan.tests) if plan is not None else []
         reason = test_outcome.why_nothing_ran(files, tail)
-        narrowed = "MIFAL_TEST_CMD" in request.env and "MIFAL_TEST_CMD" not in self._allowed
-        custom = str(request.env.get("MIFAL_TEST_CMD") or "") if not narrowed else ""
+        narrowed = any(k in request.env and k not in self._allowed for k in ("MIFAL_TEST_CMD", "MIFAL_SELECTED_TESTS"))
+        # the command that ran: the env's own, or (the script chose it) the one its result reports
+        custom = str(request.env.get("MIFAL_TEST_CMD") or details.get("command") or "") if not narrowed else ""
         joined = not narrowed and len(targeted_tests._segments(custom)) > 1
         if not guard_run and (narrowed or joined):
             note = ""
@@ -5090,6 +5091,8 @@ class RunExecutor(StepTimeMixin):
                     where = ", ".join(f"`{n}`" for n in named)
                     return result, "", plan, f"{note}; no test ran in {where}" if note else f"No test ran in {where}"
             elif not test_outcome.check_ran_nothing(result):
+                return result, "", plan, note
+            elif joined:  # the script ignored MIFAL_TEST_CMD: the parts after the one without tests never ran, it stays failed
                 return result, "", plan, note
             details = result.details if isinstance(result.details, dict) else {}
             reason = test_outcome.why_nothing_ran([], str(details.get("output_tail") or ""))

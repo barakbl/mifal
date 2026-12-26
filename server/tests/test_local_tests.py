@@ -749,3 +749,72 @@ def test_when_every_part_of_the_whole_command_ran_no_test_the_step_is_skipped(tm
         assert step.status == "skipped"
 
     asyncio.run(main())
+
+
+def joined_result() -> Any:
+    return ran_nothing_result(BOTH)
+
+
+def test_a_joined_command_mifal_did_not_narrow_runs_again_with_each_part_tolerated(tmp_path):  # #1498
+    """`local_tests: everything`: no MIFAL_TEST_CMD in the env; the script's own joined command ended with 5 at its first
+    part, so the web part never ran. The command of the result is wrapped and run again."""
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))], setting="everything",
+                 plan_checks={"run-tests.sh": [joined_result(), "pass"]})
+        envs: list[dict[str, str]] = []
+        original = h.checks.run
+
+        async def spy(req):
+            if req.script.name == "run-tests.sh":
+                envs.append(dict(req.env))
+                if req.env.get("MIFAL_NO_TEST_FILE"):
+                    Path(req.env["MIFAL_NO_TEST_FILE"]).write_text("server\n")
+            return await original(req)
+
+        h.checks.run = spy  # type: ignore[method-assign]
+        rec = await run(h)
+        assert len(envs) == 2 and "MIFAL_TEST_CMD" not in envs[0]
+        assert "npm test" in envs[1]["MIFAL_TEST_CMD"] and "$MIFAL_NO_TEST_FILE" in envs[1]["MIFAL_TEST_CMD"]
+        step = steps(rec, "Run tests")[0]
+        assert "No test ran in `server`" in step.summary, step.summary
+        assert step.status != "skipped" and "Tests passed" not in step.summary
+
+    asyncio.run(main())
+
+
+def test_a_joined_command_that_ends_with_five_again_stays_a_failure(tmp_path):  # #1498
+    """The script ignored the tolerant command (no part named, exit code 5 again): the parts after the first never ran,
+    so the step must not become a pass."""
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))], setting="everything",
+                 plan_checks={"run-tests.sh": [joined_result(), joined_result()]})
+        rec = await run(h)
+        step = steps(rec, "Run tests")[0]
+        assert step.status == "failed" and "No test ran" not in step.summary, (step.status, step.summary)
+        assert len(check_calls(h)) >= 2
+
+    asyncio.run(main())
+
+
+def test_a_failing_trial_of_a_new_part_after_exit_code_five_is_not_a_skipped_step(tmp_path, monkeypatch):  # #1498
+    from mifal.runtime import part_step
+
+    from mifal.schemas import RepoProfile
+
+    async def one_part(ex, kind, step_dir, check_env, changed=None):
+        return part_step.PartsCtx(kind, [], RepoProfile(status="unverified"), None, step_dir, BOTH, "widgets") if kind == "test" else None
+
+    async def failing_extras(ex, ctx, check_env, use_slot):  # the trial of a new part's tests failed; none of them ran
+        return part_step.Extra(status="fail", summary="Tests failed: go/ (Go) (`go test ./...`): exit 1")
+
+    monkeypatch.setattr(part_step, "context", one_part)
+    monkeypatch.setattr(part_step, "run_extras", failing_extras)
+
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))],
+                 plan_checks={"run-tests.sh": [ran_nothing_result(), ran_nothing_result("uv run pytest -q")]})
+        rec = await run(h)
+        step = steps(rec, "Run tests")[0]
+        assert step.outcome == "fail" and step.status == "failed", (step.outcome, step.status, step.summary)
+
+    asyncio.run(main())
