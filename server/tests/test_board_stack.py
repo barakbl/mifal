@@ -174,6 +174,21 @@ def test_a_closed_issue_whose_pr_was_closed_unmerged_is_not_counted_merged():
     assert _stack_state(issue, RunRow(**base, pr_state=None), False) == "merged"
 
 
+def test_a_queued_feedback_run_waits_for_a_slot_until_it_starts():
+    from mifal.board import _stack_state
+    from mifal.db import IssueRow, RunRow
+
+    issue = IssueRow(number=5, title="t", state="open")
+    base = {"ticket": 5, "seq": 2, "kind": "feedback", "feedback_kind": "sendback"}
+    queued = RunRow(**base, status="queued")
+    assert _stack_state(issue, queued, False) == "waiting_slot"
+    assert _stack_state(issue, queued, True) == "waiting_slot"
+    assert _stack_state(issue, RunRow(**base, status="running", started_at=1.0), False) == "coding"
+    assert _stack_state(issue, RunRow(**base, status="queued", started_at=1.0), False) == "in_review"
+    conflict = RunRow(ticket=5, seq=2, kind="feedback", feedback_kind="conflict", status="queued")
+    assert _stack_state(issue, conflict, False) == "restacking"
+
+
 def test_a_pr_that_still_carries_a_merged_blockers_commits_shows_carried_from(tmp_path):
     """#1489: the stack tick finds open sub-ticket PRs that lead with a merged blocker's commits (local refs only)."""
     from test_manager_rebase import stale_stack

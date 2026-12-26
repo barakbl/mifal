@@ -169,7 +169,7 @@ def ticket_state(
     the home page counts a closed issue by its run like an open one and skips one that never ran.
     A run paused by the Claude usage limit (`wait_reason == "usage_limit"`) waits for the engine, not for the owner: `waiting_slot`.
     A waiting run, or a queued continuation (`started`), is `waiting_owner`. A queued run that never started is
-    `waiting_blocker` or `waiting_slot` when it is an issue run, and `running` for any other kind. A succeeded run
+    `waiting_blocker` or `waiting_slot` when it is an issue run, `waiting_slot` when it is a feedback run (the scheduler holds back only issue runs for a blocker), and `running` for any other kind. A succeeded run
     with an open PR is in the merge state; with no PR (or a closed issue) it is `merged`, meaning done."""
     closed = issue_state == "closed"
     if run_status is None:
@@ -186,6 +186,8 @@ def ticket_state(
     if run_status == "waiting" or (run_status == "queued" and started):
         return "waiting_owner"
     if run_status == "queued":
+        if kind == "feedback":
+            return "waiting_slot"
         if kind != "issue":
             return "running"
         return "waiting_blocker" if open_blocked else "waiting_slot"

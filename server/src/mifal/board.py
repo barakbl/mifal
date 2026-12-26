@@ -100,7 +100,8 @@ def _stack_state(issue: IssueRow, run: RunRow | None, open_blocked: bool) -> str
         return "waiting_blocker" if open_blocked else "queued"
     if run.stack_held or is_failed_ticket(state):
         return "paused"
-    if state in ("waiting_blocker", "waiting_slot"):
+    queued_restack = run.status == "queued" and run.feedback_kind == "conflict"
+    if state in ("waiting_blocker", "waiting_slot") and not queued_restack:
         return state
     if state in ("needs_review", "merging", "merge_failed", "merged"):  # "merged" here: succeeded without a PR
         return "ready_to_merge"
