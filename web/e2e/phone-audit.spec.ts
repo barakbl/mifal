@@ -237,7 +237,7 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
           await stable(page, `header, header *, ${CONTROL_SELECTOR}`)
           if (expected && !LIVE) await expect(page.locator(expected).first(), `${name}: the seed shows no ${expected}`).toBeVisible({ timeout: 15_000 })
 
-          if (column && !LIVE) { await showColumn(page, column, expected); await stable(page, `header, header *, ${CONTROL_SELECTOR}`) }
+          if (column && !LIVE) { await showColumn(page, column, expected); await stable(page, `header, header *, ${CONTROL_SELECTOR}, [data-testid="column-${column}"]${expected ? `, ${expected}` : ""}`) }
 
           const measured = [
             ...(await page.evaluate(measureSideways)),
