@@ -15,7 +15,8 @@ from types import SimpleNamespace
 import pytest
 from api_helpers import R, add_issue, app_client, ctx_of
 from cli_helpers import make_git_repo, sh
-from prod_helpers import calls, set_mode, setup_prod
+from prod_helpers import calls
+from prod_helpers import set_mode, setup_prod
 from sandbox_helpers import make_sandbox
 from sandbox_helpers import script as sb_script
 from sqlmodel import Session
@@ -74,7 +75,7 @@ def root_of(client) -> Path:
 
 
 def start(client, kind: str, sha: str, **extra):
-    return client.post(f"{R}/deploy/{kind}", json={"sha": sha, "confirm": "yes", **extra})
+    return client.post(f"{R}/deploy/{kind}", json={"sha": sha, "confirm": "yes", "confirm_live": "yes", **extra})
 
 
 def commit_files(root: Path, subject: str, files: dict[str, str]) -> str:
@@ -472,7 +473,7 @@ def test_the_last_deployed_commit_follows_prod_when_it_moves_outside_the_screen(
     shas = [commit(root, f"change {i} (#{200 + i})") for i in range(3)]
     project = ctx_of(repo).project
     setup_prod(project, tmp_path / "st")
-    _, first = asyncio.run(ProdService(project).deploy(shas[0]))
+    _, first = asyncio.run(ProdService(project).deploy(shas[0], confirm_live="unknown"))
     asyncio.run(ProdService(project).deploy(shas[2]))  # a CLI deploy: only the prod history knows
     body = repo.get(f"{R}/deploy").json()
     assert (body["last_deployed"]["sha"], body["last_deployed"]["source"]) == (shas[2], "external")
@@ -530,7 +531,7 @@ def test_a_marked_commit_is_not_undone_by_following_prod(repo, tmp_path, smoke):
     shas = [commit(root, f"change {i} (#{300 + i})") for i in range(3)]
     project = ctx_of(repo).project
     setup_prod(project, tmp_path / "st")
-    asyncio.run(ProdService(project).deploy(shas[0]))  # prod runs an older commit than the one marked
+    asyncio.run(ProdService(project).deploy(shas[0], confirm_live="unknown"))  # prod runs an older commit than the one marked
     assert mark(repo, shas[2]).status_code == 200
     for _ in range(2):
         body = repo.get(f"{R}/deploy").json()

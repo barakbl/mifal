@@ -52,7 +52,7 @@ export const prodApi = {
   /** `sandbox` is the sandbox to verify in ("" = the default one) */
   startDeployVerify: (repo: string, sha: string, exclude: string[] = [], sandbox = '') => req<DeployJob>('POST', r(repo, '/deploy/verify'), { sha, exclude, sandbox }),
   /** `confirm` is "yes" typed by the person: the server needs it for a commit that was not verified in a sandbox */
-  startDeploy: (repo: string, sha: string, exclude: string[] = [], confirm = '') => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha, exclude, confirm }),
+  startDeploy: (repo: string, sha: string, exclude: string[] = [], confirm = '', confirmLive = '') => req<DeployJob>('POST', r(repo, '/deploy/deploy'), { sha, exclude, confirm, confirm_live: confirmLive }),
   /** record a commit as deployed without deploying it (the page asks "Are you sure?" first) */
   markDeployed: (repo: string, sha: string, exclude: string[] = []) => req<DeployedCommit>('POST', r(repo, '/deploy/mark'), { sha, exclude, confirm: 'yes' }),
   /** the deployment-agent: one read-only analysis task of a pending deployment */

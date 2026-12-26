@@ -157,8 +157,14 @@ ticket the fix belongs to (highest risk first). Rolling back puts prod on the la
 deploy wait again ("Was live and was rolled back", never deployed by themselves), and only the picked ticket gets a revert PR
 on main and the fix run. With no ticket picked nothing is reverted. Until somebody decides, an automatic deploy stops and asks
 (it also asks before it ships a waiting ticket of an Ask board or a rolled-back ticket). A later deploy that worked replaces an
-undecided failure. If the newest waiting commit still contains a reverted ticket but not its revert, the button ships the revert
-commit instead, and waits while the revert PR is open.
+undecided failure. The fix run starts for the picked ticket whatever the action is (Roll back, Toggle off or Keep it live); the
+other failed tickets finish with the next deploy that passes. If the newest waiting commit still contains a reverted ticket but
+not its revert, the button ships the revert commit instead (the leader's own commit stays in the record as `own_sha`, so picking
+that ticket later doesn't revert the revert). **While the revert PR of a rolled-back ticket is open, nothing that contains the
+change ships**: not the button (also when the picked ticket is the leader or the deploy had one ticket), not an automatic deploy
+(it asks), not the Deploy page (409 `revert_open`; once the revert is on main a commit that has the change but not the revert
+needs the typed yes). This holds from the moment Roll back is pressed (`revert_pending` on the run), from the card, the run
+page, Telegram or the Deploy page.
 
 The rest of this section describes the machinery behind those actions (the decision rule, the rollback, the revert PR and the
 fix run). It starts by itself only for a failed **sandbox** test where the person chose "Fix run" (nothing was deployed then).
@@ -232,12 +238,17 @@ still cancels a verify run, but the card has no button for it: a cancelled ticke
    ("Live since 20 Dec, with release abc1234"). This is checked after every deploy that worked (also a Deploy page deploy and
    "Mark as deployed"), when mifal starts, and before the list is shown.
 2. *Never older over newer.* Under the repo's production lock (a thread lock plus `flock` on
-   `.mifal/runtime/prod/deploy.lock`, so also another process is held back), right before `deploy.sh` runs, the commit is
-   compared with the live one from the release log. A commit the live one contains is **never** deployed, also not with a typed
-   "yes"; going back is only possible with **Rollback**.
-3. *When it can't be known* (the live release has no commit recorded, or the commits are not on one line of history), nothing is
-   deployed by itself: the page shows both commits and what would be lost, and the person types "yes". A repo that never
-   deployed through mifal has no live version to lose, so its first deploy goes.
+   `.mifal/runtime/prod/deploy.lock`, so also another process is held back), right before `deploy.sh` runs, mifal asks
+   `deploy.sh current` and compares the commit with what it names: the release is mapped to a commit through the release log
+   (failed deploys too: the script may have switched the code before it failed). A deploy or rollback made outside mifal counts
+   as well, because the script is asked, not only the log. A commit the live one contains is **never** deployed, also not with
+   a typed "yes"; going back is only possible with **Rollback**. A commit marked as deployed on the Deploy page after the newest
+   log entry counts as live.
+3. *When it can't be known* (an empty release log, a failed `current`, a release the log doesn't know, or commits not on one
+   line of history), nothing is deployed by itself, also not in Auto mode: the page shows both commits and what would be lost,
+   and the person types "yes". The first deploy of a repo is such a case (d6): there is no record of what is live. On the
+   Deploy page this is its own typed yes (`confirm_live` in `POST /deploy/deploy`); the yes for "not verified in a sandbox"
+   (`confirm`) does not count for it, and the page's release view (`live_check`) carries both commits and what would be lost.
 4. *Automatic mode* follows the same rules: when several commits wait for an automatic run, only the newest deploys, once, for
    all; the older runs park as members and finish with it (an older run that still starts finds its commit live and finishes
    without a second deploy).

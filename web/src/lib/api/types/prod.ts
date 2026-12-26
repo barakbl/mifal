@@ -114,6 +114,14 @@ export interface DeployRisk { sha: string; why: string; mitigation: string; leve
 export interface DeploySummary { features: string[]; fixes: string[] }
 /** a commit that was deployed: history only, never selectable */
 export interface DeployedCommit { sha: string; subject: string; at: string; source: 'baseline' | 'deploy' | 'rollback' | 'external' | 'manual'; release: string; job: string; commits: number }
+/** how a commit relates to what is live (`never older over newer`): both commits and what would be lost */
+export interface DeployLiveCheck {
+  relation: 'newer' | 'contained' | 'diverged' | 'unknown'
+  live_sha: string | null
+  live_release: string
+  reason: string
+  lost: { sha: string; subject: string }[]
+}
 export interface DeployRelease {
   commit: DeployCommit
   commits: DeployCommit[]
@@ -126,6 +134,7 @@ export interface DeployRelease {
   summary: DeploySummary
   risks: DeployRisk[]
   overall_risk: DeployRiskLevel
+  live_check: DeployLiveCheck
 }
 export type DeployAgentTask = 'summary' | 'risk' | 'diff' | 'rollback' | 'monitor'
 export interface DeployFile { path: string; added: number; deleted: number }

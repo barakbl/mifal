@@ -489,6 +489,8 @@ from .prod import DeployedCommit as DeployedCommit
 from .prod import DeployFile as DeployFile
 from .prod import DeployJob as DeployJob
 from .prod import DeployManagerView as DeployManagerView
+from .prod import DeployLiveCheck as DeployLiveCheck
+from .prod import DeployLostCommit as DeployLostCommit
 from .prod import DeployRelease as DeployRelease
 from .prod import DeployRisk as DeployRisk
 from .prod import DeployRiskLevel as DeployRiskLevel

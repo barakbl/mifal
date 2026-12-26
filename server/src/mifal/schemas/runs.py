@@ -76,6 +76,16 @@ class VerifyInfo(BaseModel):
     confirm_live: str | None = None
     #: what the person decided about a failed deploy (rollback | toggle_off | keep); "" while open
     decision: str = ""
+    #: the ticket's own merge commit, kept when a revert commit shipped as this run's `sha` (a later rollback of the
+    #: ticket must revert its own change, not the revert)
+    own_sha: str = ""
+    #: a rollback happened and this ticket's change is being taken out of main: the revert PR is not merged yet
+    revert_pending: bool = False
+
+    @property
+    def own(self) -> str:
+        """The commit that is this ticket's own change."""
+        return self.own_sha or self.sha
 
 
 class CiOpenFailure(BaseModel):

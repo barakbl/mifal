@@ -160,6 +160,11 @@ class DeployGroup:
             if inside:
                 what = "was rolled back" if info.wait_for == "rolled_back" else "waits for an approval"
                 return f"#{other.ticket} {what} and would go live with it"
+        revert_sha, revert_open = self._revert_state(git, sha, base_branch_of(self.rt.project, None))
+        if revert_open:
+            return "a rolled-back change is not reverted on main yet and would go live with it"
+        if revert_sha is not None:
+            return "it still contains a rolled-back change whose revert is not in it"
         if self._failed(live_version.read(self.rt.project, self.rt.engine)) is not None:
             return "an earlier deploy failed and nobody decided about it yet"
         return ""
@@ -291,8 +296,6 @@ class DeployGroup:
             view.target = TargetCommit(sha=target_sha, subject=self._subject(git, target_sha), at=self._when(git, target_sha),
                                        is_revert=is_revert)
             relation = live_version.compare(git, live.sha, target_sha)
-            if live.sha is None and not live.release:
-                relation = "newer"  # nothing was ever deployed through mifal: there is no live version to lose
             view.relation = relation
             view.held = self._held(git, target_sha, waiting)
             view.needs_yes = relation in ("diverged", "unknown") or bool(view.held)
@@ -352,32 +355,39 @@ class DeployGroup:
                                      workflow=r.workflow_id, sha=info.sha, risk=self._risk_of(git, info.sha), wait_for="approval"))
         return out
 
+    def revert_status(self, target: str) -> tuple[str | None, bool]:
+        """`_revert_state` for a caller outside the group (the Deploy page): (revert commit to ship instead, open)."""
+        base = base_branch_of(self.rt.project, None)
+        return self._revert_state(self._git(), target, base)
+
     def _revert_state(self, git: GitCli, target: str, base: str) -> tuple[str | None, bool]:
-        """A ticket that was rolled back and reverted on the base branch: when the target still contains it but not its
-        revert, the revert commit ships instead (`revert_sha`); `open` while its revert PR is not merged yet."""
+        """A ticket that was rolled back and is being taken out of main: when the target still contains its change but
+        not its revert, the revert commit ships instead (`revert_sha`). `open` while its revert PR is not merged yet
+        (a rollback is under way, the PR is open or its merge failed): nothing that contains the change ships then."""
         revert_sha: str | None = None
         revert_open = False
         for summary in self.rt.index.list(limit=60):
             if summary.kind != "verify":
                 continue
             info = self.rt.index.load(summary.ticket, summary.seq).verify
-            if info is None or not info.revert_pr:
+            if info is None or not (info.revert_pr or info.revert_pending):
                 continue
+            own = info.own  # the ticket's own commit, not the revert commit that may have shipped as `sha`
             try:
-                if not (info.sha == target or git.is_ancestor(info.sha, target)):
+                if not (own == target or git.is_ancestor(own, target)):
                     continue
             except GitError:
                 continue
             found = None
             for ref in (f"origin/{base}", base):
                 try:
-                    out = git._out(["log", "--format=%H", "-F", "--grep", info.sha, f"{info.sha}..{ref}"]).split()
+                    out = git._out(["log", "--format=%H", "-F", "--grep", own, f"{own}..{ref}"]).split()
                 except GitError:
                     continue
                 found = out[0] if out else None
                 break
             if found is None:
-                revert_open = revert_open or info.recovery in ("rolling_back", "revert_failed")
+                revert_open = True
                 continue
             try:
                 if found == target or git.is_ancestor(found, target):
@@ -492,6 +502,7 @@ class DeployGroup:
             info.deploy_id, info.leader, info.deploy_tickets, info.wait_for = deploy_id, int(leader.ticket), numbers, ""
             info.confirm_live = (view.live.sha or "unknown") if view.needs_yes else None
             if view.target is not None and view.target.is_revert:  # the revert of a reverted ticket ships, not its commit
+                info.own_sha = info.own_sha or info.sha  # a later rollback of this ticket must not revert the revert
                 info.sha = view.target.sha
             info.awaiting_approval, info.approved_at = False, now_iso()
             end_wait(leader)
@@ -632,19 +643,19 @@ class DeployGroup:
         from .verify_recovery import RecoveryRefused
 
         try:
+            leader = self.rt.index.load(leader_ticket, seq_n)
+            pick = self.latest_verify(fix_ticket) if fix_ticket is not None else None
+            if pick is not None and (pick.ticket, pick.seq) == (leader.ticket, leader.seq):
+                pick = leader  # one object carries every write
             if action == "keep":
-                for n in failed.tickets:
-                    rec = self.latest_verify(n)
-                    if rec is not None and rec.verify is not None:
-                        rec.verify.decision = "keep"
-                        self._save(rec, "Kept live after the failed deploy: decided by a person")
+                self.rt._spawn(self.rt.recovery.keep_group(leader, pick, failed.tickets), leader, "Keep it live")
             elif action == "rollback":
-                leader = self.rt.index.load(leader_ticket, seq_n)
                 self.rt.recovery.check_rollback(leader)
-                pick = self.latest_verify(fix_ticket) if fix_ticket is not None else None
                 self.rt.recovery.mark_busy(leader, "rolling_back")
                 self.rt._spawn(self.rt.recovery.rollback_group(leader, pick, failed.tickets), leader, "Roll back")
             else:
-                await self.rt.toggle_off(int(leader_ticket), seq_n)
+                self.rt.recovery.check_toggle_off(leader)
+                self.rt.recovery.mark_busy(leader, "toggling")
+                self.rt._spawn(self.rt.recovery.toggle_off_group(leader, pick), leader, "Toggle off")
         except RecoveryRefused as exc:
             raise GroupError(409, str(exc), "not_applicable") from exc

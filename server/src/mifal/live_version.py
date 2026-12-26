@@ -33,7 +33,7 @@ def _log_live(project: Project) -> Live:
             if e.sha:
                 return Live(True, e.sha, e.release, e.at)
             return Live(False, None, e.release, e.at, "the newest release has no commit recorded")
-    return Live(False, reason="nothing was deployed through mifal yet")
+    return Live(False, reason="nothing was deployed through mifal yet")  # an empty log is unknown (d6), never "nothing live"
 
 
 def read(project: Project, engine: Engine | None = None) -> Live:
@@ -53,6 +53,28 @@ def read(project: Project, engine: Engine | None = None) -> Live:
     if row is None or not _later(row.at, live.at):
         return live
     return Live(True, row.sha, "", row.at)
+
+
+async def read_strict(svc: ProdService, engine: Engine | None = None) -> Live:
+    """`read`, then ask `deploy.sh current` (a deploy or rollback made outside mifal counts). The caller holds the
+    production lock. The release `current` names is mapped to a commit through the release log, failed deploys too (the
+    script may have switched the code before it failed). A failed call, or a release the log does not know, is unknown.
+    A commit a person marked as deployed *after* the newest log entry wins, as in `read`."""
+    base = read(svc.project, engine)
+    if base.known and not base.release:
+        return base  # a newer manual mark
+    from .prod import CURRENT_TIMEOUT_S
+
+    result = await svc._run(["current"], CURRENT_TIMEOUT_S)
+    if result.status != "ok":
+        return Live(False, None, base.release, base.at, f"deploy.sh current failed: {result.summary}"[:300])
+    release = (result.release or "").strip()
+    if not release:
+        return Live(False, None, "", "", "deploy.sh current names no release")
+    for e in svc.history(500):
+        if e.action in ("deploy", "rollback") and e.release == release and e.sha:
+            return Live(True, e.sha, release, e.at)
+    return Live(False, None, release, base.at, f"the live release {release} is not in the release log")
 
 
 def _later(a: str, b: str) -> bool:

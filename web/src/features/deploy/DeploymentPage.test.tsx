@@ -40,7 +40,8 @@ const release = (over: Partial<DeployRelease> = {}): DeployRelease => ({
   tickets: [{ number: 3, title: 'Ticket 3', sha: '', umbrella: false, parent: null, toggle_names: [] }],
   toggles: [], toggles_available: true, warnings: [], verified: false,
   last_deployed: { sha: '1'.repeat(40), subject: 'Change 1', at: '', source: 'baseline', release: '', job: '', commits: 0 },
-  summary: { features: ['Add invoices'], fixes: ['Fix the login redirect'] }, risks: [risk(2)], overall_risk: 'high', ...over,
+  summary: { features: ['Add invoices'], fixes: ['Fix the login redirect'] }, risks: [risk(2)], overall_risk: 'high',
+  live_check: { relation: 'newer', live_sha: '1'.repeat(40), live_release: 'r1', reason: '', lost: [] }, ...over,
 })
 const agentResult = (over: Partial<DeployAgentResult>): DeployAgentResult => ({
   task: 'summary', reply: '', summary: null, risks: [], overall_risk: null, rollback_gaps: [], monitor: [], files: [], patch: '', truncated: false, ...over,
@@ -150,7 +151,7 @@ describe('DeploymentPage', () => {
     expect(m.startDeploy).not.toHaveBeenCalled()
     expect(go).toBeEnabled()
     await userEvent.click(go)
-    await waitFor(() => expect(m.startDeploy).toHaveBeenCalledWith('test', SHA3, [], 'YES'))
+    await waitFor(() => expect(m.startDeploy).toHaveBeenCalledWith('test', SHA3, [], 'YES', ''))
     expect(await screen.findByTestId('deploy-job-running')).toBeInTheDocument()
   })
 
@@ -163,7 +164,34 @@ describe('DeploymentPage', () => {
     await userEvent.click(screen.getByTestId('deploy-go'))
     expect(screen.queryByTestId('deploy-sure')).toBeNull()
     await userEvent.click(screen.getByTestId('deploy-confirm'))
-    await waitFor(() => expect(m.startDeploy).toHaveBeenCalledWith('test', SHA3, [], ''))
+    await waitFor(() => expect(m.startDeploy).toHaveBeenCalledWith('test', SHA3, [], '', ''))
+  })
+
+  it('an unknown or other live version shows both commits and what is lost, and needs its own typed yes', async () => {
+    m.getDeployRelease.mockResolvedValue(release({
+      verified: true,
+      live_check: { relation: 'diverged', live_sha: '9'.repeat(40), live_release: 'r9', reason: '', lost: [{ sha: '8'.repeat(40), subject: 'A hotfix that is live' }] },
+    }))
+    m.startDeploy.mockResolvedValue(job())
+    open()
+    expect(await screen.findByTestId('deploy-live-check')).toHaveAttribute('data-relation', 'diverged')
+    expect(screen.getByTestId('deploy-live-sha')).toHaveTextContent('9999999')
+    expect(screen.getByTestId('deploy-live-new')).toHaveTextContent('3333333')
+    expect(screen.getByTestId('deploy-live-lost')).toHaveTextContent('A hotfix that is live')
+    expect(await screen.findByTestId('deploy-go')).toBeDisabled() // this yes is missing (the sandbox warning's does not count)
+    await userEvent.type(screen.getByTestId('deploy-live-yes'), 'yes')
+    await userEvent.click(screen.getByTestId('deploy-go'))
+    await userEvent.click(await screen.findByTestId('deploy-confirm'))
+    await waitFor(() => expect(m.startDeploy).toHaveBeenCalledWith('test', SHA3, [], '', 'yes'))
+  })
+
+  it('a commit the live version already contains cannot be deployed', async () => {
+    m.getDeployRelease.mockResolvedValue(release({
+      live_check: { relation: 'contained', live_sha: '9'.repeat(40), live_release: 'r9', reason: '', lost: [] },
+    }))
+    open()
+    expect(await screen.findByTestId('deploy-live-contained')).toHaveTextContent('already live')
+    expect(screen.getByTestId('deploy-go')).toBeDisabled()
   })
 
   it('marks a commit as deployed only after the Are you sure? confirmation', async () => {

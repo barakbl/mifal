@@ -31,6 +31,16 @@ def run(coro):
     return asyncio.run(coro)
 
 
+@pytest.fixture(autouse=True)
+def no_live_guard(monkeypatch):
+    """These tests are about running the script: the made-up commits here are not in any git history. The guard
+    ("never older over newer") is tested with a real git repo in test_deploy_guard.py."""
+    async def allow(self, sha, confirm_live):
+        return None
+
+    monkeypatch.setattr(ProdService, "_guard", allow)
+
+
 @pytest.fixture
 def state(project: Project, tmp_path: Path) -> Path:
     return setup_prod(project, tmp_path / "prod-state", env_allow=["PROD_ADMIN_TOKEN"])

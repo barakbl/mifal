@@ -36,10 +36,26 @@ def svc():
 
 
 @pytest.fixture
-def prod(live, svc, tmp_path):
-    """A repo with `.mifal/prod/` (fake deploy.sh, prod.yaml pointing at the fake service) and a Prod verify board."""
+def prod(live, svc, tmp_path, monkeypatch):
+    """A repo with `.mifal/prod/` (fake deploy.sh, prod.yaml pointing at the fake service) and a Prod verify board.
+    The repo's HEAD is live (so a later commit is newer). The fake GitHub's merge commits are not in git at all: for
+    those, and only those, the comparison with the live commit says "newer" (a real commit is compared for real)."""
+    from mifal import live_version
+
+    real_compare = live_version.compare
+
+    def compare(git, live_sha, target):
+        rel = real_compare(git, live_sha, target)
+        if rel == "unknown" and live_sha:
+            try:
+                git._out(["cat-file", "-e", f"{target}^{{commit}}"])
+            except Exception:  # noqa: BLE001 - the commit is not in git: a made-up merge commit
+                return "newer"
+        return rel
+
+    monkeypatch.setattr(live_version, "compare", compare)
     project = ctx_of(live).project
-    state = setup_prod(project, tmp_path / "prod-state")
+    state = setup_prod(project, tmp_path / "prod-state", live=True)
     (project.mifal_dir / "prod" / "prod.yaml").write_text(
         yaml.safe_dump({"url": svc.url, "smoke_token": TOKEN, "timeout_s": 10, "deploy_timeout_s": 60}), encoding="utf-8")
     return state
@@ -180,7 +196,7 @@ def test_a_smoke_failure_ends_the_task_failed(live, prod, svc):
 
 
 def test_a_failed_deploy_fails_the_run_before_the_smoke_tests(live, prod, svc):
-    (prod / "mode").write_text("nojson")
+    (prod / "mode").write_text("faildeploy")
     set_mode(live, "auto")
     seed(live, 503, "low")
     merge(live, 503)

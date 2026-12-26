@@ -79,6 +79,38 @@ export async function seed(request: APIRequestContext): Promise<Seeded> {
   return { dailyId, notes }
 }
 
+/**
+ * The "Deploy all merged" block (GET /deploy/merged): the fake server has no merged commit to ship, so the page's
+ * answer is filled in with long titles, three tickets and a long subject. `?merged=` on the page's URL picks the state:
+ * waiting (the default), unknown (the typed yes with what would be lost), running, or failed (the decision buttons).
+ */
+export function mergedView(kind: string): Record<string, unknown> {
+  const sha = (c: string) => c.repeat(40)
+  const tickets = [14, 15, 18].map((number, i) => ({ number, title: i % 2 ? LONG.slice(0, 80) : `Phone audit: merged ticket ${number}`, seq: 1, workflow: 'default', sha: sha(String(i + 1)), risk: i === 2 ? 'high' : 'low', wait_for: 'approval' }))
+  const base = {
+    state: 'waiting', configured: true, paused: false, expect: 'phoneaudit01', base: 'main',
+    live: { known: true, sha: sha('a'), release: 'r20261220', at: '2026-12-20T10:00:00Z', reason: '' },
+    target: { sha: sha('3'), subject: LONG.slice(0, 90), at: '2026-12-25T09:00:00Z', is_revert: false },
+    relation: 'newer', needs_yes: false, risk: 'high', tickets, other_commits: 2, lost: [], blocked: null, running: null, next: [], failed: null,
+  }
+  if (kind === 'unknown') {
+    return { ...base, live: { known: false, sha: null, release: '', at: '', reason: 'nothing was deployed through mifal yet' }, relation: 'unknown', needs_yes: true }
+  }
+  if (kind === 'diverged') {
+    return { ...base, relation: 'diverged', needs_yes: true, lost: [{ sha: sha('9'), subject: LONG.slice(0, 70) }, { sha: sha('8'), subject: 'A hotfix that is live' }] }
+  }
+  if (kind === 'running') {
+    return { ...base, state: 'running', running: { id: '18-1-20261225T100000Z', source: 'button', sha: sha('3'), tickets: [14, 15, 18], step: 'smoke', started_at: '2026-12-25T10:00:00Z', link: '/r/alpha/runs/18/1' }, next: [19], blocked: { reason: 'busy', text: 'Another deploy or smoke test is running' } }
+  }
+  if (kind === 'failed') {
+    return {
+      ...base, state: 'failed', tickets: [],
+      failed: { id: '18-1-20261225T100000Z', sha: sha('3'), release: 'r20261225', tickets: [14, 15, 18], error: `The smoke tests failed: ${LONG.slice(0, 120)}`, link: '/r/alpha/runs/18/1', rollback_to: 'r20261220', toggle: 'mifal-70-phone-audit', suggested_fix: 18, rolled_back: false, fix_ticket: null },
+    }
+  }
+  return base
+}
+
 const LONG_WORD = 'web/src/features/knowledge/components/ExtremelyLongUnbrokenIdentifierWithoutAnyBreakOpportunity_and_more_text.tsx'
 
 /**
@@ -150,6 +182,23 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       await route.fulfill({ json: { ...real, recap } })
     })
   }
+  if (pattern === '/r/:repo/w/:workflow') {
+    // the seed's workflow has no Prod verify node, so the board has no Deploying column: add it, so the "Deploy all merged" block is laid out
+    await page.route((u) => u.pathname === '/api/repos/alpha/workflows/default/board', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const real = (await (await route.fetch()).json()) as { columns: { id: string; kind: string }[] }
+      if (real.columns.some((c) => c.kind === 'deploying')) return route.fulfill({ json: real })
+      const at = real.columns.findIndex((c) => c.kind === 'failed')
+      const column = { id: 'deploying', kind: 'deploying', title: 'Deploying', node_ids: [], node_type: null, count: 0 }
+      await route.fulfill({ json: { ...real, columns: at < 0 ? [...real.columns, column] : [...real.columns.slice(0, at), column, ...real.columns.slice(at)] } })
+    })
+  }
+  if (pattern === '/r/:repo/deploy' || pattern === '/r/:repo/w/:workflow') {
+    await page.route((u) => u.pathname === '/api/repos/alpha/deploy/merged', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      await route.fulfill({ json: mergedView(new URL(page.url()).searchParams.get('merged') ?? 'waiting') })
+    })
+  }
   if (pattern === '/r/:repo/deploy/:sha') {
     // `abc1234` is not a pending commit of the fake repo, so the server answers 422 and the page shows its error state with a console
     // error. A release with long content is what the page is for: the commits, tickets and warnings it lays out.
@@ -165,6 +214,7 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
           verified: false, last_deployed: { sha: 'def5678', subject: 'The last release', at: '2026-11-30T10:00:00Z', source: 'deploy', release: 'r1', job: 'j1', commits: 3 },
           summary: { features: ['Phone audit: a feature with a long description that wraps on a narrow screen'], fixes: [LONG.slice(0, 70)] },
           risks: [{ sha: 'abc1231', why: LONG.slice(0, 100), mitigation: 'Turn the toggle off first', level: 'medium', source: 'rule' }], overall_risk: 'medium',
+          live_check: { relation: 'diverged', live_sha: 'def5678', live_release: 'r1', reason: '', lost: [{ sha: 'def5679', subject: LONG.slice(0, 80) }, { sha: 'def567a', subject: 'A hotfix that is live' }] },
         },
       })
     })

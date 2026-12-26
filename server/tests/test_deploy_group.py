@@ -195,7 +195,7 @@ def test_the_guard_refuses_a_commit_the_live_one_contains(tmp_path):
     svc = ProdService(project)
     import asyncio
 
-    asyncio.run(svc.deploy(new))
+    asyncio.run(svc.deploy(new, confirm_live="unknown"))  # the log is empty: the first deploy needs the yes
     from mifal.prod import AlreadyLive
 
     with pytest.raises(AlreadyLive):
@@ -265,7 +265,7 @@ def test_a_failed_deploy_fails_every_ticket_of_it(live, prod):
     [merged(live, n) for n in (791, 792, 793)]
     for n in (791, 792, 793):
         parked(live, n)
-    (prod / "mode").write_text("nojson")
+    (prod / "mode").write_text("faildeploy")
     assert press(live).status_code == 202
     runs = [finished(live, n) for n in (791, 792, 793)]
     assert [r.status for r in runs] == ["failed"] * 3
@@ -428,7 +428,7 @@ def test_a_retry_after_a_failed_smoke_test_still_goes_through_the_smoke_test(liv
 def test_after_a_rollback_the_other_tickets_wait_again_and_only_the_picked_one_is_reverted(live, prod, monkeypatch):
     import asyncio
 
-    from prod_helpers import calls as script_calls
+    script_calls = calls
     from test_prod_verify_run import seed
 
     ctx = ctx_of(live)
@@ -540,7 +540,9 @@ def test_the_deploy_page_needs_the_typed_yes_when_the_live_version_is_unknown(li
     ProdService(ctx_of(live).project)._record("deploy", ProdResult(status="ok", release="rmystery"), sha=None)
     refused = live.post(f"{R}/deploy/deploy", json={"sha": sha, "confirm": ""})
     assert refused.status_code == 422 and refused.json()["reason"] == "confirm" and calls(prod) == []
-    job = live.post(f"{R}/deploy/deploy", json={"sha": sha, "confirm": "yes"})
+    sandbox_yes = live.post(f"{R}/deploy/deploy", json={"sha": sha, "confirm": "yes"})  # the other warning's yes
+    assert sandbox_yes.status_code == 422 and sandbox_yes.json()["reason"] == "confirm" and calls(prod) == []
+    job = live.post(f"{R}/deploy/deploy", json={"sha": sha, "confirm": "yes", "confirm_live": "yes"})
     assert job.status_code == 202, job.text
     assert wait_job(live, job.json()["id"])["state"] == "passed" and calls(prod) == [f"deploy {sha}"]
 

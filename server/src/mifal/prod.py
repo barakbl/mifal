@@ -272,22 +272,21 @@ class ProdService:
             raise ProdError("production is not set up for this repo")
         with self._held():
             if guard is not None:
-                await asyncio.to_thread(self._guard, guard, confirm_live)
+                await self._guard(guard, confirm_live)
             return await self._run(args, timeout_s)
 
-    def _guard(self, sha: str, confirm_live: str | None) -> None:
-        """Never older over newer: raises `AlreadyLive` / `LiveUnknown`. An empty release log has nothing to compare."""
+    async def _guard(self, sha: str, confirm_live: str | None) -> None:
+        """Never older over newer: raises `AlreadyLive` / `LiveUnknown`. Runs under the lock, right before the script,
+        and asks `deploy.sh current`. An empty release log is unknown too: the first deploy needs a typed yes."""
         from . import live_version
         from .vcs.git import GitCli
 
-        live = live_version.read(self.project, self.engine)
+        live = await live_version.read_strict(self, self.engine)
         if live.sha is None:
-            if live.known or not live.release:
-                return  # nothing was ever deployed through mifal: the first deploy goes
             if confirm_live == "unknown":
                 return  # the person saw that it is not known and typed "yes"
             raise LiveUnknown(f"mifal cannot tell what is live ({live.reason})", None, "unknown")
-        relation = live_version.compare(GitCli(self.project.root), live.sha, sha)
+        relation = await asyncio.to_thread(live_version.compare, GitCli(self.project.root), live.sha, sha)
         if relation == "newer":
             return
         if relation == "contained":

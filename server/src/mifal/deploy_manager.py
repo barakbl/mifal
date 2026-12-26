@@ -31,7 +31,7 @@ from .prod import ProdBusy, ProdError, ProdService
 from .repo_base import base_branch_of
 from .runtime.paths import SMOKE_JSON
 from .schemas import (
-    DeployCommit, DeployedCommit, DeployJob, DeployManagerView, DeployRelease, DeployRisk, DeploySummary, DeployTicket,
+    DeployCommit, DeployedCommit, DeployJob, DeployLiveCheck, DeployLostCommit, DeployManagerView, DeployRelease, DeployRisk, DeploySummary, DeployTicket,
     DeployToggle, DeployWarning, SandboxJobRef, SandboxView,
 )
 from .toggles_setup import sources_of
@@ -416,11 +416,24 @@ def describe(ctx: RepoContext, sha: str) -> DeployRelease:
     for t in tickets:
         t.toggle_names = [x.name for x in toggle_views if x.ticket == t.number]
     return DeployRelease(
+        live_check=_live_view(ctx, git, chosen.sha),
         commit=chosen, commits=in_range, tickets=tickets, toggles=toggle_views, toggles_available=available,
         warnings=warnings, verified=verified_ok, last_deployed=listing.last,
         summary=summarize(in_range, {t.number: t.title for t in tickets}), risks=risks,
         overall_risk=overall_level(risks),  # type: ignore[arg-type]
     )
+
+
+def _live_view(ctx: RepoContext, git: GitCli, sha: str) -> DeployLiveCheck:
+    """The live version and how `sha` relates to it. Reads the release log; never runs deploy.sh."""
+    from . import live_version
+
+    live = live_version.read(ctx.project, ctx.engine)
+    relation = live_version.compare(git, live.sha, sha)
+    lost = []
+    if live.sha and relation in ("diverged", "unknown"):
+        lost = [DeployLostCommit(sha=s, subject=subj) for s, subj in live_version.lost(git, live.sha, sha)]
+    return DeployLiveCheck(relation=relation, live_sha=live.sha, live_release=live.release, reason=live.reason, lost=lost)
 
 
 def _commit_risks(git: GitCli, root: Path, commits: list[DeployCommit], runs: dict[int, RunRow]) -> list[DeployRisk]:
@@ -616,13 +629,12 @@ def _check_can_start(ctx: RepoContext, kind: str, sha: str, confirm: str = "",
 
 def _live_check(ctx: RepoContext, sha: str, confirm: str) -> str | None:
     """Never older over newer (docs/prod.md): a commit the live one contains is refused, also with a typed yes. When the
-    live version is unknown or on another line of history, the typed yes is carried into the deploy as `confirm_live`."""
+    live version is unknown or on another line of history, the typed yes is carried into the deploy as `confirm_live`.
+    `confirm` is the yes for the live version only: the sandbox warning's yes does not count here."""
     from . import live_version
 
     live = live_version.read(ctx.project, ctx.engine)
     if live.sha is None:
-        if not live.release:
-            return None  # nothing was ever deployed through mifal: the first deploy goes
         if confirm.strip().lower() != "yes":
             raise DeployError(422, f'mifal cannot tell what is live ({live.reason}): type "yes" to deploy anyway', "confirm")
         return "unknown"
@@ -637,14 +649,31 @@ def _live_check(ctx: RepoContext, sha: str, confirm: str) -> str | None:
     return live.sha
 
 
+def _revert_check(ctx: RepoContext, sha: str, confirm: str) -> None:
+    """A rolled-back change is never deployed again without an approval: while its revert PR is open nothing that
+    contains it ships; once the revert is on main, a commit that has the change but not the revert needs the typed yes."""
+    group = getattr(ctx.runtime, "deploy_group", None)
+    if group is None:
+        return
+    revert_sha, revert_open = group.revert_status(sha)
+    if revert_open:
+        raise DeployError(409, "A rolled-back change is not reverted on the base branch yet (its revert PR is open): "
+                               "deploy after the revert is merged", "revert_open")
+    if revert_sha is not None and confirm.strip().lower() != "yes":
+        raise DeployError(422, f'{sha[:7]} still contains a change that was rolled back; its revert {revert_sha[:7]} is '
+                               'not in it: type "yes" to deploy anyway', "confirm")
+
+
 def start(ctx: RepoContext, kind: str, sha: str, notify: Notify | None = None, exclude: list[str] | None = None,
-          confirm: str = "", sandbox_name: str = "") -> DeployJob:
+          confirm: str = "", sandbox_name: str = "", confirm_live_text: str = "") -> DeployJob:
     """Start a `verify` or `deploy` of a listed commit in a background thread. Blocking until it is started.
     `exclude` are the commits the person switched off: they are kept with the deployment record (the range up to `sha`
     is still what ships). A verify runs in `sandbox_name`, else in the default sandbox."""
     project = ctx.project
     chosen, in_range = _check_can_start(ctx, kind, sha, confirm, sandbox_name)
-    confirm_live = _live_check(ctx, chosen.sha, confirm) if kind == "deploy" else None
+    confirm_live = _live_check(ctx, chosen.sha, confirm_live_text) if kind == "deploy" else None
+    if kind == "deploy":
+        _revert_check(ctx, chosen.sha, confirm_live_text)
     chosen_sandbox = (sandbox_name or sandbox.get_default(project, ctx.engine)) if kind == "verify" else ""
     full = chosen.sha
     off = [c.sha for c in in_range if any(c.sha.startswith(e) or e.startswith(c.sha) for e in exclude or [])]

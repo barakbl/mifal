@@ -301,6 +301,22 @@ class DeployedCommit(BaseModel):
     commits: int = 0  # how many commits that deployment shipped
 
 
+class DeployLostCommit(BaseModel):
+    sha: str
+    subject: str = ""
+
+
+class DeployLiveCheck(BaseModel):
+    """How the commit relates to what is live (docs/prod.md, "Never older over newer"): both commits and what would be lost."""
+
+    relation: Literal["newer", "contained", "diverged", "unknown"] = "unknown"
+    live_sha: str | None = None
+    live_release: str = ""
+    reason: str = ""
+    #: live commits the picked commit does not contain (newest first)
+    lost: list[DeployLostCommit] = Field(default_factory=list)
+
+
 class DeployRelease(BaseModel):
     """What shipping one commit puts in prod (everything on the default branch after what is live, up to it)."""
 
@@ -315,6 +331,7 @@ class DeployRelease(BaseModel):
     summary: DeploySummary = Field(default_factory=DeploySummary)
     risks: list[DeployRisk] = Field(default_factory=list)
     overall_risk: DeployRiskLevel = "low"
+    live_check: DeployLiveCheck = Field(default_factory=DeployLiveCheck)
 
 
 class DeployJob(BaseModel):
@@ -364,6 +381,8 @@ class DeployStartRequest(BaseModel):
     exclude: list[Annotated[str, Field(pattern=PROD_SHA_PATTERN)]] = Field(default_factory=list, max_length=200)
     #: a deploy of a commit that was not verified needs the person to type "yes"
     confirm: str = Field("", max_length=50)
+    #: the live version is unknown or on another line of history: a second "yes", apart from the sandbox warning's
+    confirm_live: str = Field("", max_length=50)
     #: a verify: the sandbox to use ("" = the default one)
     sandbox: str = Field("", max_length=40)
 
