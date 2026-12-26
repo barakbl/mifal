@@ -1,23 +1,23 @@
-"""The failure policy of Prod verify (docs/prod.md, "When verify fails"): make prod safe, then fix the change once.
+"""The pieces of Prod verify's failure handling (docs/prod.md, "When verify fails").
 
-When a `verify` run fails:
+Nothing is rolled back automatically. A failed deploy or smoke test stays Failed and a person decides: Roll back,
+Keep it live, Toggle off or Retry verify. Only a failed sandbox test reaches `on_failure` by itself (nothing was
+deployed, so nothing needs to be made safe); when the person picked "Fix run" there, it starts the one fix run
+(kind `feedback`, `feedback.kind = "verify"`, brief in `verify-failure.json` of the failed run's folder).
 
-1. **Make prod safe**, the cheapest way. Only the feature pass failed (the base pass, toggle Off, passed) and the task
-   has a toggle: turn the toggle Off, prod needs no redeploy. Anything else (the base pass failed, no toggle, the
-   deploy failed): `deploy.sh rollback <last verified release>`, the base smoke again to confirm prod is healthy, and a
-   revert PR merged without review so main keeps matching prod (it still has to pass the checks). A rollback that
-   fails stops the repo (the same switch as Pause) and sends an urgent message: nothing more happens by itself.
-2. **One automatic fix run** (kind `feedback`, `feedback.kind = "verify"`) whose brief carries the failure
-   (`verify-failure.json` in the failed verify run's folder).
-3. **A second failure** of the same task: prod is made safe again, nothing else is automatic, the card stays Failed and
-   a "needs you" message goes out.
+The manual actions are built from the same pieces:
 
-Every step lands in the verify run (steps, events) and in the release log (toggle changes, deploys, rollbacks).
-The manual actions (Roll back now, Toggle off, Retry verify) use the same pieces and start no fix run.
+- **Toggle off**: the task has a toggle, so turn it Off; prod needs no redeploy.
+- **Roll back**: `deploy.sh rollback <last verified release>`, the base smoke again to confirm prod is healthy, and a
+  revert PR so main keeps matching prod (it still has to pass the checks). A rollback that fails stops the repo (the
+  same switch as Pause) and sends an urgent message.
+- **Keep it live** and **Toggle off** on a group also start the one fix run for the ticket the person picked; the
+  pick is saved with the decision (`fix_owed`), so a restart resumes it (`resume_owed_fixes`).
 
-Nothing is rolled back automatically for a failed deploy or smoke test: the run stays Failed and a person decides (Roll
-back, Keep it live, Toggle off, Retry; docs/prod.md). `on_failure` still runs for a failed sandbox test: when the
-person picked "Fix run" there, it starts the one fix run (nothing was deployed, nothing to roll back)."""
+The non-sandbox branch of `_on_failure` (make prod safe, then one fix run, a second failure needs a person) is still
+there and reachable through the `_recovers` test seam; the normal flow does not use it.
+
+Every step lands in the verify run (steps, events) and in the release log (toggle changes, deploys, rollbacks)."""
 
 from __future__ import annotations
 
