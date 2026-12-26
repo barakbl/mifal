@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 import threading
 import time
 import traceback
 from collections import deque
 from collections.abc import Callable
 from types import FrameType
+
+from mifal.thread_frames import other_threads
 
 log = logging.getLogger("mifal.loop_watchdog")
 
@@ -94,7 +95,7 @@ class LoopWatchdog:
         return True
 
     def _stack(self) -> str:
-        frames = sys._current_frames()
+        frames = other_threads()
         frame = frames.get(self.loop_thread_id) if self.loop_thread_id is not None else None
         if frame is None:
             text = "(the loop thread's stack is not available)"

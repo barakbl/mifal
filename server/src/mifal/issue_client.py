@@ -6,6 +6,7 @@ lines (`format_status`), previous run + current run -> lines (`diff_lines`), so 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -167,8 +168,8 @@ class Client:
         seq = max(int(r["seq"]) for r in runs)
         return self.get(f"/runs/{number}/{seq}")
 
-    def events(self) -> Iterator[dict[str, Any]]:
-        """Connect to the global event stream (`GET /api/events`) now; the iterator ends when the connection ends."""
+    def events(self) -> EventStream:
+        """Connect to the global event stream (`GET /api/events`) now; the iterator ends when the connection ends. Close it when done."""
         req = urllib.request.Request(f"{self.base}/api/events", headers={"Accept": "text/event-stream"})
         try:
             resp = urllib.request.urlopen(req, timeout=STREAM_TIMEOUT_S)
@@ -176,15 +177,23 @@ class Client:
             raise _api_error(exc) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise ServerUnreachable(str(getattr(exc, "reason", exc)), self.base) from exc
-        return _read_events(resp)
+        return EventStream(resp)
 
 
-def _read_events(resp: Any) -> Iterator[dict[str, Any]]:
-    with resp:
+class EventStream:
+    """The parsed events of one open response. `close()` ends the connection at once (a generator that never started cannot)."""
+
+    def __init__(self, resp: Any) -> None:
+        self._resp = resp
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
         try:
-            yield from parse_sse(iter(resp.readline, b""))
+            yield from parse_sse(iter(self._resp.readline, b""))
         except (OSError, ValueError) as exc:  # reset / timeout / closed mid-read
             raise ServerUnreachable(str(exc)) from exc
+
+    def close(self) -> None:
+        self._resp.close()
 
 
 def _api_error(exc: urllib.error.HTTPError) -> ApiError:
@@ -498,59 +507,59 @@ def watch(
     while True:
         try:
             # subscribe first, then read the state, so no change falls in between
-            events = client.events()
-            detail = client.latest_run(number)
-            announced_down, failures = False, 0
-            header = "state" if first else "reconnected"
-            first = False
-            if detail is None:
-                emit([f"state: issue #{number} has no run yet"], None)
-                prev = None
-            else:
-                rec = _record(detail)
-                if prev is not None and (prev["seq"], prev["ticket"]) != (rec["seq"], rec["ticket"]):
-                    emit([f"new run: {_label(rec)} (a retry)"], rec)
-                    emit(state_lines(detail, header="state")[1:], rec)
+            with contextlib.closing(client.events()) as events:
+                detail = client.latest_run(number)
+                announced_down, failures = False, 0
+                header = "state" if first else "reconnected"
+                first = False
+                if detail is None:
+                    emit([f"state: issue #{number} has no run yet"], None)
+                    prev = None
                 else:
-                    emit(state_lines(detail, header=header), rec)
-                prev = rec
-                if is_finished(rec["status"]):
-                    return finish(rec)
-            offsets: dict[str, int] = {}
-            last_trace = -TRACE_INTERVAL_S
-            for event in events:
-                if event.get("repo") not in (None, client.repo) or str(event.get("ticket", ticket)) != ticket:
-                    continue
-                kind = event.get("type")
-                if kind in ("run", "step"):
-                    detail = client.latest_run(number)
-                    if detail is None:
-                        continue
                     rec = _record(detail)
-                    if prev is None or (prev["seq"], prev["ticket"]) != (rec["seq"], rec["ticket"]):
-                        if prev is not None:
-                            emit([f"new run: {_label(rec)} (a retry)"], rec)
-                        emit(state_lines(detail, header="state")[1:] if prev is not None else state_lines(detail), rec)
+                    if prev is not None and (prev["seq"], prev["ticket"]) != (rec["seq"], rec["ticket"]):
+                        emit([f"new run: {_label(rec)} (a retry)"], rec)
+                        emit(state_lines(detail, header="state")[1:], rec)
                     else:
-                        emit(diff_lines(prev, rec), rec)
+                        emit(state_lines(detail, header=header), rec)
                     prev = rec
                     if is_finished(rec["status"]):
                         return finish(rec)
-                elif kind == "trace" and trace and prev is not None and "step" in event:
-                    now = clock()
-                    if now - last_trace < TRACE_INTERVAL_S or event.get("agent") is not None:
+                offsets: dict[str, int] = {}
+                last_trace = -TRACE_INTERVAL_S
+                for event in events:
+                    if event.get("repo") not in (None, client.repo) or str(event.get("ticket", ticket)) != ticket:
                         continue
-                    step, seq = event["step"], event.get("seq", prev["seq"])
-                    if seq != prev["seq"]:
-                        continue
-                    start = offsets.get(step, max(int(event.get("offset", 0)) - 1, 0))
-                    page = client.get(f"/runs/{ticket}/{seq}/steps/{step}/trace?offset={start}")
-                    offsets[step] = int(page.get("next_offset", start))
-                    summaries = [s for s in map(tool_summary, page.get("entries") or []) if s]
-                    if summaries:
-                        last_trace = now
-                        emit([summaries[-1]])
-            raise ServerUnreachable("event stream ended")
+                    kind = event.get("type")
+                    if kind in ("run", "step"):
+                        detail = client.latest_run(number)
+                        if detail is None:
+                            continue
+                        rec = _record(detail)
+                        if prev is None or (prev["seq"], prev["ticket"]) != (rec["seq"], rec["ticket"]):
+                            if prev is not None:
+                                emit([f"new run: {_label(rec)} (a retry)"], rec)
+                            emit(state_lines(detail, header="state")[1:] if prev is not None else state_lines(detail), rec)
+                        else:
+                            emit(diff_lines(prev, rec), rec)
+                        prev = rec
+                        if is_finished(rec["status"]):
+                            return finish(rec)
+                    elif kind == "trace" and trace and prev is not None and "step" in event:
+                        now = clock()
+                        if now - last_trace < TRACE_INTERVAL_S or event.get("agent") is not None:
+                            continue
+                        step, seq = event["step"], event.get("seq", prev["seq"])
+                        if seq != prev["seq"]:
+                            continue
+                        start = offsets.get(step, max(int(event.get("offset", 0)) - 1, 0))
+                        page = client.get(f"/runs/{ticket}/{seq}/steps/{step}/trace?offset={start}")
+                        offsets[step] = int(page.get("next_offset", start))
+                        summaries = [s for s in map(tool_summary, page.get("entries") or []) if s]
+                        if summaries:
+                            last_trace = now
+                            emit([summaries[-1]])
+                raise ServerUnreachable("event stream ended")
         except (ServerUnreachable, ApiError) as exc:
             if isinstance(exc, ApiError) and exc.status in (400, 401, 403, 404):
                 return fail(4 if exc.status == 404 else 1, str(exc.detail))
