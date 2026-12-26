@@ -72,6 +72,17 @@ def test_a_pane_that_is_not_the_frame_is_still_reported():
     assert list(got) == ["Screen 3"] and "right pane" in got["Screen 3"][0]
 
 
+def test_a_right_pane_on_every_screen_is_not_excused_by_a_navigation_word():
+    fx = facts()
+    for name in SCREENS:
+        fx["screens"][name]["states"][""]["desktop"]["panes"].append({"side": "right", "width": 300, "label": "Details"})
+    got = reported(tickets(), fx)
+    assert set(got) == set(SCREENS[1:]) and all("right pane" in got[s][0] for s in got)
+    # the frame naming it by its label excuses it
+    got = reported(tickets(frame_desktop=FRAME_TEXT + " and the Details pane on the right"), fx)
+    assert got == {}
+
+
 def test_a_tab_on_half_of_the_screens_or_fewer_is_not_the_frame():
     got = reported(tickets(), facts(n_with_frame=4))
     assert set(got) == set(SCREENS[1:4])  # only the screens that show the parts are reported
@@ -143,3 +154,73 @@ def test_the_look_line_names_the_theme_path():
         design_path="docs/design/1-x/", shots=[], has_ui=True, look=df.OWN_LOOK.format(path="docs/design/1-x/demo/theme.css"),
     )
     assert "`docs/design/1-x/demo/theme.css`" in body and df.NEUTRAL_LOOK not in body
+
+
+# -- a saved proposal of the reported shape, opened later ------------------------------------------------------
+
+def test_a_saved_list_is_repaired_when_opened_and_the_file_stays_as_it_was(tmp_path):
+    import hashlib
+    import json
+
+    from test_design_finish import Calls, ready  # noqa: F401
+    from test_design_finish_1416 import KEYS, R_WORDING, agent_split, as_request, flows, BRIEF
+    from test_design_run import run
+
+    from mifal import design_finish as dfin
+
+    async def main(monkeypatch):
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BRIEF)
+
+        async def extract(*_a):
+            return flows(), ""
+
+        monkeypatch.setattr(dfin, "extract", extract)
+        real = studio.execute_job
+
+        async def execute(*a, **k):
+            done, result = await real(*a, **k)
+            if result is not None:
+                result.structured = agent_split()
+            return done, result
+
+        monkeypatch.setattr(studio, "execute_job", execute)
+        prop = await fin.propose(n)
+        c = fin._ctx(n, "a", None, gate=False)
+        # the list as an older mifal saved it: the neutral sentence, and a criterion that names another ticket's requirement
+        path = c.design / dfin.SPLIT_JSON
+        data = json.loads(path.read_text())
+        for t in data["tickets"]:
+            t["body"] = t["body"].replace(dfin.OWN_LOOK.format(path=""), "")
+            t["body"] += "\n" + dfin.NEUTRAL_LOOK + "\n"
+            if t["key"] == "verdict":
+                t["body"] = t["body"].replace(f"[{R_WORDING}]", "the wording")  # its owner no longer names it
+            if t["key"] == "before":
+                t["body"] = t["body"].replace("## Acceptance criteria\n\n", f"## Acceptance criteria\n\n- Shows [{R_WORDING}] too\n", 1)
+        path.write_text(json.dumps(data))
+        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        demo = fin.b._version_dir(c.design, c.option, c.version)
+        (demo / "theme.css").write_text(":root { --brand: #e11d48; font-family: Fraunces; }")
+
+        saved = fin.saved_split(n)
+        assert saved is not None
+        assert any("a criterion named [R9]" in x and "replaced by the requirement's words" in x for x in saved.notes)
+        own = f"{c.path}demo/theme.css"
+        assert all(own in t.body and dfin.NEUTRAL_LOOK not in t.body for t in saved.tickets)
+        assert "[R9]" not in next(t for t in saved.tickets if t.key == "before").body
+        check = await fin.check_split_for(n, as_request(saved))
+        assert [b for b in check.blockers if b.kind in ("owner", "scope", "criteria", "flow", "facts")] == []
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == before and saved.fingerprint == prop.fingerprint
+        # a real gap is still refused: a requirement no ticket owns
+        gap = as_request(saved)
+        for t in gap.tickets:
+            t.requirements = [r for r in t.requirements if r != R_WORDING]
+        assert any(b.kind == "owner" for b in (await fin.check_split_for(n, gap)).blockers)
+        await h.rt.stop()
+        assert KEYS
+
+    import pytest as _pt
+    mp = _pt.MonkeyPatch()
+    try:
+        run(main(mp))
+    finally:
+        mp.undo()

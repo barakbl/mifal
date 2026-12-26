@@ -1904,7 +1904,7 @@ class DesignFinisher:
             "- The facts under `## Facts read from the demo` are what the browser saw: a column, a tab or a side pane they "
             "list must be in the Layout of the screen; a modal, drawer, sheet or popover is only right where they list a dialog.",
             "- When one ticket builds the shared frame (the sidebar and the bottom tabs that most screens show), put \"frame\" "
-            "in its title and name the sidebar and every bottom tab in its Layout: the other tickets need not repeat them.",
+            "in its title and name the sidebar (left) and every bottom tab in its Layout; name any other side pane by its label: the other tickets need not repeat them.",
             "- When a line of the brief is not a requirement (a note about the process, a sentence of the design's own "
             "limits, \"nothing here is final design\"), list its id in `not_requirements` with a `reason`. Only lines of "
             "`Data shown`, `Constraints` and `Carry into implementation` can be one; the owner sees each and can undo it.",

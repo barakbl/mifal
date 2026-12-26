@@ -971,9 +971,9 @@ them needed the owner. Code: `design_layout_check.py`, `design_finish.py`, `desi
 - **Equal notes are one line.** Notes with the same text, and layout notes with the same rule and detail once the quoted names
   and the numbers are left out, are one line ("overlap: … · 25 times") that opens to the original lines (`groupNotes`).
 - **The shared frame** (`frame_parts`). A ticket with "frame", "shell" or "navigation" in its title or screen name builds the
-  frame. A tab, column or side pane counts as the frame only when it is visible on a screen that ticket owns, visible on more
-  than half of all screens, and its Layout describes it (a tab or column by name; a pane by a navigation word such as sidebar,
-  rail or menu, or its label). Other tickets are then not told that their Layout leaves it out. Anything else on a screen, and a
+  frame. A tab or side pane counts as the frame only when it is visible on a screen that ticket owns, visible on more
+  than half of all screens, and its Layout describes it (a tab by name; a left pane by a navigation word such as sidebar,
+  rail or menu; any pane by its label; columns never count as the frame). Other tickets are then not told that their Layout leaves it out. Anything else on a screen, and a
   design with no frame ticket, is reported as before.
 - **A criterion that names another ticket's requirement** in mifal's own draft (`repair_criteria`, after `repair_owners`) gets
   the requirement's words in place of `[R12]`, and a note says so. What the person writes is not repaired: Finish refuses it

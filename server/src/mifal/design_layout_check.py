@@ -36,14 +36,13 @@ def _pane_key(p: dict[str, Any]) -> tuple[str, str]:
 
 
 def _parts(facts: dict[str, Any], screen: str) -> tuple[set[str], set[tuple[str, str]]]:
-    """(tab and column names, pane keys) visible anywhere on `screen`."""
+    """(tab names, pane keys) visible anywhere on `screen`. Columns are content, never the frame."""
     names: set[str] = set()
     panes: set[tuple[str, str]] = set()
     for st in _cells(facts, screen):
         for vp in st.values():
             if isinstance(vp, dict):
                 names.update(vp.get("tabs", []))
-                names.update(vp.get("columns", []))
         panes.update(_pane_key(p) for p in (st.get("desktop") or {}).get("panes", []))
     return names, panes
 
@@ -52,7 +51,7 @@ def frame_parts(facts: dict[str, Any], entries: list[tuple[str, dict[str, str]]]
     """What the shared frame is (#1503): the tabs, columns and panes (`{"names": set, "panes": set}`) that count as part of
     it, given `entries`, the `(screen, Layout entry)` of the ticket(s) that build the frame. A part counts only when it is
     visible on a screen a frame ticket owns, visible on more than half of the screens of the facts, and the frame's Layout
-    describes it: a tab or column by name, a pane by a navigation word (sidebar, rail, menu...) or by its label."""
+    describes it: a tab by name, a left pane by a navigation word (sidebar, rail, menu...), any pane by its label."""
     screens = list((facts.get("screens") or {}).keys())
     out: dict[str, Any] = {"names": set(), "panes": set()}
     if not screens or not entries:
@@ -66,7 +65,7 @@ def frame_parts(facts: dict[str, Any], entries: list[tuple[str, dict[str, str]]]
             out["names"].add(name)
     for key in {k for _, panes in mine for k in panes}:
         if sum(1 for _, panes in per.values() if key in panes) > half and (
-            _NAV_WORDS.search(text) or (key[1] and _mentions(text, key[1]))
+            (key[0] == "left" and _NAV_WORDS.search(text)) or (key[1] and _mentions(text, key[1]))
         ):
             out["panes"].add(key)
     return out
@@ -103,7 +102,7 @@ def screen_problems(
     for kind in ("column", "tab"):
         missing = [
             n for n in kinds
-            if kinds[n] == kind and count[n] >= need and n not in frame_names and not _mentions(text, n)
+            if kinds[n] == kind and count[n] >= need and not (kind == "tab" and n in frame_names) and not _mentions(text, n)
             and not (itself and kind == "tab")
         ]
         if missing:
