@@ -224,3 +224,128 @@ def test_a_saved_list_is_repaired_when_opened_and_the_file_stays_as_it_was(tmp_p
         run(main(mp))
     finally:
         mp.undo()
+
+
+# -- the reported shape: 140 requirements, a frame, 3 foreign references, a demo with its own theme ---------------
+
+FRAME_SCREEN = "Frame"
+BIG_SCREENS = [FRAME_SCREEN, "Experiment list", "New experiment form", "Plan step", "Verdict", "Attention entry", "Lab page", "Progress"]
+BIG_KEYS = ["frame", "list", "form", "before", "verdict", "attention", "lab", "progress"]
+BIG_BRIEF = (
+    "# Lab experiments\n<!-- has-ui: true -->\n\n## Goals\n- Run experiments\n\n## Screens\n"
+    + "".join(f"- **{s}**: {s.lower()}\n" for s in BIG_SCREENS)
+    + "\n## Data shown\n" + "".join(f"- Item {i} of the lab data\n" for i in range(1, 41))
+    + "\n## Constraints\n" + "".join(f"- Constraint {i} of the lab\n" for i in range(1, 31))
+)
+FRAME_DESKTOP = "the sidebar on the left (Menu) and the bottom tabs Home and Plans"
+
+
+def _big_facts():
+    return {"screens": {n: {"states": {"": _cell(["Menu 3"], ["Home", "Plans"])}} for n in BIG_SCREENS}}  # on every screen
+
+
+def _big_split(frame_layout=True):
+    from test_design_finish_1416 import lay
+
+    tickets = []
+    for key, screen in zip(BIG_KEYS, BIG_SCREENS):
+        title = "Frame and navigation" if key == "frame" else f"Build {screen}"
+        entry = lay(screen)
+        entry["look"] = [f"Row {i} of {screen} has a thin divider" for i in range(1, 11)]  # 80 layout requirements
+        if key == "frame" and frame_layout:
+            entry["desktop"], entry["phone"] = FRAME_DESKTOP, "the bottom tabs Home and Plans"
+        tickets.append({
+            "key": key, "title": title, "goal": f"Build the {screen.lower()}", "acceptance": ["It works"],
+            "screens": [{"screen": screen, "state": ""}], "layout": [entry], "out_of_scope": [], "blocked_by": [],
+        })
+    # the owner of the Plan step builds the Experiment list screen (R2); the Verdict ticket's criterion names it too
+    by = {t["key"]: t for t in tickets}
+    by["list"]["requirements"] = ["R2"]
+    by["verdict"]["acceptance"] = ["It works", "Shows [R2]"]  # R2: the Experiment list screen, built by the list ticket
+    return {"tickets": tickets}
+
+
+def test_a_saved_list_of_140_requirements_with_a_frame_is_clean_and_loses_the_frame_when_its_text_goes(tmp_path):
+    import json
+
+    from test_design_finish import ready
+    from test_design_finish_1416 import as_request
+    from test_design_run import run
+
+    from mifal import design_finish as dfin
+
+    async def main(monkeypatch):
+        h, studio, rv, fin, n = await ready(tmp_path, brief=BIG_BRIEF)
+        c = fin._ctx(n, "a", None, gate=False)
+        demo = fin.b._version_dir(c.design, c.option, c.version)
+        (demo / "theme.css").write_text(":root { --brand: #e11d48; font-family: Fraunces; }")  # before propose
+        monkeypatch.setattr(dfin, "read_facts", lambda *_a: _big_facts())
+
+        async def load(*_a):
+            return _big_facts()
+
+        monkeypatch.setattr(dfin, "load_facts", load)
+
+        async def extract(*_a):
+            return [], ""
+
+        monkeypatch.setattr(dfin, "extract", extract)
+        real = studio.execute_job
+
+        async def execute(*a, **k):
+            done, result = await real(*a, **k)
+            if result is not None:
+                result.structured = _big_split()
+            return done, result
+
+        monkeypatch.setattr(studio, "execute_job", execute)
+        prop = await fin.propose(n)
+        own = f"{c.path}demo/theme.css"
+        assert len(prop.requirements) >= 140
+        # a new proposal says to use the demo's theme, not the neutral sentence
+        assert all(own in t.body and dfin.NEUTRAL_LOOK not in t.body for t in prop.tickets)
+        assert prop.layout_problems == {}
+        # the draft's foreign reference is repaired before the person sees the list, and the list says so
+        assert any("a criterion named [R2]" in x for x in prop.notes)
+        assert "[R2]" not in next(t for t in prop.tickets if t.key == "verdict").body.split("## Acceptance criteria")[1].split("\n## ")[0]
+
+        # the list as an older mifal saved it: the neutral sentence, and three criteria that name another ticket's requirement
+        path = c.design / dfin.SPLIT_JSON
+        data = json.loads(path.read_text())
+        by = {t["key"]: t for t in data["tickets"]}
+        foreign = [(k, r) for k in ("form", "before", "verdict") for r in [next(r for t in data["tickets"] if t["key"] != k for r in t["requirements"])]]
+        assert len(foreign) == 3
+        for t in data["tickets"]:
+            t["body"] = t["body"].replace(own, "").replace(dfin.OWN_LOOK.format(path=""), "") + "\n" + dfin.NEUTRAL_LOOK + "\n"
+        owners = {k: t["requirements"] for k, t in by.items()}
+        picked = []
+        for key, _ in foreign:
+            rid = next(r for k, rs in owners.items() if k != key for r in rs if r not in picked)
+            picked.append(rid)
+            by[key]["body"] = by[key]["body"].replace("## Acceptance criteria\n\n", f"## Acceptance criteria\n\n- Shows [{rid}] too\n", 1)
+        path.write_text(json.dumps(data))
+
+        saved = fin.saved_split(n)
+        assert saved is not None and len(saved.requirements) >= 140
+        repairs = [x for x in saved.notes if "replaced by the requirement's words" in x]
+        assert len(repairs) == 1 + 3  # the draft's own note (kept in the file) and the 3 references added above
+        for (key, _), rid in zip(foreign, picked):  # the criterion of the referring ticket holds words now, not the id
+            crit = next(t for t in saved.tickets if t.key == key).body.split("## Acceptance criteria", 1)[1].split("\n## ", 1)[0]
+            assert f"[{rid}]" not in crit
+        check = await fin.check_split_for(n, as_request(saved))
+        assert [b for b in check.blockers if b.kind in ("owner", "scope", "criteria", "facts")] == []
+
+        # the frame text goes: the 7 other screens are reported again
+        bare = as_request(saved)
+        frame = next(t for t in bare.tickets if t.key == "frame")
+        frame.body = frame.body.replace(FRAME_DESKTOP, "a plain page").replace("the bottom tabs Home and Plans", "one column")
+        again = await fin.check_split_for(n, bare)
+        assert sorted({b.screen for b in again.blockers if b.kind == "facts"}) == sorted(BIG_SCREENS)  # the 7 reports, and the frame itself
+        await h.rt.stop()
+
+    import pytest as _pt
+    mp = _pt.MonkeyPatch()
+    try:
+        run(main(mp))
+    finally:
+        mp.undo()
