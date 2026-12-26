@@ -22,6 +22,7 @@ from ..schemas.deploy_group import (
     WaitingTicket,
 )
 from ..vcs.git import GitCli, GitError
+from ..workflows import WorkflowNotFound
 from .states import is_finished, is_succeeded_or_failed
 from .runindex import append_event, end_wait, now_iso, run_duration_ms, save_record
 
@@ -75,6 +76,11 @@ def _day(iso: str) -> str:
         return datetime.fromisoformat(iso.replace("Z", "+00:00")).strftime("%d %b").lstrip("0")
     except ValueError:
         return "earlier"
+
+
+def _inactive() -> type[Exception]:
+    from .engine import WorkflowInactive  # engine imports this module
+    return WorkflowInactive
 
 
 class DeployGroup:
@@ -237,6 +243,8 @@ class DeployGroup:
             leader = self._decided_failure(rec)
             if info is None or leader is None or leader.verify is None or rec.workflow_id is None:
                 continue
+            if info.picked or info.fix_seq is not None:
+                continue  # the ticket a person picked for the fix run stays failed until the fix run's own merge
             newest = self.latest_verify(int(rec.ticket)) if rec.ticket.isdigit() else None
             if newest is None or newest.seq != rec.seq:
                 continue  # a newer run exists (the fix run, or a retry)
@@ -248,10 +256,14 @@ class DeployGroup:
             if not any(e.action in ("deploy", "rollback") and e.result == "ok" and e.sha != leader.verify.sha
                        and live_version._later(e.at, since) for e in history):
                 continue  # no later deploy that worked: the kept release is still the live one
-            again = self.rt.create_run(
-                "verify", rec.ticket, workflow_id=rec.workflow_id, issue_ref=rec.issue, pr=rec.pr,
-                verify=VerifyInfo(sha=info.sha, own_sha=info.own_sha, pr=info.pr, mode=info.mode, suites=list(info.suites),
-                                  wait_s=info.wait_s, on_failure=info.on_failure, toggle=info.toggle))
+            try:
+                again = self.rt.create_run(
+                    "verify", rec.ticket, workflow_id=rec.workflow_id, issue_ref=rec.issue, pr=rec.pr,
+                    verify=VerifyInfo(sha=info.sha, own_sha=info.own_sha, pr=info.pr, mode=info.mode,
+                                      suites=list(info.suites), wait_s=info.wait_s, on_failure=info.on_failure,
+                                      toggle=info.toggle))
+            except (WorkflowNotFound, _inactive()):
+                continue  # the board no longer verifies: the ticket stays failed
             self._finish_live(again, live)
             done.append(again)
         return done
@@ -628,6 +640,15 @@ class DeployGroup:
                 member.finished_at = now_iso()
                 member.duration_ms = run_duration_ms(member)
                 self._save(member, f"The deploy with #{leader.ticket} failed: {member.error.message}")
+            elif (leader.status == "cancelled" or (leader.status == "waiting" and leader.verify.sandbox is not None
+                                                   and leader.verify.sandbox.hold)) and info.mode == "auto":
+                # the leader stopped before any deploy: automatic members go back to the queue so a new leader is picked
+                info.wait_for, info.leader, info.deploy_id, info.deploy_tickets = "", None, "", []
+                info.awaiting_approval, info.approved_at = False, None
+                end_wait(member)
+                member.status = "queued"
+                self._save(member, f"#{leader.ticket} stopped before the deploy: this one is queued again")
+                self.rt.wake()
             elif leader.status == "waiting" or leader.status == "cancelled":
                 info.wait_for, info.awaiting_approval, info.leader = "", True, None
                 self._save(member, "Waits for the next deploy")

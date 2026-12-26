@@ -628,6 +628,8 @@ class VerifyRecovery:
                 rec.verify.decision = "keep"
                 self.rt.deploy_group._save(rec, "Kept live after the failed deploy: decided by a person")
         if pick is not None:
+            if pick.verify is not None:
+                pick.verify.picked = True
             await self._start_fix(pick, source=leader)
 
     async def toggle_off_group(self, leader: RunRecord, pick: RunRecord | None) -> None:
@@ -637,6 +639,8 @@ class VerifyRecovery:
         except RecoveryRefused:
             return  # the run's events say why; no fix run starts for a toggle that is still on
         if pick is not None:
+            if pick.verify is not None:
+                pick.verify.picked = True
             await self._start_fix(pick, source=leader)
 
     async def toggle_off_now(self, record: RunRecord) -> None:

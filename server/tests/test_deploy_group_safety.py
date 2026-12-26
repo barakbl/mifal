@@ -290,6 +290,60 @@ def test_turning_the_toggle_off_starts_the_fix_run_for_the_picked_ticket(live, p
     assert saved.verify.recovery == "toggled_off"  # the picked ticket's own save did not overwrite the leader's result
 
 
+def test_a_deactivated_board_does_not_break_settling(live, prod, monkeypatch):
+    from mifal.runtime.engine import WorkflowInactive
+
+    set_mode(live, "ask")
+    failed, _numbers = _failed_deploy_of_three(live, 1471)
+    decision = {"deploy": failed["id"], "action": "keep", "fix_ticket": 1472, "confirm": True}
+    assert live.post(f"{R}/deploy/merged/decision", json=decision).status_code == 202
+    wait_for_sync(lambda: _fix_runs(live, 1472), 60)
+    (root_of(live) / "smoke" / "api.yaml").unlink()
+    rt = ctx_of(live).runtime
+    real = rt.create_run
+
+    def inactive(kind, *a, **kw):
+        if kind == "verify":
+            raise WorkflowInactive("default")
+        return real(kind, *a, **kw)
+
+    merged(live, 1480)
+    parked(live, 1480)
+    monkeypatch.setattr(rt, "create_run", inactive)
+    assert press(live).status_code == 202 and finished(live, 1480).status == "succeeded"
+    assert latest(live, 1471).status == "failed"  # the board no longer verifies: it stays failed, nothing raised
+
+
+def test_after_toggle_off_the_picked_leader_stays_failed_when_a_later_deploy_passes(live, prod, monkeypatch):
+    set_mode(live, "ask")
+    failed, numbers = _failed_deploy_of_three(live, 1451)
+    ctx = ctx_of(live)
+    leader_no = int(failed["id"].split("-")[0])
+    leader = ctx.runtime.index.load(str(leader_no), int(failed["id"].split("-")[1]))
+    leader.verify.toggle = "new-export"
+    from mifal.runtime.runindex import save_record
+
+    save_record(ctx.runtime.paths, leader)
+    ctx.runtime.index.upsert(leader)
+
+    async def off(record) -> bool:
+        record.verify.recovery = "toggled_off"
+        return True
+
+    monkeypatch.setattr(ctx.runtime.recovery, "_toggle_off", off)
+    decision = {"deploy": failed["id"], "action": "toggle_off", "fix_ticket": leader_no, "confirm": True}
+    assert live.post(f"{R}/deploy/merged/decision", json=decision).status_code == 202
+    wait_for_sync(lambda: _fix_runs(live, leader_no), 60)
+    (root_of(live) / "smoke" / "api.yaml").unlink()
+    merged(live, 1460)
+    parked(live, 1460)
+    assert press(live).status_code == 202 and finished(live, 1460).status == "succeeded"
+    for n in numbers:
+        if n != leader_no:
+            wait_for_sync(lambda n=n: latest(live, n).status == "succeeded", 60)
+    assert latest(live, leader_no).status == "failed" and latest(live, leader_no).verify.live_note == ""
+
+
 # -- rule 4: the leader's own commit stays in the record when a revert commit ships ---------------------------------
 
 
@@ -447,7 +501,7 @@ def test_after_keep_it_live_a_later_deploy_that_passes_finishes_the_other_failed
     for n in (1501, 1503):  # not the picked one: it has its fix run
         wait_for_sync(lambda n=n: latest(live, n).status == "succeeded", 60)
         assert latest(live, n).verify.live_note.startswith("Live since")
-    assert latest(live, 1502).status != "succeeded" or _fix_runs(live, 1502)
+    assert latest(live, 1502).status == "failed" and latest(live, 1502).verify.live_note == ""  # it has its fix run
     assert len(calls(prod)) == before + 1  # settling deployed nothing
 
 

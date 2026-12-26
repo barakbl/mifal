@@ -61,6 +61,8 @@ class VerifyInfo(BaseModel):
     rolled_back_to: str | None = None  # the release prod was rolled back to
     revert_pr: int | None = None  # the revert PR that keeps main matching prod
     fix_seq: int | None = None  # the automatic fix run (feedback, kind `verify`)
+    #: a person picked this ticket for the fix run (Keep it live, Toggle off): a later passing deploy does not finish it
+    picked: bool = False
     #: a person asked for this run's outcome to be acted on (Roll back now, Toggle off): no automatic fix follows
     manual: bool = False
     #: Deploy all merged (docs/prod.md): what a parked run waits for (approval | group | live_unknown | rolled_back)
