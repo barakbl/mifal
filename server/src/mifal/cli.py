@@ -1523,7 +1523,7 @@ def issue_pick(
     catch: Annotated[Optional[list[str]], typer.Option("--catch", metavar="OPTION=TEXT", help="The catch of an answer if the owner picks it instead of yours (repeatable; locked with your pick).")] = None,
     no_pick: Annotated[bool, typer.Option("--no-pick", help="You give no pick. Needed before you may read the owner's first picks.")] = False,
     ask_again: Annotated[Optional[str], typer.Option("--ask-again", metavar="FACT", help="A fact the question did not hold, found after the owner answered: asks the question again with the fact in it. Never use it to convince.")] = None,
-    question: Annotated[str, typer.Option("--question", help="With --ask-again: the question (q1, q2, ...); default the only one.")] = "",
+    question: Annotated[str, typer.Option("--question", help="The question (q1, q2, ...): with --ask-again the one to ask again (default the only one); with -a, lock a pick for only this one (a re-asked question).")] = "",
     dry_run: DryRunOpt = False,
     repo: IssueRepoOpt = None,
     url: UrlOpt = None,
@@ -1559,6 +1559,10 @@ def issue_pick(
         if not sep or not key.strip() or not text.strip():
             fail(f"--catch needs OPTION=TEXT, got {c!r}", "mifal issue pick 42 -a b --why \"...\" --catch a=\"...\"", EXIT_USAGE, code="usage")
         catches[key.strip()] = text.strip()
+    if question:
+        if question not in ids or len(answer or []) != 1:
+            fail("with --question give exactly one -a, for a question of this round", f"mifal issue pick {number} -a b --why \"...\" --question q2", EXIT_USAGE, code="usage")
+        ids = [question]
     picks = []
     for i, (qid, a) in enumerate(zip(ids, answer or [])):
         mine = {k: t for k, t in catches.items() if k in next(q["order"] for q in rnd["questions"] if q["id"] == qid)}

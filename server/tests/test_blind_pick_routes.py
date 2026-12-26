@@ -42,6 +42,7 @@ def test_while_the_pick_is_hidden_no_served_planner_or_review_text_has_it(api, p
     order = review.picks.questions[0].order
     body = api.get(f"{R}/runs/7/1/steps/01-planner").json()
     assert body["output"] == blind_pick.HIDDEN_TEXT
+    assert body["planner"]["plan_md"] == blind_pick.HIDDEN_TEXT
     q1 = body["planner"]["questions"][0]
     assert q1["recommended"] is None and q1["recommended_why"] == "" and [o["id"] for o in q1["options"]] == order
     asked = api.get(f"{R}/runs/7/1/steps/02-ask").json()
@@ -57,3 +58,29 @@ def test_after_the_first_pick_the_planner_text_is_served_again(api, project):
     assert body["output"] == f"output.md: {WHY}"
     assert WHY in api.get(f"{R}/runs/7/1/steps/01-planner/files/output.md").text
     assert json.loads(api.get(f"{R}/runs/7/1/steps/01-planner").text)["planner"]["questions"][0]["recommended"] == "b"
+    assert WHY in api.get(f"{R}/runs/7/1/steps/01-planner").json()["planner"]["plan_md"]
+
+
+def _events(api, project, state: str):
+    from datetime import UTC, datetime
+
+    from mifal.runtime.manager import store
+
+    engine = ctx_of(api).engine
+    _seed(project, engine, state)
+    opt = {"action": "answer", "label": f"Answer {WHY}", "why": WHY, "params": {"text": WHY}}
+    store.add_event(engine, "decision", f"Pick: {WHY}", at=datetime.now(UTC), ticket=7, data={"analysis": WHY, "options": [opt], "recommended": 0})
+    store.add_event(engine, "draft", WHY, at=datetime.now(UTC), ticket=7, data={"text": WHY, "why": WHY})
+    return api.get(f"{R}/manager/events").json()
+
+
+def test_the_manager_activity_log_has_no_recommendation_while_the_round_is_open(api, project):
+    events = _events(api, project, "first")
+    assert {e["kind"] for e in events} == {"decision", "draft"}
+    assert WHY not in json.dumps(events)
+    assert all(e["data"].get("recommended") is None for e in events if e["kind"] == "decision")
+
+
+def test_the_manager_activity_log_shows_the_recommendation_after_the_first_pick(api, project):
+    events = _events(api, project, "sent")
+    assert WHY in json.dumps(events)

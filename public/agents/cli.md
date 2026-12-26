@@ -546,7 +546,7 @@ options:
   --catch       str, repeatable  The catch of an answer if the owner picks it instead of yours (repeatable; locked with your pick).
   --no-pick                      You give no pick. Needed before you may read the owner's first picks.
   --ask-again   str              A fact the question did not hold, found after the owner answered: asks the question again with the fact in it. Never use it to convince.
-  --question    str              With --ask-again: the question (q1, q2, ...); default the only one.
+  --question    str              The question (q1, q2, ...): with --ask-again the one to ask again (default the only one); with -a, lock a pick for only this one (a re-asked question).
   --dry-run                      Print what it would do and change nothing.
   -r, --repo    str              Repo id (default: the registered repo containing the current directory).
   --url         str              Server URL (default: http://127.0.0.1:<port from the global settings>).

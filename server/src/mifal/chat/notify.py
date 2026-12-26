@@ -133,12 +133,8 @@ def _question_rows(item: AttentionItem, review: Any, all_shown: bool = True) -> 
     shaped = any(question_shape.is_shaped(q) for q in items)
     rnd = getattr(review, "picks", None)
     if rnd is not None:  # #1473: answer first: the options in the stored order, no star, no "Accept all recommended"
-        rows = []
-        if rnd.state == "first" and len(items) == 1:
-            rows = [(Button(_cut(o.label, question_shape.LABEL_MAX), f"i:{item.id}:q{k}"),) for k, o in enumerate(items[0].options)]
-            if not rnd.questions[0].not_sure:
-                rows.append((Button("🤔 Not sure, show me", f"i:{item.id}:qn"),))
-        return tuple(rows)
+        j = _next_open(items, rnd) if rnd.state == "first" else None
+        return tuple(_pick_rows(item, items[j], j, len(items) > 1, rnd.questions[j].not_sure, False)) if j is not None else ()
     rows: list[tuple[Button, ...]] = []
     if len(items) == 1:
         star = lambda o: "" if shaped or _recommended(items[0]) is not o else "⭐ "  # noqa: E731
@@ -149,6 +145,23 @@ def _question_rows(item: AttentionItem, review: Any, all_shown: bool = True) -> 
     if all_shown and all(_recommended(q) is not None for q in items):
         rows.append((Button("✅ Accept all recommended" if shaped else "⭐ Accept all recommended", f"i:{item.id}:qa"),))
     return tuple(rows)
+
+
+def _next_open(items: list[Any], rnd: Any) -> int | None:
+    """The first question without a first pick (one is asked at a time in Telegram), or None."""
+    by = {qp.id: qp for qp in rnd.questions}
+    return next((j for j, q in enumerate(items) if (qp := by.get(q.id)) is not None and qp.first is None), None)
+
+
+def _pick_rows(item: AttentionItem, q: Any, j: int, many: bool, not_sure: bool, reasons: bool) -> list[tuple[Button, ...]]:
+    """Question j's options as buttons (the stored order, no star), then "Not sure" until it was used, then its reasons.
+    One question: `<k>`, `n`, `r<i>`. Several: `p<j>.<k>`, `n<j>`, `r<j>.<i>`."""
+    rows = [(Button(_cut(o.label, question_shape.LABEL_MAX), f"i:{item.id}:q" + (f"p{j}.{k}" if many else f"{k}")),) for k, o in enumerate(q.options)]
+    if not not_sure:
+        rows.append((Button("🤔 Not sure, show me", f"i:{item.id}:q" + (f"n{j}" if many else "n")),))
+    if reasons:
+        rows += [(Button(blind_pick.reason_text(r), f"i:{item.id}:q" + (f"r{j}.{i}" if many else f"r{i}")),) for i, r in enumerate(blind_pick.REASONS)]
+    return rows
 
 
 #: the whole Telegram message stays under this (telegram.py splits at 3,072 and puts the buttons on the last part)
@@ -694,22 +707,25 @@ async def _answer_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int,
     reason of "not sure", `k` keep mine, `s<m|a>` switch to mifal or the assistant."""
     review = blind_pick.redact_review(step.review, True)
     rnd = review.picks
+    items = list(review.question_items)
+    many = len(items) > 1
     body: dict[str, Any] = {"round": rnd.round}
+    kind, j, k = _parse_pick_token(which)
     try:
-        if which == "n" or (which.startswith("r") and which[1:].isdigit()):
-            qid = rnd.questions[0].id
-            body.update(question=qid, reason=blind_pick.REASONS[int(which[1:])] if which != "n" and int(which[1:]) < 3 else None)
+        if kind in ("n", "r") and rnd.state == "first" and j < len(items):
+            qid = rnd.questions[j].id
+            q = next((x for x in items if x.id == qid), None)
+            if q is None or (kind == "r" and not 0 <= k < len(blind_pick.REASONS)):
+                return "Not done: that option is no longer offered."
+            body.update(question=qid, reason=blind_pick.REASONS[k] if kind == "r" else None)
             await ctx.runtime.answer_picks(number, "reveal", body, source="telegram")
             fresh = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
-            q = fresh.question_items[0]
+            q = next(x for x in fresh.question_items if x.id == qid)
             text = question_shape.pick_line(q) or "mifal has no pick for this question."
-            rows = [(Button(_cut(o.label, question_shape.LABEL_MAX), f"i:{item.id}:q{k}"),) for k, o in enumerate(q.options)]
-            if which == "n":  # the reason is one optional tap
-                rows += [(Button(blind_pick.reason_text(r), f"i:{item.id}:qr{i}"),) for i, r in enumerate(blind_pick.REASONS)]
-            return Reply(f"{text}\nNow pick your answer.", tuple(rows))
-        if which.isdigit() and len(review.question_items) == 1 and int(which) < len(review.question_items[0].options):
-            o = review.question_items[0].options[int(which)]
-            body["picks"] = [{"question": rnd.questions[0].id, "option": o.id}]
+            head = f"Question {j + 1} of {len(items)}: " if many else ""
+            return Reply(f"{head}{text}\nNow pick your answer.", tuple(_pick_rows(item, q, j, many, True, kind == "n")))
+        if kind == "p" and rnd.state == "first" and j < len(items) and k < len(items[j].options):
+            body["picks"] = [{"question": rnd.questions[j].id, "option": items[j].options[k].id}]
             await ctx.runtime.answer_picks(number, "first", body, source="telegram")
         elif which in ("k", "sm", "sa") and rnd.state == "compare":
             body["picks"] = [{"question": q, "option": o, "text": t} for q, o, t in blind_pick.final_for(review, {"k": None, "sm": "mifal", "sa": "assistant"}[which])]
@@ -722,12 +738,38 @@ async def _answer_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int,
     return _picks_tail(ctx, item, number)
 
 
+def _parse_pick_token(which: str) -> tuple[str, int, int]:
+    """A button token of an answer round -> (kind, question index, option or reason index); kind `x` when it is none of them."""
+    try:
+        if which == "n":
+            return "n", 0, 0
+        if which.isdigit():
+            return "p", 0, int(which)
+        head, rest = which[:1], which[1:]
+        if head == "n" and rest.isdigit():
+            return "n", int(rest), 0
+        if head == "r" and rest.isdigit():
+            return "r", 0, int(rest)
+        if head in ("p", "r") and "." in rest:
+            a, b = rest.split(".", 1)
+            return head, int(a), int(b)
+    except ValueError:
+        pass
+    return "x", 0, 0
+
+
 def _picks_tail(ctx: Any, item: AttentionItem, number: int) -> str | Reply:
-    """After a first pick: "sent" when nobody differed, else the second message with the picks."""
+    """After a first pick: the next question without one, else "sent" when nobody differed, else the second message with the picks."""
     try:
         after = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
     except (NotWaiting, LookupError):
         return "Sent your answers: mifal picked the same."
+    items = list(after.question_items)
+    j = _next_open(items, after.picks) if after.picks.state == "first" else None
+    if j is not None:
+        text, _ = questions_text([items[j]], MESSAGE_BUDGET)
+        rows = _pick_rows(item, items[j], j, len(items) > 1, after.picks.questions[j].not_sure, False)
+        return Reply(f"Question {j + 1} of {len(items)}:\n{text}", tuple(rows))
     return _picks_reply(item, after)
 
 
@@ -745,10 +787,12 @@ async def _answer_text_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number:
         return None
     review = blind_pick.redact_review(step.review, True)
     rnd = review.picks
-    if len(review.question_items) != 1:  # one pick per question: several are answered where each can be told apart
-        return "This has several questions, and each gets its own pick. Answer them in mifal" + (f": {item.link}" if item.link else ".")
+    items = list(review.question_items)
+    j = _next_open(items, rnd) if rnd.state == "first" else None
+    if j is None and len(items) != 1:  # the second screen of several questions: each is kept or switched with the buttons
+        return "Use the buttons for the second screen, or answer in mifal" + (f": {item.link}" if item.link else ".")
     op = "final" if rnd.state == "compare" else "first"
-    body = {"round": rnd.round, "picks": [{"question": review.question_items[0].id, "text": text}]}
+    body = {"round": rnd.round, "picks": [{"question": items[0 if j is None else j].id, "text": text}]}
     try:
         await ctx.runtime.answer_picks(number, op, body, source="telegram")
     except blind_pick.PickError as exc:

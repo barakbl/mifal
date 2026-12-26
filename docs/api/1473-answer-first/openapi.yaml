@@ -81,7 +81,7 @@ paths:
   /api/issues/{number}/review/picks:
     parameters: [{$ref: '#/components/parameters/Number'}, {$ref: '#/components/parameters/Client'}]
     get:
-      responses: {'200': {$ref: '#/components/responses/Round'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
+      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
   /api/issues/{number}/review/picks/first:
     parameters: [{$ref: '#/components/parameters/Number'}, {$ref: '#/components/parameters/Client'}]
     post:
@@ -151,6 +151,9 @@ paths:
   /api/dashboard/questions:
     get:
       responses:
+        '422':
+          description: a bad window or time zone
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '200':
           description: both blocks; every count carries the list behind it
           content:

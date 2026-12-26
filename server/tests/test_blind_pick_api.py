@@ -100,6 +100,24 @@ def test_the_assistant_flow_in_the_cli_pick_then_answer_then_final(rnd):
     assert res.exit_code == 0 and sent == [["Label b"]]
 
 
+def test_the_assistant_locks_a_re_asked_second_question_alone_with_question(rnd):
+    url, state, _ = rnd
+    items = [q("q1", rec="a"), q("q2", rec="a")]
+    review = StepReview(kind="questions", questions=["One?", "Two?"], question_items=items)
+    review.picks = blind_pick.start_round(review, NOW, random.Random(1))
+    state.review = review
+    res = runner.invoke(app, ["issue", "pick", "12", "-a", "c", "-a", "c", "--why", "Simplest.", "--url", url])
+    assert res.exit_code == 0, res.output
+    res = runner.invoke(app, ["issue", "pick", "12", "--ask-again", "Ticket 9 waits for this.", "--question", "q2", "--url", url])
+    assert res.exit_code == 0, res.output
+    assert review.picks.questions[1].reasked and review.picks.questions[1].assistant is None
+    res = runner.invoke(app, ["issue", "pick", "12", "-a", "b", "--why", "Now I know.", "--question", "q2", "--url", url])
+    assert res.exit_code == 0, res.output
+    assert review.picks.questions[1].assistant.option == "b" and review.picks.questions[0].assistant.option == "c"
+    bad = runner.invoke(app, ["issue", "pick", "12", "-a", "b", "-a", "b", "--why", "x", "--question", "q2", "--url", url])
+    assert bad.exit_code == 2
+
+
 def test_a_script_answers_in_one_step_with_final(rnd):
     url, state, sent = rnd
     res = runner.invoke(app, ["issue", "answer", "12", "-a", "b", "--final", "--url", url])

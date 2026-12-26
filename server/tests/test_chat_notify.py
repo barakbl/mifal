@@ -869,19 +869,22 @@ def test_a_manager_item_with_questions_shows_them_first_and_cuts_the_managers_te
 # ---- #1473 answer first ---------------------------------------------------------------------------------------
 
 
-def _blind_question(ctx, *, recommended="a1"):
+def _blind_question(ctx, *, recommended="a1", count=1):
     import random
 
     from mifal import blind_pick
     from mifal.runtime.paths import RuntimePaths
     from mifal.runtime.runindex import save_record
 
-    q = PlannerQuestion(
-        id="a", question="Which db?", recommended=recommended, recommended_why="It can be undone.",
-        options=[QuestionOption(id=f"a{i}", label=label) for i, label in enumerate(["SQLite", "Postgres", "Other db"])],
-        where_we_are="W.", what="X.", why_matters="Y.", reversible=True,
-    )
-    review = StepReview(kind="questions", questions=[q.question], question_items=[q])
+    def make(qid: str, text: str) -> PlannerQuestion:
+        return PlannerQuestion(
+            id=qid, question=text, recommended=recommended, recommended_why="It can be undone.",
+            options=[QuestionOption(id=f"a{i}", label=label) for i, label in enumerate(["SQLite", "Postgres", "Other db"])],
+            where_we_are="W.", what="X.", why_matters="Y.", reversible=True,
+        )
+
+    qs = [make("a", "Which db?"), make("b", "Which cache?")][:count]
+    review = StepReview(kind="questions", questions=[q.question for q in qs], question_items=qs)
     review.picks = blind_pick.start_round(review, "2026-12-26T10:00:00+00:00", random.Random(2))
     issue(ctx, 5, title="Add search")
     st = step(1, "n1", "Review plan", "review", status="waiting", review=review)
@@ -948,6 +951,24 @@ def test_answer_first_a_different_pick_gets_a_second_message_with_equal_keep_and
     assert ctx.runtime.index.load("5", 1).status == "waiting" and not sent
     assert "Sent" in env.tap(second.buttons[1][0].data).text
     assert sent == [["Postgres"]]
+
+
+def test_answer_first_several_questions_are_asked_one_at_a_time_with_not_sure_on_each(env, ctx):
+    _, sent = _blind_question(ctx, count=2)
+    env.push()
+    msg = env.fake.sent(ALLOWED)[0]
+    assert "Not sure" in " ".join(b["text"] for b in env.buttons(msg)) and all(len(b["callback_data"].encode()) <= 64 for b in env.buttons(msg))
+    nxt = env.tap(env.data_of(msg, "SQLite"))
+    assert nxt.text.startswith("Question 2 of 2") and "Which cache?" in nxt.text and not sent
+    labels = [b.label for r in nxt.buttons for b in r]
+    assert "🤔 Not sure, show me" in labels and all(len(b.data.encode()) <= 64 for r in nxt.buttons for b in r)
+    shown = env.tap(next(b.data for r in nxt.buttons for b in r if "Not sure" in b.label))
+    assert "mifal would pick" in shown.text and shown.text.startswith("Question 2 of 2")
+    reason = env.tap(next(b.data for r in shown.buttons for b in r if "doesn't matter" in b.label))
+    final = env.tap(next(b.data for r in reason.buttons for b in r if b.label == "Postgres"))
+    assert "mifal's picks:" in final.text
+    qs = ctx.runtime.index.load("5", 1).steps[0].review.picks.questions
+    assert qs[0].first.option == "a0" and qs[1].not_sure and qs[1].reason == "dont_care" and qs[1].first.option == "a1"
 
 
 def test_answer_first_the_same_pick_is_not_a_second_screen(env, ctx):

@@ -156,6 +156,18 @@ def manager_data(data: dict[str, Any], summary: str, record: Any) -> dict[str, A
     return {**data, "options": options, "recommended": None, "analysis": summary}
 
 
+def manager_event(kind: str, text: str, data: dict[str, Any], summary: str, record: Any) -> tuple[str, dict[str, Any]]:
+    """An activity-log event as it is served while the run waits at an open round: a decision loses its recommendation, a
+    draft its answer text. The stored rows stay as they are (#1473)."""
+    if not round_open(record):
+        return text, data
+    if kind == "decision":
+        return summary, manager_data(data, summary, record)
+    if kind == "draft":
+        return "", {k: v for k, v in data.items() if k not in ("text", "why", "draft")}
+    return text, data
+
+
 def hidden_in_record(record: Any, page: bool) -> set[str]:
     """The hidden question ids over every review step of a run."""
     out: set[str] = set()
@@ -193,7 +205,10 @@ def redact_planner(out: Any, hide: set[str], orders: dict[str, list[str]] | None
         if getattr(q, "id", "") in hide:
             q = redact_question(q, QuestionPicks(id=q.id, order=(orders or {}).get(q.id, [])), True)
         qs.append(q)
-    return out.model_copy(update={"questions": qs, "decisions": redact_decisions(list(getattr(out, "decisions", [])), hide)})
+    update: dict[str, Any] = {"questions": qs, "decisions": redact_decisions(list(getattr(out, "decisions", [])), hide)}
+    if getattr(out, "plan_md", ""):  # the plan text holds the pick and its reason too
+        update["plan_md"] = HIDDEN_TEXT
+    return out.model_copy(update=update)
 
 
 # ---- reading answers -------------------------------------------------------------------------------------------

@@ -158,10 +158,11 @@ The controller identifies users as `(service, user_id)`, so nothing in `core.py`
 
 ## Answer first in Telegram (issue #1473)
 
-For a question with an answer round the first message has no pick, no star and no "Accept all recommended"; one question gets
-a button per option in the stored order and "Not sure, show me" (the pick comes back as a reply, with three optional reason
+For a question with an answer round the first message has no pick, no star and no "Accept all recommended"; the questions are
+asked one at a time (several questions: "Question 2 of 3" follows each first pick), each with a button per option in the stored
+order and "Not sure, show me" (the pick comes back as a reply, with three optional reason
 buttons). The first pick is stored, not sent: when a voice differs, a second message lists the picks and the one try to convince
 with equal buttons Keep mine / Switch (Switch to mifal / to your assistant when both differ); when all agree the answer goes at
 once. Callback data stays under 64 bytes. A typed answer (own words) to a single question is the first pick like a button
-(and the final one on the second screen); a reply to several questions is not taken: Telegram says to answer them in mifal,
-where each question has its own pick and its own "not sure".
+(and the final one on the second screen); with several questions a typed reply answers the next open question, and on the
+second screen of several questions only the buttons are taken (Telegram points to mifal).
