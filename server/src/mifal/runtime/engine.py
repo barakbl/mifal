@@ -33,7 +33,7 @@ from .states import (
     is_live,
     is_succeeded_or_waiting,
 )
-from .. import challenges, deploy_manager, disk, features, lab, lab_ask, lab_trial, ticket_questions
+from .. import blind_pick, challenges, deploy_manager, disk, features, lab, lab_ask, lab_trial, ticket_questions
 from ..config import Project
 from ..db import IssueRow, PremortemRiskRow, RunRow, utcnow
 from .. import profile as repo_profile
@@ -45,6 +45,7 @@ from ..schemas import (
     StackRebasePreview,
     StackRebaseResult,
     AcceptDesignRequest,
+    StepReview,
     AnswerReviewRequest,
     WebChoice,
     CloseFailedRequest,
@@ -3542,6 +3543,8 @@ class Runtime:
                 answers, note = [choice], with_read_as(note, choice, inferred)
             if review.kind == "not_done" and answers == ["coder"] and (req.model or req.effort):
                 self._apply_owner_model(number, req.model, req.effort)  # #1066: only the `coder` choice reads them
+            if review.picks is not None and review.picks.state != "sent":  # #1473: a one-step answer is "not measured"
+                blind_pick.mark_unmeasured(review, answers, source, now_iso())
             review.answers, review.note = answers, note
             if req.web_choices:  # #713: validated here so a stale screen is a 422, applied when the run goes on
                 web_req.validate_choices(record, req.web_choices)
@@ -3566,6 +3569,53 @@ class Runtime:
         await asyncio.to_thread(file_decisions, self._exec_env(), record, step)  # the person's choice goes to the brain
         self._wake.set()
         return summarize(record)
+
+    def picks_review(self, number: int) -> tuple[Any, Any]:
+        """(run, step) of the waiting questions review that has an answer round (#1473). `NotWaiting`; LookupError: no round."""
+        record, step = self._waiting_run(number)
+        if step.review.picks is None:
+            raise LookupError("this question has no answer round")
+        return record, step
+
+    async def answer_picks(
+        self, number: int, op: str, body: dict[str, Any], *, source: Literal["ui", "github", "manager", "telegram", "cli"] = "ui",
+    ) -> StepReview:
+        """One write of an answer round (#1473), under the issue's guard: `first`, `reveal`, `assistant`, `final`,
+        `not-in-question`, `ask-again`. `blind_pick.PickError` for a stale or refused write (the first writer wins), NotWaiting.
+        When the picks are settled the run gets exactly the final picks, through the one answer path. Returns the review."""
+        if self._external is not None:
+            raise ValueError("another mifal process runs this repo; use it")
+        send: list[str] | None = None
+        async with self.issue_guard(number):
+            record, step = self.picks_review(number)
+            review, now = step.review, now_iso()
+            rno = int(body.get("round", 0))
+            pairs = [(str(p.get("question", "")), p.get("option"), p.get("text")) for p in body.get("picks") or []]
+            if op == "first":
+                if blind_pick.put_first(review, rno, pairs, now, source=source) == "send":
+                    send = blind_pick.answers(review)
+            elif op == "reveal":
+                blind_pick.reveal(review, rno, str(body.get("question", "")), body.get("reason"), now)
+            elif op == "assistant":
+                blind_pick.lock_assistant(review, rno, body.get("picks"), bool(body.get("no_pick")), now)
+            elif op == "final":
+                send = blind_pick.put_final(review, rno, pairs, now)
+            elif op == "not-in-question":
+                blind_pick.not_in_question(review, rno, str(body.get("question", "")))
+            elif op == "ask-again":
+                blind_pick.ask_again(review, rno, str(body.get("question", "")), str(body.get("fact", "")), now)
+            else:
+                raise ValueError(f"unknown picks step {op!r}")
+            if review.note == "" and body.get("note"):
+                review.note = str(body["note"]).strip()
+            self._write_review(record, step)
+            save_record(self.paths, record)
+            self.index.upsert(record)
+            self.bus.run(record.ticket, record.seq)
+            self.bus.step(record.ticket, record.seq, step.id)
+        if send is not None:
+            await self.answer_review(number, AnswerReviewRequest(answers=send, note=review.note), source=source if source in ("ui", "github", "manager") else "ui")
+        return review
 
     def waiting_review_kind(self, number: int) -> str | None:
         """The kind of the User review the issue's run waits at (None: it waits at none)."""

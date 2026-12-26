@@ -39,7 +39,12 @@ PARTS_TEXT = (
     "- reversible: true when it is easy to change later; `change_note` says why "
     f"(at most {CHANGE_NOTE_MAX}; required when it is hard to change).\n"
     f"- recommended: the id of your pick, and `recommended_why`, the reason (at most {PICK_WHY_MAX}). The pick is only "
-    "shown last and apart from the answers."
+    "shown last and apart from the answers, and only after the owner has answered. Before you write it, check what could "
+    "decide the question (the order of the tickets, what waits for what, what can be undone) and put it into the question, "
+    "also what speaks against your pick. Every fact in `recommended_why` goes in `recommended_facts` as {claim, part, quote}: "
+    "`claim` is a piece of the reason, `part` the part of the question that holds the fact (where_we_are, what, why_matters, "
+    "question, change_note or options) and `quote` a piece of that part. A fact that is not in the question is added to it, "
+    "or left out of the reason."
 )
 
 
@@ -98,7 +103,50 @@ def problems(q: PlannerQuestion) -> list[str]:
         out.append("recommended_why is missing")
     elif (m := _over(q.recommended_why, PICK_WHY_MAX, "recommended_why")):
         out.append(m)
+    out += fact_problems(q)
     return out
+
+
+FACT_PARTS = ("where_we_are", "what", "why_matters", "question", "change_note", "options")
+
+
+def _part_text(q: PlannerQuestion, part: str) -> str | None:
+    """The text of the named part of a question the owner reads (None: not a part)."""
+    if part == "options":
+        return "\n".join(f"{o.label}\n{o.you_get}\n{o.catch}" for o in q.options)
+    return getattr(q, part) if part in FACT_PARTS else None
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def fact_problems(q: PlannerQuestion) -> list[str]:
+    """#1473: every fact the reason of the pick uses must stand in the question the owner reads. Each marked fact names the
+    part and quotes it; a claim that is not in `recommended_why`, a quote that is not in the part, or a part that does not
+    exist is a problem (one line each, starting with "fact:")."""
+    out: list[str] = []
+    why = _norm(q.recommended_why)
+    for i, f in enumerate(q.recommended_facts, 1):
+        who = f"fact: fact {i}"
+        if not f.claim.strip() or _norm(f.claim) not in why:
+            out.append(f"{who}: its claim is not a piece of recommended_why")
+            continue
+        text = _part_text(q, f.part.strip())
+        if text is None:
+            out.append(f"{who}: part must be one of {', '.join(FACT_PARTS)}")
+        elif not f.quote.strip() or _norm(f.quote) not in _norm(text):
+            out.append(f'{who}: "{f.claim.strip()[:40]}" is not in the {f.part.strip()} of the question; add it there, or leave it out of recommended_why')
+    return out
+
+
+def drop_unproven(questions: list[PlannerQuestion]) -> list[PlannerQuestion]:
+    """After the one repair: a question whose facts are still not in it loses `recommended_why` and its facts. The pick stays
+    (the Planner's pick is still its pick; only the try to convince is left out, #1473)."""
+    return [
+        q.model_copy(update={"recommended_why": "", "recommended_facts": []}) if fact_problems(q) else q
+        for q in questions
+    ]
 
 
 # ---- the text, in order ----------------------------------------------------------------------------------------
@@ -119,16 +167,16 @@ def change_line(q: PlannerQuestion) -> str:
     return f"Hard to change later, because {re.sub(r'^because\s+', '', note, flags=re.I)}." if note else "Hard to change later."
 
 
-def pick_line(q: PlannerQuestion) -> str:
+def pick_line(q: PlannerQuestion, *, blind: bool = False) -> str:
     """"mifal would pick: LABEL, because WHY." ("" when there is no recommendation)."""
     pick = recommended_option(q)
-    if pick is None:
+    if pick is None or blind:  # #1473: answer first, no pick before the owner's
         return ""
     why = re.sub(r"^because\s+", "", q.recommended_why.strip(), flags=re.I).rstrip(".")
     return f"mifal would pick: {pick.label.strip()}, because {why}." if why else f"mifal would pick: {pick.label.strip()}."
 
 
-def lines(q: PlannerQuestion, *, skip: tuple[str, ...] | list[str] = ()) -> list[str]:
+def lines(q: PlannerQuestion, *, skip: tuple[str, ...] | list[str] = (), blind: bool = False) -> list[str]:
     """The parts as plain text lines, in order. `skip` leaves out parts by name (`DROP_ORDER`)."""
     out: list[str] = []
     for key, head, text in (("where", "Where we are", q.where_we_are), ("what", "What", q.what), ("why", "Why it matters", q.why_matters)):
@@ -145,12 +193,12 @@ def lines(q: PlannerQuestion, *, skip: tuple[str, ...] | list[str] = ()) -> list
             out.append(f"  {o.description.strip()}")
     if "change" not in skip and (c := change_line(q)):
         out.append(c)
-    if (p := pick_line(q)):
+    if (p := pick_line(q, blind=blind)):
         out.append(p)
     return out
 
 
-def markdown(q: PlannerQuestion, *, skip: tuple[str, ...] | list[str] = ()) -> str:
+def markdown(q: PlannerQuestion, *, skip: tuple[str, ...] | list[str] = (), blind: bool = False) -> str:
     """The same as `lines`, with bold headings, for GitHub and Telegram."""
     out: list[str] = []
     for key, head, text in (("where", "Where we are", q.where_we_are), ("what", "What", q.what), ("why", "Why it matters", q.why_matters)):
@@ -165,7 +213,7 @@ def markdown(q: PlannerQuestion, *, skip: tuple[str, ...] | list[str] = ()) -> s
             out.append(f"  The catch: {_sentence(o.catch)}")
     if "change" not in skip and (c := change_line(q)):
         out += ["", c]
-    if (p := pick_line(q)):
+    if (p := pick_line(q, blind=blind)):
         out += ["", p]
     return "\n".join(out).strip()
 

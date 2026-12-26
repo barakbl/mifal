@@ -256,6 +256,9 @@ def review_lines(step: dict[str, Any], indent: str = "  ") -> list[str]:
             lines.append(f"{indent}the Coder says: {_one_line(review['coder_says'], 400)}")
         lines.append(f"{indent}answers: accept (needs --note), again, ticket_changed, stop")
     items = review.get("question_items") or []
+    picks = review.get("picks") or None
+    if picks and picks.get("state") != "sent" and review.get("questions"):  # #1473: answer first
+        lines.append(f"{indent}answer first: no pick is shown. mifal issue pick N (your own pick first), then mifal issue answer N -a ...")
     for i, q in enumerate(review.get("questions") or [], 1):
         shaped = _shaped_question(items[i - 1]) if i - 1 < len(items) else None
         if shaped is None:

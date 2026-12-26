@@ -153,3 +153,10 @@ by time (`shared_calc.py`; `refresh_attention` uses the same two).
 After a start the repos do their first GitHub sync two at a time (`runtime/first_sync.py`): a repo with a run to resume
 goes first, "Sync now" never waits, and a slow or failing sync gives its place back after 60 s. When all first syncs are
 done the log has one line, `first syncs done in N.Ns since the start (M repos)`.
+
+
+## Questions with answer first (issue #1473)
+
+With `answer_first` on, the Inbox shows a waiting question without mifal's pick (no star, the stored random order). When the
+first picks are kept and the owner has not seen the second screen, the item says "Look at mifal's picks". Nothing is sent by a
+timer. Telegram has a button "Not sure, show me" per question and a second message with Keep mine / Switch (docs/chat.md).

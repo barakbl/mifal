@@ -257,3 +257,12 @@ request and sends nothing; `--json` prints `{schema, ok, ticket, seq, status}`. 
 ## `mifal issue rebase` (issue #1489)
 
 `mifal issue rebase N [--dry-run] [--json]` repairs a stacked ticket's PR whose blocker merged as a squash: it drops the commits the PR still carries from that blocker, rebases the PR's own commits onto the base branch, runs the tests of the changed files when they run here, pushes with a lease and retargets the PR. It names the case (`carried_from_merged`, `blocker_not_merged`, `nothing_carried`) and the dropped commits. `--dry-run` asks the server (read only) and prints the same without pushing. Exit 5 (nothing pushed) while the run is active, with no open PR, on a conflict (the files are named) or when the tests fail. A failed or cancelled latest run is resumed. Refused inside a mifal agent. The board card shows the same action ("Rebase onto main") for a PR in this state.
+
+
+## Answer first (issue #1473)
+
+`mifal issue pick N -a ID --why TEXT [--catch OPTION=TEXT] | --no-pick | --ask-again FACT` locks the assistant's own pick before
+the owner answers; `mifal issue answer N -a ...` then stores the owner's first picks and prints every voice's pick; `mifal issue
+answer N --final [-a ...]` sends the final ones. `--not-sure Q [--reason unclear|cant_choose|dont_care]` shows mifal's pick
+before an answer. `answer --final` with no round, or before the picks were shown, is the old one-step answer, stored as not
+measured. All are refused inside a mifal agent. See docs/autonomy.md, "Answer first".

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from .agents import Overlap, RepairOutput, Risk
 from .checks import CheckSource, FailureCategory, StepFailureCategory, WaitingOn
 from .decisions import PlannerQuestion
+from .picks import AnswerRound
 from .common import AgentRole, Effort, ProfileStatus, ReviewKind, StepStatus, TokenUsage, Verdict
 from .run_origin import StepOriginFields
 from .stubs import Handoff, RoundNotes, Stub  # noqa: F401 - re-exported for `.runs.Stub`
@@ -63,6 +64,8 @@ class StepReview(WebReviewState):
     comment_id: int | None = None  # the GitHub issue comment that asks
     comment_at: str | None = None
     answers: list[str] = Field(default_factory=list)  # one per question ("" = skipped)
+    #: #1473: the answer round when "answer first" is on for the repo; None = recommended first, as before
+    picks: AnswerRound | None = None
     note: str = ""
     answered_at: str | None = None
     answered_by: str | None = None  # GitHub login; None for an answer in mifal or by the manager (see answer_source)

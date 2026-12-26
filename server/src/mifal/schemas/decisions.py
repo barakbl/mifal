@@ -23,6 +23,14 @@ class QuestionOption(BaseModel):
 MIN_OPTIONS, MAX_OPTIONS = 2, 4
 
 
+class PickFact(BaseModel):
+    """#1473: one fact of `recommended_why`, marked with the part of the question where the owner can read it."""
+
+    claim: str = ""  # a piece of recommended_why
+    part: str = ""  # where_we_are, what, why_matters, question, change_note or options
+    quote: str = ""  # a piece of that part (of an option: its label, you_get or catch) that holds the fact
+
+
 class PlannerQuestion(BaseModel):
     """A question of the Planner for the owner (issue #622): 2 to 4 options and a recommended one; free text is
     always allowed too. An old plain-string question loads with `options=[]` and renders as free text."""
@@ -38,6 +46,8 @@ class PlannerQuestion(BaseModel):
     recommended_why: str = ""
     reversible: bool | None = None  # None = not known
     change_note: str = ""
+    #: #1473: each fact the reason uses, with where the question holds it (checked in `question_shape.problems`)
+    recommended_facts: list[PickFact] = Field(default_factory=list)
     about: str = ""  # set by mifal: the decision's title or the ticket's own words; matches a reply, never shown as the question
 
     @model_validator(mode="before")

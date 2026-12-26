@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from . import blind_pick
 from . import run_chat as rc
 from .db import ManagerProblemRow
 from .runtime.manager import actions, agent, levels, store
@@ -75,6 +76,8 @@ def build_context(ctx: RepoContext, row: ManagerProblemRow, redactor: Any) -> st
     """The analysis, the options and the events of the problem, then the manager's own brief (ticket, run, CI, board)."""
     event = store.get_event(ctx.engine, row.last_decision_id)
     data = store.data_of(event) if event is not None else {}
+    if row.ticket is not None and ctx.runtime is not None:  # #1473: no recommendation before the owner's pick
+        data = blind_pick.manager_data(data, row.summary, ctx.runtime.index.latest_for_issue(row.ticket))
     lines = [f"# Discussion of problem {row.key}: {row.kind}" + (f" on #{row.ticket}" if row.ticket is not None else ""), "",
              f"State: {row.state}", f"Summary: {row.summary}", "", "## The manager's analysis", "",
              str(data.get("analysis") or "(none yet)"), "", "## The options it offered", ""]

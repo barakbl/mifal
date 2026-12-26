@@ -20,7 +20,7 @@ from sqlmodel import Session, col, select
 
 from .runtime.states import is_failed_or_interrupted
 from . import merge_manager as mm
-from . import merge_hold, risk_diff
+from . import blind_pick, merge_hold, risk_diff
 from .board import _merge_summary, _stale_merge
 from .db import ChallengeRow, IssueRow, RunRow, SettingRow
 from .runtime import integration
@@ -380,6 +380,7 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
     kind: Literal["question", "environment"] = "question"
     summary = f"Run {run.seq} waits for your answer"
     questions: list[Any] = []
+    look_at_picks = False
     try:
         record = index.load(run.ticket, run.seq)
     except (FileNotFoundError, ValueError):
@@ -391,7 +392,10 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
         if step is not None:
             review_kind = step.review.kind if step.review is not None else None
             if review_kind == "questions" and step.review is not None:
-                questions = list(step.review.question_items)  # #1474: the Inbox shows them
+                shown = blind_pick.redact_review(step.review, page=False) or step.review  # #1473: no pick before the owner's
+                questions = list(shown.question_items)  # #1474: the Inbox shows them
+                if step.review.picks is not None and step.review.picks.state == "compare":
+                    look_at_picks = True
             if review_kind in ("web_access", "more_time"):
                 return None
             if step.node_name == "Environment problem" or review_kind == "environment":
@@ -400,6 +404,8 @@ def _question(index: RunIndex, run: RunRow, base: dict[str, Any], link: str) -> 
             else:
                 phrase = _REVIEW_PHRASE.get(review_kind or "")
                 summary = f'Run {run.seq} waits for you at "{step.node_name}"' + (f": {phrase}" if phrase else "")
+                if look_at_picks:  # #1473: the first picks are kept; the run waits for the second screen
+                    summary = f"Run {run.seq}: Look at mifal's picks"
     return AttentionItem(
         id=_id(kind, base["repo"], base["issue_number"], run.seq, step_id), kind=kind, since=since, summary=summary,
         action="answer" if kind == "question" else "fix_environment", link=link, questions=questions, **base,
@@ -833,6 +839,8 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
     for row in rows:
         event = store.get_event(ctx.engine, row.last_decision_id)
         data = store.data_of(event) if event is not None else {}
+        if row.kind in REVIEW_KINDS and row.ticket is not None and ctx.runtime is not None:  # #1473: no recommendation before the owner's pick
+            data = blind_pick.manager_data(data, row.summary, ctx.runtime.index.latest_for_issue(row.ticket))
         options = data.get("options")
         if row.kind in store.TEXT_KINDS:  # the daily digest, a finished watch: only text, the owner dismisses it
             keys.add(row.key)

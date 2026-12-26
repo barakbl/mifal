@@ -165,6 +165,40 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
       await route.fulfill({ json: labTicketPlans(Number(new URL(route.request().url()).pathname.split('/').pop())) })
     })
   }
+  if (pattern === '/dashboard') {
+    // #1473: the two question blocks with numbers and lists (the fake seed has no answered question round, so the real answer is the "too early" one)
+    const row = (n: number) => ({ repo: 'alpha', ticket: String(70 + n), seq: 1, question_id: 'q1', question: `Phone audit question ${n}: ${LONG.slice(0, 70)}`, answers: ['Count it as a result', 'Try once more, then count it', LONG.slice(0, 60)], reason: n % 2 ? 'unclear' : null, first: 'Count it as a result', final: 'Try once more, then count it' })
+    const some = (n: number) => ({ count: n, items: Array.from({ length: Math.min(n, 2) }, (_, i) => row(i + 1)) })
+    await page.route((u) => u.pathname === '/api/dashboard/questions', (route) => route.fulfill({
+      json: {
+        recommendations: {
+          too_early: false, measured: 25, same_as_mifal: some(20), random_share: 0.333, before: { count: 41, total: 46, marked: "answered with mifal's pick shown first" },
+          mifal_changed_mind: some(2), assistant_changed_mind: some(1), kept_different: some(3),
+          who_differed: { only_owner: some(2), only_mifal: some(1), only_assistant: some(1), all: some(1) }, not_counted: some(1),
+        },
+        clarity: {
+          too_early: false, asked: 25, sentence: 'Most often it was hard because the question was not clear: the questions need clearer words.',
+          not_sure: { ...some(5), share: 0.2, per_week: [{ week: '2026-W51', ...some(2) }, { week: '2026-W52', ...some(3) }] },
+          reasons: { unclear: some(3), cant_choose: some(1), dont_care: some(0), not_given: some(1) }, own_words: some(2), not_counted: some(1),
+          by_shape: { old: { questions: some(4), not_sure: some(1), own_words: some(0) }, new: { questions: some(21), not_sure: some(4), own_words: some(2) } },
+        },
+      },
+    }))
+  }
+  if (pattern === '/r/:repo/runs/:ticket/:seq') {
+    // #1473: the waiting question has an answer round (the fake repo has the setting off): the options in a stored order, no pick
+    await page.route((u) => /\/api\/repos\/alpha\/runs\/\d+\/1\/steps\/[^/]+$/.test(u.pathname), async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const res = await route.fetch()
+      const body = (await res.json()) as { review?: { kind: string; answered_at: string | null; question_items?: { id: string; recommended: string | null; recommended_why: string; options: { id: string }[] }[]; picks?: unknown } }
+      if (body.review?.kind === 'questions' && !body.review.answered_at && body.review.question_items?.length) {
+        const items = body.review.question_items
+        for (const q of items) { q.recommended = null; q.recommended_why = ''; q.options.reverse() }
+        body.review.picks = { round: 1, state: 'first', assistant_state: 'open', measured: true, questions: items.map((q) => ({ id: q.id, order: q.options.map((o) => o.id), not_sure: false, reason: null, first: null })) }
+      }
+      await route.fulfill({ response: res, json: body })
+    })
+  }
   if (pattern === '/r/:repo/daily') {
     // "Since last daily: 4 merged · 1 failed · …": the recap line with its "·" separators (the #729 wrap case)
     await page.route((u) => u.pathname === '/api/repos/alpha/dailies/preview', async (route) => {

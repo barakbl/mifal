@@ -29,6 +29,7 @@ commands:
   issue status         Print the latest run of an issue: status, steps and, when waiting, the review's questions.
   issue watch          Print one line per change of the issue's run until it ends (exit 0 succeeded, 1 failed/cancelled).
   issue answer         Answer the User review a run waits at.
+  issue pick           Lock your own pick before the owner answers (the third voice of a question).
   issue extend         Give the step a run waits at more time, or stop it.
   issue close          Close the review a run waits at ("nothing to do") and the issue.
   issue cancel         Cancel the issue's active run.
@@ -513,23 +514,52 @@ example: mifal issue watch 42 --trace
 ## mifal issue answer
 
 ```text
-mifal issue answer N [-a ANSWER] [--note NOTE] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+mifal issue answer N [-a ANSWER] [--note NOTE] [--final] [--not-sure QUESTION] [--reason REASON] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
 Answer the User review a run waits at.
 args:
   N  int, required  Issue number.
 options:
-  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop.
+  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. With answer first on, the first answer stores the owner's first picks and shows the picks; send the final ones with --final.
   --note        str              A note for the run.
+  --final                        Send the answers now. After the picks were shown: the final picks (no -a = keep the first ones). In a script: one step, stored as not measured.
+  --not-sure    str              The owner is not sure about this question (q1, q2, ...): show mifal's pick before the answer. Stored as not sure.
+  --reason      str              With --not-sure, what made it hard: unclear (I don't understand the question), cant_choose (I understand it, but can't choose), dont_care (it doesn't matter to me).
   --dry-run                      Print what it would do and change nothing.
   -r, --repo    str              Repo id (default: the registered repo containing the current directory).
   --url         str              Server URL (default: http://127.0.0.1:<port from the global settings>).
   --home        path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
   --json                         Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
-output: one text line; --json: {schema, ok, ticket, seq, status}
+output: one text line; --json: {schema, ok, ticket, seq, status}; with an answer round (--not-sure, or first picks): the picks of mifal and the assistant as text, --json {schema, ok, round{round, state, questions[]}}
 exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)
-changes: the running server: answers the User review the run waits at
+changes: the running server: answers the User review the run waits at; with answer first on, stores your first picks, then the final ones
 needs: mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)
 example: mifal issue answer 42 -a "yes" --note "ok"
+```
+
+## mifal issue pick
+
+```text
+mifal issue pick N [-a ANSWER] [--why WHY] [--catch OPTION=TEXT] [--no-pick] [--ask-again FACT] [--question QUESTION] [--dry-run] [-r REPO] [--url URL] [--home PATH] [--json]
+Lock your own pick before the owner answers (the third voice of a question).
+args:
+  N  int, required  Issue number.
+options:
+  -a, --answer  str, repeatable  Your pick, one per question in order: an answer's id or label.
+  --why         str, repeatable  Why, one per question in order (one --why serves all).
+  --catch       str, repeatable  The catch of an answer if the owner picks it instead of yours (repeatable; locked with your pick).
+  --no-pick                      You give no pick. Needed before you may read the owner's first picks.
+  --ask-again   str              A fact the question did not hold, found after the owner answered: asks the question again with the fact in it. Never use it to convince.
+  --question    str              The question (q1, q2, ...): with --ask-again the one to ask again (default the only one); with -a, lock a pick for only this one (a re-asked question).
+  --dry-run                      Print what it would do and change nothing.
+  -r, --repo    str              Repo id (default: the registered repo containing the current directory).
+  --url         str              Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home        path             mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json                         Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: when it was locked, then mifal's pick per question (the only place that says it before the owner's first pick); --json: {schema, ok, round{...}}
+exit: 0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused (not waiting, no round, already locked)
+changes: the running server: locks the assistant's own pick for each question of the waiting round (once), or says it gives none, or asks one question again with a new fact
+needs: mifal serve running, a run waiting at questions with answer first on; a person's assistant (refused inside a mifal agent)
+example: mifal issue pick 42 -a b --why "It can be undone." --catch a="Needs a migration."
 ```
 
 ## mifal issue extend
