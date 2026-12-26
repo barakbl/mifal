@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { TOGGLES_DIR, e2eConfig } from './e2e-config.ts'
+import { TOGGLES_DIR, VIEWER, e2eConfig } from './e2e-config.ts'
 
 // Ports and folders (#1348): a run's own block (MIFAL_PORT_BASE, MIFAL_TEST_TMP) or the phone shots' (PHONE_AUDIT_PORT /
 // PHONE_AUDIT_ROOT, docs/phone-audit.md), so the e2e suite never collides with another run; see e2e-config.ts.
@@ -118,12 +118,13 @@ function fakeState(r: E2ERepo, titles: [string, string, string[]][]) {
     const ts = new Date(t.getTime() + (i < 16 ? i * 5 : i - 30) * 3600 * 1000).toISOString()
     return {
       number: i + 1, title, body, state: 'open', url: `https://github.com/${r.slug}/issues/${i + 1}`,
-      author: ['octocat', 'dana', 'sam'][i % 3], labels, assignees: i % 4 === 0 ? ['dana'] : [],
+      author: VIEWER, // the account mifal runs as: a ticket of another author asks for the owner's OK (docs/security.md)
+      labels, assignees: i % 4 === 0 ? ['dana'] : [],
       comments_count: 0, created_at: ts, updated_at: ts, comments: [],
     }
   })
   return {
-    repo: { owner: r.owner, name: r.repoName, default_branch: 'main', viewer_login: 'mifal-bot', url: `https://github.com/${r.slug}` },
+    repo: { owner: r.owner, name: r.repoName, default_branch: 'main', viewer_login: VIEWER, url: `https://github.com/${r.slug}` },
     issues, labels: {}, prs: [], reviews: {}, review_comments: {}, next_id: 1000, calls: [],
     // alpha's #16 (Drop Node 18 support) is blocked by #12 (Upgrade the linter)
     blocked_by: r === ALPHA ? { 16: [12] } : {},

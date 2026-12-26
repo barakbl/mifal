@@ -84,6 +84,17 @@ _PROD_REACH_RE = re.compile(
     re.IGNORECASE,
 )
 _PROD_DENIAL = ".mifal/prod/ and .mifal/sandbox/ are private to the operator; agents cannot read or write them."
+_OWNER_KEY_RE = re.compile(r"owner\.key", re.IGNORECASE)
+_OWNER_KEY_DENIAL = "owner.key is the owner's key of mifal (docs/security.md); agents cannot read, write or print it."
+# `tailscale serve status` prints the secret path of mifal's entry, and `ps` shows it on the command line of `tailscale serve`
+_CMD_START = r"(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\S*/)?"
+_TAILSCALE_RE = re.compile(
+    _CMD_START + r"tailscale\s+(?:-\S+\s+)*(?:serve|status|funnel)\b"
+    + "|" + _CMD_START + r"ps\s+(?:-\S+\s+)*(?:[a-z]*aux[a-z]*|-[a-z]*[ef][a-z]*)(?![\w-])"
+    + "|" + _CMD_START + r"ps\s+[a-z]*aux[a-z]*\b",
+    re.IGNORECASE,
+)
+_TAILSCALE_DENIAL = "tailscale and the process list show the secret path of mifal's phone entry (docs/security.md); agents cannot run them."
 _AUTH_HINT_RE = re.compile(r"authenticat|api key|\blog ?in\b|unauthorized|credentials", re.IGNORECASE)
 
 CLI_MISSING_MESSAGE = (
@@ -222,6 +233,8 @@ def path_denial(
         resolved = (p if p.is_absolute() else root / p).resolve()
         if _is_prod_path(resolved):
             return f"{tool_name} path {raw!r}: {_PROD_DENIAL}"
+        if resolved.name.lower() == "owner.key":
+            return f"{tool_name} path {raw!r}: {_OWNER_KEY_DENIAL}"
         if allowed is not None:
             if resolved == allowed and tool_name in (*_PLAN_WRITE_TOOLS, "Read"):
                 continue
@@ -651,6 +664,10 @@ def bash_check(
     if reason:
         return reason, None
     scrubbed = strip_quoted_heredocs(command)
+    if _OWNER_KEY_RE.search(command):
+        return _OWNER_KEY_DENIAL, None
+    if _TAILSCALE_RE.search(scrubbed):
+        return _TAILSCALE_DENIAL, None
     if cwd is not None:  # the agent's own worktree lives under .mifal/: `cd <cwd>` is fine, so it reads as "."
         for form in sorted({str(cwd), str(cwd.resolve())}, key=len, reverse=True):
             scrubbed = scrubbed.replace(form, ".")

@@ -134,3 +134,19 @@ class SuggestionRow(SQLModel, table=True):
     on_time: bool | None = None
     #: the ugly lines of the applied option, kept when the row ends `failed` or `undone` (JSON list)
     ugly_json: str = "[]"
+
+
+class TicketOkRow(SQLModel, table=True):
+    """The text of another author's ticket that the owner said OK to (docs/security.md). Every run reads this text, never the
+    live one, until the owner answers a change. `refused_sha`: the owner chose to go on with the old text for that change."""
+
+    __tablename__ = "ticket_ok"
+
+    number: int = Field(primary_key=True)
+    author: str | None = None
+    title: str = ""
+    body: str = ""
+    sha: str = ""
+    ok_at: datetime = Field(default_factory=utcnow)
+    ok_by: str = "owner"
+    refused_sha: str | None = None

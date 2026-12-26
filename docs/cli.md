@@ -158,6 +158,13 @@ The write commands (`triage set/apply/undo`) are refused inside a mifal agent (`
 
 `server/src/mifal/cli_safe.py` holds these rules; `server/tests/test_cli_noninteractive.py` tests them.
 
+## The owner key (#1471)
+
+`mifal open` connects your browser as the owner: it prints a link that works once, for 5 minutes (`--print` only prints,
+`--url` makes it for another address, `--dry-run` shows what it would do). It is refused inside a mifal agent (exit 5). The CLI
+signs its own writing calls with `<home>/owner.key`, so run it with the same `--home` as `mifal serve`; a refused call prints
+`error: the server did not accept the owner key of this home. next: ...` (exit 5). See `docs/security.md`.
+
 ## Colour
 
 Output is coloured only on a terminal. It is plain when stdout is a pipe or a file, when `NO_COLOR` is set

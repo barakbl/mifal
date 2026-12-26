@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { ALPHA, type E2ERepo } from './global-setup'
+import { VIEWER } from './e2e-config'
 
 /** Repo-scoped API prefix (alpha unless given). */
 export const api = (repo = 'alpha') => `/api/repos/${repo}`
@@ -199,15 +200,15 @@ export function editFakeGithub(change: Partial<FakeState>, repo: E2ERepo = ALPHA
   execFileSync('python3', ['-I', '-c', EDIT, repo.fakeGithub, JSON.stringify(change)], { stdio: ['ignore', 'ignore', 'inherit'] })
 }
 
-export interface NewFakeIssue { number: number; title: string; labels?: string[] }
+export interface NewFakeIssue { number: number; title: string; labels?: string[]; /** default: the account mifal runs as (the owner) */ author?: string }
 
 /** Add issues to the fake GitHub in one write (picked up on the next 1 s sync). */
 export function addFakeIssues(issues: NewFakeIssue[], repo: E2ERepo = ALPHA): void {
   const now = new Date().toISOString()
   editFakeGithub({
-    issues: issues.map(({ number, title, labels = [] }) => ({
+    issues: issues.map(({ number, title, labels = [], author = VIEWER }) => ({
       number, title, body: `${title}\n\nAdded by an e2e test.`, state: 'open', url: `https://github.com/${repo.slug}/issues/${number}`,
-      author: 'octocat', labels, assignees: [], comments_count: 0, created_at: now, updated_at: now, comments: [],
+      author, labels, assignees: [], comments_count: 0, created_at: now, updated_at: now, comments: [],
     })),
   }, repo)
 }

@@ -49,6 +49,7 @@ from .ideas import IdeaNoteRow as IdeaNoteRow
 from .ideas import IdeaReviewRow as IdeaReviewRow
 from .ideas import IdeaRow as IdeaRow
 from .issues import IssueRow as IssueRow
+from .issues import TicketOkRow as TicketOkRow
 from .issues import SuggestionRow as SuggestionRow
 from .issues import TriageRow as TriageRow
 from .lab import LabEventRow as LabEventRow

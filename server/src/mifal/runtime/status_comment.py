@@ -208,6 +208,7 @@ _REVIEW_HEADINGS = {
     "approval": "mifal is waiting for your review",
     "environment": "mifal hit an environment problem and needs your help",
     "ticket_changed": "the ticket changed while it ran",
+    "text_changed": "the text of the ticket changed after the owner's OK",
     "overlap": "another ticket already does part of this one",
     "not_done": "it looks like nothing was fixed",
     "screenshots": "the design screenshots could not be taken",
@@ -223,6 +224,7 @@ _REVIEW_HEADINGS = {
 _REVIEW_FOOTERS = {
     "more_time": "Give it more time in mifal, or run `mifal issue extend <number> --minutes 60`. "
                  "A reply on GitHub does not give it time.",
+    "text_changed": "Only the owner decides this, in mifal. A reply on GitHub does not count.",
 }
 
 

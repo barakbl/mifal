@@ -146,7 +146,8 @@ from .baseline import BASELINE_TICKET
 from .base_compare import JUNIT_ENV, JUNIT_FILE, compare, failed_ids, usable_base_ids
 from .envcheck import classify_base, classify_failure
 from .bus import Bus
-from . import layout_spec, no_change as no_change_mod, origin, spec_review, spec_shots
+from . import layout_spec, no_change as no_change_mod, origin, spec_review, spec_shots, text_changed as text_changed_mod
+from .. import ticket_ok
 from ..schemas.run_origin import RerunReason, RunActor, StepRerun
 from .coder_tip import real_model
 from . import web_access as web_access_mod
@@ -1129,6 +1130,9 @@ class RunExecutor(StepTimeMixin):
                 continue
             if review.web_choices:  # the hosts on the plan screen
                 self._apply_web_choices(review)
+            if review.kind == "text_changed":  # the new text, the old text, or stop (docs/security.md)
+                await self._answer_text_changed(step, review)
+                continue
             if review.kind == "ticket_changed":  # the held reviewers go on, or the planner starts again
                 self._answer_ticket_changed(step, review)
                 continue
@@ -1326,6 +1330,9 @@ class RunExecutor(StepTimeMixin):
             change = await self._issue_gate()
         acts, r.frontier = list(r.frontier), []
         acts = await self._main_conflict_first(acts)
+        if await self._held_for_text_changed(acts):  # another author's ticket changed after the OK: nothing starts
+            self._save()
+            return
         held = await self._held_for_criteria(acts, change)
         held += await self._held_for_overlap([a for a in acts if not any(a is h for h in held)])
         held += await self._held_for_screenshots([a for a in acts if not any(a is h for h in held)])
@@ -1503,6 +1510,7 @@ class RunExecutor(StepTimeMixin):
         self._issue_checked_at = now
         try:
             detail = await asyncio.to_thread(hub.get_issue, r.issue.number)
+            detail = ticket_ok.pinned(env.engine, detail)  # another author's text stays the one the owner said OK to
             text = project_redactor(env.project).text(detail.model_dump_json(indent=1))
             fresh = GhIssueDetail.model_validate_json(text)
         except (GitHubError, ValueError) as exc:
@@ -1518,6 +1526,76 @@ class RunExecutor(StepTimeMixin):
             log.warning("could not save the changed issue: %s", exc)
         self._event("info", "The issue changed during the run: the next steps see the new text")
         return render_change_md(change)
+
+    async def _held_for_text_changed(self, acts: list[Activation]) -> list[Activation]:
+        """Another author's ticket (it has a stored OK) whose title or body differs from the text the owner confirmed: hold
+        every activation and ask (docs/security.md). Read before any agent step; a text changed back, or only in spaces,
+        asks nothing. A ticket of the owner has no stored OK, so it costs no GitHub read. A GitHub failure goes on with the
+        stored text. Never fails the run."""
+        r, env, hub = self.record, self.env, self.env.ports.github
+        if (hub is None or r.issue is None or r.kind not in ("issue", "feedback") or not acts
+                or not any(self._agent_node(a) is not None for a in acts)):
+            return []
+        stored = await asyncio.to_thread(ticket_ok.get, env.engine, r.issue.number)
+        if stored is None:
+            return []
+        try:
+            fresh = await asyncio.to_thread(hub.get_issue, r.issue.number)
+        except (GitHubError, ValueError) as exc:
+            log.info("could not check the text of issue #%s: %s", r.issue.number, exc)
+            return []
+        live = ticket_ok.text_sha(fresh.title, fresh.body)
+        if live == stored.sha or live == stored.refused_sha:
+            return []
+        redact = project_redactor(env.project).text
+        step = self._new_step(
+            Activation(node_id=acts[0].node_id, parents=list(acts[0].parents)), ("review", "Ticket text changed", None, None)
+        )
+        review = StepReview(
+            kind="text_changed", target=live, held=[a.model_copy() for a in acts],
+            change_md=redact(text_changed_mod.change_md(stored.title, stored.body, fresh.title, fresh.body)),
+        )
+        self._event("info", f"The text of #{r.issue.number} changed after the OK: asking before the next step", step=step.id)
+        await self._wait_for_answer(step, review, render_review_md(review, None))
+        return list(acts)
+
+    async def _answer_text_changed(self, step: StepRecord, review: StepReview) -> None:
+        """new: the text as it is now becomes the confirmed one and the held steps go on, told what changed; old: they go
+        on with the confirmed text, and this change is not asked about again; stop: the run ends."""
+        r = self.record
+        choice = text_changed_mod.choice_of(review.answers[0] if review.answers else "")
+        if r.issue is None:
+            r.frontier.extend(review.held)
+            self._save()
+            return
+        number = r.issue.number
+        if choice == "stop":
+            step.status = "cancelled"  # a cancelled step is what a resume starts from (plan_resume); the held steps ask again
+            self._save()
+            raise RunFailure("cancelled", "Stopped by the person: the text of the ticket changed after the OK", step.id)
+        if choice == "new":
+            try:
+                fresh = await asyncio.to_thread(self.env.ports.github.get_issue, number)
+            except (GitHubError, ValueError) as exc:
+                log.info("could not read #%s to take its new text: %s", number, exc)
+                fresh = None
+            if fresh is not None and ticket_ok.text_sha(fresh.title, fresh.body) == review.target:
+                await asyncio.to_thread(ticket_ok.store, self.env.engine, fresh, "owner")
+                text = project_redactor(self.env.project).text(fresh.model_dump_json(indent=1))
+                self._issue = GhIssueDetail.model_validate_json(text)
+                atomic_write(self.paths.issue_json(r.ticket), text)
+                note = "The owner said OK to the new text of the ticket. What changed:\n\n" + review.change_md
+                for act in review.held:
+                    if (node := self._agent_node(act)) is not None:
+                        self._node_change[node.id] = note
+                self._event("info", "Going on with the new text of the ticket", step=step.id)
+            else:  # it changed again while the question waited: ask again with what it is now
+                self._event("info", "The text changed again while waiting: asking again", step=step.id)
+        else:
+            await asyncio.to_thread(ticket_ok.refuse, self.env.engine, number, review.target or "")
+            self._event("info", "Going on with the text the owner confirmed", step=step.id)
+        r.frontier.extend(review.held)
+        self._save()
 
     async def _held_for_criteria(self, acts: list[Activation], change: str) -> list[Activation]:
         """The acceptance criteria changed after the Coder started: hold the reviewers and ask (User review)."""
@@ -4687,7 +4765,7 @@ class RunExecutor(StepTimeMixin):
                 posted = await asyncio.to_thread(
                     gh.create_comment, r.issue.number, render_review_comment(r, step, content)
                 )
-                if review.kind != "more_time":  # #1405: a reply on GitHub never gives a step more time
+                if review.kind not in ("more_time", "text_changed"):  # #1405: a reply on GitHub never gives a step more time; text_changed is answered in mifal
                     review.comment_id = posted
                     review.comment_at = posted_at
             except GitHubError as exc:

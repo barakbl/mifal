@@ -16,6 +16,7 @@ commands:
   completion           Print the tab-completion script for a shell (zsh or fish); docs/cli.md has the install steps.
   tui                  Open the full-screen app: board, triage and merged tickets (needs `mifal serve` running).
   help                 Print the agent help of a command, or of every command with --all.
+  open                 Connect your browser to mifal as the owner.
   repo add             Register a repo (seeds <repo>/.mifal/ and starts exploring it unless --no-explore).
   repo list            List registered repos.
   repo remove          Unregister a repo (its files, including .mifal/, are left untouched).
@@ -282,6 +283,24 @@ changes: nothing (read-only)
 example: mifal help --all --markdown
 ```
 
+## mifal open
+
+```text
+mifal open [--print] [--dry-run] [--url URL] [--home PATH] [--json]
+Connect your browser to mifal as the owner.
+options:
+  --print          Only print the link; do not open the browser.
+  --dry-run        Print what it would do and change nothing.
+  --url      str   Server URL (default: http://127.0.0.1:<port from the global settings>).
+  --home     path  mifal home with the repo registry (default: $MIFAL_HOME or ~/.mifal).
+  --json           Print one JSON document (schema 1) instead of text; an error is {"error": {code, message, next}} on stdout.
+output: text: the link; --json: {schema, url, expires_at}
+exit: 0 ok, 3 mifal serve not reachable, 5 refused (inside a mifal agent, or the owner key is not accepted)
+changes: the server: makes a one-time code (5 minutes, one use); opens your browser at the link
+needs: mifal serve running; not inside a mifal agent
+example: mifal open --print
+```
+
 ## mifal repo add
 
 ```text
@@ -520,7 +539,7 @@ Answer the User review a run waits at.
 args:
   N  int, required  Issue number.
 options:
-  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. With answer first on, the first answer stores the owner's first picks and shows the picks; send the final ones with --final.
+  -a, --answer  str, repeatable  One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop. With answer first on, the first answer stores the owner's first picks and shows the picks; send the final ones with --final.
   --note        str              A note for the run.
   --final                        Send the answers now. After the picks were shown: the final picks (no -a = keep the first ones). In a script: one step, stored as not measured.
   --not-sure    str              The owner is not sure about this question (q1, q2, ...): show mifal's pick before the answer. Stored as not sure.

@@ -95,7 +95,7 @@ ProfileStatus = Literal["verified", "partial", "failed", "unverified"]
 RiskLevel = Literal["low", "medium", "high"]
 
 
-ReviewKind = Literal["questions", "verify", "approval", "environment", "ticket_changed", "overlap", "studio", "net", "not_done", "web_access", "screenshots", "no_change", "more_time"]  # more_time: #1405  # no_change: #1243; not_done: #710; environment: phase 6 §6; ticket_changed: #205; overlap: #206
+ReviewKind = Literal["questions", "verify", "approval", "environment", "ticket_changed", "overlap", "studio", "net", "not_done", "web_access", "screenshots", "no_change", "more_time", "text_changed"]  # text_changed: #1471; more_time: #1405  # no_change: #1243; not_done: #710; environment: phase 6 §6; ticket_changed: #205; overlap: #206
 
 
 class BoardColumn(BaseModel):

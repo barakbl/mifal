@@ -5,6 +5,7 @@ marks a re-export), so tickets that add names do not touch the same line; `.gita
 at the same place.
 """
 
+from .ticket_ok import WrittenBy as WrittenBy
 from .design_settings import DesignSettings as DesignSettings
 from .design_settings import DesignSettingsPatch as DesignSettingsPatch
 from .design_publish import DesignPublishRequest as DesignPublishRequest

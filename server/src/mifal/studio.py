@@ -19,6 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from . import ticket_ok
 from .config import Project
 from .design_brief import BRIEF_MARKER, DECIDED_HEADING, SURFACE_RE, add_to_section, keep_answers, parse_brief_markdown, remove_from_section, set_answer, with_has_ui
 from .runtime import design_state
@@ -111,13 +112,14 @@ def _parked_step(record: RunRecord) -> Any:
 class Studio:
     """The studio of one repo: jobs and budget of its parked design runs."""
 
-    def __init__(self, project: Project, index: RunIndex, agents: AgentRunner, bus: Any, github: Any = None) -> None:
+    def __init__(self, project: Project, index: RunIndex, agents: AgentRunner, bus: Any, github: Any = None, engine: Any = None) -> None:
         self.project = project
         self.paths = RuntimePaths(project)
         self.index = index
         self.agents = agents
         self.bus = bus
         self.github = github
+        self.engine = engine  # the repo's database: another author's text is read as the owner OK'd it (ticket_ok)
         self._bodies: dict[int, tuple[float, str]] = {}
 
     # -- reads ---------------------------------------------------------------------------------
@@ -142,7 +144,10 @@ class Studio:
         if cached is not None and time.monotonic() - cached[0] < ISSUE_BODY_TTL:
             return cached[1]
         try:
-            body = str(self.github.get_issue(number).body or "")[:ISSUE_BODY_MAX]
+            issue = self.github.get_issue(number)
+            if self.engine is not None:
+                issue = ticket_ok.agent_view(self.engine, self.github, issue)
+            body = str(issue.body or "")[:ISSUE_BODY_MAX]
         except Exception:  # noqa: BLE001 - the studio page works without the body
             log.warning("studio: the body of issue #%s could not be read", number, exc_info=True)
             return cached[1] if cached is not None else ""

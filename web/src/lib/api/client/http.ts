@@ -1,4 +1,6 @@
 // What every feature module of the API client uses: one typed fetch, and the address helpers.
+import { askToConnect, needsOwner } from '@/lib/owner-connect'
+
 export class HttpError extends Error {
   status: number
   /** parsed JSON body (e.g. ActivationError for a 422 on setActiveVersion) */
@@ -10,8 +12,24 @@ export class HttpError extends Error {
   }
 }
 
+const SAFE = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/** `fetch` for a call that may pass a gate. When the server answers 401 "only the owner can do this", the shared connect
+ * dialog opens, and the same request is sent once more after the person connected. If they close it, the 401 is returned
+ * as it is (so the caller rolls back). Reading never needs a key. */
+export async function ownerFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const res = await fetch(url, init)
+  if (SAFE.has((init.method ?? 'GET').toUpperCase()) || !(await needsOwner(res))) return res
+  try {
+    await askToConnect()
+  } catch {
+    return res
+  }
+  return fetch(url, init)
+}
+
 export async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
+  const res = await ownerFetch(url, {
     method,
     // `X-Mifal-Client: page` says the owner reads: only the page may see the owner's own first picks (#1473)
     headers: body === undefined ? { 'X-Mifal-Client': 'page' } : { 'Content-Type': 'application/json', 'X-Mifal-Client': 'page' },

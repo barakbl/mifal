@@ -33,7 +33,7 @@ export default defineConfig({
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },
   server: {
     port: 5173,
-    proxy: { '/api': { target: process.env.MIFAL_API ?? 'http://127.0.0.1:8765', changeOrigin: true } },
+    proxy: { '/api': { target: process.env.MIFAL_API ?? 'http://127.0.0.1:8765', changeOrigin: false } }, // Host stays the page's own (localhost:5173): the owner cookie needs Origin == Host. Connect with `mifal open --url http://localhost:5173`
   },
   test: {
     environment: 'jsdom',

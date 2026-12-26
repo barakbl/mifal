@@ -256,11 +256,13 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
                     const r = stageRect(stage, now, view)
                     if (r.x + r.w < -2 || r.x > w + 2) return null
                     const x = Math.max(r.x, -2)
+                    const after = Math.max(-Infinity, ...lane.runs.map((run) => barRect(run, now, view)).filter((b) => b.x <= r.x).map((b) => b.x + b.w))
                     return (
                       <StageBar
                         key={`stage-${stage.n}`}
                         lane={lane}
                         stage={stage}
+                        after={after}
                         x={x}
                         w={Math.min(r.w - (x - r.x), w + 4)}
                         now={now}

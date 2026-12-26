@@ -110,6 +110,13 @@ setting `tailscale_serve`, so the launchd service keeps it after restarts and se
 - **Turn off:** `mifal tailscale off` removes the serve entry and the setting (and says so when there is none);
   run `mifal service restart` afterwards.
 
+### The owner key and the tailnet (#1471)
+
+Writing calls that pass a gate need the owner key (`docs/security.md`). On the tailnet that proof is your checked Tailscale
+login **and** the request must have come through mifal's own entry: `mifal serve` registers `tailscale serve` with the
+target `http://127.0.0.1:<port>/_ts/<secret>`; the secret is in `owner.key`, and `mifal tailscale status` hides it. An
+entry made by an older mifal is replaced at the next start. Until then a phone can read but gets 401 on a gate.
+
 ## Logs
 
 stdout and stderr go to `<home>/logs/service.log`: `mifal service logs -f`. The file is not rotated and grows

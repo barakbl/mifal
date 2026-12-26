@@ -1,7 +1,7 @@
 import type { AttentionItem, AttentionKind } from '@/lib/api/types'
 
 /** Every kind, in the order the inbox shows them: what blocks a run first, brain, production and setup last. */
-export const KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'base_red', 'run_failed', 'needs_review', 'brain', 'prod', 'setup', 'usage_limit', 'manager', 'brain_recurring', 'stub', 'web_access', 'umbrella_stuck', 'design_check', 'challenge', 'challenger_action', 'tip_compare', 'more_time', 'lab', 'agents_killed']
+export const KINDS: AttentionKind[] = ['question', 'environment', 'merge_failed', 'base_red', 'run_failed', 'needs_review', 'brain', 'prod', 'setup', 'usage_limit', 'manager', 'brain_recurring', 'stub', 'web_access', 'umbrella_stuck', 'design_check', 'author_ok', 'challenge', 'challenger_action', 'tip_compare', 'more_time', 'lab', 'agents_killed']
 
 export const KIND_LABEL: Record<AttentionKind, string> = {
   question: 'Question',
@@ -21,6 +21,7 @@ export const KIND_LABEL: Record<AttentionKind, string> = {
   more_time: 'More time',
   umbrella_stuck: 'Umbrella stuck',
   design_check: 'Design check missing',
+  author_ok: 'Waiting for your OK',
   challenge: 'Challenge',
   challenger_action: 'Challenger did',
   tip_compare: 'Effort comparison',
@@ -29,7 +30,7 @@ export const KIND_LABEL: Record<AttentionKind, string> = {
 }
 
 /** Questions and environment problems are one group (both block a run), so they interleave by wait. */
-const GROUP: Record<AttentionKind, number> = { question: 0, environment: 0, merge_failed: 1, run_failed: 2, needs_review: 3, brain: 4, prod: 5, setup: 6, base_red: 1, usage_limit: 7, manager: 2, brain_recurring: 2, stub: 2, web_access: 0, umbrella_stuck: 2, design_check: 2, challenge: 2, challenger_action: 2, tip_compare: 8, more_time: 0, lab: 2, agents_killed: 2 }
+const GROUP: Record<AttentionKind, number> = { question: 0, environment: 0, merge_failed: 1, run_failed: 2, needs_review: 3, brain: 4, prod: 5, setup: 6, base_red: 1, usage_limit: 7, manager: 2, brain_recurring: 2, stub: 2, web_access: 0, umbrella_stuck: 2, design_check: 2, author_ok: 0, challenge: 2, challenger_action: 2, tip_compare: 8, more_time: 0, lab: 2, agents_killed: 2 }
 
 function since(i: AttentionItem): number {
   const t = i.since ? Date.parse(i.since) : NaN

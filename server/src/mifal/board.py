@@ -15,7 +15,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session, col, select
 
 from .runtime.states import is_active, is_executing, is_failed_or_cancelled, is_live, needs_run_record, is_failed_ticket, ticket_state
-from . import flaky, merge_summary
+from . import flaky, merge_summary, ticket_ok
 from . import sandbox as sandbox_mod
 from .config import Project
 from .db import IssueRow, RunRow
@@ -662,6 +662,8 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
     if version is None:
         raise WorkflowInactive(workflow_id)
     status = runtime.status()
+    viewer = ticket_ok.cached_viewer(runtime)
+    confirmed = ticket_ok.confirmed_numbers(engine)
     graph = version.graph
     from . import prod_verify
 
@@ -681,6 +683,7 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
         issues = list(session.exec(select(IssueRow)).all())
         run_rows = list(session.exec(select(RunRow).where(col(RunRow.issue_number).is_not(None))).all())
 
+    by_number = {i.number: i for i in issues}
     final_pr: dict[int, int] = {}  # integrated umbrella in `merging` -> its final PR: that review run joins the merge line
     if load_settings(project).umbrellas:
         from .runtime import integration
@@ -765,7 +768,12 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 continue
             # an unclaimed ticket waits on the Triage page, not here (#522); a bare trigger label that still needs a
             # workflow stays visible on every board, where it is chosen
-            if not issue.needs_workflow and (meta.backlog != "all" or not needed <= set(labels)):
+            sub_parent = by_number.get(issue.parent) if issue.parent else None
+            waiting_sub = (
+                sub_parent is not None and sub_parent.workflow_id == workflow_id and issue.number not in latest
+                and ticket_ok.waiting_sub(issue, sub_parent, viewer, confirmed)
+            )  # a sub-ticket that waits for the OK shows on its umbrella's board, whatever `backlog` says
+            if not waiting_sub and not issue.needs_workflow and (meta.backlog != "all" or not needed <= set(labels)):
                 continue
             column_id = "backlog"
         else:
@@ -863,6 +871,11 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
                 state=issue.state,  # type: ignore[arg-type]
                 labels=labels,
                 author=issue.author,
+                written_by=ticket_ok.written_by_model(issue.author, viewer),
+                awaiting_ok=row is None and (
+                    (column_id == "ready" and ticket_ok.awaiting(issue, viewer, confirmed, [i for i in issues if i.parent == issue.number] if is_umbrella else []))
+                    or (column_id == "backlog" and ticket_ok.waiting_sub(issue, by_number.get(issue.parent) if issue.parent else None, viewer, confirmed))
+                ),
                 assignees=json.loads(issue.assignees_json),
                 created_at=issue.created_at,
                 updated_at=issue.updated_at,

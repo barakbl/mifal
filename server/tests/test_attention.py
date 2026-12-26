@@ -706,6 +706,40 @@ def test_another_repos_experiments_are_not_listed(client, ctx, lab_on):
     assert items(client, "lab") == []
 
 
+# ---- #1471: another author's ticket waits for the owner's OK -----------------------------------------
+
+
+def test_author_ok_item_while_the_start_label_waits_and_gone_with_the_ok(client, ctx):
+    from mifal import ticket_ok
+
+    issue(ctx, 7, author="mallory", labels=["mifal:ready"], title="Add search")
+    got = items(client, "author_ok")
+    assert [i["issue_number"] for i in got] == [7] and got[0]["action"] == "open_board"
+    with Session(ctx.engine) as s:  # the OK is given
+        s.add(ticket_ok.TicketOkRow(number=7, author="mallory", title="Add search", body="", sha="x"))
+        s.commit()
+    assert items(client, "author_ok") == []
+
+
+def test_no_author_ok_item_without_the_start_label(client, ctx):
+    issue(ctx, 8, author="mallory", title="Add search")
+    assert items(client, "author_ok") == []
+
+
+def test_author_ok_item_for_another_authors_sub_ticket_of_a_tracking_umbrella(client, ctx):
+    issue(ctx, 20, author=None)
+    issue(ctx, 21, author="mallory", claim=None, title="Part")
+    with Session(ctx.engine) as s:
+        for number, fields in ((20, {"umbrella": True, "tracking": True}), (21, {"parent": 20})):
+            row = s.get(IssueRow, number)
+            for k, v in fields.items():
+                setattr(row, k, v)
+            s.add(row)
+        s.commit()
+    got = [i for i in items(client, "author_ok") if i["issue_number"] == 21]
+    assert len(got) == 1 and got[0]["workflow"] == "default"
+
+
 def test_answer_first_the_inbox_has_no_pick_and_says_look_at_the_picks_after_the_first_ones(client, ctx):
     """#1473: the Inbox shows the question without mifal's pick; with the first picks kept, it says "Look at mifal's picks"."""
     import random

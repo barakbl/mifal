@@ -43,23 +43,38 @@ def patch(monkeypatch, fake):
     monkeypatch.setattr(cli.service, "write_server_file", lambda *a, **k: None)
     monkeypatch.setattr(cli.service, "clear_server_file", lambda *a, **k: None)
     monkeypatch.setattr(cli.service, "raise_open_file_limit", lambda: None)
-    for env in (tailscale.NAME_ENV, tailscale.LOGINS_ENV):
+    for env in (tailscale.NAME_ENV, tailscale.LOGINS_ENV, tailscale.IPS_ENV):
         monkeypatch.delenv(env, raising=False)
     monkeypatch.delenv("MIFAL_BIND_HOST", raising=False)
     return started
 
 
 def test_ui_tailscale_serves_and_saves_the_setting(monkeypatch):
+    monkeypatch.delenv("MIFAL_OWNER_KEY", raising=False)  # the tests turn the key off; this one needs it
     fake = Fake()
     started = patch(monkeypatch, fake)
     res = runner.invoke(cli.app, ["serve", "--tailscale"])
     assert res.exit_code == 0, res.output
     assert "https://mac.t.ts.net:8443" in res.output
-    assert ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:4995"] in fake.calls
+    from mifal import owner_key
+    from mifal.home import home_dir
+
+    secret = owner_key.load_or_create(home_dir())[1]  # the target carries the secret path (docs/security.md)
+    assert ["tailscale", "serve", "--bg", "--https=8443", f"http://127.0.0.1:4995/_ts/{secret}"] in fake.calls
     assert started and started[0]["host"] == "127.0.0.1"
     assert load_global_settings(open_home()).tailscale_serve is True
     import os
     assert os.environ[tailscale.LOGINS_ENV] == "me@x.com"
+
+
+def test_key_off_registers_the_plain_target(monkeypatch):
+    # with the key off nothing strips the /_ts/<secret> prefix, so the entry must not carry one
+    monkeypatch.setenv("MIFAL_OWNER_KEY", "off")
+    fake = Fake()
+    patch(monkeypatch, fake)
+    res = runner.invoke(cli.app, ["serve", "--tailscale"])
+    assert res.exit_code == 0, res.output
+    assert ["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:4995"] in fake.calls
 
 
 def test_ui_tailscale_refuses_a_wide_bind(monkeypatch):

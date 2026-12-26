@@ -136,6 +136,12 @@ run or a board claim exists.
 | `POST /api/repos/{repo}/triage/{number}/undo` | undo one (409 expired / moved on); reopens a closed ticket |
 | `POST /api/repos/{repo}/triage/undo-batch` | `{batch}`: undo every ticket of the batch that still can be -> `{undone, skipped}` |
 
+## Tickets of other authors (#1471)
+
+A ticket that somebody else wrote shows **Written by @name, not you** in the list and on the detail screen. **Save & Ready** and
+**Apply to selected, then Ready** ask once, with the text of each such ticket, before anything changes (`409 author_confirm`;
+the client repeats the call with `ok_texts`). See `docs/security.md`.
+
 ## Detail screen (web)
 
 Route `/r/:repo/triage/:number` (`web/src/features/triage/`, `triageTicketPath` in `web/src/lib/repo.ts`). It shows the ticket

@@ -437,8 +437,10 @@ class FakeGitHub:
         return comment_id
 
     def add_issue(self, title: str, body: str = "", labels: Sequence[str] = (), number: int | None = None,
-                  author: str = "octocat") -> GhIssueDetail:
+                  author: str | None = None) -> GhIssueDetail:
+        """`author` defaults to the account mifal runs as: a ticket of another author asks for the owner's OK (docs/security.md)."""
         with self._mutate() as s:
+            author = author if author is not None else s.repo.viewer_login
             n = number if number is not None else self._next_number(s)
             now = _now()
             issue = GhIssueDetail(number=n, title=title, body=body, state="open", url=self._url(s, "issues", n),

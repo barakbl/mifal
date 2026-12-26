@@ -1618,6 +1618,8 @@ def _review_text(step: StepRecord) -> str:
     if r is None:
         return step.summary or step.status
     note = r.note.strip()
+    if r.kind == "text_changed":  # the change itself is the other author's text: only an answer to the owner shows it
+        return "A change to the text of the ticket was put to the owner. The ticket text in this brief is the one that counts."
     if r.kind == "questions":
         lines = ["Questions asked of the person, and their answers:", ""]
         for i, q in enumerate(r.questions, 1):

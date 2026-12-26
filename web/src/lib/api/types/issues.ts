@@ -1,5 +1,6 @@
 import type { BlockerRef, BoardColumn, CheckRunResult, RunSummary } from './board'
 import type { PremortemSave } from './chat'
+import type { WrittenBy } from './owner'
 import type { MergeStageRecord } from './merge'
 import type { FindingsCheckReport, PlannerOutput, ResearchItem, StepReview, VerdictOutput } from './review'
 import type { RunRecord, RunStack, StepProgressData, StepRecord, SubTicket, TraceEntry } from './runs'
@@ -15,6 +16,8 @@ export interface IssueDetail {
   state: 'open' | 'closed'
   labels: string[]
   author: string | null
+  /** set when another author than the owner wrote it */
+  written_by?: WrittenBy | null
   assignees: string[]
   created_at: string
   updated_at: string
@@ -82,7 +85,7 @@ export interface TracePage { entries: TraceEntry[]; next_offset: number; done: b
 /** phase 4: `workflow` is required for 'ready' (the claiming workflow) */
 /** the card as the board showed it: the server refuses the move with 409 `stale` when it differs */
 export interface ExpectedCard { column: string; run_seq: number | null }
-export interface MoveIssueRequest { to: 'backlog' | 'ready' | 'merge' | 'triage'; workflow?: string | null; before?: number | null; expect?: ExpectedCard; confirm_replace?: boolean; keep_pr?: boolean; hold_sub_tickets?: boolean }
+export interface MoveIssueRequest { to: 'backlog' | 'ready' | 'merge' | 'triage'; workflow?: string | null; before?: number | null; expect?: ExpectedCard; confirm_replace?: boolean; keep_pr?: boolean; hold_sub_tickets?: boolean; ok_texts?: Record<string, string> }
 
 /** What the 409 `replaces_pr` says about the PR and the last run. Only the facts the server knows are present. */
 export interface ReplaceFacts {
@@ -120,6 +123,6 @@ export interface UpdateIssueRequest { title: string; body: string; premortem?: P
 export interface CreatedIssue { number: number; url: string; started: boolean; workflow: string | null }
 /** `GET /issues/{n}/one-more-round`: a failed `retries_exhausted` run with an open PR can be sent back; `note` is the findings left */
 export interface OneMoreRound { available: boolean; pr: number | null; note: string }
-export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null; workflow?: string | null; expect?: ExpectedCard | null; confirm_replace?: boolean }
+export interface RetryRequest { mode: 'scratch' | 'resume'; from_seq?: number | null; workflow?: string | null; expect?: ExpectedCard | null; confirm_replace?: boolean; ok_texts?: Record<string, string> }
 /** The body of a create that made the issue but could not place or start it (a 4xx/5xx with this `reason`). */
 export interface CreatedNotPlacedBody { detail: string; reason: 'created_not_placed'; number: number; url: string; board: string | null; stage?: 'assign' | 'start' }

@@ -15,7 +15,7 @@ from mifal.home import dispose_home_engines
 from mifal.schemas import DoctorCheck
 
 REAL_LISTENING = doctor._listening
-IDS = ["git", "gh", "gh_auth", "uv", "node", "npm", "claude", "path", "mifal_home", "server", "port"]
+IDS = ["git", "gh", "gh_auth", "uv", "node", "npm", "claude", "path", "mifal_home", "owner_key", "server", "port"]
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +24,10 @@ def green(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     home = tmp_path / "home"
     monkeypatch.setenv("MIFAL_HOME", str(home))
     monkeypatch.setenv("MIFAL_FAKE_AGENT", "1")
+    from mifal import owner_key
+
+    monkeypatch.delenv(owner_key.OFF_ENV, raising=False)  # the key is on, with its file
+    owner_key.load_or_create(home)
     monkeypatch.delenv("MIFAL_FAKE", raising=False)
     monkeypatch.delenv("MIFAL_FAKE_GITHUB", raising=False)
     monkeypatch.setenv("PATH", f"{Path.home() / '.local' / 'bin'}:/usr/bin")
@@ -217,3 +221,17 @@ def test_unknown_repo_with_json_stays_exit_4():
 def test_doctor_check_defaults_are_additive():
     c = DoctorCheck(id="x", label="X", status="ok", detail="d")
     assert c.fix_needs_person is False and c.docs is None
+
+
+def test_owner_key_check_warns_when_off_or_open_and_is_ok_otherwise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from mifal import owner_key
+
+    monkeypatch.setenv(owner_key.OFF_ENV, "off")
+    assert doctor._check_owner_key(tmp_path).status == "warn"
+    monkeypatch.delenv(owner_key.OFF_ENV)
+    assert doctor._check_owner_key(tmp_path).status == "warn"  # no file yet
+    owner_key.load_or_create(tmp_path)
+    assert doctor._check_owner_key(tmp_path).status == "ok"
+    (tmp_path / owner_key.KEY_FILE).chmod(0o644)
+    check = doctor._check_owner_key(tmp_path)
+    assert check.status == "warn" and "chmod 600" in (check.fix or "")

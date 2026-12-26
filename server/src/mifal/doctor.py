@@ -491,6 +491,22 @@ def _check_mifal_home(root: Path) -> DoctorCheck:
     return _check("mifal_home", "mifal home", "ok", f"{root} exists and is writable.")
 
 
+def _check_owner_key(root: Path) -> DoctorCheck:
+    """The owner key (docs/security.md): gates need it. Turned off, missing or open to other users is a warning."""
+    from . import owner_key
+
+    label = "Owner key"
+    if owner_key.key_off():
+        return _check("owner_key", label, "warn", f"{owner_key.OFF_ENV}=off: every program on this computer can pass a gate.",
+                      f"unset {owner_key.OFF_ENV} and restart mifal serve", True)
+    path = root / owner_key.KEY_FILE
+    if not path.is_file():
+        return _check("owner_key", label, "warn", f"{path} does not exist yet; mifal serve makes it at its next start.", "mifal serve")
+    if not owner_key.mode_is_private(path):
+        return _check("owner_key", label, "warn", f"{path} can be read by other users.", f"chmod 600 {shlex.quote(str(path))}")
+    return _check("owner_key", label, "ok", f"{path} exists and only you can read it.")
+
+
 def _listening(host: str, port: int) -> bool:
     try:
         with socket.create_connection((host, port), timeout=2):
@@ -634,7 +650,7 @@ def run_local(root: Path) -> DoctorReport:
     checks = [
         _check_git_installed(), gh[0], gh[1],
         _check_uv(), _check_node(), _which_fix("npm", "npm", "npm", "node@20", "npm"), _check_claude_on_path(),
-        _check_path(), _check_mifal_home(root), _check_server(root), _check_port(root),
+        _check_path(), _check_mifal_home(root), _check_owner_key(root), _check_server(root), _check_port(root),
         *gh[2:], sdk, _check_claude_auth(cli), _check_agent_shell(), *_check_tailscale(),
         _check_docker(), _check_fact_check_isolation(), check_one_vault(brain_resolve.resolve(root).path, registered_roots(root)),
     ]

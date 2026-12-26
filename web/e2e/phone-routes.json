@@ -833,6 +833,16 @@
       "redirect": true
     },
     {
+      "pattern": "/connect",
+      "url": "/connect",
+      "area": "rest",
+      "tabBar": false,
+      "featureDirs": [
+        "web/src/features/owner/"
+      ],
+      "noOpens": "a status line, or an error with one button (the link needs its code to do more)"
+    },
+    {
       "pattern": "*",
       "url": "/no-such-page",
       "area": "rest",

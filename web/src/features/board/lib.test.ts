@@ -48,6 +48,8 @@ describe('availableActions', () => {
   it('offers only valid actions per state', () => {
     expect(availableActions(byNum(1), col('backlog'))).toEqual(['send_ready', 'move_workflow', 'model', 'open_github'])
     expect(availableActions(byNum(4), col('ready'))).toEqual(['move_backlog', 'back_to_triage', 'move_workflow', 'model', 'open_github'])
+    // a start label on another author's ticket waits for the OK: "Read and start" asks and starts it
+    expect(availableActions({ ...byNum(4), awaiting_ok: true }, col('ready'))).toEqual(['read_and_start', 'move_backlog', 'back_to_triage', 'move_workflow', 'model', 'open_github'])
     // a claimed card already in Backlog: no no-op Move to Backlog, unless an umbrella can hold its sub-tickets
     const held = { ...byNum(1), workflow_id: 'default' }
     expect(availableActions(held, col('backlog'))).toContain('back_to_triage')

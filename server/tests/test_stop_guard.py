@@ -68,7 +68,7 @@ def test_refused(cmd: str, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("cmd", [
     # reading and looking are not stopping
-    "pgrep -f playwright", "pgrep -af x", "lsof -ti :8765", "lsof -i :8765", "ps aux | grep node", "ps -ef", "top -l 1", "jobs", "jobs -p",
+    "pgrep -f playwright", "pgrep -af x", "lsof -ti :8765", "lsof -i :8765", "top -l 1", "jobs", "jobs -p",
     "echo pkill", 'echo "pkill -f x"', "echo killall", "grep pkill docs/x.md", "grep -rn 'kill -9' .", "cat CLAUDE.md | grep pkill",
     'git commit -m "pkill and killall"', "git log --grep=kill", "man kill", "which pkill", "type killall", "command -v pkill",
     "ls killall.txt", "python3 -m pytest tests/test_kill.py", "npx playwright test", "uv run pytest -q", "mifal agent stop",
@@ -89,6 +89,12 @@ def test_refused(cmd: str, tmp_path: Path) -> None:
 ])
 def test_allowed(cmd: str, tmp_path: Path) -> None:
     assert bash_denial(cmd, tmp_path, owns_pid=owns) is None, cmd
+
+
+@pytest.mark.parametrize("cmd", ["ps aux | grep node", "ps -ef"])
+def test_looking_at_the_process_list_is_not_a_stop(cmd: str, tmp_path: Path) -> None:
+    """The stop guard lets `ps` through. Another guard (#1471) refuses it for agents: it shows the secret path of the phone entry."""
+    assert not refused(cmd, tmp_path), cmd
 
 
 def test_a_pid_that_does_not_exist_is_the_callers_to_judge(tmp_path: Path) -> None:

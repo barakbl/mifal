@@ -93,3 +93,4 @@ Inside a mifal agent, stop only what you started: `mifal agent stop` lists the p
 - Confirm before answering a review on the user's behalf, unless they asked you to answer.
 - Never run `answer`, `close`, `cancel`, `retry` or `send-back` unless the user asked you to drive the run. `status` and `watch` are always fine.
 - Inside mifal's own agents (`MIFAL_AGENT=1`) the CLI refuses `answer`, `close`, `cancel`, `retry`, `send-back` and `accept-design` (exit code 5). Do not try to get around it: an agent must not answer its own review.
+- Gates need the owner. The CLI signs its own calls with the key in the mifal home, so run it with the same `--home` as `mifal serve`. To connect the user's browser run `mifal open --print` and give them the link (it works once, for 5 minutes); `mifal open` is refused inside a mifal agent. Never read, print or copy `owner.key`.

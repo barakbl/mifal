@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import signal
 import threading
 import webbrowser
@@ -15,7 +16,7 @@ from typing import Annotated, Any, NoReturn, Optional
 import typer
 
 from .runtime.states import is_stopped
-from . import __version__, cli_json, merge_defaults, cli_safe, self_update, service, tailscale as ts_mod
+from . import __version__, owner_key as owner_key_mod, cli_json, merge_defaults, cli_safe, self_update, service, tailscale as ts_mod
 from . import cli_lab_pdf
 from . import shutdown as shutdown_mod
 from .app import BIND_HOST_ENV
@@ -146,6 +147,7 @@ def _tailscale_preflight(settings, bind_host: str) -> str:
     node = ts_mod.Tailscale().status()
     os.environ[ts_mod.NAME_ENV] = node.dns_name
     os.environ[ts_mod.LOGINS_ENV] = ",".join(ts_mod.allowed_logins(node, settings.tailscale_allowed_logins))
+    os.environ[ts_mod.IPS_ENV] = ",".join(node.ips)
     return ts_mod.url_for(node)
 
 
@@ -188,6 +190,20 @@ def ui(
     _serve(host, port, open_browser, reload, home, False)
 
 
+def _open_connected(home: Path, url: str) -> None:
+    """`mifal serve --open`: open the browser at a one-time link that connects it as the owner; the plain address when
+    that fails (the page then offers to connect when a gate is pressed)."""
+    from . import issue_client as ic
+
+    target = url
+    try:
+        made = ic.Client(url, "", home).post_global("/api/owner/codes")
+        target = made["url"]
+    except (ic.ApiError, ic.ServerUnreachable, KeyError, TypeError):
+        pass
+    webbrowser.open(target)
+
+
 def _serve(
     host: Optional[str],
     port: Optional[int],
@@ -228,7 +244,7 @@ def _serve(
 
     if ts_url is not None:
         try:
-            ts_mod.Tailscale().serve(bind_port)
+            ts_mod.Tailscale().serve(bind_port, "" if owner_key_mod.key_off() else owner_key_mod.load_or_create(h.root)[1])
             typer.echo(f"mifal on your tailnet at {ts_url}")
         except ts_mod.TailscaleError as exc:
             if tailscale:
@@ -236,12 +252,13 @@ def _serve(
             typer.echo(f"warning: not serving on the tailnet: {exc}", err=True)
             os.environ.pop(ts_mod.NAME_ENV, None)
             os.environ.pop(ts_mod.LOGINS_ENV, None)
+            os.environ.pop(ts_mod.IPS_ENV, None)
 
     service.raise_open_file_limit()  # launchd's 256 broke the base test runs (false flaky tickets); children inherit it
     url = f"http://{'localhost' if bind_host in ('0.0.0.0', '::') else bind_host}:{bind_port}"
     typer.echo(f"mifal serving {h.root} at {url}")
     if open_browser:
-        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+        threading.Timer(1.0, _open_connected, args=(h.root, url)).start()
     service.write_server_file(h.root, host=bind_host, port=bind_port, how=service.how_started())
     code = 0
     try:
@@ -1167,7 +1184,7 @@ def brain_remember(
         typer.echo(f"title: {res.title}")
         typer.echo(res.body)
         return
-    client = ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id)
+    client = ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id, h.root)
     running, woke = True, False
     try:
         got = client.post("/brain/remember", {"text": text, "why": why, "paths": paths, "kind": kind, "source": source})
@@ -1309,14 +1326,15 @@ def _issue_client(repo: str | None, url: str | None, home: Path | None):
         repo_id = ic.resolve_repo(repos, Path.cwd(), repo)
     except ic.RepoSelectionError as e:
         fail(str(e), e.next, EXIT_NOT_FOUND if isinstance(e, ic.NoRepoMatched) else EXIT_USAGE)
-    return ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id)
+    return ic.Client(ic.server_url(load_global_settings(h).port, url), repo_id, h.root)
 
 
 def _server_client(url: str | None, home: Path | None):
     """A client for the server-wide `/api/...` endpoints (no repo needed)."""
     from . import issue_client as ic
 
-    return ic.Client(ic.server_url(load_global_settings(_open_home(home)).port, url), "")
+    h = _open_home(home)
+    return ic.Client(ic.server_url(load_global_settings(h).port, url), "", h.root)
 
 
 def click_context():
@@ -1360,10 +1378,15 @@ def _issue_call(fn):
             fail("gh is not logged in", "gh auth login")
         if e.status == 404:
             fail(f"not found: {e.detail}", "mifal board list", EXIT_NOT_FOUND)
+        if e.status in (401, 403) and e.reason in ("owner_key_needed", "owner_key_wrong", "agent_refused"):
+            if e.reason == "agent_refused":
+                fail("a mifal agent may not do this", "ask the person to do it", EXIT_REFUSED, code="agent_refused")
+            fail(
+                "the server did not accept the owner key of this home",
+                "run it with the same --home or $MIFAL_HOME as mifal serve (docs/security.md)", EXIT_REFUSED, code="owner_key",
+            )
         if e.status == 422 and e.reason == "confirm":
             fail(str(e.detail), "add --confirm yes", EXIT_REFUSED, code="confirm")
-        if e.status == 403 and e.reason == "agent_refused":
-            fail(str(e.detail), "ask the person to run it", EXIT_REFUSED, code="agent_refused")
         if e.status == 409:
             parsed = parse_error_line(str(e.detail))
             if parsed is not None:  # the server's refusal is already in the one-line form: print it as it is
@@ -1466,7 +1489,7 @@ def _print_round(v: dict[str, Any], head: str) -> None:
 @doc(changes="the running server: answers the User review the run waits at; with answer first on, stores your first picks, then the final ones", needs="mifal serve running, a run waiting at a User review; a person (refused inside a mifal agent)", output="one text line; --json: {schema, ok, ticket, seq, status}; with an answer round (--not-sure, or first picks): the picks of mifal and the assistant as text, --json {schema, ok, round{round, state, questions[]}}", example="mifal issue answer 42 -a \"yes\" --note \"ok\"", exit="0 ok, 2 bad usage, 3 mifal serve not reachable, 4 no such repo or issue, 5 refused in this state (the server answered 409)")
 def issue_answer(
     number: IssueArg,
-    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. With answer first on, the first answer stores the owner\'s first picks and shows the picks; send the final ones with --final.')] = None,
+    answer: Annotated[Optional[list[str]], typer.Option("--answer", "-a", help='One per question, in order (repeatable; "" skips one). A "screenshots" review takes retry or accept (accept needs --note). A "no_change" review takes accept (needs --note), again, ticket_changed or stop. A "text_changed" review takes new, old or stop. With answer first on, the first answer stores the owner\'s first picks and shows the picks; send the final ones with --final.')] = None,
     note: Annotated[str, typer.Option("--note", help="A note for the run.")] = "",
     final: Annotated[bool, typer.Option("--final", help="Send the answers now. After the picks were shown: the final picks (no -a = keep the first ones). In a script: one step, stored as not measured.")] = False,
     not_sure: Annotated[Optional[str], typer.Option("--not-sure", metavar="QUESTION", help="The owner is not sure about this question (q1, q2, ...): show mifal's pick before the answer. Stored as not sure.")] = None,
@@ -3349,7 +3372,7 @@ def tailscale_status(home: HomeOpt = None) -> None:
         typer.echo(f"url: {ts_mod.url_for(node)}")
         typer.echo(f"allowed logins: {', '.join(ts_mod.allowed_logins(node, settings.tailscale_allowed_logins))}")
         typer.echo("serve config:")
-        typer.echo(ts.serve_status() or "  (none)")
+        typer.echo(re.sub(r"/_ts/[\w-]+", "/_ts/…", ts.serve_status()) or "  (none)")  # the secret path stays secret
     except ts_mod.TailscaleError as exc:
         fail(str(exc), "tailscale status")
 
@@ -3408,6 +3431,39 @@ def tailscale_disallow(login: Annotated[str, typer.Argument(help="Tailscale logi
         return
     save_global_settings(h, settings.model_copy(update={"tailscale_allowed_logins": [x for x in settings.tailscale_allowed_logins if x.lower() != login]}))
     typer.echo(f"{login} is no longer allowed (restart the server to apply: `mifal service restart`)")
+
+
+# -- mifal open: connect a browser as the owner --------------------------------------------------------
+
+
+@app.command("open")
+@doc(
+    changes="the server: makes a one-time code (5 minutes, one use); opens your browser at the link",
+    needs="mifal serve running; not inside a mifal agent",
+    output="text: the link; --json: {schema, url, expires_at}",
+    example="mifal open --print",
+    exit="0 ok, 3 mifal serve not reachable, 5 refused (inside a mifal agent, or the owner key is not accepted)",
+)
+def open_cmd(
+    print_only: Annotated[bool, typer.Option("--print", help="Only print the link; do not open the browser.")] = False,
+    dry_run: DryRunOpt = False,
+    url: UrlOpt = None,
+    home: HomeOpt = None,
+) -> None:
+    """Connect your browser to mifal as the owner. The link works once, for 5 minutes, at the address it was made for."""
+    if os.environ.get("MIFAL_AGENT") == "1":
+        fail("a mifal agent may not connect a browser", "ask the person to run mifal open", EXIT_REFUSED, code="agent_refused")
+    if dry_run:
+        dry_run_report(["make a one-time link at the running server", "print it" if print_only else "print it and open it in your browser"])
+        return
+    client = _server_client(url, home)
+    made = _issue_call(lambda: client.post_global("/api/owner/codes"))
+    if cli_json.active():
+        cli_json.emit({"url": made["url"], "expires_at": made["expires_at"]})
+    else:
+        typer.echo(made["url"])
+    if not print_only and not cli_json.active():
+        webbrowser.open(made["url"])
 
 
 # -- mifal merge -------------------------------------------------------------------------------------

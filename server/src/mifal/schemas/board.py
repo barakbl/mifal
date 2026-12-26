@@ -18,6 +18,7 @@ from .runtime import RuntimeStatus
 from .triage import TriageSuggestion
 from .inspector import CardSuggestion
 from .stack import FinalPr, StackHold, SubTicket
+from .ticket_ok import WrittenBy
 from .workflow import WorkflowGraph, WorkflowMeta, WorkflowVersionInfo
 
 
@@ -124,6 +125,10 @@ class BoardCard(BaseModel):
     state: Literal["open", "closed"]
     labels: list[str]
     author: str | None
+    #: another author than the owner wrote it (docs/security.md); None for the owner's own tickets
+    written_by: WrittenBy | None = None
+    #: its start label is on, but another author wrote it and the owner has not said OK yet (it does not start by itself)
+    awaiting_ok: bool = False
     assignees: list[str]
     created_at: str
     updated_at: str
@@ -255,6 +260,7 @@ class IssueDetail(BaseModel):
     state: Literal["open", "closed"]
     labels: list[str]
     author: str | None
+    written_by: WrittenBy | None = None
     assignees: list[str]
     created_at: str
     updated_at: str
@@ -431,3 +437,5 @@ class MoveIssueRequest(BaseModel):
     keep_pr: bool = False
     #: "backlog" of an umbrella: also move its open sub-tickets to the board's Backlog
     hold_sub_tickets: bool = False
+    #: ticket number -> the `text_sha` the person was shown for another author's ticket (answer to a 409 `author_confirm`)
+    ok_texts: dict[str, str] = Field(default_factory=dict)

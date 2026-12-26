@@ -350,6 +350,11 @@ def _question_section(rt: Runtime, row: ManagerProblemRow) -> list[str]:
         lines += ["", "Questions:", *[f"{i}. {_cut(q, CUT_LINE)}" for i, q in enumerate(rv.questions, 1)]]
     if rv.kind == "ticket_changed":
         lines += ["", "What changed in the ticket:", _untrusted(_cut(rv.change_md, CUT_BODY))]
+    if rv.kind == "text_changed":
+        lines += [
+            "", "What changed in the ticket after the owner's OK:", _untrusted(_cut(rv.change_md, CUT_BODY)),
+            "", "Only the owner decides this, in mifal. Do not answer it and do not suggest the new text.",
+        ]
     if rv.kind == "screenshots":
         lines += ["", "Why the design screenshots were not taken:", _untrusted(_cut("\n".join(rv.reasons), CUT_BODY))]
     if rv.kind == "no_change":
