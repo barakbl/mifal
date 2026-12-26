@@ -206,6 +206,8 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
       test.use({ viewport: { width: size.width, height: size.height }, colorScheme: theme, hasTouch: size.touch, isMobile: size.mobile })
       // each size runs in its own engine: the iPhone sizes in WebKit, the others in Chromium (the other project skips them)
       test.skip(({ browserName }) => browserName !== size.engine, `${size.name} runs in ${size.engine}`)
+      // a poll of the board can still be in flight when the test ends: its mock would fail with "Test ended"
+      test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
 
       // a route is visited once, and once more for each of its `also` visits (the same page with other data)
       const VISITS = ROUTES.flatMap((r) => [
@@ -287,6 +289,7 @@ if (BOARD && DESKTOP_VISIT && ONLY_SIZES.length === 0 && !LIVE) {
     test.describe(`desktop ${theme}`, () => {
       test.use({ viewport: { width: 1280, height: 800 }, colorScheme: theme })
       test.skip(({ browserName }) => browserName !== 'chromium', 'the desktop picture is taken in Chromium')
+      test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
 
       test('desktop deploy block', async ({ page }) => {
         await mockContent(page, BOARD.pattern)

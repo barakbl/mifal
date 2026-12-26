@@ -246,7 +246,9 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
   if (pattern === '/r/:repo/deploy' || pattern === '/r/:repo/w/:workflow') {
     await page.route((u) => u.pathname === '/api/repos/alpha/deploy/merged', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
-      await route.fulfill({ json: mergedView(new URL(page.url()).searchParams.get('merged') ?? 'waiting') })
+      // the page that asked (its Referer), not page.url(): while the page loads, page.url() can still be the previous address
+      const asking = route.request().headers()['referer'] ?? route.request().frame().url() ?? page.url()
+      await route.fulfill({ json: mergedView(new URL(asking).searchParams.get('merged') ?? 'waiting') })
     })
   }
   if (pattern === '/r/:repo/deploy/:sha') {
