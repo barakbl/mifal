@@ -657,8 +657,7 @@ def _revert_check(ctx: RepoContext, sha: str, confirm: str) -> None:
         return
     revert_sha, revert_open = group.revert_status(sha)
     if revert_open:
-        raise DeployError(409, "A rolled-back change is not reverted on the base branch yet (its revert PR is open): "
-                               "deploy after the revert is merged", "revert_open")
+        raise DeployError(409, group.revert_open_text(sha), "revert_open")
     if revert_sha is not None and confirm.strip().lower() != "yes":
         raise DeployError(422, f'{sha[:7]} still contains a change that was rolled back; its revert {revert_sha[:7]} is '
                                'not in it: type "yes" to deploy anyway', "confirm")

@@ -2181,6 +2181,13 @@ class Runtime:
         sb = record.verify.sandbox
         if action not in self.SANDBOX_ACTIONS[sb.hold]:
             raise RecoveryRefused(f"{action.replace('_', ' ')} is not offered when the sandbox {sb.hold.replace('_', ' ')}")
+        if action in ("deploy_anyway", "deploy_without_sandbox"):  # a rolled-back change is never shipped this way
+            revert_sha, revert_open = self.deploy_group.revert_status(record.verify.sha)
+            if revert_open:
+                raise RecoveryRefused(self.deploy_group.revert_open_text(record.verify.sha))
+            if revert_sha is not None:
+                raise RecoveryRefused(f"{record.verify.sha[:7]} still contains a change that was rolled back and its revert "
+                                      f"{revert_sha[:7]} is not in it: fix it first, or wait for the next deploy list")
         if self._external is not None:
             write_request(self.paths, "sandbox_decision", number=number, payload={"seq": record.seq, "action": action})
             return summarize(record.model_copy(update={"status": "queued"}))

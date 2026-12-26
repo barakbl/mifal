@@ -570,3 +570,66 @@ def test_a_queued_run_under_pause_all_deploys_does_not_hold_the_merge_line(live,
         assert live.portal.call(holds) is False
     finally:
         set_paused(live, False)
+
+
+# -- "Deploy anyway" after a sandbox hold does not go around the revert (rule 4) --------------------------------------
+
+
+@pytest.mark.parametrize("action", ["deploy_anyway", "deploy_without_sandbox"])
+def test_a_sandbox_decision_never_ships_a_rolled_back_change_while_its_revert_is_open(live, prod, action):
+    from mifal.runtime.runindex import save_record
+    from mifal.runtime.verify_recovery import RecoveryRefused
+    from mifal.schemas import SandboxStage
+
+    set_mode(live, "ask")
+    merged(live, 1901)
+    parked(live, 1901)
+    merged(live, 1902)
+    held = parked(live, 1902)
+    rt = ctx_of(live).runtime
+    rolled = latest(live, 1901)  # rolled back; its revert PR #9 is not merged
+    rolled.verify.revert_pr, rolled.verify.recovery, rolled.verify.awaiting_approval = 9, "revert_failed", False
+    rolled.status = "failed"
+    held.verify.sandbox = SandboxStage(name="stage", hold="smoke_failed" if action == "deploy_anyway" else "cannot_start")
+    held.verify.awaiting_approval = False
+    for rec in (rolled, held):
+        save_record(rt.paths, rec)
+        rt.index.upsert(rec)
+
+    async def decide() -> None:
+        await rt.sandbox_decision(1902, action)
+
+    with pytest.raises(RecoveryRefused, match="#9"):
+        live.portal.call(decide)
+    assert calls(prod) == []  # nothing was deployed
+    assert latest(live, 1902).verify.sandbox.decision is None
+
+
+# -- a kept deploy is finished only by a later deploy whose smoke test passed -----------------------------------------
+
+
+def test_two_failed_and_kept_deploys_do_not_finish_each_other(live, prod):
+    set_mode(live, "ask")
+    failed, numbers = _failed_deploy_of_three(live, 1601)
+    assert live.post(f"{R}/deploy/merged/decision",
+                     json={"deploy": failed["id"], "action": "keep", "fix_ticket": 1602, "confirm": True}).status_code == 202
+    wait_for_sync(lambda: _fix_runs(live, 1602), 60)
+    seed(live, 1610, "low")
+    merged(live, 1610)  # the smoke test is still broken: the second deploy fails too
+    parked(live, 1610)
+    before = len(calls(prod))
+    assert press(live).status_code == 202 and finished(live, 1610).status == "failed"
+    assert len(calls(prod)) == before + 1  # deploy.sh worked, the smoke test did not
+    second = view(live)["failed"]
+    assert second is not None and second["id"] != failed["id"]
+    assert live.post(f"{R}/deploy/merged/decision",
+                     json={"deploy": second["id"], "action": "keep", "fix_ticket": 1610, "confirm": True}).status_code == 202
+    wait_for_sync(lambda: _fix_runs(live, 1610), 60)
+    ctx = ctx_of(live)
+
+    async def settle() -> None:
+        ctx.runtime.deploy_group.settle()
+
+    live.portal.call(settle)
+    for n in (1601, 1603):  # nothing passed since: they are not "Live since"
+        assert latest(live, n).status == "failed" and latest(live, n).verify.live_note == ""

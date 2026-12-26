@@ -232,7 +232,6 @@ class DeployGroup:
         (the fix run) or one that was rolled back is skipped."""
         if live.sha is None:
             return []
-        history: list | None = None
         done: list[RunRecord] = []
         seen: set[str] = set()
         for rec in self.rt.index.records_of_kind("verify", status="failed"):  # newest first
@@ -250,12 +249,9 @@ class DeployGroup:
                 continue  # a newer run exists (the fix run, or a retry)
             if live.sha == leader.verify.sha or live_version.compare(git, live.sha, info.sha) != "contained":
                 continue
-            if history is None:
-                history = ProdService(self.rt.project, self.rt.engine).history(200)
             since = leader.started_at or leader.created_at
-            if not any(e.action in ("deploy", "rollback") and e.result == "ok" and e.sha != leader.verify.sha
-                       and live_version._later(e.at, since) for e in history):
-                continue  # no later deploy that worked: the kept release is still the live one
+            if not self._passed_since(git, info.sha, leader.verify.sha, since):
+                continue  # no later deploy whose smoke test passed: the kept release is still the unproven one
             try:
                 again = self.rt.create_run(
                     "verify", rec.ticket, workflow_id=rec.workflow_id, issue_ref=rec.issue, pr=rec.pr,
@@ -267,6 +263,26 @@ class DeployGroup:
             self._finish_live(again, live)
             done.append(again)
         return done
+
+    def _passed_since(self, git: GitCli, sha: str, failed_sha: str, since: str) -> bool:
+        """A deploy newer than `since` whose smoke test passed, and whose commit contains `sha`: a verify run whose smoke
+        step succeeded or a Deploy page job whose smoke test passed. "Mark as deployed" and rollbacks prove nothing."""
+        for summary in self.rt.index.records_of_kind("verify", status="succeeded"):
+            v = summary.verify
+            if v is None or v.sha == failed_sha or not live_version._later(summary.created_at, since):
+                continue
+            if any(s.node_id == "smoke" and s.status == "succeeded" for s in summary.steps) \
+                    and live_version.compare(git, v.sha, sha) == "contained":
+                return True
+        base = deploy_manager.manager_dir(self.rt.project)
+        if base.is_dir():
+            for d in base.iterdir():
+                job = deploy_manager.get_job(self.rt.project, d.name)
+                if (job is not None and job.kind == "deploy" and job.state == "passed" and job.smoke_ok is True
+                        and job.sha != failed_sha and live_version._later(job.started_at, since)
+                        and live_version.compare(git, job.sha, sha) == "contained"):
+                    return True
+        return False
 
     def _unproven(self, live: live_version.Live) -> set[str]:
         """Commits that may be live but whose smoke test has not passed (or was not decided about)."""
@@ -393,7 +409,7 @@ class DeployGroup:
             if view.paused:
                 view.blocked = Blocked(reason="paused", text="All deploys are paused (Settings → Pause all deploys)")
             elif revert_open:
-                view.blocked = Blocked(reason="revert_open", text="A revert PR is still open: the list waits until it is merged")
+                view.blocked = Blocked(reason="revert_open", text=self.revert_open_text(target_sha))
             elif view.state == "running" or svc.busy():
                 view.blocked = Blocked(reason="busy", text="Another deploy or smoke test is running")
         failed = self._failed(live)
@@ -424,6 +440,26 @@ class DeployGroup:
             out.append(WaitingTicket(number=int(r.ticket), title=r.issue.title if r.issue else "", seq=r.seq,
                                      workflow=r.workflow_id, sha=info.sha, risk=self._risk_of(git, info.sha), wait_for="approval"))
         return out
+
+    def revert_open_text(self, target: str) -> str:
+        """Why the revert of a rolled-back change blocks `target`: the PR number when there is one, else the commit that
+        needs reverting by hand (the revert PR could not be opened: a conflict or a failed push)."""
+        base = base_branch_of(self.rt.project, None)
+        git = self._git()
+        for record in self.rt.index.records_of_kind("verify"):
+            info = record.verify
+            if info is None or not (info.revert_pr or info.revert_pending):
+                continue
+            own = info.own
+            try:
+                if not (own == target or git.is_ancestor(own, target)):
+                    continue
+            except GitError:
+                continue
+            if info.revert_pr:
+                return f"Revert PR #{info.revert_pr} is not merged yet: the list waits until it is merged"
+            return f"{own[:7]} was rolled back and no revert PR could be opened: run `git revert {own}` on {base} and push"
+        return "A revert PR is still open: the list waits until it is merged"
 
     def revert_status(self, target: str) -> tuple[str | None, bool]:
         """`_revert_state` for a caller outside the group (the Deploy page): (revert commit to ship instead, open)."""
