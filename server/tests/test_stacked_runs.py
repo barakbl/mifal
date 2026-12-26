@@ -1307,3 +1307,18 @@ def test_a_ci_repo_runs_no_local_tests_after_a_restack_or_retarget(tmp_path, mon
         await h.rt.stop()
 
     asyncio.run(main())
+
+
+def test_the_slot_hint_counts_a_queued_send_back_but_not_a_conflict_run():
+    from types import SimpleNamespace as NS
+    from mifal.runtime.engine import Runtime  # noqa: PLC0415
+
+    def run(ticket: str, kind: str, fb: str | None = None, started_at: str | None = None) -> NS:
+        return NS(ticket=ticket, kind=kind, status="queued", started_at=started_at, feedback=NS(kind=fb) if fb else None)
+
+    rows = {n: NS(parent=1) for n in (2, 3, 4, 5)}
+    waiting = [run("2", "issue"), run("3", "feedback", "sendback"), run("4", "feedback", "conflict"),
+               run("5", "feedback", "sendback", started_at="2026-01-01T00:00:00Z")]
+    holder = NS(_fresh_issue_run=Runtime._fresh_issue_run, _slot_wait={})
+    Runtime._note_slot_waiters(holder, waiting, rows)  # type: ignore[arg-type]
+    assert holder._slot_wait == {1: 2}
