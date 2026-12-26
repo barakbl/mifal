@@ -50,7 +50,7 @@ def read(project: Project, engine: Engine | None = None) -> Live:
     with Session(engine) as s:
         row = s.exec(select(DeploymentRow).where(DeploymentRow.source == "manual")
                      .order_by(col(DeploymentRow.id).desc()).limit(1)).first()
-    if row is None or not _later(row.at, live.at):
+    if row is None or not _later(row.at, live.at, same_second=True):
         return live
     return Live(True, row.sha, "", row.at)
 
@@ -77,7 +77,7 @@ async def read_strict(svc: ProdService, engine: Engine | None = None) -> Live:
     return Live(False, None, release, base.at, f"the live release {release} is not in the release log")
 
 
-def _later(a: str, b: str) -> bool:
+def _later(a: str, b: str, same_second: bool = False) -> bool:
     from datetime import datetime, timezone
 
     def parse(ts: str) -> datetime | None:
@@ -90,8 +90,12 @@ def _later(a: str, b: str) -> bool:
     pa, pb = parse(a), parse(b)
     if pa is None:
         return False
-    # a mark is stamped to the second, a log entry to the microsecond: in the same second the mark counts as later
-    return pb is None or pa.replace(microsecond=0) >= pb.replace(microsecond=0)
+    # `same_second`: a mark is stamped to the second, a log entry to the microsecond: in the same second the mark wins
+    if pb is None:
+        return True
+    if same_second:
+        return pa.replace(microsecond=0) >= pb.replace(microsecond=0)
+    return pa > pb
 
 
 def compare(git: GitCli, live_sha: str | None, target: str) -> Relation:
