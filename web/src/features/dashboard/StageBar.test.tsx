@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeList, makeRepo, renderApp, stubMatchMedia } from '@/features/repos/testUtils'
 import { api } from '@/lib/api/client'
 import DashboardPage from './DashboardPage'
-import { makeDashboard, makeLane, makeStage } from './fixtures'
+import { makeDashboard, makeLane, makeShortRunLanes, makeStage } from './fixtures'
 
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
@@ -37,16 +37,33 @@ describe('merge stages on a touch screen', () => {
     expect(router.state.location.hash).toBe('#merge')
   })
 
-  it('starts after the run bar before it, so the two touch targets never overlap', async () => {
+  const touch = () => {
     window.matchMedia = ((q: string) => ({
       matches: q === '(pointer: coarse)', media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
     })) as unknown as typeof window.matchMedia
+  }
+  // jsdom does not apply the 44 px minimum of index.css, so the drawn width is the larger of the two
+  const drawn = (el: HTMLElement) => ({ left: parseFloat(el.style.left), right: parseFloat(el.style.left) + Math.max(44, parseFloat(el.style.width)) })
+
+  it('starts after the run bar before it, so the two touch targets never overlap', async () => {
+    touch()
     m.getDashboard.mockResolvedValue(makeDashboard({ lanes: [makeLane({ stages: [makeStage({ run_seq: 1 })] })] }))
     open()
     const bar = await screen.findByTestId('stage-bar')
-    const runs = screen.getAllByTestId('run-bar')
-    const right = Math.max(...runs.map((r) => parseFloat(r.style.left) + parseFloat(r.style.width)))
-    expect(parseFloat(bar.style.left)).toBeGreaterThanOrEqual(right)
+    const right = Math.max(...screen.getAllByTestId('run-bar').map((r) => drawn(r).right))
+    expect(drawn(bar).left).toBeGreaterThanOrEqual(right)
+  })
+
+  it('a run shorter than 44 px and the merge after it do not overlap in any lane', async () => {
+    touch()
+    m.getDashboard.mockResolvedValue(makeDashboard({ lanes: makeShortRunLanes(Date.now()), total_lanes: 2 }))
+    open()
+    await screen.findAllByTestId('stage-bar')
+    for (const lane of screen.getAllByTestId('lane')) {
+      const boxes = [...within(lane).queryAllByTestId('run-bar'), ...within(lane).queryAllByTestId('stage-bar')].map(drawn).sort((a, b) => a.left - b.left)
+      expect(boxes.length).toBeGreaterThan(1)
+      for (let i = 1; i < boxes.length; i++) expect(boxes[i].left).toBeGreaterThanOrEqual(boxes[i - 1].right)
+    }
   })
 })
 

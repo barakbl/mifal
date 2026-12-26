@@ -3,6 +3,7 @@
 // reports what it could not seed: a missing seed makes a page emptier, it does not fail the audit.
 import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { labAsk, labBefore, labBlocks, labDecided, labDetail, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
+import { makeShortRunLanes } from '../src/features/dashboard/fixtures'
 import { addFakeIssues, api, readFakeGithub, type NewFakeIssue } from './helpers'
 
 export interface Seeded { dailyId: string | null; notes: string[] }
@@ -182,6 +183,13 @@ export async function mockContent(page: Page, pattern: string): Promise<void> {
     })
   }
   if (pattern === '/dashboard') {
+    // #1502: two lanes with a run shorter than 44 px and a merge right after it, so the audit finds a merge bar on a run bar every time (real runs and merges depend on timing)
+    await page.route((u) => u.pathname === '/api/dashboard', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const real = (await (await route.fetch()).json()) as { lanes: unknown[]; total_lanes: number }
+      const extra = makeShortRunLanes(Date.now())
+      await route.fulfill({ json: { ...real, lanes: [...extra, ...real.lanes], total_lanes: real.total_lanes + extra.length } })
+    })
     // #1473: the two question blocks with numbers and lists (the fake seed has no answered question round, so the real answer is the "too early" one)
     const row = (n: number) => ({ repo: 'alpha', ticket: String(70 + n), seq: 1, question_id: 'q1', question: `Phone audit question ${n}: ${LONG.slice(0, 70)}`, answers: ['Count it as a result', 'Try once more, then count it', LONG.slice(0, 60)], reason: n % 2 ? 'unclear' : null, first: 'Count it as a result', final: 'Try once more, then count it' })
     const some = (n: number) => ({ count: n, items: Array.from({ length: Math.min(n, 2) }, (_, i) => row(i + 1)) })
