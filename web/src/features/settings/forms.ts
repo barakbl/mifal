@@ -216,7 +216,7 @@ export function fromGlobalForm(v: FormValues, base: GlobalSettings): GlobalSetti
     auto_take_authors: v.auto_take_authors.split(/[\s,]+/).filter(Boolean),
     manager: managerFromGlobalForm(v, base.manager),
     challenger: challengerFromForm(v, base.challenger),
-    lab: { hours: base.lab?.hours ?? '', pdf_dir: v.lab_pdf_dir.trim() }, // the hours have no field on the page: a save keeps them (the server keeps the whole body)
+    lab: { hours: base.lab?.hours ?? '', pdf_dir: v.lab_pdf_dir.trim() }, // the hours have no field on the page: a nested block is saved whole, so the hours are copied
   }
 }
 
@@ -320,7 +320,7 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
     idle_poll_interval_s: numValue(SPECS.idle_poll_interval_s, v.idle_poll_interval_s, base.idle_poll_interval_s),
     phone_audit_max_routes: numValue(SPECS.phone_audit_max_routes, v.phone_audit_max_routes, base.phone_audit_max_routes),
     phone_audit_timeout_s: numValue(SPECS.phone_audit_timeout_s, v.phone_audit_timeout_s, base.phone_audit_timeout_s),
-    ...publishFromForm(v),
+    publish: publishFromForm(v),
     ...(base.shared_files?.length ? { shared_files: base.shared_files } : {}), // set in config.yaml; the form keeps it
     ...(base.test_map_global_files?.length ? { test_map_global_files: base.test_map_global_files } : {}), // same
     manager: {
@@ -333,12 +333,12 @@ export function fromRepoForm(v: FormValues, base: RepoSettings): RepoSettings {
 
 const PUBLISH_DIR_RE = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
 
-/** The publish section, only when it differs from the defaults (the server fills them in). */
-function publishFromForm(v: FormValues): { publish?: PublishSettings } {
+/** The publish section, always sent: a missing field keeps its stored value, so the defaults must be said (the server drops them from config.yaml). */
+function publishFromForm(v: FormValues): PublishSettings {
   const mode = v.publish_mode === 'download' ? 'download' : 'site'
   const dir = (v.publish_dir ?? 'public').trim() || 'public'
   const base_url = (v.publish_base_url ?? '').trim() || null
-  return mode === 'site' && dir === 'public' && base_url === null ? {} : { publish: { mode, dir, base_url } }
+  return { mode, dir, base_url }
 }
 
 function webAccessFromForm(v: FormValues, base: RepoSettings): WebAccessSettings {

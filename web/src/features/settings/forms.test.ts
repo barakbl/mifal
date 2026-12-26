@@ -86,3 +86,11 @@ describe('web_access in the repo form', () => {
     expect(fromRepoForm(form, base).web_access).toBeUndefined()
   })
 })
+
+describe('publish in the repo form', () => {
+  it('is sent at the defaults too, so a saved download setting can go back (#1511)', () => {
+    const base = { limits: {}, publish: { mode: 'download', dir: 'out', base_url: null } } as unknown as RepoSettings
+    const form = { ...toRepoForm(base), publish_mode: 'site', publish_dir: 'public', publish_base_url: '' }
+    expect(fromRepoForm(form, base).publish).toEqual({ mode: 'site', dir: 'public', base_url: null })
+  })
+})

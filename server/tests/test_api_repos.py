@@ -224,7 +224,7 @@ def test_repo_settings_view_and_overrides(two):
     assert r.json()["effective"]["default_model"] == "claude-haiku-4-5" and r.json()["effective"]["max_concurrent"] == 2
     other = two.get("/api/repos/other/settings").json()
     assert other["overrides"]["default_model"] is None and other["effective"]["default_model"] == "claude-opus-4-1"
-    cleared = two.put(f"{R}/settings", json={}).json()
+    cleared = two.put(f"{R}/settings", json={"default_model": None, "max_concurrent": None}).json()
     assert cleared["overrides"]["default_model"] is None and cleared["effective"]["max_concurrent"] == 1
 
 
@@ -235,7 +235,7 @@ def test_idle_poll_interval_is_a_validated_repo_setting(two):
         assert r.status_code == 200 and r.json()["effective"]["idle_poll_interval_s"] == ok
     for bad in (4, 3601):
         assert two.put(f"{R}/settings", json={"idle_poll_interval_s": bad}).status_code == 422
-    cleared = two.put(f"{R}/settings", json={}).json()
+    cleared = two.put(f"{R}/settings", json={"idle_poll_interval_s": None}).json()
     assert cleared["effective"]["idle_poll_interval_s"] == 180
 
 
