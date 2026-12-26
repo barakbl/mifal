@@ -538,24 +538,25 @@ class Stacker:
             return None
         wt = rt.paths.worktree(rec.ticket)
         changed = await asyncio.to_thread(git.changed_files, wt, base_ref)
-        tests = await asyncio.to_thread(targeted_tests.select_tests, wt, changed)
+        picked = await asyncio.to_thread(targeted_tests.select_tests, wt, changed)
+        tests, opt_in = await asyncio.to_thread(targeted_tests.split_opt_in, wt, picked)  # #1498: pytest runs none of them
         profile = repo_profile.load_profile(rt.project)
         command = profile.commands.get("test") if profile is not None else None
-        if not tests or command is None:
+        if (not tests and not opt_in) or command is None:
             return None  # nothing selected: no slot is taken either
         async with self._slot(rec):  # only the tests wait for a check slot, not the fetch, rebase and push (#780)
-            return await self._run_targeted(rec, wt, tests, command)
+            return await self._run_targeted(rec, wt, tests, command, changed, opt_in, profile)
 
-    async def _run_targeted(self, rec: RunRecord, wt: Any, tests: Any, command: Any) -> str | None:
+    async def _run_targeted(self, rec: RunRecord, wt: Any, tests: Any, command: Any, changed: list[str] | None = None,
+                            opt_in: list[str] | None = None, profile: Any = None) -> str | None:
         from .. import flaky
-        from . import targeted_tests
+        from . import targeted_tests, test_outcome
         from .checks_runner import run_shell
         from .executor import load_allowed_env
 
         rt = self.rt
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, rt.engine))
-        commands = targeted_tests.build_commands(command.command, tests, quarantined)
-        skipped = targeted_tests.quarantined_in(quarantined, tests)
+        commands = targeted_tests.build_commands(command.command, tests, quarantined, root=wt) if tests else []
         allowed = load_allowed_env(rt.project)
         env = {**allowed, **check_env(allowed, check_slots=load_settings(rt.project).max_concurrent_checks),
                "MIFAL_PROJECT": str(rt.project.root), "MIFAL_WORKTREE": str(wt)}
@@ -567,27 +568,63 @@ class Stacker:
                 told = reason
                 self._event(rec, "info", reason)
             await asyncio.sleep(disk.WAIT_POLL_S)
+
+        async def run_set(cmds: list[Any]) -> tuple[str | None, list[Any], list[str]]:
+            """(the failure text, the commands that ran tests, why the others ran none). A failure runs once more."""
+            ran: list[Any] = []
+            nothing: list[str] = []
+            for cmd in cmds:
+                where = wt / cmd.cwd if cmd.cwd else wt
+                result = await run_shell(cmd.command, cwd=where, env=env, timeout_s=timeout_s)
+                if result.timed_out:
+                    return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}", ran, nothing
+                if test_outcome.ran_nothing(cmd.command, result.exit_code):  # exit code 5: no failure, no pass (#1498)
+                    files = list(cmd.tests)
+                    nothing.append(test_outcome.why_nothing_ran(
+                        files, result.output, targeted_tests.quarantined_in(quarantined, files)))
+                    continue
+                if result.exit_code not in (0, None):
+                    # the whole targeted command again: it is already narrowed to the tests selected for this PR
+                    self._event(rec, "info", "The tests failed after the rebase; running them once more, like the merge turn")
+                    first = result
+                    result = await run_shell(cmd.command, cwd=where, env=env, timeout_s=timeout_s)
+                    if result.timed_out:
+                        return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}", ran, nothing
+                    if test_outcome.ran_nothing(cmd.command, result.exit_code):  # proves nothing: the first failure stands
+                        return test_outcome.failure_text(cmd.command, first.exit_code, first.output,
+                                                         note=" (the second try ran no test)"), ran, nothing
+                if result.exit_code != 0:
+                    return test_outcome.failure_text(cmd.command, result.exit_code, result.output,
+                                                     note=" on both tries", tail_lines=8), ran, nothing
+                ran.append(cmd)
+            return None, ran, nothing
+
         async with port_blocks.held(rt.project.home, f"restack #{rec.ticket} tests") as ports:  # #1348
             env = {**env, **ports.env}
             with disk.bounded_pytest_temp(rt.paths.ticket_dir(rec.ticket), env) as temp_env:  # #359
                 env = {**env, **temp_env}
-                for cmd in commands:
-                    result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
-                    if result.timed_out:
-                        return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
-                    if result.exit_code == 5 and skipped:
-                        continue
-                    if result.exit_code not in (0, None) and not (result.exit_code == 5 and skipped):
-                        # the whole targeted command again: it is already narrowed to the tests selected for this PR
-                        self._event(rec, "info", "The tests failed after the rebase; running them once more, like the merge turn")
-                        result = await run_shell(cmd.command, cwd=wt / cmd.cwd if cmd.cwd else wt, env=env, timeout_s=timeout_s)
-                        if result.timed_out:
-                            return f"The tests timed out after {timeout_s}s: {cmd.command[:160]}"
-                        if result.exit_code == 5 and skipped:
-                            continue
-                    if result.exit_code != 0:
-                        tail = "\n".join(result.output.strip().splitlines()[-8:])
-                        return f"`{cmd.command[:160]}` exited with {result.exit_code} on both tries:\n{tail}"
+                failure, ran, nothing = await run_set(commands)
+                if failure is not None:
+                    return failure
+                if not nothing and tests:
+                    return None
+                reasons = list(nothing)
+                if opt_in and not tests:
+                    reasons.append(f"{test_outcome.names_of(opt_in)} is an opt-in test that a normal run leaves out")
+                said = test_outcome.no_test_ran("; ".join(dict.fromkeys(reasons)))
+                # no failure and no pass: the repo's own test command checks the code instead
+                fallback = targeted_tests.fallback_commands(
+                    command.command, changed or [], ran, quarantined, root=wt,
+                    parts=list(profile.parts) if profile is not None else None)
+                if not fallback:
+                    self._event(rec, "info", f"{said} The repo has no test command for the changed files.")
+                    return None
+                self._event(rec, "info", f"{said} Running the repo's own test command instead.")
+                failure, ran2, _ = await run_set(fallback)
+                if failure is not None:
+                    return failure
+                self._event(rec, "info", f"{said} The repo's own test command "
+                            + ("ran instead and passed." if ran2 else "ran no test either; the board's merge rules decide."))
         return None
 
     def _move_review_mark(self, rec: RunRecord, pr: Any, new_head: str) -> None:

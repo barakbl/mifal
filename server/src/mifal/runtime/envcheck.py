@@ -35,7 +35,7 @@ def _texts(result: CheckRunResult) -> list[str]:
     return parts
 
 
-def _exit_codes(result: CheckRunResult) -> list[int]:
+def exit_codes(result: CheckRunResult) -> list[int]:
     codes: list[int] = []
     if result.exit_code is not None:
         codes.append(result.exit_code)
@@ -65,7 +65,7 @@ def classify_failure(result: CheckRunResult) -> FailureCategory | None:
     if result.status == "pass":
         return None
     text = "\n".join(_texts(result))
-    codes = _exit_codes(result)
+    codes = exit_codes(result)
     if ENV_EXIT_CODE in codes:
         return "environment"
     if any(m.search(text) for m in _ENV_MARKERS):
@@ -85,6 +85,6 @@ def classify_failure(result: CheckRunResult) -> FailureCategory | None:
 def classify_base(result: CheckRunResult) -> FailureCategory | None:
     """`classify_failure` for a run on the base commit. A base result that names failing tests is never an environment
     problem unless the script or the exit code says so: the words in the captured logs of those tests prove nothing (#383)."""
-    if result.failed_tests and result.category is None and ENV_EXIT_CODE not in _exit_codes(result):
+    if result.failed_tests and result.category is None and ENV_EXIT_CODE not in exit_codes(result):
         return None
     return classify_failure(result)

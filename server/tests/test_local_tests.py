@@ -610,3 +610,82 @@ def test_a_test_check_gets_the_progress_file_the_plugin_and_the_callbacks(tmp_pa
         assert call.on_progress is not None and call.on_queue is not None
 
     asyncio.run(main())
+
+
+# ---- pytest's exit code 5: no test ran (#1498) ----------------------------------------------------------------
+
+
+def ran_nothing_result(command: str = f"(cd server && {PYTEST} tests/test_mod.py)") -> Any:
+    from mifal.schemas import CheckRunResult
+
+    return CheckRunResult(status="fail", summary="Tests failed (exit code 5)", exit_code=5, duration_ms=1,
+                          details={"command": command, "output_tail": "1 skipped in 0.01s"})
+
+
+def test_exit_code_five_runs_the_whole_test_command_once_and_the_step_says_so(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))],
+                 plan_checks={"run-tests.sh": [ran_nothing_result(), "pass"]})
+        envs: list[dict[str, str]] = []
+        original = h.checks.run
+
+        async def spy(req):  # the same request object is rerun: keep a copy of each env
+            if req.script.name == "run-tests.sh":
+                envs.append(dict(req.env))
+            return await original(req)
+
+        h.checks.run = spy  # type: ignore[method-assign]
+        rec = await run(h)
+        assert len(envs) == 2
+        assert "MIFAL_TEST_CMD" in envs[0] and "MIFAL_TEST_CMD" not in envs[1]
+        assert "MIFAL_SELECTED_TESTS" not in envs[1]
+        step = steps(rec, "Run tests")[0]
+        assert step.summary.startswith("No test ran near the change: "), step.summary
+        assert "whole test command ran instead" in step.summary and "Tests passed" not in step.summary
+
+    asyncio.run(main())
+
+
+def test_exit_code_five_twice_is_a_skipped_step_not_a_pass_and_not_a_failure(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))],
+                 plan_checks={"run-tests.sh": [ran_nothing_result(), ran_nothing_result("uv run pytest -q")]})
+        rec = await run(h)
+        assert len(check_calls(h)) == 2
+        step = steps(rec, "Run tests")[0]
+        assert step.summary.startswith("No test ran:") and "Tests passed" not in step.summary, step.summary
+        assert step.status == "skipped" and rec.status != "failed", (step.status, rec.status)
+
+    asyncio.run(main())
+
+
+def test_a_real_failure_after_exit_code_five_still_fails_the_step(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))],
+                 plan_checks={"run-tests.sh": [ran_nothing_result(), "fail"]})
+        rec = await run(h)
+        step = steps(rec, "Run tests")[0]
+        assert step.status == "failed" or "failed" in step.summary, (step.status, step.summary)
+        assert len(check_calls(h)) >= 2
+
+    asyncio.run(main())
+
+
+def test_a_change_with_only_an_opt_in_test_runs_nothing_here_and_says_why(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/tests/e2e/test_ui.py", "def test_ui(): pass\n"))])
+        rec = await run(h)
+        assert check_calls(h) == []
+        step = steps(rec, "Run tests")[0]
+        assert step.summary.startswith("No test ran: `server/tests/e2e/test_ui.py` is an opt-in test"), step.summary
+        assert step.status == "skipped"
+
+    asyncio.run(main())
+
+
+def test_the_planner_leaves_an_opt_in_file_out_of_the_near_change_selection(tmp_path):
+    write(tmp_path, {"server/tests/e2e/test_ui.py": "def test_ui(): pass\n"})
+    p = plan(tmp_path, ["server/tests/e2e/test_ui.py", "server/tests/test_x.py"])
+    assert p.mode == "narrowed" and p.tests == ["server/tests/test_x.py"]
+    only = plan(tmp_path, ["server/tests/e2e/test_ui.py"])
+    assert only.mode == "none" and only.note.startswith("No test ran: `server/tests/e2e/test_ui.py` is an opt-in test")

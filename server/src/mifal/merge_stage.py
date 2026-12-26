@@ -38,7 +38,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -51,7 +51,7 @@ from . import merge_manager as mm
 from . import merge_parts
 from . import profile as repo_profile
 from .runtime.brief import stop_rule, time_limit_text
-from .runtime import explore_after_merge, integration, killed_outside, leftovers, port_blocks, targeted_tests, testmap
+from .runtime import explore_after_merge, integration, killed_outside, leftovers, port_blocks, targeted_tests, test_outcome, testmap
 from .runtime.checks_runner import run_shell, start_progress, stop_progress
 from .runtime.ports import AgentRequest, AgentResult, GhPr, GitError, GitHubError, GitHubRateLimited
 from .runtime.roles import denied_tools_for, step_limits, tools_for
@@ -145,6 +145,16 @@ class _TestFailure:
     command: str
     exit_code: int
     output: str
+
+
+@dataclass
+class _TestRun:
+    """What `_run_test_commands` saw: the first failure (None: none), the commands that ran tests and the ones that ran
+    none (pytest's exit code 5) with the reason (#1498)."""
+
+    failure: _TestFailure | None = None
+    ran: list[Any] = field(default_factory=list)
+    nothing: list[tuple[Any, str]] = field(default_factory=list)
 
 
 class StageFailed(Exception):
@@ -1132,7 +1142,7 @@ class MergeStage:
             return [f for f, _, _ in await self._git(git.diff_stat, wt, before, "HEAD")]
         self._step(step, "failed", f"The tests still fail after {MAX_TEST_FIX_ROUNDS} rounds.")
         raise StageFailed("tests", f"Tests from {names} fail after the rebase (after {MAX_TEST_FIX_ROUNDS} fix rounds):\n"
-                                   f"{_cap(last.output or last.message, 1200)}", output=last.output)
+                                   f"{test_outcome.clip(last.output or last.message, 1200)}", output=last.output)
 
     async def _fix_round(self, round_no: int, suffix: str, base: str, output: str, context: str) -> None:
         from .runtime.executor import load_allowed_env, redactor_for
@@ -1162,7 +1172,7 @@ class MergeStage:
             "## Failing test output",
             "",
             "```",
-            _cap(output, _TESTS_TAIL_CAP),
+            test_outcome.clip(output, _TESTS_TAIL_CAP),
             "```",
             "",
             context,
@@ -1226,7 +1236,7 @@ class MergeStage:
         sel = await asyncio.to_thread(targeted_tests.select_after_rebase, wt, own_changed, base_changed, conflicted)
         sel = await self._with_test_map(sel, base, own_changed, base_changed)
         tests = sel.tests
-        if not tests:
+        if not tests and not sel.opt_in:
             self._step(f"Tests{suffix}", "skipped", "No test files changed or mapped; CI decides")
             return
         kept_mapped = len(tests) - len(sel.own) - len(sel.base)
@@ -1240,11 +1250,17 @@ class MergeStage:
         command = profile.commands.get("test") if profile is not None else None
         quarantined = sorted(await asyncio.to_thread(flaky.quarantined_ids, self.engine))
         commands = targeted_tests.build_commands(command.command, tests, quarantined, progress=True,
-                                                   root=wt) if command is not None else []
+                                                   root=wt) if command is not None and tests else []
         skipped = targeted_tests.quarantined_in(quarantined, tests)
-        if not commands:
+        opt_reason = (f"{test_outcome.names_of(sel.opt_in)} is an opt-in test that a normal run leaves out"
+                      if sel.opt_in else "")
+        if tests and not commands:
             why = "no test command for this repo" if command is None else "the test command cannot be narrowed"
             self._step(f"Tests{suffix}", "skipped", f"Not run: {why}. The full suite runs in GitHub.")
+            return
+        if command is None:  # only opt-in tests changed, and the repo has no test command to check the code instead
+            self._step(f"Tests{suffix}", "skipped", f"{test_outcome.no_test_ran(opt_reason)} The repo has no test "
+                                                    "command for the changed files; the board's merge rules decide.")
             return
         from .runtime import progress
         from .runtime.executor import load_allowed_env, redactor_for
@@ -1276,33 +1292,87 @@ class MergeStage:
                 workers = env.get("PYTEST_XDIST_AUTO_NUM_WORKERS", "")
                 entry.update(slot_wait_ms=int(waited_s * 1000), load_start=load, workers=int(workers) if workers.isdigit() else None)
 
+        fallback_ran: list[Any] = []
         # no git lock is held here, so waiting for a slot blocks nothing; the timeout starts once the slot is held
         async with check_slot(slots_dir(self.project.home), slots, waiting, acquired, tracker.on_queue), \
                 port_blocks.held(self.project.home, f"merge #{self.req.number} tests") as ports:  # #1348
             env = {**env, **ports.env}
-            failed = await self._run_test_commands(commands, wt, env, timeout_s, running, suffix, bool(skipped))
-            if failed is not None and rerun:
-                # a failure in the turn: rerun the failed tests once; a pass is a flake, not a failure
-                ids = re.findall(r"^FAILED (\S+::\S+)", failed.output, re.M)
-                narrowed = targeted_tests.build_node_commands(command.command, ids, quarantined) if command and ids else []
-                self._step(f"Tests{suffix}", "running", "Failed; running the failed tests once more"
-                           + (f" ({len(ids)} test(s))." if narrowed else "."))
-                again = await self._run_test_commands(narrowed or commands, wt, env, timeout_s, running, suffix, bool(skipped))
-                if again is not None:
-                    tail = "\n".join(again.output.strip().splitlines()[-12:])
-                    full = "\n".join(again.output.strip().splitlines()[-200:])
-                    raise StageFailed("tests", f"`{_cap(again.command, 160)}` exited with {again.exit_code} (again on a "
-                                               f"second run):\n{tail}", output=_cap(full, _TESTS_TAIL_CAP))
-                await self._record_test_flakes(ids)
-            elif failed is not None:  # after a Coder fix round: no rerun, the Coder changed the code
-                tail = "\n".join(failed.output.strip().splitlines()[-12:])
-                full = "\n".join(failed.output.strip().splitlines()[-200:])
-                raise StageFailed("tests", f"`{_cap(failed.command, 160)}` exited with {failed.exit_code}:\n{tail}",
-                                  output=_cap(full, _TESTS_TAIL_CAP))
-        note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
+            run = _TestRun()
+            if commands:
+                run = await self._run_with_rerun(commands, command.command, wt, env, timeout_s, running, suffix,
+                                                 quarantined, rerun)
+            reasons = [r for _, r in run.nothing] + ([opt_reason] if opt_reason and not tests else [])
+            fallback: list[Any] = []
+            if run.nothing or not tests:
+                # exit code 5 is no failure and no pass (#1498): the repo's own test command checks the code instead
+                changed = sorted({*own_changed, *base_changed})
+                fallback = targeted_tests.fallback_commands(
+                    command.command, changed, run.ran, quarantined, root=wt,
+                    parts=list(profile.parts) if profile is not None else None, progress=True)
+                if fallback:
+                    self._step(f"Tests{suffix}", "running", f"{test_outcome.no_test_ran('; '.join(reasons))} Running "
+                               "the repo's own test command instead.")
+                    said = test_outcome.no_test_ran("; ".join(reasons)).replace("{", "{{").replace("}", "}}")
+                    second = await self._run_with_rerun(fallback, command.command, wt, env, timeout_s,
+                                                        f"{said} Running the repo's own test command instead: {{}}.",
+                                                        suffix, quarantined, rerun)
+                    fallback_ran = second.ran
         if (entry := next((s for s in self.steps if s["name"] == f"Tests{suffix}"), None)) is not None:
             entry["load_end"] = load_snapshot()[0]
+        if run.nothing or not tests:
+            self._step_nothing_ran(suffix, "; ".join(dict.fromkeys(reasons)), run, fallback, fallback_ran)
+            return
+        note = f" Quarantined, not blocking: {', '.join(skipped)}." if skipped else ""
+        if sel.opt_in:
+            note += f" Left out, opt-in: {', '.join(sel.opt_in[:3])}."
         self._step(f"Tests{suffix}", "succeeded", f"{counts} passed.{limit_note}{note}")
+
+    def _step_nothing_ran(self, suffix: str, reason: str, run: _TestRun, fallback: list[Any], fallback_ran: list[Any]) -> None:
+        """The Tests step when a targeted command ran no test (#1498): never "passed" for that, and it says why."""
+        said = test_outcome.no_test_ran(reason)
+        passed = sum(len(c.tests) for c in run.ran)
+        others = f" {passed} other test file(s) passed." if passed else ""
+        if not fallback:
+            self._step(f"Tests{suffix}", "skipped", f"{said}{others} The repo has no test command for the changed files; "
+                                                    "the board's merge rules decide.")
+        elif not fallback_ran:
+            self._step(f"Tests{suffix}", "skipped", f"{said}{others} The repo's own test command ran no test either; "
+                                                    "the board's merge rules decide.")
+        else:
+            shown = _cap(" && ".join(c.command for c in fallback_ran), 160)
+            self._step(f"Tests{suffix}", "succeeded", f"{said}{others} The repo's own test command ran instead and "
+                                                      f"passed: `{shown}`.")
+
+    async def _run_with_rerun(self, commands: list[Any], base_command: str, wt: Path, env: dict[str, str], timeout_s: int,
+                              running: str, suffix: str, quarantined: list[str], rerun: bool) -> _TestRun:
+        """Run `commands`; a failure in the turn reruns the failed tests once (a pass is a flake, not a failure). Raises
+        the tests failure; the text starts with the command and its exit code. A rerun that runs no test proves nothing,
+        so the first failure stands."""
+        run = await self._run_test_commands(commands, wt, env, timeout_s, running, suffix, quarantined)
+        failed = run.failure
+        if failed is None:
+            return run
+        if not rerun:  # after a Coder fix round: no rerun, the Coder changed the code
+            raise self._tests_failed(failed, "")
+        ids = re.findall(r"^FAILED (\S+::\S+)", failed.output, re.M)
+        narrowed = targeted_tests.build_node_commands(base_command, ids, quarantined) if ids else []
+        self._step(f"Tests{suffix}", "running", "Failed; running the failed tests once more"
+                   + (f" ({len(ids)} test(s))." if narrowed else "."))
+        again = await self._run_test_commands(narrowed or commands, wt, env, timeout_s, running, suffix, quarantined)
+        if again.failure is not None:
+            raise self._tests_failed(again.failure, " (again on a second run)")
+        if not again.ran:
+            raise self._tests_failed(failed, " (the second run ran no test)")
+        await self._record_test_flakes(ids)
+        return _TestRun(ran=[c for c in commands if all(c is not n for n, _ in run.nothing)], nothing=run.nothing)
+
+    @staticmethod
+    def _tests_failed(failure: _TestFailure, note: str) -> StageFailed:
+        """The command and its exit code first, then the failing tests, then the end of the output (#1498)."""
+        return StageFailed(
+            "tests", test_outcome.failure_text(failure.command, failure.exit_code, failure.output, note=note, limit=500),
+            output=test_outcome.failure_text(failure.command, failure.exit_code, failure.output, note=note,
+                                             tail_lines=200, limit=_TESTS_TAIL_CAP))
 
     async def _with_test_map(self, sel: targeted_tests.Selection, base: str, own_changed: list[str],
                              base_changed: list[str]) -> targeted_tests.Selection:
@@ -1330,10 +1400,11 @@ class MergeStage:
         if picked is None:
             return sel
         js = [t for t in sel.tests if not t.endswith(".py")]
+        picked, opt_in = await asyncio.to_thread(targeted_tests.split_opt_in, self.worktree, picked)  # #1498
         tests = sorted({*js, *picked})
         return targeted_tests.Selection(
             own=sel.own, base=sel.base, mapped=[], total_mapped=len(tests), tests=tests, limited=False,
-            source=f"the map of {tm.short}",
+            source=f"the map of {tm.short}", opt_in=sorted({*sel.opt_in, *opt_in}),
         )
 
     def _map_tests(self, tm: testmap.CoverageMap, changed: list[str]) -> list[str] | None:
@@ -1351,13 +1422,15 @@ class MergeStage:
         return None if sel.everything else sel.tests
 
     async def _run_test_commands(self, commands: list[Any], wt: Path, env: dict[str, str], timeout_s: int, running: str,
-                                 suffix: str, quarantined_skipped: bool) -> _TestFailure | None:
-        """Run the commands one after the other; the first that fails comes back (None: all passed). A timeout fails
-        the stage at once (it is not rerun)."""
+                                 suffix: str, quarantined: list[str]) -> _TestRun:
+        """Run the commands one after the other, until the first that fails (`failure`). A command that ends with pytest's
+        exit code 5 ran no test (#1498): it is no failure and no pass, it comes back in `nothing` with the reason. A
+        timeout fails the stage at once (it is not rerun)."""
         need = load_settings(self.project).min_free_disk_gb
         while (reason := disk.low(self.project.root, need)) is not None:  # #359: not on a nearly full disk
             self._step(f"Tests{suffix}", "running", reason)
             await asyncio.sleep(disk.WAIT_POLL_S)
+        run = _TestRun()
         with disk.bounded_pytest_temp(self.dir, env) as temp_env:  # gone when the tests end, pass or fail
             env = {**env, **temp_env}
             for cmd in commands:
@@ -1372,11 +1445,16 @@ class MergeStage:
                     await stop_progress(poller, pfile, on_progress)
                 if result.timed_out:
                     raise StageFailed("tests_timeout", f"The tests timed out after {timeout_s}s: {cmd.command}")
-                if result.exit_code == 5 and quarantined_skipped:  # pytest: every test of the files is quarantined
+                if test_outcome.ran_nothing(cmd.command, result.exit_code):
+                    files = list(cmd.tests)
+                    run.nothing.append((cmd, test_outcome.why_nothing_ran(
+                        files, result.output, targeted_tests.quarantined_in(quarantined, files))))
                     continue
                 if result.exit_code != 0:
-                    return _TestFailure(cmd.command, result.exit_code, result.output)
-        return None
+                    run.failure = _TestFailure(cmd.command, result.exit_code, result.output)
+                    return run
+                run.ran.append(cmd)
+        return run
 
     async def _record_test_flakes(self, ids: list[str]) -> None:
         """The failed tests passed on their rerun: a flake. Recorded in the registry (never fails the stage)."""
@@ -1746,7 +1824,7 @@ class MergeStage:
         what = ("the targeted tests fail after the rebase" if failure.category == "tests"
                 else "the rebase could not be resolved")
         text = (f"The merge stage could not merge PR #{self.req.pr}: {what}.\n\n```\n"
-                f"{_cap(failure.output or failure.message, _TESTS_TAIL_CAP)}\n```")
+                f"{test_outcome.clip(failure.output or failure.message, _TESTS_TAIL_CAP)}\n```")
         try:
             return bool(await self.rt.start_checks_feedback_run(self.req.number, self.req.pr, text))
         except Exception:  # noqa: BLE001 - the stage fails the normal way
@@ -1756,10 +1834,11 @@ class MergeStage:
     async def _fail(self, failure: StageFailed) -> None:
         req = self.req
         title = failure.title or _CATEGORY_TITLE.get(failure.category, _CATEGORY_TITLE["error"])
-        detail = _cap(f"Merge failed: {title}. {failure.message}")
+        lead = f"Merge failed: {title}. "
+        detail = lead + test_outcome.clip(failure.message, _DETAIL_CAP - len(lead))
         for step in self.steps:
             if step["status"] == "running":
-                step.update(status="failed", detail=_cap(failure.message, 300), finished_at=now_iso())
+                step.update(status="failed", detail=test_outcome.clip(failure.message, 300), finished_at=now_iso())
         fix = await self._send_to_fix(failure)
         self.extra = {"cause": "github"} if failure.github else {}
         if fix:

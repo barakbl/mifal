@@ -35,6 +35,7 @@ from .check_parts import is_generated as parts_check_is_generated
 from .check_parts import parts_check_script
 from .checks import scan_checks
 from .config import Project
+from .runtime import test_outcome
 from .runtime.checks_runner import wait_exited
 from .runtime.check_slots import UNSLOTTED_KINDS
 from .runtime.childenv import child_environ
@@ -377,7 +378,8 @@ def sample_tests(root: Path, command: str, per_part: int = 2) -> list[str]:
             continue
         prefix = f"{cwd}/" if cwd else ""
         exts = (".py",) if kind == "pytest" else tt._JS_EXTS
-        mine = [f for f in files if f.startswith(prefix) and f.endswith(exts) and tt.is_test_file(f)]
+        mine = [f for f in files if f.startswith(prefix) and f.endswith(exts) and tt.is_test_file(f)
+                and not tt.is_opt_in(root, f)]  # #1498: an opt-in test would run nothing
         sized: list[tuple[int, str]] = []
         for f in mine:
             try:
@@ -916,6 +918,12 @@ async def verify(
             request.on_acquired = slots.on_acquired
             request.on_queue = slots.on_queue
         res = await ports.checks.run(request)
+        if kind == "test" and "MIFAL_TEST_CMD" in check_env and test_outcome.check_ran_nothing(res):
+            # #1498: the sample ran no test (pytest's exit code 5): run the full command once, and drop "verified on N files"
+            check_env.pop("MIFAL_TEST_CMD")
+            base = base.model_copy(update={"note": base.note.split(" · verified on ")[0] if " · verified on " in base.note
+                                           else ("" if base.note.startswith("verified on ") else base.note)})
+            res = await ports.checks.run(request)
         m = _EXIT_CODE_RE.search(res.summary)
         exit_code = int(m.group(1)) if m else (127 if res.category == "environment" else res.exit_code)
         if res.status == "pass":

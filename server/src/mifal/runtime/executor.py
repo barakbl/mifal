@@ -117,6 +117,7 @@ from . import (
     progress,
     retro,
     targeted_tests,
+    test_outcome,
     testmap,
 )
 from .commit_msg import FINAL_DETAIL, branch_commit_message
@@ -4957,10 +4958,14 @@ class RunExecutor(StepTimeMixin):
         if kind == "test":  # #606: where a design ticket's state tests save the screenshots the Spec review compares
             request.env = {**request.env, spec_review.SHOTS_ENV: str(self.run_dir / spec_review.SHOTS_DIR)}
         started = datetime.now(timezone.utc)
+        nothing_ran = ""  # #1498: why no test ran (pytest's exit code 5), "" when one did
         try:
             with disk.bounded_pytest_temp(step_dir, request.env) as temp_env:  # #359: gone when the step ends, pass or fail
                 request.env = {**request.env, **temp_env}
                 result = await env.ports.checks.run(request)
+                if kind == "test" and test_outcome.check_ran_nothing(result):
+                    result, nothing_ran, plan = await self._tests_ran_nothing(
+                        step, request, result, plan, pctx, guard is not None)
         finally:
             if tracker is not None:
                 progress.finish(env.project.root, r.ticket, r.seq, step.id)
@@ -4969,6 +4974,7 @@ class RunExecutor(StepTimeMixin):
                     await asyncio.to_thread(spec_review.copy_fallback_shots, self.worktree, self.run_dir)
                 except OSError as e:
                     self._event("warning", f"{step.node_name}: could not collect the spec screenshots: {e}", step=step.id)
+        extra = None
         if pctx is not None:  # #1488: the parts the check does not reach, and the code no check looked at
             extra = await part_step.run_extras(self, pctx, check_env, kind not in UNSLOTTED_KINDS) if result.status == "pass" else None
             result = part_step.finish(pctx, result, extra) or result
@@ -4992,10 +4998,17 @@ class RunExecutor(StepTimeMixin):
         if kind == "test":
             await self._record_check_flakes(step, step_dir, result)
         step.summary = result.summary or result.error or result.status
+        if nothing_ran and guard is None and not (pctx is not None and extra):
+            self._skipped.add(step.id)  # no test ran and nothing else did: the step says so, it is no pass
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
         timed_out = bool(result.error and result.error.startswith("timeout"))
         if timed_out:  # guard runs too: the limit event and the step error are not lost to the early return below
             self._event("limit.hit", f"{step.node_name} timed out", limit="check_timeout")
             step.error = RunError(reason="limit:check_timeout", message=result.error, step=step.id)
+        if guard is not None and nothing_ran:  # the guard tests ran no test: CI runs them; this is no pass either
+            self._skipped.add(step.id)
+            self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
+            return "pass"
         if guard is not None:
             took = (datetime.now(timezone.utc) - started).total_seconds()
             note = guard_tests.summary(guard[1], took)
@@ -5011,6 +5024,40 @@ class RunExecutor(StepTimeMixin):
             if await self._analyse_failure(step, result, row.path, script):
                 return "pass"
         return result.status
+
+    async def _tests_ran_nothing(self, step: StepRecord, request: CheckRequest, result: CheckRunResult,
+                                 plan: local_tests.LocalPlan | None, pctx: Any, guard_run: bool,
+                                 ) -> tuple[CheckRunResult, str, local_tests.LocalPlan | None]:
+        """#1498: the test check ended with pytest's exit code 5, so no test ran: no failure and no pass. When mifal itself
+        narrowed the command, the same script runs once more with the repo's whole test command. When that runs nothing
+        too (or for the guard run), the result becomes a pass that says "No test ran" and the step is skipped.
+        Returns (the result, the reason or "", the plan)."""
+        details = result.details if isinstance(result.details, dict) else {}
+        tail = str(details.get("output_tail") or "")
+        files = list(plan.tests) if plan is not None else []
+        reason = test_outcome.why_nothing_ran(files, tail)
+        if not guard_run and "MIFAL_TEST_CMD" in request.env and "MIFAL_TEST_CMD" not in self._allowed:
+            request.env = {k: v for k, v in request.env.items() if k not in ("MIFAL_TEST_CMD", "MIFAL_SELECTED_TESTS")}
+            if (junit_file := request.env.get(JUNIT_ENV)):
+                Path(junit_file).unlink(missing_ok=True)  # the report of the run that ran nothing
+            self._local_plans.pop(step.id, None)  # the baseline then compares with the whole command, not the narrowed one
+            if pctx is not None:
+                prof = self._profile()
+                cmd = prof.commands.get("test") if prof is not None else None
+                pctx.labels_cmd = cmd.command if cmd is not None else None
+            note = f"No test ran near the change: {reason}; the repo's whole test command ran instead"
+            self._event("info", f"{step.node_name}: {note}", step=step.id)
+            result = await self.env.ports.checks.run(request)
+            plan = None
+            if not test_outcome.check_ran_nothing(result):
+                result.summary = f"{note} · {result.summary}" if result.summary else note
+                return result, "", None
+            details = result.details if isinstance(result.details, dict) else {}
+            reason = test_outcome.why_nothing_ran([], str(details.get("output_tail") or ""))
+        return result.model_copy(update={
+            "status": "pass", "failed_tests": None, "category": None,
+            "summary": test_outcome.no_test_ran(reason),
+        }), reason, None  # the plan's note ("Ran N test files near the change") would say the opposite
 
     async def _parts_without_script(
         self, step: StepRecord, kind: str, step_dir: Path, base: str, check_env: dict[str, str] | None = None,

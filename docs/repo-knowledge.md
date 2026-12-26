@@ -333,6 +333,14 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
   (unknown runner in any part, no profile command); or the changed files are unknown.
 - **Docs only:** a change that only touches docs (`*.md`, `*.mdx`, `*.rst`, `*.txt`, `docs/`) or `web/e2e` runs no
   tests; the step is skipped with "Only docs changed: no tests run; CI runs the full suite".
+- **Opt-in tests and exit code 5** (#1498): a Python test file in an `e2e` folder, or whose tests all carry a marker that the
+  repo's `addopts` (`-m "not e2e"`) leaves out, is not selected (`targeted_tests.is_opt_in`). A change with only such files
+  is skipped with "No test ran: `<file>` is an opt-in test that a normal run leaves out; CI runs the full suite". When the
+  narrowed command ends with pytest's exit code 5 (no test ran), the same script runs once more with the repo's whole test
+  command (no `MIFAL_TEST_CMD`); the summary starts "No test ran near the change: …". If that runs no test either, the step
+  is `skipped` with "No test ran: …", never "Tests passed". The guard tests of `tests_in: ci` end the same way. The baseline
+  of a run that ran no test on the base commit is "unavailable" and not kept; the explorer's sample leaves opt-in files out
+  and, when the sample runs no test, runs the full command once.
 - **Baseline:** when a narrowed check fails, the comparison with the base commit runs the same narrowed command (its cache
   entry is keyed by the command, so it is never mixed with a full-suite entry). Tests that are new in the change do not
   exist on the base commit, so they are left out of the baseline command; when none of the selected tests exists there,

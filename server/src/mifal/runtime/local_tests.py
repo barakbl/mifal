@@ -73,6 +73,14 @@ def _importable(path: str) -> bool:
     return path.endswith(".py") and PurePosixPath(path).name != "conftest.py"
 
 
+def _opt_in_note(files: list[str]) -> str:
+    """#1498: pytest runs none of them (an `e2e` folder, or the repo's marker filter leaves them out)."""
+    from . import test_outcome
+
+    return (f"No test ran: {test_outcome.names_of(files)} is an opt-in test that a normal run leaves out; "
+            "CI runs the full suite")
+
+
 def _ci_decides_note(files: list[str]) -> str:
     shown = ", ".join(f"`{f}`" for f in files[:3]) + (f" and {len(files) - 3} more" if len(files) > 3 else "")
     return f"{shown} changed: not run here; CI runs the full suite"
@@ -109,6 +117,8 @@ def plan_local_tests(
     sel = tt.select_near_change(root, changed, previous_failed)
     sources = [f for f in changed if not tt.is_test_file(f) and not is_doc(f) and not _is_e2e(f)]
     if not sel.tests:
+        if sel.opt_in and not sources:
+            return LocalPlan("none", note=_opt_in_note(sel.opt_in))
         if sources:
             return LocalPlan("none", note="No tests were found for the changed files: none run here; CI runs the full suite")
         return LocalPlan("none", note="No test files changed or mapped: no tests run; CI runs the full suite")
@@ -168,12 +178,19 @@ def plan_mapped_tests(
         # runs through): the map has no useful say. The import rule of `plan_local_tests` decides, capped like any
         # selection; never everything, CI runs the full suite (#386)
         return None
+    opt_in: list[str] = []
+    if sel.tests:  # #1498: an opt-in file would run no test
+        kept, opt_in = tt.split_opt_in(root, sel.tests)
+        if opt_in:
+            sel = testmap.MapSelection(tests=kept, share=len(kept) / sel.total if sel.total else 1.0, total=sel.total)
     if helper_tests:
         picked = sorted(set(sel.tests) | helper_tests)
         if len(picked) > tt.MAX_AFTER_REBASE:
             return None  # a widely used helper: `plan_local_tests` caps the selection like any other
         sel = testmap.MapSelection(tests=picked, share=len(picked) / sel.total if sel.total else 1.0, total=sel.total)
     if not sel.tests:
+        if opt_in:
+            return LocalPlan("none", note=_opt_in_note(opt_in))
         if shared and not rest:
             return LocalPlan("none", note=_ci_decides_note(shared))
         return None
