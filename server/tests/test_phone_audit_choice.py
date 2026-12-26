@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from mifal import phone_audit_choice as pac
+from mifal.phone_audit import load_routes
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -16,7 +17,8 @@ def pr(*paths: str) -> pac.Choice:
 def test_one_page_checks_only_that_page_with_all_its_views():
     c = pr("web/src/features/triage/TriagePage.tsx")
     assert c.mode == "pages" and c.routes == ["/triage", "/triage/recent", "/r/:repo/triage/:number"]
-    assert c.summary == "3 of 69 views: /triage, /triage/recent, /r/:repo/triage/:number"
+    total = sum(pac.views(r) for r in load_routes(ROOT))
+    assert c.summary == f"3 of {total} views: /triage, /triage/recent, /r/:repo/triage/:number"
 
 
 def test_a_page_with_extra_views_counts_them_all():
@@ -103,3 +105,14 @@ def test_main_prints_the_output_lines(monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("web/src/index.css\n"))
     pac.main(["--event", "pull_request", "--root", str(ROOT)])
     assert capsys.readouterr().out.splitlines()[:2] == ["audit=all", "audit_routes="]
+
+
+@pytest.mark.parametrize("path, page", [
+    ("web/src/features/review/ReviewForm.tsx", "/r/:repo/runs/:ticket/:seq"),
+    ("web/src/features/review/QuestionCard.tsx", "/inbox"),
+    ("web/src/features/deploy/DeployMerged.tsx", "/r/:repo/w/:workflow"),
+    ("web/src/features/runs/StepSections.tsx", "/r/:repo/w/:workflow"),
+])
+def test_a_component_used_by_another_page_checks_that_page_too(path, page):
+    c = pr(path)
+    assert c.mode == "pages" and page in c.routes

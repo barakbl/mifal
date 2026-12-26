@@ -934,3 +934,18 @@ def test_read_report_adds_the_failing_web_tests_to_the_junit_ones(live, waits):
     read = asyncio.run(merge_ci.read_report(fake(live), sha_of(live, pr)))
     assert set(read.failed_now) == {"tests/test_feature.py::test_it", "src/lib/no-info-title.test.ts > a title says nothing"}
     assert read.scan.source == "junit" and "no-info-title" in "".join(read.excerpts)
+
+
+def test_the_web_filter_of_ci_covers_the_server_files_of_the_audit():
+    """#1508: a pull request that changes only the audit's server files must still reach the audit step."""
+    import re
+
+    from mifal import phone_audit_choice
+
+    text = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml").read_text()
+    m = re.search(r"grep -qE '([^']+)' \|\| web=false", text)
+    assert m, "the web filter of the changes job is gone"
+    rx = re.compile(m.group(1))
+    for prefix in phone_audit_choice.AUDIT_PREFIXES:
+        if prefix.startswith("server/"):
+            assert rx.match(prefix + "x.py"), prefix

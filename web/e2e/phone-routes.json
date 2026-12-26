@@ -26,7 +26,8 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/inbox/",
-        "web/src/features/attention/"
+        "web/src/features/attention/",
+        "web/src/features/review/"
       ],
       "opens": [
         {
@@ -185,7 +186,9 @@
       "tabBar": true,
       "featureDirs": [
         "web/src/features/board/",
-        "web/src/features/review/"
+        "web/src/features/review/",
+        "web/src/features/deploy/",
+        "web/src/features/runs/"
       ],
       "opens": [
         {
@@ -406,7 +409,8 @@
       "area": "run",
       "tabBar": true,
       "featureDirs": [
-        "web/src/features/runs/"
+        "web/src/features/runs/",
+        "web/src/features/review/"
       ],
       "opens": [
         {
