@@ -159,7 +159,7 @@ export function filterOptions(cards: BoardCard[]): { labels: string[]; assignees
 export type CardAction =
   | 'send_ready' | 'move_backlog' | 'back_to_triage' | 'move_workflow' | 'cancel_run' | 'retry_scratch' | 'resume' | 'open_github' | 'open_run'
   | 'open_pr' | 'answer' | 'rerun_reviews' | 'mark_reviewed' | 'unmark_reviewed' | 'mark_ready' | 'close_failed' | 'retry_merge' | 'send_back' | 'one_more_round'
-  | 'move_up' | 'move_down' | 'move_top' | 'model'
+  | 'move_up' | 'move_down' | 'move_top' | 'model' | 'rebase_onto_base'
 
 /** The quick "Mark reviewed" button: a finished, open PR nobody marked yet. Not for a merged PR, and not for a
  * conflicting one (it must be fixed before a review means anything). The board does not know the risk rule. */
@@ -237,6 +237,8 @@ export function availableActions(card: BoardCard, column: BoardColumn | undefine
   if (opts.merge && card.run?.pr && card.merge_state === 'draft') out.push('mark_ready')
   // a failed merge stage: start it again for this task (the card's Retry merge)
   if (opts.merge && card.run?.pr && (card.merge_state === 'merge_failed' || card.merge_state === 'sha_mismatch')) out.push('retry_merge')
+  // #1489: an open PR that still carries a merged blocker's commits: rebase it onto the base branch
+  if (card.carried_from != null && card.run?.pr && card.state !== 'closed') out.push('rebase_onto_base')
   // reorder the merge line (the mobile way: drag is desktop only); the card in turn can't move
   if (opts.merge && inMergeLine(card) && !inTurn(card)) out.push('move_up', 'move_down', 'move_top')
   // another workflow can take it over (done issues stay where they finished)
