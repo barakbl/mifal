@@ -9,6 +9,7 @@ import { useDemoBridge } from './useDemoBridge'
 import type { Pin, ReviewImport, StudioState } from '@/lib/api/types'
 import { repoPath, useRepoId } from '@/lib/repo'
 import { AssumptionsCard } from './AssumptionsCard'
+import { OpenQuestions } from './OpenQuestions'
 import { RaiseBudgetDialog } from './BudgetBar'
 import { ChangesPanel } from './ChangesPanel'
 import { ReopenApplyConfirm } from './ReopenApplyConfirm'
@@ -206,6 +207,7 @@ export function RefineStep({ number, state, option, name = '', direction = '', v
       })()}
       {meta?.summary && meta.kind === 'apply' && <p className="text-xs text-muted-foreground" data-testid="version-summary">{meta.summary}</p>}
 
+      <OpenQuestions number={number} filter="refine" id="refine-questions" />
       <AssumptionsCard
         items={detail.data?.assumptions ?? []} editable={editable} busy={answerAssumption.isPending}
         onAnswer={(id, body) => answerAssumption.mutate({ id, body })}

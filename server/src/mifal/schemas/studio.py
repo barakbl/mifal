@@ -99,6 +99,10 @@ class BriefState(BaseModel):
     comment_url: str | None = None
     #: demos exist: an edit is a change request for the editing stage (ticket 3)
     demos_exist: bool = False
+    #: #1501: the open questions that ask for a modal or a full window: the coder may not decide them
+    surface_questions: list[str] = Field(default_factory=list)
+    #: #1501: what the designer answered (the picked option's demo): a suggestion for a question the owner must answer
+    designer_answers: dict[str, str] = Field(default_factory=dict)
 
 
 class SaveBriefRequest(BaseModel):

@@ -700,6 +700,31 @@ drawer, popover or full-window page; `design_brief.SURFACE_RE`) cannot be answer
 it (422 `BadAnswer`), and an old brief that already holds that answer blocks the gate ("The surface … is a design
 decision, not the coder's"). The chosen surface goes into the tickets (see "Layout" below).
 
+**"Designer decides" is an answer of its own** (#1501). "Skip questions" in a design with screens saves every open
+question as `Designer decides` (never `Coder decides`; an old brief with that text stays readable). It means "waiting for the
+designer": it counts as unanswered until the designer answers. A build and an Apply get the waiting questions in their prompt
+(`## Questions the designer decides`) and return `answers: [{id, answer}]`, one or two sentences each: what the demo does
+(`design_answers.py`; ids `q1…` follow the order of `## Open questions`; unknown ids, blank values and non-text are ignored, and
+the text is redacted, one line, at most 500 characters). The answers are kept per option in `design/designer-answers.json`;
+the picked option's (or the only option's) are written into the brief as `- <question> → Designer decided: <text>`, on a
+build, an Apply and a pick. A question the designer left out stays `Designer decides` and blocks Finish like an open one
+(`questions`). The owner sees the designer's answer in Refine and the Finish window, and a plain answer over it is stored as
+`Owner corrected: <text>`: the answer changes, Finish is not held back, and the build tickets say the correction overrides what
+the demo and its screenshots show. An owner answer, a correction or `Coder decides` is never overwritten by a designer answer.
+An answer is not a brief change: the round's `brief_sha` is restamped, so "the brief changed" does not appear. In a design with
+**no screens** there is no designer: "Skip" saves `Coder decides`, except for a question about a dialog or window, which stays
+open for the owner. The question rows have two buttons, "Designer decides" (hidden with no screens) and "Coder decides" (disabled,
+with the reason, on a dialog or window question). The suggestion for such a question is the designer's stored answer
+(`BriefState.designer_answers`).
+
+**Finish has no dead end** (#1501). Every blocker of the gate carries a kind (`FinishGate.items: [{kind, message}]`, same order
+as `blockers`): `not_built`, `unapproved`, `apply`, `review_running`, `missing_shots`, `docs_too_big`, `too_many_states`,
+`requirement_shots`, `shots_gone`, `shots_running`, `job_running`, `surface`, `questions`. The Finish window maps each kind to a
+fix or a button (`web/src/features/design/gateFixes.ts`); a test goes through the kinds, so a new one cannot be forgotten.
+`BriefState.surface_questions` lists the questions that ask for a modal or a window: an old `Coder decides` on one of them shows
+in the window as a question with a field (and the designer's answer as a suggestion), and is counted in the checklist and in
+Refine before Finish.
+
 **Open questions block Finish** (#605). The gate has `open_questions` (the count) and a blocker "N open questions are
 unanswered": every item of the brief's `## Open questions` needs an entry under `## Answers` (see "Spec and requirement
 IDs"). A brief with no open questions is never blocked; the no-UI path ("Split into tickets") refuses the same way (409
@@ -896,8 +921,8 @@ span screens with no owner, findings cut mid-word). Code: `design_spec.py`, `sch
 - **In the tickets** the server writes `## Requirements` between `<!-- mifal:requirements -->` markers (replaced, never
   doubled): `- [R7] <text> (verify: screenshot)` per owned requirement, plus one acceptance line "Every requirement under
   Requirements is met: [R1] [R2] …" so the criteria refer to the ids.
-- **Open questions**: each open question takes an **answer** or **Coder decides** with an optional constraint
-  (`PUT /issues/{n}/design/answers` `{answers: [{question, answer, coder_decides, constraint}]}`; 422 `bad_answer` for a
+- **Open questions**: each open question takes an **answer**, **Designer decides** or **Coder decides** with an optional constraint
+  (`PUT /issues/{n}/design/answers` `{answers: [{question, answer, coder_decides, designer_decides, constraint}]}`; both flags is 422; 422 `bad_answer` for a
   question that is not in the brief or an empty answer). The answers are written under `## Answers` as
   `- <question> → <answer>` (`→ Coder decides: <constraint>`), in `brief.md` and every version's brief snapshot, with no
   change to the approved flag; an edit of the brief that lacks the section keeps the answers. Each ticket that owns a

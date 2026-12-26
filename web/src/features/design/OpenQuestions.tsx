@@ -1,71 +1,108 @@
-// The open questions of the brief, answered inline from the first draft: each takes an answer, "Designer decides" (stored as
-// "Coder decides", with an optional constraint) or "Skip for now". Finish stays off until every one has an answer or the
-// designer's decision (the server's finish gate); "skipped" is a mark of this browser tab only and still counts as open.
+// The open questions of the brief, answered inline from the first draft. A question takes an answer, "Designer decides" (the
+// designer answers it in a build: what the demo does) or "Coder decides" (the build ticket leaves it to the coder; not for a
+// dialog or a window: that is a design choice). Finish stays off until every one is settled; "skipped" is a mark of this
+// browser tab only and still counts as open. The owner can correct the designer's answer; it then overrides the demo (#1501).
 import { useState } from 'react'
 import { CheckIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { DisabledReason } from '@/components/hint'
 import type { AnswerItem } from '@/lib/api/types'
 import { cn } from '@/lib/utils'
 import { useBrief, useSaveAnswers } from './hooks'
-import { DESIGNER_LABEL, coderDecides, parseQuestions, setSkipped, skippedQuestions } from './questions'
+import { DESIGNER_LABEL, coderDecides, decidedBody, designerDecides, parseQuestions, setSkipped, skippedQuestions, type QuestionKind } from './questions'
 
-type Mode = 'open' | 'answered' | 'designer' | 'skipped'
+/** `all`: every question (the brief step); `finish`: the ones that wait for the owner; `refine`: those and the designer's answers. */
+export type QuestionFilter = 'all' | 'finish' | 'refine'
+
+type Mode = 'open' | 'skipped' | 'pending' | 'designer' | 'corrected' | 'coder' | 'surface' | 'answered'
 
 const BADGE: Record<Mode, { label: string; cls: string }> = {
   open: { label: 'Open', cls: 'bg-status-fail/10 text-status-fail-text' },
-  answered: { label: 'Answered', cls: 'bg-status-ok/10 text-status-ok-text' },
-  designer: { label: DESIGNER_LABEL, cls: 'bg-muted text-muted-foreground' },
   skipped: { label: 'Skipped for now', cls: 'bg-status-fail/10 text-status-fail-text' },
+  pending: { label: 'Waiting for the designer', cls: 'bg-muted text-muted-foreground' },
+  designer: { label: 'Designer decided', cls: 'bg-status-ok/10 text-status-ok-text' },
+  corrected: { label: 'Corrected by you', cls: 'bg-status-ok/10 text-status-ok-text' },
+  coder: { label: 'Coder decides', cls: 'bg-muted text-muted-foreground' },
+  surface: { label: 'Needs your answer', cls: 'bg-status-fail/10 text-status-fail-text' },
+  answered: { label: 'Answered', cls: 'bg-status-ok/10 text-status-ok-text' },
 }
 
-function QuestionRow({ index, question, answer, skipped, saving, error, onSave, onSkip }: {
-  index: number; question: string; answer: string | null; skipped: boolean; saving: boolean; error?: string | null
+const SURFACE_REASON = 'A dialog or a window is a design choice: answer it, or leave it to the designer.'
+
+function QuestionRow({ index, question, answer, kind, isSurface, hasUi, suggestion, skipped, saving, error, onSave, onSkip }: {
+  index: number; question: string; answer: string | null; kind: QuestionKind; isSurface: boolean; hasUi: boolean; suggestion: string
+  skipped: boolean; saving: boolean; error?: string | null
   onSave: (a: AnswerItem) => void; onSkip: (skipped: boolean) => void
 }) {
-  const decided = coderDecides(answer)
-  const mode: Mode = decided !== null ? 'designer' : answer !== null ? 'answered' : skipped ? 'skipped' : 'open'
-  const [text, setText] = useState(mode === 'answered' ? answer ?? '' : '')
-  const [constraint, setConstraint] = useState(decided ?? '')
-  const send = (coder: boolean) => onSave({ question, answer: coder ? '' : text.trim(), coder_decides: coder, constraint: coder ? constraint.trim() : '' })
+  const mode: Mode = kind === 'coder' ? (isSurface ? 'surface' : 'coder') : kind === 'owner' ? 'answered' : kind === 'open' ? (skipped ? 'skipped' : 'open') : kind
+  const stored = kind === 'designer' || kind === 'corrected' ? decidedBody(answer ?? '') : kind === 'owner' ? answer ?? '' : ''
+  const [text, setText] = useState(stored || (mode === 'surface' ? suggestion : ''))
+  const waiting = designerDecides(answer)
+  const coder = coderDecides(answer)
+  const [constraint, setConstraint] = useState(waiting ?? coder ?? '')
+  const send = (who: 'coder' | 'designer' | 'text') => onSave({
+    question, answer: who === 'text' ? text.trim() : '', coder_decides: who === 'coder', designer_decides: who === 'designer',
+    constraint: who === 'text' ? '' : constraint.trim(),
+  })
   const badge = BADGE[mode]
+  const hasConstraint = mode === 'pending' || mode === 'coder'
+  const unchanged = text.trim() === stored.trim() && (stored !== '' || mode !== 'surface' || text.trim() === '')
   return (
     <li data-testid={`question-${index}`} data-mode={mode} className="space-y-2 rounded-lg border bg-card p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <p className="min-w-0 flex-1 basis-40 break-words text-sm font-medium">{question}</p>
         <span data-testid={`question-badge-${index}`} className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs', badge.cls)}>
-          {mode === 'answered' && <CheckIcon className="size-3" aria-hidden />}{badge.label}
+          {(mode === 'answered' || mode === 'designer' || mode === 'corrected') && <CheckIcon className="size-3" aria-hidden />}{badge.label}
         </span>
       </div>
-      {mode === 'designer' ? (
+      {hasConstraint && (
         <Input
           value={constraint} maxLength={1000} placeholder="Optional constraint, e.g. keep it to one screen" aria-label={`Constraint for: ${question}`}
           onChange={(e) => setConstraint(e.target.value)} data-testid={`question-constraint-${index}`} className="max-md:h-11"
         />
-      ) : null}
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Input
-          value={text} maxLength={2000} placeholder={mode === 'designer' ? 'Or answer it yourself' : 'Your answer'} aria-label={`Answer to: ${question}`}
+          value={text} maxLength={2000} aria-label={`Answer to: ${question}`}
+          placeholder={mode === 'designer' || mode === 'corrected' ? 'Change the answer' : hasConstraint ? 'Or answer it yourself' : 'Your answer'}
           onChange={(e) => setText(e.target.value)} data-testid={`question-answer-${index}`} className="min-w-0 flex-1 basis-40 max-md:h-11"
         />
-        <Button size="sm" className="max-md:h-11" data-testid={`question-save-${index}`} disabled={!text.trim() || saving || (mode === 'answered' && text.trim() === answer)} onClick={() => send(false)}>
-          {saving ? 'Saving…' : 'Save answer'}
+        <Button size="sm" className="max-md:h-11" data-testid={`question-save-${index}`} disabled={!text.trim() || saving || unchanged} onClick={() => send('text')}>
+          {saving ? 'Saving…' : mode === 'designer' || mode === 'corrected' ? 'Save correction' : 'Save answer'}
         </Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {mode === 'designer' ? (
-          <Button size="sm" variant="outline" className="max-md:h-11" data-testid={`question-constraint-save-${index}`} disabled={saving || constraint.trim() === (decided ?? '').trim()} onClick={() => send(true)}>
+        {mode === 'pending' && (
+          <Button size="sm" variant="outline" className="max-md:h-11" data-testid={`question-constraint-save-${index}`} disabled={saving || constraint.trim() === (waiting ?? '').trim()} onClick={() => send('designer')}>
             Save constraint
           </Button>
-        ) : (
-          <Button size="sm" variant="outline" className="max-md:h-11" data-testid={`question-coder-${index}`} disabled={saving} onClick={() => { onSkip(false); send(true) }}>
+        )}
+        {mode === 'coder' && (
+          <Button size="sm" variant="outline" className="max-md:h-11" data-testid={`question-constraint-save-${index}`} disabled={saving || constraint.trim() === (coder ?? '').trim()} onClick={() => send('coder')}>
+            Save constraint
+          </Button>
+        )}
+        {mode !== 'pending' && hasUi && (mode === 'open' || mode === 'skipped' || mode === 'surface' || mode === 'coder') && (
+          <Button size="sm" variant="outline" className="max-md:h-11" data-testid={`question-designer-${index}`} disabled={saving} onClick={() => { onSkip(false); send('designer') }}>
             {DESIGNER_LABEL}
           </Button>
         )}
-        {mode === 'open' && <Button size="sm" variant="ghost" className="max-md:h-11" data-testid={`question-skip-${index}`} onClick={() => onSkip(true)}>Skip for now</Button>}
+        {mode !== 'coder' && mode !== 'designer' && mode !== 'corrected' && mode !== 'answered' && (
+          <DisabledReason reason={isSurface ? SURFACE_REASON : null}>
+            <Button size="sm" variant="outline" className="max-md:h-11" data-testid={`question-coder-${index}`} disabled={saving || isSurface} onClick={() => { onSkip(false); send('coder') }}>
+              Coder decides
+            </Button>
+          </DisabledReason>
+        )}
+        {(mode === 'open') && <Button size="sm" variant="ghost" className="max-md:h-11" data-testid={`question-skip-${index}`} onClick={() => onSkip(true)}>Skip for now</Button>}
         <p data-testid={`question-note-${index}`} className="min-w-0 flex-1 basis-40 text-xs text-muted-foreground">
           {mode === 'answered' && 'Answered by you. Type another answer to change it.'}
-          {mode === 'designer' && 'The designer picks the recommended answer unless you answer before Finish.'}
+          {mode === 'pending' && 'The designer answers it in a build: what the demo does. You can answer it yourself before then.'}
+          {mode === 'designer' && 'What the demo does. Change it, and your words override the demo in the build tickets.'}
+          {mode === 'corrected' && 'Your correction overrides what the demo and its screenshots show.'}
+          {mode === 'coder' && 'The build ticket leaves it to the coder, within the constraint.'}
+          {mode === 'surface' && 'A dialog or a window is a design choice, not the coder’s. Answer it' + (suggestion ? ' (the designer’s answer is filled in), or leave it to the designer.' : ', or leave it to the designer.')}
           {mode === 'skipped' && 'Counted in the Finish checklist. Answer it, or let the designer decide.'}
         </p>
       </div>
@@ -74,31 +111,41 @@ function QuestionRow({ index, question, answer, skipped, saving, error, onSave, 
   )
 }
 
-export function OpenQuestions({ number }: { number: number }) {
+export function OpenQuestions({ number, filter = 'all', id = 'open-questions' }: { number: number; filter?: QuestionFilter; id?: string }) {
   const brief = useBrief(number)
   const save = useSaveAnswers(number)
   const [skipped, setSkippedState] = useState(() => skippedQuestions(number))
-  const questions = parseQuestions(brief.data?.markdown ?? '')
+  const all = parseQuestions(brief.data?.markdown ?? '')
+  const surface = brief.data?.surface_questions ?? []
+  const hasUi = brief.data?.has_ui !== false
+  const built = brief.data?.demos_exist === true
+  // a question waits for the owner when it is open, a surface question left to the coder, or left to the designer who did not answer
+  const waits = (q: (typeof all)[number]) =>
+    q.kind === 'open' || (q.kind === 'coder' && surface.includes(q.question)) || (q.kind === 'pending' && (built || !hasUi))
+  const questions = filter === 'all' ? all : filter === 'finish' ? all.filter(waits) : all.filter((q) => waits(q) || ['pending', 'designer', 'corrected'].includes(q.kind))
   // the one question the last save was for: only its row shows the pending state or the error
   const savedQuestion = save.variables?.answers[0]?.question
   if (!brief.data || !brief.data.markdown.trim() || questions.length === 0) return null
-  const left = questions.filter((q) => q.answer === null).length
+  const left = all.filter(waits).length
   const mark = (question: string, on: boolean) => {
     setSkipped(number, question, on)
     setSkippedState(skippedQuestions(number))
   }
   return (
-    <section id="open-questions" aria-label="Open questions" data-testid="open-questions" className="scroll-mt-20 space-y-3 rounded-xl border bg-card p-3.5 sm:p-4">
+    <section id={id} aria-label="Open questions" data-testid={id} className="scroll-mt-20 space-y-3 rounded-xl border bg-card p-3.5 sm:p-4">
       <div>
         <h2 className="text-sm font-semibold">Questions</h2>
-        <p className="text-xs text-muted-foreground" data-testid="open-questions-left">
-          {left > 0 ? `${left} unanswered: Finish waits for each one.` : 'All answered.'} Answer inline, up to Finish. The answers go into the brief and the tickets they concern.
+        <p className="text-xs text-muted-foreground" data-testid={`${id}-left`}>
+          {left > 0 ? `${left} need${left === 1 ? 's' : ''} your answer: Finish waits for each one.` : 'Nothing needs your answer.'}
+          {filter === 'finish' ? '' : ' Answer inline, up to Finish. The answers go into the brief and the tickets they concern.'}
         </p>
       </div>
       <ul className="space-y-2">
-        {questions.map((q, i) => (
+        {questions.map((q) => (
           <QuestionRow
-            key={`${q.question}:${q.answer ?? ''}`} index={i} question={q.question} answer={q.answer} skipped={skipped.includes(q.question)}
+            key={`${q.question}:${q.answer ?? ''}`} index={all.indexOf(q)} question={q.question} answer={q.answer} kind={q.kind}
+            isSurface={surface.includes(q.question)} hasUi={hasUi} suggestion={brief.data?.designer_answers?.[q.question] ?? ''}
+            skipped={skipped.includes(q.question)}
             saving={save.isPending && savedQuestion === q.question}
             error={savedQuestion === q.question ? (save.error instanceof Error ? save.error.message : save.error ? 'The answer could not be saved.' : null) : null}
             onSave={(a) => { mark(a.question, false); save.mutate({ answers: [a] }) }}

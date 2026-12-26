@@ -3,6 +3,7 @@ edited by the person, and read back. `has_ui` is kept in a marker line so the fi
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 from .schemas import BriefScreen, DesignBrief
@@ -197,6 +198,12 @@ def clip(text: str, limit: int = CLIP_LIMIT) -> str:
 
 ANSWERS_HEADING = "## Answers"
 CODER_DECIDES = "Coder decides"
+#: "Skip questions": waiting for the designer's answer (counts as unanswered); optional `: constraint`
+DESIGNER_DECIDES = "Designer decides"
+#: the designer's answer, written by mifal after a build or an Apply: `Designer decided: <what the demo does>`
+DESIGNER_DECIDED = "Designer decided: "
+#: the owner changed the designer's answer: `Owner corrected: <text>`; the build tickets say it overrides the demo
+OWNER_CORRECTED = "Owner corrected: "
 _ARROW = " → "
 
 
@@ -211,18 +218,66 @@ def answers(markdown: str) -> dict[str, str]:
     return out
 
 
-def answer_text(answer: str, coder_decides: bool, constraint: str = "") -> str:
+def brief_sha(text: str) -> str:
+    """The fingerprint of a brief (the rounds of `options.json` and every version remember it)."""
+    return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:16]
+
+
+def is_pending(answer: str) -> bool:
+    """`Designer decides` (with or without a constraint): the designer has not answered yet."""
+    return answer.lower().startswith(DESIGNER_DECIDES.lower())
+
+
+def is_designer_decided(answer: str) -> bool:
+    return answer.startswith(DESIGNER_DECIDED.strip())
+
+
+def is_corrected(answer: str) -> bool:
+    return answer.startswith(OWNER_CORRECTED.strip())
+
+
+def _arrowless(text: str) -> str:
+    """One line, with no arrow: `answers()` splits on the last one."""
+    return " ".join(text.split()).replace("→", "->")
+
+
+def answer_text(answer: str, coder_decides: bool, constraint: str = "", designer_decides: bool = False) -> str:
     """The text stored for an answer (one line)."""
-    if coder_decides:
-        extra = " ".join(constraint.split())
-        return f"{CODER_DECIDES}: {extra}" if extra else CODER_DECIDES
-    return " ".join(answer.split())
+    if coder_decides or designer_decides:
+        extra = _arrowless(constraint)
+        head = CODER_DECIDES if coder_decides else DESIGNER_DECIDES
+        return f"{head}: {extra}" if extra else head
+    return _arrowless(answer)
 
 
-def set_answer(markdown: str, question: str, answer: str, coder_decides: bool = False, constraint: str = "") -> str:
-    """Write `- <question> → <answer>` under `## Answers`, replacing an earlier answer to the same question (never doubled)."""
+def designer_decided_text(answer: str) -> str:
+    return DESIGNER_DECIDED + _arrowless(answer)
+
+
+def decided_body(answer: str) -> str:
+    """The sentences after `Designer decided:` or `Owner corrected:`; the answer itself when it has neither."""
+    for prefix in (DESIGNER_DECIDED, OWNER_CORRECTED):
+        if answer.startswith(prefix.strip()):
+            return answer[len(prefix.strip()):].lstrip(" :").strip()
+    return answer
+
+
+def constraint_of(answer: str) -> str:
+    """`Designer decides: keep it small` (or `Coder decides: …`) → the constraint."""
+    for head in (DESIGNER_DECIDES, CODER_DECIDES):
+        if answer.lower().startswith(head.lower()):
+            return answer[len(head):].lstrip(" :").strip()
+    return ""
+
+
+def set_answer(
+    markdown: str, question: str, answer: str, coder_decides: bool = False, constraint: str = "", designer_decides: bool = False,
+    raw: bool = False,
+) -> str:
+    """Write `- <question> → <answer>` under `## Answers`, replacing an earlier answer to the same question (never doubled).
+    `raw`: `answer` is already the stored text (`Designer decided: …`)."""
     q = " ".join(question.split())
-    line = f"- {q}{_ARROW}{answer_text(answer, coder_decides, constraint)}"
+    line = f"- {q}{_ARROW}{answer if raw else answer_text(answer, coder_decides, constraint, designer_decides)}"
     lines = markdown.rstrip("\n").split("\n")
     start = next((i for i, ln in enumerate(lines) if ln.strip().lower() == ANSWERS_HEADING.lower()), None)
     if start is None:
@@ -241,9 +296,9 @@ def set_answer(markdown: str, question: str, answer: str, coder_decides: bool = 
 
 
 def unanswered(markdown: str) -> list[str]:
-    """The open questions of the brief that have no answer yet."""
+    """The open questions of the brief that have no answer yet (`Designer decides` is still waiting for the designer)."""
     given = answers(markdown)
-    return [q for q in section_items(markdown, "## Open questions") if q not in given]
+    return [q for q in section_items(markdown, "## Open questions") if q not in given or is_pending(given[q])]
 
 
 def keep_answers(old: str, new: str) -> str:

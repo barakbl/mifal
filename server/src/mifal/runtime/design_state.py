@@ -45,6 +45,7 @@ VERSIONS_JSON = "versions.json"
 #: {auto_review: bool}: the design's settings (schemas/design_settings.py)
 SETTINGS_JSON = "settings.json"
 ASSUMPTIONS_JSON = "assumptions.json"
+DESIGNER_ANSWERS_JSON = "designer-answers.json"
 #: folders of a job's staging folder that are references, never part of a version (`strip_reference_dirs` removes them)
 REFERENCE_DIRS = ("_ref", "_docs")
 #: the folder of the repo documents in a job's working folder, as the prompt names it

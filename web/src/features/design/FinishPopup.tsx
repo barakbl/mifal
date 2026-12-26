@@ -14,6 +14,7 @@ import { ReopenApplyConfirm } from './ReopenApplyConfirm'
 import { DOCS_LIMIT_MB, docsMb, FinishDialog } from './FinishDialog'
 import { useApplyChanges, useDecideFindings, useShotOverride, useUndoDrop } from './hooks'
 import { OpenQuestions } from './OpenQuestions'
+import { GATE_FIXES } from './gateFixes'
 import { FIX, type FocusTarget } from './studioSteps'
 import { useApproveMany } from './useApproveMany'
 
@@ -106,8 +107,14 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
   const proposed = pins.filter((p) => p.status === 'proposed')
   const open_ = pins.filter((p) => p.status === 'proposed' || p.status === 'approved')
   const known = (state.busy ? 1 : 0) + (state.briefApproved ? 0 : 1) + state.openQuestions + toApprove.length + toApply + missingShots.length + noShots + open_.length
-  // what the server blocks on that none of the rows above explains
-  const other = (gate?.blockers ?? []).filter(() => known === 0)
+  // what the server blocks on that none of the rows above fixes: each kind has a row with its message and a button (gateFixes.ts)
+  const shown: Record<string, boolean> = {
+    job: state.busy, questions: state.briefApproved && state.openQuestions > 0, apply: toApply > 0, screens: toApprove.length > 0, shots: missingShots.length > 0,
+  }
+  const items = gate?.items ?? []
+  const other = items.filter((i) => { const row = GATE_FIXES[i.kind]?.row; return !(row !== null && row !== undefined && shown[row]) })
+  // a gate from an older server has no kinds: its blockers are shown as plain rows when nothing else explains them
+  const plain = items.length === 0 ? (gate?.blockers ?? []).filter(() => known === 0) : []
   // what recommended choices cannot settle (only screens are decided), so the user stays in the fixes
   const still = [
     ...(state.busy ? ['a running job'] : []),
@@ -117,7 +124,8 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
     ...(missingShots.length > 0 ? [plural(missingShots.length, 'state with no screenshot', 'states with no screenshot')] : []),
     ...(noShots > 0 ? [plural(noShots, 'state with no screenshot yet', 'states with no screenshot yet')] : []),
     ...(open_.length > 0 ? [plural(open_.length, 'open change', 'open changes')] : []),
-    ...other,
+    ...other.map((i) => i.message),
+    ...plain,
   ]
 
   if (stage === 'split') {
@@ -152,8 +160,8 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
                 </Row>
               )}
               {state.briefApproved && state.openQuestions > 0 && (
-                <Row id="questions" title={plural(state.openQuestions, 'open question', 'open questions')}>
-                  <OpenQuestions number={number} />
+                <Row id="questions" title={plural(state.openQuestions, 'question needs', 'questions need') + ' your answer'}>
+                  <OpenQuestions number={number} filter="finish" id="finish-questions" />
                 </Row>
               )}
               {toApply > 0 && (
@@ -214,7 +222,16 @@ export function FinishPopup({ open, onOpenChange, number, option, version, gate,
                   </div>
                 </Row>
               )}
-              {other.length > 0 && other.map((b) => <Row key={b} id="other" title={b} />)}
+              {other.map((i) => {
+                const fix = GATE_FIXES[i.kind]
+                return (
+                  <Row key={`${i.kind}:${i.message}`} id={i.kind} title={i.message}>
+                    {fix?.wait && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2Icon className="size-4 animate-spin" aria-hidden /> Wait for it to finish: this window updates by itself.</p>}
+                    {fix && <Button size="sm" variant="outline" className="max-md:h-11" data-testid={`fix-${i.kind}-go`} onClick={() => go(fix.target)}>{fix.button}</Button>}
+                  </Row>
+                )
+              })}
+              {plain.map((b) => <Row key={b} id="other" title={b}><Button size="sm" variant="outline" className="max-md:h-11" onClick={() => go(FIX.screens)}>Open the screens</Button></Row>)}
             </ul>
             {screens?.dropped && (
               <DroppedLine dropped={screens.dropped} why={state.busy ? 'A job is running. Wait for it to finish.' : null} pending={undo.isPending} onUndo={() => undo.mutate(screens.dropped!.batch)} />

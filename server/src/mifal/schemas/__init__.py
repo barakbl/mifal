@@ -975,6 +975,8 @@ from .studio_review import BulkDecisionRequest as BulkDecisionRequest
 from .studio_review import BulkDecisionResult as BulkDecisionResult
 from .studio_review import DecisionRequest as DecisionRequest
 from .studio_review import FinishGate as FinishGate
+from .studio_review import GateBlockerKind as GateBlockerKind
+from .studio_review import GateItem as GateItem
 from .studio import MissingShot as MissingShot
 from .studio_review import ShotOverrideRequest as ShotOverrideRequest
 from .studio_split import FinishRequest as FinishRequest

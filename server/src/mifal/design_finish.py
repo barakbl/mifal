@@ -34,7 +34,7 @@ from . import design_assumptions as das
 from . import design_changes as dc
 from . import design_docs as dd
 from .design_brief import (
-    CARRY_HEADING, clip, decided_line, old_decided_line, parse_brief_markdown, parse_decided, section_items, surface_sentence,
+    CARRY_HEADING, clip, coder_decides_surface, decided_line, old_decided_line, parse_brief_markdown, parse_decided, section_items, surface_sentence,
     surfaces_named, unanswered,
 )
 from .design_profile import DesignProfileStore
@@ -1506,7 +1506,12 @@ class DesignFinisher:
                 raise StaleSplit("The design changed after this list was made. next: make the list again.")
         if gate and not has_ui and unanswered(c.brief_md):
             n = len(unanswered(c.brief_md))
-            raise GateBlocked(f"{n} open question{' is' if n == 1 else 's are'} unanswered: answer each, or set it to \"Coder decides\".")
+            raise GateBlocked(f"{n} open question{' is' if n == 1 else 's are'} unanswered: answer each, or set it to \"Coder decides\" (with no screens there is no designer).")
+        if gate and not has_ui and (surface := coder_decides_surface(c.brief_md)):
+            raise GateBlocked(
+                "The surface (a modal or a full window) is a design decision, not the coder's: choose one for "
+                + "; ".join(f"“{q}”" for q in surface) + "."
+            )
         return c
 
     @staticmethod
@@ -1842,7 +1847,9 @@ class DesignFinisher:
             "`surface`: say the surface the design really has: full-window page, modal, drawer (say its side), panel in a "
             "page, popover, or bottom sheet on a phone, and what lies behind it (the page or board). The picked option "
             "(`## The picked option`) and the demo decide it: never default to a full-window page. It is a design decision, "
-            "never `Coder decides`. Use the answers under `## Answers` when the brief has one.",
+            "never `Coder decides`. Use the answers under `## Answers` when the brief has one. An answer `Owner corrected: …` "
+            "was written by the owner and wins over the demo and the screenshots: follow it, and where the layout then "
+            "differs from the demo, say why in a `layout_overrides` reason.",
             "- Each `layout` entry also has `look` (lines: what makes this design look like itself: the shapes, the colors "
             "that carry meaning, what a thing looks like when dragged) and `interactions` (lines: what can be dragged and "
             "where, the keys, what opens what). Each line is a requirement a reviewer checks, so write only what the demo "

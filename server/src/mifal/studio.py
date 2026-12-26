@@ -21,7 +21,11 @@ from typing import Any
 
 from . import ticket_ok
 from .config import Project
-from .design_brief import BRIEF_MARKER, DECIDED_HEADING, SURFACE_RE, add_to_section, keep_answers, parse_brief_markdown, remove_from_section, set_answer, with_has_ui
+from . import design_answers as dans
+from .design_brief import (
+    BRIEF_MARKER, DECIDED_HEADING, OWNER_CORRECTED, SURFACE_RE, add_to_section, answers as brief_answers, brief_sha, is_corrected,
+    is_designer_decided, keep_answers, parse_brief_markdown, remove_from_section, set_answer, surface_questions, with_has_ui,
+)
 from .runtime import design_state
 from .design_jobtrace import with_progress
 from .runtime.paths import OUTPUT_MD, PROMPT_MD, RuntimePaths
@@ -179,6 +183,8 @@ class Studio:
         return BriefState(
             markdown=markdown, has_ui=bool(meta.get("has_ui", True)), approved=bool(meta.get("approved")),
             comment_url=meta.get("comment_url"), demos_exist=any(o["versions"] for o in design_state.list_options(design)),  # type: ignore[union-attr]
+            surface_questions=surface_questions(markdown),
+            designer_answers=dans.for_option(design, picked) if (picked := self._picked_option(design)) else {},
         )
 
     def get_brief(self, number: int) -> BriefState:
@@ -294,19 +300,55 @@ class Studio:
         for it in items:
             if it.question not in known:
                 raise BadAnswer(f"{it.question!r} is not an open question of the brief")
-            if not it.coder_decides and not it.answer.strip():
-                raise BadAnswer(f"answer {it.question!r}, or set it to \"Coder decides\"")
+            if it.coder_decides and it.designer_decides:
+                raise BadAnswer("choose one of coder_decides and designer_decides")
+            if not it.coder_decides and not it.designer_decides and not it.answer.strip():
+                raise BadAnswer(f"answer {it.question!r}, or leave it to the designer")
             if it.coder_decides and SURFACE_RE.search(it.question):
                 raise BadAnswer(f"{it.question!r} asks for the surface (a modal or a full window): that is a design decision, choose one")
+        option = self._picked_option(design)
 
         def write(text: str) -> str:
             for it in items:
-                text = set_answer(text, it.question, red.text(it.answer), it.coder_decides, red.text(it.constraint))
+                if it.designer_decides:
+                    dans.remember_constraint(design, it.question, red.text(it.constraint))
+                    text = set_answer(text, it.question, "", constraint=red.text(it.constraint), designer_decides=True)
+                    continue
+                if it.coder_decides:
+                    text = set_answer(text, it.question, "", True, red.text(it.constraint))
+                    continue
+                mine = red.text(it.answer)
+                before = brief_answers(text).get(it.question, "")
+                if is_designer_decided(before) or is_corrected(before):  # the owner changes what the designer said
+                    text = set_answer(text, it.question, OWNER_CORRECTED + " ".join(mine.split()).replace("→", "->"), raw=True)
+                else:
+                    text = set_answer(text, it.question, mine)
+            if option is not None and any(it.designer_decides for it in items):
+                data = dans.read(design)
+                text = dans.merge(text, dans.for_option(design, option), data["constraints"])
             return text
 
+        self._write_answer_text(record, design, old, write)
+        self.bus.run(record.ticket, record.seq)
+        return self._brief_state(record)
+
+    def _picked_option(self, design: Path) -> str | None:
+        """The option whose designer answers stand in the brief: the picked one, or the only one built."""
+        data = design_state.read_json(design / design_state.OPTIONS_JSON, {})
+        picked = data.get("picked") if isinstance(data, dict) else None
+        if isinstance(picked, str) and picked:
+            return picked
+        built = [str(o["id"]) for o in design_state.list_options(design) if o["versions"]]
+        return built[0] if len(built) == 1 else None
+
+    def _write_answer_text(self, record: RunRecord, design: Path, old: str, write: Any) -> str:
+        """Write `write(text)` as the brief, into every version's brief snapshot and (when approved) the issue comment. Answers
+        are not a brief change: a round that was made from the old brief is stamped with the new one."""
+        brief = design / design_state.BRIEF_MD
         new = write(old)
         if new != old:
             brief.write_text(new, encoding="utf-8")
+            self._restamp_rounds(design, old, new)
         for snap in sorted((design / "briefs").glob("*.md")):
             text = snap.read_text(encoding="utf-8")
             if (updated := write(text)) != text:
@@ -317,9 +359,35 @@ class Studio:
             try:
                 self.github.update_comment(comment_id, f"{BRIEF_MARKER}\n{new}")
             except Exception as exc:  # noqa: BLE001 - the answers are saved; the comment catches up on the next approval
-                log.warning("studio: could not update the brief comment %s for #%s: %s", comment_id, number, exc)
+                log.warning("studio: could not update the brief comment %s for #%s: %s", comment_id, record.ticket, exc)
+        return new
+
+    @staticmethod
+    def _restamp_rounds(design: Path, old: str, new: str) -> None:
+        """A round whose brief fingerprint is the old brief's gets the new one: an answer is not a brief change."""
+        data = design_state.read_json(design / design_state.OPTIONS_JSON, {})
+        rounds = data.get("rounds") if isinstance(data, dict) else None
+        if not isinstance(rounds, list):
+            return
+        before, after, hit = brief_sha(old), brief_sha(new), False
+        for r in rounds:
+            if isinstance(r, dict) and r.get("brief_sha") == before:
+                r["brief_sha"], hit = after, True
+        if hit:
+            design_state.write_json(design / design_state.OPTIONS_JSON, data)
+
+    def sync_answers(self, number: int, option: str) -> None:
+        """Write the designer's answers of `option` into the brief (the pick, a build or an Apply of the picked option)."""
+        record = self.latest(number)
+        design = self.paths.design_dir(record.ticket, record.seq)
+        try:
+            old = (design / design_state.BRIEF_MD).read_text(encoding="utf-8")
+        except OSError:
+            return
+        data = dans.read(design)
+        mine = dans.for_option(design, option)
+        self._write_answer_text(record, design, old, lambda text: dans.merge(text, mine, data["constraints"]))
         self.bus.run(record.ticket, record.seq)
-        return self._brief_state(record)
 
     def approve_brief(self, number: int, req: ApproveBriefRequest) -> BriefState:
         """Save `design/brief.md` and post it on the design issue: a marked comment, updated in place on later approvals."""
@@ -530,3 +598,4 @@ class Studio:
         append_event(self.paths, record.ticket, record.seq, "info", message, studio=type_, **data)
         self.index.upsert(record)
         self.bus.run(record.ticket, record.seq)
+
