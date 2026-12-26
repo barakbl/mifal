@@ -5,7 +5,7 @@ import { api, qk } from '@/lib/api/client'
 import type { AttentionItem } from '@/lib/api/types'
 
 /** Actions that run in place (the others are links). */
-export const ONE_CLICK = ['mark_reviewed', 'retry_merge', 'retry_run'] as const
+export const ONE_CLICK = ['mark_reviewed', 'retry_merge', 'retry_run', 'verify_repo'] as const
 
 export function isOneClick(item: AttentionItem): boolean {
   return (ONE_CLICK as readonly string[]).includes(item.action)
@@ -34,6 +34,10 @@ async function perform(item: AttentionItem, op?: ManagerOp): Promise<string> {
     }
     const res = await api.applyManagerOption(item.repo, item.problem_key, op.option)
     return res.message || 'Done'
+  }
+  if (item.action === 'verify_repo') {
+    await api.explore(item.repo, { mode: 'verify' }) // #1488: a part with no tests or checks: look at the repo again
+    return 'Verifying the repo'
   }
   const n = item.issue_number
   if (n == null) throw new Error('This item has no ticket.')

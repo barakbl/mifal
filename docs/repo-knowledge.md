@@ -262,6 +262,46 @@ holds it with its diff: one Inbox item, with "Use the new version" and "Keep min
 (`POST /api/repos/{repo}/checks/updates/{accept,dismiss}?id=<script>`). Once a repo configures ruff (or mypy/pyright) the next
 re-explore switches the step to `uv run ruff check`.
 
+**A part that appears later (#1488).** The parts are looked for when the repo is explored, but a repo grows: a Go program in
+its own `go/` folder with a `go.mod`, a new `web2/`. mifal compares the parts it finds in a tree with `profile.parts` (files
+only: no command, no model) in three places, all through `part_checks.py`:
+
+- **In the ticket that brings the part.** The check steps use the parts of the ticket's own tree (`runtime/part_step.py`):
+  mifal's per-part Lint and Typecheck script is written again for those parts into the step's folder, so the first ticket
+  with `go/` is checked as Go; a plain script, one a person edited, or none, runs as it did and the parts it does not reach
+  get a generated script next to it (a tool that is not installed there is "not checked", never a failed ticket). Go and
+  Rust now have a typecheck baseline decided by the exit code: Go `go test -vet=off -run '^$' ./...` (compiles every
+  package and its tests, writes no binary), Rust `cargo check --all-targets`.
+- **After a delivery and when the base moves** (`runtime/parts_sync.py`, one background task per repo, never while an explore
+  run is active). A delivery only adds rows and marks them `pending_branch`; the base branch is the authority for removal and
+  keeps a pending row while its branch exists, so a part does not flap. A new or removed part updates the `lint` and
+  `typecheck` scripts as the `check-parts` migration does: a generated script is replaced, an edited one is **kept** and the
+  new text is offered (the same Inbox item as above); a script with no part left is removed (the old text stays in
+  `.history/`) and so do the removed folders in the command string. `profile.parts_sha` is the base commit last compared.
+- **In the merge stage.** After a rebase onto a moved base (a clean one too, not only after a conflict fix) the stage runs the
+  generated Lint and Typecheck script for the parts of the merged tree that the profile's **commands** do not reach
+  (`merge_parts.py`; a part only listed in `profile.parts` is not covered by that). Two branches that are fine alone and declare
+  the same name fail the checks after the merge instead of getting in. A part that is red on the base too does not block.
+- **An edited script.** What a hand-edited per-part script covers is what the table inside it lists, not what the profile
+  lists: a part the profile learned later gets its generated script next to the edited one.
+
+**Tests of a new part.** A part with a usual test command (Go `go test ./...`, Rust `cargo test`, a `test` script in
+`package.json`) gets it tried once in a throwaway detached worktree (`runtime/part_trial.py`; for JavaScript with a lockfile
+and an ignored `node_modules`, a frozen-lockfile install first). Exit 0 with tests run (not only `[no test files]`) marks the
+row `extra`: **Run tests** then runs it when files of that part change, next to the repo's own test command, and a passing
+step names what it tested: `Tests passed (server/, go/)` (a narrowed run names only the parts of the command it ran). With
+`tests_in: ci` the summary keeps `Tests run in CI` and adds the `not checked: ...` text. A trial that fails keeps the row at `none` with a note that starts
+with `tried` and the reason (`tried `go test ./...`: exits with 1: ...`), and the coverage notice names the part and the
+reason; it is not tried again until the next explore. In the ticket that brings the part, a command that runs tests that
+**fail** (`--- FAIL:`, `test result: FAILED`) fails Run tests; any other failure is a note, not a failed ticket.
+
+**Never "docs only" for code.** A check summary says `skipped: no code changed (docs only)` only when every changed file is a
+document (`.md .mdx .markdown .rst .adoc .txt` and LICENSE-like names; images and config are not documents). Changed code that
+no check of that step looked at is named: `not checked: go/ (Go), 38 files` (with the reason when a trial failed, `: reason`).
+It shows on the step, in the PR's `## Checks` table and in the reviewers' brief, which all take the step summary. The one
+Inbox item is the coverage notice: when a part has code but no tests or no check at all it has a **Verify repo** button that
+starts the exploring in `verify` mode (the action `verify_repo`).
+
 ### Local tests: near the change or everything (#302)
 
 The repo setting `local_tests` ("Local tests" on the repo settings page) is `everything` (the default: a test check runs
