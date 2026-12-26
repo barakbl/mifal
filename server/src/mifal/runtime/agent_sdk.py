@@ -90,7 +90,7 @@ _OWNER_KEY_DENIAL = "owner.key is the owner's key of mifal (docs/security.md); a
 _CMD_START = r"(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\S*/)?"
 _TAILSCALE_RE = re.compile(
     _CMD_START + r"tailscale\s+(?:-\S+\s+)*(?:serve|status|funnel)\b"
-    + "|" + _CMD_START + r"ps\s+(?:-\S+\s+)*(?:[a-z]*aux[a-z]*|-[a-z]*[ef][a-z]*)(?:\s|$)"
+    + "|" + _CMD_START + r"ps\s+(?:-\S+\s+)*(?:[a-z]*aux[a-z]*|-[a-z]*[ef][a-z]*)(?![\w-])"
     + "|" + _CMD_START + r"ps\s+[a-z]*aux[a-z]*\b",
     re.IGNORECASE,
 )

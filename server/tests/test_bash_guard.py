@@ -154,7 +154,7 @@ def test_the_owner_key_is_closed_to_the_shell_and_the_file_tools(tmp_path: Path)
 
 
 def test_tailscale_serve_status_and_the_process_list_are_closed_to_the_shell(tmp_path: Path) -> None:
-    for cmd in ("tailscale serve status", "/usr/local/bin/tailscale status --json", "cd x && tailscale serve --bg 8443 http://x", "ps auxww | grep tailscale", "ps -ef"):
+    for cmd in ("tailscale serve status", "/usr/local/bin/tailscale status --json", "cd x && tailscale serve --bg 8443 http://x", "ps auxww | grep tailscale", "ps -ef", "ps -ef|grep tailscale", "echo $(ps -ef)", "ps -ef>out"):
         got, _ = bash_check(cmd, tmp_path)
         assert got is not None and "tailscale" in got, cmd
     for cmd in ("echo tailscale is a vpn", "git status", "ls serve", "grep -rn tailscale server/ && git status", 'git commit -m "fix tailscale status output"', "docker ps -f name=db", "docker ps -af"):
