@@ -354,16 +354,16 @@ def test_the_file_match_note_has_no_sentence_when_the_cheaper_side_was_not_worse
 def test_cost_per_right_file_leaves_out_a_ticket_with_no_right_file_and_says_why(tmp_path, monkeypatch):
     async def main():
         h, world, agent = _priced_world(tmp_path, monkeypatch, cheap_names_files=True)
-        none_for = {1, 4, 7}  # tickets where side B (opus) names no file at all
-        agent.files[OPUS] = lambda t: [] if t in none_for else world.merged[t]
+        none_for = {1, 4, 7}  # positions in the pick (the order the Trial first asks) where side B (opus) names no file at all
+        agent.files[OPUS] = lambda t: [] if agent.ordinals[t] in none_for else world.merged[t]
         i = trial(h, main_measure="cost_usd/hits", side_measures=[])
         await h.rt.start()
         await until(lambda: state(h, i) == "counted", "the Trial counts")
         row = lab.get_row(h.engine, i)
         res = result(h, i)
         entries = {e["ticket"] for e in lab.ticket_entries(row)}
-        zero = sorted(entries & none_for)
-        assert zero and res["n"] == len(entries) - len(zero)
+        zero = sorted(agent.ticket_at(k) for k in none_for)
+        assert set(zero) <= entries and len(entries) == 10 and res["n"] == 7
         left = {x["ticket"]: x["reason"] for x in res["left_out"]}
         assert sorted(left) == zero and all(r == "cost per right file has no value: side B has 0 right files" for r in left.values())
         assert "next look" not in res["reason"] and res["verdict"] != "" and "of 10 tickets" in res["reason"]
