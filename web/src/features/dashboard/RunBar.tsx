@@ -52,7 +52,7 @@ export const RunBar = memo(function RunBar({ lane, run, x, w, now, selected, act
         BAR_BG[run.status],
         LIGHT_TEXT.has(run.status) ? 'text-white dark:text-background' : 'text-black/85',
         selected && 'ring-2 ring-foreground',
-        live && 'motion-safe:transition-[width] motion-safe:duration-1000 motion-safe:ease-linear',
+        live && 'motion-safe:pointer-fine:transition-[width] motion-safe:pointer-fine:duration-1000 motion-safe:pointer-fine:ease-linear',
       )}
       style={{ left: x, width: w }}
     >
