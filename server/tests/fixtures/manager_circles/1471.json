@@ -1,0 +1,111 @@
+{
+ "ticket": 1471,
+ "run": 1,
+ "source": "mifal API, 25 Dec 2026 (UTC): runs/1471/1, node n_ci",
+ "steps": [
+  {
+   "index": 10,
+   "id": "10-github-ci",
+   "node_id": "n_ci",
+   "node_type": "check",
+   "name": "GitHub CI",
+   "check_kind": "ci",
+   "status": "failed",
+   "started_at": "2026-12-25T16:04:38+00:00",
+   "finished_at": "2026-12-25T16:16:45+00:00",
+   "summary": "CI failed on 4c7fe41: tests/test_gates.py::test_every_writing_route_is_on_exactly_one_list",
+   "ci_heads": [
+    "4c7fe41928505eac37c508c5e99120404965e09b"
+   ],
+   "new_failed_tests": [
+    "tests/test_gates.py::test_every_writing_route_is_on_exactly_one_list"
+   ],
+   "result": {
+    "status": "fail",
+    "summary": "CI failed on 4c7fe41: tests/test_gates.py::test_every_writing_route_is_on_exactly_one_list",
+    "details": {
+     "head": "4c7fe41928505eac37c508c5e99120404965e09b",
+     "failed_jobs": "test, phone-audit, server (4), phone-audit-run (webkit), phone-audit-run (chromium)",
+     "run_url": "https://github.com/barakbl/mifal/actions/runs/51811639074/job/160182247900"
+    }
+   }
+  },
+  {
+   "index": 22,
+   "id": "22-github-ci",
+   "node_id": "n_ci",
+   "node_type": "check",
+   "name": "GitHub CI",
+   "check_kind": "ci",
+   "status": "failed",
+   "started_at": "2026-12-25T16:45:48+00:00",
+   "finished_at": "2026-12-25T17:07:14+00:00",
+   "summary": "CI failed on b5f3982: tests/test_dashboard.py::test_thirty_days_across_repos_runs_a_bounded_number_of_statements",
+   "ci_heads": [
+    "b5f398234f0bb705ad5fd987a3976f24913cd503"
+   ],
+   "new_failed_tests": [
+    "tests/test_dashboard.py::test_thirty_days_across_repos_runs_a_bounded_number_of_statements"
+   ],
+   "result": {
+    "status": "fail",
+    "summary": "CI failed on b5f3982: tests/test_dashboard.py::test_thirty_days_across_repos_runs_a_bounded_number_of_statements",
+    "details": {
+     "head": "b5f398234f0bb705ad5fd987a3976f24913cd503",
+     "failed_jobs": "test, phone-audit, server (2), phone-audit-run (chromium), phone-audit-run (webkit)",
+     "run_url": ""
+    }
+   }
+  },
+  {
+   "index": 34,
+   "id": "34-github-ci",
+   "node_id": "n_ci",
+   "node_type": "check",
+   "name": "GitHub CI",
+   "check_kind": "ci",
+   "status": "failed",
+   "started_at": "2026-12-25T17:11:05+00:00",
+   "finished_at": "2026-12-25T17:35:29+00:00",
+   "summary": "CI failed on 35a655b: failed jobs: test, phone-audit, phone-audit-run (chromium), phone-audit-run (webkit)",
+   "ci_heads": [
+    "35a655b5400c628c0c70530a875ab3bd39d2e84f"
+   ],
+   "new_failed_tests": [],
+   "result": {
+    "status": "fail",
+    "summary": "CI failed on 35a655b: failed jobs: test, phone-audit, phone-audit-run (chromium), phone-audit-run (webkit)",
+    "details": {
+     "head": "35a655b5400c628c0c70530a875ab3bd39d2e84f",
+     "failed_jobs": "test, phone-audit, phone-audit-run (chromium), phone-audit-run (webkit)",
+     "run_url": "https://github.com/barakbl/mifal/actions/runs/51819841780/job/160213205990"
+    }
+   }
+  },
+  {
+   "index": 46,
+   "id": "46-github-ci",
+   "node_id": "n_ci",
+   "node_type": "check",
+   "name": "GitHub CI",
+   "check_kind": "ci",
+   "status": "failed",
+   "started_at": "2026-12-25T17:38:40+00:00",
+   "finished_at": "2026-12-25T18:02:28+00:00",
+   "summary": "CI failed on 57bdb05: failed jobs: test, phone-audit, phone-audit-run (webkit), phone-audit-run (chromium)",
+   "ci_heads": [
+    "57bdb05f3928de7b61bb11430108b68a84dd4b61"
+   ],
+   "new_failed_tests": [],
+   "result": {
+    "status": "fail",
+    "summary": "CI failed on 57bdb05: failed jobs: test, phone-audit, phone-audit-run (webkit), phone-audit-run (chromium)",
+    "details": {
+     "head": "57bdb05f3928de7b61bb11430108b68a84dd4b61",
+     "failed_jobs": "test, phone-audit, phone-audit-run (webkit), phone-audit-run (chromium)",
+     "run_url": "https://github.com/barakbl/mifal/actions/runs/51823226065/job/160223552374"
+    }
+   }
+  }
+ ]
+}
