@@ -256,6 +256,44 @@ def test_watch_full_run_in_order_without_noise(server):
     ]
 
 
+class TrackedStream(ic.EventStream):
+    """An event stream that says whether it was closed."""
+
+    def __init__(self, resp) -> None:
+        super().__init__(resp)
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+        super().close()
+
+
+def test_watch_closes_its_streams_on_a_final_run_and_before_a_reconnect():
+    streams: list[TrackedStream] = []
+    finished = {"record": {"ticket": "12", "seq": 1, "status": "succeeded", "steps": [], "issue": {"number": 12, "title": "t", "url": "u"}}}
+
+    class Stub:
+        repo = "r"
+
+        def events(self):
+            stream = TrackedStream(io.BytesIO())  # ends at once: the watcher must reconnect
+            streams.append(stream)
+            return stream
+
+        def latest_run(self, number):
+            if len(streams) < 2:
+                return {"record": {**finished["record"], "status": "running"}}
+            return finished
+
+    closed_when_waiting: list[bool] = []
+    out = io.StringIO()
+    code = ic.watch(Stub(), 12, out, sleep=lambda s: closed_when_waiting.append(streams[-1].closed))
+    assert code == 0
+    assert len(streams) == 2
+    assert closed_when_waiting == [True]  # the old stream was closed before the wait
+    assert all(s.closed for s in streams)  # held by this test, so only an explicit close can have done it
+
+
 def test_watch_failed_exits_1(server):
     server.runs[1] = run("running", steps=[step("01-c", "Coder", "running")])
     failed = run("failed", error={"reason": "step_error", "message": "boom"}, steps=[step("01-c", "Coder", "failed", error={"reason": "step_error", "message": "boom"})])

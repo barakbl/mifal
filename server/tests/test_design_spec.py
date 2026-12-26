@@ -186,7 +186,7 @@ def test_an_answer_for_something_that_is_not_an_open_question_is_refused(tmp_pat
         with pytest.raises(Exception, match="not an open question") as err:
             studio.save_answers(n, [AnswerItem(question="Nope?", answer="x")])
         assert err.value.status == 422
-        with pytest.raises(Exception, match="Coder decides") as err:
+        with pytest.raises(Exception, match="leave it to the designer") as err:
             studio.save_answers(n, [AnswerItem(question=QUESTION)])
         assert err.value.status == 422
         await h.rt.stop()

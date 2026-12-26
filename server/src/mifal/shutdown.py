@@ -18,6 +18,8 @@ from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from mifal.thread_frames import other_threads
+
 log = logging.getLogger("mifal.shutdown")
 
 #: one WARNING names the busy threads when they are still there after this many seconds
@@ -90,7 +92,7 @@ async def drain(
         waited = clock() - began
         if waited >= warn_after and not warned:
             warned = True
-            frames = sys._current_frames()
+            frames = other_threads()
             log.warning(
                 "shutdown is waiting for %d worker thread(s): %s",
                 len(left), "; ".join(_describe(t, frames.get(t.ident or 0)) for t in left),
@@ -100,7 +102,7 @@ async def drain(
         await sleep(POLL_S)
         left = _busy(executor)
     if left and not warned:
-        frames = sys._current_frames()
+        frames = other_threads()
         log.warning(
             "shutdown gave up waiting for %d worker thread(s): %s",
             len(left), "; ".join(_describe(t, frames.get(t.ident or 0)) for t in left),

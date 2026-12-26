@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -199,3 +201,39 @@ def test_health_reports_the_loop_lag_and_the_thread_ends_with_the_lifespan(proje
         body = client.get("/api/health").json()
         assert body["loop_lag_max_ms"] >= 0.0
     assert not any(t.name == THREAD_NAME for t in threading.enumerate())
+
+
+class Held:
+    """A local of the parked thread: it must not outlive the thread because the watchdog read its stack."""
+
+
+def park_holding_a_local(ref: list, entered: threading.Event, release: threading.Event) -> None:
+    held = Held()
+    ref.append(weakref.ref(held))
+    entered.set()
+    release.wait(30)
+
+
+def test_reading_the_stacks_does_not_keep_the_other_threads_locals_alive(caplog):
+    ref: list = []
+    entered, release = threading.Event(), threading.Event()
+    t = threading.Thread(target=park_holding_a_local, args=(ref, entered, release), name="run-test-holder")
+    t.start()
+    assert entered.wait(10)
+    clock = Clock()
+    wd = LoopWatchdog(clock=clock, loop_thread_id=t.ident)
+    wd.beat()
+    clock.now += 1.2
+    was_enabled = gc.isenabled()
+    gc.disable()  # a reference cycle would live on, as it does between two collections
+    try:
+        with caplog.at_level(logging.WARNING, logger="mifal.loop_watchdog"):
+            assert wd.check() is True
+        release.set()
+        t.join(10)
+        assert not t.is_alive()
+        assert ref[0]() is None
+    finally:
+        release.set()
+        if was_enabled:
+            gc.enable()

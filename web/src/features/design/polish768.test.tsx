@@ -128,7 +128,8 @@ describe('OpenQuestions', () => {
     m.getBrief.mockResolvedValue(approved)
     view(<OpenQuestions number={9} />)
     expect((await screen.findByTestId('open-questions')).id).toBe('open-questions')
-    expect(screen.getByTestId('question-coder-0')).toHaveTextContent('Designer decides')
+    expect(screen.getByTestId('question-designer-0')).toHaveTextContent('Designer decides')
+    expect(screen.getByTestId('question-coder-0')).toHaveTextContent('Coder decides')
   })
 })
 

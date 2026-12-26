@@ -33,6 +33,8 @@ class AnswerItem(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     answer: str = Field("", max_length=2000)
     coder_decides: bool = False
+    #: #1501: the designer answers it (after a build or an Apply); with an optional constraint
+    designer_decides: bool = False
     constraint: str = Field("", max_length=1000)
 
 
