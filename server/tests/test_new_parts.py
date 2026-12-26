@@ -214,6 +214,29 @@ def test_a_narrowed_test_step_names_only_the_parts_of_the_command_it_ran(tmp_pat
     assert got.summary == "Tests passed · also ran the tests of go/", got.summary
 
 
+def test_no_test_ran_keeps_its_reason_when_an_uncovered_part_ran_its_tests(tmp_path):  # #1498
+    rows = parts_mod.plan_coverage(make_repo(tmp_path / "r"), WEB_CMDS)
+    ctx = ctx_of(tmp_path, rows, "test", ["server/app.py"], WEB_CMDS["test"].command, labels_cmd=None)
+    nothing = CheckRunResult(status="pass", summary="No test ran: `tests/e2e/test_x.py` skipped itself.", details={})
+    got = part_step.finish(ctx, nothing, part_step.Extra(ran=["go/"], tested={("go", "Go")}), ran_nothing=True)
+    assert got is not None and got.summary == (
+        "No test ran: `tests/e2e/test_x.py` skipped itself. · also ran the tests of go/"), got.summary
+    assert "Tests passed" not in got.summary
+    # an extra part with a summary that ran nothing: never "Tests passed ()"
+    got = part_step.finish(ctx, nothing, part_step.Extra(summary="go/ has no test command"), ran_nothing=True)
+    assert got is not None and got.summary.startswith("No test ran:") and "Tests passed" not in got.summary
+    got = part_step.finish(ctx, skipped("No test command detected; nothing to run"), part_step.Extra(summary="go/ has no test"))
+    assert got is not None and "()" not in got.summary and got.summary.startswith("go/ has no test")
+
+
+def test_a_whole_command_rerun_is_not_a_skipped_main_run(tmp_path):  # #1498
+    rows = parts_mod.plan_coverage(make_repo(tmp_path / "r"), WEB_CMDS)
+    ctx = ctx_of(tmp_path, rows, "test", ["server/app.py"], WEB_CMDS["test"].command)
+    ok = CheckRunResult(status="pass", summary="Tests passed", details={})
+    got = part_step.finish(ctx, ok, None, ran_nothing=False)
+    assert got is not None and got.summary == "Tests passed (server/, web/)"
+
+
 # -- the profile follows the parts -------------------------------------------------------------------------------------------
 
 

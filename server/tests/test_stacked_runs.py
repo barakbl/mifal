@@ -1172,6 +1172,63 @@ def test_the_targeted_tests_after_a_rebase_run_once_more_when_they_fail(tmp_path
     asyncio.run(main([1, 1], True))  # failed twice: reported
 
 
+def test_exit_code_five_after_a_rebase_is_no_failure_and_the_repo_command_checks_instead(tmp_path, monkeypatch):
+    """#1498: pytest's exit code 5 means no test ran. The restack does not fail on it, never calls it a pass, and runs the
+    repo's own test command; a real failure (1, 2) and a failure whose second try ran nothing still fail."""
+    from types import SimpleNamespace
+
+    from mifal import profile as repo_profile
+    from mifal.runtime import checks_runner, targeted_tests
+    from mifal.runtime.check_slots import check_slot
+    from mifal.runtime.stack import Stacker
+    from mifal.schemas import RepoProfile, VerifiedCommand
+
+    class Shell:
+        def __init__(self, codes):
+            self.codes, self.commands = list(codes), []
+
+        async def __call__(self, command, *, cwd, env, timeout_s):
+            self.commands.append(command)
+            code = self.codes.pop(0)
+            return SimpleNamespace(timed_out=False, exit_code=code, output={0: "ok", 5: "1 skipped in 0.01s"}.get(
+                code, "FAILED tests/test_x.py::test_a - assert 0\n1 failed"))
+
+    async def main(n, selected, codes, failure, calls):
+        h = await stacked_pair(tmp_path / f"t{n}")
+        repo_profile.save_profile(h.project, RepoProfile(
+            status="unverified", commands={"test": VerifiedCommand(kind="test", command="pytest -q")}))
+        monkeypatch.setattr(targeted_tests, "select_tests", lambda wt, changed: selected)
+        monkeypatch.setattr(h.rt.ports.git, "changed_files", lambda wt, ref: ["x.py"], raising=False)
+        shell = Shell(codes)
+        monkeypatch.setattr(checks_runner, "run_shell", shell)
+        monkeypatch.setattr(Stacker, "_slot", lambda self, rec: check_slot(None, 1))
+        try:
+            rec = h.record(3)
+            got = await Stacker._targeted_failure(h.rt.stack, rec, "origin/main")
+            assert len(shell.commands) == calls, shell.commands
+            if failure is None:
+                assert got is None, got
+            else:
+                assert got is not None and got.splitlines()[0].startswith("`pytest -q"), got
+                assert all(part in got for part in failure), got
+            return shell.commands, [e["message"] for e in h.events(3, rec.seq)]
+        finally:
+            monkeypatch.undo()
+            await h.rt.stop()
+
+    only_e2e, events = asyncio.run(main(1, ["tests/e2e/test_ui.py"], [0], None, 1))  # the file is not picked at all
+    assert only_e2e == ['pytest -q -m "not perf"']
+    assert any(m.startswith("No test ran: `tests/e2e/test_ui.py` is an opt-in test") for m in events), events
+    ran, events = asyncio.run(main(2, ["tests/test_ui.py"], [5, 0], None, 2))
+    assert ran == ['pytest -q tests/test_ui.py -m "not perf"', 'pytest -q -m "not perf"']
+    assert any(m.startswith("No test ran: `tests/test_ui.py` skipped itself") and m.endswith("ran instead and passed.")
+               for m in events), events
+    asyncio.run(main(3, ["tests/test_ui.py"], [5, 1, 1], ["exited with 1 on both tries", "test_x.py::test_a"], 3))
+    asyncio.run(main(4, ["tests/test_ui.py"], [1, 5], ["exited with 1", "ran no test"], 2))  # a rerun of nothing proves nothing
+    asyncio.run(main(5, ["tests/test_ui.py"], [2, 2], ["exited with 2 on both tries"], 2))
+    asyncio.run(main(6, ["tests/test_ui.py"], [5, 5], None, 2))  # nothing ran twice: the board's rules decide
+
+
 def test_the_targeted_tests_after_a_rebase_wait_for_free_disk(tmp_path, monkeypatch):
     """The restack and baseline test run waits like the merge stage: an event for the reason, then the tests run."""
     from types import SimpleNamespace

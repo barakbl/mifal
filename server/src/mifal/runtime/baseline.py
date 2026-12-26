@@ -23,7 +23,7 @@ from .check_slots import check_env, slots_dir
 from . import port_blocks, progress
 from . import junit
 from .paths import RuntimePaths
-from . import targeted_tests
+from . import targeted_tests, test_outcome
 from .ports import CheckRequest, Ports
 from .redact import Redactor
 
@@ -233,6 +233,10 @@ class BaselineService:
                 progress.finish(self.project.root, BASELINE_TICKET, 0, base_sha[:12])
 
         if result.error and result.error.startswith("timeout"):
+            return None
+        if use_slot and test_outcome.check_ran_nothing(result):
+            # #1498: no test ran on the base commit (pytest's exit code 5): "fail" would say the problem was already there
+            # and "pass" that the tests pass on the base. Unavailable, and not kept for the next ticket.
             return None
         if result.failed_tests is None:
             result.failed_tests = failed_ids(result, step_dir)
