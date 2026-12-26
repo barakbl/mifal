@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .deploy_group import deployed_by_a_leader
+from .deploy_group import tried_to_deploy
 from .states import is_in_flight
 from .. import prod_verify, sandbox, toggles_setup
 from ..prod import AlreadyLive, LiveUnknown, ProdBusy, ProdError, ProdService
@@ -397,7 +397,7 @@ class VerifyExecutor:
         for attempt in range(_BUSY_RETRIES):
             try:
                 release, result = await svc.deploy(info.sha, r.ticket, r.seq, sandbox=self._sandbox_record(),
-                                                   confirm_live=info.confirm_live)
+                                                   confirm_live=info.confirm_live, on_start=self._mark_tried)
                 break
             except AlreadyLive as exc:
                 if self._smoke_owed():  # a retry of a deploy whose smoke test failed: the smoke test runs again
@@ -430,15 +430,23 @@ class VerifyExecutor:
         self._notify("deploy_finished")
 
     def _smoke_owed(self) -> bool:
-        """An earlier verify run of this ticket deployed this very commit: its smoke test is what is still owed."""
+        """mifal tried to deploy this very commit before (an earlier verify run of this ticket, or this run before it was
+        interrupted), and it was not rolled back or toggled off: its smoke test is what is still owed."""
         r, info = self.record, self.info
+        if info.tried_sha == info.sha and info.recovery not in ("rolled_back", "toggled_off"):
+            return True
         for earlier in self.env.index.list(ticket=r.ticket, limit=100):
             if earlier.kind != "verify" or earlier.seq >= r.seq:
                 continue
             old = self.env.index.load(earlier.ticket, earlier.seq)
-            if old.verify is not None and old.verify.sha == info.sha and deployed_by_a_leader(self.env.index, old):
+            if old.verify is not None and old.verify.sha == info.sha and tried_to_deploy(self.env.index, old):
                 return True
         return False
+
+    def _mark_tried(self) -> None:
+        """Saved right before `deploy.sh deploy` starts: a failure or a lost connection after the switch still leaves it."""
+        self.info.tried_sha = self.info.sha
+        self._save()
 
     def _park_unknown(self, step: StepRecord, message: str) -> None:
         """The live version cannot be compared with this commit: nothing is deployed, a person sees both and types yes."""
@@ -513,11 +521,11 @@ class VerifyExecutor:
             r.error = RunError(reason=failure.reason, message=failure.message, step=failure.step)
             if failure.reason == "cancelled":
                 r.error.step = min((s.id for s in r.steps if s.status == "cancelled"), default=None)
-        # a deploy started with Deploy all merged is never rolled back, reverted or fixed by itself: the person chooses
-        # (docs/prod.md, "Always true"); a run of an automatic board still follows the failure policy
+        # a failed deploy or smoke test is decided by a person (Roll back, Keep it live, Toggle off, Retry): nothing is
+        # rolled back, reverted or fixed by itself. Only a failed sandbox test goes to the failure policy (`_recovers`)
         by_button = failure is None or not _recovers(failure)
         if status == "failed" and self.env.recover is not None and failure is not None and not by_button:
-            # prod is made safe and the fix run starts while the run is still open: the train holds until then
+            # the failure policy (the fix run a person picked) runs while the run is still open: the train holds until then
             self._save()
             self._notify("failed")
             await self.env.recover(r)

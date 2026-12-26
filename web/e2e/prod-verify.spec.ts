@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { BETA_TITLES, E2E_TOGGLES_PORT, makeRepo, seedFakeGithub, THETA } from './global-setup'
+import { VIEWER } from './e2e-config'
 import { api, wp } from './helpers'
 
 // Prod verify end to end (fake agent, fake GitHub, fake deploy.sh, the fake toggle service as "prod"):
@@ -50,7 +51,7 @@ test.describe('prod verify', () => {
     test.setTimeout(240_000)
     const settings = await (await request.get('/api/settings')).json()
     expect((await request.put('/api/settings', { data: { ...settings, merge_manager: true, pause_deploys: false } })).ok()).toBe(true)
-    const rules = { method: 'squash', levels: { low: 'auto', medium: 'auto', high: 'auto' }, auto_authors: ['octocat'] }
+    const rules = { method: 'squash', levels: { low: 'auto', medium: 'auto', high: 'auto' }, auto_authors: ['octocat', VIEWER] }
     expect((await request.put(`${api('theta')}/workflows/default/merge-rules`, { data: rules })).ok()).toBe(true)
 
     // the node is in the dev template; the board's mode decides: Ask first, to see the approval
@@ -86,6 +87,11 @@ test.describe('prod verify', () => {
     expect(fs.existsSync(path.join(THETA.dir, '.mifal', 'prod', 'calls.log'))).toBe(false)
 
     await approve.click()
+    // a first deploy: nobody knows what is live, so the page asks for a typed "yes" and nothing is deployed before it
+    await expect(page.getByTestId('deploy-merged-yes')).toBeVisible({ timeout: 30_000 })
+    expect(fs.existsSync(path.join(THETA.dir, '.mifal', 'prod', 'calls.log'))).toBe(false)
+    await page.getByTestId('deploy-merged-yes').fill('yes')
+    await page.getByTestId('deploy-merged-confirm').click()
     const done = page.getByTestId('column-verified').getByTestId('card-1')
     await expect(done).toBeVisible({ timeout: 120_000 })
     await expect(page.getByTestId('verify-release-1')).toHaveText(/^r[0-9a-f]{7}$/)

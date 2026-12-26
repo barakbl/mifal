@@ -63,6 +63,11 @@ class VerifyInfo(BaseModel):
     fix_seq: int | None = None  # the automatic fix run (feedback, kind `verify`)
     #: a person picked this ticket for the fix run (Keep it live, Toggle off): a later passing deploy does not finish it
     picked: bool = False
+    #: the fix run of the picked ticket is owed and not started yet (saved with the pick, resumed after a restart)
+    fix_owed: bool = False
+    #: the commit `deploy.sh deploy` was started for (saved before the script runs): a try that a failure or a lost
+    #: connection can leave without a result
+    tried_sha: str | None = None
     #: a person asked for this run's outcome to be acted on (Roll back now, Toggle off): no automatic fix follows
     manual: bool = False
     #: Deploy all merged (docs/prod.md): what a parked run waits for (approval | group | live_unknown | rolled_back)

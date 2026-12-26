@@ -264,6 +264,13 @@ still cancels a verify run, but the card has no button for it: a cancelled ticke
 5. *A failed deploy or smoke test* fails every ticket of the deploy with the same error and link. The person chooses on the
    Deploy page (`POST /deploy/merged/decision {deploy, action: rollback|toggle_off|keep, fix_ticket, confirm}`; the ticket with
    the highest risk is preselected).
+6. *A retry never skips the smoke test of a commit mifal tried to deploy.* `deploy.sh deploy` is recorded on the verify run
+   (`tried_sha`) before it starts. When a retry finds the commit already live (`deploy.sh current`), it runs only the smoke
+   test, whether the earlier deploy step succeeded, failed (the script switched the code and then broke) or was interrupted,
+   in the ticket's own run or in its group's leader, and also after **Keep it live**. Only a deploy that was rolled back or
+   toggled off owes none. A commit that was live before mifal tried to deploy it still ends "Live since ..." without one.
+7. *The picked ticket's fix run survives a restart.* **Keep it live** and **Toggle off** save the pick with the decision
+   (`fix_owed`); a runtime that starts after a restart in between starts the fix run (an existing one is only linked).
 
 **Pause all deploys.** A global switch in Settings (`pause_deploys` in the global settings). While it is on, a verify run that
 has not deployed yet stays queued (a deploy that is running finishes), every board shows a banner, and clearing the switch

@@ -16,6 +16,7 @@ import os
 import re
 import signal
 import threading
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -261,11 +262,13 @@ class ProdService:
         red = self.redactor()
         result = ProdResult.model_validate(red.obj(parsed.model_dump()))
         if proc.returncode and result.status == "ok":
-            return self._failed(f"deploy.sh {args[0]} exited with code {proc.returncode}: {result.summary}", tail)
+            failed = self._failed(f"deploy.sh {args[0]} exited with code {proc.returncode}: {result.summary}", tail)
+            failed.release = result.release  # the script may have switched the code: the release log must name it
+            return failed
         return result
 
     async def _exclusive(self, args: list[str], timeout_s: float | None = None, guard: str | None = None,
-                         confirm_live: str | None = None) -> ProdResult:
+                         confirm_live: str | None = None, on_start: Callable[[], None] | None = None) -> ProdResult:
         """Run the script under the repo's lock. `guard`: the commit about to be deployed; under the same lock it is
         compared with the live one and nothing runs when the live one contains it (or cannot be compared)."""
         if not self.configured():
@@ -273,6 +276,8 @@ class ProdService:
         with self._held():
             if guard is not None:
                 await self._guard(guard, confirm_live)
+            if on_start is not None:
+                on_start()  # after the guard: AlreadyLive / LiveUnknown never get here
             return await self._run(args, timeout_s)
 
     async def _guard(self, sha: str, confirm_live: str | None) -> None:
@@ -310,14 +315,17 @@ class ProdService:
 
     async def deploy(self, sha: str, ticket: str | None = None, run: int | None = None, dry_run: bool = False,
                      sandbox: tuple[str, str] | None = None,
-                     confirm_live: str | None = None) -> tuple[ProdRelease, ProdResult]:
-        """`sandbox`: (name, result) of the sandbox the commit went through, written on the release log entry.
+                     confirm_live: str | None = None,
+                     on_start: Callable[[], None] | None = None) -> tuple[ProdRelease, ProdResult]:
+        """`on_start`: called right before the script runs (not when the guard refuses), so a caller can save that it tried.
+        `sandbox`: (name, result) of the sandbox the commit went through, written on the release log entry.
         `confirm_live`: the live commit a person saw and confirmed when it could not be compared (never lets a commit
         the live one contains through). Raises `AlreadyLive` / `LiveUnknown` before the script runs."""
         if not _SHA_RE.match(sha):
             raise ProdError(f"not a commit sha: {sha!r}")
         result = await self._exclusive(["deploy", sha, *(["--dry-run"] if dry_run else [])],
-                                       guard=None if dry_run else sha, confirm_live=confirm_live)
+                                       guard=None if dry_run else sha, confirm_live=confirm_live,
+                                       on_start=None if dry_run else on_start)
         return self._record("dry_run" if dry_run else "deploy", result, sha=sha, ticket=ticket, run=run, sandbox=sandbox), result
 
     async def rollback(self, release: str, ticket: str | None = None, run: int | None = None) -> tuple[ProdRelease, ProdResult]:

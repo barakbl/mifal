@@ -1,5 +1,5 @@
 {
-  "_comment": "Every route of web/src/App.tsx (phone-routes.test.ts fails when one is missing). url: what the audit visits ({daily} = the seeded daily's id). tabBar: the bottom tab bar must show. redirect: only has to land on a page. also: more visits of the same route with other data (label, url, and `expect`, a selector that must be on the page, so a seed that fails does not pass quietly). opens: the dialogs, sheets and menus that the page's main buttons open (label; click = locators clicked in order; expect = the popup root, default any dialog, sheet, drawer, menu or list; below/from = the widths where the button exists), checked like the page inside the popup; a button that is missing at a width where it should be is the failure `open-failed`. noOpens: the reason a page has none (phone-routes.test.ts fails when a page has neither). Redirects need neither. featureDirs: the reviewers' contact sheet maps changed files to routes.",
+  "_comment": "Every route of web/src/App.tsx (phone-routes.test.ts fails when one is missing). url: what the audit visits ({daily} = the seeded daily's id). tabBar: the bottom tab bar must show. redirect: only has to land on a page. also: more visits of the same route with other data (label, url, `expect`, a selector that must be on the page, so a seed that fails does not pass quietly, and `column`, a board column that is brought into view first: a phone shows one column at a time). opens: the dialogs, sheets and menus that the page's main buttons open (label; click = locators clicked in order; expect = the popup root, default any dialog, sheet, drawer, menu or list; below/from = the widths where the button exists), checked like the page inside the popup; a button that is missing at a width where it should be is the failure `open-failed`. noOpens: the reason a page has none (phone-routes.test.ts fails when a page has neither). Redirects need neither. featureDirs: the reviewers' contact sheet maps changed files to routes.",
   "routes": [
     {
       "pattern": "/",
@@ -298,19 +298,28 @@
       ],
       "also": [
         {
+          "label": "Deploy all merged, waiting",
+          "url": "/r/alpha/w/default?merged=waiting",
+          "expect": "[data-testid=\"deploy-merged-button\"]",
+          "column": "deploying"
+        },
+        {
           "label": "Deploy all merged, live version unknown",
           "url": "/r/alpha/w/default?merged=unknown",
-          "expect": "[data-testid=\"deploy-merged-unknown\"]"
+          "expect": "[data-testid=\"deploy-merged-unknown\"]",
+          "column": "deploying"
         },
         {
           "label": "Deploy all merged, running",
           "url": "/r/alpha/w/default?merged=running",
-          "expect": "[data-testid=\"deploy-merged-running\"]"
+          "expect": "[data-testid=\"deploy-merged-running\"]",
+          "column": "deploying"
         },
         {
           "label": "Deploy all merged, failed",
           "url": "/r/alpha/w/default?merged=failed",
-          "expect": "[data-testid=\"deploy-merged-rollback\"]"
+          "expect": "[data-testid=\"deploy-merged-rollback\"]",
+          "column": "deploying"
         }
       ]
     },
