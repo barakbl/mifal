@@ -235,3 +235,19 @@ export function groupByDay(lanes: DashLane[], now: number): DayGroup[] {
   }
   return groups
 }
+
+/**
+ * Where a stage's 44 px touch button must start so it overlaps no run bar: returns the right edge of the last bar it would
+ * touch (or -Infinity when none). A bar that starts inside the button's 44 px pushes it on, so a later run cannot overlap it.
+ */
+export function touchStageStart(bars: { x: number; w: number }[], stageX: number): number {
+  let start = stageX
+  let after = -Infinity
+  for (const b of [...bars].sort((a, c) => a.x - c.x)) {
+    if (b.x + b.w + 2 > start && b.x < start + 44) {
+      after = b.x + b.w
+      start = after + 2
+    }
+  }
+  return after
+}

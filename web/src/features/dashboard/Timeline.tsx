@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import {
   DAY, WEEK, barRect, clampSpan, clampView, daySeparators, fmtDateTime, isNowVisible, laneTicket, panBy, pinRunning, runSpan, spanOf, stageRect, ticks, viewFromSpan,
   visibleRange, xOf, zoomAround, type View,
+  touchStageStart,
 } from './lib/layout'
 import { RunBar } from './RunBar'
 import { StageBar, StageCard } from './StageBar'
@@ -256,7 +257,7 @@ export function Timeline({ lanes: rawLanes, now, from, to, rolling, fitKey, sele
                     const r = stageRect(stage, now, view)
                     if (r.x + r.w < -2 || r.x > w + 2) return null
                     const x = Math.max(r.x, -2)
-                    const after = Math.max(-Infinity, ...lane.runs.map((run) => barRect(run, now, view)).filter((b) => b.x <= r.x).map((b) => b.x + b.w))
+                    const after = touchStageStart(lane.runs.map((run) => barRect(run, now, view)), r.x)
                     return (
                       <StageBar
                         key={`stage-${stage.n}`}
