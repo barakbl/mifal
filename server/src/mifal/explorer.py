@@ -572,6 +572,28 @@ def with_part_commands(out: ExplorerOutput, rows: "list[PartCommand]") -> Explor
     return out.model_copy(update={"commands": {**out.commands, **extra}}) if extra else out
 
 
+PARTS_OVERRIDE_ENV = "MIFAL_PARTS_OVERRIDE"  # the env var of the extra parts scripts (#1488); it is never set
+
+
+def parts_script(kind: str, repo: str, rows: "list[PartCommand]") -> str:
+    """The per-part script for exactly these rows of `kind`, also for one part (#1488: a step runs the parts its repo-wide
+    check does not reach, and a part that is new in the ticket's tree). The runner skips a part whose folder is gone."""
+    return parts_check_script(
+        kind, repo, parts_mod.rows_for_kind(rows, kind), env=PARTS_OVERRIDE_ENV, pass_summary=_PASS_SUMMARY[kind],
+        fail_summary=_FAIL_SUMMARY[kind], shlex_quote=shlex.quote,
+    )
+
+
+def carry_extra(rows: "list[PartCommand]", previous: "list[PartCommand]") -> "list[PartCommand]":
+    """`rows` (planned from the files) with the test rows mifal proved before, for a part and a command that did not change."""
+    proved = {(r.part, r.language): r for r in previous if r.kind == "test" and r.extra and r.source == "repo"}
+    out: list[PartCommand] = []
+    for r in rows:
+        old = proved.get((r.part, r.language))
+        out.append(old if old is not None and r.kind == "test" and r.source == "none" else r)
+    return out
+
+
 _check_script = check_script  # earlier name
 
 
@@ -1031,9 +1053,11 @@ def materialize(
     repo = repo_name(project)
     slug = _pick_file_slug(project, repo_slug(project))
     written: list[Path] = []
-    coverage = parts_mod.plan_coverage(project.root, out.commands)
-    out = with_part_commands(out, coverage)
     previous = profile_mod.load_profile(project)
+    coverage = parts_mod.plan_coverage(project.root, out.commands)
+    if previous is not None:
+        coverage = carry_extra(coverage, previous.parts)  # a test command mifal proved stays until the part changes (#1488)
+    out = with_part_commands(out, coverage)
 
     # 1. context/repo.md (full explore only; explicit explore: overwrite)
     if mode == "full":

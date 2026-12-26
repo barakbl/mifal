@@ -23,6 +23,7 @@ cfg = json.loads(os.environ["MIFAL_PARTS_TABLE"])
 KIND, PASS, FAIL, PARTS = cfg["kind"], cfg["pass"], cfg["fail"], cfg["parts"]
 CONFIG = cfg["config"]
 probe = os.environ.get("MIFAL_COVERAGE_PROBE") == "1"
+no_tool_ok = os.environ.get("MIFAL_NO_TOOL_IS_OK") == "1"  # extras: a missing tool is "not checked", never a failure
 root = os.getcwd()
 changed = None
 listing = os.environ.get("MIFAL_CHANGED_FILES")
@@ -53,6 +54,14 @@ def matching_files(part):
     return out
 
 
+def is_doc(path):
+    """A text or doc file; images and config are not documents (docs only means every changed file is one)."""
+    base = os.path.basename(path)
+    if any(fnmatch.fnmatch(base, c) for c in CONFIG + cfg["not_docs"]):
+        return False
+    return base.lower().endswith(tuple(cfg["doc_exts"])) or base.split(".")[0].upper() in cfg["doc_stems"]
+
+
 def resolve(path, rundir):
     path = path.strip()
     if os.path.isabs(path):
@@ -73,17 +82,18 @@ def findings_of(output, rundir):
 results, tails, commands, shown = [], [], [], []
 env_fail = False
 fails = []
+unavailable = []
 for part in PARTS:
     label = part["part"] if part["part"] != "." else "root"
     files = matching_files(part)
     row = {"part": part["part"], "language": part["language"], "source": part["source"], "command": part["command"],
            "status": "pass", "findings": 0, "files": len(files) if files is not None else 0}
-    if files is not None and not files:
+    rundir = part["run_dir"]
+    if (files is not None and not files) or not os.path.isdir(os.path.join(root, rundir)):  # no change, or the folder is gone
         row["status"] = "skipped"
         results.append(row)
         continue
     commands.append(part["command"])
-    rundir = part["run_dir"]
     try:
         proc = subprocess.run(["bash", "-c", part["command"]], cwd=os.path.join(root, rundir), stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, check=False)
@@ -91,12 +101,17 @@ for part in PARTS:
     except OSError as exc:
         code, output = 127, str(exc)
     tails.append("$ (" + label + ") " + part["command"] + "\n" + output[-3000:])
-    if code == 127:
+    if code == 127 and no_tool_ok:
+        row["status"] = "unavailable"
+        unavailable.append(part["language"] + " (" + label + ")")
+    elif code == 127:
         env_fail = True
         row["status"] = "fail"
         fails.append(label + ": command not found (is the tool installed?)")
     elif part["source"] == "baseline":
         found = findings_of(output, rundir)
+        if KIND == "typecheck" and code == 0:
+            found = []  # a compiler's warnings do not fail the typecheck: its exit code decides
         scoped = part["scope"] and changed is not None
         mine = [f for f in found if not scoped or f["file"] in changed_set]
         row["findings"] = len(found) if probe else len(found) - len(mine)
@@ -115,7 +130,7 @@ for part in PARTS:
         fails.append(label + " (exit code " + str(code) + ")")
     results.append(row)
 
-ran = [r for r in results if r["status"] != "skipped"]
+ran = [r for r in results if r["status"] not in ("skipped", "unavailable")]
 not_counted = sum(r["findings"] for r in results)
 where = "already on main" if probe else "in files the diff did not change"
 tail = " · %d finding%s %s, not counted" % (not_counted, "" if not_counted == 1 else "s", where) if not_counted else ""
@@ -127,7 +142,9 @@ for r in results:
         skipped_names.append(nm)
 
 if not ran:
-    status, summary = "pass", "skipped: no code changed (docs only)"
+    docs = changed is None or all(is_doc(f) for f in changed)
+    status = "pass"
+    summary = "skipped: no code changed (docs only)" if docs else "skipped: no part's files changed"
 elif env_fail or any(r["status"] == "fail" for r in results):
     status = "fail"
     bits = ["%s:%d %s" % (f["file"], f["line"], f["msg"]) for f in shown[:3]]
@@ -153,6 +170,8 @@ else:
         summary += " · skipped: " + ", ".join(skipped_names) + " (no changes)"
 if status == "fail" and skipped_names:
     summary += " · skipped: " + ", ".join(skipped_names) + " (no changes)"
+if unavailable:
+    summary = (summary + " · " if ran else "") + "not checked: " + ", ".join(unavailable) + ": command not found (is the tool installed?)"
 
 result = {
     "status": status,
@@ -162,6 +181,7 @@ result = {
         "output_tail": "\n".join(tails)[-4000:],
         "parts": results,
         "skipped": not ran,
+        "unavailable": unavailable,
         "findings": shown[:50],
         "findings_not_counted": not_counted,
     },
@@ -226,14 +246,35 @@ def is_generated(text: str) -> bool:
     return bool(m) and m.group(0)[len(CHECKSUM_PREFIX):].strip() == _checksum(text)
 
 
+_TABLE_RE = re.compile(r"MIFAL_PARTS_TABLE=\"\$\(cat <<'JSON'\n(.*?)\nJSON\n\)\"", re.DOTALL)
+
+
+def script_covers(text: str) -> set[tuple[str, str]] | None:
+    """The (part, language) pairs the per-part script `text` runs a command for, read from the table embedded in it (an edited
+    script covers what its own table says, not what the profile lists). None when the text has no readable table."""
+    m = _TABLE_RE.search(text)
+    if m is None:
+        return None
+    try:
+        parts = json.loads(m.group(1)).get("parts")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(parts, list):
+        return None
+    return {(str(p.get("part")), str(p.get("language"))) for p in parts
+            if isinstance(p, dict) and p.get("source") != "none" and str(p.get("command") or "").strip()}
+
+
 def parts_check_script(
     kind: str, repo: str, rows: list[PartCommand], *, env: str, pass_summary: str, fail_summary: str, shlex_quote,
 ) -> str:
     from .parts import CONFIG_NAMES, run_dir
+    from .part_checks import _DOC_STEMS, _NOT_DOCS, DOC_EXTS
 
     dirs = sorted({r.part for r in rows if r.part != "."})
     table = {
         "kind": kind, "pass": pass_summary, "fail": fail_summary, "config": list(CONFIG_NAMES),
+        "doc_exts": list(DOC_EXTS), "doc_stems": sorted(_DOC_STEMS), "not_docs": list(_NOT_DOCS),
         "parts": [
             {
                 "part": r.part, "language": r.language, "source": r.source, "command": r.command.strip(),

@@ -1,0 +1,26 @@
+openapi: 3.1.0
+info: {title: Inbox action verify_repo, version: '1'}
+paths:
+  /api/attention:
+    get:
+      responses:
+        '200':
+          description: Items waiting for the owner. Only the new action value is shown here.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, kind, action, link]
+                      properties:
+                        id: {type: string}
+                        kind: {type: string}
+                        action: {type: string, description: 'Existing values plus verify_repo'}
+                        link: {type: string}
+              example:
+                items:
+                  - {id: 'setup:widgets:coverage-1a2b3c4d5e', kind: setup, action: verify_repo, link: /r/widgets/knowledge}
