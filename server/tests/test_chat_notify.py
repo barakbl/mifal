@@ -934,8 +934,8 @@ def test_answer_first_not_sure_shows_the_pick_stores_it_and_the_reason_is_option
     msg = env.fake.sent(ALLOWED)[0]
     reply = env.tap(env.data_of(msg, "Not sure"))
     assert "mifal would pick: Postgres, because It can be undone." in reply.text
-    assert [b.label for r in reply.buttons for b in r][-3:] == ["I don't understand the question", "I understand it, but can't choose", "It doesn't matter to me"]
-    reason = env.tap(reply.buttons[-2][0].data)
+    assert [b.label for r in reply.buttons for b in r][-4:] == ["I don't understand the question", "I understand it, but can't choose", "It doesn't matter to me", "✍️ Answer"]
+    reason = env.tap(reply.buttons[-3][0].data)
     assert "mifal would pick" in reason.text
     qp = ctx.runtime.index.load("5", 1).steps[0].review.picks.questions[0]
     assert qp.not_sure and qp.reason == "cant_choose" and qp.first is None
@@ -969,6 +969,18 @@ def test_answer_first_several_questions_are_asked_one_at_a_time_with_not_sure_on
     assert "mifal's picks:" in final.text
     qs = ctx.runtime.index.load("5", 1).steps[0].review.picks.questions
     assert qs[0].first.option == "a0" and qs[1].not_sure and qs[1].reason == "dont_care" and qs[1].first.option == "a1"
+
+
+def test_answer_first_question_two_can_be_answered_in_own_words(env, ctx):
+    _blind_question(ctx, count=2)
+    env.push()
+    nxt = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "SQLite"))
+    answer = next(b.data for r in nxt.buttons for b in r if "Answer" in b.label)
+    env.tap(answer)
+    confirm = env.say("Redis please")
+    env.tap(confirm.buttons[0][0].data)
+    qs = ctx.runtime.index.load("5", 1).steps[0].review.picks.questions
+    assert qs[1].first.text == "Redis please"
 
 
 def test_answer_first_the_same_pick_is_not_a_second_screen(env, ctx):

@@ -723,7 +723,7 @@ async def _answer_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int,
             q = next(x for x in fresh.question_items if x.id == qid)
             text = question_shape.pick_line(q) or "mifal has no pick for this question."
             head = f"Question {j + 1} of {len(items)}: " if many else ""
-            return Reply(f"{head}{text}\nNow pick your answer.", tuple(_pick_rows(item, q, j, many, True, kind == "n")))
+            return Reply(f"{head}{text}\nNow pick your answer.", (*_pick_rows(item, q, j, many, True, kind == "n"), _answer_row(item)))
         if kind == "p" and rnd.state == "first" and j < len(items) and k < len(items[j].options):
             body["picks"] = [{"question": rnd.questions[j].id, "option": items[j].options[k].id}]
             await ctx.runtime.answer_picks(number, "first", body, source="telegram")
@@ -758,6 +758,11 @@ def _parse_pick_token(which: str) -> tuple[str, int, int]:
     return "x", 0, 0
 
 
+def _answer_row(item: AttentionItem) -> tuple[Button, ...]:
+    """The owner can always answer a later question in their own words (the typed reply needs this button's pending state)."""
+    return (Button("✍️ Answer", f"i:{item.id}:a"),)
+
+
 def _picks_tail(ctx: Any, item: AttentionItem, number: int) -> str | Reply:
     """After a first pick: the next question without one, else "sent" when nobody differed, else the second message with the picks."""
     try:
@@ -769,7 +774,7 @@ def _picks_tail(ctx: Any, item: AttentionItem, number: int) -> str | Reply:
     if j is not None:
         text, _ = questions_text([items[j]], MESSAGE_BUDGET)
         rows = _pick_rows(item, items[j], j, len(items) > 1, after.picks.questions[j].not_sure, False)
-        return Reply(f"Question {j + 1} of {len(items)}:\n{text}", tuple(rows))
+        return Reply(f"Question {j + 1} of {len(items)}:\n{text}", (*rows, _answer_row(item)))
     return _picks_reply(item, after)
 
 
