@@ -1,10 +1,13 @@
-// #1416: what stands between the list and Finish, in three groups: "Must be fixed before Finish (n)" (each with a button that
-// does the fix in place), "Please check (n)" and "Notes" (folded). With nothing to fix it says "Ready to create 7 tickets".
+// #1416, #1503: what stands between the list and Finish. The first line says how many things need the person ("3 things need
+// you before Finish", "Nothing needs you") and only those are listed, each with a button that does the fix in place. Warnings
+// (none stops Finish) and notes (equal ones grouped) are folded behind a count. With nothing to fix it says "Ready to create 7 tickets".
 import type { ReactNode } from 'react'
 import { CheckCircle2Icon, CircleAlertIcon, Loader2Icon, RefreshCwIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { Restated, SplitBlocker, SplitDraft } from '@/lib/api/types'
+import { Fold } from './Fold'
+import { groupNotes } from './groupNotes'
 import { RestatedCriteria } from './RestatedCriteria'
 import type { NotKept } from './splitMerge'
 
@@ -197,7 +200,7 @@ export function FinishChecks(p: ChecksProps) {
       {must > 0 || rows.length > 0 || p.restated.length > 0 ? (
         <div data-testid="finish-must-fix" className="space-y-2 rounded-xl border border-status-fail-text/30 p-3">
           {must > 0
-            ? <h3 className="text-sm font-medium text-status-fail-text">Must be fixed before Finish ({must})</h3>
+            ? <h3 data-testid="finish-needs-you" className="text-sm font-medium text-status-fail-text">{must} thing{must === 1 ? '' : 's'} need{must === 1 ? 's' : ''} you before Finish</h3>
             : <h3 className="text-sm font-medium">Layout differences with a reason</h3>}
           {rows.length > 0 && <ul className="space-y-2">
             {rows.map((r) => (
@@ -215,21 +218,33 @@ export function FinishChecks(p: ChecksProps) {
       ) : p.failed ? (
         <p role="status" data-testid="finish-check-failed" className="text-sm text-muted-foreground">The list could not be checked here. Finish checks it again.</p>
       ) : (
-        <p role="status" data-testid="finish-ready" className="flex items-center gap-2 text-sm font-medium text-status-ok-text">
-          <CheckCircle2Icon className="size-4 shrink-0" aria-hidden />Ready to create {p.tickets.length} ticket{p.tickets.length === 1 ? '' : 's'}
-        </p>
-      )}
-      {p.warnings.length > 0 && (
-        <div role="status" data-testid="finish-please-check" className="rounded-lg bg-status-warn/10 p-2.5 text-sm text-status-warn-text">
-          <h3 className="font-medium">Please check ({p.warnings.length})</h3>
-          <ul className="list-disc space-y-0.5 pl-5">{p.warnings.map((w, i) => <li key={`${i}-${w}`} className="break-words">{w}</li>)}</ul>
+        <div role="status" className="space-y-0.5">
+          <p data-testid="finish-needs-you" className="text-sm font-medium">Nothing needs you</p>
+          <p data-testid="finish-ready" className="flex items-center gap-2 text-sm font-medium text-status-ok-text">
+            <CheckCircle2Icon className="size-4 shrink-0" aria-hidden />Ready to create {p.tickets.length} ticket{p.tickets.length === 1 ? '' : 's'}
+          </p>
         </div>
       )}
+      {p.warnings.length > 0 && (
+        <Fold testId="finish-please-check" tone="warn" summary={`${p.warnings.length} to look at, none stops Finish`}>
+          <ul className="list-disc space-y-0.5 pl-5">{p.warnings.map((w, i) => <li key={`${i}-${w}`} className="break-words">{w}</li>)}</ul>
+        </Fold>
+      )}
       {p.notes.length > 0 && (
-        <details data-testid="finish-notes" className="rounded-lg border p-2.5 text-sm text-muted-foreground">
-          <summary className="cursor-pointer max-md:min-h-11 max-md:py-2">Notes ({p.notes.length})</summary>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5">{p.notes.map((n, i) => <li key={`${i}-${n}`} className="break-words">{n}</li>)}</ul>
-        </details>
+        <Fold testId="finish-notes" summary={`Notes (${p.notes.length})`} className="text-muted-foreground">
+          <ul className="list-disc space-y-0.5 pl-5">
+            {groupNotes(p.notes).map((g, i) => (
+              <li key={`${i}-${g.key}`} className="break-words">
+                {g.items.length === 1 ? g.text : (
+                  <details data-testid="finish-note-group">
+                    <summary className="cursor-pointer max-md:min-h-11 max-md:py-2 pointer-coarse:min-h-11">{g.text}</summary>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-5">{g.items.map((n, j) => <li key={`${j}-${n}`} className="break-words">{n}</li>)}</ul>
+                  </details>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Fold>
       )}
     </section>
   )

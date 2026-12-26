@@ -16,9 +16,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { Hint } from '@/components/hint'
 import { HttpError, qk } from '@/lib/api/client'
 import { useRepoId } from '@/lib/repo'
-import type { FinishRequest, FinishResult, Flow, NotRequirement, Requirement, Restated, SplitDraft, SplitProposal } from '@/lib/api/types'
+import type { FinishRequest, FinishResult, Flow, NotRequirement, Requirement, Restated, SplitBlocker, SplitDraft, SplitProposal } from '@/lib/api/types'
 import { useAddSpecReview, useDecideFinding, useFinishDesign, useProposeSplit, useRestatedCheck, useSavedSplit, useShots, useSplitCheck, useTakeShots } from './hooks'
 import { dropReference, FinishChecks, MergeNotice, mustFixCount } from './FinishChecks'
+import { Fold } from './Fold'
 import { dropCriterion, withoutDecided } from './RestatedCriteria'
 import { mergeEdits } from './splitMerge'
 import type { NotKept } from './splitMerge'
@@ -132,7 +133,8 @@ export function flowProblems(flows: Flow[], tickets: SplitDraft[]): { unassigned
 /** Every requirement must belong to exactly one ticket: the ones that belong to none and to several. */
 export function requirementProblems(reqs: Requirement[], tickets: SplitDraft[]): { unassigned: Requirement[]; doubled: Requirement[] } {
   const count = (id: string) => tickets.filter((t) => t.requirements.includes(id)).length
-  return { unassigned: reqs.filter((r) => count(r.id) === 0), doubled: reqs.filter((r) => count(r.id) > 1) }
+  const mine = reqs.filter((r) => !r.split_check) // #1503: about the split itself: no ticket owns it, Finish checks it
+  return { unassigned: mine.filter((r) => count(r.id) === 0), doubled: mine.filter((r) => count(r.id) > 1) }
 }
 
 const reqName = (r: Requirement) => `[${r.id}] ${r.text.length > 80 ? `${r.text.slice(0, 79)}…` : r.text}`
@@ -357,7 +359,10 @@ function FlowsPanel({ flows, note, tickets, onToggle }: {
   const allAmbiguous = flows.every((f) => f.ambiguous)
   const confirm = (id: string, on: boolean) => setConfirmed((c) => { const n = new Set(c); if (on) n.add(id); else n.delete(id); return n })
   return (
-    <section aria-label="Flows" data-testid="split-flows" className="space-y-2.5 rounded-xl border p-3.5">
+    <Fold
+      testId="split-flows" open={unassigned.length > 0 || doubled.length > 0}
+      summary={`${flows.length} transition${flows.length === 1 ? '' : 's'}, ${unassigned.length + doubled.length === 0 ? 'all have a ticket' : `${unassigned.length + doubled.length} need a ticket`}${flows.some(unsure) ? ` · ${flows.filter(unsure).length} to confirm` : ''}`}
+    >
       <div>
         <h3 className="text-sm font-medium">Flows</h3>
         <p className="text-xs text-muted-foreground">
@@ -407,7 +412,7 @@ function FlowsPanel({ flows, note, tickets, onToggle }: {
           </li>
         ))}
       </ul>
-    </section>
+    </Fold>
   )
 }
 
@@ -415,7 +420,7 @@ function FlowsPanel({ flows, note, tickets, onToggle }: {
 function NotRequirements({ items, onUndo }: { items: NotRequirement[]; onUndo: (n: NotRequirement) => void }) {
   if (items.length === 0) return null
   return (
-    <section aria-label="Not requirements" data-testid="not-requirements" className="space-y-2 rounded-xl border p-3.5">
+    <Fold testId="not-requirements" summary={`${items.length} line${items.length === 1 ? ' is' : 's are'} not a requirement`}>
       <div>
         <h3 className="text-sm font-medium">Not a requirement</h3>
         <p className="text-xs text-muted-foreground">The split left these lines of the brief out of the tickets. Undo one to make it a requirement again.</p>
@@ -428,7 +433,7 @@ function NotRequirements({ items, onUndo }: { items: NotRequirement[]; onUndo: (
           </li>
         ))}
       </ul>
-    </section>
+    </Fold>
   )
 }
 
@@ -436,8 +441,14 @@ function RequirementsPanel({ requirements, tickets, onMove }: {
   requirements: Requirement[]; tickets: SplitDraft[]; onMove: (id: string, key: string) => void
 }) {
   const { unassigned, doubled } = requirementProblems(requirements, tickets)
+  const mine = requirements.filter((r) => !r.split_check)
   return (
-    <section aria-label="Requirements" data-testid="split-requirements" className="space-y-2.5 rounded-xl border p-3.5">
+    <Fold
+      testId="split-requirements" open={unassigned.length > 0 || doubled.length > 0}
+      summary={unassigned.length + doubled.length === 0
+        ? `${mine.length} requirement${mine.length === 1 ? '' : 's'}, all have a ticket`
+        : `${mine.length - unassigned.length - doubled.length} of ${mine.length} requirements have a ticket`}
+    >
       <div>
         <h3 className="text-sm font-medium">Requirements</h3>
         <p className="text-xs text-muted-foreground">
@@ -458,19 +469,19 @@ function RequirementsPanel({ requirements, tickets, onMove }: {
             <li key={r.id} data-testid={`requirement-${r.id}`} className="space-y-1 rounded-lg bg-muted/30 p-2.5">
               <p className="break-words text-sm"><span className="font-mono text-xs">{r.id}</span> {r.text}</p>
               <p className="text-xs text-muted-foreground">{r.kind} · verify: {r.verify} · {r.source}</p>
-              <select
+              {r.split_check ? <p className="text-xs text-muted-foreground" data-testid={`requirement-split-check-${r.id}`}>Finish checks this itself</p> : <select
                 aria-label={`Ticket that owns ${r.id}`} data-testid={`requirement-owner-${r.id}`} value={owners.length === 1 ? owners[0].key : ''}
                 onChange={(e) => { if (e.target.value) onMove(r.id, e.target.value) }}
                 className="h-8 max-w-full rounded-lg border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-11"
               >
                 {owners.length !== 1 && <option value="">{owners.length === 0 ? 'Choose the ticket that owns it' : 'Several tickets own it: choose one'}</option>}
                 {tickets.map((t, i) => <option key={t.key} value={t.key}>#{i + 1} {t.title || 'Untitled'}</option>)}
-              </select>
+              </select>}
             </li>
           )
         })}
       </ul>
-    </section>
+    </Fold>
   )
 }
 
@@ -480,7 +491,7 @@ function OrderPanel({ tickets, flows, onSwap }: { tickets: SplitDraft[]; flows: 
   const pairs = tickets.flatMap((a, i) => tickets.slice(i + 1).map((b) => ({ a, b, p: pairFlows(flows, tickets, a.key, b.key) })))
     .filter(({ p }) => p.fromA > 0 && p.fromB > 0)
   return (
-    <section aria-label="Order" data-testid="split-order" className="space-y-2 rounded-xl border p-3.5">
+    <Fold testId="split-order" summary={`Building order: ${waves.length} step${waves.length === 1 ? '' : 's'}`}>
       <div>
         <h3 className="text-sm font-medium">Building order</h3>
         <p className="text-xs text-muted-foreground">
@@ -507,7 +518,7 @@ function OrderPanel({ tickets, flows, onSwap }: { tickets: SplitDraft[]; flows: 
           </div>
         )
       })}
-    </section>
+    </Fold>
   )
 }
 
@@ -650,16 +661,21 @@ export function FinishDialog({ open, onOpenChange, number, option, onDone, docsN
     [option, tickets, docsPr, umbrella, proposal?.version, proposal?.fingerprint],
   )
   const sc = useSplitCheck(number, checkRequest, open && proposal !== null && !result)
-  const blockers = sc.check?.blockers ?? []
+  // while the server has not answered (or could not), a gap in the lists is still listed at the top, not hidden in a fold (#1503)
+  const none = { ticket: '', requirement: '', flow: '', screen: '', criterion: '', suggest: '' }
+  const localBlockers: SplitBlocker[] = [
+    ...reqProblems.unassigned.map((r): SplitBlocker => ({ ...none, kind: 'owner', requirement: r.id, message: `No ticket owns [${r.id}] ${r.text}` })),
+    ...reqProblems.doubled.map((r): SplitBlocker => ({ ...none, kind: 'owner', requirement: r.id, message: `More than one ticket owns [${r.id}] ${r.text}` })),
+    ...problems.unassigned.map((f): SplitBlocker => ({ ...none, kind: 'flow', flow: f.id, message: `No ticket wires ${flowTitle(f)}` })),
+    ...problems.doubled.map((f): SplitBlocker => ({ ...none, kind: 'flow', flow: f.id, message: `More than one ticket wires ${flowTitle(f)}` })),
+  ]
+  const blockers = sc.failed || !sc.check ? localBlockers : sc.check.blockers
   const finishStale = finish.error instanceof HttpError && (finish.error.body as { reason?: string } | null)?.reason === 'stale_split'
   const stale = sc.check?.stale === true || finishStale
-  const serverOpen = mustFixCount({ blockers, untitled: [], restated: [], layoutReasons })
+  const serverOpen = mustFixCount({ blockers: sc.check?.blockers ?? [], untitled: [], restated: [], layoutReasons })
   const serverOk = sc.failed || (sc.check !== undefined && !sc.pending && serverOpen === 0 && !sc.check.stale)
   const valid = localOk && serverOk && !finishStale
-  const localOwners = problems.unassigned.length + problems.doubled.length + reqProblems.unassigned.length + reqProblems.doubled.length
-  const mustFix = sc.failed || !sc.check
-    ? untitled.length + localOwners + restated.length
-    : mustFixCount({ blockers, untitled, restated, layoutReasons })
+  const mustFix = mustFixCount({ blockers, untitled, restated, layoutReasons })
   const repo = useRepoId()
   const qc = useQueryClient()
   const retake = useTakeShots(number, option, proposal?.version ?? '')

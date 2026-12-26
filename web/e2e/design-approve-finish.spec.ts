@@ -70,6 +70,8 @@ interface Scenario {
   started?: string[]
   /** what `POST /split/check` answers (#1416): the default is a list with nothing to fix */
   check?: Record<string, unknown>
+  /** what `POST /split/propose` answers: the default is the two-ticket list */
+  proposal?: Record<string, unknown>
 }
 
 /** What the server says about the newest version: reviewed, screenshots there. */
@@ -108,7 +110,7 @@ async function stub(page: Page, s: Scenario = {}) {
         s.started?.push('review')
         return route.fulfill({ status: 202, json: { id: 'r1', version: 'v2', status: 'running', reviewers: [], started_at: '', error: '', summaries: {} } })
       }
-      if (p === '/split/propose') return json(PROPOSAL)
+      if (p === '/split/propose') return json(s.proposal ?? PROPOSAL)
       if (p === '/split/check') return json(s.check ?? { stale: false, blockers: [], restated: [] })
       if (p === '/finish') {
         s.finishBodies?.push(route.request().postDataJSON() as Record<string, unknown>)
@@ -251,15 +253,19 @@ test.describe('approve, finish and tour', () => {
     await expect(dialog.getByTestId('split-requirements')).toBeVisible()
     await expect(dialog.getByTestId('split-docs-pr')).toBeVisible()
     await shoot(page, 'R47', 'finish-popup', 'splitting-into-tickets', async () => { await expect(dialog.getByTestId('split-requirements')).toBeVisible() }, false)
-    // R63: every requirement has an owner; the umbrella and the docs PR are set here
+    // R63: every requirement has an owner (#1503: folded behind a count; opening it shows the list); the umbrella and the docs PR are set here
+    await expect(dialog.getByTestId('split-requirements')).toContainText('all have a ticket')
+    await dialog.getByTestId('split-requirements').locator('summary').click()
     for (const id of ['R1', 'R2', 'R3']) {
       await expect(dialog.getByTestId(`requirement-${id}`)).toBeVisible()
       await expect(dialog.getByTestId(`requirement-owner-${id}`)).toBeVisible()
     }
+    await expect(dialog.getByTestId('finish-needs-you')).toContainText('Nothing needs you')
     await expect(dialog.getByTestId('finish-ready')).toContainText('Ready to create 2 tickets') // #1416: nothing to fix
     await expect(dialog.getByTestId('split-umbrella')).toHaveValue('Saved searches on the board')
     await shoot(page, 'R63', 'finish-popup', 'requirements-with-owners', async () => { await expect(dialog.getByTestId('split-requirements')).toBeVisible() }, false)
-    // R76: the second ticket waits for the first
+    // R76: the second ticket waits for the first (the building order is folded)
+    await dialog.getByTestId('split-order').locator('summary').click()
     await expect(dialog.getByTestId('split-order-1')).toBeVisible()
     await expect(dialog.getByTestId('split-order-2')).toContainText('after the ones above')
     await dialog.getByTestId('finish-create').click()
@@ -289,7 +295,7 @@ test.describe('approve, finish and tour', () => {
       await page.goto(rp(`/design/${ISSUE}`))
       await page.getByTestId('finish-design').click()
       const dialog = page.getByTestId('finish-dialog')
-      await expect(dialog.getByTestId('finish-must-fix')).toContainText('Must be fixed before Finish (2)')
+      await expect(dialog.getByTestId('finish-must-fix')).toContainText('2 things need you before Finish')
       await expect(dialog.getByTestId('fix-give-R3')).toBeVisible()
       await expect(dialog.getByTestId('fix-drop-ref-R2')).toBeVisible()
       await expect(dialog.getByTestId('finish-create')).toBeDisabled()
@@ -309,6 +315,60 @@ test.describe('approve, finish and tour', () => {
       await shoot(page, '#1416', 'finish-popup', `out-of-date-${name}`, async () => { await expect(dialog.getByTestId('split-stale')).toBeVisible() }, false)
     })
   }
+
+  // #1503: a real design (140 requirements, warnings, 25 equal overlap notes) opens as "Nothing needs you"; every fold opens at every size
+  test('#1503 finish dialog: nothing needs you, and the folds open at 360, the open foldable and desktop, light and dark', async ({ page }) => {
+    const requirements = Array.from({ length: 140 }, (_, i) => ({
+      id: `R${i + 1}`, text: `Requirement ${i + 1}: a fairly long sentence that has to wrap on a phone without a sideways scroll`, kind: 'data', screen: null, state: null,
+      source: 'brief', ticket: i % 2 ? 't2' : 't1', verify: 'screenshot',
+    }))
+    const overlaps = Array.from({ length: 25 }, (_, i) => `overlap on "Picture ${i + 1}" at 360 px: the label overlaps the "Badge ${i + 1}" by ${i + 3} px`)
+    const proposal = {
+      ...PROPOSAL, requirements,
+      tickets: PROPOSAL.tickets.map((t, i) => ({ ...t, requirements: requirements.filter((_, j) => j % 2 === (i === 0 ? 0 : 1)).map((r) => r.id) })),
+      warnings: ['R12 has no clear owner: check the ticket that got it', 'Ticket t1 is large', 'Two screens share a name'],
+      notes: [...overlaps, 't2: a criterion named [R9] of t1: replaced by the requirement\'s words'],
+    }
+    await stub(page, { screens: SCREENS.map((x) => screenOf(x.screen, x.status === 'not needed' ? 'not needed' : 'approved')), gate: { can_finish: true }, proposal })
+    await page.goto(rp(`/design/${ISSUE}`))
+    await page.getByTestId('finish-design').click()
+    const dialog = page.getByTestId('finish-dialog')
+    await expect(dialog.getByTestId('finish-needs-you')).toContainText('Nothing needs you')
+    await expect(dialog.getByTestId('split-requirements')).toContainText('140 requirements, all have a ticket')
+    await expect(dialog.getByTestId('requirement-R1')).toBeHidden() // closed: the list is folded
+    const sizes = [{ name: '360', width: 360, height: 780 }, { name: 'foldable', width: 951, height: 669 }, { name: 'desktop', width: 1280, height: 860 }]
+    for (const open of [false, true]) {
+      if (open) {
+        await dialog.getByTestId('split-requirements').locator('summary').click()
+        await dialog.getByTestId('finish-please-check').locator('summary').click()
+        await dialog.getByTestId('finish-notes').locator('summary').first().click()
+        await dialog.getByTestId('finish-note-group').locator('summary').click()
+        await expect(dialog.getByTestId('requirement-R1')).toBeVisible()
+        await expect(dialog.getByTestId('finish-note-group')).toContainText('25 times')
+      }
+      for (const v of sizes) {
+        for (const theme of THEMES) {
+          await page.setViewportSize({ width: v.width, height: v.height })
+          await page.emulateMedia({ colorScheme: theme })
+          await page.evaluate((t) => { document.documentElement.classList.toggle('dark', t === 'dark') }, theme)
+          await expect(dialog.getByTestId('finish-needs-you')).toBeVisible()
+          await expect.poll(() => noHorizontalScroll(page), { message: `no sideways scroll at ${v.name} ${theme}, folds ${open ? 'open' : 'closed'}` }).toBe(true) // the dialog lays out after the resize
+          // a tap target on a phone and on a touch screen (the foldable is one in real life; this project has a mouse)
+          if (v.width < 768 || (await page.evaluate(() => matchMedia('(pointer: coarse)').matches))) {
+            for (const id of ['split-requirements', 'finish-please-check', 'finish-notes']) {
+              await expect.poll(async () => (await dialog.getByTestId(id).locator('summary').first().boundingBox())?.height ?? 0, { message: `${id} summary height at ${v.name}` }).toBeGreaterThanOrEqual(43.5)
+            }
+          }
+          await page.waitForFunction(() => document.getAnimations().every((a) => a.effect?.getComputedTiming().iterations === Infinity || a.playState === 'finished'))
+          const state = open ? 'folds-open' : 'folds-closed'
+          const file = `finish-popup--${state}/${v.name}-${theme}.png`
+          fs.mkdirSync(path.dirname(path.join(SHOTS, file)), { recursive: true })
+          await page.screenshot({ path: path.join(SHOTS, file) })
+          record({ requirement: '#1503', screen: 'finish-popup', state, viewport: v.name, theme, file })
+        }
+      }
+    }
+  })
 
   test('R51 first-run tour: each tour step', async ({ page }) => {
     await stub(page)
