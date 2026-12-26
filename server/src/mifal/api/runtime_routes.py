@@ -1323,6 +1323,8 @@ def put_settings(body: RepoSettings, request: Request) -> RepoSettingsView:
     project = _project(request)
     stored = settings_mod.load_repo_settings(project)
     merged = settings_mod.keep_unsent(stored, body)  # a field the client did not send keeps its value; a sent null inherits
+    if "web_access" not in body.model_fields_set:  # load_repo_settings marks it as set; an unsent block must stay untouched in config.yaml
+        merged.model_fields_set.discard("web_access")
     if body.tests_in == "ci" and stored.tests_in != "ci":
         refusal = merge_tests_default.refuse_tests_in_ci(project)
         if refusal:

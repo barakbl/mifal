@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from mifal import home as home_mod
 from mifal import settings as settings_mod
+from mifal import yamlio
 from mifal.schemas import GlobalSettings, RepoSettings
 
 _STRINGS = ["dev", "owner/repo", "claude-opus-4-1", "x", "a-b.c", "https://example.com", "/tmp/x", "high"]
@@ -132,8 +133,13 @@ def test_the_global_page_body_keeps_tailscale(client):
     _quiet_chat(client)
     home = client.app.state.hub.home
     home_mod.save_global_settings(home, GlobalSettings(tailscale_serve=True, tailscale_allowed_logins=["me@example.com"], brain_dir="/tmp/brain"))
-    # the keys `fromGlobalForm()` sends (web/src/features/settings/forms.ts); the others it does not know
-    page = {"max_concurrent_total": 3, "poll_interval_s": 40}
+    # exactly the keys `fromGlobalForm()` returns (web/src/features/settings/forms.ts); the page does not know the others
+    sent = ["poll_interval_s", "max_concurrent_total", "max_concurrent_checks", "baseline_timeout_min", "default_model", "default_effort",
+            "tip_effort", "tip_model", "planner_boost", "limits", "learn_from_runs", "host", "port", "self_update", "self_update_interval_s",
+            "chat", "merge_manager", "tldr_style", "pause_deploys", "node_name", "auto_take_authors", "manager", "challenger", "lab"]
+    defaults = GlobalSettings().model_dump(mode="json")
+    page = {k: defaults[k] for k in sent} | {"max_concurrent_total": 3, "poll_interval_s": 40}
+    assert not {"tailscale_serve", "tailscale_allowed_logins", "brain_dir"} & page.keys()
     r = client.put("/api/settings", json=page)
     assert r.status_code == 200
     now = home_mod.load_global_settings(home)
@@ -153,3 +159,13 @@ def test_the_tip_check_sees_stored_values(client, project):
     r = client.put(f"{R}/settings", json={"tip_model": "compare"})
     assert r.status_code == 409
     assert settings_mod.load_repo_settings(project).tip_model != "compare"
+
+
+def test_a_repo_put_without_web_access_leaves_the_block_alone(client, project):
+    path = project.config_path
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    path.write_text(text + "\nweb_access:\n  ask: true\n", encoding="utf-8")
+    before = yamlio.load(path.read_text(encoding="utf-8"))["web_access"]
+    r = client.put(f"{R}/settings", json={"max_concurrent": 2})
+    assert r.status_code == 200, r.text
+    assert yamlio.load(path.read_text(encoding="utf-8"))["web_access"] == before
