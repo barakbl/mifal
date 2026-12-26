@@ -37,10 +37,10 @@ from .design_brief import (
     CARRY_HEADING, clip, decided_line, old_decided_line, parse_brief_markdown, parse_decided, section_items, surface_sentence,
     surfaces_named, unanswered,
 )
-from .design_profile import DesignProfileStore
+from .design_profile import DesignProfileStore, own_theme
 from .design_build import BriefNotApproved, DesignError, NotLatest, _planned
 from .design_facts import LAYOUT_JSON, check_warnings, load_facts, read_facts
-from .design_layout_check import screen_problems
+from .design_layout_check import frame_parts, screen_problems
 from .design_flows import FLOWS_JSON, apply_flows, dump_flows, extract, flow_title, flows_of, read_flows
 from .design_review import (
     DesignReview, coverage_first, coverage_gaps, opened_shots, retry_shots, shot_path,
@@ -86,6 +86,9 @@ PICTURE_WINS = (
 )
 NEUTRAL_LOOK = (
     "The colors and fonts of the demo are neutral, not the app's: this repo has no design profile. Use the app's own styling."
+)
+OWN_LOOK = (
+    "The demo has its own colors and fonts: `{path}`. Use them: they are part of this design."
 )
 LAYOUT_HEADING = "## Layout"
 LAYOUT_REFERENCE = "The Layout section states the structure of each screen in words; the screenshots show it."
@@ -433,7 +436,7 @@ def ticket_body(
     *, goal: str, acceptance: list[str], screens: list[SplitScreen], out_of_scope: list[str], decided: list[str],
     design_path: str, shots: list[dict[str, Any]], has_ui: bool, carry: list[str] | None = None,
     overrides: dict[str, str] | None = None, layout: list[dict[str, Any]] | None = None,
-    brief_has_states: bool | None = None, backend: bool = False, picked: str = "", neutral_look: bool = False,
+    brief_has_states: bool | None = None, backend: bool = False, picked: str = "", look: str = "",
 ) -> str:
     """The body of one ticket (the marker line is added when it is created). `carry`: review findings that were not
     rejected but left for implementation: they are acceptance criteria and listed apart from what was decided.
@@ -472,8 +475,8 @@ def ticket_body(
         out += ["", MATCH_SENTENCE, LAYOUT_REFERENCE, PICTURE_WINS, ""]
         if picked:  # #1303: the picked option is part of the contract, word for word
             out += ["## The picked option", "", picked, ""]
-        if neutral_look:
-            out += [NEUTRAL_LOOK, ""]
+        if look:
+            out += [look, ""]
         out += layout_section(screens, layout or [])
     out += [f"The design lives in `{design_path}` (brief, demo and screenshots).", ""]
     if out_of_scope:
@@ -704,19 +707,32 @@ def check_layout(tickets: list[Any], screen_names: list[str]) -> None:
         )
 
 
+_FRAME_WORD = re.compile(r"\b(frame|shell|navigation)\b", re.I)
+
+
 def facts_problems(facts: dict[str, Any] | None, tickets: list[Any], screen_names: list[str]) -> dict[str, list[str]]:
     """screen -> what the Layout of the ticket that owns it gets wrong against the demo's facts (#1303). Nothing without
     facts (a design from before `layout.json`)."""
     out: dict[str, list[str]] = {}
     if not facts:
         return out
+    # #1503: the ticket that builds the shared frame (sidebar, bottom tabs) describes it once for every screen
+    frame_entries: list[tuple[str, dict[str, str]]] = []
+    for t in tickets:
+        if getattr(t, "backend", False):
+            continue
+        found = layout_of(t.body)
+        owned = owned_screens(t.body, screen_names)
+        if _FRAME_WORD.search(getattr(t, "title", "") or "") or any(_FRAME_WORD.search(n) for n in owned):
+            frame_entries += [(n, found[k]) for n in owned if (k := " ".join(n.split()).lower()) in found]
+    frame = frame_parts(facts, frame_entries) if frame_entries else None
     for t in tickets:
         if getattr(t, "backend", False):
             continue
         found = layout_of(t.body)
         for name in owned_screens(t.body, screen_names):
             entry = found.get(" ".join(name.split()).lower())
-            if entry is not None and (bad := screen_problems(facts, name, entry)):
+            if entry is not None and (bad := screen_problems(facts, name, entry, frame)):
                 out.setdefault(name, []).extend(bad)
     return out
 
@@ -1136,6 +1152,24 @@ def criteria_conflicts(reqs: list[Requirement], tickets: list[Any]) -> list[tupl
                 if other is not None and other != t.key and other not in named.get(rid, []):
                     out.append((t, crit, rid, other))
     return out
+
+
+def repair_criteria(reqs: list[Requirement], drafts: list[Any]) -> list[str]:
+    """#1503: mifal's own draft named a requirement of another ticket in a criterion. Replace the reference by the
+    requirement's words (one line, uncut) in that criterion, so the person never sees the conflict. Only the draft is
+    repaired: what the person sends is checked as before. Returns one note per replaced reference."""
+    text = {r.id: " ".join(r.text.split()) for r in reqs}
+    notes: list[str] = []
+    now: dict[tuple[str, str], str] = {}  # (ticket, criterion as drafted) -> the criterion after the replacements so far
+    for t, crit, rid, other in criteria_conflicts(reqs, drafts):
+        cur = now.get((t.key, crit), crit)
+        if rid not in text or f"- {cur}" not in t.body:
+            continue
+        words = "“" + re.sub(r"\[(R\d+)\]", r"\1", text[rid]) + "”"
+        now[(t.key, crit)] = new = cur.replace(f"[{rid}]", words)
+        t.body = t.body.replace(f"- {cur}", f"- {new}", 1)
+        notes.append(f"{t.key}: a criterion named [{rid}] of {other}: replaced by the requirement's words")
+    return notes
 
 
 def criteria_message(t: Any, crit: str, rid: str, other: str) -> str:
@@ -1730,7 +1764,7 @@ class DesignFinisher:
             screens=screens, out_of_scope=c.brief.out_of_scope, decided=decided_lines(c.brief_md),
             design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui, carry=c.carry,
             overrides=c.overrides, brief_has_states=any(s.states for s in c.brief.screens),
-            picked=self._picked_line(c), neutral_look=self._neutral_look(),
+            picked=self._picked_line(c), look=self._look_line(c),
         )
         return [SplitDraft(
             key="t1", title=c.brief.title[:200] or f"Design #{c.number}", body=body, screens=screens,
@@ -1781,6 +1815,25 @@ class DesignFinisher:
         except Exception:  # noqa: BLE001 - a profile that cannot be read never blocks the split
             log.warning("design profile unreadable", exc_info=True)
             return False
+
+    def _own_theme_path(self, c: _Ctx) -> str | None:
+        """#1503: where the picked version's own theme file is (`<design path>demo/<file>`), when it has one."""
+        if not (c.has_ui and c.version):
+            return None
+        try:
+            look_css = DesignProfileStore(self.b.project).css_text()
+            rel = own_theme(self.b._version_dir(c.design, c.option, c.version), look_css)
+        except Exception:  # noqa: BLE001 - a demo that cannot be read never blocks the split
+            log.warning("demo theme unreadable", exc_info=True)
+            return None
+        return f"{c.path}demo/{rel}" if rel else None
+
+    def _look_line(self, c: _Ctx) -> str:
+        """The sentence about colors and fonts: the demo's own theme file (with its path), else the neutral sentence, else none."""
+        path = self._own_theme_path(c)
+        if path:
+            return OWN_LOOK.format(path=path)
+        return NEUTRAL_LOOK if self._neutral_look() else ""
 
     def _picked_lines(self, c: _Ctx) -> list[str]:
         name, direction = self._option_info(c)
@@ -1850,6 +1903,8 @@ class DesignFinisher:
             "board), it is in these lines.",
             "- The facts under `## Facts read from the demo` are what the browser saw: a column, a tab or a side pane they "
             "list must be in the Layout of the screen; a modal, drawer, sheet or popover is only right where they list a dialog.",
+            "- When one ticket builds the shared frame (the sidebar and the bottom tabs that most screens show), put \"frame\" "
+            "in its title and name the sidebar (left) and every bottom tab in its Layout; name any other side pane by its label: the other tickets need not repeat them.",
             "- When a line of the brief is not a requirement (a note about the process, a sentence of the design's own "
             "limits, \"nothing here is final design\"), list its id in `not_requirements` with a `reason`. Only lines of "
             "`Data shown`, `Constraints` and `Carry into implementation` can be one; the owner sees each and can undo it.",
@@ -1902,7 +1957,7 @@ class DesignFinisher:
                 c.brief.screens, [(p[0], p[3]) for p in parsed if p[2].get("backend") is not True],
             ))
         has_states = any(s.states for s in c.brief.screens)
-        picked, neutral = (self._picked_line(c), self._neutral_look()) if c.has_ui else ("", False)
+        picked, look = (self._picked_line(c), self._look_line(c)) if c.has_ui else ("", "")
         if c.has_ui and c.shots:
             have = {(str(x.get("screen", "")), str(x.get("state", ""))) for x in c.shots if x.get("theme") == "light"}
             bare = {
@@ -1944,7 +1999,7 @@ class DesignFinisher:
                     goal=str(raw.get("goal", "")), acceptance=strs("acceptance"), screens=screens,
                     out_of_scope=strs("out_of_scope"), decided=decided.get(key, []), design_path=c.path, shots=c.docs_shots, has_ui=c.has_ui,
                     overrides=c.overrides, layout=layout, brief_has_states=has_states, backend=backend,
-                    picked=picked, neutral_look=neutral,
+                    picked=picked, look=look,
                 ),
                 blocked_by=strs("blocked_by"), workflow=self.default_workflow,
             ))
@@ -2022,8 +2077,10 @@ class DesignFinisher:
         self._add_layout_reqs(c, drafts)
         self._render_spec(c, drafts)
         self._apply_carry(c, drafts)
+        repaired = repair_criteria(reqs, drafts)
         if notes is not None:
             notes.extend(moved)
+            notes.extend(repaired)
         if warnings is not None:
             warnings.extend(f"{rid} has no clear owner: check the ticket that got it" for rid in unclear)
             warnings.extend(oversize_problems(drafts))
@@ -2215,6 +2272,12 @@ class DesignFinisher:
             return None
         saved.workflows, saved.default_workflow, saved.no_spec_review = self.workflows, self.default_workflow, self.no_spec_review
         self._not_checked(c, saved.tickets)  # an answer given since the proposal counts
+        # #1503: a list saved before the repairs is repaired when opened (in memory: the file and the fingerprint stay)
+        saved.notes.extend(repair_criteria(saved.requirements, saved.tickets))
+        own = self._own_theme_path(c)
+        if own:
+            for t in saved.tickets:
+                t.body = t.body.replace(NEUTRAL_LOOK, OWN_LOOK.format(path=own))
         return saved
 
     # -- finishing -----------------------------------------------------------------------------------

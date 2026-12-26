@@ -106,8 +106,8 @@ describe('the three groups of the Finish dialog (#1416)', () => {
     }))
     const user = userEvent.setup()
     await open(user)
-    expect(await screen.findByTestId('finish-must-fix')).toHaveTextContent('Must be fixed before Finish (3)')
-    expect(screen.getByTestId('finish-please-check')).toHaveTextContent('Please check (1)')
+    expect(await screen.findByTestId('finish-must-fix')).toHaveTextContent('3 things need you before Finish')
+    expect(screen.getByTestId('finish-please-check')).toHaveTextContent('1 to look at, none stops Finish')
     const notes = screen.getByTestId('finish-notes') as HTMLDetailsElement
     expect(notes).toHaveTextContent('Notes (2)')
     expect(notes.open).toBe(false) // folded
@@ -188,7 +188,7 @@ describe('the three groups of the Finish dialog (#1416)', () => {
     await open(user)
     await user.clear(await screen.findByTestId('split-title-t2'))
     const box = await screen.findByTestId('finish-must-fix')
-    expect(box).toHaveTextContent('Must be fixed before Finish (1)')
+    expect(box).toHaveTextContent('1 thing needs you before Finish')
     expect(within(box).getByTestId('fix-title-2')).toBeInTheDocument()
     expect(screen.getByTestId('finish-create')).toBeDisabled()
   })
@@ -235,6 +235,60 @@ describe('a list that is out of date (#1416)', () => {
     await open(user)
     await user.click(await createReady())
     expect(await screen.findByTestId('split-stale')).toBeInTheDocument()
+    expect(screen.getByTestId('finish-create')).toBeDisabled()
+  })
+})
+
+describe('Finish shows only what needs the person (#1503)', () => {
+  const reqs = (n: number, over: Partial<SplitProposal['requirements'][number]> = {}) => Array.from({ length: n }, (_, i) => ({
+    id: `R${i + 1}`, text: `Requirement ${i + 1}`, kind: 'data' as const, screen: null, state: null, source: 'brief: Data shown', ticket: null, verify: 'screenshot' as const, ...over,
+  }))
+  const owning = (n: number) => [
+    draft('t1', { requirements: Array.from({ length: n }, (_, i) => `R${i + 1}`).filter((_, i) => i % 2 === 0) }),
+    draft('t2', { blocked_by: ['t1'], requirements: Array.from({ length: n }, (_, i) => `R${i + 1}`).filter((_, i) => i % 2 === 1) }),
+  ]
+
+  it('says "Nothing needs you" and folds 140 settled requirements, 25 equal overlaps and the warnings', async () => {
+    const notes = Array.from({ length: 25 }, (_, i) => `overlap on "Picture ${i + 1}" at 360: it covers "Menu"`)
+    m.proposeDesignSplit.mockResolvedValue(proposal({
+      tickets: owning(140), requirements: reqs(140), warnings: ['a', 'b', 'c'], notes: ['3 criteria repaired', ...notes],
+    }))
+    const user = userEvent.setup()
+    await open(user)
+    expect(await screen.findByTestId('finish-needs-you')).toHaveTextContent('Nothing needs you')
+    expect(screen.getByTestId('finish-ready')).toHaveTextContent('Ready to create 2 tickets')
+    const req = screen.getByTestId('split-requirements') as HTMLDetailsElement
+    expect(req).toHaveTextContent('140 requirements, all have a ticket')
+    expect(req.open).toBe(false)
+    expect(within(req).getByTestId('requirement-owner-R7')).toBeInTheDocument() // the list and its pickers are inside
+    const warn = screen.getByTestId('finish-please-check') as HTMLDetailsElement
+    expect(warn).toHaveTextContent('3 to look at, none stops Finish')
+    expect(warn.open).toBe(false)
+    const grouped = within(screen.getByTestId('finish-notes')).getAllByTestId('finish-note-group')
+    expect(grouped).toHaveLength(1)
+    expect(grouped[0]).toHaveTextContent('25 times')
+    expect(within(grouped[0]).getAllByRole('listitem')).toHaveLength(25)
+    expect(screen.getByTestId('finish-create')).toBeEnabled()
+  })
+
+  it('does not count a requirement about the split itself as missing a ticket', async () => {
+    m.proposeDesignSplit.mockResolvedValue(proposal({ tickets: owning(4), requirements: [...reqs(4), ...reqs(1, { id: 'R5', split_check: true })] }))
+    const user = userEvent.setup()
+    await open(user)
+    expect(await screen.findByTestId('finish-needs-you')).toHaveTextContent('Nothing needs you')
+    expect(screen.getByTestId('split-requirements')).toHaveTextContent('4 requirements, all have a ticket')
+    expect(screen.getByTestId('requirement-split-check-R5')).toHaveTextContent('Finish checks this itself')
+    expect(screen.queryByTestId('requirement-owner-R5')).not.toBeInTheDocument()
+  })
+
+  it('lists a gap at the top, and opens its fold, when the check could not run', async () => {
+    m.checkDesignSplit.mockRejectedValue(new HttpError(500, 'boom'))
+    m.proposeDesignSplit.mockResolvedValue(proposal({ tickets: owning(2).map((t) => ({ ...t, requirements: t.key === 't1' ? ['R1'] : [] })), requirements: reqs(2) }))
+    const user = userEvent.setup()
+    await open(user)
+    expect(await screen.findByTestId('finish-needs-you')).toHaveTextContent('1 thing needs you before Finish')
+    expect(screen.getByTestId('finish-must-fix')).toHaveTextContent('No ticket owns [R2]')
+    expect((screen.getByTestId('split-requirements') as HTMLDetailsElement).open).toBe(true)
     expect(screen.getByTestId('finish-create')).toBeDisabled()
   })
 })

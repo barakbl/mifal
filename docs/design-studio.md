@@ -955,6 +955,34 @@ On #1408 the dialog showed 22 `error:` lines that mifal had made itself and did 
   **Use my text**), removed tickets, requirements or transitions moved to another ticket (or given to a ticket after "not a requirement"), and the
   build order (a moved ticket counts, not only changed blockers).
 
+### Finish shows only what needs the person (#1503)
+
+A real design of 12 tickets opened Finish with 140 requirement rows, 25 overlap notes, 3 warnings and 10 blockers, and none of
+them needed the owner. Code: `design_layout_check.py`, `design_finish.py`, `design_profile.py`, `FinishChecks.tsx`,
+`FinishDialog.tsx`, `Fold.tsx`, `groupNotes.ts`.
+
+- **One headline.** The first line says "3 things need you before Finish" or "Nothing needs you" (never while the check runs,
+  has failed or the list is old). Only the things that stop Finish are listed under it. When the check could not run, a requirement or
+  transition with no ticket (or two) is listed there too, from the lists on screen.
+- **Settled parts are folded behind a count**: "138 requirements, all have a ticket" (a requirement about the split itself,
+  `split_check`, reads "Finish checks this itself" and never counts as missing), "2 lines are not a requirement", "38
+  transitions, all have a ticket", "Building order: 3 steps", the warnings ("3 to look at, none stops Finish") and the notes.
+  Opening one shows the list as before, with its pickers. A fold with a gap in it opens by itself. Ticket cards stay open.
+- **Equal notes are one line.** Notes with the same text, and layout notes with the same rule and detail once the quoted names
+  and the numbers are left out, are one line ("overlap: … · 25 times") that opens to the original lines (`groupNotes`).
+- **The shared frame** (`frame_parts`). A ticket with "frame", "shell" or "navigation" in its title or screen name builds the
+  frame. A tab or side pane counts as the frame only when it is visible on a screen that ticket owns, visible on more
+  than half of all screens, and its Layout describes it (a tab by name; a left pane by a navigation word such as sidebar,
+  rail or menu; any pane by its label; columns never count as the frame). Other tickets are then not told that their Layout leaves it out. Anything else on a screen, and a
+  design with no frame ticket, is reported as before.
+- **A criterion that names another ticket's requirement** in mifal's own draft (`repair_criteria`, after `repair_owners`) gets
+  the requirement's words in place of `[R12]`, and a note says so. What the person writes is not repaired: Finish refuses it
+  as before. A list saved before this change is repaired when it is opened (in memory; the file and the fingerprint stay).
+- **The demo's own theme.** When the picked version has a theme file (`own_theme`: a `.css` file named theme, tokens, palette
+  or brand that sets colors, fonts or custom properties and differs from the neutral css and the repo's profile css; else a
+  changed `design-profile.css` while the repo look is neutral), the tickets say "The demo has its own colors and fonts: `<path>`.
+  Use them". The "neutral" sentence stays only for a demo without one. A `style.css` alone is not a theme file.
+
 ### The contract comes from the demo (#1303)
 
 Four designs (#1014, #867, #1197, #976) were built flat because the ticket's words were written by a job that never looked at
