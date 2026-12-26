@@ -16,6 +16,7 @@ from test_manager_detect import problems  # noqa: F401
 from test_manager_loop import ctx, rt  # noqa: F401  (fixtures)
 
 from mifal import attention as attention_mod
+from mifal.api import manager_routes
 from mifal.db import IssueRow
 from mifal.github.fake import FakeGitHub
 from mifal.runtime.manager import actions, agent, apply, auto, causes, store
@@ -349,6 +350,7 @@ def test_14_days_without_the_cause_say_so_once_in_the_inbox(world):
     assert row.state == "waiting_owner" and row.summary == f"The cause of #{number} did not come back in 14 days."
     item = shown_text(world, row.key)
     assert "did not come back" in item
+    assert manager_routes._status(world.ctx).waiting == 0  # noqa: SLF001
     sweep_at(world, "11:30:00", "2027-01-09")  # said once, and no sweep resolves it
     assert [(p.key, p.state) for p in store.list_problems(world.ctx.engine) if p.kind == "cause_watch"] == [(row.key, "waiting_owner")]
     assert causes.get(world.ctx.engine, key)["outcome"] == "gone"
