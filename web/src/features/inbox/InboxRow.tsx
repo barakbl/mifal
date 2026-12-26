@@ -67,6 +67,7 @@ const ACTION_LABEL: Record<AttentionAction, string> = {
   more_time: 'Give more time',
   review_experiment: 'Review and sign',
   read_verdict: 'Read the verdict',
+  verify_repo: 'Verify repo',
 }
 
 export function actionLabel(item: AttentionItem): string {
@@ -98,6 +99,7 @@ function nameFor(item: AttentionItem, label: string): string {
 const ACTION_HINT: Partial<Record<AttentionAction, string>> = {
   retry_run: 'Resume from the failed step',
   retry_merge: 'Run the merge again',
+  verify_repo: 'Look at the repo again and try the tests of its new parts',
 }
 
 /** "10:30" out of "mifal paused until 10:30: Claude usage limit". */

@@ -48,6 +48,8 @@ class RepoProfile(BaseModel):
     setup_note_at: str | None = None
     #: #797: part x kind coverage (lint, typecheck, test per part of the repo), `source` repo | baseline | none
     parts: list[PartCommand] = Field(default_factory=list)
+    #: #1488: the commit of the base branch whose files `parts` was last compared with ("" = never)
+    parts_sha: str = ""
     coverage_notice: CoverageNotice | None = None
     pending_check_updates: list[PendingCheckUpdate] = Field(default_factory=list)
 

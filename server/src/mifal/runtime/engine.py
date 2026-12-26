@@ -153,6 +153,7 @@ from . import integration, leftovers, spec_shots, net_intake, replace_facts, web
 from ..net_service import NetError
 from . import inspector as inspector_mod
 from . import origin, port_blocks
+from .parts_sync import PartsSync
 from ..schemas.run_origin import ActorAction, ReplanOf
 from . import umbrella as umbrella_mod
 from .sync import Syncer, apply_issue, pick_default_workflow
@@ -323,6 +324,8 @@ class Runtime:
         self._baseline: BaselineService | None = None
         #: phase 6: background work of finished runs (retros); cancelled by `stop`
         self._background: set[asyncio.Task[Any]] = set()
+        #: #1488: compares the parts of the repo with the profile when a run delivers and when the base moves
+        self._parts_sync = PartsSync(self)
         #: Prod verify failure policy (docs/prod.md): toggle off or roll back, revert PR, one fix run
         self.recovery = VerifyRecovery(self)
         #: tunables (tests shorten them)
@@ -453,6 +456,11 @@ class Runtime:
                 on_flakes=self._base_flakes, on_red=self._base_red,
             )
         return self._baseline
+
+    def request_parts_sync(self, branch: str = "", sha: str = "") -> None:
+        """#1488: look for a new or removed part of the repo (a run delivered `branch` at `sha`; without them, the base moved)."""
+        if self._external is None and self._started:
+            self._parts_sync.request(branch, sha)
 
     def _spawn_side_job(self, coro: Any) -> asyncio.Task[Any] | None:
         """A side job of the baseline callbacks: owned by the runtime, which cancels it on stop. Returns the task (None when no
@@ -2971,6 +2979,13 @@ class Runtime:
             if not git_fetched:
                 async with self.git("re-verify check"):
                     await asyncio.to_thread(git.fetch, base)
+            if prof.parts:  # #1488: a part that appeared or went away on the base: its checks follow (files only)
+                try:
+                    head = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+                    if head != prof.parts_sha:
+                        self.request_parts_sync()
+                except Exception as exc:  # noqa: BLE001
+                    log.info("parts check failed: %s", exc)
             now = await asyncio.to_thread(
                 repo_profile.setup_fingerprint, git, f"origin/{base}", repo_profile.setup_globs(prof)
             )
@@ -3121,7 +3136,7 @@ class Runtime:
             project=self.project, engine=self.engine, bus=self.bus, ports=self.ports, index=self.index,
             settings=load_settings(self.project), is_paused=self.is_paused,
             comment_debounce_s=self.comment_debounce_s, watch_interval_s=self.watch_interval_s,
-            issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, git_hold=self.git, baseline=self.baseline, reverify=self.maybe_reverify,
+            issue_check_s=self.issue_check_s, stagger_timeout_s=self.stagger_timeout_s, issue_clock=self.issue_clock, git_lock=self._git_lock, git_hold=self.git, baseline=self.baseline, reverify=self.maybe_reverify, parts_sync=self.request_parts_sync,
             background=self._background, notify=self._notify_verify,
             recover=self.recovery.on_failure, usage_limit=self.usage_limit,
             flake_tickets=self.open_flake_tickets, base_red=self.report_base_red, checking_runs=self.checking_runs,

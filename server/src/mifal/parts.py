@@ -276,6 +276,10 @@ def _baseline(part: Part, root: Path, kind: str) -> tuple[str, str, str] | None:
                     "shellcheck, when it is installed")
         return None
     if kind == "typecheck":
+        if lang == "Go":  # compiles every package and its tests, writes no binary; the exit code decides (#1488)
+            return ("go test -vet=off -run '^$' ./...", "medium", "go test -run '^$' (compiles the packages and their tests)")
+        if lang == "Rust":
+            return ("cargo check --all-targets --message-format short", "medium", "cargo check")
         if lang == "TypeScript" and (cfg := _tsconfig(part, root)):
             return (f"npx tsc --noEmit -p {shlex.quote(cfg)}", "medium", "tsc --noEmit")
         if lang == "Python" and not part.loose:
@@ -284,6 +288,18 @@ def _baseline(part: Part, root: Path, kind: str) -> tuple[str, str, str] | None:
             if _py_tool_config(part, root, "mypy"):
                 return ("uv run mypy .", "medium", "mypy is configured in this part")
     return None
+
+
+def usual_test_command(part: Part, root: Path) -> str | None:
+    """The command a language's own tooling runs the tests with (#1488): Go `go test ./...`, Rust `cargo test`, JavaScript the
+    `test` script of its package.json. Python and the rest have none: there is no usual one. Nothing is run here."""
+    if part.loose:
+        return None
+    if part.language == "Go":
+        return "go test ./..."
+    if part.language == "Rust":
+        return "cargo test"
+    return _manifest_command(part, root, "test")
 
 
 def run_dir(row: PartCommand) -> str:
@@ -349,7 +365,8 @@ def coverage_notes(rows: list[PartCommand]) -> list[str]:
         elif row.kind == "lint" and row.source == "none":
             notes.append(f"{part_label(row)} has no linter configured and no baseline: its files are not linted")
         elif row.kind == "test" and row.source == "none":
-            notes.append(f"{part_label(row)} has no tests configured")
+            why = f": {row.note}" if row.note else ""
+            notes.append(f"{part_label(row)} has no tests configured{why}")
     return notes
 
 
