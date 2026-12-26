@@ -1513,6 +1513,8 @@ class RunExecutor(StepTimeMixin):
             return
         number = r.issue.number
         if choice == "stop":
+            step.status = "cancelled"  # a cancelled step is what a resume starts from (plan_resume); the held steps ask again
+            self._save()
             raise RunFailure("cancelled", "Stopped by the person: the text of the ticket changed after the OK", step.id)
         if choice == "new":
             try:

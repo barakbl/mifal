@@ -87,7 +87,13 @@ _PROD_DENIAL = ".mifal/prod/ and .mifal/sandbox/ are private to the operator; ag
 _OWNER_KEY_RE = re.compile(r"owner\.key", re.IGNORECASE)
 _OWNER_KEY_DENIAL = "owner.key is the owner's key of mifal (docs/security.md); agents cannot read, write or print it."
 # `tailscale serve status` prints the secret path of mifal's entry, and `ps` shows it on the command line of `tailscale serve`
-_TAILSCALE_RE = re.compile(r"(?:^|[\s;&|(`$])(?:\S*/)?tailscale\s+(?:\S+\s+)*?(?:serve|status|funnel)\b|\bps\b[^;&|]*\bauxww?\b|\bps\s+-[a-z]*[ef]", re.IGNORECASE)
+_CMD_START = r"(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+(?:-\S+\s+)*)?(?:\S*/)?"
+_TAILSCALE_RE = re.compile(
+    _CMD_START + r"tailscale\s+(?:-\S+\s+)*(?:serve|status|funnel)\b"
+    + "|" + _CMD_START + r"ps\s+(?:-\S+\s+)*(?:[a-z]*aux[a-z]*|-[a-z]*[ef][a-z]*)(?:\s|$)"
+    + "|" + _CMD_START + r"ps\s+[a-z]*aux[a-z]*\b",
+    re.IGNORECASE,
+)
 _TAILSCALE_DENIAL = "tailscale and the process list show the secret path of mifal's phone entry (docs/security.md); agents cannot run them."
 _AUTH_HINT_RE = re.compile(r"authenticat|api key|\blog ?in\b|unauthorized|credentials", re.IGNORECASE)
 
