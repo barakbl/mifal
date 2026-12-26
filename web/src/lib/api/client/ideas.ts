@@ -24,7 +24,7 @@ import type {
   SurpriseRound,
   SurpriseTaken,
 } from '../types'
-import { HttpError, enc, r, req } from './http'
+import { HttpError, enc, ownerFetch, r, req } from './http'
 
 export const ideasApi = {
   listIdeas: (repo: string) => req<IdeaList>('GET', r(repo, '/ideas?include_closed=true')),
@@ -42,7 +42,7 @@ export const ideasApi = {
   deleteIdeaLink: (repo: string, id: number, linkId: number) => req<void>('DELETE', r(repo, `/ideas/${id}/links/${linkId}`)),
   /** The raw bytes are the body; an over-the-limit file answers 413 with the reason in the error message. */
   uploadIdeaFile: async (repo: string, id: number, file: File): Promise<IdeaFile> => {
-    const res = await fetch(r(repo, `/ideas/${id}/files?name=${enc(file.name)}`), { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file })
+    const res = await ownerFetch(r(repo, `/ideas/${id}/files?name=${enc(file.name)}`), { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file })
     if (!res.ok) {
       let msg = res.statusText
       try { const j = (await res.json()) as { detail?: unknown }; msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail) } catch { /* ignore */ }

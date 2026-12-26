@@ -187,6 +187,7 @@ class StubRuntime:
 
     async def retry_issue(
         self, number: int, mode: str, from_seq: int | None = None, confirm_replace: bool = False,
+        ok_texts: dict[str, str] | None = None,
     ) -> RunSummary:
         self.calls.append(("retry", (number, mode) if from_seq is None else (number, mode, from_seq)))
         self._maybe_raise("retry")

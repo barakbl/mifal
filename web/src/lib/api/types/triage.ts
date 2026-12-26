@@ -1,4 +1,6 @@
 // Triage of new GitHub issues (docs/triage.md): mirrors server/src/mifal/schemas/triage.py
+import type { WrittenBy } from './owner'
+
 export type TriagePriority = 'low' | 'normal' | 'high'
 
 export interface TriageRunnerUp {
@@ -25,6 +27,8 @@ export interface TriageTicket {
   title: string
   url: string
   author: string | null
+  /** set when another author than the owner wrote it (docs/security.md) */
+  written_by?: WrittenBy | null
   labels: string[]
   arrived_at: string
   suggestion: TriageSuggestion | null
@@ -75,6 +79,7 @@ export interface TriageRequest {
   autonomy?: 1 | 2 | 3
   /** "Save & Ready": also move the ticket to Ready */
   ready?: boolean
+  ok_texts?: Record<string, string>
 }
 
 /** An existing GitHub label of the repo (never a `mifal:` one). */

@@ -39,6 +39,7 @@ const KIND_LOOK: Record<AttentionKind, { icon: LucideIcon; cls: string }> = {
   more_time: { icon: HourglassIcon, cls: 'text-status-warn-text' },
   umbrella_stuck: { icon: CircleAlertIcon, cls: 'text-status-fail-text' },
   design_check: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
+  author_ok: { icon: CircleAlertIcon, cls: 'text-status-warn-text' },
   challenge: { icon: CircleHelpIcon, cls: 'text-brand' },
   challenger_action: { icon: CircleHelpIcon, cls: 'text-brand' },
   tip_compare: { icon: ChartNoAxesGanttIcon, cls: 'text-brand' },

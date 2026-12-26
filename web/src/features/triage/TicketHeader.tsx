@@ -1,4 +1,5 @@
 import { ExternalLinkIcon } from 'lucide-react'
+import { AuthorNote } from '@/features/owner/AuthorNote'
 import { Badge } from '@/components/ui/badge'
 import type { TriageTicket } from '@/lib/api/types'
 import { ticketAge } from './lib'
@@ -24,6 +25,7 @@ export function TicketHeader({ ticket, repoName }: { ticket: TriageTicket; repoN
         <span data-testid="triage-age">{ticketAge(ticket.arrived_at)}</span>
         {ticket.author && <><span aria-hidden>·</span><span>by {ticket.author}</span></>}
       </p>
+      <AuthorNote writtenBy={ticket.written_by} className="mt-2" />
       <h1 id="triage-title" className="mt-2 text-xl leading-snug font-semibold tracking-tight break-words sm:text-2xl">{ticket.title}</h1>
       {ticket.labels.length > 0 && (
         <ul aria-label="Labels on GitHub" className="mt-3 flex flex-wrap gap-1.5">

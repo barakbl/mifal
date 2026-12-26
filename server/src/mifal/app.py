@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
@@ -21,6 +21,9 @@ from . import shutdown
 from .loop_watchdog import LoopWatchdog
 from .logs import request_duration_s
 from .api.deps import ApiError, CreatedNotPlaced
+from .api.gates import TS_SCOPE_KEY, owner_gate
+from .api.owner_routes import router as owner_router
+from .owner_key import OwnerKey
 from .api.add_routes import router as add_router
 from .api.brain_routes import router as brain_router
 from .api.context_routes import router as context_router
@@ -122,6 +125,29 @@ def find_web_dist() -> Path | None:
     return None
 
 
+class _TailscalePath:
+    """`tailscale serve` is given `http://127.0.0.1:<port>/_ts/<secret>` and joins that path with the request path, so
+    only requests that came through it carry the secret. The prefix is cut off in place (the access log never shows it)
+    and the request is marked: a copied Tailscale login header from a local program proves nothing without it."""
+
+    def __init__(self, app: Callable, owner: OwnerKey) -> None:
+        self.app = app
+        self.owner = owner
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] in ("http", "websocket") and scope.get("path", "").startswith("/_ts/") and self.owner.ts_secret:
+            segs = scope["path"].split("/", 3)  # ['', '_ts', secret, 'rest...']
+            if len(segs) >= 3 and self.owner.ts_secret_matches(segs[2]):
+                tail = "/" + (segs[3] if len(segs) > 3 else "")
+                scope["path"] = tail
+                raw = scope.get("raw_path")
+                if raw:
+                    prefix = f"/_ts/{segs[2]}".encode()
+                    scope["raw_path"] = (raw[len(prefix):] or b"/") if raw.startswith(prefix) else raw
+                scope[TS_SCOPE_KEY] = True
+        await self.app(scope, receive, send)
+
+
 def create_app(
     home: str | os.PathLike[str] | None = None,
     web_dist: str | os.PathLike[str] | None = None,
@@ -166,8 +192,10 @@ def create_app(
             await hub.drain_workers(since)  # at most 10 s for worker threads, and the log says what it waited for
             logs_mod.teardown()
 
-    app = FastAPI(title="mifal", version=__version__, lifespan=lifespan)
+    owner = OwnerKey.open(hub.home.root)
+    app = FastAPI(title="mifal", version=__version__, lifespan=lifespan, dependencies=[Depends(owner_gate)])
     app.state.hub = hub
+    app.state.owner = owner
     app.state.web_dist = dist
     app.state.stopping = asyncio.Event()
     app.state.lab_pdf_lock = asyncio.Lock()  # one PDF of the Lab at a time (lab_pdf.py)
@@ -228,6 +256,8 @@ def create_app(
         request_duration_s.set(time.perf_counter() - started)
         return response
 
+    app.add_middleware(_TailscalePath, owner=owner)  # last added = outermost: it strips the secret path before anything logs it
+
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         parts = []
@@ -286,6 +316,7 @@ def create_app(
     async def _repo_invalid(_: Request, exc: hub_mod.RepoInvalid) -> JSONResponse:
         return JSONResponse(status_code=422, content={"detail": str(exc)})
 
+    app.include_router(owner_router)
     app.include_router(add_router)
     app.include_router(global_router)
     app.include_router(repo_router)

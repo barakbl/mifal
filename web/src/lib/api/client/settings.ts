@@ -4,6 +4,7 @@ import type {
   EnvCandidate,
   ExploreRequest,
   GlobalSettings,
+  OwnerState,
   PublishCreated,
   PublishSettingsView,
   RepoProfileView,
@@ -14,7 +15,7 @@ import type {
   RunSummary,
   UpdateState,
 } from '../types'
-import { HttpError, r, req } from './http'
+import { HttpError, ownerFetch, r, req } from './http'
 
 export const settingsApi = {
   getGlobalSettings: () => req<GlobalSettings>('GET', '/api/settings'),
@@ -22,6 +23,9 @@ export const settingsApi = {
   reloadChat: () => req<ChatStatus>('POST', '/api/chat/reload'),
   saveGlobalSettings: (body: GlobalSettings) => req<GlobalSettings>('PUT', '/api/settings', body),
   /** machine checks only (git, gh, gh auth, sdk, claude auth) */
+  getOwner: () => req<OwnerState>('GET', '/api/owner'),
+  /** Turn a one-time code (`mifal open`) into this browser's owner session (a cookie) */
+  connectOwner: (code: string) => req<OwnerState>('POST', '/api/owner/connect', { code }),
   getUpdate: () => req<UpdateState>('GET', '/api/update'),
   applyUpdate: (force: boolean, restart = false) => req<UpdateState>('POST', '/api/update/apply', { force, restart }),
   getMachineDoctor: () => req<DoctorReport>('GET', '/api/doctor'),
@@ -38,7 +42,7 @@ export const settingsApi = {
     req<PublishCreated>('POST', r(repo, '/publish/report'), { title, markdown, publish: true }),
   /** the same message as one HTML file */
   downloadReport: async (repo: string, title: string, markdown: string): Promise<{ blob: Blob; filename: string }> => {
-    const res = await fetch(r(repo, '/publish/report'), {
+    const res = await ownerFetch(r(repo, '/publish/report'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, markdown, publish: false }),
     })
     if (!res.ok) {
@@ -76,6 +80,7 @@ export const settingsKeys = {
   machineDoctor: ['machine-doctor'] as const,
   chatStatus: ['chat-status'] as const,
   update: ['update'] as const,
+  owner: ['owner'] as const,
   settings: (repo: string) => ['repo', repo, 'settings'] as const,
   doctor: (repo: string) => ['repo', repo, 'doctor'] as const,
   publishSettings: (repo: string) => ['repo', repo, 'publish-settings'] as const,

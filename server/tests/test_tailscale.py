@@ -111,3 +111,23 @@ def test_is_serving_ignores_a_foreign_backend_on_8443():
     assert serving(both, 8765)
     other_port = "https://mac.tail1234.ts.net:9443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n"
     assert not serving(other_port, 8765)
+
+
+def test_status_reads_this_computers_own_tailnet_addresses():
+    data = status_json()
+    data["Self"]["TailscaleIPs"] = ["100.64.0.1", "fd7a::1"]
+    assert Tailscale(Fake(data)).status().ips == ("100.64.0.1", "fd7a::1")
+
+
+def test_serve_with_a_secret_registers_the_secret_path():
+    fake = Fake()
+    Tailscale(fake).serve(8765, "s3cret")
+    assert fake.calls == [["tailscale", "serve", "--bg", "--https=8443", "http://127.0.0.1:8765/_ts/s3cret"]]
+
+
+def test_the_serve_entry_with_a_secret_path_is_recognised():
+    from mifal.tailscale import serves_status
+
+    status = "https://mac.tail1234.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8765/_ts/s3cret-x_1\n"
+    assert serves_status(status, 8765)
+    assert not serves_status(status, 9999)

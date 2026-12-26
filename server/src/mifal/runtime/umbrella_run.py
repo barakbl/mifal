@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from ..schemas import InspectorOutput, RunError, RunRecord, StepRecord, StepStatus
+from .. import ticket_ok
 from . import inspector, roles
 from .executor import ExecEnv
 from .paths import step_id
@@ -185,7 +186,7 @@ class UmbrellaExecutor:
         subs = await asyncio.to_thread(gh.list_sub_issues, number)
         for pos, sub in enumerate(subs, start=1):
             try:
-                issue = await asyncio.to_thread(gh.get_issue, sub.number)
+                issue = await asyncio.to_thread(ticket_ok.agent_view, self.env.engine, gh, await asyncio.to_thread(gh.get_issue, sub.number))
                 blockers = [b.number for b in await asyncio.to_thread(gh.list_blocked_by, sub.number)]
                 out.append((sub.number, issue.title, issue.body or "", blockers, pos))
             except Exception as exc:  # noqa: BLE001 - one unreadable ticket must not stop the map
@@ -298,7 +299,7 @@ class UmbrellaExecutor:
             return out
         for n in subs:
             try:
-                out[n] = (await asyncio.to_thread(gh.get_issue, n)).body or ""
+                out[n] = (await asyncio.to_thread(ticket_ok.agent_view, self.env.engine, gh, await asyncio.to_thread(gh.get_issue, n))).body or ""
             except Exception:  # noqa: BLE001 - the plan is the evidence; the body only adds to it
                 out[n] = ""
         return out

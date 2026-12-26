@@ -10,7 +10,8 @@ from engine_stubs import Harness, slow, wait_for
 
 from mifal.github.fake import FakeGitHub
 from mifal.home import open_home, save_global_settings
-from mifal.runtime.engine import IssueClaimedByNode
+from mifal import ticket_ok
+from mifal.runtime.engine import IssueClaimedByNode, MoveRefused
 from mifal.runtime.nodes import (
     claim_comment,
     claim_issue,
@@ -172,6 +173,9 @@ def test_other_authors_are_not_auto_taken_but_move_manually(tmp_path):
         await h.rt.sync_now()
         assert not started(h, n)
         assert [x for x in h.gh.labels_of(n) if x.startswith("mifal:node:")] == []
+        with pytest.raises(MoveRefused):  # another author: the person is asked first (#1471)
+            await h.rt.move_issue(n, Move(to="ready", workflow="default"))
+        ticket_ok.store(h.engine, h.gh.get_issue(n))
         await h.rt.move_issue(n, Move(to="ready", workflow="default"))
         assert started(h, n)
         assert "mifal:node:node-a" in h.gh.labels_of(n)
@@ -205,6 +209,7 @@ def test_an_issue_owned_by_another_node_is_never_queued(tmp_path):
         await h.rt.sync_now()
         await h.rt.sync_now()
         assert not started(h, n)
+        ticket_ok.store(h.engine, h.gh.get_issue(n))  # the person said OK to the text (#1471)
         with pytest.raises(IssueClaimedByNode) as e:
             await h.rt.move_issue(n, Move(to="ready", workflow="default"))
         assert e.value.node == "node-b"

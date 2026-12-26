@@ -22,6 +22,7 @@ const PHRASE: Record<AttentionKind, [string, string]> = {
   stub: ['orphaned stub', 'orphaned stubs'],
   web_access: ['web access request', 'web access requests'],
   umbrella_stuck: ['stuck umbrella', 'stuck umbrellas'],
+  author_ok: ['ticket waiting for your OK', 'tickets waiting for your OK'],
   design_check: ['missing design check', 'missing design checks'],
   challenge: ['challenge', 'challenges'],
   challenger_action: ['Challenger action', 'Challenger actions'],

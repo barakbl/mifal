@@ -39,6 +39,7 @@ import type {
   UpdateIssueRequest,
   WebAnswerRequest,
 } from '../types'
+import { withAuthorConfirm } from './author'
 import { HttpError, enc, r, req } from './http'
 
 export const ticketsApi = {
@@ -56,7 +57,10 @@ export const ticketsApi = {
   grillQuestions: (repo: string, body: GrillQuestionsRequest) => req<GrillQuestionsResponse>('POST', r(repo, '/grill/questions'), body),
   grillResearch: (repo: string, body: GrillResearchRequest) => req<GrillResearchResponse>('POST', r(repo, '/grill/research'), body),
   grillFinish: (repo: string, body: GrillFinishRequest) => req<GrillFinishResponse>('POST', r(repo, '/grill/finish'), body),
-  moveIssue: (repo: string, n: number, body: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), body),
+  moveIssue: (repo: string, n: number, body: MoveIssueRequest) => {
+    const send = (b: MoveIssueRequest) => req<Board>('POST', r(repo, `/issues/${n}/move`), b)
+    return body.to === 'ready' ? withAuthorConfirm(body, send) : send(body) // another author's ticket asks once
+  },
   /** a ticket's own level (null = the board default) and the level that applies */
   getIssueAutonomy: (repo: string, n: number) => req<IssueAutonomy>('GET', r(repo, `/issues/${n}/autonomy`)),
   setIssueAutonomy: (repo: string, n: number, level: Autonomy | null) =>
@@ -89,8 +93,10 @@ export const ticketsApi = {
   /** whether a failed `retries_exhausted` run can go one more round (an open PR), and the findings left as the note */
   oneMoreRound: (repo: string, n: number) => req<OneMoreRound>('GET', r(repo, `/issues/${n}/one-more-round`)),
   rerunReviews: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/rerun-reviews`)),
-  retryIssue: (repo: string, n: number, body: RetryRequest) =>
-    req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), body),
+  retryIssue: (repo: string, n: number, body: RetryRequest) => {
+    const send = (b: RetryRequest) => req<RunSummary>('POST', r(repo, `/issues/${n}/retry`), b)
+    return body.mode === 'scratch' ? withAuthorConfirm(body, send) : send(body) // another author's ticket asks once
+  },
   /** phase 5: answer the User review the issue's run waits at (409 not_waiting) */
   answerReview: (repo: string, n: number, body: AnswerReviewRequest) =>
     req<RunSummary>('POST', r(repo, `/issues/${n}/review/answer`), body),

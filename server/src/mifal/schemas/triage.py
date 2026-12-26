@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from .ticket_ok import WrittenBy
+
 TriagePriority = Literal["low", "normal", "high"]
 #: where a decision made outside the Triage page came from
 TriageVia = Literal["board", "run", "github", "closed"]
@@ -38,6 +40,7 @@ class TriageTicket(BaseModel):
     title: str
     url: str = ""
     author: str | None = None
+    written_by: WrittenBy | None = None  # another author than the owner wrote it (docs/security.md)
     labels: list[str] = Field(default_factory=list)
     arrived_at: datetime
     suggestion: TriageSuggestion | None = None
@@ -76,6 +79,7 @@ class TriageRequest(BaseModel):
     labels: list[str] = Field(default_factory=list, max_length=20)
     autonomy: Literal[1, 2, 3] | None = None  # issue #622: the ticket's own level (None = leave as it is)
     ready: bool = False  # issue #581: also move the ticket to Ready on the board ("Save & Ready")
+    ok_texts: dict[str, str] = Field(default_factory=dict)  # the `text_sha` shown for another author's ticket (409 `author_confirm`)
 
 
 class CloseRequest(BaseModel):
@@ -98,6 +102,7 @@ class BulkApplyRequest(BaseModel):
     numbers: list[int] = Field(min_length=1, max_length=200)
     autonomy: Literal[1, 2, 3] | None = None  # issue #623: one level for every ticket (None = each one's suggestion)
     ready: bool = False  # issue #581: also move each ticket to Ready
+    ok_texts: dict[str, str] = Field(default_factory=dict)  # as in TriageRequest
 
 
 class TriageSkipped(BaseModel):

@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useSyncExternalStore } from 'react'
 import type { DashLane, MergeStageRecord, MergeStageStep } from '@/lib/api/types'
 import { formatCost, formatDuration } from '@/lib/format-run'
 import { cn } from '@/lib/utils'
@@ -9,6 +9,15 @@ export function stageLabel(lane: Pick<DashLane, 'issue_number' | 'explore' | 'ti
   return `${laneLabel(lane)} ${lane.title}, merge stage ${stage.n}, ${stageStatusLabel(stage)}`
 }
 
+const COARSE = '(pointer: coarse)'
+function subscribeCoarse(cb: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => undefined
+  const mq = window.matchMedia(COARSE)
+  mq.addEventListener?.('change', cb)
+  return () => mq.removeEventListener?.('change', cb)
+}
+const coarseNow = (): boolean => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(COARSE).matches
+
 export interface StageBarProps {
   lane: DashLane
   stage: MergeStageRecord
@@ -18,13 +27,19 @@ export interface StageBarProps {
   /** the step under the pointer or focus */
   activeStep: string | null
   onOpen: (lane: DashLane, stage: MergeStageRecord) => void
+  /** the right edge of the last run bar that starts before this stage (px), or -Infinity */
+  after: number
   onActive: (lane: DashLane, stage: MergeStageRecord, step: MergeStageStep | null, el: HTMLElement | null) => void
 }
 
-/** One merge stage after the runs of its lane: a group of step segments in the merge colour. Each step is a focusable
- * button (hover or focus shows its card); a click opens the task's merge details. */
-export const StageBar = memo(function StageBar({ lane, stage, x, w, now, activeStep, onOpen, onActive }: StageBarProps) {
+/** One merge stage after the runs of its lane: a group of step segments in the merge colour. With a mouse and keyboard
+ * each step is a focusable button (hover or focus shows its card); a click opens the task's merge details. On a touch
+ * screen the whole bar is one button of at least 44 x 44 px that opens the same details, and the steps only colour it. */
+export const StageBar = memo(function StageBar({ lane, stage, after, x, w, now, activeStep, onOpen, onActive }: StageBarProps) {
   const segs = stageStepFractions(stage, now)
+  const coarse = useSyncExternalStore(subscribeCoarse, coarseNow, () => false)
+  // on a touch screen the bar is a 44 px button: it starts after the run bar before it, so the two targets never overlap
+  const shift = coarse && after + 2 > x ? after + 2 : x
   return (
     <div
       role="group"
@@ -35,13 +50,33 @@ export const StageBar = memo(function StageBar({ lane, stage, x, w, now, activeS
       aria-label={stageLabel(lane, stage)}
       className={cn(
         'absolute top-1/2 h-6 -translate-y-1/2 overflow-hidden rounded-md bg-stage-merge/15',
+        coarse && 'h-11 min-w-11',
         stage.status === 'failed' && 'ring-1 ring-status-fail/70',
         stage.status === 'running' && 'motion-safe:animate-pulse',
       )}
-      style={{ left: x, width: w }}
+      style={{ left: shift, width: Math.max(w - (shift - x), 0) }}
     >
       {segs.length === 0 && <span aria-hidden className={cn('absolute inset-0 opacity-70', stageBg(stage))} />}
-      {segs.map(({ step, left, width }) => (
+      {coarse && (
+        <button
+          type="button"
+          data-testid="stage-open"
+          aria-label={stageLabel(lane, stage)}
+          onClick={() => onOpen(lane, stage)}
+          className="absolute inset-0 z-10 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      )}
+      {segs.map(({ step, left, width }) => coarse ? (
+        <span
+          key={step.name}
+          aria-hidden
+          data-testid="stage-step"
+          data-step={step.name}
+          data-status={step.status}
+          className={cn('absolute inset-y-0 min-w-[3px] border-r border-background/60', STAGE_STEP_BG[step.status])}
+          style={{ left: `${left * 100}%`, width: `${width * 100}%` }}
+        />
+      ) : (
         <button
           key={step.name}
           type="button"

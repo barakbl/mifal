@@ -18,6 +18,7 @@ import { availableActions, sendBackBlock, type CardAction } from './lib'
 export const ACTION_META: Record<CardAction, { label: string; icon: LucideIcon; destructive?: boolean; hint?: string }> = {
   answer: { label: 'Answer…', icon: MessageSquareReplyIcon },
   send_ready: { label: 'Send to Ready', icon: ArrowRightIcon },
+  read_and_start: { label: 'Read and start', icon: ArrowRightIcon, hint: 'Shows who wrote it and what it says, then starts it' },
   move_backlog: { label: 'Move to Backlog', icon: InboxIcon },
   back_to_triage: { label: 'Back to Triage', icon: Undo2Icon, hint: 'Removes the board; the ticket goes to the Triage page' },
   move_workflow: { label: 'Move to workflow…', icon: ArrowRightLeftIcon },

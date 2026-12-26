@@ -281,6 +281,60 @@ def _umbrella_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     return out
 
 
+def _author_ok_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
+    """A start label stands on another author's ticket and the owner has not said OK: the card says so on the board
+    (the same condition as `awaiting_ok` there); the item is gone once the OK exists or the label is removed."""
+    from . import ticket_ok
+    from .runtime.labels import trigger_label
+
+    rt = ctx.runtime
+    if rt is None:
+        return []
+    viewer = ticket_ok.cached_viewer(rt)
+    confirmed = ticket_ok.confirmed_numbers(ctx.engine)
+    with Session(ctx.engine) as s:
+        issues = list(s.exec(select(IssueRow).where(IssueRow.state == "open")))
+    out: list[AttentionItem] = []
+    by_number = {i.number: i for i in issues}
+    for issue in issues:
+        parent = by_number.get(issue.parent) if issue.parent else None
+        if issue.workflow_id is None and parent is not None and parent.workflow_id is not None:
+            # a sub-ticket that the start label of a tracking umbrella left waiting: it has no label and no workflow
+            if rt.index.latest_for_issue(issue.number) is None and ticket_ok.waiting_sub(issue, parent, viewer, confirmed):
+                out.append(AttentionItem(
+                    id=_id("author_ok", ctx.id, issue.number), kind="author_ok", repo=ctx.id, repo_name=name,
+                    workflow=parent.workflow_id, issue_number=issue.number, title=issue.title, since=None,
+                    summary=f"#{issue.number} is waiting for your OK: another author wrote it",
+                    action="open_board", link=repo_link(ctx.id, f"/w/{parent.workflow_id}"),
+                ))
+            continue
+        wf = issue.workflow_id
+        if wf is None:
+            continue
+        try:
+            _, version = rt.load_active(wf)
+        except Exception:  # noqa: BLE001 - an inactive or missing workflow has no Ready column
+            continue
+        try:
+            labels = json.loads(issue.labels_json)
+        except ValueError:
+            continue
+        if trigger_label(version.graph) not in labels:
+            continue
+        if rt.index.latest_for_issue(issue.number) is not None:
+            continue
+        subs = [i for i in issues if i.parent == issue.number] if issue.umbrella else []
+        if not ticket_ok.awaiting(issue, viewer, confirmed, subs):
+            continue
+        out.append(AttentionItem(
+            id=_id("author_ok", ctx.id, issue.number), kind="author_ok", repo=ctx.id, repo_name=name, workflow=wf,
+            issue_number=issue.number, title=issue.title, since=issue.ready_since.isoformat() if issue.ready_since else None,
+            summary=f"#{issue.number} is waiting for your OK: another author wrote it",
+            action="open_board", link=repo_link(ctx.id, f"/w/{wf}"),
+        ))
+    return out
+
+
 def _design_check_items(ctx: RepoContext, name: str) -> list[AttentionItem]:
     """#1268: one item per design umbrella that closed without its design check because the check could not run (its
     state says `unavailable` with `inbox`); a later check that ran replaces the state, and the item is gone."""
@@ -379,6 +433,7 @@ _REVIEW_PHRASE: dict[str, str] = {
     "verify": "check the result",
     "approval": "approve or reject",
     "ticket_changed": "the ticket changed; decide how to go on",
+    "text_changed": "the text of another author's ticket changed after your OK; go on with the new text, the old text, or stop",
     "overlap": "this ticket overlaps another; decide how to go on",
     "studio": "review the design",
     "net": "review the safety net",
@@ -904,7 +959,7 @@ def build_repo(
     `raw` is the plain list the board manager's detectors read: no `manager` items, and no plain item hidden. The
     displayed list shows a manager item instead of the plain item of the same cause."""
     out: list[AttentionItem] = []
-    for label, fn in (("tickets", lambda: _ticket_items(ctx, name, set() if raw else grouped)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("design checks", lambda: _design_check_items(ctx, name)),
+    for label, fn in (("tickets", lambda: _ticket_items(ctx, name, set() if raw else grouped)), ("umbrellas", lambda: _umbrella_items(ctx, name)), ("design checks", lambda: _design_check_items(ctx, name)), ("author ok", lambda: _author_ok_items(ctx, name)),
                       ("tip compare", lambda: _tip_compare_items(ctx, name)), ("prod", lambda: _prod_items(ctx, name)),
                       ("setup", lambda: _setup_items(ctx, name)),
                       ("base", lambda: _base_items(ctx, name)),

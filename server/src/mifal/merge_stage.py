@@ -46,7 +46,7 @@ from typing import Any
 from . import publish as publish_mod
 from . import shutdown as shutdown_mod
 from . import publish_guard
-from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff
+from . import base_red, disk, dup_guard, features, flaky, flaky_tickets, merge_ci, merge_store, merge_summary, risk_diff, ticket_ok
 from . import merge_manager as mm
 from . import merge_parts
 from . import profile as repo_profile
@@ -1072,7 +1072,9 @@ class MergeStage:
             m = re.fullmatch(r"mifal/issue-(\d+)", pr.head)
             body = pr.body
             if m:
-                body = (await asyncio.to_thread(self.hub.get_issue, int(m.group(1)))).body or body  # type: ignore[union-attr]
+                issue = await asyncio.to_thread(self.hub.get_issue, int(m.group(1)))  # type: ignore[union-attr]
+                issue = ticket_ok.pinned(self.engine, issue)  # the OK'd text
+                body = issue.body or body
         except Exception as exc:  # noqa: BLE001 - the brief is useful without it
             log.warning("merge: could not read the issue of PR #%s: %s", number, exc)
             return ""

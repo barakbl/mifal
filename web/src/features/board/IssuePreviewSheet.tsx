@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { AuthorNote } from '@/features/owner/AuthorNote'
 import { Hint } from '@/components/hint'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRightIcon, Undo2Icon, ExternalLinkIcon, LayersIcon, MessageSquareIcon, MessageSquareReplyIcon, RotateCwIcon, SparklesIcon } from 'lucide-react'
@@ -63,6 +64,7 @@ export function IssuePreviewSheet({
             {data?.title ?? (isPending ? <Skeleton className="h-5 w-3/4" /> : `Issue #${number}`)}
           </SheetTitle>
           <SheetDescription className="sr-only">Issue details, comments and earlier runs</SheetDescription>
+          {data && <AuthorNote writtenBy={data.written_by} />}
           {data && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5 text-xs text-muted-foreground">
               <span>{data.author ?? 'unknown'} opened {formatRelative(data.created_at)}</span>

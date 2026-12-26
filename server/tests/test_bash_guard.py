@@ -142,3 +142,21 @@ def test_no_worktree_known_judges_the_text() -> None:
 def test_a_climb_out_of_the_worktree_says_so_not_that_prod_is_private(tree: Path) -> None:
     got = deny("ls ../../../../..", tree, "server/src/mifal")
     assert got is not None and got.startswith("This path leaves your worktree.") and "private to the operator" not in got
+
+
+def test_the_owner_key_is_closed_to_the_shell_and_the_file_tools(tmp_path: Path) -> None:
+    from mifal.runtime.agent_sdk import path_denial
+
+    got, _ = bash_check("cat ~/.mifal/owner.key", tmp_path)
+    assert got is not None and "owner.key" in got
+    denied = path_denial("Read", {"file_path": str(tmp_path / "owner.key")}, tmp_path)
+    assert denied is not None and "owner.key" in denied
+
+
+def test_tailscale_serve_status_and_the_process_list_are_closed_to_the_shell(tmp_path: Path) -> None:
+    for cmd in ("tailscale serve status", "/usr/local/bin/tailscale status --json", "cd x && tailscale serve --bg 8443 http://x", "ps auxww | grep tailscale", "ps -ef", "ps -ef|grep tailscale", "echo $(ps -ef)", "ps -ef>out"):
+        got, _ = bash_check(cmd, tmp_path)
+        assert got is not None and "tailscale" in got, cmd
+    for cmd in ("echo tailscale is a vpn", "git status", "ls serve", "grep -rn tailscale server/ && git status", 'git commit -m "fix tailscale status output"', "docker ps -f name=db", "docker ps -af"):
+        got, _ = bash_check(cmd, tmp_path)
+        assert got is None or "tailscale" not in got, cmd

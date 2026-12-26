@@ -4,6 +4,7 @@ import type { ProdVerifyMode, VerifyInfo } from './prod'
 import type { EffectiveRisk, ReviewKind, Risk } from './review'
 import type { CardSuggestion } from './inspector'
 import type { FinalPr, IssueRef, PrRef, RunError, RunKind, RunStatus, StackHold, StepProgressData, StepStatus, StepTimeView, SubTicket, Verdict } from './runs'
+import type { WrittenBy } from './owner'
 import type { RuntimeStatus } from './runtime'
 import type { Effort, NodeType } from './workflow'
 
@@ -121,6 +122,10 @@ export interface BoardCard {
   state: 'open' | 'closed'
   labels: string[]
   author: string | null
+  /** set when another author than the owner wrote it (docs/security.md) */
+  written_by?: WrittenBy | null
+  /** its start label is on, but another author wrote it and the owner has not said OK yet */
+  awaiting_ok?: boolean
   assignees: string[]
   created_at: string
   updated_at: string

@@ -7,6 +7,9 @@ import NotFound from '@/app/NotFound'
 import { LegacyRedirect, LegacyWorkflowRedirect, RepoIndexRedirect, RepoLayout } from '@/app/RepoLayout'
 import { ThemeProvider } from '@/app/theme'
 import { MobileTabBar, TAB_BAR_PAD, hasOwnMobileChrome, isFocusView } from '@/components/mobile-tab-bar'
+import { AuthorConfirm } from '@/features/owner/AuthorConfirm'
+import { ConnectDialog } from '@/features/owner/ConnectDialog'
+import { OwnerOffBanner } from '@/features/owner/OwnerOffBanner'
 import { UpdateBanner } from '@/components/update-banner'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -62,6 +65,7 @@ const DashboardPage = lazy(() => import('@/features/dashboard/DashboardPage'))
 const TimeReportPage = lazy(() => import('@/features/time/TimeReportPage'))
 const TogglesPage = lazy(() => import('@/features/toggles/TogglesPage'))
 const SkillsPage = lazy(() => import('@/features/skills/SkillsPage'))
+const ConnectPage = lazy(() => import('@/features/owner/ConnectPage'))
 const GlobalSettingsPage = lazy(() => import('@/features/settings/GlobalSettingsPage'))
 
 const queryClient = new QueryClient({
@@ -90,6 +94,7 @@ function AppShell() {
       <AttentionSignals />
       <TriageSignals />
       {!isFocusView(pathname) && <UpdateBanner />}
+      {!isFocusView(pathname) && <OwnerOffBanner />}
       {/* reserve room for the mobile tab bar (the editor has its own chrome) */}
       <div className={cn(!hasOwnMobileChrome(pathname) && TAB_BAR_PAD)}>
         <Outlet />
@@ -104,6 +109,8 @@ function AppShell() {
       <DeactivateDialog />
       <AddRepoDialog />
       <RelocateRepoDialog />
+      <ConnectDialog />
+      <AuthorConfirm />
     </>
   )
 }
@@ -126,6 +133,7 @@ const router = createBrowserRouter([
     element: <RootLayout />,
     children: [
       { path: '/', element: <Suspense fallback={<PageFallback label="Loading repos" />}><OverviewPage /></Suspense> },
+      { path: '/connect', element: <Suspense fallback={<PageFallback label="Connecting" />}><ConnectPage /></Suspense> },
       { path: '/inbox', element: <Suspense fallback={<PageFallback label="Loading inbox" />}><InboxPage /></Suspense> },
       { path: '/triage', element: <Suspense fallback={<PageFallback label="Loading triage" />}><TriagePage /></Suspense> },
       { path: '/triage/recent', element: <Suspense fallback={<PageFallback label="Loading recently triaged" />}><RecentTriagePage /></Suspense> },

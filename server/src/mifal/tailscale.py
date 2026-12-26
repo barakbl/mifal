@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 HTTPS_PORT = 8443
 NAME_ENV = "MIFAL_TAILSCALE_NAME"
+IPS_ENV = "MIFAL_TAILSCALE_IPS"
 LOGINS_ENV = "MIFAL_TAILSCALE_LOGINS"
 LOGIN_HEADER = "Tailscale-User-Login"
 
@@ -33,6 +34,7 @@ def _run(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
 class TsNode:
     dns_name: str  # "mac.tail1234.ts.net", lowercase, no trailing dot
     login: str  # the node owner's login, lowercase
+    ips: tuple[str, ...] = ()  # this computer's own tailnet addresses (a call from one of them is not a phone)
 
 
 def url_for(node: TsNode) -> str:
@@ -91,11 +93,15 @@ class Tailscale:
         login = str(user.get("LoginName") or "").strip().lower()
         if not login:
             raise TailscaleError("cannot tell the owner's login from `tailscale status --json`; log in again with `tailscale up`")
-        return TsNode(dns_name=name, login=login)
+        ips = tuple(str(x) for x in (me.get("TailscaleIPs") or []) if x)
+        return TsNode(dns_name=name, login=login, ips=ips)
 
-    def serve(self, port: int) -> None:
-        """Only mifal's own entry (https port 8443); other serve entries stay."""
-        proc = self._call(["serve", "--bg", f"--https={HTTPS_PORT}", f"http://127.0.0.1:{port}"])
+    def serve(self, port: int, secret: str = "") -> None:
+        """Only mifal's own entry (https port 8443); other serve entries stay. With `secret` the target carries the path
+        `/_ts/<secret>`, which Tailscale joins with each request's path: only requests that came through this entry
+        have it, so a Tailscale login header copied by a local program proves nothing (docs/security.md)."""
+        target = f"http://127.0.0.1:{port}" + (f"/_ts/{secret}" if secret else "")
+        proc = self._call(["serve", "--bg", f"--https={HTTPS_PORT}", target])
         if proc.returncode != 0:
             raise TailscaleError(f"`tailscale serve` failed: {(proc.stderr or proc.stdout).strip() or proc.returncode}")
 
@@ -130,6 +136,6 @@ def serves_status(status: str, port: int | None = None) -> bool:
             continue
         if in_block and port is not None and " proxy " in f" {line} ":
             target = line.split("proxy", 1)[1].strip()
-            if re.fullmatch(rf"https?://(127\.0\.0\.1|localhost):{port}/?", target):
+            if re.fullmatch(rf"https?://(127\.0\.0\.1|localhost):{port}(/_ts/[\w-]+)?/?", target):
                 return True
     return False

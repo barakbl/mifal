@@ -479,7 +479,7 @@ def test_the_board_gives_the_final_review_run_to_the_umbrella_card_only_while_me
 def _run_line(h: Any, **rules: Any) -> merge_manager.MergeOutcome:
     home = open_home()
     save_global_settings(home, load_global_settings(home).model_copy(update={"merge_manager": True}))
-    merge_manager.set_rules(h.engine, "default", merge_manager.MergeRules(auto_authors=["octocat"], **rules))
+    merge_manager.set_rules(h.engine, "default", merge_manager.MergeRules(auto_authors=["octocat", "mifal-bot"], **rules))
     result = merge_manager.run(h.project, h.engine, h.rt, "default")
     found = [o for o in result.outcomes if o.number == UMBRELLA]
     # a bare `next()` here ended in "StopIteration interacts badly with generators" inside to_thread: say what came back

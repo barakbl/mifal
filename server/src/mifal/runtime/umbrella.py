@@ -79,10 +79,11 @@ class Started(list):
 
     open_total: int = 0
     failed: list[int]
+    waiting: list[int]
 
-    def __init__(self, queued: list[int] = (), open_total: int = 0, failed: list[int] = ()) -> None:  # type: ignore[assignment]
+    def __init__(self, queued: list[int] = (), open_total: int = 0, failed: list[int] = (), waiting: list[int] = ()) -> None:  # type: ignore[assignment]
         super().__init__(queued)
-        self.open_total, self.failed = open_total, list(failed)
+        self.open_total, self.failed, self.waiting = open_total, list(failed), list(waiting)
 
     def notice(self) -> str:
         """One line for the person who pressed Ready: "Queued 3 of 5 sub-tickets", and why the rest are not."""
@@ -90,14 +91,16 @@ class Started(list):
         if total == 0:
             return "Tracking: this umbrella has no open sub-tickets to queue"
         text = f"Queued {queued} of {total} sub-ticket{'s' if total != 1 else ''}"
-        if queued == 0 and not self.failed:
+        if queued == 0 and not self.failed and not self.waiting:
             text += " (the rest are running, done or claimed by another workflow)"
         if self.failed:
             text += f". Could not queue {', '.join(f'#{n}' for n in self.failed)}"
+        if self.waiting:
+            text += f". Waiting for your OK: {', '.join(f'#{n}' for n in self.waiting)}"
         return text
 
 
-async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger: str) -> Started:
+async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger: str, *, automatic: bool = False) -> Started:
     """"Ready" on an umbrella: claim it, drop the trigger label, mark it Tracking, and queue its open sub-tickets in
     sub-issue order (skipping the running, done and other workflows' ones). Returns the queued numbers. The umbrella
     itself gets only the inspector run (`umbrella_run.py`)."""
@@ -119,18 +122,22 @@ async def start(rt: Runtime, gh: GitHub, number: int, workflow_id: str, trigger:
     subs = await asyncio.to_thread(gh.list_sub_issues, number)
     queued: list[int] = []
     failed: list[int] = []
+    waiting: list[int] = []
     open_total = sum(1 for sub in subs if sub.state == "open")
     for sub in subs:
         if sub.state != "open" or not _queueable(rt, sub.number, workflow_id):
             continue
         try:
-            await rt.move_issue(sub.number, MoveIssueRequest(to="ready", workflow=workflow_id))
+            if automatic and not await rt.auto_author_ok(await asyncio.to_thread(gh.get_issue, sub.number)):
+                waiting.append(sub.number)  # another author's text: it waits for the owner's OK, the others go on
+                continue
+            await rt.move_issue(sub.number, MoveIssueRequest(to="ready", workflow=workflow_id), automatic=automatic)
             queued.append(sub.number)
         except Exception as exc:  # noqa: BLE001 - one sub-ticket must not stop the others
             failed.append(sub.number)
             log.warning("could not queue #%s of umbrella #%s: %s", sub.number, number, exc)
     await _start_inspector(rt, number, workflow_id, [sub.number for sub in subs])
-    return Started(queued, open_total, failed)
+    return Started(queued, open_total, failed, waiting)
 
 
 async def _start_inspector(rt: Runtime, number: int, workflow_id: str, subs: list[int]) -> None:
