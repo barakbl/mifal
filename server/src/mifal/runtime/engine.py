@@ -596,6 +596,7 @@ class Runtime:
                     self.deploy_group.repair()  # on the loop: it writes runs and events
                 except Exception:  # noqa: BLE001 - never stops the start
                     log.exception("could not settle the waiting deploys at start")
+                self._spawn_side_job(self.recovery.resume_owed_fixes())  # the fix run a person picked, lost in a restart
                 if not self._loops_on:
                     log.info("runtime started without loops (%s) for %s", self.mode, self.project.root)
                     self.bus.runtime()

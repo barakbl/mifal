@@ -12,11 +12,13 @@ import yaml
 from api_helpers import R, ctx_of
 from engine_stubs import wait_for_sync
 from prod_helpers import TOKEN, calls, setup_prod
+import subprocess
+
 from test_deploy_group import (  # noqa: F401  (fixtures and helpers)
     break_smoke_test, latest, merged, press, root_of, view,
 )
 from test_deploy_manager import commit
-from test_prod_verify_run import finished, live, parked, prod, seed, set_mode, set_paused, svc  # noqa: F401
+from test_prod_verify_run import finished, live, parked, prod, seed, set_mode, set_paused, svc, verify_run  # noqa: F401
 
 from mifal.config import load_project
 from mifal.prod import AlreadyLive, LiveUnknown, ProdService
@@ -633,3 +635,198 @@ def test_two_failed_and_kept_deploys_do_not_finish_each_other(live, prod):
     live.portal.call(settle)
     for n in (1601, 1603):  # nothing passed since: they are not "Live since"
         assert latest(live, n).status == "failed" and latest(live, n).verify.live_note == ""
+
+
+# -- #1497: a commit mifal tried to deploy is never live without its smoke test --------------------------------------
+
+
+def _script_mode(prod, mode: str) -> None:
+    (prod / "mode").write_text(mode)
+
+
+def _retry(live, number: int, seq: int):
+    """"Retry verify" of a failed run; waits until the new run ends (it is pressed when it waits for a person)."""
+    retry = live.post(f"{R}/runs/{number}/{seq}/retry-verify", json={"confirm": True})
+    assert retry.status_code == 200, retry.text
+    again = retry.json()["seq"]
+    rt = ctx_of(live).runtime
+
+    def ended() -> bool:
+        view(live)  # a read settles
+        run = rt.index.load(str(number), again)
+        if run.status == "waiting" and run.verify is not None and run.verify.awaiting_approval and run.verify.wait_for == "":
+            press(live)
+        return run.status in ("succeeded", "failed")
+
+    wait_for_sync(ended, 60)
+    return rt.index.load(str(number), again)
+
+
+def _steps(run) -> list[str]:
+    return [s.node_id for s in run.steps]
+
+
+def _switched_then_failed(live, prod, number: int):
+    """deploy.sh switches the code and exits 1: the deploy step fails. Returns (the commit, the failed run)."""
+    set_mode(live, "ask")
+    sha = merged(live, number)
+    parked(live, number)
+    _script_mode(prod, "switchfail")
+    assert press(live).status_code == 202
+    first = finished(live, number)
+    assert first.status == "failed" and first.verify.tried_sha == sha
+    assert any(s.node_id == "deploy" and s.status == "failed" for s in first.steps)
+    _script_mode(prod, "ok")
+    return sha, first
+
+
+def test_a_deploy_that_switched_the_code_and_failed_runs_its_smoke_test_on_the_retry(live, prod):
+    sha, first = _switched_then_failed(live, prod, 1601)
+    break_smoke_test(live)
+    again = _retry(live, 1601, first.seq)
+    assert calls(prod) == [f"deploy {sha}"]  # nothing was deployed a second time
+    assert "smoke" in _steps(again) and again.status == "failed"  # the smoke test ran, and it is not live
+    assert again.verify.live_note == ""
+
+
+def test_the_same_retry_with_a_working_smoke_test_goes_live_after_it(live, prod):
+    sha, first = _switched_then_failed(live, prod, 1611)
+    again = _retry(live, 1611, first.seq)
+    assert again.status == "succeeded" and "smoke" in _steps(again) and calls(prod) == [f"deploy {sha}"]
+
+
+def test_an_interrupted_deploy_step_also_owes_its_smoke_test(live, prod):
+    from mifal.runtime.runindex import save_record
+
+    sha, first = _switched_then_failed(live, prod, 1621)
+    ctx = ctx_of(live)
+    record = ctx.runtime.index.load("1621", first.seq)
+    for step in record.steps:
+        if step.node_id == "deploy":
+            step.status = "interrupted"  # the connection was lost: the step has no result at all
+    save_record(ctx.runtime.paths, record)
+    ctx.runtime.index.upsert(record)
+    break_smoke_test(live)
+    again = _retry(live, 1621, first.seq)
+    assert "smoke" in _steps(again) and again.status == "failed" and calls(prod) == [f"deploy {sha}"]
+
+
+def test_a_member_of_a_group_that_failed_after_the_switch_runs_its_smoke_test_on_the_retry(live, prod):
+    set_mode(live, "ask")
+    numbers = [1631, 1632]
+    for n in numbers:
+        seed(live, n, "low")
+        merged(live, n)
+    for n in numbers:
+        parked(live, n)
+    _script_mode(prod, "switchfail")
+    assert press(live).status_code == 202
+    assert [finished(live, n).status for n in numbers] == ["failed"] * 2
+    leader_id = view(live)["failed"]["id"]
+    member = next(n for n in numbers if not leader_id.startswith(f"{n}-"))
+    first = latest(live, member)
+    assert first.verify.deploy_id == leader_id and first.verify.deploy_id != f"{member}-{first.seq}"
+    assert not any(s.node_id == "deploy" for s in first.steps)  # a member has no deploy step of its own
+    _script_mode(prod, "ok")
+    break_smoke_test(live)
+    again = _retry(live, member, first.seq)
+    assert "smoke" in _steps(again) and again.status == "failed"
+    assert len([c for c in calls(prod) if c.startswith("deploy")]) == 1
+
+
+def test_a_kept_deploy_still_owes_its_smoke_test_on_a_retry(live, prod):
+    set_mode(live, "ask")
+    failed, numbers = _failed_deploy_of_three(live, 1641)
+    decision = {"deploy": failed["id"], "action": "keep", "fix_ticket": 1642, "confirm": True}
+    assert live.post(f"{R}/deploy/merged/decision", json=decision).status_code == 202
+    wait_for_sync(lambda: _fix_runs(live, 1642), 60)
+    kept = latest(live, 1643)
+    assert kept.verify.decision == "keep"
+    before = len(calls(prod))
+    again = _retry(live, 1643, kept.seq)  # the smoke test is still broken
+    assert "smoke" in _steps(again) and again.status == "failed" and again.verify.live_note == ""
+    assert len(calls(prod)) == before
+
+
+def test_a_commit_that_was_live_before_mifal_tried_to_deploy_it_ends_live_without_a_smoke_test(live, prod):
+    from prod_helpers import seed_live
+
+    set_mode(live, "ask")
+    sha = merged(live, 1651)
+    seed_live(ctx_of(live).project, prod, sha, release="rbefore")  # somebody deployed it outside mifal
+    parked(live, 1651)
+    press(live)
+    done = finished(live, 1651)
+    assert done.status == "succeeded" and done.verify.live_note.startswith("Live since")
+    assert done.verify.tried_sha is None and "smoke" not in _steps(done) and calls(prod) == []
+
+
+def test_the_text_names_the_open_revert_not_the_newest_merged_one(live, prod):
+    from mifal.runtime.runindex import save_record
+
+    ctx = ctx_of(live)
+    root = ctx.project.root
+    set_mode(live, "ask")
+    seed(live, 1661, "low")
+    seed(live, 1662, "low")
+    older = merged(live, 1661)  # its revert is not merged yet
+    parked(live, 1661)
+    newer = merged(live, 1662)  # its revert is merged, and its record is the newest
+    parked(live, 1662)
+    revert = commit(root, f"Revert change 1662\n\nThis reverts commit {newer}.")
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", revert], cwd=root, check=True)
+    for number, pr in ((1661, 61), (1662, 62)):
+        record = ctx.runtime.index.load(str(number), verify_run(live, number).seq)
+        record.verify.revert_pr = pr
+        save_record(ctx.runtime.paths, record)
+        ctx.runtime.index.upsert(record)
+    text = ctx.runtime.deploy_group.revert_open_text(revert)
+    assert "#61" in text and "#62" not in text
+    assert older != newer
+
+
+def test_a_restart_between_keep_it_live_and_the_fix_run_still_starts_the_fix_run(live, prod, monkeypatch):
+    set_mode(live, "ask")
+    failed, numbers = _failed_deploy_of_three(live, 1671)
+    ctx = ctx_of(live)
+    real = ctx.runtime.recovery._start_fix
+
+    async def lost(record, source=None) -> None:
+        return None  # the server stopped before the fix run started
+
+    monkeypatch.setattr(ctx.runtime.recovery, "_start_fix", lost)
+    decision = {"deploy": failed["id"], "action": "keep", "fix_ticket": 1672, "confirm": True}
+    assert live.post(f"{R}/deploy/merged/decision", json=decision).status_code == 202
+    wait_for_sync(lambda: latest(live, 1672).verify.picked and latest(live, 1672).verify.fix_owed, 60)
+    assert _fix_runs(live, 1672) == []
+    monkeypatch.setattr(ctx.runtime.recovery, "_start_fix", real)  # the restart
+
+    async def restart() -> int:
+        return await ctx.runtime.recovery.resume_owed_fixes()
+
+    assert live.portal.call(restart) == 1
+    assert [n for n in numbers if _fix_runs(live, n)] == [1672]
+    saved = latest(live, 1672)
+    assert saved.verify.fix_owed is False and saved.verify.fix_seq is not None
+    assert live.portal.call(restart) == 0  # a second restart starts nothing more
+    assert len(_fix_runs(live, 1672)) == 1
+
+
+@pytest.mark.parametrize("recovery,steps,tried_sha,note,expected", [
+    (None, [], "abc", "", True),  # the script was started: whatever came out of it
+    (None, [], None, "", False),  # never started
+    (None, ["failed"], None, "", True),  # a run from before `tried_sha`
+    (None, ["succeeded"], None, "", True),
+    (None, ["succeeded"], None, "Live since 2026-12-01, with release r1", False),  # "Nothing deployed" is no try
+    ("rolled_back", [], "abc", "", False),
+    ("toggled_off", ["failed"], "abc", "", False),
+    ("needs_you", [], "abc", "", True),
+])
+def test_what_counts_as_a_try_to_deploy(recovery, steps, tried_sha, note, expected):
+    from types import SimpleNamespace
+
+    from mifal.runtime.deploy_group import tried_to_deploy
+
+    info = SimpleNamespace(sha="abc", tried_sha=tried_sha, recovery=recovery, live_note=note, deploy_id=None)
+    old = SimpleNamespace(verify=info, ticket="1", seq=1, steps=[SimpleNamespace(node_id="deploy", status=s) for s in steps])
+    assert tried_to_deploy(None, old) is expected  # type: ignore[arg-type]

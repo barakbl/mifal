@@ -1,19 +1,23 @@
-"""The failure policy of Prod verify (docs/prod.md, "When verify fails"): make prod safe, then fix the change once.
+"""The pieces of Prod verify's failure handling (docs/prod.md, "When verify fails").
 
-When a `verify` run fails:
+Nothing is rolled back automatically. A failed deploy or smoke test stays Failed and a person decides: Roll back,
+Keep it live, Toggle off or Retry verify. Only a failed sandbox test reaches `on_failure` by itself (nothing was
+deployed, so nothing needs to be made safe); when the person picked "Fix run" there, it starts the one fix run
+(kind `feedback`, `feedback.kind = "verify"`, brief in `verify-failure.json` of the failed run's folder).
 
-1. **Make prod safe**, the cheapest way. Only the feature pass failed (the base pass, toggle Off, passed) and the task
-   has a toggle: turn the toggle Off, prod needs no redeploy. Anything else (the base pass failed, no toggle, the
-   deploy failed): `deploy.sh rollback <last verified release>`, the base smoke again to confirm prod is healthy, and a
-   revert PR merged without review so main keeps matching prod (it still has to pass the checks). A rollback that
-   fails stops the repo (the same switch as Pause) and sends an urgent message: nothing more happens by itself.
-2. **One automatic fix run** (kind `feedback`, `feedback.kind = "verify"`) whose brief carries the failure
-   (`verify-failure.json` in the failed verify run's folder).
-3. **A second failure** of the same task: prod is made safe again, nothing else is automatic, the card stays Failed and
-   a "needs you" message goes out.
+The manual actions are built from the same pieces:
 
-Every step lands in the verify run (steps, events) and in the release log (toggle changes, deploys, rollbacks).
-The manual actions (Roll back now, Toggle off, Retry verify) use the same pieces and start no fix run."""
+- **Toggle off**: the task has a toggle, so turn it Off; prod needs no redeploy.
+- **Roll back**: `deploy.sh rollback <last verified release>`, the base smoke again to confirm prod is healthy, and a
+  revert PR so main keeps matching prod (it still has to pass the checks). A rollback that fails stops the repo (the
+  same switch as Pause) and sends an urgent message.
+- **Keep it live** and **Toggle off** on a group also start the one fix run for the ticket the person picked; the
+  pick is saved with the decision (`fix_owed`), so a restart resumes it (`resume_owed_fixes`).
+
+The non-sandbox branch of `_on_failure` (make prod safe, then one fix run, a second failure needs a person) is still
+there and reachable through the `_recovers` test seam; the normal flow does not use it.
+
+Every step lands in the verify run (steps, events) and in the release log (toggle changes, deploys, rollbacks)."""
 
 from __future__ import annotations
 
@@ -450,6 +454,9 @@ class VerifyRecovery:
         gh = self.rt.ports.github
         workflow_id = record.workflow_id
         if gh is None or workflow_id is None or not record.ticket.isdigit():
+            if info.fix_owed:
+                info.fix_owed = False
+                self._save(record)
             self._notify("second_failure", record)
             return
         number = int(record.ticket)
@@ -467,11 +474,13 @@ class VerifyRecovery:
                                          reset=True)
         except Exception as exc:  # noqa: BLE001 - WorkflowInactive, GitHub errors: a person takes over
             info.recovery = info.recovery or "needs_you"
+            info.fix_owed = False
             self._event(record, f"The fix run could not be started: {exc}")
             self._save(record)
             self._notify("second_failure", record)
             return
         info.fix_seq = fix.seq
+        info.fix_owed = False
         self._audit(record, "fix_started", f"Fix run {fix.seq} started", fix_seq=fix.seq)
         self._save(record)
         self._notify("fix_started", record)
@@ -621,15 +630,20 @@ class VerifyRecovery:
 
     async def keep_group(self, leader: RunRecord, pick: RunRecord | None, tickets: list[int]) -> None:
         """A person keeps a failed deploy live. The picked ticket still gets its fix run (prod is not rolled back, so
-        nothing is reverted); the other failed tickets finish with the next deploy that passes."""
+        nothing is reverted); the other failed tickets finish with the next deploy that passes. The pick is saved
+        first, with the decision: a restart before the fix run starts resumes it (`resume_owed_fixes`)."""
+        saved_pick = False
+        if pick is not None and pick.verify is not None:
+            pick.verify.picked, pick.verify.fix_owed = True, True
         for n in tickets:
             rec = pick if pick is not None and int(pick.ticket) == n else self.rt.deploy_group.latest_verify(n)
             if rec is not None and rec.verify is not None:  # the picked ticket's own object: its fix run saves it later
                 rec.verify.decision = "keep"
                 self.rt.deploy_group._save(rec, "Kept live after the failed deploy: decided by a person")
+                saved_pick = saved_pick or rec is pick
         if pick is not None:
-            if pick.verify is not None:
-                pick.verify.picked = True
+            if pick.verify is not None and not saved_pick:
+                self._save(pick)
             await self._start_fix(pick, source=leader)
 
     async def toggle_off_group(self, leader: RunRecord, pick: RunRecord | None) -> None:
@@ -640,7 +654,8 @@ class VerifyRecovery:
             return  # the run's events say why; no fix run starts for a toggle that is still on
         if pick is not None:
             if pick.verify is not None:
-                pick.verify.picked = True
+                pick.verify.picked, pick.verify.fix_owed = True, True
+                self._save(pick)  # before the fix run starts: a restart in between resumes it
             await self._start_fix(pick, source=leader)
 
     async def toggle_off_now(self, record: RunRecord) -> None:
@@ -661,6 +676,48 @@ class VerifyRecovery:
         if not ok:
             self._notify("toggle_failed", record)
             raise RecoveryRefused("The toggle could not be turned off; see the run's events")
+
+    async def resume_owed_fixes(self) -> int:
+        """On runtime start: a fix run a person asked for (Keep it live, Toggle off) that the last server never started.
+        A fix run that exists is only linked; a newer verify run of the ticket makes the fix pointless. Returns how many
+        fix runs were started."""
+        started = 0
+        for stale in self.rt.index.records_of_kind("verify"):
+            if stale.verify is None or not stale.verify.fix_owed:
+                continue
+            record = self.rt.index.load(stale.ticket, stale.seq)  # fresh: never write over a newer save
+            info = record.verify
+            if info is None or not info.fix_owed:
+                continue
+            if info.fix_seq is not None:  # started, the flag was only left behind
+                info.fix_owed = False
+                self._save(record)
+                continue
+            try:
+                existing = next((f for f in self._fix_runs(record.ticket)
+                                 if f.feedback is not None and f.feedback.verify_seq == record.seq), None)
+                newer = any(s.kind == "verify" and s.seq > record.seq
+                            for s in self.rt.index.list(ticket=record.ticket, limit=200))
+                if existing is not None:
+                    info.fix_seq, info.fix_owed = existing.seq, False
+                    self._save(record)
+                elif newer:
+                    info.fix_owed = False
+                    self._save(record)
+                else:
+                    source = None
+                    if info.deploy_id and info.deploy_id != f"{record.ticket}-{record.seq}":
+                        ticket, _, seq = info.deploy_id.partition("-")
+                        try:
+                            source = self.rt.index.load(ticket, int(seq))
+                        except (LookupError, ValueError, OSError):
+                            source = None
+                    self._audit(record, "fix_resumed", "The fix run a person asked for was not started before the restart")
+                    await self._start_fix(record, source=source)
+                    started += 1
+            except Exception:  # noqa: BLE001 - one run must not stop the others or the start
+                log.exception("could not resume the fix run of %s/%s", record.ticket, record.seq)
+        return started
 
     def reset_stale_markers(self) -> int:
         """On runtime start: an in-progress marker left by a server that stopped mid-action is cleared, so the

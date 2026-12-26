@@ -47,24 +47,33 @@ def deploy_id_of(record: RunRecord) -> str:
     return f"{record.ticket}-{record.seq}"
 
 
-def deployed_by_a_leader(index, old: RunRecord) -> bool:
-    """`old` (a verify run) put its commit live: its own deploy step succeeded, or it is a member of a group whose
-    leader's did. A leader that was kept, rolled back or toggled off does not count (its smoke test is not owed)."""
-    def ok(r: RunRecord) -> bool:
-        return any(s.node_id == "deploy" and s.status == "succeeded" for s in r.steps)
+def tried_to_deploy(index, old: RunRecord) -> bool:
+    """mifal tried to deploy `old`'s commit in `old` (a verify run) or, for a member of a group, in its leader: the
+    script was started, whatever came out of it (succeeded, failed or interrupted). A deploy that was rolled back or
+    toggled off does not count; a kept one does (its smoke test is still owed)."""
+    def tried(r: RunRecord) -> bool:
+        info = r.verify
+        if info is None or info.recovery in ("rolled_back", "toggled_off"):
+            return False
+        if info.tried_sha is not None and info.tried_sha == info.sha:
+            return True
+        steps = [s for s in r.steps if s.node_id == "deploy"]  # runs from before `tried_sha`
+        return (any(s.status == "failed" for s in steps)
+                or (any(s.status == "succeeded" for s in steps) and not info.live_note))
 
-    if ok(old):
-        return True
     info = old.verify
-    if info is None or not info.deploy_id or info.deploy_id == deploy_id_of(old):
+    if info is None or info.recovery in ("rolled_back", "toggled_off"):
+        return False
+    if tried(old):
+        return True
+    if not info.deploy_id or info.deploy_id == deploy_id_of(old):
         return False
     ticket, _, seq = info.deploy_id.partition("-")
     try:
         leader = index.load(ticket, int(seq))
     except (LookupError, ValueError, OSError):
         return False
-    lv = leader.verify
-    return (lv is not None and lv.decision != "keep" and lv.recovery not in ("rolled_back", "toggled_off") and ok(leader))
+    return tried(leader)
 
 
 def _is_running(record: RunRecord) -> bool:
@@ -297,16 +306,15 @@ class DeployGroup:
         return out
 
     def _smoke_owed(self, record: RunRecord) -> bool:
-        """An earlier verify run of this ticket deployed this very commit and its smoke test failed, and nobody kept it."""
+        """An earlier verify run of this ticket tried to deploy this very commit (and it was not rolled back or toggled
+        off): its smoke test is not proven, whatever became of the deploy."""
         info = record.verify
         assert info is not None
         for earlier in self.rt.index.list(ticket=record.ticket, limit=100):
             if earlier.kind != "verify" or earlier.seq >= record.seq:
                 continue
             old = self.rt.index.load(earlier.ticket, earlier.seq)
-            if (old.verify is not None and old.verify.sha == info.sha and old.status == "failed"
-                    and old.verify.decision != "keep" and old.verify.recovery not in ("rolled_back", "toggled_off")
-                    and deployed_by_a_leader(self.rt.index, old)):
+            if old.verify is not None and old.verify.sha == info.sha and tried_to_deploy(self.rt.index, old):
                 return True
         return False
 
@@ -317,7 +325,7 @@ class DeployGroup:
         info.awaiting_approval, info.wait_for, info.approved_at = False, "", now_iso()
         end_wait(record)
         record.status = "queued"
-        self._save(record, "The smoke test of this commit failed before: it runs again, nothing is deployed")
+        self._save(record, "A deploy of this commit was not verified: its smoke test runs, nothing is deployed again")
         self.rt.wake()
 
     def _finish_live(self, record: RunRecord, live: live_version.Live) -> None:
@@ -443,22 +451,15 @@ class DeployGroup:
 
     def revert_open_text(self, target: str) -> str:
         """Why the revert of a rolled-back change blocks `target`: the PR number when there is one, else the commit that
-        needs reverting by hand (the revert PR could not be opened: a conflict or a failed push)."""
+        needs reverting by hand (the revert PR could not be opened: a conflict or a failed push). It names the newest
+        record whose revert is not merged: the one `_revert_state` counts as open."""
         base = base_branch_of(self.rt.project, None)
-        git = self._git()
-        for record in self.rt.index.records_of_kind("verify"):
-            info = record.verify
-            if info is None or not (info.revert_pr or info.revert_pending):
-                continue
-            own = info.own
-            try:
-                if not (own == target or git.is_ancestor(own, target)):
-                    continue
-            except GitError:
-                continue
+        for info, found in self._rolled_back_changes(self._git(), target, base):
+            if found is not None:
+                continue  # merged: it does not block
             if info.revert_pr:
                 return f"Revert PR #{info.revert_pr} is not merged yet: the list waits until it is merged"
-            return f"{own[:7]} was rolled back and no revert PR could be opened: run `git revert {own}` on {base} and push"
+            return f"{info.own[:7]} was rolled back and no revert PR could be opened: run `git revert {info.own}` on {base} and push"
         return "A revert PR is still open: the list waits until it is merged"
 
     def revert_status(self, target: str) -> tuple[str | None, bool]:
@@ -466,12 +467,10 @@ class DeployGroup:
         base = base_branch_of(self.rt.project, None)
         return self._revert_state(self._git(), target, base)
 
-    def _revert_state(self, git: GitCli, target: str, base: str) -> tuple[str | None, bool]:
-        """A ticket that was rolled back and is being taken out of main: when the target still contains its change but
-        not its revert, the revert commit ships instead (`revert_sha`). `open` while its revert PR is not merged yet
-        (a rollback is under way, the PR is open or its merge failed): nothing that contains the change ships then."""
-        merged: list[str] = []
-        revert_open = False
+    def _rolled_back_changes(self, git: GitCli, target: str, base: str) -> list[tuple[VerifyInfo, str | None]]:
+        """Every rolled-back change that `target` contains, newest record first, with the commit of its merged revert
+        (None while the revert is not merged yet)."""
+        out: list[tuple[VerifyInfo, str | None]] = []
         for record in self.rt.index.records_of_kind("verify"):  # all of them: a stuck revert must outlive any amount of activity
             info = record.verify
             if info is None or not (info.revert_pr or info.revert_pending):
@@ -485,11 +484,21 @@ class DeployGroup:
             found = None
             for ref in (f"origin/{base}", base):
                 try:
-                    out = git._out(["log", "--format=%H", "-F", "--grep", own, f"{own}..{ref}"]).split()
+                    res = git._out(["log", "--format=%H", "-F", "--grep", own, f"{own}..{ref}"]).split()
                 except GitError:
                     continue
-                found = out[0] if out else None
+                found = res[0] if res else None
                 break
+            out.append((info, found))
+        return out
+
+    def _revert_state(self, git: GitCli, target: str, base: str) -> tuple[str | None, bool]:
+        """A ticket that was rolled back and is being taken out of main: when the target still contains its change but
+        not its revert, the revert commit ships instead (`revert_sha`). `open` while its revert PR is not merged yet
+        (a rollback is under way, the PR is open or its merge failed): nothing that contains the change ships then."""
+        merged: list[str] = []
+        revert_open = False
+        for _info, found in self._rolled_back_changes(git, target, base):
             if found is None:
                 revert_open = True
                 continue

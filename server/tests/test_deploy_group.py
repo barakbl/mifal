@@ -685,6 +685,73 @@ def test_one_approval_message_per_repo_is_edited_when_the_list_changes(live, pro
         hub.chat._running.clear()
 
 
+def _recording_service(slow: bool = False):
+    import asyncio
+
+    from mifal.chat.base import ChatService
+
+    class Recorder(ChatService):
+        name = "telegram"
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.sent: list[str] = []
+            self.edits: list[tuple[str, str]] = []
+
+        async def start(self, handler) -> None: ...
+        async def stop(self) -> None: ...
+        async def send(self, chat_id: str, text: str) -> None: ...
+
+        async def send_notification(self, chat_id: str, reply) -> str | None:
+            if slow:
+                await asyncio.sleep(0)  # the other event gets its turn while this one is still sending
+                await asyncio.sleep(0)
+            self.sent.append(reply.text)
+            return "m1"
+
+        async def edit_message(self, chat_id: str, message_id: str, reply) -> bool:
+            self.edits.append((message_id, reply.text))
+            return True
+
+    return Recorder()
+
+
+def test_the_approval_message_is_edited_after_a_restart_and_two_events_at_once_give_one_message(live, prod, monkeypatch):
+    import asyncio
+
+    from mifal.chat.manager import ChatManager
+    from mifal.chat.base import Reply
+
+    monkeypatch.setenv("MIFAL_TELEGRAM_ALLOWED_IDS", "111")
+    hub = live.app.state.hub
+    reply = Reply(text="🛑 Waiting for a deploy")
+
+    async def go() -> tuple:
+        first = ChatManager(hub)
+        first_svc = _recording_service(slow=True)
+        first._running["telegram"] = first_svc
+        await asyncio.gather(first._approval("test", reply), first._approval("test", reply))  # two events at once
+        restarted = ChatManager(hub)  # a restart: nothing in memory
+        again = _recording_service()
+        restarted._running["telegram"] = again
+        await restarted._approval("test", reply)
+        return first_svc, again
+
+    first_svc, again = live.portal.call(go)
+    assert len(first_svc.sent) == 1 and len(first_svc.edits) == 1 and first_svc.edits[0][0] == "m1"
+    assert again.sent == [] and [m for m, _ in again.edits] == ["m1"]
+
+    async def after_a_deploy() -> int:
+        manager = ChatManager(hub)
+        await manager._forget_approvals("test")
+        svc = _recording_service()
+        manager._running["telegram"] = svc
+        await manager._approval("test", reply)
+        return len(svc.sent)
+
+    assert live.portal.call(after_a_deploy) == 1  # a deploy started: the next approval is a message of its own
+
+
 def test_rolling_back_a_single_ticket_keeps_its_revert_data(live, prod, monkeypatch):
     from test_prod_verify_run import seed
 
