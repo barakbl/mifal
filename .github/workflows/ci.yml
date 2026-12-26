@@ -66,6 +66,10 @@ jobs:
       server: ${{ steps.filter.outputs.server }}
       web: ${{ steps.filter.outputs.web }}
       box: ${{ steps.filter.outputs.box }}
+      # the phone audit's choice (#1508): all | pages | none, the pages' route patterns (comma-separated) and the line for the summary
+      audit: ${{ steps.audit.outputs.audit }}
+      audit_routes: ${{ steps.audit.outputs.audit_routes }}
+      audit_summary: ${{ steps.audit.outputs.audit_summary }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,6 +99,25 @@ jobs:
           echo "server=$server" >> "$GITHUB_OUTPUT"
           echo "web=$web" >> "$GITHUB_OUTPUT"
           echo "box=$box" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v5
+        if: steps.filter.outputs.web == 'true'
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/uv.lock
+      - name: Choose the pages of the phone audit
+        # A pull request audits the pages it touches, all pages for a shared change or any doubt, none for tests only; a push to
+        # main none; the nightly run all (server/src/mifal/phone_audit_choice.py, docs/phone-audit.md, "In CI").
+        id: audit
+        if: steps.filter.outputs.web == 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          files=""
+          # --no-renames: a moved file counts with its old path too
+          if [ "$EVENT" = "pull_request" ]; then files=$(git diff --name-only --no-renames "origin/$BASE_REF...HEAD"); fi
+          printf '%s\n' "$files" | uv run --frozen python -m mifal.phone_audit_choice --event "$EVENT" --root .. | tee -a "$GITHUB_OUTPUT"
+        working-directory: server
 
   server:
     name: server (${{ matrix.shard }})
@@ -304,7 +327,7 @@ jobs:
     # `phone-audit`, which `test` needs. No `continue-on-error` here.
     name: phone-audit-run (${{ matrix.name }})
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.web == 'true' && needs.changes.outputs.audit != 'none'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     # a WebKit part should end within 15 minutes; the limit leaves room for a slow runner (Chromium took 13 minutes whole)
     timeout-minutes: ${{ matrix.limit }}
@@ -348,6 +371,8 @@ jobs:
           PHONE_AUDIT_PORT: ${{ matrix.port }}
           PHONE_AUDIT_SIZES: ${{ matrix.sizes }}
           PHONE_AUDIT_ROOT: ${{ runner.temp }}/phone-e2e-${{ matrix.artifact }}
+          # empty = every page; else only these routes, with all their views, sizes and themes (the spec reads it)
+          PHONE_AUDIT_ROUTES: ${{ needs.changes.outputs.audit_routes }}
       - name: Upload the contact sheet
         if: always()
         uses: actions/upload-artifact@v4
@@ -360,7 +385,8 @@ jobs:
   phone-audit:
     # One check named `phone-audit` (the Spec review reads this name): fails when a part's run failed, was cancelled or left
     # no report, and writes the single PR comment from all the reports. Required (#1376): `test` needs it, and the merge
-    # manager waits for it. Without a web change it is skipped, which `test` accepts.
+    # manager waits for it. Without a web change it is skipped, which `test` accepts; when the change needs no audit (tests,
+    # types, a push to main) it runs and is green, and its summary says why (#1508).
     name: phone-audit
     needs: [changes, phone-audit-run]
     if: always() && needs.changes.outputs.web == 'true'
@@ -374,19 +400,24 @@ jobs:
       REPORTS: chromium=phone-audit-reports/phone-audit-chromium/report.json webkit=phone-audit-reports/phone-audit-webkit-1/report.json,phone-audit-reports/phone-audit-webkit-2/report.json,phone-audit-reports/phone-audit-webkit-3/report.json
     steps:
       - uses: actions/checkout@v4
+      - name: Say which pages were checked
+        env:
+          SUMMARY: ${{ needs.changes.outputs.audit_summary }}
+        run: printf '### Phone audit\n\n%s\n' "${SUMMARY:-no choice was made (the changes job gave no summary)}" >> "$GITHUB_STEP_SUMMARY"
       - name: Download the reports of every part
+        if: needs.changes.outputs.audit != 'none'
         uses: actions/download-artifact@v4
         with:
           pattern: phone-audit-*
           path: phone-audit-reports
         continue-on-error: true
       - name: Merge the reports
-        if: always()
+        if: always() && needs.changes.outputs.audit != 'none'
         run: |
           mkdir -p phone-audit-merged
           python3 scripts/phone_audit_comment.py --merge phone-audit-merged/report.json $REPORTS
       - name: Upload the merged report
-        if: always()
+        if: always() && needs.changes.outputs.audit != 'none'
         uses: actions/upload-artifact@v4
         with:
           name: phone-audit-report
@@ -395,12 +426,13 @@ jobs:
           overwrite: true
       - name: Comment on the PR
         # A fork's token is read-only, so the step is skipped there.
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: always() && needs.changes.outputs.audit != 'none' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PHONE_AUDIT_SCOPE: ${{ needs.changes.outputs.audit_summary }}
         run: |
           python3 scripts/phone_audit_comment.py "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID#artifacts" "$HEAD_SHA" $REPORTS > phone-audit-comment.md
           # One marked comment per PR, edited on each push (not a new one each time).
@@ -413,14 +445,50 @@ jobs:
             fi
           fi
       - name: Fail when a part failed or left no report
+        if: needs.changes.outputs.audit != 'none'
         run: python3 scripts/phone_audit_comment.py --check $REPORTS
       - name: Fail when a part job did not succeed
-        if: always()
+        if: always() && needs.changes.outputs.audit != 'none'
         env:
           RUN_RESULT: ${{ needs.phone-audit-run.result }}
         run: |
           echo "phone-audit-run: $RUN_RESULT"
           [ "$RUN_RESULT" = "success" ] || { echo "a part of the phone audit did not succeed ($RUN_RESULT)"; exit 1; }
+
+  phone-audit-night-issue:
+    # One issue for a red nightly phone audit (#1508, scripts/phone_audit_night.py), closed on the next green night. Only the
+    # nightly (and a manual) run: it never runs for a pull request, `test` does not need it, and mifal ignores a schedule run's
+    # checks for red main, so a red night does not pause merging.
+    name: phone-audit-night-issue
+    needs: [changes, phone-audit]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the merged report
+        uses: actions/download-artifact@v4
+        with:
+          name: phone-audit-report
+          path: phone-audit-report
+        continue-on-error: true
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # only the nightly run and a run on main write the issue: a manual run on a branch prints what it would do
+          DRY_RUN: ${{ (github.event_name == 'schedule' || github.ref == 'refs/heads/main') && 'no' || 'yes' }}
+          RESULT: ${{ needs.phone-audit.result }}
+        run: |
+          flags=""
+          if [ "$DRY_RUN" = "yes" ]; then flags="--dry-run"; fi
+          python3 scripts/phone_audit_night.py $flags \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --report phone-audit-report/report.json \
+            --result "$RESULT"
 
   web:
     name: web (${{ matrix.shard }})
