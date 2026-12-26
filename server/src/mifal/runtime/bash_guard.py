@@ -16,7 +16,10 @@ from __future__ import annotations
 import os
 import re
 import shlex
+from collections.abc import Callable
 from pathlib import Path
+
+from . import stop_guard
 
 #: appended to a refusal so one refusal is enough for the agent to recover
 PATH_HINT = (
@@ -223,15 +226,19 @@ def _inside(path: Path, root: Path) -> bool:
 
 def command_denial(
     command: str, cwd: Path | None, shell_cwd: Path | None, private: str, _depth: int = 0,
+    owns_pid: Callable[[int], bool] | None = None, _bg: frozenset[str] = frozenset(),
 ) -> tuple[str | None, Path | None]:
     """(reason to refuse `command` or None, where the shell is afterwards or None when that is unknown).
 
     `cwd` is the worktree (None: no path resolution, the caller keeps its text patterns), `shell_cwd` the tracked working
     directory of the shell before the command (None: unknown, so no relative `..` can be trusted), `private` the refusal
     for a path into `.mifal/prod` or `.mifal/sandbox`. Command words (`gh`, `git push`) and paths are looked at after
-    tokenising; the text patterns for `.mifal/p...`, globs and `$PWD/..` stay with the caller."""
+    tokenising; the text patterns for `.mifal/p...`, globs and `$PWD/..` stay with the caller.
+
+    `owns_pid` (#1490) says whether a pid belongs to the agent's own step; without it a `kill` of a plain number is not checked,
+    but a program that stops others (`pkill`, `killall`, `kill $(pgrep ...)`) is refused all the same (`stop_guard`)."""
     sdk = _agent_sdk()
-    text = strip_quoted_heredocs(command) if _depth == 0 else command
+    text = stop_guard.own_jobs(strip_quoted_heredocs(command) if _depth == 0 else command)
     try:
         segments, _ = sdk._curl_split(text, commenters="")
     except ValueError:  # an unterminated quote: read it as text, as before
@@ -239,10 +246,11 @@ def command_denial(
             return PUSH_DENIAL, None
         if sdk._GH_RE.search(text):
             return GH_DENIAL, None
-        return None, None
+        return stop_guard.text_denial(text), None
     root = cwd.resolve() if cwd is not None else None
     sim: Path | None = shell_cwd if root is not None else None
     flow = _segment_flow(text, len(segments))
+    bg = set(_bg) | stop_guard.background_vars(segments)  # `_bg`: names the outer command set from `$!` (`trap 'kill $PID'`)
     uncertain = False  # a cd ran that may not have changed the shell's own directory
     changed = False  # a cd, pushd or popd ran: the shell's directory after the command is the simulated one
     seen: list[Path | None] = [sim]  # every directory the command may run in (for subshells and `||`)
@@ -265,13 +273,28 @@ def command_denial(
                     return GH_DENIAL, None
                 if base == "git" and _git_subcommand(words[k + 1:]) == "push":
                     return PUSH_DENIAL, None
-        if tool in sdk._SHELL_WRAPPERS and _depth < _MAX_DEPTH:
-            for arg in args:
-                if arg.startswith("-"):
-                    continue
-                reason, _ = command_denial(arg, cwd, sim, private, _depth + 1)
-                if reason:
-                    return reason, None
+        stopping = stop_guard.segment_denial(words, tool, args, bg, owns_pid, segments[n - 1][0] if n else [])
+        if stopping:
+            return stopping, None
+        inner: list[str] = []  # texts that run as code: `sh -c '...'`, `eval '...'`, `trap '...' EXIT`
+        quoted: list[str] = []  # `$(...)` and backticks in a word: only the rule for stopping programs is applied to them
+        if tool in sdk._SHELL_WRAPPERS or tool == "trap":
+            inner += [arg for arg in args if not arg.startswith("-")]
+        if tool in _RUNNERS or (words and words[0].rsplit("/", 1)[-1] in _RUNNERS):
+            # `timeout 5 bash -c '...'`, `setsid sh -c '...'`, `find . -exec sh -c '...' \;`: a shell or an interpreter further on
+            for k, w in enumerate(words):
+                base = w.rsplit("/", 1)[-1]
+                if base in sdk._SHELL_WRAPPERS:
+                    inner += [arg for arg in words[k + 1:] if not arg.startswith("-")]
+                    break
+                if stop_guard.INTERPRETER_RE.match(base) and stop_guard.code_denial(words[k + 1:]):
+                    return f"{stop_guard.STOP_DENIAL} The code names a program that stops others.{stop_guard.STOP_HINT}", None
+        if n == 0:  # `echo "$(pkill x)"`, "`killall node`": inside quotes it is one word for the tokeniser
+            quoted += stop_guard.substitutions(text)
+        for arg in [*inner, *quoted] if _depth < _MAX_DEPTH else []:
+            reason, _ = command_denial(arg, cwd, sim, private, _depth + 1, owns_pid, frozenset(bg))
+            if reason and (arg in inner or reason.startswith(stop_guard.STOP_DENIAL)):
+                return reason, None
 
         if root is None:
             continue

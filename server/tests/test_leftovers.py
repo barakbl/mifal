@@ -246,6 +246,36 @@ def test_infer_never_uses_our_own_process_group() -> None:
     assert set(leftovers.infer(table, {100: marks}, own_pgid=50)) == {100}
 
 
+def test_infer_never_takes_the_group_of_an_unmarked_leader() -> None:
+    """The SDK starts every agent CLI without a new session: they share the group of the service (#1490). A reader whose
+    own group is another one (the agent's shell has its own) must not mark the service or the other agents through it."""
+    a = {"MIFAL_RUN": "7/1", "MIFAL_STEP": "03-coder", "MIFAL_ROOT": "/repo"}
+    b = {"MIFAL_RUN": "8/1", "MIFAL_STEP": "03-coder", "MIFAL_ROOT": "/repo"}
+    table = {
+        10: _row(10, 1, 10, "mifal serve"),    # the service: unmarked, leads group 10
+        100: _row(100, 10, 10, "claude"),      # a CLI of step A
+        200: _row(200, 10, 10, "claude"),      # a CLI of step B
+        300: _row(300, 10, 10, "claude"),      # an unmarked agent (merge stage, chat)
+        400: _row(400, 10, 10, "python worker"),  # another child of the service
+        900: _row(900, 100, 900, "mifal agent stop"),  # the reader, in a group of its own
+    }
+    found = leftovers.infer(table, {100: a, 200: b}, own_pgid=900)
+    assert set(found) == {100, 200, 900}  # 900 is a child of the CLI
+    assert found[100] == a and found[200] == b
+
+
+def test_infer_still_uses_a_group_whose_leader_is_gone_or_marked() -> None:
+    marks = {"MIFAL_RUN": "7/1", "MIFAL_STEP": "03-coder", "MIFAL_ROOT": "/repo"}
+    table = {
+        100: _row(100, 1, 100),   # a marked leader
+        101: _row(101, 1, 100),   # a member whose parent ended
+        200: _row(200, 1, 150),   # a member of a group whose leader (150) is gone
+        201: _row(201, 1, 150),
+    }
+    found = leftovers.infer(table, {100: marks, 200: marks}, own_pgid=50)
+    assert set(found) == {100, 101, 200, 201}
+
+
 def test_a_command_that_only_names_the_marker_is_not_marked(monkeypatch: pytest.MonkeyPatch) -> None:
     me = os.getpid()
     table = {7001: leftovers.Row(7001, 1, 7001, 0.0, 1, "zsh -c echo MIFAL_RUN=1/1")}

@@ -214,6 +214,19 @@ describe('InboxPage kinds', () => {
     expect(row.queryByText(/#\d+/)).toBeNull() // no issue number to show
   })
 
+  it('agents_killed is one card for the agents that were stopped together, with a link to the board (#1490)', async () => {
+    m.getAttention.mockResolvedValue(makeAttention([makeItem({
+      id: 'k', kind: 'agents_killed', action: 'open_board', issue_number: null, title: '4 agents were stopped from outside', link: '/r/widgets',
+      summary: 'The agents of #1479, #1481, #1485 and #1486 were stopped within 6 seconds, probably by `pkill -f "playwright test"` (Coder of #1471). They continue by themselves.',
+    })]))
+    open()
+    const row = within(await screen.findByTestId('inbox-row'))
+    expect(row.getByTestId('inbox-kind')).toHaveTextContent('Agents stopped from outside')
+    expect(row.getByText(/#1479, #1481, #1485 and #1486/)).toBeInTheDocument()
+    expect(row.getByTestId('inbox-action')).toHaveTextContent('Open board')
+    expect(row.getByTestId('inbox-action')).toHaveAttribute('href', '/r/widgets')
+  })
+
   it('more_time shows the three answers on the row and a link to the run', async () => {
     m.answerStepTime.mockResolvedValue({})
     m.getAttention.mockResolvedValue(makeAttention([makeItem({ id: 't', kind: 'more_time', action: 'more_time', issue_number: 4, link: '/r/widgets/runs/4/1' })]))

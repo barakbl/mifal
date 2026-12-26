@@ -1,0 +1,67 @@
+openapi: 3.1.0
+info:
+  title: Agents stopped from outside in the attention list
+  version: '1490'
+paths:
+  /api/attention:
+    get:
+      summary: What waits for the owner; now also one entry for several agents stopped from outside within 10 seconds
+      parameters:
+        - {name: repo, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: The list
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AttentionList'}
+              example:
+                items:
+                  - id: 7c1e4b9a02df
+                    kind: agents_killed
+                    repo: alpha
+                    repo_name: alpha
+                    workflow: null
+                    issue_number: null
+                    title: 4 agents were stopped from outside
+                    run_seq: null
+                    since: '2026-12-25T23:53:30+00:00'
+                    summary: 'The agents of #1479, #1481, #1485 and #1486 were stopped within 10 seconds, probably by `pkill -f "playwright test"` (Coder of #1471). They continue by themselves.'
+                    action: open_board
+                    link: /r/alpha
+                counts: {total: 1, by_kind: {agents_killed: 1}, by_repo: {alpha: 1}}
+        '404':
+          description: Unknown repo
+          content:
+            application/json:
+              schema: {type: object, properties: {detail: {type: string}}, required: [detail]}
+              example: {detail: unknown repo}
+components:
+  schemas:
+    AttentionList:
+      type: object
+      required: [items, counts]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AttentionItem'}}
+        counts:
+          type: object
+          properties:
+            total: {type: integer}
+            by_kind: {type: object, additionalProperties: {type: integer}}
+            by_repo: {type: object, additionalProperties: {type: integer}}
+    AttentionItem:
+      type: object
+      description: Existing item. 'agents_killed' is added to the kind values; no field is added or changed.
+      required: [id, kind, repo, repo_name, summary, action, link]
+      properties:
+        id: {type: string}
+        kind: {type: string, description: "includes 'agents_killed'"}
+        repo: {type: string}
+        repo_name: {type: string}
+        workflow: {type: [string, 'null']}
+        issue_number: {type: [integer, 'null']}
+        title: {type: string}
+        run_seq: {type: [integer, 'null']}
+        since: {type: [string, 'null']}
+        summary: {type: string}
+        action: {type: string, description: "'open_board' for this kind"}
+        link: {type: string}

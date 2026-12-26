@@ -73,6 +73,8 @@ def reason_text(step: StepRecord) -> str:
         return "time limit"
     if code.startswith("limit:"):
         return f"{code.removeprefix('limit:').replace('agent_', '').replace('_', ' ')} limit"
+    if code == "killed_outside":
+        return "stopped from outside"
     if is_cancelled_or_interrupted(step.status):
         return step.status
     return "failed"

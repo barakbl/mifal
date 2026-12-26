@@ -20,6 +20,10 @@
   are for that. Mifal stops what a step leaves running when the step ends (#487), but the machine burns meanwhile.
 - Never wait with `pgrep -f <pattern>` loops: the pattern matches the waiting shell itself and never ends. Run the
   command in the foreground, or in the background and wait for the tool's completion notice.
+- Never stop a program by searching for a name (`pkill -f`, `killall node`, `kill $(pgrep ...)`, `kill $(lsof -ti :PORT)`): the
+  search reaches every agent and the owner's programs, and one `pkill -f "playwright test"` stopped four other agents (#1490).
+  The Bash guard refuses these. Stop your own programs with `mifal agent stop [NAME]` (no name: it lists them), or `kill %1` /
+  `kill $!` for a job of your own shell. In a test, never run a real `pkill` or `killall`.
 
 To hunt a race: `cd server && PYTHONPATH="tests${PYTHONPATH:+:$PYTHONPATH}" uv run pytest -p chaos --chaos-delay 0.3 tests/test_x.py`
 (random delays before threads, event-loop turns, pool work and database statements; `--chaos-seed N` replays). Add `tests` to `PYTHONPATH`,

@@ -98,6 +98,7 @@ from ..schemas import (
     WorkflowGraph,
 )
 from .. import brain, brain_index, brain_pack
+from .. import shutdown as shutdown_mod
 from . import (
     agent_tests,
     brain_impact,
@@ -108,6 +109,7 @@ from . import (
     finding_outcomes,
     guard_tests,
     junit,
+    killed_outside,
     leftovers,
     librarian,
     main_ci,
@@ -308,6 +310,7 @@ RESEARCH_MIN = 100  # a one-line placeholder is not a research document
 PLANNER_INVALID = "The planner returned no usable plan (its output was invalid or a placeholder)."
 REVIEWER_INVALID = "The reviewer returned no usable verdict (its output was invalid or a placeholder)."
 REPAIR_INVALID = "The repairer returned no usable diagnosis (its output was invalid or a placeholder)."
+KILLED_RESUME_PROMPT = killed_outside.RESUME_PROMPT  # #1490: what an agent is told when it was stopped from outside
 REPAIR_NOTE = (
     "\n\n## Repair\n\nYour previous reply did not contain a valid structured result. Reply again, this time "
     "returning only the required structured output that matches the schema."
@@ -623,6 +626,7 @@ class RunExecutor(StepTimeMixin):
         self._tasks: set[asyncio.Task[None]] = set()
         self._bg: set[asyncio.Task[None]] = set()
         self._abort: RunFailure | None = None
+        self._killed_once: set[tuple[str, int | None]] = set()  # #1490: agents stopped from outside once already
         self._finished = False
         self._t0: dict[str, float] = {}
         self._label_lock = asyncio.Lock()
@@ -3320,11 +3324,20 @@ class RunExecutor(StepTimeMixin):
         own_resume = resume  # #1474: the caller's own session (the questions repair)
         sent: list[int] = []  # the characters of the first prompt sent (a retry note is not part of what the step started with)
 
-        async def once(note: str, resume: str | None = None) -> AgentResult:
+        killed_flag: list[bool] = []  # #1490: the agent was stopped from outside twice: the step fails as `killed_outside`
+
+        def feed(entry: Any) -> None:
+            """The trace sink, which also tells the server-wide command log what this agent ran (#1490)."""
+            killed_outside.commands.note(r.ticket, r.seq, step.id, role, entry)
+            writer.sink(entry)
+
+        async def once_raw(note: str, resume: str | None = None, prompt_override: str | None = None) -> AgentResult:
             if self.env.usage_limit is not None and self.env.usage_limit.active():  # #398: no new agent work meanwhile
                 raise self._usage_paused(step, self.env.usage_limit.until)
             prompt = brief.prompt + note
-            if resume and own_resume is not None and resume == own_resume:  # #1474: the session holds the rest
+            if prompt_override is not None:  # #1490: stopped from outside: the session holds the brief
+                prompt = prompt_override
+            elif resume and own_resume is not None and resume == own_resume:  # #1474: the session holds the rest
                 self.redactor.write_text(
                     step_dir / (prompt_file or FOLLOW_UP_PROMPT_MD), brief.system_prompt + PROMPT_SEPARATOR + prompt,
                 )
@@ -3363,15 +3376,21 @@ class RunExecutor(StepTimeMixin):
             )
             gate = self._gates.get(step.id) if agent is None else None
             if gate is None:
-                return self._time_after(step, watch, await self.env.ports.agents.run(req, writer.sink))
+                return self._time_after(step, watch, await self.env.ports.agents.run(req, feed))
             await gate.enter(step.id)
 
             def sink(entry: Any) -> None:  # the leader's first model response starts the other reviewers
                 if gate.is_leader(step.id) and entry.kind in ("text", "thinking", "tool_use"):
                     gate.first_response()
-                writer.sink(entry)
+                feed(entry)
 
             return self._time_after(step, watch, await self.env.ports.agents.run(req, sink))
+
+        async def once(note: str, resume: str | None = None) -> AgentResult:
+            result = await once_raw(note, resume)
+            if result.status != "error" or result.killed_by is None:
+                return result
+            return await self._after_kill(step, agent, node_name, result, once_raw, killed_flag)
 
         try:
             start = writer.lines
@@ -3454,12 +3473,41 @@ class RunExecutor(StepTimeMixin):
             self._event("limit.hit", result.error or f"Hit limit {reason}", limit=reason)
             raise RunFailure(f"limit:{reason}", result.error or f"The agent hit the {reason} limit", step.id)
         if result.status == "error":
-            raise RunFailure("step_error", result.error or "The agent failed", step.id)
+            raise RunFailure(
+                "killed_outside" if killed_flag else "step_error", result.error or "The agent failed", step.id,
+            )
         if schema and parsed is None and result.schema_failed:  # #1349: retried once already
             raise RunFailure("invalid_output", result.error or "The agent's answer did not match the schema", step.id)
         if schema and parsed is None and invalid_message:
             raise RunFailure("invalid_output", invalid_message, step.id)
         return result, parsed
+
+    async def _after_kill(
+        self, step: StepRecord, agent: ResearchAgentRecord | None, node_name: str, result: AgentResult,
+        rerun: Callable[..., Awaitable[AgentResult]], killed_flag: list[bool],
+    ) -> AgentResult:
+        """#1490: the agent's process ended by a signal. When mifal did not send it (cancel, time limit, a stop of the
+        step's leftovers, the service stopping), the step was stopped from outside: it continues once with its session and
+        its uncommitted work (the worktree is untouched), the second time the run fails as `killed_outside`. Every death is
+        kept for the attention card (`killed_outside.py`)."""
+        r = self.record
+        root = self.env.project.root
+        ref = f"{r.ticket}/{r.seq}"
+
+        def by_mifal() -> bool:
+            return (
+                self._abort is not None or shutdown_mod.stop_requested_at() is not None
+                or leftovers.stopped_by_mifal(root, ref, step.id) or leftovers.stopped_by_mifal(root, ref, "")
+            )
+
+        out, twice = await killed_outside.continue_once(
+            result, rerun, stopped_by_mifal=by_mifal, seen=self._killed_once, data_root=self.paths.root, repo=root.name,
+            ticket=r.ticket, seq=r.seq, step=step.id, agent=agent.index if agent is not None else None, role=step.role or "",
+            node_name=node_name, redact=self.redactor.text, event=lambda level, text: self._event(level, text, step=step.id),
+        )
+        if twice:
+            killed_flag.append(True)
+        return out
 
     def _usage_paused(self, step: StepRecord, until: datetime | None) -> RunFailure:
         """The pause for the Claude usage limit (#398): no retry or fix round is used; `_finish` parks the run."""
@@ -4016,7 +4064,7 @@ class RunExecutor(StepTimeMixin):
                             brain_shown=None, follow_up=True, **extra,
                         )
                     except RunFailure as exc:  # the second ask failed: the rows stay missing and `enforce` reports them
-                        if exc.reason != "step_error" and not exc.reason.startswith("limit:"):
+                        if exc.reason not in ("step_error", "killed_outside") and not exc.reason.startswith("limit:"):
                             raise  # a pause, a parked or refused web access: the step stops as it would anyway
                         self._event("warning", f"{step.node_name}: the second ask failed: {exc}", step=step.id)
                         again = None
@@ -4107,7 +4155,7 @@ class RunExecutor(StepTimeMixin):
                     disallowed=denied_tools_for(role, allow_curl=curl, web=web), brain_shown=None, follow_up=True, **extra,
                 )
             except RunFailure as exc:  # the second ask failed: the screens stay unseen and their rows `cant_verify`
-                if exc.reason != "step_error" and not exc.reason.startswith("limit:"):
+                if exc.reason not in ("step_error", "killed_outside") and not exc.reason.startswith("limit:"):
                     raise
                 self._event("warning", f"{step.node_name}: the second ask failed: {exc}", step=step.id)
                 again = None
@@ -4202,7 +4250,7 @@ class RunExecutor(StepTimeMixin):
                 resume=result.session_id, prompt_file=QUESTIONS_PROMPT_MD, caps=(4, 300, float("inf")),
             )
         except RunFailure as exc:  # a failed repair keeps the first questions; a pause or a refused host still stops the step
-            if exc.reason not in ("step_error", "invalid_output") and not exc.reason.startswith("limit:"):
+            if exc.reason not in ("step_error", "invalid_output", "killed_outside") and not exc.reason.startswith("limit:"):
                 raise
             self._event("warning", f"{step.node_name}: the repair of the questions failed: {exc}", step=step.id)
             return plan
