@@ -135,14 +135,33 @@ def depth_of(record: RunRecord, by_ticket: dict[int, RunRecord]) -> int:
 
 
 @dataclass
+class RebasePreview:
+    """What `Stacker.rebase_onto_base` would do to a PR (#1489), read only. `case`: `carried_from_merged` (commits of a
+    merged blocker are dropped), `blocker_not_merged` (they belong to a ticket whose PR is not merged) or `nothing_carried`
+    (a plain rebase onto the base branch; it may change nothing). `dropped` and `kept` are `(sha, subject)`, oldest first."""
+
+    case: str = "nothing_carried"
+    blocker: int | None = None
+    base: str = ""
+    branch: str = ""
+    dropped: list[tuple[str, str]] = field(default_factory=list)
+    kept: list[tuple[str, str]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
 class RebaseOutcome:
-    """What `Stacker.rebase_onto_base` did: `conflicts` (files; nothing was pushed) or the move it made."""
+    """What `Stacker.rebase_onto_base` did: `conflicts` (files; nothing was pushed), `failure` (the tests failed after the
+    rebase; nothing was pushed) or the move it made. `changed`: the head moved (and was pushed)."""
 
     conflicts: list[str] = field(default_factory=list)
     dropped: int = 0
     head: str = ""
     kept_ref: str = ""
     base: str = ""
+    failure: str = ""
+    changed: bool = False
+    preview: RebasePreview = field(default_factory=RebasePreview)
 
 
 class _RetargetFix(Exception):
@@ -179,10 +198,13 @@ async def move_onto_base(git: Any, wt: Any, base: str, old_sha: str | None, rest
     return "moved", []
 
 
-def carried_upstream(git: Any, wt: Any, base: str, rec: RunRecord, ahead: list[tuple[str, str]]) -> tuple[str, list[str], int | None]:
+def carried_upstream(
+    git: Any, wt: Any, base: str, rec: RunRecord, ahead: list[tuple[str, str]], head: str = "HEAD",
+) -> tuple[str, list[str], int | None]:
     """What a bottom-up move drops: `(upstream, carried shas, ticket they were carried from)`. The carried commits are
     the leading ones (oldest first) named for another ticket; `upstream` is the blocker's recorded head when it is still
-    in the branch, else the last carried commit, else the merge-base with `origin/<base>`. Blocking git calls."""
+    in the branch, else the last carried commit, else the merge-base with `origin/<base>`. `head` is the ref that is read
+    (`origin/<branch>` for a preview that touches no worktree). Blocking git calls."""
     from .manager.facts import carried_subjects  # local: the manager imports the runtime
 
     carried: list[str] = []
@@ -192,12 +214,12 @@ def carried_upstream(git: Any, wt: Any, base: str, rec: RunRecord, ahead: list[t
             break
         carried.append(sha)
         other_ticket = other_ticket or other
-    if rec.stack_base_sha and git.is_ancestor(rec.stack_base_sha, "HEAD", wt):
+    if rec.stack_base_sha and git.is_ancestor(rec.stack_base_sha, head, wt):
         upstream = rec.stack_base_sha
     elif carried:
         upstream = carried[-1]
     else:
-        upstream = git.merge_base(f"origin/{base}", "HEAD", wt)
+        upstream = git.merge_base(f"origin/{base}", head, wt)
     return upstream, carried, other_ticket
 
 
@@ -236,6 +258,9 @@ class Stacker:
         self._failed: dict[tuple[str, str], None] = {}  # insertion order: the oldest go first
         #: ticket -> the blocker's head that is the old one rebased: this ticket stays where it is (memory only)
         self._same: dict[str, str] = {}
+        #: ticket -> the merged blocker whose commits its open PR still carries (#1489; memory only, filled by the tick;
+        #: the board card offers `mifal issue rebase` for it)
+        self.carried_from: dict[int, int] = {}
         #: tickets whose worktree a restack or retarget is using right now, with the git lock released for the tests
         self._working: set[str] = set()
         #: executor tasks signalled to pause for a stack hold, not yet waited for (up to 30 s, never under `_lock`)
@@ -328,11 +353,41 @@ class Stacker:
                 await self._resume_healed()
                 for rec in self.stacked_runs():
                     await self._tend(rec)
+                await self._scan_carried()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("stack tick failed")
         await self._drain()
+
+    async def _scan_carried(self) -> None:
+        """#1489: which open sub-ticket PRs still lead with the commits of a blocker whose PR merged. Local refs only (no
+        fetch, no worktree): a miss shows no card action, never a wrong one. Tells the board when the answer changes."""
+        from .manager.facts import carried_subjects  # local: the manager imports the runtime
+
+        rt = self.rt
+        git = rt.ports.git
+        assert git is not None
+        found: dict[int, int] = {}
+        for number, row in self._rows().items():
+            if row.parent is None or row.state != "open":
+                continue
+            rec = rt.index.latest_for_issue(number)
+            if (rec is None or rec.stack_on is not None or rec.pr is None or rec.pr.state != "open" or not rec.branch
+                    or is_live(rec.status) or not rec.base_branch or rec.base_branch.startswith("mifal/")):
+                continue
+            try:
+                ahead = await asyncio.to_thread(git.commits_ahead, f"origin/{rec.base_branch}", rec.branch)
+            except GitError:
+                continue  # no local branch or base ref
+            ordered = carried_subjects(ahead, rec.ticket)  # oldest first
+            other = ordered[0][2] if ordered else None  # the branch leads with another ticket's commit
+            blocker = rt.index.latest_for_issue(other) if other is not None else None
+            if blocker is not None and blocker.pr is not None and blocker.pr.state == "merged":
+                found[number] = other  # type: ignore[assignment]
+        if found != self.carried_from:
+            self.carried_from = found
+            rt.bus.board()
 
     async def _drain(self) -> None:
         """Wait (up to 30 s) for the executors that were signalled to pause; the tick's lock is not held."""
@@ -779,44 +834,147 @@ class Stacker:
         rt._wake.set()
         return True
 
-    async def rebase_onto_base(self, rec: RunRecord) -> RebaseOutcome:
-        """Drop the commits the branch carries from a blocker that merged and move the run's own commits onto the base
-        branch (the bottom-up move, by hand: the board manager's `rebase_onto_base`, #473). The carried commits are the
-        leading ones named for another ticket, or everything up to `stack_base_sha`. Pushes with a lease, keeps the old
-        head at `refs/mifal/replaced/<ticket>-<sha>`, clears the stack in the record and retargets the PR. A conflict
-        pushes nothing and returns the files. Raises ValueError when it cannot be done now (the run is busy, no PR, the
-        local branch differs from GitHub); GitError / GitHubError on a failed command."""
+    async def _classify(self, rec: RunRecord, base: str, head: str, cwd: Any) -> tuple[RebasePreview, str]:
+        """What a rebase of the branch at `head` onto `origin/<base>` drops and keeps: the preview and the `upstream` the
+        rebase starts from. Read only. Blocking git calls run in threads."""
+        from .manager.facts import carried_subjects  # local: the manager imports the runtime
+
+        rt = self.rt
+        git, gh = rt.ports.git, rt.ports.github
+        assert git is not None and gh is not None and rec.branch is not None
+        ahead = await asyncio.to_thread(git.commits_ahead, f"origin/{base}", head, cwd)
+        upstream, _carried, other = await asyncio.to_thread(carried_upstream, git, cwd, base, rec, ahead, head)
+        below = await asyncio.to_thread(git.commits_ahead, f"origin/{base}", upstream, cwd)
+        gone = {sha for sha, _s in below}
+        dropped = [(sha, subject) for sha, subject in reversed(ahead) if sha in gone]
+        kept = [(sha, subject) for sha, subject in reversed(ahead) if sha not in gone]
+        out = RebasePreview(base=base, branch=rec.branch, dropped=dropped, kept=kept)
+        if not dropped:
+            return out, upstream
+        out.blocker = other or rec.stack_on
+        merged = False
+        if out.blocker is not None:
+            try:
+                pr = await asyncio.to_thread(gh.find_pr, issue_branch(out.blocker))
+            except GitHubError as exc:
+                log.info("stack: could not read the PR of blocker #%s: %s", out.blocker, exc)
+                pr = None
+            if pr is None:
+                latest = rt.index.latest_for_issue(out.blocker)
+                state = latest.pr.state if latest is not None and latest.pr is not None else None
+            else:
+                state = pr.state
+            merged = state == "merged"
+        if merged:
+            out.case = "carried_from_merged"
+        else:
+            out.case = "blocker_not_merged"
+            who = f"#{out.blocker}" if out.blocker is not None else "another ticket"
+            out.warnings.append(f"this PR no longer builds on {who}: its commits are dropped and {who} has not merged")
+        for sha, subject, owner in carried_subjects(ahead, rec.ticket):
+            if owner is not None and sha not in gone and not subject.startswith("Merge "):
+                out.warnings.append(f"the kept commit {sha[:7]} is named for #{owner}: it stays")
+        return out, upstream
+
+    async def rebase_preview(self, rec: RunRecord) -> RebasePreview:
+        """The same question as `rebase_onto_base`, answered without a worktree change, a push or a record (#1489).
+        Raises ValueError when there is nothing to rebase (no PR, not open); GitError / GitHubError on a failed command."""
         rt = self.rt
         git, gh = rt.ports.git, rt.ports.github
         if git is None or gh is None:
             raise ValueError("Not connected to git and GitHub")
         if not rec.branch or rec.pr is None:
-            raise ValueError("The run has no branch and PR to rebase")
+            raise ValueError("The ticket has no PR: nothing to rebase")
+        pr = await asyncio.to_thread(gh.get_pr, rec.pr.number)
+        if pr.state != "open":
+            raise ValueError(f"PR #{rec.pr.number} is {pr.state}: nothing to rebase")
+        base = await self._rebase_base(rec, gh)
+        async with rt.git(f"rebase preview of #{rec.ticket}"):
+            await asyncio.to_thread(git.fetch, base)
+            await asyncio.to_thread(git.fetch, rec.branch)
+            preview, _upstream = await self._classify(rec, base, f"origin/{rec.branch}", None)
+        return preview
+
+    async def _rebase_base(self, rec: RunRecord, gh: Any) -> str:
+        """The branch the PR of `rec` targets when it is not stacked: its umbrella's integration branch (a run-as-one
+        sub-ticket), else the configured or default base branch."""
+        from . import integration
+
+        own = await asyncio.to_thread(integration.target_base, self.rt.engine, int(rec.ticket))
+        return own or load_settings(self.rt.project).base_branch or (await asyncio.to_thread(gh.repo)).default_branch
+
+    async def rebase_onto_base(self, rec: RunRecord) -> RebaseOutcome:
+        """Move the run's own commits onto the base branch and drop the commits the branch carries from a blocker (the
+        bottom-up move, by hand: `mifal issue rebase`, the board manager's `rebase_onto_base`, #473, #1489). The carried
+        commits are the leading ones named for another ticket, or everything up to `stack_base_sha`; when nothing is
+        carried it is a plain rebase. Runs the tests of the changed files between the rebase and the push when they run
+        here (`tests_in` is not `ci`). Pushes with a lease, keeps the old head at `refs/mifal/replaced/<ticket>-<sha>`,
+        clears the stack in the record and retargets the PR. A conflict or failed tests push nothing and are returned.
+        Raises ValueError when it cannot be done now (the run is busy, no open PR, the local branch differs from
+        GitHub); GitError / GitHubError on a failed command."""
+        rt = self.rt
+        git, gh = rt.ports.git, rt.ports.github
+        if git is None or gh is None:
+            raise ValueError("Not connected to git and GitHub")
+        if not rec.branch or rec.pr is None:
+            raise ValueError("The ticket has no PR: nothing to rebase")
         if not self._idle(rec):
             raise ValueError("The run is active: wait for it to stop")
-        base = load_settings(rt.project).base_branch or (await asyncio.to_thread(gh.repo)).default_branch
-        wt = rt.paths.worktree(rec.ticket)
-        self._working.add(rec.ticket)
+        self._working.add(rec.ticket)  # (no await since `_idle`: nothing else can start on the worktree)
         stepped = False
+        holder = f"rebase of #{rec.ticket} onto the base"
         try:
-            async with rt.git(f"rebase of #{rec.ticket} onto {base}"):
+            pr = await asyncio.to_thread(gh.get_pr, rec.pr.number)
+            if pr.state != "open":
+                raise ValueError(f"PR #{rec.pr.number} is {pr.state}: nothing to rebase")
+            base = await self._rebase_base(rec, gh)
+            wt = rt.paths.worktree(rec.ticket)
+            tested = False
+            async with rt.git(holder):  # lock A: fetch, worktree, rebase
                 await asyncio.to_thread(git.fetch, base)
                 local = await self._prepare_worktree(rec, f"origin/{base}", remote=True, kind="retarget")
                 if local is None:
                     raise ValueError(f"{rec.branch} differs from the PR on GitHub; resolve by hand")
                 stepped = True
-                ahead = await asyncio.to_thread(git.commits_ahead, f"origin/{base}", "HEAD", wt)
-                upstream, carried, _other = await asyncio.to_thread(carried_upstream, git, wt, base, rec, ahead)
+                preview, upstream = await self._classify(rec, base, "HEAD", wt)
                 conflicted = await asyncio.to_thread(git.rebase_onto, wt, f"origin/{base}", upstream)
                 if conflicted:
                     await asyncio.to_thread(git.rebase_abort, wt)
                     await asyncio.to_thread(git.reset_hard, wt, local)
                     self._event(rec, "error", f"Not rebased onto {base}: conflicts in {', '.join(conflicted[:5])}")
-                    return RebaseOutcome(conflicts=conflicted)
-                new_head = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
-                kept = f"refs/mifal/replaced/{rec.ticket}-{local[:7]}"
-                await asyncio.to_thread(git.keep_ref, kept, local)
-                await asyncio.to_thread(git.push, wt, rec.branch, True)
+                    return RebaseOutcome(conflicts=conflicted, base=base, preview=preview)
+                rebased = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                main_sha = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+                tested = rebased != local and load_settings(rt.project).tests_in != "ci"
+                if rebased != local:
+                    self._add_step_sha(rec.ticket, rebased)
+            try:
+                failure = await self._targeted_failure(rec, f"origin/{base}") if tested else None  # no git lock
+            except asyncio.CancelledError:
+                stepped = False  # stopped in the middle (a restart): keep the record for the next start
+                raise
+            except Exception:
+                async with rt.git(holder):  # do not leave the branch rebased and unpushed
+                    await asyncio.to_thread(git.reset_hard, wt, local)
+                raise
+            async with rt.git(holder):  # lock B: re-check, then reset or push
+                if failure is not None:
+                    await asyncio.to_thread(git.reset_hard, wt, local)
+                    self._event(rec, "error", f"Not rebased onto {base}: the tests failed after the rebase\n{failure}")
+                    return RebaseOutcome(failure=failure, base=base, preview=preview)
+                if tested:
+                    await asyncio.to_thread(git.fetch, base)
+                    now = await asyncio.to_thread(git.rev_parse, f"origin/{base}")
+                    here = await asyncio.to_thread(git.rev_parse, "HEAD", wt)
+                    if now != main_sha or here != rebased or not self._idle(rec, own=True):
+                        await asyncio.to_thread(git.reset_hard, wt, local)
+                        raise ValueError(f"{base} or the branch moved while the tests ran; nothing was pushed: try again")
+                changed = rebased != local
+                kept = ""
+                if changed:
+                    kept = f"refs/mifal/replaced/{rec.ticket}-{local[:7]}"
+                    await asyncio.to_thread(git.keep_ref, kept, local)
+                    await asyncio.to_thread(git.push, wt, rec.branch, True)
                 new_base_sha = await asyncio.to_thread(git.merge_base, f"origin/{base}", "HEAD", wt)
             pr = await asyncio.to_thread(gh.get_pr, rec.pr.number)
             if pr.state == "open" and pr.base != base:
@@ -829,11 +987,12 @@ class Stacker:
         was = fresh.stack_on
         fresh.stack_on = fresh.stack_base_sha = fresh.stack_pr = None
         fresh.base_branch, fresh.base_sha = base, new_base_sha
-        fresh.verified_sha = new_head if fresh.verified_sha else fresh.verified_sha
+        fresh.verified_sha = rebased if fresh.verified_sha and changed else fresh.verified_sha
         self._store(fresh)
-        self._event(fresh, "stack.retargeted", f"Rebased onto {base}: dropped {len(carried)} carried commit(s)"
-                    + (f" (was stacked on #{was})" if was else ""), base=base, sha=new_head, kept=kept)
-        return RebaseOutcome(dropped=len(carried), head=new_head, kept_ref=kept, base=base)
+        n = len(preview.dropped)
+        self._event(fresh, "stack.retargeted", f"Rebased onto {base}: dropped {n} carried commit(s)"
+                    + (f" (was stacked on #{was})" if was else ""), base=base, sha=rebased, kept=kept)
+        return RebaseOutcome(dropped=n, head=rebased, kept_ref=kept, base=base, changed=changed, preview=preview)
 
     async def _retarget_fix(self, rec: RunRecord, base: str, fix: _RetargetFix) -> None:
         """The base merged but moving onto `base` conflicts (or its tests fail): the stack is over. Clear it and send the
@@ -952,7 +1111,7 @@ class Stacker:
             if rec.stack_hold is not None and rec.stack_hold.kind == "stack" and self._healthy(rec.stack_hold.blocker):
                 await self._resume(rec)
 
-    async def _resume(self, rec: RunRecord) -> None:
+    async def _resume(self, rec: RunRecord, why: str | None = None) -> None:
         """Clear the hold. A run that was stopped in the middle (`waiting`, no review) continues as a resumed run."""
         rt = self.rt
         fresh = rt.index.load(rec.ticket, rec.seq)
@@ -963,6 +1122,8 @@ class Stacker:
             fresh.status, fresh.finished_at = "cancelled", now_iso()
         if hold is not None and hold.kind == "inspector":
             self._event(fresh, "run.released", "The umbrella inspector's pause was lifted: resumed")
+        elif why is not None:
+            self._event(fresh, "stack.resumed", why)
         else:
             self._event(fresh, "stack.resumed", f"Blocker #{hold.blocker if hold else '?'} passed review again: resumed")
         self._store(fresh)

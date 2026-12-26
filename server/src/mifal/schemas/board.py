@@ -189,6 +189,8 @@ class BoardCard(BaseModel):
     sub_tickets: list[SubTicket] = Field(default_factory=list)
     stack_enabled: bool | None = None
     stack_hold: StackHold | None = None
+    #: #1489: an open sub-ticket PR that still carries the commits of this merged blocker (the card offers "Rebase onto main")
+    carried_from: int | None = None
     #: umbrellas: the umbrella inspector suggested pausing or re-planning this ticket and the owner has not decided yet
     inspector_suggestion: CardSuggestion | None = None
     #: run as one: "integrated" on an umbrella that runs on `mifal/umbrella-N` and on its sub-tickets, "separate" on an

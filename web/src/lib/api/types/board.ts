@@ -186,6 +186,8 @@ export interface BoardCard {
   sub_tickets?: SubTicket[]
   stack_enabled?: boolean | null
   stack_hold?: StackHold | null
+  /** #1489: the merged blocker whose commits this open PR still carries (the card offers "Rebase onto main") */
+  carried_from?: number | null
   /** the umbrella inspector suggested pausing or re-planning this ticket and the owner has not decided yet (#829) */
   inspector_suggestion?: CardSuggestion | null
   /** run as one (#830): on an umbrella and its sub-tickets; the umbrella's phase and its branch `mifal/umbrella-N` */
@@ -266,4 +268,25 @@ export interface DiskBanner {
   free_gb: number
   need_gb: number
   reason: string
+}
+
+/** #1489: what `mifal issue rebase` drops and keeps (GET /issues/{n}/stack/rebase) */
+export interface RebaseCommit {
+  sha: string
+  subject: string
+}
+export interface StackRebasePreview {
+  case: 'carried_from_merged' | 'blocker_not_merged' | 'nothing_carried'
+  blocker: number | null
+  base: string
+  branch: string
+  dropped: RebaseCommit[]
+  kept: RebaseCommit[]
+  warnings: string[]
+}
+export interface StackRebaseResult extends StackRebasePreview {
+  changed: boolean
+  head: string
+  kept_ref: string | null
+  resumed_seq: number | null
 }

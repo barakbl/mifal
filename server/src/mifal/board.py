@@ -907,6 +907,9 @@ def build_board(project: Project, engine: Engine, runtime: BoardRuntime, workflo
 
     _flag_dependency_loops(cards, issues, status.repo)
     _flag_overlaps(cards, overlap_of)
+    carried = getattr(getattr(runtime, "stack", None), "carried_from", None) or {}
+    for c in cards:
+        c.carried_from = carried.get(c.number)
     if umbrellas_on:
         _flag_inspector_suggestions(cards, engine)
         _flag_umbrella_mode(cards, integrated)

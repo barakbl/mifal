@@ -1,4 +1,6 @@
 import type {
+  StackRebasePreview,
+  StackRebaseResult,
   AnswerReviewRequest,
   Autonomy,
   Board,
@@ -74,6 +76,8 @@ export const ticketsApi = {
   /** lift the umbrella inspector's pause on a run (#829) */
   holdResume: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/hold/resume`)),
   stackUnstack: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/stack/unstack`)),
+  stackRebasePreview: (repo: string, n: number) => req<StackRebasePreview>('GET', r(repo, `/issues/${n}/stack/rebase`)),
+  stackRebase: (repo: string, n: number) => req<StackRebaseResult>('POST', r(repo, `/issues/${n}/stack/rebase`)),
   stackCancel: (repo: string, n: number) => req<RunSummary[]>('POST', r(repo, `/issues/${n}/stack/cancel-stack`)),
   cancelIssue: (repo: string, n: number) => req<RunSummary>('POST', r(repo, `/issues/${n}/cancel`)),
   /** close a failed task: the optional reason goes to the log history, the task is deleted */

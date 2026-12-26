@@ -253,3 +253,7 @@ request and sends nothing; `--json` prints `{schema, ok, ticket, seq, status}`. 
 409), or the run's cost limit is reached. Only a person gives time: the command is refused inside a mifal agent
 (`MIFAL_AGENT=1`, exit 5, code `agent_refused`), and so is `POST /api/repos/{repo}/issues/{number}/step-time` with the
 `X-Mifal-Agent` header. The manager and a reply on GitHub cannot give time either (`docs/api/1405-step-time/openapi.yaml`).
+
+## `mifal issue rebase` (issue #1489)
+
+`mifal issue rebase N [--dry-run] [--json]` repairs a stacked ticket's PR whose blocker merged as a squash: it drops the commits the PR still carries from that blocker, rebases the PR's own commits onto the base branch, runs the tests of the changed files when they run here, pushes with a lease and retargets the PR. It names the case (`carried_from_merged`, `blocker_not_merged`, `nothing_carried`) and the dropped commits. `--dry-run` asks the server (read only) and prints the same without pushing. Exit 5 (nothing pushed) while the run is active, with no open PR, on a conflict (the files are named) or when the tests fail. A failed or cancelled latest run is resumed. Refused inside a mifal agent. The board card shows the same action ("Rebase onto main") for a PR in this state.

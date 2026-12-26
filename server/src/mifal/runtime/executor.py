@@ -117,7 +117,7 @@ from . import (
     targeted_tests,
     testmap,
 )
-from .commit_msg import branch_commit_message
+from .commit_msg import FINAL_DETAIL, branch_commit_message
 from .depth import matches_paths, trace_depth
 from .depth import retry_note as retry_note_fn
 from .agent_sdk import claude_temp_dirs
@@ -936,10 +936,13 @@ class RunExecutor(StepTimeMixin):
                 stacked = r.stack_on is not None and r.kind in ("issue", "feedback")
                 # looked up under the lock of the fetch: the wait for the lock can take a minute, and the blocker merges
                 # (and GitHub deletes its branch) meanwhile
+                keep_way_back = False  # #1489: the blocker merged: the stack fields stay until the move onto the base
                 if stacked and not await self._fetch_stacked_base(git, issue_branch(r.stack_on)):  # type: ignore[arg-type]
+                    keep_way_back = await self._blocker_merged(gh)
                     self._event("info", f"Base #{r.stack_on} is gone ({issue_branch(r.stack_on)} no longer exists): "  # type: ignore[arg-type]
                                         "starting on the base branch")
-                    r.stack_on = r.stack_base_sha = r.stack_pr = None
+                    if not keep_way_back:
+                        r.stack_on = r.stack_base_sha = r.stack_pr = None
                     stacked = False
                 # stacked umbrellas: the blocker's branch is the base of this ticket
                 base = issue_branch(r.stack_on) if stacked else own_base  # type: ignore[arg-type]
@@ -952,6 +955,8 @@ class RunExecutor(StepTimeMixin):
                         log.info("could not fetch %s: %s", branch, exc)
                 r.base_branch = base
                 r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
+                if keep_way_back and r.stack_base_sha is not None:
+                    r.base_sha = r.stack_base_sha  # the branch still holds the blocker's commits below its own
                 if stacked:
                     # a fresh start and a conflict run begin from the blocker's head; any other rerun keeps the head
                     # the branch was stacked on (the restack moves it), so its diff is still only this ticket's.
@@ -965,14 +970,21 @@ class RunExecutor(StepTimeMixin):
                 r.branch = branch
                 reset = await self._decide_reset(git, gh, branch)
                 r.discarded = reset
+                if keep_way_back and reset:  # a fresh branch on the base holds nothing of the blocker
+                    r.stack_on = r.stack_base_sha = r.stack_pr = None
+                    keep_way_back = False
+                    r.base_sha = await self._git(git.rev_parse, f"origin/{base}")
                 await self._git(git.ensure_worktree, self.worktree, branch, f"origin/{base}", reset)
-                if not reset and not stacked and r.kind == "issue":
+                if not reset and not stacked and not keep_way_back and r.kind == "issue":
                     try:  # continuing on an existing branch: its diff starts where it left the base, not at today's base
                         r.base_sha = await self._git(git.merge_base, f"origin/{base}", "HEAD", self.worktree)
                     except RunFailure as exc:
                         log.info("could not find the merge base of %s: %s", branch, exc)
                 if r.kind == "feedback" and r.feedback is not None and r.feedback.kind == "conflict":
-                    await self._merge_base_in(git, branch, base)
+                    if keep_way_back and await self._move_conflict_run_onto_base(git, branch, base):
+                        pass  # the blocker's commits are dropped: nothing left to merge
+                    else:
+                        await self._merge_base_in(git, branch, base)
             r.worktree = self.worktree.relative_to(self.env.project.root).as_posix()
             self._load_issue()
             self._warn_without_spec_review()
@@ -988,6 +1000,42 @@ class RunExecutor(StepTimeMixin):
         r.started_at = now_iso()
         self._event("run.started", f"Run {r.seq} started")
         self._save()
+
+    async def _move_conflict_run_onto_base(self, git: Any, branch: str, base: str) -> bool:
+        """A `conflict` run on a branch that still holds a merged blocker's commits: the move onto the base (as the CI step
+        does) first. True when the branch is on the base now; a conflict leaves the branch as it was (False)."""
+        from .stack import move_onto_base, unstack_record
+
+        r = self.record
+        try:  # commits only on the PR branch (a person's push) must be in the head that is rebased, or the push drops them
+            await self._git(git.fast_forward, self.worktree, branch)
+        except RunFailure as exc:
+            log.info("could not fast-forward %s before the move: %s", branch, exc)
+            return False  # diverged: the merge path keeps both sides
+        try:
+            head = await self._git(git.rev_parse, "HEAD", self.worktree)
+            outcome, _files = await move_onto_base(git, self.worktree, base, r.stack_base_sha, head, in_run=True)
+            if outcome == "conflict":
+                return False
+            new_base = await self._git(git.merge_base, f"origin/{base}", "HEAD", self.worktree)
+        except (RunFailure, GitError) as exc:
+            self._event("warning", f"Could not move onto {base} before the merge: {exc}")
+            return False
+        unstack_record(r, base, new_base)
+        self._event("stack.retargeted", f"Retargeted onto {base}", base=base)
+        return True
+
+    async def _blocker_merged(self, gh: Any) -> bool:
+        """Is the blocker's PR merged (its branch is gone because of that), with the stack base recorded? Then a run
+        keeps `stack_on`, `stack_base_sha` and `stack_pr`: the move onto the base branch drops the blocker's commits."""
+        r = self.record
+        if r.stack_pr is None or r.stack_base_sha is None:
+            return False
+        try:
+            return (await self._gh(gh.get_pr, r.stack_pr)).state == "merged"
+        except RunFailure as exc:
+            self._event("warning", f"Could not read the base PR #{r.stack_pr}: {exc}")
+            return False
 
     async def _fetch_stacked_base(self, git: Any, branch: str) -> bool:
         """Fetch the blocker's branch; False when it no longer exists (merged, and GitHub deleted it)."""
@@ -6040,9 +6088,11 @@ class RunExecutor(StepTimeMixin):
         denv = DeliverEnv(paths=self.paths, git=self.env.ports.git, github=self.env.ports.github, emit=self._event,
                           risk_rules=await asyncio.to_thread(merge_manager.get_risk_rules, self.env.engine),
                           autonomy=await asyncio.to_thread(self._autonomy))
-        if r.kind != "feedback":
-            await self._refresh_where_to_look()
         async with self.env.git("pushing a run"):
+            if await self._move_before_delivery(step):
+                return
+            if r.kind != "feedback":
+                await self._refresh_where_to_look()
             result = await deliver(denv, r, r.issue.title, self._ci_pushed_head())
         if r.risk_diff is not None and denv.risk_rules is not None and denv.risk_rules.mode != "off":
             from ..risk_diff import effective
@@ -6066,6 +6116,52 @@ class RunExecutor(StepTimeMixin):
                     self.env.parts_sync(r.branch, sha)
         except Exception as exc:  # noqa: BLE001
             log.warning("parts of %s after the delivery: %s", r.ticket, exc)
+
+    def _coder_before_end(self, step: StepRecord) -> AgentNode | None:
+        """The node of the latest Coder step that finished `done`: who gets a conflict found at the End step (it has no
+        `fail` edge) and whose `done` edges run again after the branch was moved."""
+        if self.graph is None:
+            return None
+        coder = max((s for s in self.record.steps if s.role == "coder" and s.node_type == "agent" and s.status == "succeeded"
+                     and s.outcome == "done"), key=lambda s: s.index, default=None)
+        node = self.graph.nodes.get(coder.node_id) if coder is not None else None
+        return node if isinstance(node, AgentNode) else None
+
+    async def _move_before_delivery(self, step: StepRecord) -> bool:
+        """#1489: a run whose blocker merged while it worked moves onto the base branch before its PR opens, in a workflow
+        without a `ci` step too (the CI step does the same move, `ci_node.move_before_push`). Call under the git lock.
+        True when the End step delivers nothing now: the branch was rewritten, so the Coder's `done` edges run again (the
+        checks, then the reviews), or the move conflicts and the Coder gets the files, with nothing pushed."""
+        from . import ci_node  # late: the check node imports this module
+
+        r, git = self.record, self.env.ports.git
+        coder = self._coder_before_end(step)
+        if git is None or coder is None or self.graph is None or r.kind not in ("issue", "feedback") or not self.worktree.exists():
+            return False
+        if r.base_sha is None or r.issue is None:
+            return False
+        if await self._git(git.rev_parse, "HEAD", self.worktree) == self._ci_pushed_head():
+            return False  # a `ci` step moved the branch and passed on this very head
+        sha = await self._git(git.commit_all, self.worktree, branch_commit_message(r.issue.number, r.issue.title, FINAL_DETAIL))
+        if sha:
+            self._event("git.commit", f"Committed leftover changes {sha[:7]}", sha=sha)
+        outcome, changed = await ci_node.move_before_push(self, step, self.worktree)
+        if outcome == "fail":  # a conflict: `_conflict_to_coder` wrote the Coder's task
+            self._node_why[coder.id] = f"moving the branch onto {r.base_branch} conflicts"
+            r.frontier.append(Activation(node_id=coder.id, parents=[step.id]))
+        elif changed:
+            edges = [e for e in self.graph.out[coder.id] if e.outcome == "done"]
+            if not edges:
+                return False
+            group = f"{coder.id}:done" if len(edges) > 1 else None
+            r.frontier.extend(Activation(node_id=e.target, via_edge=e.id, parents=[step.id], group=group) for e in edges)
+            step.summary = f"Moved onto {r.base_branch}: the checks run again before the PR opens"
+            self._event("info", step.summary, step=step.id)
+        else:
+            return False
+        self._flaky_reruns.add(step.id)  # queued here: no edge is followed and the run is not finished
+        self._save()
+        return True
 
     def _ci_pushed_head(self) -> str | None:
         """The commit the latest `ci` step of the run pushed and saw pass (#393); Done does not push it again."""

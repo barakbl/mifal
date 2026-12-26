@@ -25,6 +25,7 @@ the global `/api/events` stream.
 | `mifal issue cancel N [--yes] [--dry-run]` | Cancels the active run. Needs `--yes` without a terminal. |
 | `mifal issue retry N [--mode resume\|scratch] [--dry-run]` | Retries the last run (default `resume`). A resume is refused (exit 5, `retries_exhausted`) when the run used up its review rounds: use `send-back` (needs an open PR) or `--mode scratch` instead. |
 | `mifal issue send-back N --note TEXT [--model M] [--effort E] [--dry-run]` | Starts a feedback run on the same branch and PR, with the note as the request and a full retry budget. Needs an open PR and no run in progress. |
+| `mifal issue rebase N [--dry-run]` | Moves the PR onto the base branch and drops the commits it still carries from a merged blocker (a squash merge leaves them behind and they conflict). Refused (exit 5, nothing pushed) while the run is active, with no open PR, on a conflict (the files are named) or when the tests of the changed files fail. `--dry-run` asks the server and lists the commits it would drop. A run whose latest run failed or was cancelled is resumed. |
 | `mifal issue accept-design N --reason TEXT [--yes] [--dry-run]` | Closes a design umbrella with the reason. Needs `--yes` without a terminal. |
 | `mifal issue check-design N [--dry-run]` | Runs the design check of a design umbrella again (open or closed); the result is a comment on the umbrella. |
 

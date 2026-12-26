@@ -1133,3 +1133,6 @@ from .deploy_group import LiveVersion as LiveVersion
 from .deploy_group import RunningDeploy as RunningDeploy
 from .deploy_group import TargetCommit as TargetCommit
 from .deploy_group import WaitingTicket as WaitingTicket
+from .stack_rebase import RebaseCommit as RebaseCommit
+from .stack_rebase import StackRebasePreview as StackRebasePreview
+from .stack_rebase import StackRebaseResult as StackRebaseResult

@@ -595,6 +595,11 @@ async def deliver(env: DeliverEnv, record: RunRecord, issue_title: str, pushed_h
         if record.feedback is None:
             raise RunFailure("github_error", "Feedback run has no PR to reply on")
         pr_number = record.feedback.pr_number
+        if record.stack_on is None and record.base_branch is not None:
+            pr_now = await _call(gh.get_pr, pr_number)  # #1489: the run moved off a merged blocker: its PR follows
+            if pr_now.state == "open" and pr_now.base != record.base_branch and pr_now.base.startswith("mifal/issue-"):
+                await _call(gh.update_pr_base, pr_number, record.base_branch)
+                env.emit("info", f"Retargeted PR #{pr_number} onto {record.base_branch}", pr=pr_number)
         await _call(gh.create_comment, pr_number, feedback_comment(env, record))
         env.emit("pr.replied", f"Replied on PR #{pr_number}", pr=pr_number)
         pr = record.pr or PrRef(number=pr_number, url=pr_url_from_issue(record.issue.url, pr_number))

@@ -27,6 +27,7 @@ A ticket is a GitHub issue. A run is one pass of a ticket through the active wor
 - `mifal issue status <n>` prints the latest run: status, steps and, when it waits, the review.
 - `mifal issue watch <n>` prints one line per change until the run ends (exit 0 succeeded, 1 failed or cancelled).
 - `mifal issue retry <n> --mode resume|scratch` retries (resume is refused after `retries_exhausted`: use `mifal issue send-back <n> --note TEXT` for one more round on the open PR). `mifal issue cancel <n>` cancels.
+- `mifal issue rebase <n> [--dry-run]` moves a PR onto the base branch and drops the commits it still carries from a blocker that merged as a squash (the stacked-ticket repair). `--dry-run` lists the commits; nothing is pushed on a conflict or failed tests.
 
 ## Ideas
 
