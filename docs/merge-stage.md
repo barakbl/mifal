@@ -185,6 +185,9 @@ covers the PR and the merge. The stage lives in `server/src/mifal/merge_stage.py
      the repo's own test command the same way. The repo's own `addopts` filter is joined with the `perf` filter
      (`-m "(not e2e) and not perf"`), so mifal's filter no longer switches the repo's off.
    - A failure that runs again and then runs **no test** stays a failure (a run without tests proves nothing).
+   - A flaky failure in one command of a joined test command (`(cd server && …) && (cd web && …)`) reruns the failed tests; when
+     they pass, the commands **after** the failed one run too, with the same failure and rerun handling, and the step counts as
+     run only what really ran.
    - After a restack the same holds: an `info` event says "No test ran: …", and the failure text ends "on both tries".
    - The failing output for the Coder (the brief of a fix round, the stage detail, the Fix run) **starts with the command
      and its exit code**, then the failing tests (`FAILED …`), then "End of the output:" and the tail. Only the tail is ever

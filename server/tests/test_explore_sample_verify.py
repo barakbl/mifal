@@ -126,6 +126,17 @@ def test_the_sample_leaves_out_opt_in_tests(tmp_path):
     assert explorer.sample_tests(tmp_path, "cd server && pytest -q") == ["server/tests/test_b.py", "server/tests/test_c.py"]
 
 
+def test_the_sample_keeps_the_marker_filter_of_the_repo(tmp_path):
+    """#1498: the repo's `addopts = -m "not e2e"` joins mifal's `not perf`; a plain `-m "not perf"` would switch it off."""
+    write(tmp_path, {"pytest.ini": '[pytest]\naddopts = -m "not e2e"\n', "tests/test_a.py": "a\n"})
+    h = harness(tmp_path)
+    spy = Spy()
+    explorer_run = run(explorer.verify(h.project, detected(test="pytest -q"), tmp_path, _Ports(spy), {}, tmp_path / "step",
+                                       60, mode="verify", test_sample=["tests/test_a.py"]))
+    assert "-m '(not e2e) and not perf'" in spy.calls[0].env["MIFAL_TEST_CMD"], spy.calls[0].env["MIFAL_TEST_CMD"]
+    assert explorer_run[-1].status == "pass"
+
+
 def test_a_sample_that_runs_no_test_leads_to_the_full_command_once(tmp_path):
     """#1498: pytest's exit code 5 on the sample is no failure; the full command runs, and the note drops "verified on"."""
     h = harness(tmp_path)

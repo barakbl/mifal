@@ -161,3 +161,89 @@ def test_the_fix_brief_starts_with_the_command_and_its_exit_code_even_with_a_lon
     assert "1 failed in 0.1s" in prompt
     detail = stage(live, 716)["detail"]
     assert "exited with 1" in detail and "tests/test_ui.py::test_ui" in detail
+
+
+# ---- a flaky failure in one segment must not leave the segments after it unrun (#1498) -----------------------
+
+
+TWO_PARTS = f"(cd a && {PYTEST}) && (cd b && {PYTEST})"
+
+
+def two_part_pr(live, number: int) -> int:
+    """A PR that changes only an opt-in test in each of the two parts `a` and `b` of the repo's test command."""
+    from mifal.profile import save_profile
+    from mifal.schemas import RepoProfile, VerifiedCommand
+
+    save_profile(ctx_of(live).project, RepoProfile(status="verified", commands={
+        "test": VerifiedCommand(kind="test", command=TWO_PARTS, status="pass")}))
+    pr = seed(live, number, "low")
+    root = ctx_of(live).project.root
+    branch = f"mifal/issue-{number}"
+    git(root, "checkout", "-q", "main")
+    git(root, "checkout", "-q", "-b", branch)
+    for part in ("a", "b"):
+        (root / part / "tests" / "e2e").mkdir(parents=True, exist_ok=True)
+        (root / part / "tests" / "e2e" / "test_x.py").write_text("def test_x():\n    pass\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "opt-in tests in two parts")
+    git(root, "push", "-q", "origin", branch)
+    git(root, "checkout", "-q", "main")
+    land_on_main(live, "another change (#498)")
+    return pr
+
+
+def scripted_in(monkeypatch, answer) -> list[tuple[str, str]]:
+    """Like `scripted`, and `answer(part, command, n)` also gets the folder the command runs in; returns (folder, command)."""
+    ran: list[tuple[str, str]] = []
+
+    async def shell(command, *, cwd, env, timeout_s, cap=0):
+        ran.append((cwd.name, command))
+        code, output = answer(cwd.name, command, len(ran))
+        return ShellResult(code, output)
+
+    monkeypatch.setattr(merge_stage, "run_shell", shell)
+    return ran
+
+
+def test_a_flaky_first_part_does_not_leave_the_next_part_unrun(live, stage_env, monkeypatch):
+    seen: list[str] = []
+
+    def answer(part, cmd, n):
+        if part == "a" and not seen:
+            seen.append("a")
+            return 1, "FAILED a/tests/test_flaky.py::test_f - assert 0\n1 failed"
+        return 0, "3 passed"
+
+    ran = scripted_in(monkeypatch, answer)
+    pr = two_part_pr(live, 720)
+    set_resolver(live, Resolver(None))
+
+    assert merge(live, 720) == {720: "merged"}
+
+    assert state_of(live, pr) == "merged"
+    assert [p for p, _ in ran] == ["a", "a", "b"]  # a fails, a's failed test passes, then b runs
+    assert "test_flaky.py::test_f" in ran[1][1]
+    step = the_tests_step(live, 720)
+    assert step["status"] == "succeeded" and "passed: `" in step["detail"]
+
+
+def test_a_flaky_first_part_and_a_failing_second_part_fail_the_merge(live, stage_env, monkeypatch):
+    seen: list[str] = []
+
+    def answer(part, cmd, n):
+        if part == "b":
+            return 1, "FAILED b/tests/test_y.py::test_y - assert 0\n1 failed"
+        if "a" not in seen:
+            seen.append("a")
+            return 1, "FAILED a/tests/test_flaky.py::test_f - assert 0\n1 failed"
+        return 0, "3 passed"
+
+    ran = scripted_in(monkeypatch, answer)
+    pr = two_part_pr(live, 721)
+    set_resolver(live, Fixer())
+
+    assert merge(live, 721) == {721: "merge_failed"}
+
+    assert state_of(live, pr) == "open" and "b" in [p for p, _ in ran]
+    rec = stage(live, 721)
+    assert rec["category"] == "tests" and "b/tests/test_y.py::test_y" in rec["detail"]

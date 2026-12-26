@@ -336,8 +336,13 @@ the whole suite, as before) or `near_change`. GitHub CI runs the full suite befo
 - **Opt-in tests and exit code 5** (#1498): a Python test file in an `e2e` folder, or whose tests all carry a marker that the
   repo's `addopts` (`-m "not e2e"`) leaves out, is not selected (`targeted_tests.is_opt_in`). A change with only such files
   is skipped with "No test ran: `<file>` is an opt-in test that a normal run leaves out; CI runs the full suite". When the
-  narrowed command ends with pytest's exit code 5 (no test ran), the same script runs once more with the repo's whole test
-  command (no `MIFAL_TEST_CMD`); the summary starts "No test ran near the change: …". If that runs no test either, the step
+  narrowed command ends with pytest's exit code 5 (no test ran), the same script runs once more with the profile's whole test
+  command as `MIFAL_TEST_CMD` (quarantined and `perf` tests left out; a repo whose script finds no command on its own still
+  gets it); the summary starts "No test ran near the change: …". A joined command (`a && b`) stops at the first part that ends
+  with 5, so it runs with each pytest part's exit code 5 tolerated (`targeted_tests.tolerate_no_tests`; any other code
+  still fails); the summary then also names the part that ran no test, and the step is `skipped` only when every part ran
+  none. A custom `MIFAL_TEST_CMD` of the allowed env is wrapped the same way, never replaced. When extra parts ran their tests,
+  "No test ran: …" stays and "also ran the tests of …" follows. If that runs no test either, the step
   is `skipped` with "No test ran: …", never "Tests passed". The guard tests of `tests_in: ci` end the same way. The baseline
   of a run that ran no test on the base commit is "unavailable" and not kept; the explorer's sample leaves opt-in files out
   and, when the sample runs no test, runs the full command once.

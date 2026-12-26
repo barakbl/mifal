@@ -896,7 +896,7 @@ async def verify(
             continue
         check_env = dict(env)
         if kind == "test" and test_sample:
-            narrowed = tt.build_commands(command, test_sample, quarantined or [])
+            narrowed = tt.build_commands(command, test_sample, quarantined or [], root=worktree)
             if narrowed:
                 check_env["MIFAL_TEST_CMD"] = tt.join_commands(narrowed)
                 note = det.note.replace(SAMPLE_NOTE, "").strip(" ;·.")

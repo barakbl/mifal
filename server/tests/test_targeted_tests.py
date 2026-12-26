@@ -361,3 +361,42 @@ def test_the_fallback_leaves_out_the_parts_whose_narrowed_command_ran_tests(tmp_
     got = fallback_commands(base, ["web/src/a.test.ts", "server/tests/e2e/test_ui.py"], ran, [], root=tmp_path)
     assert [c.cwd for c in got] == ["server"]
     assert fallback_commands("pytest -q", ["x.py"], build_commands("pytest -q", ["tests/test_a.py"]), [], root=tmp_path) == []
+
+
+# ---- the whole command for the Run tests step, and pytest's exit code 5 in a joined command (#1498) -------------------
+
+
+def sh_run(command: str, cwd: Path, marks: Path) -> int:
+    import os
+    import subprocess
+
+    return subprocess.run(["bash", "-c", command], cwd=cwd, env={**os.environ, "MIFAL_NO_TEST_FILE": str(marks)},
+                          capture_output=True).returncode
+
+
+def test_the_whole_command_has_every_part_and_leaves_perf_and_quarantined_tests_out():
+    from mifal.runtime.targeted_tests import whole_command
+
+    got = whole_command("(cd server && uv run pytest -q) && (cd web && npm test)", ["server/tests/test_a.py::test_x"])
+    assert got == ('(cd server && uv run pytest -q -m "not perf" --deselect server/tests/test_a.py::test_x) '
+                   "&& (cd web && npm test)")
+    assert whole_command("make check") == "make check"
+
+
+def test_a_joined_command_goes_on_after_a_pytest_part_that_ran_no_test(tmp_path):
+    from mifal.runtime.targeted_tests import tolerate_no_tests
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    marks = tmp_path / "marks.txt"
+    empty = "(cd a && python3 -c 'import sys; sys.exit(5)' pytest) && (cd b && echo ran > ../b.txt)"
+    assert sh_run(empty, tmp_path, marks) == 5 and not (tmp_path / "b.txt").exists()  # as it is: the second part never runs
+    assert sh_run(tolerate_no_tests(empty), tmp_path, marks) == 0
+    assert (tmp_path / "b.txt").exists() and marks.read_text().split() == ["a"]
+    # exit codes 1 and 2 are still failures, and the parts after them do not run
+    (tmp_path / "b.txt").unlink()
+    for code in (1, 2):
+        bad = f"(cd a && python3 -c 'import sys; sys.exit({code})' pytest) && (cd b && echo ran > ../b.txt)"
+        assert sh_run(tolerate_no_tests(bad), tmp_path, marks) == code and not (tmp_path / "b.txt").exists()
+    # a command with one part comes back as it is
+    assert tolerate_no_tests("uv run pytest -q") == "uv run pytest -q"

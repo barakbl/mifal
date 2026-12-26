@@ -695,6 +695,35 @@ def fallback_commands(
     return out
 
 
+def whole_command(base_command: str, quarantined: list[str] | None = None, *, root: Path | None = None,
+                  progress: bool = False) -> str:
+    """The repo's whole test command as the fallback runs it (#1498): every segment of it, quarantined and `perf` tests
+    left out, as one `MIFAL_TEST_CMD` line. "" when it has no segment."""
+    every = [f"{cwd}/" for cwd, _ in _segments(base_command) if cwd]  # a changed file in each folder: none is left out
+    return join_commands(fallback_commands(base_command, every, [], quarantined, root=root, progress=progress))
+
+
+NO_TEST_FILE_ENV = "MIFAL_NO_TEST_FILE"
+
+
+def tolerate_no_tests(command: str) -> str:
+    """`command` with pytest's exit code 5 of each pytest segment turned into 0, so a segment that ran no test does not
+    stop the `&&` segments after it (#1498). The folder of such a segment is appended to the file in `$MIFAL_NO_TEST_FILE`
+    (`.` for the root), so the caller still knows which part ran nothing. A command with one segment comes back as it is."""
+    segs = _segments(command)
+    if len(segs) < 2:
+        return command
+    out: list[str] = []
+    for cwd, cmd in segs:
+        if _runner(cmd) == "pytest":
+            cmd = (f"{cmd}; c=$?; if [ $c -eq 5 ]; then echo {shlex.quote(cwd or '.')} >> \"${NO_TEST_FILE_ENV}\"; c=0; fi; "
+                   "exit $c")  # any other exit code stays as it is
+            out.append(f"(cd {shlex.quote(cwd)} && {cmd})" if cwd else f"({cmd})")
+        else:
+            out.append(f"(cd {shlex.quote(cwd)} && {cmd})" if cwd else cmd)
+    return " && ".join(out)
+
+
 def build_node_commands(base_command: str, ids: list[str], quarantined: list[str] | None = None) -> list[ShellCommand]:
     """The repo's test command narrowed to exact pytest node ids (`path::name`), for a rerun of known flaky tests. Every
     id must land in a pytest part of the command (with one such part, all of them do); [] otherwise: the caller runs

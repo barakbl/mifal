@@ -3214,7 +3214,7 @@ class RunExecutor(StepTimeMixin):
         tests = [t for t in plan.tests if t in found]
         if len(tests) == len(plan.tests):
             return plan.env_cmd
-        cmds = targeted_tests.build_commands(base_command, tests, quarantined) if tests else []
+        cmds = targeted_tests.build_commands(base_command, tests, quarantined, root=self.worktree) if tests else []
         if not cmds:
             return None
         return " && ".join(f"(cd {shlex.quote(c.cwd)} && {c.command})" if c.cwd else c.command for c in cmds)
@@ -4959,13 +4959,16 @@ class RunExecutor(StepTimeMixin):
             request.env = {**request.env, spec_review.SHOTS_ENV: str(self.run_dir / spec_review.SHOTS_DIR)}
         started = datetime.now(timezone.utc)
         nothing_ran = ""  # #1498: why no test ran (pytest's exit code 5), "" when one did
+        lead = ""  # #1498: the note about the first run, put before the summary
+        checked_again = False  # #1498: the check ran again after exit code 5
         try:
             with disk.bounded_pytest_temp(step_dir, request.env) as temp_env:  # #359: gone when the step ends, pass or fail
                 request.env = {**request.env, **temp_env}
                 result = await env.ports.checks.run(request)
                 if kind == "test" and test_outcome.check_ran_nothing(result):
-                    result, nothing_ran, plan = await self._tests_ran_nothing(
+                    result, nothing_ran, plan, lead = await self._tests_ran_nothing(
                         step, request, result, plan, pctx, guard is not None)
+                    checked_again = True
         finally:
             if tracker is not None:
                 progress.finish(env.project.root, r.ticket, r.seq, step.id)
@@ -4977,7 +4980,9 @@ class RunExecutor(StepTimeMixin):
         extra = None
         if pctx is not None:  # #1488: the parts the check does not reach, and the code no check looked at
             extra = await part_step.run_extras(self, pctx, check_env, kind not in UNSLOTTED_KINDS) if result.status == "pass" else None
-            result = part_step.finish(pctx, result, extra) or result
+            result = part_step.finish(pctx, result, extra, ran_nothing=bool(nothing_ran) if checked_again else None) or result
+        if lead:
+            result = result.model_copy(update={"summary": f"{lead} · {result.summary}" if result.summary else lead})
         step.load_end, step.cpus = load_snapshot()
         result.workers = _worker_count(request.env)
         if kind == "test" and result.status == "fail" and result.failed_tests is None:
@@ -4998,7 +5003,7 @@ class RunExecutor(StepTimeMixin):
         if kind == "test":
             await self._record_check_flakes(step, step_dir, result)
         step.summary = result.summary or result.error or result.status
-        if nothing_ran and guard is None and not (pctx is not None and extra):
+        if nothing_ran and guard is None and not (extra is not None and extra.ran):
             self._skipped.add(step.id)  # no test ran and nothing else did: the step says so, it is no pass
             self._event("info", f"{step.node_name}: {step.summary}", step=step.id)
         timed_out = bool(result.error and result.error.startswith("timeout"))
@@ -5027,37 +5032,71 @@ class RunExecutor(StepTimeMixin):
 
     async def _tests_ran_nothing(self, step: StepRecord, request: CheckRequest, result: CheckRunResult,
                                  plan: local_tests.LocalPlan | None, pctx: Any, guard_run: bool,
-                                 ) -> tuple[CheckRunResult, str, local_tests.LocalPlan | None]:
+                                 ) -> tuple[CheckRunResult, str, local_tests.LocalPlan | None, str]:
         """#1498: the test check ended with pytest's exit code 5, so no test ran: no failure and no pass. When mifal itself
-        narrowed the command, the same script runs once more with the repo's whole test command. When that runs nothing
-        too (or for the guard run), the result becomes a pass that says "No test ran" and the step is skipped.
-        Returns (the result, the reason or "", the plan)."""
+        narrowed the command, the same script runs once more with the repo's whole test command (quarantined and `perf`
+        tests left out, as in the merge fallback). A joined command (`a && b`) stops at the first part that ends with 5, so
+        it runs again with each pytest part's exit code 5 tolerated (the part is named in the note); one custom
+        `MIFAL_TEST_CMD` of the allowed env is wrapped, never replaced. When nothing ran in the second run either (or for the
+        guard run), the result becomes a pass that says "No test ran" and the step is skipped.
+        Returns (the result, the reason or "", the plan, the note to put before the summary)."""
         details = result.details if isinstance(result.details, dict) else {}
         tail = str(details.get("output_tail") or "")
         files = list(plan.tests) if plan is not None else []
         reason = test_outcome.why_nothing_ran(files, tail)
-        if not guard_run and "MIFAL_TEST_CMD" in request.env and "MIFAL_TEST_CMD" not in self._allowed:
-            request.env = {k: v for k, v in request.env.items() if k not in ("MIFAL_TEST_CMD", "MIFAL_SELECTED_TESTS")}
-            if (junit_file := request.env.get(JUNIT_ENV)):
-                Path(junit_file).unlink(missing_ok=True)  # the report of the run that ran nothing
-            self._local_plans.pop(step.id, None)  # the baseline then compares with the whole command, not the narrowed one
-            if pctx is not None:
+        narrowed = "MIFAL_TEST_CMD" in request.env and "MIFAL_TEST_CMD" not in self._allowed
+        custom = str(request.env.get("MIFAL_TEST_CMD") or "") if not narrowed else ""
+        joined = not narrowed and len(targeted_tests._segments(custom)) > 1
+        if not guard_run and (narrowed or joined):
+            note = ""
+            env = {k: v for k, v in request.env.items() if k not in ("MIFAL_SELECTED_TESTS", targeted_tests.NO_TEST_FILE_ENV)}
+            if narrowed:
+                self._local_plans.pop(step.id, None)  # the baseline then compares with the whole command, not the narrowed one
                 prof = self._profile()
                 cmd = prof.commands.get("test") if prof is not None else None
-                pctx.labels_cmd = cmd.command if cmd is not None else None
-            note = f"No test ran near the change: {reason}; the repo's whole test command ran instead"
-            self._event("info", f"{step.node_name}: {note}", step=step.id)
+                quarantined = self._local_inputs.get(step.id, ("", []))[1]
+                whole = targeted_tests.whole_command(cmd.command, quarantined, root=self.worktree,
+                                                     progress=True) if cmd is not None else ""
+                if pctx is not None:
+                    pctx.labels_cmd = cmd.command if cmd is not None else None
+                env.pop("MIFAL_TEST_CMD", None)
+                if whole:  # the profile's command, not what the script finds (it may find none in a monorepo)
+                    env["MIFAL_TEST_CMD"] = whole
+                note = f"No test ran near the change: {reason}; the repo's whole test command ran instead"
+            else:
+                whole = custom
+            marks = request.step_dir / "no-test-ran.txt"
+            marks.unlink(missing_ok=True)
+            if whole and len(targeted_tests._segments(whole)) > 1:
+                env["MIFAL_TEST_CMD"] = targeted_tests.tolerate_no_tests(whole)
+                env[targeted_tests.NO_TEST_FILE_ENV] = str(marks)
+            if (junit_file := env.get(JUNIT_ENV)):
+                Path(junit_file).unlink(missing_ok=True)  # the report of the run that ran nothing
+            request.env = env
+            if note:
+                self._event("info", f"{step.node_name}: {note}", step=step.id)
             result = await self.env.ports.checks.run(request)
-            plan = None
-            if not test_outcome.check_ran_nothing(result):
-                result.summary = f"{note} · {result.summary}" if result.summary else note
-                return result, "", None
+            plan = None if narrowed else plan
+            try:
+                named = [n for n in marks.read_text(encoding="utf-8").split() if n] if marks.is_file() else []
+            except OSError as exc:
+                log.warning("could not read %s: %s", marks, exc)
+                named = []
+            segments = targeted_tests._segments(whole) if whole else []
+            if named:
+                if result.status != "pass":
+                    return result, "", plan, note
+                if len(named) < len(segments):  # the other parts ran: say which one ran no test
+                    where = ", ".join(f"`{n}`" for n in named)
+                    return result, "", plan, f"{note}; no test ran in {where}" if note else f"No test ran in {where}"
+            elif not test_outcome.check_ran_nothing(result):
+                return result, "", plan, note
             details = result.details if isinstance(result.details, dict) else {}
             reason = test_outcome.why_nothing_ran([], str(details.get("output_tail") or ""))
         return result.model_copy(update={
             "status": "pass", "failed_tests": None, "category": None,
             "summary": test_outcome.no_test_ran(reason),
-        }), reason, None  # the plan's note ("Ran N test files near the change") would say the opposite
+        }), reason, None, ""  # the plan's note ("Ran N test files near the change") would say the opposite
 
     async def _parts_without_script(
         self, step: StepRecord, kind: str, step_dir: Path, base: str, check_env: dict[str, str] | None = None,

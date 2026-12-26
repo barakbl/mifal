@@ -367,6 +367,22 @@ def test_the_baseline_leaves_out_tests_that_do_not_exist_on_the_base_commit(tmp_
     asyncio.run(main())
 
 
+def test_the_baseline_command_keeps_the_marker_filter_of_the_repo_like_the_head_run(tmp_path):  # #1498
+    async def main() -> None:
+        base = CapturingBaseline()
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"), ("server/tests/test_new.py", "from app import mod\n"))],
+                 baseline=base, base_files={"server/pytest.ini": '[pytest]\naddopts = -m "not e2e"\n'})
+        h.checks = AlwaysFail()
+        h.ports.checks = h.checks  # type: ignore[assignment]
+        await run(h)
+        head = check_calls(h)[0].env["MIFAL_TEST_CMD"]
+        assert "'(not e2e) and not perf'" in head and "test_new.py" in head
+        assert base.envs[0]["MIFAL_TEST_CMD"] == (
+            f"(cd server && {PYTEST} tests/test_mod.py -m '(not e2e) and not perf')")
+
+    asyncio.run(main())
+
+
 def test_no_baseline_when_every_selected_test_is_new(tmp_path):
     async def main() -> None:
         base = CapturingBaseline()
@@ -637,7 +653,11 @@ def test_exit_code_five_runs_the_whole_test_command_once_and_the_step_says_so(tm
         h.checks.run = spy  # type: ignore[method-assign]
         rec = await run(h)
         assert len(envs) == 2
-        assert "MIFAL_TEST_CMD" in envs[0] and "MIFAL_TEST_CMD" not in envs[1]
+        assert "near" not in envs[0]["MIFAL_TEST_CMD"] and "tests/test_mod.py" in envs[0]["MIFAL_TEST_CMD"]
+        # the second run gets the profile's own command (never what the script finds), perf tests left out, each part apart
+        again = envs[1]["MIFAL_TEST_CMD"]
+        assert "tests/test_mod.py" not in again and 'pytest -q -m "not perf"' in again and "npm test" in again
+        assert "$MIFAL_NO_TEST_FILE" in again and envs[1]["MIFAL_NO_TEST_FILE"].endswith("no-test-ran.txt")
         assert "MIFAL_SELECTED_TESTS" not in envs[1]
         step = steps(rec, "Run tests")[0]
         assert step.summary.startswith("No test ran near the change: "), step.summary
@@ -689,3 +709,43 @@ def test_the_planner_leaves_an_opt_in_file_out_of_the_near_change_selection(tmp_
     assert p.mode == "narrowed" and p.tests == ["server/tests/test_x.py"]
     only = plan(tmp_path, ["server/tests/e2e/test_ui.py"])
     assert only.mode == "none" and only.note.startswith("No test ran: `server/tests/e2e/test_ui.py` is an opt-in test")
+
+
+def test_a_part_of_the_whole_command_that_ran_no_test_is_named_and_the_others_still_run(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))],
+                 plan_checks={"run-tests.sh": [ran_nothing_result(), "pass"]})
+        original = h.checks.run
+
+        async def spy(req):  # the tolerant command says `server` ran no test, and web passed
+            if req.env.get("MIFAL_NO_TEST_FILE"):
+                Path(req.env["MIFAL_NO_TEST_FILE"]).write_text("server\n")
+            return await original(req)
+
+        h.checks.run = spy  # type: ignore[method-assign]
+        rec = await run(h)
+        step = steps(rec, "Run tests")[0]
+        assert "no test ran in `server`" in step.summary and "whole test command ran instead" in step.summary, step.summary
+        assert step.status != "skipped" and step.summary.endswith(" · ok"), step.summary
+
+    asyncio.run(main())
+
+
+def test_when_every_part_of_the_whole_command_ran_no_test_the_step_is_skipped(tmp_path):
+    async def main() -> None:
+        h = make(tmp_path, [coder(("server/src/app/mod.py", "X = 2\n"))], command=f"(cd server && {PYTEST}) && (cd tools && {PYTEST})",
+                 plan_checks={"run-tests.sh": [ran_nothing_result(), "pass"]})
+        original = h.checks.run
+
+        async def spy(req):
+            if req.env.get("MIFAL_NO_TEST_FILE"):
+                Path(req.env["MIFAL_NO_TEST_FILE"]).write_text("server\ntools\n")
+            return await original(req)
+
+        h.checks.run = spy  # type: ignore[method-assign]
+        rec = await run(h)
+        step = steps(rec, "Run tests")[0]
+        assert step.summary.startswith("No test ran:") and "Tests passed" not in step.summary, step.summary
+        assert step.status == "skipped"
+
+    asyncio.run(main())

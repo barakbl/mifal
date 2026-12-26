@@ -153,6 +153,7 @@ class _TestRun:
     none (pytest's exit code 5) with the reason (#1498)."""
 
     failure: _TestFailure | None = None
+    failed_cmd: Any = None  # the command that failed (the later ones did not run)
     ran: list[Any] = field(default_factory=list)
     nothing: list[tuple[Any, str]] = field(default_factory=list)
 
@@ -1364,7 +1365,17 @@ class MergeStage:
         if not again.ran:
             raise self._tests_failed(failed, " (the second run ran no test)")
         await self._record_test_flakes(ids)
-        return _TestRun(ran=[c for c in commands if all(c is not n for n, _ in run.nothing)], nothing=run.nothing)
+        if not narrowed:  # the whole list ran again, so its result is the real one
+            return again
+        # the failed command passed on its rerun, but the commands after it never ran: run them now, with the same
+        # failure and rerun handling, and count only what really ran (#1498)
+        at = next(i for i, c in enumerate(commands) if c is run.failed_cmd)
+        rest = commands[at + 1:]
+        more = await self._run_with_rerun(rest, base_command, wt, env, timeout_s, running, suffix, quarantined,
+                                          rerun) if rest else _TestRun()
+        ran = [*run.ran, run.failed_cmd, *more.ran]
+        nothing = [*run.nothing, *more.nothing]
+        return _TestRun(ran=[c for c in commands if any(c is r for r in ran)], nothing=nothing)
 
     @staticmethod
     def _tests_failed(failure: _TestFailure, note: str) -> StageFailed:
@@ -1452,6 +1463,7 @@ class MergeStage:
                     continue
                 if result.exit_code != 0:
                     run.failure = _TestFailure(cmd.command, result.exit_code, result.output)
+                    run.failed_cmd = cmd
                     return run
                 run.ran.append(cmd)
         return run
