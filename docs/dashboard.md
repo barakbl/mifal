@@ -307,13 +307,14 @@ question as it was shown, its answers, the reason, what the owner picked first a
 "too early to say".
 
 - **Are the recommendations good?** How often the owner's first pick was mifal's, next to what picking at random would give and
-  next to the old answers from before this change (marked; 41 of 46 on 25 Dec 2026). How often mifal and the assistant changed
+  next to the old answers given with mifal's pick shown first (marked; 41 of 46 on 25 Dec 2026; the manager's answers are not in it). How often mifal and the assistant changed
   the owner's mind, how often the owner kept a different pick, and who differed (only the owner, only mifal, only the
   assistant, all). "Not sure" is never agreed or different.
-- **Are the questions clear?** How many got "not sure" (number, share, per week) and the reasons ("Not given" is its own number),
+- **Are the questions clear?** How many got "not sure" (number, share, per week, each week opens its list) and the reasons ("Not given" is its own number),
   how many were answered in own words, one sentence by code about the most common reason (don't understand: clearer words;
   can't choose: the answers do not show the difference; doesn't matter: the Planner should decide alone), and the old and the new
-  question format (#1474) apart.
+  question format (#1474) apart (questions, not sure, own words, each with its list). A round that is still open counts nowhere
+  and is not served: its first picks are not for an assistant that has not locked its own.
 
 ## Needs you
 

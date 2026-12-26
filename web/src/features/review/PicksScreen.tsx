@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { api, HttpError } from '@/lib/api/client'
 import type { PickQuestion, PickRound } from '@/lib/api/types'
 import { useRepoId } from '@/lib/repo'
+import { cn } from '@/lib/utils'
 import { useInvalidateReview, type ReviewResult } from './hooks'
 
 type Who = 'keep' | 'mifal' | 'assistant'
@@ -61,6 +62,8 @@ export function PicksScreen({ number, ticket, seq, onDone }: { number: number; t
   const notInQuestion = async (q: PickQuestion) => {
     try { await api.postPicks(repo, number, 'not-in-question', { round: data.round, question: q.id }); setMarked((m) => ({ ...m, [q.id]: true })) } catch (e) { toast.error('Could not mark it', { description: e instanceof Error ? e.message : undefined }) }
   }
+  // with several questions nothing is sent until "Send answers": the chosen button shows it (Keep mine by default)
+  const on = (q: PickQuestion, who: Who) => differing.length > 1 && (choice[q.id] ?? 'keep') === who
   const btn = 'min-h-11 w-full flex-1 justify-center whitespace-normal text-center'
   return (
     <div className="space-y-5 p-4 sm:p-5" data-testid="picks-screen">
@@ -95,9 +98,9 @@ export function PicksScreen({ number, ticket, seq, onDone }: { number: number; t
             )}
             {agree && <p className="text-xs text-muted-foreground" data-testid={`picks-same-model-${q.id}`}>mifal and your assistant agree, but both may be the same kind of model, so this is not proof.</p>}
             <div className="flex flex-col gap-2 sm:flex-row" role="group" aria-label="Your final answer">
-              <Button type="button" variant="outline" className={btn} disabled={busy} aria-pressed={choice[q.id] === 'keep'} data-testid={`keep-${q.id}`} onClick={() => pick(q, 'keep')}>Keep mine</Button>
+              <Button type="button" variant="outline" className={cn(btn, on(q, 'keep') && 'bg-accent ring-2 ring-foreground')} disabled={busy} aria-pressed={differing.length > 1 ? on(q, 'keep') : undefined} data-testid={`keep-${q.id}`} onClick={() => pick(q, 'keep')}>Keep mine</Button>
               {targets.map((t) => (
-                <Button key={t.who} type="button" variant="outline" className={btn} disabled={busy} aria-pressed={choice[q.id] === t.who} data-testid={`switch-${t.who}-${q.id}`} onClick={() => pick(q, t.who)}>
+                <Button key={t.who} type="button" variant="outline" className={cn(btn, on(q, t.who) && 'bg-accent ring-2 ring-foreground')} disabled={busy} aria-pressed={differing.length > 1 ? on(q, t.who) : undefined} data-testid={`switch-${t.who}-${q.id}`} onClick={() => pick(q, t.who)}>
                   {many ? `Switch to ${t.label}` : 'Switch'}
                 </Button>
               ))}

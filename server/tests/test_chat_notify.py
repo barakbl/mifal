@@ -947,7 +947,7 @@ def test_answer_first_a_different_pick_gets_a_second_message_with_equal_keep_and
     assert [b.label for r in second.buttons for b in r] == ["Keep mine", "Switch"]
     assert ctx.runtime.index.load("5", 1).status == "waiting" and not sent
     assert "Sent" in env.tap(second.buttons[1][0].data).text
-    assert sent == [["a1"]]
+    assert sent == [["Postgres"]]
 
 
 def test_answer_first_the_same_pick_is_not_a_second_screen(env, ctx):
@@ -955,3 +955,21 @@ def test_answer_first_the_same_pick_is_not_a_second_screen(env, ctx):
     env.push()
     reply = env.tap(env.data_of(env.fake.sent(ALLOWED)[0], "Postgres"))
     assert "mifal picked the same" in reply.text
+
+
+def test_answer_first_a_typed_answer_is_the_first_pick_and_shows_the_picks(env, ctx):
+    _, sent = _blind_question(ctx)
+    env.push()
+    data = env.data_of(env.fake.sent(ALLOWED)[0], "Answer")
+    env.tap(data)
+    confirm = env.say("Something else entirely")
+    reply = env.tap(confirm.buttons[0][0].data)
+    assert "mifal's picks:" in reply.text and "Something else entirely" in reply.text
+    assert [b.label for r in reply.buttons for b in r] == ["Keep mine", "Switch"]
+    rec = ctx.runtime.index.load("5", 1)
+    qp = rec.steps[0].review.picks.questions[0]
+    assert rec.status == "waiting" and qp.first.text == "Something else entirely" and rec.steps[0].review.picks.measured and not sent
+    # on the second screen a typed answer is the final one
+    env.tap(data)
+    env.tap(env.say("Final words").buttons[0][0].data)
+    assert sent == [["Final words"]]

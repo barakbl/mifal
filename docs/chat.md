@@ -162,4 +162,6 @@ For a question with an answer round the first message has no pick, no star and n
 a button per option in the stored order and "Not sure, show me" (the pick comes back as a reply, with three optional reason
 buttons). The first pick is stored, not sent: when a voice differs, a second message lists the picks and the one try to convince
 with equal buttons Keep mine / Switch (Switch to mifal / to your assistant when both differ); when all agree the answer goes at
-once. Callback data stays under 64 bytes.
+once. Callback data stays under 64 bytes. A typed answer (own words) to a single question is the first pick like a button
+(and the final one on the second screen); a reply to several questions is not taken: Telegram says to answer them in mifal,
+where each question has its own pick and its own "not sure".

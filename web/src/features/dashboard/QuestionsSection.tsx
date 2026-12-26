@@ -70,16 +70,23 @@ export function QuestionsSection({ from, to, repos, tz }: Props) {
         <div className="flex flex-col gap-2">
           <Figure c={c.not_sure} of={c.asked} label={`questions got “not sure” (${pct(c.not_sure.share)})`} testid="clarity-not-sure" />
           {c.not_sure.per_week.length > 0 && (
-            <p className="text-xs text-muted-foreground" data-testid="clarity-weeks">Per week: {c.not_sure.per_week.map((w) => `${w.week}: ${w.count}`).join(' · ')}</p>
+            <div className="flex flex-col gap-2" data-testid="clarity-weeks" role="group" aria-label="Not sure, per week">
+              {c.not_sure.per_week.map((w) => <Figure key={w.week} c={w} label={`not sure in ${w.week}`} testid={`clarity-week-${w.week}`} />)}
+            </div>
           )}
           <Figure c={c.reasons.unclear} label="I don’t understand the question" testid="clarity-unclear" />
           <Figure c={c.reasons.cant_choose} label="I understand it, but can’t choose" testid="clarity-cant-choose" />
           <Figure c={c.reasons.dont_care} label="It doesn’t matter to me" testid="clarity-dont-care" />
           <Figure c={c.reasons.not_given} label="Not given" testid="clarity-not-given" />
           <Figure c={c.own_words} label="answered in own words (the offered answers may not have fit)" testid="clarity-own-words" />
-          <p className="text-xs text-muted-foreground" data-testid="clarity-shapes">
-            Old format: {c.by_shape.old.questions} questions, {c.by_shape.old.not_sure} not sure, {c.by_shape.old.own_words} own words · New format (#1474): {c.by_shape.new.questions} questions, {c.by_shape.new.not_sure} not sure, {c.by_shape.new.own_words} own words
-          </p>
+          {(['old', 'new'] as const).map((shape) => (
+            <div key={shape} className="flex flex-col gap-2" data-testid={`clarity-shape-${shape}`} role="group" aria-label={shape === 'old' ? 'Old format' : 'New format (#1474)'}>
+              <p className="text-xs font-medium text-muted-foreground">{shape === 'old' ? 'Old format' : 'New format (#1474)'}</p>
+              <Figure c={c.by_shape[shape].questions} label="questions" testid={`clarity-shape-${shape}-questions`} />
+              <Figure c={c.by_shape[shape].not_sure} label="not sure" testid={`clarity-shape-${shape}-not-sure`} />
+              <Figure c={c.by_shape[shape].own_words} label="own words" testid={`clarity-shape-${shape}-own-words`} />
+            </div>
+          ))}
         </div>
       </PanelShell>
     </div>

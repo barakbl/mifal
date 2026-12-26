@@ -1491,7 +1491,10 @@ def issue_answer(
         return
     if rnd is not None and rnd["state"] != "sent" and (not final or rnd["state"] == "compare"):
         ids = [q["id"] for q in rnd["questions"]]
-        picks = [{"question": qid, "text": a} for qid, a in zip(ids, answer or []) if a.strip()]
+        from . import ticket_questions
+
+        # "" leaves a question of the ticket (#1128) unanswered on purpose: stored as skipped, so the round can finish
+        picks = [{"question": qid, "text": a} for qid, a in zip(ids, answer or []) if a.strip() or ticket_questions.is_ticket_id(qid)]
         if final:  # the final picks after the second screen; no -a = keep the first ones
             v = _round_post(client, number, "final", {"round": rnd["round"], "picks": picks, "note": note})
             return _print_round(v, "Sent the final answers.")

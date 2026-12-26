@@ -161,6 +161,18 @@ class StubRuntime:
         self._maybe_raise("recheck_design")
         return 2
 
+    def picks_review(self, number: int) -> tuple[Any, Any]:
+        """Same contract as `Engine.picks_review`: NotWaiting, or LookupError when the question has no answer round."""
+        from mifal.runtime.engine import NotWaiting
+
+        record = self.index.latest_for_issue(number)
+        step = next((s for s in (record.steps if record else []) if s.status == "waiting" and s.review is not None), None)
+        if record is None or record.status != "waiting" or step is None:
+            raise NotWaiting(number)
+        if step.review.picks is None:
+            raise LookupError("this question has no answer round")
+        return record, step
+
     def _summary(self, ticket: str) -> RunSummary:
         return RunSummary(
             ticket=ticket, seq=1, kind="issue", status="queued", workflow_id=next(iter(self.active), None), issue=None,

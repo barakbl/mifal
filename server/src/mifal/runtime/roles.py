@@ -13,6 +13,7 @@ import yaml
 from pydantic import BaseModel
 
 from .. import autonomy_plan as autonomy_mod
+from .. import blind_pick
 from .. import question_shape
 from .. import ticket_questions
 from ..agents import AgentMeta
@@ -515,6 +516,8 @@ def _questions_md(review: StepReview) -> str:
     if not review.question_items:
         return "\n".join(f"{i}. {q.strip()}" for i, q in enumerate(review.questions, 1))
     blind = review.picks is not None and review.picks.state != "sent"  # #1473: no pick in the comment or in output.md
+    if blind:  # the options in the round's random order, not the Planner's (which often puts the recommended one first)
+        review = blind_pick.redact_review(review, False) or review
     lines: list[str] = []
     for i, q in enumerate(review.question_items, 1):
         if question_shape.is_shaped(q):  # #1474: the parts in their order, indented under the number

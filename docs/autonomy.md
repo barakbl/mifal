@@ -165,6 +165,14 @@ pick (`nothing`, `mifal_pick`, or `not_known`), and the times. Code: `blind_pick
   `mifal issue pick N --ask-again "<fact>"`: the question is asked again with the fact in it; the earlier round is kept,
   marked "not counted, a fact was missing". The second screen's "This wasn't in the question" takes a round out of the
   numbers too.
+- **After `--ask-again`** the owner's new first pick is stored as seen `mifal_pick` when the owner had already seen mifal's pick
+  (a first pick or "not sure" in the old round): it is left out of the agreement numbers. The assistant may lock once more
+  for that question only (its other locks stay); `seen_assistant` says `mifal_pick` when it locks after mifal's pick was shown
+  (after `--not-sure`): such a pick is shown, but left out of "who differed".
+- **What the page and the run files show while the pick is hidden.** The Planner step's own text (`output.md`, its prompt, logs,
+  blobs and trace) is served as "[hidden until you have made your pick]", its options come in the round's order, and the
+  manager's card on the waiting question has no recommended option, no answer text and no reason (the stored decision is not
+  touched). A question of the ticket (#1128) can be left empty: it is stored as skipped and counted nowhere.
 - **Honest-client rule.** The API has no login. A read that does not send `X-Mifal-Client: page` (only the web page does) does
   not get the owner's first picks, or mifal's pick, while the assistant has neither locked nor said `--no-pick`. Any local
   process can send the header or read `run.json`, so a lock stops a pick from being bent by *this* answer; it does not make it

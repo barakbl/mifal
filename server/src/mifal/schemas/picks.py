@@ -21,6 +21,7 @@ class Pick(BaseModel):
     question: str
     option: str | None = None
     text: str | None = None
+    skipped: bool = False  # a question of the ticket (#1128) left empty on purpose: done, with no answer, counted nowhere
 
 
 class Voice(BaseModel):
@@ -47,6 +48,9 @@ class QuestionPicks(BaseModel):
     seen_first: Seen = "nothing"  # what the owner had seen when the first pick was made
     seen_assistant: Seen = "nothing"  # what the assistant had seen when it locked: nothing, or not known
     not_counted: NotCounted | None = None
+    #: asked again after a missing fact (the assistant may lock once more for it) and the owner had seen mifal's pick before
+    reasked: bool = False
+    saw_mifal: bool = False
     changed_by: Literal["mifal", "assistant"] | None = None  # whose pick the owner switched to
     #: the question as shown: "old" (before #1474) or "new"; counted apart on the Dashboard
     shape: Literal["old", "new"] = "new"

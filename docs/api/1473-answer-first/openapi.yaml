@@ -8,7 +8,7 @@ components:
     Error:
       type: object
       required: [detail]
-      properties: {detail: {type: string}, reason: {type: string}}
+      properties: {detail: {type: string}, reason: {type: string, description: 'stale_round, first_set, locked, sent, not_comparing, no_round, not_waiting, refused, agent_refused, bad_pick, bad_reason, no_question'}}
       example: {detail: 'error: this round changed. next: reload', reason: stale_round}
     Pick:
       type: object
@@ -17,6 +17,7 @@ components:
         question: {type: string}
         option: {type: [string, 'null']}
         text: {type: [string, 'null'], description: own words}
+        skipped: {type: boolean, description: 'a question of the ticket left empty on purpose'}
       example: {question: q1, option: a}
     Voice:
       type: object
@@ -30,6 +31,9 @@ components:
       type: object
       required: [round, state, questions]
       properties:
+        assistant_state: {type: string, enum: [open, locked, none]}
+        measured: {type: boolean, description: 'false: answered in one step (a script, a GitHub reply, the manager)'}
+        earlier: {type: array, description: 'questions asked again, kept and not counted', items: {type: object, properties: {id: {type: string}, not_counted: {type: [string, 'null']}}}}
         round: {type: integer}
         state: {type: string, enum: [first, compare, sent]}
         questions:
@@ -39,6 +43,10 @@ components:
             required: [id, order]
             properties:
               id: {type: string}
+              question: {type: string}
+              options: {type: array, description: 'in the stored order', items: {type: object, properties: {id: {type: string}, label: {type: string}, you_get: {type: string}, catch: {type: string}}}}
+              differs: {type: boolean, description: 'some counted voice picked another answer than the first pick'}
+              owner_you_get: {type: string}
               order: {type: array, items: {type: string}}
               first: {oneOf: [{$ref: '#/components/schemas/Pick'}, {type: 'null'}]}
               final: {oneOf: [{$ref: '#/components/schemas/Pick'}, {type: 'null'}]}
@@ -60,27 +68,30 @@ components:
     Round:
       description: the round, redacted for this caller
       content: {application/json: {schema: {$ref: '#/components/schemas/Round'}}}
+    Invalid:
+      description: 'bad_pick, bad_reason or no_question: the pick does not fit the question'
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Stale:
-      description: stale round, locked pick, or the run does not wait
+      description: 'stale round (stale_round), a locked or already given pick (locked, first_set), sent, not_comparing, no_round, not_waiting or refused'
       content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
     Refused:
       description: agent_refused
-      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: a mifal agent cannot answer. next: ask the person', reason: agent_refused}}}
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {detail: 'error: a mifal agent cannot pick or answer. next: ask the person', reason: agent_refused}}}
 paths:
   /api/issues/{number}/review/picks:
     parameters: [{$ref: '#/components/parameters/Number'}, {$ref: '#/components/parameters/Client'}]
     get:
-      responses: {'200': {$ref: '#/components/responses/Round'}, '409': {$ref: '#/components/responses/Stale'}}
+      responses: {'200': {$ref: '#/components/responses/Round'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
   /api/issues/{number}/review/picks/first:
     parameters: [{$ref: '#/components/parameters/Number'}, {$ref: '#/components/parameters/Client'}]
     post:
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PicksBody'}}}}
-      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}}
+      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
   /api/issues/{number}/review/picks/final:
     parameters: [{$ref: '#/components/parameters/Number'}, {$ref: '#/components/parameters/Client'}]
     post:
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/PicksBody'}}}}
-      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}}
+      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
   /api/issues/{number}/review/picks/reveal:
     parameters: [{$ref: '#/components/parameters/Number'}, {$ref: '#/components/parameters/Client'}]
     post:
@@ -94,7 +105,7 @@ paths:
               required: [round, question]
               properties: {round: {type: integer}, question: {type: string}, reason: {type: [string, 'null'], enum: [unclear, cant_choose, dont_care, null]}}
             example: {round: 1, question: q1, reason: cant_choose}
-      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}}
+      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
   /api/issues/{number}/review/picks/assistant:
     parameters: [{$ref: '#/components/parameters/Number'}]
     post:
@@ -116,7 +127,7 @@ paths:
                     required: [question, option, why]
                     properties: {question: {type: string}, option: {type: string}, why: {type: string}, catches: {type: object, additionalProperties: {type: string}}}
             example: {round: 1, picks: [{question: q1, option: a, why: 'It can be undone.', catches: {b: 'Needs a migration.'}}]}
-      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}}
+      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
   /api/issues/{number}/review/picks/not-in-question:
     parameters: [{$ref: '#/components/parameters/Number'}, {$ref: '#/components/parameters/Client'}]
     post:
@@ -126,7 +137,7 @@ paths:
           application/json:
             schema: {type: object, required: [round, question], properties: {round: {type: integer}, question: {type: string}}}
             example: {round: 1, question: q1}
-      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}}
+      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
   /api/issues/{number}/review/picks/ask-again:
     parameters: [{$ref: '#/components/parameters/Number'}]
     post:
@@ -136,7 +147,7 @@ paths:
           application/json:
             schema: {type: object, required: [round, question, fact], properties: {round: {type: integer}, question: {type: string}, fact: {type: string}}}
             example: {round: 1, question: q1, fact: 'Ticket 12 waits for this one.'}
-      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}}
+      responses: {'200': {$ref: '#/components/responses/Round'}, '403': {$ref: '#/components/responses/Refused'}, '409': {$ref: '#/components/responses/Stale'}, '422': {$ref: '#/components/responses/Invalid'}}
   /api/dashboard/questions:
     get:
       responses:

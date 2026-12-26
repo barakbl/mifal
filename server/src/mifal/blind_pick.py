@@ -20,7 +20,7 @@ import secrets
 from datetime import datetime
 from typing import Any
 
-from . import question_shape
+from . import question_shape, ticket_questions
 from .schemas import (
     AnswerRound, PlannerQuestion, Pick, PickReason, QuestionPicks, StepReview, Voice,
 )
@@ -135,6 +135,27 @@ def redact_decisions(decisions: list[Any], hide: set[str]) -> list[Any]:
     ]
 
 
+def round_open(record: Any) -> bool:
+    """A run that waits at a question whose answer round is still open: the recommendation is not for anyone yet."""
+    return any(active(getattr(s, "review", None)) for s in getattr(record, "steps", []) or [])
+
+
+def manager_data(data: dict[str, Any], summary: str, record: Any) -> dict[str, Any]:
+    """The manager's decision as it is served (the Inbox card, Telegram, the manager chat) while the run waits at an open
+    round: no recommended option, and the `answer` options say nothing of the answer (no label, reason or draft); the analysis
+    is the plain summary of the problem. The stored decision stays as it is, so the manager's ledger still works (#1473)."""
+    if not round_open(record):
+        return data
+    options = []
+    for o in data.get("options") or []:
+        if isinstance(o, dict) and o.get("action") in ("answer", "draft_answer"):
+            o = {k: v for k, v in o.items() if k not in ("why", "note", "good", "bad", "ugly", "draft")}
+            o["label"] = "Answer the question"
+            o["params"] = {k: v for k, v in (o.get("params") or {}).items() if k != "text"}
+        options.append(o)
+    return {**data, "options": options, "recommended": None, "analysis": summary}
+
+
 def hidden_in_record(record: Any, page: bool) -> set[str]:
     """The hidden question ids over every review step of a run."""
     out: set[str] = set()
@@ -152,14 +173,26 @@ def redact_record(record: Any, page: bool) -> Any:
     return record.model_copy(update={"steps": new})
 
 
-def redact_planner(out: Any, hide: set[str]) -> Any:
-    """A PlannerOutput without the pick of a hidden question (and the choice of the decision it asks about)."""
+def orders_in_record(record: Any) -> dict[str, list[str]]:
+    """question id -> the option order shown, over every review step of a run that has an answer round."""
+    out: dict[str, list[str]] = {}
+    for s in getattr(record, "steps", []) or []:
+        rv = getattr(s, "review", None)
+        if rv is not None and rv.picks is not None:
+            out.update({qp.id: list(qp.order) for qp in rv.picks.questions if qp.order})
+    return out
+
+
+def redact_planner(out: Any, hide: set[str], orders: dict[str, list[str]] | None = None) -> Any:
+    """A PlannerOutput without the pick of a hidden question (and the choice of the decision it asks about), its options
+    in the order the round shows them (the Planner's own order often puts the recommended one first)."""
     if out is None or not hide:
         return out
-    qs = [
-        q.model_copy(update={"recommended": None, "recommended_why": "", "recommended_facts": []}) if getattr(q, "id", "") in hide else q
-        for q in getattr(out, "questions", [])
-    ]
+    qs = []
+    for q in getattr(out, "questions", []):
+        if getattr(q, "id", "") in hide:
+            q = redact_question(q, QuestionPicks(id=q.id, order=(orders or {}).get(q.id, [])), True)
+        qs.append(q)
     return out.model_copy(update={"questions": qs, "decisions": redact_decisions(list(getattr(out, "decisions", [])), hide)})
 
 
@@ -192,9 +225,15 @@ def normalize(q: PlannerQuestion, option: str | None, text: str | None) -> Pick:
     raise _err("bad_pick", f"no pick for {q.id}", "give an answer or your own words", 422)
 
 
-def answer_of(p: Pick | None) -> str:
-    """The text the run gets for a pick: an option id, or the owner's own words."""
-    return "" if p is None else (p.option or p.text or "")
+def answer_of(p: Pick | None, q: PlannerQuestion | None = None) -> str:
+    """The text the run and every reader of `review.answers` get for a pick: the option's label (what the page and Telegram
+    always sent), or the owner's own words. Without the question, the option id."""
+    if p is None or p.skipped:
+        return ""
+    if p.option:
+        o = next((o for o in q.options if o.id == p.option), None) if q is not None else None
+        return o.label.strip() if o is not None else p.option
+    return p.text or ""
 
 
 def _rec_id(q: PlannerQuestion) -> str | None:
@@ -226,15 +265,18 @@ def put_first(review: StepReview, round_no: int, picks: list[tuple[str, str | No
     staged: list[tuple[QuestionPicks, Pick]] = []
     for qid, option, text in picks:
         qp = _find(rnd, qid)
-        pick = normalize(_item(review, qid), option, text)
+        if option is None and text is not None and not text.strip() and ticket_questions.is_ticket_id(qid):
+            pick = Pick(question=qid, skipped=True)  # #1128: a question of the ticket may be left empty
+        else:
+            pick = normalize(_item(review, qid), option, text)
         if qp.first is not None:
-            if (qp.first.option, qp.first.text) != (pick.option, pick.text):
+            if (qp.first.option, qp.first.text, qp.first.skipped) != (pick.option, pick.text, pick.skipped):
                 raise _err("first_set", f"{qid} already has a first pick", "reload the question")
             continue
         staged.append((qp, pick))
     for qp, pick in staged:
         qp.first, qp.first_at = pick, now
-        qp.seen_first = "mifal_pick" if qp.not_sure else seen  # type: ignore[assignment]
+        qp.seen_first = "mifal_pick" if qp.not_sure or qp.saw_mifal else seen  # type: ignore[assignment]
     rnd.source = source  # type: ignore[assignment]
     return advance(review, now)
 
@@ -267,7 +309,9 @@ def _voices(review: StepReview, qp: QuestionPicks) -> list[tuple[str, str | None
 
 def differing(review: StepReview, qp: QuestionPicks) -> bool:
     """Some voice picked another answer than the owner's first (own words are always another)."""
-    if qp.first is None:
+    if qp.first is None or qp.first.skipped:
+        return False
+    if _rec_id(_item(review, qp.id)) is None:  # a question without a recommendation has no second screen
         return False
     return any(opt != qp.first.option for _, opt in _voices(review, qp))
 
@@ -296,7 +340,11 @@ def lock_assistant(review: StepReview, round_no: int, picks: list[dict[str, Any]
     _check_round(rnd, round_no)
     if rnd.state == "sent":
         raise _err("sent", "this question was answered", "read the run")
-    if rnd.assistant_state != "open":
+    reopened = rnd.assistant_state != "open"
+    if reopened and (no_pick or not picks or any(
+        not (qp := _by_id(rnd).get(str(p.get("question", "")))) or not qp.reasked or qp.assistant is not None or qp.first is not None
+        for p in picks
+    )):  # after "ask again" only the re-asked question may get its own lock; every other lock stays as it is
         raise _err("locked", "the assistant's picks are locked and cannot be changed", "go on with the answers")
     if no_pick:
         rnd.assistant_state = "none"
@@ -315,7 +363,7 @@ def lock_assistant(review: StepReview, round_no: int, picks: list[dict[str, Any]
         staged.append((qp, Voice(option=pick.option, why=why, catches=catches, locked_at=now, late=qp.first is not None)))
     for qp, v in staged:
         qp.assistant = v
-        qp.seen_assistant = "nothing" if not v.late else "not_known"
+        qp.seen_assistant = "not_known" if v.late else ("mifal_pick" if qp.not_sure or qp.saw_mifal else "nothing")  # type: ignore[assignment]
     rnd.assistant_state = "locked"
 
 
@@ -325,7 +373,7 @@ def put_final(review: StepReview, round_no: int, picks: list[tuple[str, str | No
     _check_round(rnd, round_no)
     if rnd.state != "compare":
         raise _err("not_comparing", "there is nothing to decide yet" if rnd.state == "first" else "this question was answered", "answer the questions first" if rnd.state == "first" else "read the run")
-    given = {qid: normalize(_item(review, qid), opt, txt) for qid, opt, txt in picks if _find(rnd, qid)}
+    given = {qid: normalize(_item(review, qid), opt, txt) for qid, opt, txt in picks if _find(rnd, qid) and (opt or (txt or "").strip())}  # an empty one keeps the first pick
     for qp in rnd.questions:
         qp.final = given.get(qp.id, qp.first)
         qp.final_at = now
@@ -347,7 +395,7 @@ def answers(review: StepReview) -> list[str]:
     """What the run gets: exactly the final picks, in the order of the questions (whatever order was shown)."""
     rnd = _need(review)
     by = _by_id(rnd)
-    return [answer_of(by[q.id].final) if q.id in by else "" for q in review.question_items]
+    return [answer_of(by[q.id].final, q) if q.id in by else "" for q in review.question_items]
 
 
 def not_in_question(review: StepReview, round_no: int, qid: str) -> None:
@@ -376,7 +424,8 @@ def ask_again(review: StepReview, round_no: int, qid: str, fact: str, now: str) 
     q = _item(review, qid)
     q.what = f"{q.what.strip()} New fact: {fact}".strip()
     q.recommended_facts = []
-    fresh = QuestionPicks(id=qid, order=qp.order, shape=qp.shape)
+    # the owner may have seen mifal's pick already (a first pick, or "not sure"): the new first pick is then anchored, not blind
+    fresh = QuestionPicks(id=qid, order=qp.order, shape=qp.shape, reasked=True, saw_mifal=qp.saw_mifal or qp.not_sure or qp.first is not None)
     rnd.questions[rnd.questions.index(qp)] = fresh
     rnd.round += 1
     rnd.state = "first"
@@ -390,22 +439,25 @@ def mark_unmeasured(review: StepReview, answers_: list[str], source: str, now: s
     rnd.measured, rnd.state, rnd.source = False, "sent", source  # type: ignore[assignment]
     for i, q in enumerate(review.question_items):
         qp = _by_id(rnd).get(q.id)
+        if qp is None:
+            continue
+        if qp.first is None:
+            qp.seen_first = "not_known"  # a GitHub reply: nobody can tell what the writer had seen
         a = answers_[i].strip() if i < len(answers_) else ""
-        if qp is None or not a:
+        if not a:
             continue
         try:
             pick = normalize(q, None, a)
         except PickError:
             continue
         qp.final, qp.final_at = pick, now
-        qp.seen_first = "not_known"
 
 
 # ---- what is served --------------------------------------------------------------------------------------------
 
 
 def _pick_json(p: Pick | None) -> dict[str, Any] | None:
-    return None if p is None else {"question": p.question, "option": p.option, "text": p.text}
+    return None if p is None else {"question": p.question, "option": p.option, "text": p.text, "skipped": p.skipped}
 
 
 def view(review: StepReview, page: bool, *, show_mifal: bool | str = False) -> dict[str, Any]:
@@ -462,43 +514,6 @@ def reason_text(r: PickReason | str | None) -> str:
     return {"unclear": "I don't understand the question", "cant_choose": "I understand it, but can't choose", "dont_care": "It doesn't matter to me"}.get(r or "", "Not given")
 
 
-def redact_json_text(name: str, text: str, hide: set[str], review_page: bool | None = None) -> str:
-    """A step file served as it is on disk, without the pick of a hidden question: `planner.json`, `decisions.json`,
-    `review.json`. A file that is not what it should be is served unchanged (nothing to hide in it)."""
-    import json
-
-    try:
-        if name == "review.json" and review_page is not None:
-            review = StepReview.model_validate_json(text)
-            red = redact_review(review, review_page)
-            return text if red is review else red.model_dump_json(indent=1)
-        if not hide:
-            return text
-        data = json.loads(text)
-    except ValueError:
-        return text
-    blank = {"recommended": None, "recommended_why": "", "recommended_facts": []}
-    if name == "planner.json" and isinstance(data, dict):
-        for q in data.get("questions") or []:
-            if isinstance(q, dict) and q.get("id") in hide:
-                q.update(blank)
-        data["decisions"] = _blank_decisions(data.get("decisions"), hide)
-    elif name == "decisions.json":
-        data = _blank_decisions(data, hide)
-    else:
-        return text
-    return json.dumps(data, indent=1, ensure_ascii=False)
-
-
-def _blank_decisions(items: Any, hide: set[str]) -> Any:
-    if not isinstance(items, list):
-        return items
-    return [
-        {**d, "choice": "", "reason": "", "alternatives": []} if isinstance(d, dict) and d.get("id") in hide else d
-        for d in items
-    ]
-
-
 HIDDEN_TEXT = "[hidden until you have made your pick]"
 
 
@@ -538,6 +553,8 @@ def lines_of_view(v: dict[str, Any], *, only_differing: bool = True) -> list[str
         if not qv["differs"] and only_differing:
             if mifal is not None:
                 lines.append(f"{qv['id']}: mifal picked the same ({mine}).")
+            elif asst is not None and not asst["late"]:  # no recommendation, so no second screen: the assistant's pick is a note
+                lines.append(f"{qv['id']}: your assistant picked {_label(qv, {'option': asst['option']})} (locked at {hhmm(asst['locked_at'])}, before your answer).")
             continue
         lines.append(f"{qv['id']}: {qv['question']}")
         lines.append(f"  You picked: {mine}" + (" (after \"not sure\")" if qv["not_sure"] else ""))

@@ -87,7 +87,9 @@ def test_each_reason_gives_its_sentence_under_20_nothing():
 
 def test_old_and_new_format_are_counted_apart():
     c = dq.compute(many(2, opt="a", shaped=False) + many(3, opt="a", shaped=True, not_sure=True))["clarity"]
-    assert c["by_shape"]["old"]["questions"] == 2 and c["by_shape"]["new"] == {"questions": 3, "not_sure": 3, "own_words": 0}
+    assert c["by_shape"]["old"]["questions"]["count"] == 2
+    assert {k: v["count"] for k, v in c["by_shape"]["new"].items()} == {"questions": 3, "not_sure": 3, "own_words": 0}
+    assert len(c["by_shape"]["new"]["not_sure"]["items"]) == 3 and c["not_sure"]["per_week"][0]["count"] == 3 and len(c["not_sure"]["per_week"][0]["items"]) == 3
 
 
 def test_not_measured_and_not_counted_rounds_are_left_out_of_both_blocks():
@@ -98,9 +100,10 @@ def test_not_measured_and_not_counted_rounds_are_left_out_of_both_blocks():
     r.picks = blind_pick.start_round(r, NOW, random.Random(1))
     blind_pick.put_first(r, 1, [("q1", "b", None)], NOW)
     blind_pick.ask_again(r, 1, "q1", "A new fact.", NOW)
+    blind_pick.put_first(r, 2, [("q1", "a", None)], NOW)
     asked_again = ("o/r", "1", 1, r)
     out = dq.compute([one_step, marked, asked_again])
-    assert out["recommendations"]["measured"] == 0 and out["clarity"]["asked"] == 0
+    assert out["recommendations"]["measured"] == 0 and out["clarity"]["asked"] == 1  # the new round of the question asked again is asked, anchored by what the owner saw
     assert out["recommendations"]["not_counted"]["count"] == 2  # the marked one and the earlier round of the one asked again; the one-step answer is simply not measured
     assert {i["why"] for i in out["recommendations"]["not_counted"]["items"]} == {"not_in_question", "missing_fact"}
 
@@ -113,3 +116,30 @@ def test_the_old_answers_are_the_marked_before_group():
     out = dq.compute([("o/r", "1", 1, x) for x in (old, old2, words)])
     assert out["recommendations"]["before"]["count"] == 1 and out["recommendations"]["before"]["total"] == 3
     assert out["recommendations"]["measured"] == 0 and out["clarity"]["own_words"]["count"] == 1
+
+
+def test_an_open_round_moves_no_number_and_shows_no_first_pick():
+    for state_of in ("first", "compare"):
+        r = done("b")[3]
+        r.picks.state = state_of
+        r.picks.questions[0].not_counted = "not_in_question"
+        r.picks.earlier.append(r.picks.questions[0].model_copy(update={"not_counted": "missing_fact"}))
+        out = dq.compute([("o/r", "1", 1, r)])
+        assert out["recommendations"]["measured"] == 0 and out["clarity"]["asked"] == 0
+        assert out["recommendations"]["not_counted"]["count"] == 0, state_of
+
+
+def test_the_managers_answers_are_not_in_the_before_group():
+    item = q("q1", rec="a")
+    mine = StepReview(kind="questions", questions=["x"], question_items=[item], answers=["a"], answered_at=NOW, answer_source="ui")
+    auto = StepReview(kind="questions", questions=["x"], question_items=[item], answers=["a"], answered_at=NOW, answer_source="manager")
+    out = dq.compute([("o/r", "1", 1, x) for x in (mine, auto)])
+    assert out["recommendations"]["before"]["total"] == 1
+
+
+def test_an_assistant_pick_made_after_mifals_pick_was_shown_is_not_counted():
+    r = StepReview(kind="questions", questions=["x"], question_items=[q("q1", rec="a")], answered_at=NOW)
+    r.picks = blind_pick.start_round(r, NOW, random.Random(1))
+    blind_pick.reveal(r, 1, "q1", None, NOW)
+    blind_pick.lock_assistant(r, 1, [{"question": "q1", "option": "c", "why": "w"}], False, NOW)
+    assert r.picks.questions[0].seen_assistant == "mifal_pick"

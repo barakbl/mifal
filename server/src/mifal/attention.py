@@ -826,6 +826,8 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
     for row in rows:
         event = store.get_event(ctx.engine, row.last_decision_id)
         data = store.data_of(event) if event is not None else {}
+        if row.kind in REVIEW_KINDS and row.ticket is not None and ctx.runtime is not None:  # #1473: no recommendation before the owner's pick
+            data = blind_pick.manager_data(data, row.summary, ctx.runtime.index.latest_for_issue(row.ticket))
         options = data.get("options")
         if row.kind == store.DIGEST_KIND:  # the daily digest: only text, the owner dismisses it
             keys.add(row.key)

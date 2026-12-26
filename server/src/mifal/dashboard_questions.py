@@ -71,7 +71,7 @@ def _item(repo: str, ticket: str, seq: int, q: PlannerQuestion, first: str, fina
 
 
 def _label(q: PlannerQuestion, pick: Any) -> str:
-    if pick is None:
+    if pick is None or pick.skipped:
         return ""
     if pick.option:
         o = next((o for o in q.options if o.id == pick.option), None)
@@ -116,16 +116,16 @@ def compute(reviews: list[tuple[str, str, int, StepReview]]) -> dict[str, Any]:
     not_sure: list[dict] = []
     reasons: dict[str, list[dict]] = {r: [] for r in (*REASONS, "not_given")}
     own_words: list[dict] = []
-    weeks: Counter[str] = Counter()
-    total_by_shape = {"old": 0, "new": 0}
-    sure_by_shape = {"old": 0, "new": 0}
-    own_by_shape = {"old": 0, "new": 0}
+    weeks: dict[str, list[dict]] = {}
+    total_by_shape: dict[str, list[dict]] = {"old": [], "new": []}
+    sure_by_shape: dict[str, list[dict]] = {"old": [], "new": []}
+    own_by_shape: dict[str, list[dict]] = {"old": [], "new": []}
     asked = 0
     for repo, ticket, seq, review in reviews:
         rnd = review.picks
         items = {q.id: q for q in review.question_items}
         if rnd is None:  # from before this change: the owner's answer against the recommended one
-            if not review.answered_at:
+            if not review.answered_at or review.answer_source == "manager":  # the owner's own answers only
                 continue
             for i, q in enumerate(review.question_items):
                 a = review.answers[i] if i < len(review.answers) else ""
@@ -135,10 +135,13 @@ def compute(reviews: list[tuple[str, str, int, StepReview]]) -> dict[str, Any]:
                     before_total += 1
                     before_agreed += 1 if agreed else 0
                 if a.strip():
-                    total_by_shape[shape] += 1
+                    it = _item(repo, ticket, seq, q, a, a, None)
+                    total_by_shape[shape].append(it)
                     if _own_words(q, a):
-                        own_by_shape[shape] += 1
-                        own_words.append(_item(repo, ticket, seq, q, a, a, None))
+                        own_by_shape[shape].append(it)
+                        own_words.append(it)
+            continue
+        if rnd.state != "sent":  # an open round holds first picks an assistant may not read yet, and moves no number
             continue
         for e in rnd.earlier:
             if e.id in items:
@@ -150,20 +153,20 @@ def compute(reviews: list[tuple[str, str, int, StepReview]]) -> dict[str, Any]:
             if qp.not_counted:
                 not_counted.append(_item(repo, ticket, seq, q, _label(q, qp.first), _label(q, qp.final), qp.reason, {"why": qp.not_counted}))
                 continue
-            if not rnd.measured or qp.first is None:
+            if not rnd.measured or qp.first is None or qp.first.skipped:
                 continue
             asked += 1
             shape = qp.shape
-            total_by_shape[shape] += 1
             first, final = _label(q, qp.first), _label(q, qp.final)
             it = _item(repo, ticket, seq, q, first, final, qp.reason)
+            total_by_shape[shape].append(it)
             if qp.first.text:
                 own_words.append(it)
-                own_by_shape[shape] += 1
+                own_by_shape[shape].append(it)
             if qp.not_sure:
                 not_sure.append(it)
-                sure_by_shape[shape] += 1
-                weeks[_week(rnd.started_at)] += 1
+                sure_by_shape[shape].append(it)
+                weeks.setdefault(_week(rnd.started_at), []).append(it)
                 reasons[qp.reason or "not_given"].append(it)
                 continue
             rec = question_shape.recommended_option(q)
@@ -174,7 +177,8 @@ def compute(reviews: list[tuple[str, str, int, StepReview]]) -> dict[str, Any]:
             agreed = qp.first.option == rec.id
             if agreed:
                 same.append(it)
-            a = qp.assistant if qp.assistant is not None and not qp.assistant.late else None
+            # a pick the assistant made after it had seen mifal's pick is anchored: shown, never counted
+            a = qp.assistant if qp.assistant is not None and not qp.assistant.late and qp.seen_assistant == "nothing" else None
             if qp.changed_by in changed:
                 changed[qp.changed_by].append(it)  # type: ignore[index]
             elif qp.final is not None and (qp.final.option, qp.final.text) == (qp.first.option, qp.first.text) and (not agreed or (a and a.option != qp.first.option)):
@@ -194,7 +198,7 @@ def compute(reviews: list[tuple[str, str, int, StepReview]]) -> dict[str, Any]:
     recs = {
         "too_early": measured < MIN_QUESTIONS, "measured": measured, "same_as_mifal": _wrap(same),
         "random_share": round(random_sum / measured, 3) if measured else None,
-        "before": {"count": before_agreed, "total": before_total, "marked": "before this change"},
+        "before": {"count": before_agreed, "total": before_total, "marked": "answered with mifal's pick shown first"},
         "mifal_changed_mind": _wrap(changed["mifal"]), "assistant_changed_mind": _wrap(changed["assistant"]),
         "kept_different": _wrap(kept_diff), "who_differed": {k: _wrap(v) for k, v in who.items()},
         "not_counted": _wrap(not_counted),
@@ -205,10 +209,10 @@ def compute(reviews: list[tuple[str, str, int, StepReview]]) -> dict[str, Any]:
     sentence = "too early to say" if too_early else (_SENTENCES[top[0][0]] if top else "No reason was given yet.")
     clarity = {
         "too_early": too_early, "asked": asked,
-        "not_sure": {**_wrap(not_sure), "share": round(len(not_sure) / asked, 3) if asked else None, "per_week": [{"week": w, "count": n} for w, n in sorted(weeks.items()) if w]},
+        "not_sure": {**_wrap(not_sure), "share": round(len(not_sure) / asked, 3) if asked else None, "per_week": [{"week": w, **_wrap(v)} for w, v in sorted(weeks.items()) if w]},
         "reasons": {r: _wrap(v) for r, v in reasons.items()}, "own_words": _wrap(own_words),
         "sentence": sentence, "not_counted": _wrap(not_counted),
-        "by_shape": {s: {"questions": total_by_shape[s], "not_sure": sure_by_shape[s], "own_words": own_by_shape[s]} for s in ("old", "new")},
+        "by_shape": {s: {"questions": _wrap(total_by_shape[s]), "not_sure": _wrap(sure_by_shape[s]), "own_words": _wrap(own_by_shape[s])} for s in ("old", "new")},
     }
     return {"recommendations": recs, "clarity": clarity}
 

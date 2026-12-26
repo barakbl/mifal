@@ -719,11 +719,43 @@ async def _answer_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int,
             return "Not done: that option is no longer offered."
     except blind_pick.PickError as exc:
         return f"Not done: {exc}"
+    return _picks_tail(ctx, item, number)
+
+
+def _picks_tail(ctx: Any, item: AttentionItem, number: int) -> str | Reply:
+    """After a first pick: "sent" when nobody differed, else the second message with the picks."""
     try:
         after = blind_pick.redact_review(ctx.runtime.picks_review(number)[1].review, True)
     except (NotWaiting, LookupError):
         return "Sent your answers: mifal picked the same."
     return _picks_reply(item, after)
+
+
+async def _answer_text_by_picks(hub: Hub, ctx: Any, item: AttentionItem, number: int, text: str) -> str | Reply | None:
+    """A typed answer to a question with an answer round: the owner's own words are the first pick (the final one at the
+    second screen), shown with mifal's pick like a button. None: this question has no round, answer it the old way."""
+    if item.run_seq is None or ctx.runtime is None:
+        return None
+    try:
+        record = await hub._io(ctx.runtime.index.load, str(number), item.run_seq)  # noqa: SLF001
+    except Exception:  # noqa: BLE001 - without the run, the old path says what is wrong
+        return None
+    step = next((s for s in record.steps if s.id == record.waiting_step), None)
+    if step is None or step.review is None or step.review.picks is None or step.review.picks.state == "sent":
+        return None
+    review = blind_pick.redact_review(step.review, True)
+    rnd = review.picks
+    if len(review.question_items) != 1:  # one pick per question: several are answered where each can be told apart
+        return "This has several questions, and each gets its own pick. Answer them in mifal" + (f": {item.link}" if item.link else ".")
+    op = "final" if rnd.state == "compare" else "first"
+    body = {"round": rnd.round, "picks": [{"question": review.question_items[0].id, "text": text}]}
+    try:
+        await ctx.runtime.answer_picks(number, op, body, source="telegram")
+    except blind_pick.PickError as exc:
+        return f"Not done: {exc}"
+    except NotWaiting:
+        return "Not done: this question is no longer waiting."
+    return "Sent your final answers." if op == "final" else _picks_tail(ctx, item, number)
 
 
 async def _answer_by_button(hub: Hub, ctx: Any, item: AttentionItem, number: int, which: str) -> str | Reply:
@@ -856,6 +888,10 @@ async def _send_answer(ctl: ChatController, msg: IncomingMessage, item: Attentio
     if number is None:
         return Reply(HANDLED)
     questions = await _question_count(hub, ctx, item)
+    if item.kind == "question":  # #1473: with an answer round, a typed answer is the first pick, not a one-step answer
+        by_picks = await _answer_text_by_picks(hub, ctx, item, number, text)
+        if by_picks is not None:
+            return by_picks if isinstance(by_picks, Reply) else _titled(item, by_picks)
     # one question: its answer; several (or an environment problem): the note
     req = AnswerReviewRequest(answers=[text]) if item.kind == "question" and questions <= 1 else AnswerReviewRequest(note=text)
     try:

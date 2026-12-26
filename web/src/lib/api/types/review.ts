@@ -131,7 +131,7 @@ export interface WebHostRequest {
 export type WebChoiceKind = 'run' | 'always' | 'deny'
 export interface WebChoice { host: string; choice: WebChoiceKind; pattern?: string | null }
 /** #1473: answer first. One pick of the owner: an option id, or own words */
-export interface AnswerPick { question: string; option?: string | null; text?: string | null }
+export interface AnswerPick { question: string; option?: string | null; text?: string | null; skipped?: boolean }
 export type NotSureReason = 'unclear' | 'cant_choose' | 'dont_care'
 export interface PickVoice { option: string | null; why: string; catch: string; locked_at?: string | null; late?: boolean }
 export interface PickQuestion {
@@ -303,9 +303,9 @@ export interface QuestionNumbers {
   }
   clarity: {
     too_early: boolean; asked: number; sentence: string
-    not_sure: QuestionCount & { share: number | null; per_week: { week: string; count: number }[] }
+    not_sure: QuestionCount & { share: number | null; per_week: ({ week: string } & QuestionCount)[] }
     reasons: Record<'unclear' | 'cant_choose' | 'dont_care' | 'not_given', QuestionCount>
     own_words: QuestionCount; not_counted: QuestionCount
-    by_shape: Record<'old' | 'new', { questions: number; not_sure: number; own_words: number }>
+    by_shape: Record<'old' | 'new', { questions: QuestionCount; not_sure: QuestionCount; own_words: QuestionCount }>
   }
 }

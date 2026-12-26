@@ -19,7 +19,7 @@ import { isShaped, QuestionCard, QuestionContext } from './QuestionText'
 import { defaultPicks, toChoices, WebHostChoices, type WebPick } from './WebHostChoices'
 import { useInvalidateReview, useReviewActions, type ReviewResult } from './hooks'
 import { StepTimePanel } from './StepTimePanel'
-import { answeredLine, clearDraft, draftKey, canSkip, hasContent, loadDraft, REVIEW_KIND_LABEL, saveDraft, NOT_DONE_CHOICES, notDoneLabel, SCREENSHOTS_CHOICES, screenshotsLabel, OVERLAP_CHOICES, overlapLabel, NO_CHANGE_CHOICES, noChangeLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
+import { answeredLine, clearDraft, draftKey, canSkip, hasContent, isTicketQuestion, loadDraft, REVIEW_KIND_LABEL, saveDraft, NOT_DONE_CHOICES, notDoneLabel, SCREENSHOTS_CHOICES, screenshotsLabel, OVERLAP_CHOICES, overlapLabel, NO_CHANGE_CHOICES, noChangeLabel, TICKET_CHANGED_CHOICES, ticketChangedLabel, type ReviewDraft } from './lib'
 import { repoPath, useRepoId } from '@/lib/repo'
 
 export interface ReviewFormProps {
@@ -429,7 +429,16 @@ function ReviewFormBody({
   const roundQ = (i: number) => round?.questions.find((x) => x.id === review.question_items?.[i]?.id)
   const githubUrl = commentUrl ?? review.comment_url ?? null
   const needsWhy = (review.kind === 'screenshots' || review.kind === 'no_change') && draft.answers[0] === 'accept' && draft.note.trim() === '' // the waiver / the acceptance is logged with its why
-  const canSend = hasContent(review.kind, draft, review.question_items) && !needsWhy && !busy && !stale && (!round || draft.answers.every((a) => a.trim() !== ''))
+  // first picks already stored (the CLI, another device, the other questions after "ask again"): shown as made, and not sent again
+  const lockedAnswer = (i: number): string | null => {
+    const f = roundQ(i)?.first
+    if (!f) return null
+    if (f.skipped) return ''
+    return f.option ? (review.question_items?.[i]?.options.find((o) => o.id === f.option)?.label ?? f.option) : (f.text ?? '')
+  }
+  const shownAnswer = (i: number) => lockedAnswer(i) ?? draft.answers[i] ?? ''
+  const roundReady = !!round && review.questions.every((_, i) => lockedAnswer(i) !== null || (draft.answers[i] ?? '').trim() !== '' || (!!review.question_items?.[i] && isTicketQuestion(review.question_items[i])))
+  const canSend = (round ? roundReady : hasContent(review.kind, draft, review.question_items)) && !needsWhy && !busy && !stale
   // "Write my own" seeds the note of a choice-only review: say why Send is still off
   const needsChoice = (review.kind === 'ticket_changed' || review.kind === 'overlap' || review.kind === 'not_done' || review.kind === 'screenshots' || review.kind === 'no_change') && !draft.answers[0]?.trim() && draft.note.trim() !== ''
   const update = (next: ReviewDraft) => { setDraft(next); saveDraft(key, next) }
@@ -448,9 +457,10 @@ function ReviewFormBody({
   const sendFirst = async () => {
     if (!round) return
     const items = review.question_items ?? []
-    const picks = draft.answers.map((a, i) => {
+    const picks = draft.answers.flatMap((a, i) => {
+      if (lockedAnswer(i) !== null) return [] // a first pick is never changed: only the questions without one are sent
       const o = items[i]?.options.find((x) => x.label === a.trim())
-      return o ? { question: items[i].id, option: o.id } : { question: items[i]?.id ?? `q${i + 1}`, text: a.trim() }
+      return [o ? { question: items[i].id, option: o.id } : { question: items[i]?.id ?? `q${i + 1}`, text: a.trim() }] // "" on a question of the ticket skips it
     })
     try {
       const res = await api.postPicks(repo, number, 'first', { round: round.round, picks, note: draft.note.trim() })
@@ -530,7 +540,7 @@ function ReviewFormBody({
       {draftSeeded && (
         <p className="text-xs text-muted-foreground" data-testid="review-draft-note">Prefilled from the manager’s draft: it is in the first answer only. Edit it or move it to the question it belongs to.</p>
       )}
-      {canSkip(review.kind, review.question_items) && (
+      {(canSkip(review.kind, review.question_items) || (!!round && !!review.question_items?.some((q) => isTicketQuestion(q)))) && (
         <p className="text-xs text-muted-foreground" data-testid="review-skip-hint">Leave an answer empty to skip it: the Planner chooses.</p>
       )}
     </>
@@ -581,9 +591,9 @@ function ReviewFormBody({
                     <QuestionOptions
                       index={i}
                       item={item}
-                      answer={draft.answers[i] ?? ''}
+                      answer={shownAnswer(i)}
                       onAnswer={(a) => update({ ...draft, answers: draft.answers.map((x, j) => (j === i ? a : x)) })}
-                      disabled={stale}
+                      disabled={stale || lockedAnswer(i) !== null}
                       labelledBy={`${formId}-q${i}`}
                       notSure={round ? { shown: !!roundQ(i)?.not_sure, reason: roundQ(i)?.reason ?? null, onShow: () => void notSure(i), onReason: (r) => void notSure(i, r) } : undefined}
                     />

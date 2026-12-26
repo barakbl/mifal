@@ -97,7 +97,7 @@ def test_the_assistant_flow_in_the_cli_pick_then_answer_then_final(rnd):
     assert res.exit_code == 0 and "Your assistant picked: Label c" in res.output and "before your answer" in res.output
     assert "Why: It can be undone." in res.output and not sent
     res = runner.invoke(app, ["issue", "answer", "12", "--final", "--url", url])
-    assert res.exit_code == 0 and sent == [["b"]]
+    assert res.exit_code == 0 and sent == [["Label b"]]
 
 
 def test_a_script_answers_in_one_step_with_final(rnd):

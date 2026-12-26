@@ -22,9 +22,9 @@ const data = (over: Partial<QuestionNumbers['recommendations']> = {}, clarity: P
   },
   clarity: {
     too_early: false, asked: 25, sentence: 'Most often it was hard because the question was not clear: the questions need clearer words.',
-    not_sure: { count: 5, share: 0.2, items: [row], per_week: [{ week: '2026-W52', count: 5 }] },
+    not_sure: { count: 5, share: 0.2, items: [row], per_week: [{ week: '2026-W52', count: 5, items: [row] }] },
     reasons: { unclear: { count: 3, items: [row] }, cant_choose: none, dont_care: none, not_given: { count: 2, items: [] } },
-    own_words: none, not_counted: none, by_shape: { old: { questions: 4, not_sure: 1, own_words: 0 }, new: { questions: 21, not_sure: 4, own_words: 0 } }, ...clarity,
+    own_words: none, not_counted: none, by_shape: { old: { questions: { count: 4, items: [row] }, not_sure: { count: 1, items: [row] }, own_words: none }, new: { questions: { count: 21, items: [row] }, not_sure: { count: 4, items: [row] }, own_words: none } }, ...clarity,
   },
 })
 
@@ -56,9 +56,10 @@ describe('QuestionsSection', () => {
     show()
     expect(await screen.findByTestId('clarity-not-given')).toHaveTextContent('2')
     expect(screen.getByTestId('clarity-unclear')).toHaveTextContent('3')
-    expect(screen.getByTestId('clarity-weeks')).toHaveTextContent('2026-W52: 5')
-    expect(screen.getByTestId('clarity-shapes')).toHaveTextContent('Old format: 4 questions')
-    expect(screen.getByTestId('clarity-shapes')).toHaveTextContent('New format (#1474): 21 questions')
+    expect(screen.getByTestId('clarity-week-2026-W52')).toHaveTextContent('5not sure in 2026-W52')
+    expect(screen.getByTestId('clarity-shape-old-questions')).toHaveTextContent('4questions')
+    expect(screen.getByTestId('clarity-shape-new-questions')).toHaveTextContent('21questions')
+    expect(within(screen.getByTestId('clarity-week-2026-W52')).getByText('Which one?')).toBeInTheDocument()  // the number opens its list
   })
 
   it('an error offers Retry', async () => {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -93,7 +94,7 @@ def test_all_the_same_is_sent_at_once():
     r = review(q("q1"), q("q2", rec="b"))
     assert first(r, ("q1", "a")) == "wait"
     assert first(r, ("q2", "b")) == "send"
-    assert r.picks.state == "sent" and blind_pick.answers(r) == ["a", "b"]
+    assert r.picks.state == "sent" and blind_pick.answers(r) == ["Label a", "Label b"]
     assert blind_pick.lines_of_view(blind_pick.view(r, True))[0].startswith("q1: mifal picked the same")
 
 
@@ -106,7 +107,7 @@ def test_one_different_goes_to_the_second_screen_and_keep_or_switch_is_final():
     assert why.strip() == "Why: It can be undone."  # exactly the stored text
     assert any("The catch of your pick: Catch of c." in x for x in lines)
     assert any("You get: You get c." in x for x in lines)
-    assert blind_pick.put_final(r, 1, [("q2", "a", None)], NOW) == ["a", "a"]
+    assert blind_pick.put_final(r, 1, [("q2", "a", None)], NOW) == ["Label a", "Label a"]
     assert r.picks.questions[1].changed_by == "mifal" and r.picks.questions[0].changed_by is None
     assert r.picks.questions[1].first.option == "c"  # the first pick is never changed
 
@@ -114,7 +115,7 @@ def test_one_different_goes_to_the_second_screen_and_keep_or_switch_is_final():
 def test_keep_mine_sends_the_first_pick():
     r = review()
     assert first(r, ("q1", "b")) == "compare"
-    assert blind_pick.put_final(r, 1, [], NOW) == ["b"]
+    assert blind_pick.put_final(r, 1, [], NOW) == ["Label b"]
     assert r.picks.questions[0].changed_by is None
 
 
@@ -175,7 +176,7 @@ def test_the_run_gets_the_final_picks_whatever_order_was_shown():
         r = StepReview(kind="questions", questions=["x", "y"], question_items=[q("q1"), q("q2", rec="c")])
         r.picks = blind_pick.start_round(r, NOW, random.Random(seed))
         first(r, ("q1", "b"), ("q2", "c"))
-        assert blind_pick.put_final(r, 1, [("q1", "a", None)], NOW) == ["a", "c"]
+        assert blind_pick.put_final(r, 1, [("q1", "a", None)], NOW) == ["Label a", "Label c"]
 
 
 # ---- the assistant ------------------------------------------------------------------------------------------
@@ -211,7 +212,7 @@ def test_the_assistant_differing_alone_gets_the_second_screen_and_agreeing_with_
     blind_pick.lock_assistant(r, 1, ASSISTANT, False, NOW)
     assert first(r, ("q1", "b")) == "compare"  # only the assistant differs
     assert blind_pick.switch_targets(r) == [("assistant", "your assistant")]
-    assert blind_pick.put_final(r, 1, blind_pick.final_for(r, "assistant"), NOW) == ["c"]
+    assert blind_pick.put_final(r, 1, blind_pick.final_for(r, "assistant"), NOW) == ["Label c"]
     assert r.picks.questions[0].changed_by == "assistant"
 
 
@@ -326,7 +327,7 @@ def test_with_the_setting_on_a_question_has_a_round_and_the_run_gets_the_final_p
         await h.rt.answer_picks(n, "final", {"round": 1, "picks": keep})
         done = questions_step(h, n).review
         assert done.picks.state == "sent" and done.answered_at
-        assert done.answers[0] == a and done.picks.measured is True
+        assert done.answers[0] == next(o.label for o in done.question_items[0].options if o.id == a) and done.picks.measured is True
         await h.run_to_idle()
         assert h.record(n).status == "succeeded"
 
@@ -417,15 +418,100 @@ def test_no_surface_shows_the_recommendation_before_the_first_pick():
     assert WHY in "\n".join(question_shape.lines(r.question_items[0]))  # the stored question still has it: the test sees the difference
 
 
-def test_the_planner_files_and_the_trace_are_redacted_while_a_pick_is_hidden():
-    import json
-
+def test_the_trace_of_the_planner_is_redacted_while_a_pick_is_hidden():
     from mifal.schemas import TraceEntry
 
-    planner = json.dumps({"questions": [{"id": "q1", "recommended": "b", "recommended_why": WHY}], "decisions": [{"id": "q1", "choice": WHY, "reason": WHY, "alternatives": ["x"]}]})
-    out = json.loads(blind_pick.redact_json_text("planner.json", planner, {"q1"}))
-    assert out["questions"][0]["recommended"] is None and out["questions"][0]["recommended_why"] == ""
-    assert out["decisions"][0]["choice"] == "" and out["decisions"][0]["reason"] == ""
-    assert blind_pick.redact_json_text("planner.json", planner, set()) == planner  # nothing hidden: served as it is
     entries = blind_pick.redact_trace([TraceEntry(seq=0, ts="t", kind="text", text=WHY, input={"x": WHY})])
     assert entries[0].text == blind_pick.HIDDEN_TEXT and entries[0].input is None
+
+
+def test_the_planner_output_is_in_the_shuffled_order_without_its_pick():
+    from mifal.schemas import PlannerOutput, Risk
+
+    r = _surface_review()
+    planner = PlannerOutput(risk=Risk(level="low", note=""), questions=r.question_items)
+    out = blind_pick.redact_planner(planner, {"q1"}, blind_pick.orders_in_record(SimpleNamespace(steps=[SimpleNamespace(review=r)])))
+    assert [o.id for o in out.questions[0].options] == r.picks.questions[0].order and out.questions[0].recommended is None
+
+
+def test_the_github_comment_lists_the_options_in_the_shuffled_order():
+    from mifal.runtime.roles import _questions_md
+
+    r = review(q("q1", rec="b"))
+    md = _questions_md(r)
+    pos = [md.index(f"Label {i}") for i in r.picks.questions[0].order]
+    assert pos == sorted(pos)
+
+
+def test_the_answers_are_the_labels_or_the_own_words_for_every_reader():
+    r = review(q("q1"), q("q2"))
+    blind_pick.put_first(r, 1, [("q1", "b", None), ("q2", None, "my own way")], NOW)
+    blind_pick.put_final(r, 1, [], NOW)
+    assert blind_pick.answers(r) == ["Label b", "my own way"]
+    assert r.picks.questions[0].final.option == "b"  # the round keeps the id
+
+
+def test_a_question_without_a_recommendation_has_no_second_screen_even_if_the_assistant_differs():
+    r = review(q("q1", rec=None))
+    blind_pick.lock_assistant(r, 1, [{"question": "q1", "option": "c", "why": "w"}], False, NOW)
+    assert first(r, ("q1", "a")) == "send"
+    assert not blind_pick.view(r, True)["questions"][0]["differs"]
+    assert any("assistant picked" in x for x in blind_pick.compare_lines(r))
+
+
+def test_an_assistant_that_locks_after_mifals_pick_was_shown_is_anchored():
+    r = review()
+    blind_pick.reveal(r, 1, "q1", None, NOW)
+    blind_pick.lock_assistant(r, 1, [{"question": "q1", "option": "c", "why": "w"}], False, NOW)
+    qp = r.picks.questions[0]
+    assert qp.seen_assistant == "mifal_pick" and not qp.assistant.late
+
+
+def test_asking_again_lets_the_assistant_lock_that_question_only_and_the_owner_is_not_blind():
+    r = review(q("q1"), q("q2"))
+    blind_pick.lock_assistant(r, 1, [{"question": "q1", "option": "a", "why": "w"}, {"question": "q2", "option": "a", "why": "w"}], False, NOW)
+    blind_pick.put_first(r, 1, [("q1", "b", None)], NOW)
+    blind_pick.ask_again(r, 1, "q1", "A new fact.", NOW)
+    with pytest.raises(PickError) as e:  # q2's lock stays; so does a pick for a question that was not asked again
+        blind_pick.lock_assistant(r, 2, [{"question": "q2", "option": "b", "why": "w"}], False, NOW)
+    assert e.value.code == "locked"
+    with pytest.raises(PickError):
+        blind_pick.lock_assistant(r, 2, [], True, NOW)
+    blind_pick.lock_assistant(r, 2, [{"question": "q1", "option": "c", "why": "new"}], False, NOW)
+    qp = r.picks.questions[0]
+    assert qp.assistant.option == "c" and not qp.assistant.late and r.picks.questions[1].assistant.option == "a"
+    with pytest.raises(PickError):  # and once only
+        blind_pick.lock_assistant(r, 2, [{"question": "q1", "option": "a", "why": "again"}], False, NOW)
+    blind_pick.put_first(r, 2, [("q1", "c", None)], NOW)
+    assert qp.seen_first == "mifal_pick"  # the owner had seen mifal's pick on the second screen
+
+
+def test_a_github_reply_with_only_a_note_is_not_known_for_every_question():
+    r = review(q("q1"), q("q2"))
+    blind_pick.mark_unmeasured(r, [], "github", NOW)
+    assert [qp.seen_first for qp in r.picks.questions] == ["not_known", "not_known"] and not r.picks.measured
+
+
+def test_a_question_of_the_ticket_may_be_skipped():
+    r = review(q("tq1"), q("q2"))
+    r.question_items[0].id = r.picks.questions[0].id = "tq1"
+    assert first(r, ("q2", "a")) == "wait"
+    blind_pick.put_first(r, 1, [("tq1", None, "")], NOW)
+    assert r.picks.state == "sent" and blind_pick.answers(r) == ["", "Label a"]
+    with pytest.raises(PickError):
+        blind_pick.put_first(review(q("q9")), 1, [("q9", None, "")], NOW)
+
+
+def test_the_manager_card_has_no_recommendation_while_the_round_is_open():
+    r = review()
+    data = {"analysis": "Pick b, it is safer.", "recommended": 0, "options": [
+        {"action": "answer", "label": "Answer: b", "why": "safer", "params": {"text": "b"}, "good": ["x"]},
+        {"action": "dismiss", "label": "Dismiss", "why": "ok"},
+    ]}
+    record = SimpleNamespace(steps=[SimpleNamespace(review=r)])
+    out = blind_pick.manager_data(data, "A question waits.", record)
+    assert out["recommended"] is None and out["analysis"] == "A question waits."
+    assert "safer" not in str(out["options"][0]) and "text" not in out["options"][0]["params"] and out["options"][1]["why"] == "ok"
+    assert data["recommended"] == 0 and data["options"][0]["why"] == "safer"  # the stored decision is not touched
+    first(r, ("q1", "a"))
+    assert blind_pick.manager_data(data, "x", record) is data  # sent: nothing is hidden

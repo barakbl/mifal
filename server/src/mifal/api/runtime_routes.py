@@ -1073,6 +1073,11 @@ def _count_lines(path: Path) -> int:
         return 0
 
 
+def _planner_text(role: str, hide: set[str], text: str | None) -> str | None:
+    """#1473: the Planner's plan text can name the choice behind a question the owner has not picked yet."""
+    return blind_pick.HIDDEN_TEXT if role == "planner" and hide and text else text
+
+
 @router.get("/runs/{ticket}/{seq}/steps/{step_id}")
 def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Request) -> StepDetail:
     record, step_dir = _step_dir(request, ticket, seq, step_id)
@@ -1096,11 +1101,11 @@ def get_step(ticket: TicketParam, seq: SeqParam, step_id: StepParam, request: Re
         if step.review is not None:
             step = step.model_copy(update={"review": step.review.model_copy(update={"comment_url": url})})
     return StepDetail(
-        planner=blind_pick.redact_planner(_read_model(step_dir / PLANNER_JSON, PlannerOutput), hide),
+        planner=blind_pick.redact_planner(_read_model(step_dir / PLANNER_JSON, PlannerOutput), hide, blind_pick.orders_in_record(record)),
         research=research,
         review=review,
         step=step,
-        output=_read_text(step_dir / OUTPUT_MD),
+        output=_planner_text(step.role, hide, _read_text(step_dir / OUTPUT_MD)),
         findings_check=_read_model(step_dir / FINDINGS_CHECK_JSON, FindingsCheckReport),
         verdict=_with_outcomes(request, record, step_id, _read_model(step_dir / VERDICT_JSON, VerdictOutput)),
         result=_read_model(step_dir / RESULT_JSON, CheckRunResult),
@@ -1221,6 +1226,7 @@ def get_step_file(
     record, step_dir = _step_dir(request, ticket, seq, step_id)
     step_dir = _agent_dir(step_dir, agent)
     not_found = HTTPException(404, f"file {name!r} not found")
+    planner_hidden = next((s.role for s in record.steps if s.id == step_id), "") == "planner" and bool(blind_pick.hidden_in_record(record, _page(request)))
     is_artifact = bool(ARTIFACT_RE.match(name))
     if name not in SERVABLE_STEP_FILES and not BLOB_RE.match(name) and not is_artifact:
         raise not_found
@@ -1228,6 +1234,8 @@ def get_step_file(
     path = (base / name).resolve()
     if not path.is_relative_to(base) or not path.is_file():
         raise not_found
+    if planner_hidden:  # #1473: the Planner's text, output and blobs hold its pick until the owner has made theirs
+        return PlainTextResponse(blind_pick.HIDDEN_TEXT, media_type="text/plain; charset=utf-8")
     if is_artifact:
         return FileResponse(path, media_type=ARTIFACT_MEDIA[path.suffix], filename=path.name if path.suffix != ".png" else None)
     size = path.stat().st_size
@@ -1236,8 +1244,6 @@ def get_step_file(
     text = data.decode("utf-8", errors="replace")
     if size > MAX_FILE_BYTES:
         text += f"\n\n[truncated: showing the first {MAX_FILE_BYTES // (1024 * 1024)} MB of {size} bytes]\n"
-    if name in ("planner.json", "decisions.json", "review.json"):  # #1473: the pick of a question not picked yet is not served
-        text = blind_pick.redact_json_text(name, text, blind_pick.hidden_in_record(record, _page(request)), _page(request))
     return PlainTextResponse(text, media_type="text/plain; charset=utf-8")
 
 

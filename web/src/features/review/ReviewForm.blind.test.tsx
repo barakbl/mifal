@@ -19,11 +19,11 @@ const hidden: PlannerQuestion = {
   options: [{ id: 'ws', label: 'WebSocket', description: 'Two-way.' }, { id: 'sse', label: 'SSE', description: 'One-way.' }],
 }
 
-function open(state: 'first' | 'compare' = 'first', item: PlannerQuestion = hidden, notSure = false) {
+function open(state: 'first' | 'compare' = 'first', item: PlannerQuestion = hidden, notSure = false, items: PlannerQuestion[] = [item], firsts: Record<string, unknown> = {}) {
   const review = {
-    kind: 'questions', questions: [item.question], question_items: [item], source_step: null, instructions: null, comment_id: 1, comment_at: null,
+    kind: 'questions', questions: items.map((x) => x.question), question_items: items, source_step: null, instructions: null, comment_id: 1, comment_at: null,
     answers: [], note: '', answered_at: null, answered_by: null, answer_source: null, closed: false, comment_url: null,
-    picks: { round: 1, state, assistant_state: 'open', measured: true, questions: [{ id: 'q1', order: ['ws', 'sse'], not_sure: notSure, reason: null, first: null }] },
+    picks: { round: 1, state, assistant_state: 'open', measured: true, questions: items.map((x) => ({ id: x.id, order: ['ws', 'sse'], not_sure: notSure, reason: null, first: firsts[x.id] ?? null })) },
   } as unknown as StepReview
   m.getStep.mockResolvedValue({ step: {}, output: null, trace_lines: 0, diff_files: null, verdict: null, result: null, review } as unknown as StepDetail)
   m.postPicks.mockResolvedValue({ state: 'compare' })
@@ -73,5 +73,24 @@ describe('answer first (#1473)', () => {
     open('compare')
     expect(await screen.findByTestId('picks-screen')).toBeInTheDocument()
     expect(screen.queryByTestId('answer-first-note')).toBeNull()
+  })
+
+  it('restores the first picks already stored: shown as made, locked, and not sent again', async () => {
+    const two: PlannerQuestion = { ...hidden, id: 'q2', question: 'Which store?' }
+    open('first', hidden, false, [hidden, two], { q1: { question: 'q1', option: 'sse' } })
+    expect(await screen.findByTestId('option-0-sse')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('option-0-sse')).toBeDisabled()
+    await userEvent.click(screen.getByTestId('option-1-ws'))
+    await userEvent.click(screen.getByTestId('review-send'))
+    await waitFor(() => expect(m.postPicks).toHaveBeenCalled())
+    expect(m.postPicks.mock.calls[0][3]).toEqual({ round: 1, picks: [{ question: 'q2', option: 'ws' }], note: '' })
+  })
+
+  it('a question of the ticket may stay empty: it is sent as skipped', async () => {
+    const t: PlannerQuestion = { ...hidden, id: 'tq1', question: 'Ticket question?', options: [] }
+    open('first', t)
+    await userEvent.click(await screen.findByTestId('review-send'))
+    await waitFor(() => expect(m.postPicks).toHaveBeenCalled())
+    expect(m.postPicks.mock.calls[0][3].picks).toEqual([{ question: 'tq1', text: '' }])
   })
 })

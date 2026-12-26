@@ -75,4 +75,16 @@ describe('PicksScreen', () => {
     await waitFor(() => expect(m.postPicks).toHaveBeenCalledTimes(1))
     expect(m.postPicks.mock.calls[0][3].picks.map((p: { option: string }) => p.option)).toEqual(['b', 'a'])
   })
+
+  it('with several questions the chosen button shows it, Keep mine by default, and Send answers sends them all', async () => {
+    m.getPicks.mockResolvedValue(round(q(), q({ id: 'q2', question: 'Which other?' })))
+    renderWithProviders(<PicksScreen number={5} ticket="5" seq={1} />)
+    expect(await screen.findByTestId('keep-q2')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('switch-mifal-q2')).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(screen.getByTestId('switch-mifal-q2'))
+    expect(screen.getByTestId('switch-mifal-q2')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('switch-mifal-q2').className).toContain('ring-2')
+    expect(screen.getByTestId('keep-q2')).toHaveAttribute('aria-pressed', 'false')
+    expect(m.postPicks).not.toHaveBeenCalled()
+  })
 })
