@@ -14,7 +14,7 @@ import {
 } from './phone-audit-rules'
 import { PHONE_DIR, RESULTS_DIR } from './phone-report'
 import { saveShot } from './phone-shot'
-import { mockContent, seed, type Seeded } from './phone-seed'
+import { mockContent, seed, showColumn, type Seeded } from './phone-seed'
 
 const LIVE = !!process.env.PHONE_AUDIT_URL
 const ONLY = (process.env.PHONE_AUDIT_ROUTES ?? '').split(',').map((s) => s.trim()).filter(Boolean)
@@ -209,10 +209,10 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
 
       // a route is visited once, and once more for each of its `also` visits (the same page with other data)
       const VISITS = ROUTES.flatMap((r) => [
-        { route: r, name: r.pattern, url: r.url, expect: undefined as string | undefined },
-        ...(r.also ?? []).map((a) => ({ route: r, name: `${r.pattern} (${a.label})`, url: a.url, expect: a.expect })),
+        { route: r, name: r.pattern, url: r.url, expect: undefined as string | undefined, column: undefined as string | undefined },
+        ...(r.also ?? []).map((a) => ({ route: r, name: `${r.pattern} (${a.label})`, url: a.url, expect: a.expect, column: a.column })),
       ])
-      for (const { route: base, name, url: visitUrl, expect: expected } of VISITS) {
+      for (const { route: base, name, url: visitUrl, expect: expected, column } of VISITS) {
         const route = { ...base, pattern: name }
         test(`${name}`, async ({ page }) => {
           // each thing the page opens loads the page again (WebKit takes a few seconds for that)
@@ -234,6 +234,8 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
           // the header moves items into "More" after the safe area is set: measure when the controls stopped moving
           await stable(page, `header, header *, ${CONTROL_SELECTOR}`)
           if (expected && !LIVE) await expect(page.locator(expected).first(), `${name}: the seed shows no ${expected}`).toBeVisible({ timeout: 15_000 })
+
+          if (column && !LIVE) { await showColumn(page, column, expected); await stable(page, `header, header *, ${CONTROL_SELECTOR}`) }
 
           const measured = [
             ...(await page.evaluate(measureSideways)),
@@ -271,6 +273,31 @@ for (const size of SIZES.filter((s) => ONLY_SIZES.length === 0 || ONLY_SIZES.inc
           expect(failures, failures.join('\n')).toEqual([])
         })
       }
+    })
+  }
+}
+
+// #1497: the audit has no desktop size. One more Chromium test shows the "Deploy all merged" block in the Deploying column of the
+// board at 1280 x 800, so the pictures of the three kinds of screens show the block. It makes no result file (no ratchet):
+// it only checks that the block is in view and saves the shot. Skipped when the sizes are filtered or the audit only reports.
+const BOARD = ROUTES.find((r) => r.pattern === '/r/:repo/w/:workflow')
+const DESKTOP_VISIT = BOARD?.also?.find((a) => a.column === 'deploying' && a.url.endsWith('?merged=waiting'))
+if (BOARD && DESKTOP_VISIT && ONLY_SIZES.length === 0 && !LIVE) {
+  for (const theme of THEMES.filter((t) => ONLY_THEMES.length === 0 || ONLY_THEMES.includes(t))) {
+    test.describe(`desktop ${theme}`, () => {
+      test.use({ viewport: { width: 1280, height: 800 }, colorScheme: theme })
+      test.skip(({ browserName }) => browserName !== 'chromium', 'the desktop picture is taken in Chromium')
+
+      test('desktop deploy block', async ({ page }) => {
+        await mockContent(page, BOARD.pattern)
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await page.goto(DESKTOP_VISIT.url, { waitUntil: 'domcontentloaded' })
+        await settle(page)
+        await showColumn(page, 'deploying', DESKTOP_VISIT.expect)
+        await stable(page, `header, header *, ${CONTROL_SELECTOR}`)
+        fs.mkdirSync(path.join(PHONE_DIR, BOARD.area), { recursive: true })
+        await saveShot(page, path.join(PHONE_DIR, BOARD.area, `${slug('desktop deploy block')}-desktop-${theme}`), PHONE_DIR)
+      })
     })
   }
 }

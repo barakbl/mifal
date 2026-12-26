@@ -12,7 +12,7 @@ from mifal.settings import save_repo_settings
 TOKEN = "prodtok-9f8e7d6c5b4a3210"
 
 # State: <state>/releases/<name>/db_revision, <state>/current, <state>/log (one line per call).
-# <state>/mode picks the behaviour: ok (default) | faildeploy (only `deploy` fails) | sleep | badjson | nojson | schema | leak | exit1
+# <state>/mode picks the behaviour: ok (default) | faildeploy (only `deploy` fails) | sleep | badjson | nojson | schema | leak | exit1 | switchfail (`deploy` switches `current`, prints ok and exits 1)
 FAKE_SCRIPT = """\
 #!/usr/bin/env bash
 STATE="{state}"
@@ -24,6 +24,7 @@ case "$MODE" in
   sleep) echo $$ > "$STATE/pid"; sleep 30; exit 0 ;;
   badjson) echo '{{not json'; exit 0 ;;
   faildeploy) [ "$1" = deploy ] && {{ echo 'boom: the deploy broke'; exit 3; }} ;;
+  switchfail) [ "$1" = deploy ] && {{ rel="r${{2:0:7}}"; mkdir -p "$STATE/releases/$rel"; echo rev9 > "$STATE/releases/$rel/db_revision"; echo "$rel" > "$STATE/current"; emit ok "$rel" rev9 "switched $rel"; exit 1; }} ;;
   nojson) echo 'boom: something broke'; exit 3 ;;
   schema) echo '{{"status": "maybe"}}'; exit 0 ;;
   leak) emit ok r1 rev "token is ${{PROD_ADMIN_TOKEN:-unset}}"; echo "stderr ${{PROD_ADMIN_TOKEN:-}}" >&2; exit 0 ;;

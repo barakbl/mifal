@@ -50,6 +50,11 @@ closed, at the top and scrolled down, the window goes closed, open, turned, clos
 visible trigger, and the menu opens inside the screen. It also checks that the five tabs of the bottom bar are straight (icons on one
 line, labels on one line, none higher than the bar) and that the board toolbar does not overlap at 768, 951 and 1100 px.
 
+**The Deploying column (#1497).** The board's `also` visits of "Deploy all merged" have `column: "deploying"` in `phone-routes.json`: the audit
+brings that column into view first (its chip below 768 px, else the board's own scroll) and scrolls the block into view, so every shot
+shows the block. The audit has no desktop size, so one more Chromium test, `desktop deploy block` (1280 x 800, light and dark, skipped when
+sizes are filtered), saves the picture as `board/desktop-deploy-block-desktop-<theme>.png`; it makes no result file.
+
 It writes, to `web/e2e/__phone__/` (git-ignored): one screenshot per page, size and theme (`<area>/<route>-<w>-<theme>.png`),
 `report.json`, `areas.md` (violations per area) and `contact-sheet.html` (every screenshot on one page, grouped by area and route).
 Paths are relative, so the folder opens from a downloaded artifact.

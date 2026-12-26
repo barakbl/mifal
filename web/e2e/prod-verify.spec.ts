@@ -86,6 +86,11 @@ test.describe('prod verify', () => {
     expect(fs.existsSync(path.join(THETA.dir, '.mifal', 'prod', 'calls.log'))).toBe(false)
 
     await approve.click()
+    // a first deploy: nobody knows what is live, so the page asks for a typed "yes" and nothing is deployed before it
+    await expect(page.getByTestId('deploy-merged-yes')).toBeVisible({ timeout: 30_000 })
+    expect(fs.existsSync(path.join(THETA.dir, '.mifal', 'prod', 'calls.log'))).toBe(false)
+    await page.getByTestId('deploy-merged-yes').fill('yes')
+    await page.getByTestId('deploy-merged-confirm').click()
     const done = page.getByTestId('column-verified').getByTestId('card-1')
     await expect(done).toBeVisible({ timeout: 120_000 })
     await expect(page.getByTestId('verify-release-1')).toHaveText(/^r[0-9a-f]{7}$/)

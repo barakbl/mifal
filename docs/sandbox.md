@@ -98,6 +98,10 @@ and the card sits in the Sandbox column with the reason, the failed checks and t
 | `cannot_start` | SSH down, Docker missing, a broken `sandbox.sh`, the URL never answers | **Repair with the wizard** then **Retry**, **Deploy without the sandbox** (type "yes"), **Stop** |
 | `crash` | `up` failed and the logs hold a traceback: a code error | the `cannot_start` actions and **Fix run** |
 
+**Deploy anyway** and **Deploy without the sandbox** are refused (409 `not_applicable`, with the blocker named) when the commit contains a rolled-back
+change: its revert PR is still open, or its revert is not in the commit. Rolled-back code is never deployed again by a
+sandbox decision either.
+
 **Fix run** is the existing single automatic fix run with the sandbox report as feedback; **Stop** ends the run `failed` with
 `sandbox_failed` (the task goes to Failed). Neither touches prod. Answer with
 `POST /api/repos/{repo}/runs/{ticket}/{seq}/sandbox-decision` (`docs/api/639-sandbox-decision/openapi.yaml`).

@@ -1,7 +1,7 @@
 // Seed data for the phone audit (docs/phone-audit.md): enough content that every page has something to lay out.
 // Alpha issues 70-89 belong to the audit (see the ownership list in global-setup.ts). Every step is best effort and
 // reports what it could not seed: a missing seed makes a page emptier, it does not fail the audit.
-import { type APIRequestContext, type Page } from '@playwright/test'
+import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { labAsk, labBefore, labBlocks, labDecided, labDetail, labEnded, labStopped, labTicketPlans, MANY } from '../src/features/lab/fixtures'
 import { addFakeIssues, api, readFakeGithub, type NewFakeIssue } from './helpers'
 
@@ -109,6 +109,22 @@ export function mergedView(kind: string): Record<string, unknown> {
     }
   }
   return base
+}
+
+/**
+ * Brings a board column into view, so the shot and the checks show it: the chip of the column on a phone (below 768 px the
+ * board shows one column at a time), else the board's own scroll moves the column to the middle. Then `expect` is scrolled into view and must be in view.
+ */
+export async function showColumn(page: Page, column: string, expectSelector?: string): Promise<void> {
+  const chip = page.getByTestId(`chip-${column}`)
+  if (await chip.isVisible().catch(() => false)) await chip.click()
+  else await page.getByTestId(`column-${column}`).evaluate((el) => el.scrollIntoView({ inline: 'center', block: 'nearest' }))
+  if (expectSelector) {
+    // the block can lie below the first screen (a phone's header, banner and chips come first): scroll it up, then it must be in view
+    const block = page.locator(expectSelector).first()
+    await block.scrollIntoViewIfNeeded({ timeout: 10_000 })
+    await expect(block, `the ${column} column shows ${expectSelector}`).toBeInViewport({ timeout: 10_000 })
+  } else await expect(page.getByTestId(`column-${column}`)).toBeInViewport({ timeout: 10_000 })
 }
 
 const LONG_WORD = 'web/src/features/knowledge/components/ExtremelyLongUnbrokenIdentifierWithoutAnyBreakOpportunity_and_more_text.tsx'
