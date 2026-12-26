@@ -9,7 +9,7 @@ import InboxPage from './InboxPage'
 vi.mock('@/components/site-header', () => ({ SiteHeader: () => null }))
 vi.mock('@/lib/api/client', async (orig) => {
   const mod = await orig<typeof import('@/lib/api/client')>()
-  return { ...mod, api: { getAttention: vi.fn(), answerStepTime: vi.fn(), setReviewed: vi.fn(), runMerge: vi.fn(), retryIssue: vi.fn(), listRepos: vi.fn() } }
+  return { ...mod, api: { getAttention: vi.fn(), answerStepTime: vi.fn(), setReviewed: vi.fn(), runMerge: vi.fn(), retryIssue: vi.fn(), explore: vi.fn(), listRepos: vi.fn() } }
 })
 const m = api as unknown as Record<string, ReturnType<typeof vi.fn>>
 
@@ -138,6 +138,16 @@ describe('InboxPage actions', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Retry run/ }))
     expect(m.retryIssue).toHaveBeenCalledWith('widgets', 4, { mode: 'resume' })
     expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Run restarted from the failed step')
+  })
+
+  it('Verify repo starts the exploring in verify mode for a part with no tests', async () => {
+    const item = makeItem({ id: 'c', kind: 'setup', action: 'verify_repo', issue_number: null, title: 'Check coverage', link: '/r/widgets/knowledge' })
+    m.getAttention.mockResolvedValue(makeAttention([item]))
+    m.explore.mockResolvedValue({})
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: /^Verify repo/ }))
+    expect(m.explore).toHaveBeenCalledWith('widgets', { mode: 'verify' })
+    expect(await screen.findByTestId('inbox-result')).toHaveTextContent('Verifying the repo')
   })
 
   it('the retry buttons say what they do and name the ticket; a pending one is busy', async () => {

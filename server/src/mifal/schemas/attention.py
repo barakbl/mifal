@@ -30,6 +30,7 @@ AttentionAction = Literal[
     "undo_challenger_action",  # challenger_action (#1217): the notice carries Undo
     "review_experiment",  # lab (#1424): an experiment waits for approval: opens its approval
     "read_verdict",  # lab (#1424): an experiment ended and waits for a decision: opens its result
+    "verify_repo",  # setup (#1488): a part has code but no tests or checks: the button starts a `verify` explore
 ]
 
 
