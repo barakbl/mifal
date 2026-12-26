@@ -90,9 +90,9 @@ def _base_checks(hub: GitHub, checks: list[GhCheck]) -> list[GhCheck]:
     return kept
 
 
-def _read(hub: GitHub) -> tuple[BaseHealth, int | None, bool]:
-    """`read`, the workflow run of the head's checks whatever their state (the test times come from it) and whether a
-    counted check is still pending."""
+def _read(hub: GitHub) -> tuple[BaseHealth, int | None, bool, list[GhCheck]]:
+    """`read`, the workflow run of the head's checks whatever their state (the test times come from it), whether a
+    counted check is still pending, and the counted checks (the job times come from them)."""
     from . import merge_ci
 
     branch = hub.default_branch()
@@ -113,7 +113,7 @@ def _read(hub: GitHub) -> tuple[BaseHealth, int | None, bool]:
     m = _RUN_URL.match(url)
     health = BaseHealth(sha=sha, short_sha=sha[:7], branch=branch, state=state, checks_failed=[c.name for c in failed],
                         run_id=run_id, run_url=m.group(1) if m else url)
-    return health, any_run_id, pending
+    return health, any_run_id, pending, checks
 
 
 def _update(engine: Engine, sha: str, **fields: Any) -> dict[str, Any]:
@@ -153,7 +153,7 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
     as flakes; red after the reruns stays paused unless every failing test is known flaky."""
     from . import flaky, flaky_guard
 
-    health, any_run_id, pending = _read(hub)
+    health, any_run_id, pending, checks = _read(hub)
     sha = health.sha
     mine = dict(_load(engine)["commits"].get(sha) or {})
     complete = health.state == "red" and not pending and health.run_id is not None
@@ -197,6 +197,8 @@ def evaluate(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth:
         _save(engine, data)
     if health.state in ("green", "red") and any_run_id is not None:
         record_test_times(hub, engine, sha, any_run_id)
+    if health.state in ("green", "red") and not pending:  # a red head with a job still running would store it unfinished
+        record_check_times(engine, sha, checks)
     return health
 
 
@@ -248,7 +250,7 @@ def rerun_now(hub: GitHub, engine: Engine) -> BaseHealth:
     red and complete, GitHubError when GitHub refuses."""
     from . import merge_ci
 
-    health, _, pending = _read(hub)
+    health, _, pending, _ = _read(hub)
     if health.state != "red" or health.run_id is None:
         raise NotRed("main is not red at that commit any more.")
     if pending:
@@ -283,6 +285,17 @@ def record_test_times(hub: GitHub, engine: Engine, sha: str, run_id: int) -> Non
         log.warning("merge: could not record the test times of %s: %s", sha[:7], exc)
     except Exception:  # noqa: BLE001 - test times never pause or fail the merge manager
         log.exception("merge: could not record the test times of %s", sha[:7])
+
+
+def record_check_times(engine: Engine, sha: str, checks: list[GhCheck]) -> None:
+    """Store how long each job of the base head took, once per commit (`check_times`, docs/ci.md, "Check time"). The
+    checks were read already: no GitHub call. Never raises: job times never pause or fail the merge manager."""
+    from . import check_times
+
+    try:
+        check_times.record(engine, sha, checks)
+    except Exception:  # noqa: BLE001
+        log.exception("merge: could not record the check times of %s", sha[:7])
 
 
 def paused(hub: GitHub, engine: Engine, rules: MergeRules) -> BaseHealth | None:

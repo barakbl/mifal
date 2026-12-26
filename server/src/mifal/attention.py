@@ -842,11 +842,11 @@ def _manager_items(ctx: RepoContext, name: str) -> tuple[list[AttentionItem], se
         if row.kind in REVIEW_KINDS and row.ticket is not None and ctx.runtime is not None:  # #1473: no recommendation before the owner's pick
             data = blind_pick.manager_data(data, row.summary, ctx.runtime.index.latest_for_issue(row.ticket))
         options = data.get("options")
-        if row.kind == store.DIGEST_KIND:  # the daily digest: only text, the owner dismisses it
+        if row.kind in store.TEXT_KINDS:  # the daily digest, a finished watch: only text, the owner dismisses it
             keys.add(row.key)
             out.append(AttentionItem(
                 id=_id("manager", row.key, row.last_decision_id), kind="manager", repo=ctx.id, repo_name=name,
-                title="Manager digest", since=row.first_seen, summary=row.summary, action="manager_apply",
+                title="Manager digest" if row.kind == store.DIGEST_KIND else "Cause watch", since=row.first_seen, summary=row.summary, action="manager_apply",
                 link=repo_link(ctx.id, "/manager"), problem_key=row.key,
             ))
             continue

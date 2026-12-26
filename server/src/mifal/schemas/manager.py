@@ -8,12 +8,13 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 ProblemKind = Literal[
     "question", "environment", "run_failed", "merge_failed", "needs_review",
-    "red_ci", "stuck_step", "idle_card", "loop", "runaway_process", "track_record",
+    "red_ci", "stuck_step", "idle_card", "loop", "runaway_process", "track_record", "no_progress", "slow_check",
+    "cause_watch",
 ]
 ProblemState = Literal["open", "handling", "waiting_owner", "resolved", "ignored"]
 #: why a run waits for a person (docs/manager.md): the manager names one in its decision
 ManagerCause = Literal["skill", "missing_input", "not_doable_in_run", "environment", "disagreement", "other"]
-ManagerEventKind = Literal["detected", "decision", "action", "owner_choice", "undo", "resolved", "error", "draft", "digest"]
+ManagerEventKind = Literal["detected", "decision", "action", "owner_choice", "undo", "resolved", "error", "draft", "digest", "watch"]
 
 
 class ManagerProblem(BaseModel):
@@ -48,7 +49,7 @@ ManagerAction = Literal[
     "cancel_run", "wait", "stop_processes", "park", "reorder_ready", "reorder_merge_line", "close_issue",
     "open_ticket", "change_setting", "draft_answer", "answer", "note_sibling",
     "pause_run", "replan", "run_as_one", "demote",
-    "keep_review_model", "review_back_to_sonnet", "ask_again_later", "teach_repo", "report_mifal",
+    "keep_review_model", "review_back_to_sonnet", "ask_again_later", "teach_repo", "report_mifal", "open_cause_ticket",
 ]
 ACTION_NAMES: tuple[str, ...] = tuple(get_args(ManagerAction))
 
@@ -93,6 +94,17 @@ class ManagerOption(BaseModel):
         return _lines(value)
 
 
+class ManagerOrigin(BaseModel):
+    """Where the cause of tickets going in circles, or of nothing merging, lies (docs/manager.md, "Causes, tickets and the
+    watch"). `unknown` is a good answer; a cause in mifal or the repo's checks needs evidence."""
+
+    where: Literal["ticket", "checks", "mifal", "unknown"]
+    text: str = Field(default="", max_length=600)
+    evidence: list[str] = Field(default_factory=list, max_length=6)
+    #: False = a guess (the card says so)
+    sure: bool = False
+
+
 class ManagerDecision(BaseModel):
     """What the manager agent answers (validated; see `runtime/manager/agent.py`)."""
 
@@ -104,6 +116,10 @@ class ManagerDecision(BaseModel):
     escalate: bool = False
     #: why the run is stuck; optional so stored decisions and other kinds still load
     cause: ManagerCause | None = None
+    #: only for a cause card (several tickets stuck at the same time): where the cause lies
+    origin: ManagerOrigin | None = None
+    #: the key of an earlier cause this one is the same as ("" or null = none)
+    same_as: str | None = Field(default=None, max_length=40)
 
     @model_validator(mode="after")
     def _recommended_exists(self) -> "ManagerDecision":

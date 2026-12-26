@@ -153,6 +153,7 @@ class GhCheck(BaseModel):
     state: Literal["pending", "success", "failure"]
     url: str = ""
     completed_at: str = ""  # ISO time the run finished (or the status last changed); "" while it is pending or unknown
+    started_at: str = ""  # ISO time the check run started (the job's time is `completed_at - started_at`); "" for a status or unknown
 
 
 class GhWorkflowRun(BaseModel):

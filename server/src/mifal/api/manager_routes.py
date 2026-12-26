@@ -272,7 +272,7 @@ async def umbrella_integration_retry(number: int, request: Request) -> ManagerAc
 def _status(ctx: RepoContext) -> ManagerStatus:
     manager = load_manager(ctx.project)
     return ManagerStatus(
-        enabled=manager.enabled, paused=manager.paused, waiting=len([p for p in store.list_problems(ctx.engine, "waiting_owner") if p.kind != store.DIGEST_KIND]),
+        enabled=manager.enabled, paused=manager.paused, waiting=len([p for p in store.list_problems(ctx.engine, "waiting_owner") if p.kind not in store.TEXT_KINDS]),
     )
 
 

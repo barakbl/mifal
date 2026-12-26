@@ -68,6 +68,10 @@ _META: dict[str, tuple[str, str, str]] = {
     "report_mifal": (
         "Follow-up", "The harness review's offer: open a redacted issue about the misses on mifal's own public repo. Sent only on your click.",
         "Cannot be undone: close the issue on GitHub."),
+    "open_cause_ticket": (
+        "Follow-up", "The cause card's offer: open a ticket for the cause (what happened, the cause, the evidence, what it cost, "
+        "and a first criterion that fails today). Only your click: the manager never does it.",
+        "Undo closes the new issue."),
 }
 if tuple(_META) != tuple(ACTION_NAMES) or any(g not in GROUPS for g, _, _ in _META.values()):
     raise RuntimeError("the action UI catalog and the ManagerAction schema differ")
