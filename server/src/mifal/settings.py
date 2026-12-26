@@ -10,6 +10,7 @@ import os
 from typing import Any, Literal
 
 from mifal import yamlio
+from pydantic import BaseModel
 from sqlalchemy import Engine
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session
@@ -159,6 +160,11 @@ def load_settings(project: Project, *, apply_env: bool = True) -> RuntimeSetting
     if override is not None:
         s = s.model_copy(update={"poll_interval_s": override, "idle_poll_interval_s": override})
     return s
+
+
+def keep_unsent[M: BaseModel](stored: M, body: M) -> M:
+    """The stored settings with only the top-level fields the client sent laid over them (a sent null or default counts as sent)."""
+    return stored.model_copy(update={name: getattr(body, name) for name in body.model_fields_set})
 
 
 def save_repo_settings(project: Project, settings: RepoSettings) -> RepoSettingsView:
